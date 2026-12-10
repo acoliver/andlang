@@ -196,3 +196,60 @@ fn c89_output_is_deterministic() {
     let root = repo_root();
     assert!(!a.contains(&*root.to_string_lossy()), "--c89 output contains an absolute repository path");
 }
+
+/// `--target=dos` implies `--c89` and defines `AND_DOS`, so the runtime drops
+/// its POSIX-only facilities and compiles against the OpenWatcom 16-bit DOS
+/// C library. The define must precede the runtime header, and the output must
+/// still be strict C89.
+#[test]
+fn target_dos_defines_and_dos_and_is_c89() {
+    let dos = cli(&["emit-c", "--target=dos", HELLO]);
+    let plain = cli(&["emit-c", "--c89", HELLO]);
+
+    assert!(dos.lines().any(|l| l.trim() == "#define AND_DOS 1"), "--target=dos output must define AND_DOS");
+    // The define must come before the runtime header so AND_NO_POSIX is set
+    // while the runtime's guards are evaluated.
+    let dos_line = dos.lines().position(|l| l.trim() == "#define AND_DOS 1").unwrap();
+    let rt_line = dos.lines().position(|l| l.contains("ANDLANG_RT_H")).unwrap();
+    assert!(dos_line < rt_line, "AND_DOS must be defined before the runtime header");
+
+    // Apart from the AND_DOS define, the DOS output matches the plain C89
+    // output: the same rewrite ran.
+    let dos_stripped: String = dos
+        .lines()
+        .filter(|l| *l != "#define AND_DOS 1")
+        .map(|l| {
+            format!(
+                "{l}
+"
+            )
+        })
+        .collect();
+    assert_eq!(dos_stripped, plain, "--target=dos differs from --c89 beyond the AND_DOS define");
+
+    // No C99 `inline` keyword survives, same as the --c89 path.
+    for line in dos.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let masked = strip_string_literals(line);
+        assert!(
+            !contains_word(&masked, "inline"),
+            "--target=dos output still contains the `inline` keyword: {line}"
+        );
+    }
+}
+
+/// An unknown `--target=` value is rejected with a clear message rather than
+/// silently ignored.
+#[test]
+fn unknown_target_is_rejected() {
+    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(repo_root())
+        .args(["emit-c", "--target=linux", HELLO])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "--target=linux should be rejected");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unknown target"), "expected an unknown-target error, got: {err}");
+}

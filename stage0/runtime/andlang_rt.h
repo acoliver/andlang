@@ -6,9 +6,20 @@
 #ifndef ANDLANG_RT_H
 #define ANDLANG_RT_H
 
+/* The POSIX-only runtime (signal handling, process spawn/wait, file
+ * descriptors, stack-limit probing) is compiled in unless the target lacks a
+ * POSIX environment. `AND_DOS` marks the OpenWatcom DOS target, where those
+ * facilities do not exist; there the runtime falls back to the same minimal
+ * path the Windows build uses. Every guard below keys on `AND_NO_POSIX`
+ * rather than `_WIN32` directly, so a new non-POSIX target only needs to
+ * define `AND_DOS` (or join this one place). */
+#if defined(AND_DOS) && !defined(AND_NO_POSIX)
+#define AND_NO_POSIX
+#endif
+
 /* POSIX (sigaltstack, sigaction) under -std=c11; on macOS also the
  * processor count, which X/Open does not define. */
-#if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
+#if !defined(AND_NO_POSIX) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700
 #endif
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
@@ -75,7 +86,7 @@ typedef struct {
 #define AND_STDOUT ((and_out){1, NULL})
 #define AND_STDERR ((and_out){2, NULL})
 
-#if !defined(_WIN32)
+#if !defined(AND_NO_POSIX)
 #include <signal.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -774,7 +785,7 @@ int32_t and_rt_stream_flush(int32_t fd) {
  * otherwise it shares this process's streams. `*status` is the exit code, or
  * minus the signal number. Returns 0, or an errno value if the program could
  * not be run (or EILSEQ if captured output is not UTF-8). */
-#if !defined(_WIN32)
+#if !defined(AND_NO_POSIX)
 #include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -896,7 +907,7 @@ int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *
 /* Private ABI for std.fs and std.process: files, directories and the
  * process id. Each fs function returns 0 or an errno value; a path that
  * contains a NUL byte is EINVAL. */
-#if !defined(_WIN32)
+#if !defined(AND_NO_POSIX)
 #include <fcntl.h>
 #include <sys/stat.h>
 
@@ -2022,7 +2033,7 @@ AND_POWI(, double)
  * guard-page fault is caught on an alternate signal stack. A fault outside
  * the main stack's range is not a stack overflow (that cannot happen in
  * safe code) and gets the default signal behavior. */
-#if !defined(_WIN32)
+#if !defined(AND_NO_POSIX)
 static char *and_stack_top;
 static rlim_t and_stack_limit;
 static char and_altstack[1 << 16];

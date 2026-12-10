@@ -103,7 +103,11 @@ pub enum CompileMode {
     EmitC,
     /// Like [`CompileMode::EmitC`], but the generated C is post-processed to
     /// strict C89 ([`emit_c::c89_transform`]) for toolchains that predate C99.
-    C89,
+    /// `dos` additionally defines `AND_DOS` so the runtime drops its POSIX
+    /// facilities and targets the OpenWatcom 16-bit DOS C library.
+    C89 {
+        dos: bool,
+    },
     /// Stops after type checking to the given depth, before ownership
     /// analysis, and outputs the typed IR as text (`andlang types`, `decls`
     /// and `ir`).
@@ -325,21 +329,24 @@ fn output(
     timings: &mut Timings,
 ) -> Option<String> {
     let p = program?;
+    let dos = matches!(mode, CompileMode::C89 { dos: true });
+    let c89 = matches!(mode, CompileMode::C89 { .. });
     match mode {
-        CompileMode::EmitC => Some(timings.measure("emit-c", || {
-            emit_c::emit(p, &|span| {
-                let source = sources.get(span.source);
-                let (line, col) = source.line_col(span.start);
-                Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
-            })
-        })),
-        CompileMode::C89 => Some(timings.measure("emit-c", || {
-            let c = emit_c::emit(p, &|span| {
-                let source = sources.get(span.source);
-                let (line, col) = source.line_col(span.start);
-                Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
-            });
-            emit_c::c89_transform(&c)
+        CompileMode::EmitC | CompileMode::C89 { .. } => Some(timings.measure("emit-c", || {
+            let c = emit_c::emit(
+                p,
+                &|span| {
+                    let source = sources.get(span.source);
+                    let (line, col) = source.line_col(span.start);
+                    Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
+                },
+                dos,
+            );
+            if c89 {
+                emit_c::c89_transform(&c)
+            } else {
+                c
+            }
         })),
         CompileMode::Ir(_) | CompileMode::Flow => Some(ir::dump::dump(p)),
         CompileMode::SyntaxOnly | CompileMode::Check => None,

@@ -34,6 +34,9 @@ Options:
                          `safety` (release default: only `requires(safety)`), or `none`
   --c89                  emit strict C89 (for toolchains that predate C99, such as
                          OpenWatcom `wcc`); also compiles the generated C with -std=c89
+  --target=dos           emit for the OpenWatcom DOS target: implies --c89 and defines
+                         AND_DOS so the runtime drops its POSIX facilities (signals,
+                         process spawn, file descriptors) for the 16-bit C library
   --error-format=FORMAT  `human` (default), `short`, or `json`
   --format=json          alias for --error-format=json (JSON Lines on stderr)
   --timings              report stage wall times on stderr (not with JSON diagnostics)
@@ -53,6 +56,9 @@ struct Options {
     contracts: Option<Contracts>,
     /// `--c89`: emit strict C89 and compile with `-std=c89`.
     c89: bool,
+    /// `--target=dos`: emit for the OpenWatcom DOS target (implies `--c89`
+    /// and defines `AND_DOS` so the runtime drops its POSIX facilities).
+    target_dos: bool,
     syntax_only: bool,
     /// `check --fix`: apply machine-applicable fixes to the file.
     fix: bool,
@@ -69,6 +75,7 @@ fn parse_args() -> Result<Options, String> {
     let mut release = false;
     let mut contracts = None;
     let mut c89 = false;
+    let mut target_dos = false;
     let mut syntax_only = false;
     let mut fix = false;
     let mut format = Format::Human;
@@ -86,6 +93,14 @@ fn parse_args() -> Result<Options, String> {
             }
             "--release" => release = true,
             "--c89" => c89 = true,
+            // `--target=dos` implies `--c89` and defines AND_DOS; other values unsupported.
+            "--target=dos" => {
+                c89 = true;
+                target_dos = true;
+            }
+            s if s.starts_with("--target=") => {
+                return Err(format!("unknown target `{}`: expected dos", &s[9..]))
+            }
             s if s.starts_with("--contracts=") => {
                 let mode = &s["--contracts=".len()..];
                 let parsed = Contracts::parse(mode);
@@ -109,6 +124,39 @@ fn parse_args() -> Result<Options, String> {
             s => run_args.push(s.to_string()),
         }
     }
+    build_options(
+        command,
+        file,
+        out,
+        release,
+        contracts,
+        c89,
+        target_dos,
+        syntax_only,
+        fix,
+        format,
+        timings,
+        run_args,
+    )
+}
+
+/// Validate the parsed command and file, then build the [`Options`]. Split
+/// out of [`parse_args`] so the argument loop stays within the line budget.
+#[allow(clippy::too_many_arguments)]
+fn build_options(
+    command: Option<String>,
+    file: Option<String>,
+    out: Option<String>,
+    release: bool,
+    contracts: Option<Contracts>,
+    c89: bool,
+    target_dos: bool,
+    syntax_only: bool,
+    fix: bool,
+    format: Format,
+    timings: bool,
+    run_args: Vec<String>,
+) -> Result<Options, String> {
     let command = command.ok_or("no command given")?;
     if !matches!(
         command.as_str(),
@@ -123,7 +171,20 @@ fn parse_args() -> Result<Options, String> {
     if fix && (command != "check" || Path::new(&file).is_dir()) {
         return Err("`--fix` applies to `check` on a single file".into());
     }
-    Ok(Options { command, file, out, release, contracts, c89, syntax_only, fix, format, timings, run_args })
+    Ok(Options {
+        command,
+        file,
+        out,
+        release,
+        contracts,
+        c89,
+        target_dos,
+        syntax_only,
+        fix,
+        format,
+        timings,
+        run_args,
+    })
 }
 
 /// `andlang explain CODE` ([`stage0::explain`]): exit 2 for a usage error
@@ -191,7 +252,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         "decls" => CompileMode::Ir(stage0::ir::Depth::Declarations),
         "ir" => CompileMode::Ir(stage0::ir::Depth::Bodies),
         "flow" => CompileMode::Flow,
-        _ if opts.c89 => CompileMode::C89,
+        _ if opts.c89 => CompileMode::C89 { dos: opts.target_dos },
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {
