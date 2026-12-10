@@ -85,6 +85,8 @@ theories/MissingBodyAssumptions.v
 theories/Flags.v
 theories/FlagCases.v
 theories/FlagCasesAssumptions.v
+theories/HookBoundary.v
+theories/HookBoundaryAssumptions.v
 theories/Loops.v
 theories/LoopsAssumptions.v
 theories/Usize.v
