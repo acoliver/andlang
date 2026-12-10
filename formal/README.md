@@ -596,6 +596,27 @@ tables. Exit predicates should observe bindings by name. A predicate that
 intentionally inspects list order can change its answer. No equivalence
 for arbitrary order-sensitive exit predicates is claimed.
 
+## Compare Core2 and graph call entry
+
+[CallEntry.v](theories/CallEntry.v) compares individual steps from a Core2
+call and a graph already at `Compute (Call ...)`. The source table is the
+graph table with entry PCs erased. The caller has no live graph names.
+Older stacks, regions, the failure oracle and the existing trace are arbitrary.
+
+- `reserve_pair` checks lookup and reservation. The relation keeps the exact
+  indexed entry even if two descriptors are identical.
+- `gather_pair` requires matching owned or view channels. Both machines reject
+  together or agree on the next argument state, suspension for the same
+  expression, or entry with the same extended store, layout and scope.
+- `resume_pair` assumes the argument delivered the same value and store.
+  `failure_iff` extracts rejection equivalence from any paired step.
+
+The stale-grant test injects an empty cell at activation to exercise the
+second liveness check. It makes no reachability claim. The proof stops at
+the entry PC, which may even lack code. Translating bodies, evaluating
+nested arguments between suspension and delivery, and relating saved
+continuations through return remain separate obligations.
+
 ## Carry cleanup across Core2 calls, returned views and receiver reservations
 
 [Model and proofs](theories/CallCases.v)

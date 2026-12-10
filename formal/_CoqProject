@@ -55,6 +55,8 @@ theories/CallCases.v
 theories/ViewReturn.v
 theories/ViewReturnAssumptions.v
 theories/CallCasesAssumptions.v
+theories/CallEntry.v
+theories/CallEntryAssumptions.v
 theories/LastCases.v
 theories/LastCasesAssumptions.v
 theories/PatternLowering.v
