@@ -1,0 +1,232 @@
+From Stdlib Require Import List Bool Arith NArith Lia.
+From ContractPilot Require Import Fragment SameBytesBoundary SameBytesSpec SameBytesCore
+  SameBytesProof SameBytesFullProof BytesAtSpec BytesAtCore.
+Import ListNotations.
+
+Lemma window_bit_true s i p :
+  window_bit s i p = true <-> i + length p <= length s /\ window s i p = p.
+Proof.
+  unfold window_bit. rewrite andb_true_iff, Nat.leb_le.
+  destruct list_eq_dec; intuition discriminate.
+Qed.
+
+Lemma window_bit_suffix s i p :
+  i + length p <= length s -> window_bit s i p = suffix_bit s i p 0.
+Proof.
+  intro H. apply eq_true_iff_eq. rewrite window_bit_true, suffix_bit_true.
+  unfold source_suffix, window. rewrite Nat.sub_0_r, Nat.add_0_r. cbn [skipn]. tauto.
+Qed.
+
+Lemma max_facts :
+  (usize_max <? usize_limit)%N = true /\ N.succ usize_max = usize_limit.
+Proof. split; reflexivity. Qed.
+
+Lemma max_fit n : usize64 n <-> n <= N.to_nat usize_max.
+Proof.
+  unfold usize64. rewrite <- (proj2 max_facts).
+  pose proof (N2Nat.id usize_max). lia.
+Qed.
+
+Lemma entry_arithmetic i p : bytes64 p -> bytes_at_requires i p ->
+  checked_sub (N.to_nat usize_max) (length p) = Some (N.to_nat usize_max - length p) /\
+  checked_add i (length p) = Some (i + length p).
+Proof.
+  intros [Hp _] Hr. unfold bytes_at_requires in Hr. apply max_fit in Hp.
+  split.
+  - apply sub_fits; [exact Hp | apply max_fit; lia].
+  - apply add_fits, max_fit. lia.
+Qed.
+
+Local Abbreviation at_block fuel checks pc s v :=
+  (run_block fuel checks (Some (same_bytes, true)) false bytes_at pc s v).
+
+Lemma linked_step fuel checks pc s v :
+  at_block (S fuel) checks pc s v =
+  step_block checks
+    (fun args => start (run_block fuel checks None true same_bytes) same_bytes args)
+    AtSelfCall (run_block fuel checks (Some (same_bytes, true)) false bytes_at)
+    bytes_at pc s v.
+Proof. reflexivity. Qed.
+
+Lemma linked_timeout checks pc s v : at_block 0 checks pc s v = Stopped Timeout.
+Proof. reflexivity. Qed.
+
+Definition completes (r : outcome) (fuel budget : nat) (bit : bool) : Prop :=
+  (r = Stopped Timeout /\ fuel < budget) \/ r = Returned bit.
+
+Lemma completes_weaken r fuel budget fuel' budget' bit :
+  completes r fuel budget bit -> (fuel < budget -> fuel' < budget') ->
+  completes r fuel' budget' bit.
+Proof. unfold completes; intros [[? ?]|?] ?; auto. Qed.
+
+Definition receiver_frame (slots : bank) s i p : Prop :=
+  slots 0 = Some (VLexer s) /\ slots 1 = Some (VInt i) /\ slots 2 = Some (VText p).
+
+Ltac reduce_bytes :=
+  cbn [start step_block bytes_at parameters slot_count value_count entry blocks length
+       forallb andb bind put empty nth_error exec eq_value option_map
+       Nat.eqb Nat.ltb Nat.leb negb].
+
+Ltac execute_bytes :=
+  reduce_bytes;
+  repeat (first
+    [ progress rewrite linked_timeout
+    | match goal with
+      | H : (_ <=? _) = _ |- _ => progress rewrite H
+      | H : int_lt _ _ = _ |- _ => progress rewrite H
+      | H : (_ =? _) = _ |- _ => progress rewrite H
+      | H : (_ <? _)%N = _ |- _ => progress rewrite H
+      | H : Bool.eqb _ _ = _ |- _ => progress rewrite H
+      | H : _ = Some _ |- _ => progress rewrite H
+      end
+    | progress rewrite linked_step ]; reduce_bytes;
+      change (N.to_nat 0) with 0;
+      change 18446744073709551615%N with usize_max).
+
+Ltac classify_bytes :=
+  first [left; split; [reflexivity | lia] | right; reflexivity].
+
+Tactic Notation "accept_bound" integer(n) ident(fuel) :=
+  do n (destruct fuel as [|fuel]; [execute_bytes; classify_bytes |]); execute_bytes.
+
+Lemma bytes_at_return checks s i p slots values fuel :
+  bytes_at_wf s i p -> bytes_at_requires i p ->
+  receiver_frame slots s i p -> slots 5 = Some (VBool (window_bit s i p)) ->
+  completes (at_block fuel checks 8 slots values) fuel (10 + 15 * S (length p)) (window_bit s i p).
+Proof.
+  intros Hwf Hreq (H0 & H1 & H2) H5.
+  pose proof (proj2 (entry_arithmetic i p (proj2 (proj2 Hwf)) Hreq)) as Hadd.
+  destruct checks.
+  - destruct (le_dec (i + length p) (length s)) as [Hroom|Hroom].
+    + assert (Hle : (i + length p <=? length s) = true) by now apply Nat.leb_le.
+      assert (Hoff : usize64 0) by reflexivity.
+      pose proof (same_bytes_full_steps true s i p 0
+        (conj (proj1 Hwf) (conj (proj1 (proj2 Hwf)) (conj (proj2 (proj2 Hwf)) Hoff)))
+        ltac:(unfold requires; lia)) as Hcallee.
+      rewrite Nat.sub_0_r, <- (window_bit_suffix s i p Hroom) in Hcallee.
+      (* Reach the linked call with its actual argument frame. Split its outcome
+         before proceeding with the caller's comparison and return blocks. *)
+      assert (Hconst : (0 <? usize_limit)%N = true) by reflexivity.
+      accept_bound 3 fuel.
+      change (N.to_nat 0) with 0.
+      change (start (run_block fuel true None true same_bytes) same_bytes
+        [VText s; VInt i; VText p; VInt 0]) with (full_run fuel true same_bytes s i p 0).
+      destruct (Hcallee fuel) as [[Hcall Hbudget]|Hcall]; rewrite Hcall.
+      * classify_bytes.
+      * assert (Heq : Bool.eqb (window_bit s i p) (window_bit s i p) = true)
+          by apply Bool.eqb_reflx.
+        accept_bound 4 fuel. classify_bytes.
+    + assert (Hle : (i + length p <=? length s) = false) by (apply Nat.leb_gt; lia).
+      assert (Hb : window_bit s i p = false) by (unfold window_bit; now rewrite Hle).
+      rewrite Hb in H5 |- *. accept_bound 6 fuel. classify_bytes.
+  - accept_bound 3 fuel. classify_bytes.
+Qed.
+
+Ltac use_return :=
+  lazymatch goal with
+  | |- completes (at_block ?fuel ?checks 8 ?slots ?values) _ _ _ =>
+      eapply completes_weaken;
+      [ eapply (bytes_at_return checks _ _ _ slots values fuel);
+        [assumption | assumption | unfold receiver_frame; reduce_bytes; auto | reduce_bytes; congruence]
+      | lia ]
+  end.
+
+(* At the comparison block, s6 is the current offset and s7 the limit.
+   The receiver and arguments are unchanged. Every byte before k matched,
+   and the remaining suffix bit is the initial window bit. Banks may otherwise contain arbitrary stale loop temporaries. *)
+Definition loop_invariant slots s i p k : Prop :=
+  receiver_frame slots s i p /\
+  slots 6 = Some (VInt k) /\ slots 7 = Some (VInt (length p)) /\
+  k < length p /\ i + length p <= length s /\
+  (forall j, j < k -> nth_error s (i + j) = nth_error p j) /\
+  suffix_bit s i p k = window_bit s i p.
+
+Lemma bytes_at_loop checks s i p : bytes_at_wf s i p -> bytes_at_requires i p ->
+  forall k slots values fuel, loop_invariant slots s i p k ->
+  completes (at_block fuel checks 12 slots values) fuel
+    (4 * (length p - k) + 11 + 15 * S (length p)) (window_bit s i p).
+Proof.
+  intros Hwf Hreq k. remember (length p - k) as distance eqn:Hdistance.
+  revert k Hdistance. induction distance as [|distance IH];
+    intros k Hdistance slots values fuel ((H0 & H1 & H2) & H6 & H7 & Hlt & Hroom & Hprefix & Hbit).
+  - lia.
+  - assert (Hindex : i + k < length s) by lia.
+    pose proof (add_fits i k (usize64_down (i + k) (length s) ltac:(lia) (proj1 (proj1 Hwf)))) as Hadd.
+    assert (Hnext : checked_add k (N.to_nat 1) = Some (S k)).
+    { change (N.to_nat 1) with 1. replace (S k) with (k + 1) by lia.
+      apply add_fits, (usize64_down (k + 1) (length p) ltac:(lia) (proj1 (proj2 (proj2 Hwf)))). }
+    assert (Hconst : (1 <? usize_limit)%N = true) by reflexivity.
+    assert (Hread_s : nth_error s (i + k) <> None) by (now apply nth_error_Some).
+    assert (Hread_p : nth_error p k <> None) by (now apply nth_error_Some).
+    destruct (nth_error s (i + k)) as [x|] eqn:Es; [|contradiction].
+    destruct (nth_error p k) as [y|] eqn:Ep; [|contradiction].
+    rewrite (suffix_bit_step s i p k x y Hlt Es Ep) in Hbit.
+    destruct (x =? y) eqn:Hbyte; cbn [andb] in Hbit.
+    + destruct (S k <? length p) eqn:Hmore; fold int_lt in Hmore.
+      * accept_bound 4 fuel.
+        eapply completes_weaken; [eapply (IH (S k) ltac:(lia)) | lia].
+        unfold loop_invariant, receiver_frame. reduce_bytes.
+        repeat split; auto.
+        -- now apply Nat.ltb_lt.
+        -- intros j Hj. destruct (Nat.eq_dec j k) as [->|Hne].
+           ++ apply Nat.eqb_eq in Hbyte. now rewrite Es, Ep, Hbyte.
+           ++ apply Hprefix; lia.
+      * assert (Hend : S k = length p) by (unfold int_lt in Hmore; apply Nat.ltb_ge in Hmore; lia).
+        rewrite Hend, suffix_bit_base in Hbit.
+        accept_bound 5 fuel. use_return.
+    + accept_bound 2 fuel. use_return.
+Qed.
+
+Lemma bytes_at_init checks s i p slots values fuel :
+  bytes_at_wf s i p -> bytes_at_requires i p -> receiver_frame slots s i p ->
+  i + length p <= length s ->
+  completes (at_block fuel checks 11 slots values) fuel
+    (4 * length p + 12 + 15 * S (length p)) (window_bit s i p).
+Proof.
+  intros Hwf Hreq (H0 & H1 & H2) Hroom.
+  assert (Hconst : (0 <? usize_limit)%N = true) by reflexivity.
+  pose proof (window_bit_suffix s i p Hroom) as Hbit.
+  destruct (0 <? length p) eqn:Hmore; fold int_lt in Hmore.
+  - accept_bound 1 fuel.
+    eapply completes_weaken; [eapply (bytes_at_loop checks s i p Hwf Hreq 0) | lia].
+    unfold loop_invariant, receiver_frame. reduce_bytes.
+    repeat split; auto.
+    + now apply Nat.ltb_lt.
+    + intros; lia.
+  - assert (Hend : 0 = length p) by (unfold int_lt in Hmore; apply Nat.ltb_ge in Hmore; lia).
+    rewrite Hend in Hbit.
+    rewrite suffix_bit_base in Hbit.
+    accept_bound 2 fuel. use_return.
+Qed.
+
+Lemma bytes_at_body_steps checks s i p fuel : bytes_at_wf s i p -> bytes_at_requires i p ->
+  completes (bytes_at_run fuel checks bytes_at same_bytes s i p) fuel (bytes_at_fuel p) (window_bit s i p).
+Proof.
+  intros Hwf Hreq.
+  unfold bytes_at_run, run_linked, bytes_at_fuel. reduce_bytes.
+  destruct (entry_arithmetic i p (proj2 (proj2 Hwf)) Hreq) as [Hsub Hadd].
+  assert (Hpre : (i <=? N.to_nat usize_max - length p) = true) by now apply Nat.leb_le.
+  pose proof (proj1 max_facts) as Hconst.
+  destruct (le_dec (i + length p) (length s)) as [Hroom|Hroom].
+  - assert (Hbound : int_lt (length s) (i + length p) = false) by now apply Nat.ltb_ge.
+    destruct checks; [accept_bound 7 fuel | accept_bound 5 fuel].
+    all: eapply completes_weaken; [eapply bytes_at_init; try eassumption; repeat split | lia].
+  - assert (Hbound : int_lt (length s) (i + length p) = true) by (apply Nat.ltb_lt; lia).
+    assert (Hle : (i + length p <=? length s) = false) by (apply Nat.leb_gt; lia).
+    assert (Hbit : window_bit s i p = false) by (unfold window_bit; now rewrite Hle).
+    destruct checks; [accept_bound 7 fuel; use_return | accept_bound 5 fuel; use_return].
+Qed.
+
+Theorem bytes_at_body : u0_lexer_Lexer_bytes_at_body.
+Proof.
+  unfold u0_lexer_Lexer_bytes_at_body, bytes_at_correct.
+  intros checks s i p Hwf Hreq.
+  pose proof (fun fuel => bytes_at_body_steps checks s i p fuel Hwf Hreq) as Hsteps.
+  split.
+  - intro fuel. destruct (Hsteps fuel) as [[H _]|H]; auto.
+  - split.
+    + intros fuel Hfuel. destruct (Hsteps fuel) as [[_ H]|H]; [lia|exact H].
+    + intros fuel b Hret. destruct (Hsteps fuel) as [[H _]|H];
+        rewrite Hret in H; [discriminate|injection H as ->].
+      apply window_bit_true.
+Qed.

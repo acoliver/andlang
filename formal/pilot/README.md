@@ -3,7 +3,8 @@
 This is the `byte_is` slice of [decision 4](../../docs/design/contract-pilot.md#4-export-and-replay),
 measured on `f394be48`. The [separate `same_bytes` slice](SameBytes.md)
 proves both the first recursive edge and the result of full execution.
-Neither slice proves `bytes_at`.
+The [`bytes_at` slice](BytesAt.md) links that generated `same_bytes` code
+and proves the body judgment (I), not the adequacy goal.
 
 ## Export and proof boundary
 

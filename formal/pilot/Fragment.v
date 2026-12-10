@@ -8,11 +8,13 @@ Inductive value := VBool (b : bool) | VInt (n : nat)
 Inductive op :=
 | Load (dst slot : nat) | GetSrc (dst slot : nat) | Store (slot src : nat)
 | Len (dst src : nat) | ByteAt (dst src index : nat)
+| Gt (dst a b : nat) | Ge (dst a b : nat)
 | Lt (dst a b : nat) | Eq (dst a b : nat) | Ne (dst a b : nat)
 | Not (dst src : nat) | ContractsOn (dst : nat)
 | CallEnsures (dst result index src byte : nat)
 | Le (dst a b : nat) | AddUsize (dst a b : nat) | SubUsize (dst a b : nat)
-| ConstUsize (dst : nat) (literal : N)
+| ConstUsize (dst : nat) (literal : N) | ConstBool (dst : nat) (literal : bool)
+| CallLinked (dst src index pattern offset : nat)
 | CallSelf (dst src index pattern offset : nat).
 Inductive term := Goto (target : nat) | Branch (test yes no : nat)
   | Ret (src : nat) | ContractFail | RequiresFail.
@@ -115,6 +117,12 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
               end
           | _, _ => invalid
           end
+      | Gt dst a b | Ge dst a b =>
+          match v a, v b with
+          | Some (VInt x), Some (VInt y) =>
+              write_bool dst (Some (match o with Gt _ _ _ => int_lt y x | _ => y <=? x end))
+          | _, _ => invalid
+          end
       | Lt dst a b =>
           match v a, v b with
           | Some (VInt x), Some (VInt y) => write_bool dst (Some (int_lt x y))
@@ -135,6 +143,7 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
       | ConstUsize dst n =>
           if (n <? usize_limit)%N then write dst (Some (VInt (N.to_nat n)))
           else invalid
+      | ConstBool dst b => write_bool dst (Some b)
       | Eq dst a b => write_bool dst (eq_value (v a) (v b))
       | Ne dst a b => write_bool dst (option_map negb (eq_value (v a) (v b)))
       | Not dst src =>
@@ -147,6 +156,12 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
           match v r, v i, v t, v b with
           | Some (VBool res), Some (VInt ix), Some (VText txt), Some (VInt byte) =>
               resume dst (call [VBool res; VInt ix; VText txt; VInt byte])
+          | _, _, _, _ => invalid
+          end
+      | CallLinked dst s i p k =>
+          match v s, v i, v p, v k with
+          | Some (VText src), Some (VInt index), Some (VText pat), Some (VInt off) =>
+              resume dst (call [VText src; VInt index; VText pat; VInt off])
           | _, _, _, _ => invalid
           end
       | CallSelf dst s i p k =>
@@ -194,7 +209,7 @@ Definition step_block (checks : bool) (call : list value -> outcome)
 (* Fuel bounds evaluation depth, not dynamic instruction count. A block's
    successor and its calls each have access to the remaining depth;
    a timeout propagates from a call, never becoming a boolean result. *)
-Fixpoint run_block (fuel : nat) (checks : bool) (helper : option code)
+Fixpoint run_block (fuel : nat) (checks : bool) (helper : option (code * bool))
     (recursive : bool) (f : code) (pc : nat) (s v : bank) : outcome :=
   match fuel with
   | 0 => Stopped Timeout
@@ -202,7 +217,7 @@ Fixpoint run_block (fuel : nat) (checks : bool) (helper : option code)
       let jump := run_block fuel' checks helper recursive f in
       let call := fun args =>
         match helper with
-        | Some p => start (run_block fuel' checks None false p) p args
+        | Some (p, rec) => start (run_block fuel' checks None rec p) p args
         | None => invalid
         end in
       let self :=
@@ -213,7 +228,11 @@ Fixpoint run_block (fuel : nat) (checks : bool) (helper : option code)
 
 Definition run (fuel : nat) (checks : bool) (helper : option code) (f : code)
     (args : list value) : outcome :=
-  start (run_block fuel checks helper false f) f args.
+  start (run_block fuel checks (option_map (fun p => (p, false)) helper) false f) f args.
+
+Definition run_linked (fuel : nat) (checks : bool) (callee f : code)
+    (args : list value) : outcome :=
+  start (run_block fuel checks (Some (callee, true)) false f) f args.
 
 Definition run_recursive (fuel : nat) (checks : bool) (f : code)
     (args : list value) : outcome :=

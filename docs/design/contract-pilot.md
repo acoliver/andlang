@@ -4,8 +4,9 @@ Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
 is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
 [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The [generated-Core pilot](../../formal/pilot/README.md) now covers
-`byte_is` and the [first-edge and full recursive `same_bytes` proofs](../../formal/pilot/SameBytes.md).
-The gate remains open for `bytes_at`, including its loop proof and weakened-contract witness.
+`byte_is`, the [first-edge and full recursive `same_bytes` proofs](../../formal/pilot/SameBytes.md),
+and the [`bytes_at` body (I)](../../formal/pilot/BytesAt.md). The gate remains
+open for `bytes_at` adequacy and the weakened-contract witness.
 
 ## What the gate asks
 
@@ -411,8 +412,12 @@ fixture still identical interpreted and compiled.
    preservation and strict decrease at that edge. A second goal runs fresh
    recursive frames and the actual return continuation and proves that the
    result is equality of the remaining byte slices, with a finite depth bound.
-   The `bytes_at` loop invariant and determined goal remain open.
-7. The report rows, and the spec change and fixture of decision 7.
+7. [`bytes_at`](../../formal/pilot/BytesAt.md) exports its complete cyclic
+   body and links the generated `same_bytes` code. Rocq proves the body
+   judgment (I) for both contract settings; the invariant is in Rocq, a
+   source gap. The determined goal is still open: there is no extracted
+   clause function for `bytes_at`.
+8. The report rows, and the spec change and fixture of decision 7, remain open.
 
 ## Not in the pilot
 

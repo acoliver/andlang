@@ -54,10 +54,10 @@ def extract(dump):
             args = (dst, int(lit[1]))
         if op == "RequiresFail":
             require(args == (clause,), "failure is not of the selected requires clause")
-            return (), "sem.desugar.panic"
+            return op, (), "sem.desugar.panic"
         check = CHECK_RULES.get(op)
         require(check is None or rule == check, f"{op}: unexpected check-site rule {rule}")
-        return args, check
+        return op, args, check
 
     body, source, sites = get_func(meta, rows, headers, fid, NAME, OWNER, SIG, OPS, TERMS, resolve)
     require(source < 2**32, "source ID out of range")

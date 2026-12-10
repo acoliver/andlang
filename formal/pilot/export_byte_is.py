@@ -74,7 +74,7 @@ def instruction(text, patterns, suffix):
     raise Unsupported(f"instruction or operands: {text!r}")
 
 
-def parse_function(rows, fid, name, owner, sig, ops, terms, resolve):
+def parse_function(rows, fid, name, owner, sig, ops, terms, resolve, validate=None):
     h = re.fullmatch(HEADER, rows[0])
     require(h and int(h[1]) == fid and h[2] == name, f"function header: {rows[0]!r}")
     params = tuple(f"s{i}" for i in range(len(sig)))
@@ -93,13 +93,13 @@ def parse_function(rows, fid, name, owner, sig, ops, terms, resolve):
         try:
             if re.fullmatch(r".*" + RULE, row[6:]):
                 op, args, rule = instruction(row[6:], ops, RULE)
-                args, check = resolve(op, args, rule)
+                op, args, check = resolve(op, args, rule)
                 if check:
                     f.sites.append(((block, offset), check))
                 current.append((op, args, rule))
             else:
                 op, args, _ = instruction(row[6:], terms, "")
-                args, check = resolve(op, args, None)
+                op, args, check = resolve(op, args, None)
                 if check:
                     f.sites.append(((block, offset), check))
                 f.blocks.append((current, (op, args)))
@@ -107,7 +107,7 @@ def parse_function(rows, fid, name, owner, sig, ops, terms, resolve):
         except Unsupported as exc:
             raise Unsupported(f"{owner} block {block}:{offset}: {exc}") from exc
     require(current is None and f.entry < len(f.blocks), f"{owner}: missing terminator or invalid entry")
-    validate_operands(f, sig)
+    (validate or validate_operands)(f, sig)
     return f, int(h[3])
 
 
@@ -164,8 +164,8 @@ def validate_op(op, a, state, written, f):
         state["s", dest] = read("v", src[0])
         return
     require(dest < f.values and dest not in written, f"{op}: invalid or duplicate v{dest}")
-    if op == "ConstUsize":
-        ty = "usize"  # The resolver has checked the referenced literal.
+    if op in ("ConstUsize", "ConstBool"):
+        ty = {"ConstUsize": "usize", "ConstBool": "bool"}[op]
     elif op == "Load":
         ty = read("s", src[0])
     elif op == "GetSrc":
@@ -181,12 +181,15 @@ def validate_op(op, a, state, written, f):
             "Len": (("text",), "usize"),
             "ByteAt": (("text", "usize"), "byte"),
             "Lt": (("usize", "usize"), "bool"),
+            "Gt": (("usize", "usize"), "bool"),
+            "Ge": (("usize", "usize"), "bool"),
             "Le": (("usize", "usize"), "bool"),
             "AddUsize": (("usize", "usize"), "usize"),
             "SubUsize": (("usize", "usize"), "usize"),
             "Not": (("bool",), "bool"),
             "ContractsOn": ((), "bool"),
             "CallEnsures": (("bool", "usize", "text", "byte"), "bool"),
+            "CallLinked": (("text", "usize", "text", "usize"), "bool"),
             "CallSelf": (("text", "usize", "text", "usize"), "bool"),
         }[op]
         require(len(src) == len(inputs), f"{op}: wrong arity")
@@ -213,9 +216,9 @@ def owner_id(meta, owner):
     return fid
 
 
-def get_func(meta, rows, headers, fid, name, owner, sig, ops, terms, resolve):
+def get_func(meta, rows, headers, fid, name, owner, sig, ops, terms, resolve, validate=None):
     start, end = one(((a, z) for a, z in zip(headers, headers[1:]) if rows[a].startswith(f"  fn {fid} ")), owner + " body")
-    f, source = parse_function(rows[start:end], fid, name, owner, sig, ops, terms, resolve)
+    f, source = parse_function(rows[start:end], fid, name, owner, sig, ops, terms, resolve, validate)
     sites = {}
     for r in meta:
         if r.startswith(f"  site {fid}:"):
@@ -252,11 +255,11 @@ def extract(dump):
         def resolve(op, args, rule):
             if op == "CallEnsures":
                 require(fid != helper and args[1] == helper, "call is not to the linked ensures helper")
-                return args[:1] + args[2:], rule  # The only helper in the Rocq program.
+                return op, args[:1] + args[2:], rule  # The only helper in the Rocq program.
             if op == "ContractFail":
                 require(fid != helper and args == (clause,), "failure is not of the linked ensures clause")
-                return (), "sem.desugar.panic"
-            return args, rule if op == "ByteAt" else None
+                return op, (), "sem.desugar.panic"
+            return op, args, rule if op == "ByteAt" else None
         return resolve
 
     body, source, body_sites = get_func(meta, rows, headers, parent, NAME, OWNER,

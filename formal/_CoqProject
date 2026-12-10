@@ -115,6 +115,10 @@ pilot/SameBytesProof.v
 pilot/SameBytesFullProof.v
 pilot/SameBytesAssumptions.v
 pilot/SameBytesFullAssumptions.v
+pilot/BytesAtSpec.v
+pilot/BytesAtCore.v
+pilot/BytesAtProof.v
+pilot/BytesAtAssumptions.v
 theories/FlagLink.v
 theories/FlagTransfer.v
 theories/FlagTransferAssumptions.v
