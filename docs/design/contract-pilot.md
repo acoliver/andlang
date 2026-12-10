@@ -3,9 +3,8 @@
 Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
 is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
-[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). Step 1 of the
-order of work is implemented, and the clause half of step 2. Nothing
-else is, except what a sentence marks as measured.
+[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The [generated-Core pilot](../../formal/pilot/README.md) now covers
+`byte_is`. The gate remains open for `bytes_at` and its recursive callee.
 
 ## What the gate asks
 
@@ -21,10 +20,10 @@ For `Lexer.byte_is` and `Lexer.bytes_at` in `compiler/src/lexer.and`:
   sections 2.1 and 2.3).
 
 The contracts are written and run (dcd44cd6): they are checked on every
-source file of the repository, and a wrong body fails them. Goals,
-replay and the witness are not started.
+source file of the repository, and a wrong body fails them. The `byte_is`
+proof below concerns the exported Core, not the source-to-Core translation.
 
-## What exists today
+## Initial measurements
 
 Measured on 127b6648, with both compilers built at fe5df4a0; the two
 differ only in `CONTRIBUTING.md`.
@@ -400,8 +399,12 @@ fixture still identical interpreted and compiled.
    alternative is either the actual result or fails the postcondition.
    These calls give no weak witness. They do not prove determination
    for other inputs, and `Lexer.bytes_at` is not yet observable.
-5. `formal/pilot/`: the fragment's semantics, the export, the freshness
-   test, and the goals of `byte_is`.
+5. [`formal/pilot/`](../../formal/pilot/README.md) exports the real `byte_is`
+   body and its linked `ensures.0` from the self-hosted Core dump. The
+   compiler suite regenerates the terms and compares bytes. Rocq proves
+   that the body returns the byte match without fault given sufficient
+   fuel, and that the predicate accepts exactly that result. This first
+   slice uses a two-function translator, not the general CLI of decision 4.
 6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the
    loop invariant and the determined goal.
 7. The report rows, and the spec change and fixture of decision 7.

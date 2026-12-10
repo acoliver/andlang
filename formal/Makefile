@@ -1,10 +1,10 @@
 ROCQ ?= rocq
-LOADPATH := -Q theories Core0
-SOURCES := $(shell grep -E '^theories/[^[:space:]]+\.v$$' _CoqProject)
-MODULES := $(patsubst theories/%.v,Core0.%,$(SOURCES))
+LOADPATH := $(shell grep '^-Q ' _CoqProject)
+SOURCES := $(shell grep -E '^(theories|pilot)/[^[:space:]]+\.v$$' _CoqProject)
+MODULES := $(patsubst pilot/%.v,ContractPilot.%,$(patsubst theories/%.v,Core0.%,$(SOURCES)))
 AUDITS := $(filter %Assumptions.v,$(SOURCES))
 
-.PHONY: all check source-audit
+.PHONY: all check check-pilot source-audit
 
 # Replay all project sources, even if compiled artifacts already exist.
 all: source-audit
@@ -35,3 +35,6 @@ check: all
 	@printf '%s\n' 'ROCQ CHECK $(MODULES)'
 	@$(ROCQ) check -silent $(LOADPATH) $(MODULES)
 	@printf '%s\n' 'Independent kernel replay passed'
+
+check-pilot:
+	@$(MAKE) check SOURCES="$(filter pilot/%,$(SOURCES))" MODULES="$(filter ContractPilot.%,$(MODULES))"

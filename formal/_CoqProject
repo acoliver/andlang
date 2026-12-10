@@ -1,4 +1,5 @@
 -Q theories Core0
+-Q pilot ContractPilot
 theories/Syntax.v
 theories/Memory.v
 theories/Semantics.v
@@ -101,3 +102,7 @@ theories/ExclusiveLastAssumptions.v
 theories/Callbacks.v
 theories/CallbackLink.v
 theories/CallbackLinkAssumptions.v
+pilot/Fragment.v
+pilot/ByteIsCore.v
+pilot/ByteIsProof.v
+pilot/ByteIsAssumptions.v

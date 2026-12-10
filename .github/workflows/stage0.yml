@@ -1,22 +1,23 @@
 name: stage0
 
-# Of formal/ only formal/cases is read here (stage0/tests/formal_cases.rs
-# runs its programs). The Rocq development has its own workflow
-# (formal.yml), which replays it, so a change to the proofs alone does not
-# start these jobs, and a stack of proof-only commits does not queue for
-# the macOS runners behind which compiler changes then wait. The patterns
-# are applied in order: everything, but not formal/, but formal/cases.
+# The Rocq development has its own replay workflow (formal.yml). Proof-only
+# changes do not start these jobs. The compiler suite needs formal/cases and
+# checks the freshness of the byte_is export, so include those inputs.
 on:
   push:
     paths:
       - "**"
       - "!formal/**"
       - "formal/cases/**"
+      - "formal/pilot/export_byte_is.py"
+      - "formal/pilot/ByteIsCore.v"
   pull_request:
     paths:
       - "**"
       - "!formal/**"
       - "formal/cases/**"
+      - "formal/pilot/export_byte_is.py"
+      - "formal/pilot/ByteIsCore.v"
 
 env:
   CARGO_TERM_COLOR: always
