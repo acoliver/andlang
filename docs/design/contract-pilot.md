@@ -3,9 +3,9 @@
 Status: design, adopted as D030 on 2026-12-08 by the compiler lead. It
 is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
-[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). Step 1 of the
-order of work is implemented, and the clause half of step 2. Nothing
-else is, except what a sentence marks as measured.
+[`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The [generated-Core pilot](../../formal/pilot/README.md) now covers
+`byte_is` and the [first self-call boundary of `same_bytes`](../../formal/pilot/SameBytes.md).
+The gate remains open for `bytes_at` and full recursive execution of its callee.
 
 ## What the gate asks
 
@@ -21,10 +21,10 @@ For `Lexer.byte_is` and `Lexer.bytes_at` in `compiler/src/lexer.and`:
   sections 2.1 and 2.3).
 
 The contracts are written and run (dcd44cd6): they are checked on every
-source file of the repository, and a wrong body fails them. Goals,
-replay and the witness are not started.
+source file of the repository, and a wrong body fails them. The `byte_is`
+proof below concerns the exported Core, not the source-to-Core translation.
 
-## What exists today
+## Initial measurements
 
 Measured on 127b6648, with both compilers built at fe5df4a0; the two
 differ only in `CONTRIBUTING.md`.
@@ -305,6 +305,11 @@ whether each returned true.
   the goal of decision 3, not by the search.
 - A run that ends in a refusal has no result, and is no witness.
 
+The [observed scalar calls](observed-calls.md) implementation covers
+free functions with supported `i64` and `bool` inputs and result. The
+outside replay checks both a weak witness and a rejected alternative.
+It does not yet cover the lexer's borrowed inputs.
+
 For the pilot the program is the compiler lexing a file, through the
 callers in `lex_strings.and` (D023 section 6.1), so the interpreter has
 to run the compiler (step 1 below).
@@ -375,17 +380,37 @@ fixture still identical interpreted and compiled.
    and the invariant of a type declared in another module. A generated
    call that checks an invariant has no written call position; the
    failure itself names the position in the invariant's declaration.
-3. Clause functions (decision 1).
-4. `--observe` and `--alternative` (decision 5); the weak witness of
-   the weakened contract, and none for the contract as written. Its
-   first test outside the compiler is `formal/cases/adequacy`: there
-   two bodies under one weak clause return 68 and 70, and observing
-   the call `charged(100, 30, 2)` with the alternative 70 must give
-   the same weak record from one body.
-5. `formal/pilot/`: the fragment's semantics, the export, the freshness
-   test, and the goals of `byte_is`.
-6. The goals of `same_bytes` and `bytes_at`, with `usize` bounds, the
-   loop invariant and the determined goal.
+3. Clause functions (decision 1). The core extracts read-only scalar
+   conditions in a user's own `requires` and `ensures`. A `predicate`
+   row links a specialized boolean function to its declaration clause.
+   The caller still decides whether contracts are enabled and reports
+   the clause failure. For `charged` and `waived`, only integer and
+   boolean slots are passed. A shared receiver's postcondition may
+   also read the length or a byte of a direct `str` field. The parent
+   passes the field once, not the receiver. `Lexer.byte_is` uses this
+   path: the byte read stays behind the predicate's bounds comparison.
+   `Lexer.bytes_at` still calls `same_bytes` and stays inline, as do
+   clauses with `old`, dynamic projections or unsupported calls.
+   Library and inherited checks retain their existing lowering.
+4. `--observe` and `--alternative` (decision 5). The outside replay in
+   `formal/cases/adequacy` observes `charged(100, 30, 2)` returning 68.
+   Its postcondition also accepts 70; the exact fee clause rejects it.
+   The interpreter also records the direct text field and scalar inputs
+   used by `Lexer.byte_is`, not the whole lexer. On `/**/ /` a false
+   alternative is either the actual result or fails the postcondition.
+   These calls give no weak witness. They do not prove determination
+   for other inputs, and `Lexer.bytes_at` is not yet observable.
+5. [`formal/pilot/`](../../formal/pilot/README.md) exports the real `byte_is`
+   body and its linked `ensures.0` from the self-hosted Core dump. The
+   compiler suite regenerates the terms and compares bytes. Rocq proves
+   that the body returns the byte match without fault given sufficient
+   fuel, and that the predicate accepts exactly that result. This first
+   slice uses a two-function translator, not the general CLI of decision 4.
+6. The separate `same_bytes` export includes the inline requires and
+   the actual self-call. Rocq proves pre-call safety and progress, and
+   preservation and strict decrease at that edge. Full recursive execution
+   and the `bytes_at` goals, including the loop invariant and determined
+   goal, remain open.
 7. The report rows, and the spec change and fixture of decision 7.
 
 ## Not in the pilot

@@ -250,7 +250,7 @@ impl Globals {
             .Str(s) => self.add_expr(ExprKind.Str(s.clone()), ty, span),
             .Unit => self.add_expr(ExprKind.Unit, ty, span),
             .Agg(vals) => self.aggregate_value(ty, vals[..], span),
-            .Ptr(_, _, _) => panic("a pointer is not a compile-time value"),
+            .Ptr(..) | .ObservedText(_) => panic("an interpreter reference is not a compile-time value"),
             .Variant(v, vals) => {
                 const eid = match ty {
                     .Enum(e) => e,

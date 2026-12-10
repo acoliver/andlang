@@ -596,6 +596,27 @@ tables. Exit predicates should observe bindings by name. A predicate that
 intentionally inspects list order can change its answer. No equivalence
 for arbitrary order-sensitive exit predicates is claimed.
 
+## Compare Core2 and graph call entry
+
+[CallEntry.v](theories/CallEntry.v) compares individual steps from a Core2
+call and a graph already at `Compute (Call ...)`. The source table is the
+graph table with entry PCs erased. The caller has no live graph names.
+Older stacks, regions, the failure oracle and the existing trace are arbitrary.
+
+- `reserve_pair` checks lookup and reservation. The relation keeps the exact
+  indexed entry even if two descriptors are identical.
+- `gather_pair` requires matching owned or view channels. Both machines reject
+  together or agree on the next argument state, suspension for the same
+  expression, or entry with the same extended store, layout and scope.
+- `resume_pair` assumes the argument delivered the same value and store.
+  `failure_iff` extracts rejection equivalence from any paired step.
+
+The stale-grant test injects an empty cell at activation to exercise the
+second liveness check. It makes no reachability claim. The proof stops at
+the entry PC, which may even lack code. Translating bodies, evaluating
+nested arguments between suspension and delivery, and relating saved
+continuations through return remain separate obligations.
+
 ## Carry cleanup across Core2 calls, returned views and receiver reservations
 
 [Model and proofs](theories/CallCases.v)
@@ -607,6 +628,22 @@ checks and return selection. The descriptor supplies the signature and
 locals. Graph code replaces its structured body and tail. This is a
 successor model alongside the earlier proofs. No translation theorem
 from structured Core2 or source is assumed.
+
+[OwnedReturn](theories/OwnedReturn.v) compares the two machines at an
+owned return after cleanup. A callee that promises an integer and returns
+unit reaches completion in Core2 when its caller discards the value.
+The corresponding graph fails at the pop. Changing only the declared
+result to unit makes the graph complete. This malformed example rules
+out extending exact agreement to arbitrary calls with this lowering.
+
+The graph resumes exactly when its shape check succeeds. Given the same
+saved signature, typed_delivery derives that check from Core2 control
+typing and proves that both pops retain the same store prefix satisfying
+the caller facts. typed_tail_pop derives this for an atomic return from
+the tail judgment, including the effects of evaluating the atom.
+A full simulation still has to relate the stacks and destinations, reach
+these states with matching stores, and account for any intervening
+cleanup. The examples use hand-written graphs.
 
 Return saves the result before draining reached jobs in each exited
 region. A returned view locks the advertised origins during cleanup,
@@ -622,6 +659,21 @@ The proof covers every reachable step, including cleanup. Wrong is
 excluded, normal returns satisfy the supplied postcondition and an
 abort must come from a panic or a failing hook. The invariant can
 describe unbounded stacks. The finite proof helper is only sufficient.
+[ViewReturn](theories/ViewReturn.v) compares a Core2 returned selector
+with the graph instruction through any number of nested regions with
+empty job lists. The graph checks all advertised origins before leaving
+those regions. Core2 checks the same requirement when constructing the
+caller scope. Even for malformed inputs, both reject or both resume with
+the same surviving store and scope. A typed source configuration rules
+out rejection and preserves source typing at the caller.
+
+The fixtures exercise a surviving view, a target lost when the callee
+frame is popped, and a missing second origin. Adding a deferred panic
+shows why the empty-job premise matters. These are return-point states.
+The proof assumes matching frame data and empty graph name tables, and
+stops before the caller executes. It does not establish reachability,
+relate the remaining continuations or certify a whole translation.
+
 The loop trace is an execution example. Nested call, returned-view
 and receiver examples also have certificates.
 
@@ -735,6 +787,10 @@ One unary proof serves two root sites and a recursive call with a reachable base
 
 [Proofs](theories/Modules.v)
 
+Both root sites call the same recursive entry. This example does not exercise mutual recursion between distinct bodies.
+
+[MissingBody](theories/MissingBody.v) removes the callee entry instruction while preserving its signature and both caller sites. The root proof still holds, but the missing entry makes the library premise false. The graph reaches Wrong, and graph safety rules out every whole-graph certificate for those entry facts.
+
 ## Track correlated drop flags across whole moves and joins
 
 Flags.closed strengthens the store information available to destruction with a separately checked refinement. It retains the original graph obligations. The refinement must hold on entry, permit each schedule and survive every successful ordinary transfer. Flags.prefixes proves safety for the existing Lifetime.observe including hook failure. The old Lifetime.closed remains sufficient when ordinary initialization facts alone suffice.
@@ -742,6 +798,17 @@ Flags.closed strengthens the store information available to destruction with a s
 For a hooked pair, one flag admits either both fields present or both absent at a join. The actual cells determine which schedule runs. Half-empty records are excluded by proof of preservation. Both a whole move into the result and a conditional move have certificates for arbitrary input integers and hook outcomes. Traces distinguish skip, destruction and abort. This is a semantic refinement obligation. Automatic flag inference, arbitrary temporary lifetimes and linking these refinements across independently checked functions remain open.
 
 [Proofs](theories/FlagCases.v)
+
+[HookBoundary](theories/HookBoundary.v) links two separately proved entries
+with the same signature. Both consume a record and return seven. One moves
+the whole parameter and the other moves its second field. Ordinary graph
+execution gives the same final store and result for both. Without a user
+hook, field destruction also completes.
+
+With a record hook, the field move rejects immediately. No closed drop
+refinement can admit that initial state. Independently, ordinary execution
+reaches pop with one live field, where the hook lacks permission. The hooked
+machine never reaches that pop. These are graph results for a fixed layout.
 
 ## Certify the deferred loop by induction at its header
 
@@ -757,7 +824,7 @@ The graph receives an already converted usize represented by a nonnegative integ
 
 ## Pin the ownership review cases and executor checks
 
-ReviewSuite collects 52 examples by review file, including the compiler lead's cases from #67 through #72, with the duplicate block examples shared. Reservation is observed before activation can mask the fault. Projection returns a nonexistent field to a caller that never reads it. Both have live neighbors. Further cases exercise a nonzero frame base, name isolation, repeated Last and invalid projections. ReviewDrops retains the counterexample for the original weak initialization facts. The README now explains the checked Last boundary. These are model regressions, with no production changes or mutation score claim.
+ReviewSuite collects 58 examples by review file, including the compiler lead's cases from #67 through #72, with the duplicate block examples shared. Reservation is observed before activation can mask the fault. Projection returns a nonexistent field to a caller that never reads it. Both have live neighbors. Out-of-range probes require rejection of an exclusively borrowed or missing root before a bounds panic can bypass Watch. Authorized roots produce the exact bounds payload. Further cases exercise a nonzero frame base, name isolation, repeated Last and invalid projections. ReviewDrops retains the counterexample for the original weak initialization facts. The README now explains the checked Last boundary. These are model regressions, with no production changes or mutation score claim.
 
 [Proofs](theories/ReviewSuite.v)
 
@@ -782,6 +849,60 @@ The caller supplies a finite list of receiver PCs. The graph checks membership, 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.
 
 This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
+
+[CaptureOrder](theories/CaptureOrder.v) checks two exclusive captures of
+the same type through two invocations with an explicit owned argument.
+Both orders certify. The first capture receives the argument and the
+second supplies the result. The execution theorems fix both the value
+and the surviving caller store for all integer contents and either order.
+The checked behavior is for this graph and its fixed lifted body.
+
+## Link drop flags across a take
+
+[FlagLink.v](theories/FlagLink.v) uses the signature and continuation
+obligations of Modular with a shared store refinement. Each local proof
+also establishes Flags.valid at its own states. This checks destruction
+permission and preservation across every ordinary successor, including
+push and pop. Linking yields Flags.closed, so the existing prefix theorem
+applies to execution with hooks. Ordinary certification alone is insufficient.
+
+[FlagTransfer.v](theories/FlagTransfer.v) proves the two sides separately.
+The caller moves its record into a take argument and accepts any integer
+result. The callee leaves the record live at return. While suspended, the
+caller slot is vacant and the callee slot is whole. The examples distinguish
+one hook followed by ordered destruction from a hook panic before pop.
+Allowing a half-live callee record at that pop contradicts permission.
+
+The example fixes the caller prefix, one call depth and a resolved hook
+layout. The prefix theorem excludes Wrong for arbitrary integer fields,
+fuel and hook failures. The exact traces are concrete tests. This supplies
+neither automatic flag inference nor a general source destruction theorem.
+
+## Resume a receiver after a child reborrow
+
+[ChildLast](theories/ChildLast.v) checks a mutable receiver passed through
+a real call. The child writes first. The receiver writes next. If the last
+read still needs the child, the receiver write conflicts. Otherwise the
+graph ends the child before that write, without leaving the block.
+
+`EndChild` handles one fresh grant in the innermost block with no queued
+jobs. It checks the newest grant index against the saved depth and current
+length. As with unwind, it relies on the saved outer scope installed by
+graph execution. It restores that scope with a vacant child name. Region
+and private view state stay installed. The dead name rejects every access.
+Each older name has exactly its original permissions, including enclosing
+restrictions. Repeated release and release with queued cleanup reject.
+
+For this fixed statement family, the final read determines the lifetime.
+Core2 expresses it by lexical nesting. The graph keeps the region open.
+For arbitrary integer inputs and writes, both executions reach the stated
+outcomes within 80 steps. Source completion is equivalent to existence of
+a graph certificate. A separate projected-field pair exercises overlapping
+writes. The retirement pair checks the writer mask during declared cleanup.
+
+This does not infer lifetimes over general control flow, release through
+queued jobs, translate dynamic receiver indexing, or establish frontend
+behavior for `FnBuilder.here`. The record examples are graph observations.
 
 ## Not modeled yet
 

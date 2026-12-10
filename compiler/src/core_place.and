@@ -342,6 +342,15 @@ impl Lower {
     pub fn projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const span = x.span
+        if self.predicate_helper is Some(_) && x.kind is .Field(base, field) {
+            ref recv = b.exprs.get(base)
+            if recv.kind is .Local(local) {
+                const v = self.fb.value()
+                const slot = self.predicate_slot(local, Some(field))
+                self.emit(CoreOp.Load(v, slot), span, Rule.Read)
+                return Ok(Out.Value(v))
+            }
+        }
         if place_in(b, e) is Some(p) {
             return self.read_place(g, src, b, p, span)
         }

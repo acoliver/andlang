@@ -269,7 +269,7 @@ impl Lower {
         self.by_address(b, params, g.holds_ref(ret))
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
+        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false, predicate: None, observed_ensures: None })
     }
 
     /// The body of a lifted closure: a scope owning its `take`

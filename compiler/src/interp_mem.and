@@ -19,6 +19,8 @@ import self.core.{Input, Step}
 import self.ir_types.{decode_variant_field}
 import self.value.{Value, Wide, Part, wide}
 
+import self.interp_observe.{Observation, Sample}
+
 /// What an allocation is: memory the program allocated, the slots of a
 /// running call, a static, or none of them any more.
 pub copy enum AllocKind { Freed, Memory, Frame, Static }
@@ -29,6 +31,11 @@ pub struct Heap {
     pub allocs: List[List[Value]]
     pub kinds: List[AllocKind]
     pub live: i64
+    pub observation: Observation?
+    pub samples: List[Sample]
+    pub observed_texts: List[String]
+    /// None in the guest; Some(failed) in a private predicate run.
+    pub probe: bool?
 }
 
 /// The memory a run starts with: each static of the program is an
@@ -44,7 +51,7 @@ pub fn new_heap(statics: [Value]) -> Heap {
         allocs.push(take cell)
         kinds.push(AllocKind.Static)
     }
-    Heap { allocs, kinds, live: 0 }
+    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None }
 }
 
 /// The address of static `k` of the program: allocation 0 is the null

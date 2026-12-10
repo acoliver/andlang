@@ -152,6 +152,7 @@ import self.core_site_dump
 import self.core_names
 import self.core_anchors
 import self.core_build
+import self.core_contract
 import self.core_lower
 import self.core_control
 import self.core_place
@@ -168,6 +169,8 @@ import self.core_num
 import self.interp_mem
 import self.interp_text
 import self.interp_host
+import self.interp_observe
+import self.interp_evidence
 import self.interp_main.{interp_command}
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
@@ -234,7 +237,11 @@ fn main() {
         process.exit(fmt.fmt_command(args[2..args.len()]))
     }
     if args.len() >= 3 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
-        process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
+        const status = dump_files(args[1].as_str(), args[2..args.len()])
+        if status != 0 {
+            process.exit(status)
+        }
+        return
     }
     const o = match parse_options(args[1..args.len()]) {
         Ok(o) => o,

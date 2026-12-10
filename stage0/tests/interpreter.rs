@@ -970,3 +970,6 @@ mod site_owners;
 
 #[path = "interpreter/check_sites.rs"]
 mod check_sites;
+
+#[path = "interpreter/scalar_clauses.rs"]
+mod scalar_clauses;

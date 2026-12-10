@@ -369,6 +369,8 @@ pub trait IntoIterator {
     fn into_iter(take self) -> Self.Iter
 }
 
+const FNV_PRIME: u64 = 1099511628211
+
 /// A hash function's state (`std.hash`): 64-bit FNV-1a. It is
 /// the same in every run, so programs are reproducible; `Map` and `Set`
 /// iterate in insertion order whatever the hashes are ([std.determinism]).
@@ -382,15 +384,18 @@ impl Hasher {
     }
 
     pub fn write_u8(mut self, b: u8) {
-        self.state = (self.state ^ (b as u64)).wrapping_mul(1099511628211)
+        self.state = (self.state ^ (b as u64)).wrapping_mul(FNV_PRIME)
     }
 
     pub fn write_u64(mut self, v: u64) {
+        // Fold the little-endian bytes without reloading the receiver per byte.
+        var state = self.state
         var x = v
         for _ in 0..8 {
-            self.write_u8(x as! u8)
+            state = (state ^ (x & 255)).wrapping_mul(FNV_PRIME)
             x = x >> 8
         }
+        self.state = state
     }
 
     /// The bytes, then a terminator, so `("ab", "c")` and `("a", "bc")`

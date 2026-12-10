@@ -5,7 +5,7 @@
 // ownership check; that is done on the checked IR before lowering. A
 // violation is a bug in the lowering, so it is reported instead of run.
 
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input, Step, Prim}
+import self.core.{CoreProgram, CoreFn, CoreEnsure, CoreBlock, CoreOp, CoreTerm, Input, Step, Prim}
 
 /// The problems of `p`, each naming the function and block.
 pub fn validate(p: CoreProgram) -> List[String] {
@@ -29,6 +29,16 @@ pub fn validate(p: CoreProgram) -> List[String] {
 fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) {
     if f.anchor as usize >= p.anchors.len() {
         problems.push("fn {i}: anchor {f.anchor} does not exist")
+    }
+    if f.predicate is Some(c) && c.index as usize >= p.clauses.len() {
+        problems.push("fn {i}: predicate clause {c.index} does not exist")
+    }
+    if f.observed_ensures is Some(checks) {
+        for c in checks {
+            if !valid_ensure(p, f, c) {
+                problems.push("fn {i}: invalid observed ensures predicate {c.target}")
+            }
+        }
     }
     if f.entry as usize >= f.blocks.len() {
         problems.push("fn {i}: entry block {f.entry} does not exist")
@@ -67,11 +77,41 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
             const here = "{at} op {k}"
             validate_op(p, f, here.as_str(), op, mut defined, mut problems)
         }
-        if blk.term is .ContractFail(_, c, _) && c as usize >= p.clauses.len() {
-            problems.push("{at}: clause {c} does not exist")
+        if blk.term is .ContractFail(_, c, _) && c.index as usize >= p.clauses.len() {
+            problems.push("{at}: clause {c.index} does not exist")
         }
         validate_term(f, at.as_str(), blk, defined[..], mut problems)
     }
+}
+
+fn valid_ensure(p: CoreProgram, parent: CoreFn, c: CoreEnsure) -> bool {
+    if c.target as usize >= p.fns.len() {
+        return false
+    }
+    ref predicate = p.fns[c.target as usize]
+    if predicate.source != parent.source || predicate.env {
+        return false
+    }
+    if c.captures.len() != predicate.params.len() || c.result >= parent.slots || parent.params[..].contains(c.result) {
+        return false
+    }
+    for (k, capture) in c.captures.enumerate() {
+        if capture.local >= parent.slots || predicate.params[k] != k as! u32 {
+            return false
+        }
+        if capture.field is Some(_) && (capture.local != 0 || !(capture.ty is .Str) || capture.local == c.result) {
+            return false
+        }
+        for prev in c.captures[0..k] {
+            if prev.local == capture.local && prev.field == capture.field {
+                return false
+            }
+        }
+    }
+    if predicate.predicate is Some(id) && id.index as usize < p.clauses.len() {
+        return id.index == c.clause.index && p.clauses[id.index as usize].kind is .Ensures
+    }
+    false
 }
 
 /// What a primitive names exists: the function of a function value
