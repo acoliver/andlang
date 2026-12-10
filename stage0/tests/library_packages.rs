@@ -21,6 +21,16 @@ fn self_hosted() -> &'static Path {
     EXE.get_or_init(|| fixtures::build_stage1("andlang-libpkg-stage1"))
 }
 
+#[test]
+fn std_modules_and_prelude_keep_build_configuration_under_test() {
+    let status = Command::new("python3")
+        .arg(fixtures::root().join("tools/test_std_cfg.py"))
+        .arg(self_hosted())
+        .status()
+        .unwrap();
+    assert!(status.success(), "std configuration probe: {status}");
+}
+
 fn stage0() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_andlang"))
 }
