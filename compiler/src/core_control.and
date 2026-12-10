@@ -7,7 +7,7 @@ import self.types.{Ty, IntTy}
 import self.ir.{Block, Expr, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, CoreClause, Site, Rule, Lit, Prim, Input, Step}
+import self.core.{CoreOp, CoreTerm, CoreClause, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
 import self.value.{wide}
 import self.core_place.{Located}
@@ -35,7 +35,7 @@ impl Lower {
             .ContractFail(side, text, function) => {
                 const (c, file) = self.clause(g, src, b, e, text.as_str())?
                 // The failure is reported in the clause's file.
-                const site = Site { file: self.file(src, file), span, rule: Rule.Panic }
+                const site = self.fb.origin.site(self.file(src, file), span, Rule.Panic)
                 self.fb.finish(CoreTerm.ContractFail(side, c, function.clone()), site)
                 Ok(Out.Never)
             },

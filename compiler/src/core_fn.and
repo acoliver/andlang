@@ -11,7 +11,8 @@ import self.types.{Ty, IntTy}
 import self.ir.{Expr, CallArg, LocalKind}
 import self.emit_types.{param_by_pointer}
 import self.body.{Body}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, fn_decl}
+import self.diag.{line_col}
 import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Input, Step}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Out, Unsupported, Pending}
@@ -49,13 +50,25 @@ impl Lower {
             }
             ptrs.push(self.capture_ptr(c.0, span))
         }
-        self.pending.push(Pending.Closure(self.cur_fn, e))
-        const lifted = (self.pending.len() - 1) as! u32
+        const lifted = self.closure_body(e)
         var here = List[u32].new()
         for v in ptrs {
             here.push(self.fb.here(v, span))
         }
         Ok(Out.Value(self.compute(Prim.FnValue(lifted), here[..], span, Rule.Call)))
+    }
+
+    /// A deferred expression can be lowered on several exits. Reuse its
+    /// lifted code, but not the environment built at each creation. The
+    /// expression id is local to one checked function instance.
+    fn closure_body(mut self, e: Id[Expr]) -> u32 {
+        for (k, p) in self.pending.enumerate() {
+            if p is .Closure(i, id) && i == self.cur_fn && id.index() == e.index() {
+                return k as! u32
+            }
+        }
+        self.pending.push(Pending.Closure(self.cur_fn, e))
+        (self.pending.len() - 1) as! u32
     }
 
     /// A pointer to local `id`: the address of its slot, or of the place
@@ -199,6 +212,22 @@ impl Lower {
         }
     }
 
+    /// Name a lifted body from the lexical expression, not the order of
+    /// pending functions. For a closure inside an inherited clause the
+    /// position belongs to the trait declaration, not the checking impl.
+    pub fn closure_owner(self, g: Globals, src: Sources, b: Body, e: Id[Expr], origin: usize) -> String {
+        const i = self.cur_fn
+        ref info = g.fns[origin]
+        const base = fn_decl(src, info.decl, info.member).sig_span.start
+        const span = b.exprs.get(e).span
+        const text = src.texts[info.decl.file as usize].as_str()
+        const (line, col) = line_col(text, span.start)
+        const (start, _) = line_col(text, base)
+        const owner = g.site_fn_name(src, i)
+        const pos = "+{line - start}:{col}/{span.end - span.start}"
+        if origin == i { "{owner}.closure{pos}" } else { "{owner}.closure{pos} of {g.clause_owner(src, origin)}" }
+    }
+
     /// A closure's body as a function: the environment, then the
     /// parameters; each captured local is reached through its pointer.
     pub fn lifted(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[CoreFn, Unsupported] {
@@ -240,7 +269,7 @@ impl Lower {
         self.by_address(b, params, g.holds_ref(ret))
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: self.cur_fn as! u32, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
+        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false })
     }
 
     /// The body of a lifted closure: a scope owning its `take`
@@ -251,9 +280,8 @@ impl Lower {
         for p in params {
             self.scope_add(g, b, p)
         }
-        const td = self.push_temps()
-        const out = self.expr(g, src, b, body)?
-        if out is .Never || !self.close(g, src, b, td, b.exprs.get(body).span)? || !self.close(g, src, b, depth, end)? {
+        const out = self.block_tail(g, src, b, body)?
+        if out is .Never || !self.close(g, src, b, depth, end)? {
             return Ok(())
         }
         match out {

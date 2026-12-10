@@ -11,6 +11,22 @@ Proof.
   - apply in_app_or in H. destruct H as [H|H]; apply in_map_iff in H;
       destruct H as [p [<- E]]; simpl; auto.
 Qed.
+Theorem selection_for : forall bind n p i q t go,
+  match select_with bind n p i q t go with
+  | Panic r => Panics.defined r /\ r = Panics.BadIndex i (length (elements t))
+  | Next k => N.to_nat i < length (elements t) /\
+      exists fs, nth_error (elements t) (N.to_nat i) = Some fs /\
+        get_fields t fs = Some int_ty /\ k = go (Jobs [bind n p fs] [] (At q))
+  | _ => False
+  end.
+Proof.
+  intros. unfold select_with. destruct (N.ltb_spec i (N.of_nat (length (elements t)))).
+  - destruct (nth_error (elements t) (N.to_nat i)) eqn:E.
+    + split; [lia|]. eexists. split; [reflexivity|]. split;
+        [apply element_int; eapply nth_error_In; exact E|reflexivity].
+    + apply nth_error_None in E. lia.
+  - split; [assumption|reflexivity].
+Qed.
 Theorem selection_exact : forall n p i q t go,
   match select n p i q t go with
   | Panic r => Panics.defined r /\ r = Panics.BadIndex i (length (elements t))
@@ -19,14 +35,7 @@ Theorem selection_exact : forall n p i q t go,
         get_fields t fs = Some int_ty /\ k = go (Jobs [Watch n p fs] [] (At q))
   | _ => False
   end.
-Proof.
-  intros. unfold select. destruct (N.ltb_spec i (N.of_nat (length (elements t)))).
-  - destruct (nth_error (elements t) (N.to_nat i)) eqn:E.
-    + split; [lia|]. eexists. split; [reflexivity|]. split;
-        [apply element_int; eapply nth_error_In; exact E|reflexivity].
-    + apply nth_error_None in E. lia.
-  - split; [assumption|reflexivity].
-Qed.
+Proof. exact (selection_for Watch). Qed.
 
 Definition first := graph
   [Open Exit.Block 1; Eval (Atom (Lit (int_val 0))) (IndexInto 0 x 2);

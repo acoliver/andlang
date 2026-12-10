@@ -142,8 +142,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
-    assert_eq!(same + pending + slow.len(), 557, "applicable run fixtures");
-    assert_eq!(same, 542, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 558, "applicable run fixtures");
+    assert_eq!(same, 543, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -925,3 +925,48 @@ fn builds_match(dir: &str, levels: &[&[&str]]) -> usize {
     });
     compared.iter().sum()
 }
+
+/// A defer builds its closures on either exit, but the two exits refer to
+/// the same lifted code. Neither another expression nor another generic
+/// instance may share those bodies.
+#[test]
+fn deferred_closure_bodies_are_per_expression_and_instance() {
+    let root = fixtures::root();
+    let out = Command::new(compiler())
+        .current_dir(&root)
+        .args(["core", "--error-format=short", "tests/run/closure/deferred_closures.and"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", fixtures::show(&out.stderr));
+    let dump = String::from_utf8(out.stdout).unwrap();
+    let mut instances = Vec::new();
+    let mut bodies = std::collections::BTreeMap::new();
+    for function in dump.split("\n  fn ").skip(1) {
+        let (header, ops) = function.split_once('\n').unwrap();
+        let mut fields = header.split_whitespace();
+        let (id, name, source) = (fields.next().unwrap(), fields.next().unwrap(), fields.next().unwrap());
+        if name.ends_with(".closure") {
+            bodies.insert(id, source);
+        } else if name.starts_with("visit.g") {
+            let targets: Vec<_> = ops
+                .lines()
+                .filter_map(|line| line.split_once(" = fn_value.f"))
+                .map(|(_, tail)| tail.split_once('(').unwrap().0)
+                .collect();
+            instances.push((source, targets));
+        }
+    }
+    assert_eq!((instances.len(), bodies.len()), (2, 4), "{dump}");
+    for (source, ids) in instances {
+        assert_eq!(ids.len(), 4);
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(ids[..2], ids[2..]);
+        assert!(ids.iter().all(|id| bodies.get(id) == Some(&source)));
+    }
+}
+
+#[path = "interpreter/site_owners.rs"]
+mod site_owners;
+
+#[path = "interpreter/check_sites.rs"]
+mod check_sites;

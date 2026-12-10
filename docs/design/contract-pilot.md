@@ -233,10 +233,12 @@ in the middle of its function.
   that is accepted, since such an edit makes the function's evidence
   stale whatever its sites are called.
 
-`andlang core` prints both (check sites: not yet). They are the
-identities of section 2.4 of
-the plan for this fragment; the form that crosses packages is decided
-with the `.andi` formats in v0.3.
+`andlang core` prints both. A `site` row starts with its function, block
+and operation offset (the terminator follows the last operation). Those
+numbers locate it in this dump; the quoted name is its identity. The
+counter starts at `#0` and is printed only for repeated keys. These are
+the identities of section 2.4 of the plan for this fragment. The form
+that crosses packages is decided with the `.andi` formats in v0.3.
 
 ### 3. A goal is a statement about runs of the core
 
@@ -366,10 +368,13 @@ fixture still identical interpreted and compiled.
    drops through which the panic propagates. A missing mark is invalid
    core (status 70), not a program panic (status 101). This does not
    change the source location reported to the program.
-   Not done: names for those sites, as decision 2 specifies them:
-   printed by `andlang core`, with a test that an edit above a function
-   changes none of its identities and a test of the anchor rule on an
-   inherited clause and on an invariant of another module.
+   The `owner` rows of the core dump name functions and instances;
+   closures add their position relative to the enclosing declaration.
+   The `site` rows name marked operations and terminators. Their tests
+   move declarations independently, including an inherited trait clause
+   and the invariant of a type declared in another module. A generated
+   call that checks an invariant has no written call position; the
+   failure itself names the position in the invariant's declaration.
 3. Clause functions (decision 1).
 4. `--observe` and `--alternative` (decision 5); the weak witness of
    the weakened contract, and none for the contract as written. Its

@@ -1,0 +1,18 @@
+// spec: expr.closure, stmt.defer
+// since: v0.09
+// stdout: 10 -10\n13 -7\n15 -5\n0 2 1\n
+fn visit[T](n: i64, xs: [T]) -> usize {
+    defer {
+        const add = (k: i64) => n + k
+        const sub = (k: i64) => n - k
+        println("{add(10)} {sub(10)}")
+    }
+    if n == 0 { return 0 }
+    xs.len()
+}
+
+fn main() {
+    const a = [4, 5]
+    const b = [true]
+    println("{visit(0, a[..])} {visit(3, a[..])} {visit(5, b[..])}")
+}

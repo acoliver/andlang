@@ -13,6 +13,13 @@ pub fn validate(p: CoreProgram) -> List[String] {
     if p.entry as usize >= p.fns.len() {
         problems.push("entry function {p.entry} does not exist")
     }
+    for (i, a) in p.anchors.enumerate() {
+        if a.file as usize >= p.files.len() {
+            problems.push("anchor {i}: file {a.file} does not exist")
+        } else if a.start > p.files[a.file as usize].text.len() {
+            problems.push("anchor {i}: declaration outside file {a.file}")
+        }
+    }
     for (i, f) in p.fns.enumerate() {
         validate_fn(p, i, f, mut problems)
     }
@@ -20,6 +27,9 @@ pub fn validate(p: CoreProgram) -> List[String] {
 }
 
 fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) {
+    if f.anchor as usize >= p.anchors.len() {
+        problems.push("fn {i}: anchor {f.anchor} does not exist")
+    }
     if f.entry as usize >= f.blocks.len() {
         problems.push("fn {i}: entry block {f.entry} does not exist")
     }
@@ -34,6 +44,15 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
             problems.push("{at}: {blk.sites.len()} sites for {blk.ops.len()} operations and a terminator")
         }
         for s in blk.sites {
+            const anchor = s.anchor.unwrap_or(f.anchor) as usize
+            if anchor >= p.anchors.len() {
+                problems.push("{at}: site anchor {anchor} does not exist")
+            } else if s.naming_span() is Some(span) {
+                const file = p.anchors[anchor].file as usize
+                if file < p.files.len() && (span.end < span.start || span.end > p.files[file].text.len()) {
+                    problems.push("{at}: naming span outside file {file}")
+                }
+            }
             if s.file as usize >= p.files.len() {
                 problems.push("{at}: file {s.file} does not exist")
             }

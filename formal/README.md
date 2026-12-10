@@ -630,13 +630,33 @@ signatures, outcome law and source correspondence still need independent
 justification. Lexical scopes, event-only hooks and fixed store trees
 remain limitations of this step. No release gate is claimed.
 
+## Translate structured Core2 statements into the graph
+
+[Translation](theories/LowerCore.v), [simulation](theories/CoreBridge.v) and [examples](theories/BridgeCases.v)
+
+LowerCore.build translates a call-free fragment of the actual Core2 statement syntax into a finite CallGraph. It handles atomic evaluation and assignment, sequencing, conditionals, while loops and lexical borrows. Calls and returned views explicitly fail translation, even in dead branches. The layout proof checks every emitted successor against the structured statement and its continuation.
+
+CoreBridge.simulate compares Core2.advance and Effects.observe. A finite source failure reaches graph Wrong. A finite source completion reaches graph Done with the same store, a unit result and an empty trace. The proof allows different step counts. It has no loop trip bound. CoreBridge.source_safety transfers a graph certificate back to every reachable source configuration from matching entry facts, including prefixes of nonterminating runs.
+
+BridgeCases certifies a generated loop by restoring its header invariant after a mutable borrow. The theorem rules out source failure for every matching initial store. A second loop writes under a shared borrow. Its source failure excludes every graph certificate for those entry facts.
+
+[ReflectCore](theories/ReflectCore.v) proves the converse. For every successfully translated statement and initial store, exact_outcomes equates finite graph observations with reachable source outcomes. This excludes extra failures, stores and traces. The proof inducts on graph fuel. When sequencing or resuming a continuation takes zero graph steps, a second measure counts pending sequence work and strictly decreases.
+
+The no_terminal corollary equates exhaustion of **every** graph budget with absence of a reachable source result or failure. Exhausting one budget proves no such thing. The spin_forever example proves this for a constant true loop whose body sequences two skips. These results compare terminal behavior only. They do not decide termination, equate intermediate states or construct certificates from safe executions.
+
+Calls, argument evaluation across frames, returned selectors, translation of Core2 typing derivations, destruction traces and the surface compiler remain open.
+
 ## Check last use across calls, aliases and deferred reads
 
 [Model and proofs](theories/LastCases.v)
 
 [Live](theories/Live.v) gives shared local views stable identities.
 Watch protects an anchor and selects a projection. Alias copies both.
-Last removes just that binding. Touch and ReadNamed require a remaining
+Last is an instruction of the graph. The model checks a claimed last use and
+does not infer one. A premature Last fails at the later use. Omitting a
+needed Last retains protection and can reject more programs. Soundness
+therefore does not depend on the liveness analysis, provided lowering
+preserves each use and its identity. Last removes just that binding. Touch and ReadNamed require a remaining
 binding. The graph carries these names across region exits without
 restoring an obsolete snapshot. A deferred use is checked when drained.
 A saved view needs a distinct live identity through cleanup.
@@ -656,6 +676,18 @@ Typed neighbors show a loan may actually end. These are lowered shapes.
 No source checker or inference of Last is supplied. Existing lexical
 grants remain available for exclusive authority, reborrows and returned
 selectors. Shortening those grants in general needs further work.
+
+## Lower an optional pattern with a borrowed or copied payload
+
+[Source semantics, lowering and proofs](theories/PatternLowering.v)
+
+PatternLowering gives a small source semantics and an executable lowering for the common successful arm of an optional pattern in #35. A tag test selects the arm. A numeric binding takes a snapshot. A non-copy binding borrows the entire matched place and selects the payload. The generated graph releases that loan after the read. The other arm skips the binding.
+
+For every input, replacement and scratch value, agrees checks the observed value, final slots or conflict against the source semantics. exact_acceptance proves that a certificate exists exactly for legal arms in this fragment. Even replacing a borrowed value with identical bits invalidates the old generation. The general live_root and live_move lemmas exclude overlapping changes while the root remains in the origin table. A separate example rejects a mutable call even when its body does nothing.
+
+Two counterexamples matter for the eventual frontend proof. Inventing a copy yields a certifiable graph for a source conflict. Protecting only the payload allows a tag write. The checker therefore needs evidence for both the payload type and the matched root.
+
+The fragment has one optional binding, one observation and one replacement in either order. It models owned content as an opaque integer token and pads the inactive field. It assumes the source type classification and normalization of the two surface forms. Nested patterns, heap representation, arbitrary arm bodies and production lowering remain open.
 
 ## Schedule destruction from live slots in the call machine
 
@@ -722,6 +754,34 @@ The invariant at PC 6 retains the initialized slot, outer defer and opaque retur
 The graph receives an already converted usize represented by a nonnegative integer. A raw negative is a malformed graph input. Width and conversion are frontend obligations. Selection and the panic payload use binary naturals. Only an in-range offset is converted to unary for list lookup. The converted 64-bit maximum now produces the same ordinary bounds panic as the language, without constructing a unary integer of that size. Older natural-index machines inject their offsets losslessly into the same reason.
 
 [Proofs](theories/Usize.v)
+
+## Pin the ownership review cases and executor checks
+
+ReviewSuite collects 52 examples by review file, including the compiler lead's cases from #67 through #72, with the duplicate block examples shared. Reservation is observed before activation can mask the fault. Projection returns a nonexistent field to a caller that never reads it. Both have live neighbors. Further cases exercise a nonzero frame base, name isolation, repeated Last and invalid projections. ReviewDrops retains the counterexample for the original weak initialization facts. The README now explains the checked Last boundary. These are model regressions, with no production changes or mutation score claim.
+
+[Proofs](theories/ReviewSuite.v)
+
+## Checked last use for exclusive local views
+
+[Proofs and examples](theories/ExclusiveLast.v)
+
+WatchMut acquires a private writer for a frame-local owner. IndexMut uses the same evaluated unsigned selection and bounds proof as IndexInto. A projected writer protects its whole anchor. Ordinary owner access, moves, borrowing, cleanup and descendant calls see the exclusive mask. SetMut and ReadMut remove only their own token for one permission check. LastMut releases it without changing lexical scope. Shared and exclusive names occupy separate namespaces.
+
+ExclusiveLast proves exclusion for ordinary authorization and for every other writer during private access. It certifies an indexed update and a later mutable call on the same owner after release. Omitting release before reservation, ending before a write and ending before a deferred use each rule out every certificate for their example. Disjoint writers can end out of order.
+
+These are explicit graph identities. Lowering must preserve each use and distinguish successive bindings. This covers local owner roots, scalar reads and writes of supplied values. General exclusive reborrows through grants, transferring writer identities, full expression destinations, inference and source correspondence remain open.
+
+## Passing a borrowed callback to a function
+
+[Capture and receiver checks](theories/Callbacks.v) and [modular comparator](theories/CallbackLink.v)
+
+PassCallback supplies a lifted function index and borrowed captures to a receiver. The immediate return edge carries the target and capture count. ApplyCallback forwards the leading grants in order, then the explicit arguments. Each invocation uses normal reservation, activation, cleanup and return checks. Both functions must return owned values. A closure cannot be stored as a value in this fragment.
+
+The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
+
+Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.
+
+This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
 
 ## Not modeled yet
 

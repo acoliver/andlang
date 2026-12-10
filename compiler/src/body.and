@@ -103,6 +103,17 @@ pub struct Body {
 }
 
 impl Body {
+    /// The source clause of a lifted expression, if it is inside a check.
+    pub fn expr_clause(self, e: Id[Expr]) -> ClauseCheck? {
+        const origin = self.exprs.get(e).origin
+        for c in self.clause_checks {
+            if c.first_expr <= origin && origin < c.end_expr {
+                return Some(c)
+            }
+        }
+        None
+    }
+
     /// The clause check whose failure is the expression `e`.
     pub fn clause_check(self, e: Id[Expr]) -> ClauseCheck? {
         for c in self.clause_checks {
@@ -177,7 +188,8 @@ impl Globals {
     }
 
     pub fn add_expr(mut self, take kind: ExprKind, ty: Ty, span: Span) -> Id[Expr] {
-        self.body.exprs.add(Expr { kind, ty, span })
+        const origin = self.body.exprs.len()
+        self.body.exprs.add(Expr { kind, ty, span, origin })
     }
 
     pub fn add_block(mut self, take b: Block) -> Id[Block] { self.body.blocks.add(take b) }

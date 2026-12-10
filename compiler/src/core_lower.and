@@ -16,11 +16,11 @@ import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
 import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
-import self.core_build.{FnBuilder, new_builder}
+import self.core_build.{FnBuilder, SiteOrigin, local_origin, new_builder}
 import self.core_place.{held, WriteBack, Located}
 import self.core_fn.{borrowed_by_address}
 import self.value.{wide, signed, bits, Value}
@@ -29,6 +29,7 @@ import self.value.{wide, signed, bits, Value}
 pub struct Unsupported {
     pub span: Span
     pub what: String
+    pub origin: SiteOrigin
 }
 
 /// What evaluating an expression leaves: a value, nothing (`()`), or no
@@ -65,6 +66,13 @@ pub struct Lower {
     /// The checked file of each of the core program's files.
     pub file_ids: List[u32]
     pub files: List[SourceFile]
+    /// Checked file indices until the anchors are transferred to CoreProgram.
+    pub anchors: List[CoreAnchor]
+    /// External anchors keyed by (is struct, checked declaration index).
+    pub clause_anchors: Map[(bool, u32), u32]
+    /// Naming provenance indexed by original expression in the current body.
+    pub expr_origins: List[SiteOrigin]
+    pub fn_anchor: u32
     /// The function being lowered, and its blocks.
     pub cur_fn: usize
     pub fb: FnBuilder
@@ -86,7 +94,7 @@ pub struct Lower {
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> CoreProgram {
-    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new() }
+    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new() }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -99,7 +107,8 @@ pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Co
         .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
         _ => None,
     }
-    CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), statics: std.mem.replace(mut cx.static_vals, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error, args: List.new(), clauses: std.mem.replace(mut cx.clauses, List.new()) }
+    const anchors = cx.take_anchors(src)
+    CoreProgram { fns, anchors, lits: std.mem.replace(mut cx.lits, List.new()), statics: std.mem.replace(mut cx.static_vals, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error, args: List.new(), clauses: std.mem.replace(mut cx.clauses, List.new()) }
 }
 
 /// The name of an expression kind, for a refusal.
@@ -165,7 +174,7 @@ pub fn text_builtin(n: str) -> bool {
 
 impl Lower {
     pub fn refuse(self, span: Span, what: str) -> Unsupported {
-        Unsupported { span, what: what.to_string() }
+        Unsupported { span, what: what.to_string(), origin: self.fb.origin }
     }
 
     /// Pending function `k` as a core function. One with a form the
@@ -178,6 +187,8 @@ impl Lower {
             .Closure(i, e) => (i, Some(e)),
         }
         self.cur_fn = i
+        self.fb.origin = local_origin()
+        self.prepare_anchors(g, src, bodies[i], closure)
         var made = match closure {
             None => self.function(g, src, bodies, i),
             Some(e) => match bodies[i] {
@@ -211,20 +222,20 @@ impl Lower {
             params.push(s as! u32)
         }
         var sites = List[Site].new()
-        sites.push(Site { file: self.file(src, g.fns[i].decl.file), span: u.span, rule: Rule.Jump })
+        sites.push(u.origin.site(self.file(src, g.fns[i].decl.file), u.span, Rule.Jump))
         var blocks = List[CoreBlock].new()
         blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
-        CoreFn { source: i as! u32, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false }
+        CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false }
     }
 
     pub fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
-        const site = Site { file: self.fb.file, span, rule }
-        self.fb.op(take op, take site)
+        const site = self.fb.origin.site(self.fb.file, span, rule)
+        self.fb.op(take op, site)
     }
 
     pub fn end(mut self, take term: CoreTerm, span: Span, rule: Rule) {
-        const site = Site { file: self.fb.file, span, rule }
-        self.fb.finish(take term, take site)
+        const site = self.fb.origin.site(self.fb.file, span, rule)
+        self.fb.finish(take term, site)
     }
 
     /// The core index of checked function `i`, lowered later if it has
@@ -314,7 +325,7 @@ impl Lower {
         }
         const blocks = self.fb.take_blocks()
         const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
-        Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
+        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
     }
 
     /// A block, a scope: its statements, each with its temporaries, then
@@ -347,16 +358,19 @@ impl Lower {
             }
         }
         match blk.tail {
-            Some(e) => {
-                const td = self.push_temps()
-                const out = self.expr(g, src, b, e)?
-                if out is .Never || !self.close(g, src, b, td, b.exprs.get(e).span)? {
-                    return Ok(Out.Never)
-                }
-                Ok(out)
-            },
+            Some(e) => self.block_tail(g, src, b, e),
             None => Ok(Out.Unit),
         }
+    }
+
+    /// The tail value and its cleanup have the same checked origin.
+    pub fn block_tail(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        const saved = self.enter_expr(b, e)
+        const td = self.push_temps()
+        const out = self.expr_here(g, src, b, e)?
+        const done = !(out is .Never) && self.close(g, src, b, td, b.exprs.get(e).span)?
+        self.fb.origin = saved
+        Ok(if done { out } else { Out.Never })
     }
 
     pub fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
@@ -364,11 +378,14 @@ impl Lower {
             .Expr(e) => Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit }),
             .Let(id, init) => {
                 if init is Some(e) {
-                    const span = b.exprs.get(e).span
-                    match self.expr(g, src, b, e)? {
-                        .Value(v) => self.store(id, v, span, Rule.Let),
-                        .Unit => {},
-                        .Never => return Ok(Out.Never),
+                    const saved = self.enter_expr(b, e)
+                    const out = self.expr_here(g, src, b, e)?
+                    if out is .Value(v) {
+                        self.store(id, v, b.exprs.get(e).span, Rule.Let)
+                    }
+                    self.fb.origin = saved
+                    if out is .Never {
+                        return Ok(Out.Never)
                     }
                 }
                 // Declared without a value, it holds `()` until assigned.
@@ -469,6 +486,13 @@ impl Lower {
     }
 
     pub fn expr(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        const saved = self.enter_expr(b, e)
+        const out = self.expr_here(g, src, b, e)
+        self.fb.origin = saved
+        out
+    }
+
+    fn expr_here(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const (ty, span) = (x.ty, x.span)
         if !(held(g, ty) || ty is .Never) {
