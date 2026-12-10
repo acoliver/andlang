@@ -766,6 +766,10 @@ One unary proof serves two root sites and a recursive call with a reachable base
 
 [Proofs](theories/Modules.v)
 
+Both root sites call the same recursive entry. This example does not exercise mutual recursion between distinct bodies.
+
+[MissingBody](theories/MissingBody.v) removes the callee entry instruction while preserving its signature and both caller sites. The root proof still holds, but the missing entry makes the library premise false. The graph reaches Wrong, and graph safety rules out every whole-graph certificate for those entry facts.
+
 ## Track correlated drop flags across whole moves and joins
 
 Flags.closed strengthens the store information available to destruction with a separately checked refinement. It retains the original graph obligations. The refinement must hold on entry, permit each schedule and survive every successful ordinary transfer. Flags.prefixes proves safety for the existing Lifetime.observe including hook failure. The old Lifetime.closed remains sufficient when ordinary initialization facts alone suffice.

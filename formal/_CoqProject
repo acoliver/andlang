@@ -77,6 +77,8 @@ theories/NeighborsAssumptions.v
 theories/Modular.v
 theories/Modules.v
 theories/ModulesAssumptions.v
+theories/MissingBody.v
+theories/MissingBodyAssumptions.v
 theories/Flags.v
 theories/FlagCases.v
 theories/FlagCasesAssumptions.v
