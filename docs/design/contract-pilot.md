@@ -375,7 +375,17 @@ fixture still identical interpreted and compiled.
    and the invariant of a type declared in another module. A generated
    call that checks an invariant has no written call position; the
    failure itself names the position in the invariant's declaration.
-3. Clause functions (decision 1).
+3. Clause functions (decision 1). The core extracts read-only scalar
+   conditions in a user's own `requires` and `ensures`. A `predicate`
+   row links a specialized boolean function to its declaration clause.
+   The caller still decides whether contracts are enabled and reports
+   the clause failure. The predicate receives copies of just the integer
+   and boolean slots the expression reads; it owns no caller values.
+   Both postconditions in the `charged`/`waived` example use this path.
+   Other expressions stay inline, including `old`, calls, borrows and
+   aggregate matches. Library and inherited checks also stay inline;
+   invariants keep their existing hidden methods. This is not yet a
+   general evaluator for clauses or a user-facing observation command.
 4. `--observe` and `--alternative` (decision 5); the weak witness of
    the weakened contract, and none for the contract as written. Its
    first test outside the compiler is `formal/cases/adequacy`: there

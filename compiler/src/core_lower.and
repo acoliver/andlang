@@ -12,11 +12,11 @@
 
 import self.ast.{Span, BinOp, UnOp}
 import self.types.{Ty, IntTy}
-import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place}
+import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place, ClauseCheck}
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreClauseId, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
 import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
@@ -48,11 +48,11 @@ pub copy struct LoopTarget {
 }
 
 /// The program as it is lowered.
-/// A function of the core: a checked function, or a closure in the
-/// body of checked function `.0` lifted into a function of its own.
+/// A checked function, or a closure or predicate specialized to its body.
 pub copy enum Pending {
     Fn(usize),
     Closure(usize, Id[Expr]),
+    Predicate(usize, ClauseCheck, CoreClauseId),
 }
 
 pub struct Lower {
@@ -89,12 +89,18 @@ pub struct Lower {
     pub aliases: List[(u32, Located)]
     /// The clauses the contract checks lowered so far refer to.
     pub clauses: List[CoreClause]
+    /// Candidate checks indexed by exact condition in the current parent.
+    pub predicate_conditions: Map[Id[Expr], ClauseCheck]
+    /// Specialized helper targets by checked function and exact condition.
+    pub predicate_targets: Map[(usize, Id[Expr]), u32]
+    /// Checked locals in compact parameter order, only while lowering a helper.
+    pub predicate_slots: List[u32]?
 }
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> CoreProgram {
-    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new() }
+    var cx = Lower { pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_slots: None }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
@@ -182,9 +188,18 @@ impl Lower {
     /// run when it is called, so a program is refused where it reaches
     /// such a function, and not for having one.
     fn next(mut self, g: Globals, src: Sources, bodies: [Body?], k: usize) -> CoreFn {
+        self.predicate_conditions.clear()
+        self.predicate_slots = None
         const (i, closure) = match self.pending[k] {
             .Fn(i) => (i, None),
             .Closure(i, e) => (i, Some(e)),
+            .Predicate(i, c, clause) => {
+                self.cur_fn = i
+                if bodies[i] is Some(b) {
+                    return self.predicate_function(g, src, b, c, clause)
+                }
+                panic("a predicate in a function without a body")
+            },
         }
         self.cur_fn = i
         self.fb.origin = local_origin()
@@ -225,7 +240,7 @@ impl Lower {
         sites.push(u.origin.site(self.file(src, g.fns[i].decl.file), u.span, Rule.Jump))
         var blocks = List[CoreBlock].new()
         blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
-        CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false }
+        CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false, predicate: None }
     }
 
     pub fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
@@ -306,6 +321,10 @@ impl Lower {
             params.push(k as! u32)
         }
         self.by_address(b, params[..], g.holds_ref(g.sigs[i].ret))
+        const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
+        if !library {
+            self.index_predicates(b, i)
+        }
         // The `take` parameters are owned by the function.
         const depth = self.push_scope()
         for k in params {
@@ -324,8 +343,7 @@ impl Lower {
             }
         }
         const blocks = self.fb.take_blocks()
-        const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
-        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library })
+        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library, predicate: None })
     }
 
     /// A block, a scope: its statements, each with its temporaries, then
@@ -498,6 +516,11 @@ impl Lower {
         if !(held(g, ty) || ty is .Never) {
             return Err(self.refuse(span, "a value of type `{g.ty_name(src, ty)}`".as_str()))
         }
+        if !self.predicate_conditions.is_empty() && self.predicate_conditions.get(e) is Some(c) {
+            if self.predicate_call(g, src, b, c) is Some(v) {
+                return Ok(Out.Value(v))
+            }
+        }
         match x.kind {
             .Int(w) => match ty {
                 .Int(t) => Ok(Out.Value(self.lit(Lit.Int(w, t), span))),
@@ -514,8 +537,9 @@ impl Lower {
                 if ty is .Unit {
                     return Ok(Out.Unit)
                 }
+                const slot = self.predicate_slot(id)
                 const v = self.fb.value()
-                self.emit(CoreOp.Load(v, id), span, Rule.Read)
+                self.emit(CoreOp.Load(v, slot), span, Rule.Read)
                 Ok(Out.Value(v))
             },
             .Block(id) => self.block(g, src, b, id),

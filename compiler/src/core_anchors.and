@@ -60,6 +60,14 @@ impl Lower {
         at
     }
 
+    pub fn prepare_predicate_anchor(mut self, g: Globals, src: Sources, label: str) {
+        const i = self.cur_fn
+        const (file, start) = anchor_location(g, src, anchor_decl(g, i))
+        const owner = "{g.site_fn_name(src, i)}.{label}"
+        self.fn_anchor = self.add_anchor(file, start, take owner)
+        self.expr_origins.clear()
+    }
+
     pub fn prepare_anchors(mut self, g: Globals, src: Sources, body: Body?, closure: Id[Expr]?) {
         var i = self.cur_fn
         const owner = if closure is Some(e) && body is Some(b) {

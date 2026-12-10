@@ -202,6 +202,9 @@ pub copy struct ClauseCheck {
     /// snapshots and the generated tests around the clause.
     pub first_expr: usize
     pub end_expr: usize
+    /// The exact checked condition expression, before the generated gate
+    /// and failure branch. Lowering may use this identity, never source text.
+    pub condition: Id[Expr]
     pub fail: Id[Expr]
     pub owner: u32
     pub kind: ClauseKind

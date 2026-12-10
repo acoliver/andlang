@@ -383,7 +383,7 @@ pub enum CoreTerm {
     /// kind of check, the clause (an index in `CoreProgram.clauses`) and
     /// the function as a message names it. A precondition is reported at
     /// the call ([contract.meaning]).
-    ContractFail(ContractSide, u32, String),
+    ContractFail(ContractSide, CoreClauseId, String),
     /// Control cannot reach here.
     Unreachable,
     /// The function has a form the interpreter does not run yet, which
@@ -479,6 +479,9 @@ pub struct CoreClause {
     pub text: String
 }
 
+/// An index in `CoreProgram.clauses`, not a checked expression or function ID.
+pub copy struct CoreClauseId { pub index: u32 }
+
 pub struct CoreBlock {
     pub ops: List[CoreOp]
     /// The site of each operation, then of the terminator.
@@ -510,6 +513,8 @@ pub struct CoreFn {
     /// the call that entered the library, as the compiled program reports
     /// it (emit_call.and `em_library_call`).
     pub library: bool
+    /// The source clause this specialized boolean function implements.
+    pub predicate: CoreClauseId?
 }
 
 pub struct CoreProgram {
@@ -563,6 +568,11 @@ pub fn dump_core(p: CoreProgram) -> String {
     }
     for (i, f) in p.fns.enumerate() {
         out.push_str("  owner {i} {quoted(f.owner.as_str())}\n")
+    }
+    for (i, f) in p.fns.enumerate() {
+        if f.predicate is Some(c) {
+            out.push_str("  predicate {i} clause {c.index}\n")
+        }
     }
     dump_check_sites(p, mut out)
     for (i, f) in p.fns.enumerate() {
@@ -653,7 +663,7 @@ fn dump_term(t: CoreTerm) -> String {
         .Goto(b) => "goto {b}",
         .Branch(c, t, e) => "branch v{c} ? {t} : {e}",
         .Abort(inputs) => "abort({dump_inputs(inputs[..])})",
-        .ContractFail(_, c, f) => "contract_fail(clause {c}, {f})",
+        .ContractFail(_, c, f) => "contract_fail(clause {c.index}, {f})",
         .Exit(v) => "exit v{v}",
         .Unreachable => "unreachable".to_string(),
         .Refuse(what) => "refuse({quoted(what.as_str())})",

@@ -105,7 +105,7 @@ fn call(p: CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut hea
             .Goto(t) => { b = t as usize },
             .Branch(c, t, e) => { b = if truth(vals[c as usize]) { t as usize } else { e as usize } },
             .Abort(inputs) => abort(p, spot, text(inputs[..], vals[..]).as_str()),
-            .ContractFail(side, c, name) => contract_failed(p, side, p.clauses[c as usize].text.as_str(), name.as_str(), spot, if side is .Precondition { caller } else { Some(spot) }),
+            .ContractFail(side, c, name) => contract_failed(p, side, p.clauses[c.index as usize].text.as_str(), name.as_str(), spot, if side is .Precondition { caller } else { Some(spot) }),
             .Exit(v) => process.exit(status(int(vals[v as usize]))),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
             .Refuse(what) => refuse(what.as_str(), f.source),

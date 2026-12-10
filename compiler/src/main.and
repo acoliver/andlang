@@ -152,6 +152,7 @@ import self.core_site_dump
 import self.core_names
 import self.core_anchors
 import self.core_build
+import self.core_contract
 import self.core_lower
 import self.core_control
 import self.core_place
