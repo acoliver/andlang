@@ -206,7 +206,7 @@ capability; "Stable" is where it is part of the shipped `verify`.
 |---|---|---|---|---|---|
 | 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | the pilot's contracts are written and checked at run time; nothing is proved or diagnosed statically |
 | 2 | Domains and outcomes checked directly | Case coverage, feasibility and uniqueness goals over the outcome algebra (2.4) | v0.6 | v0.7 | outcomes exist in the core |
-| 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | clauses have identities in the core; sites carry file, span, rule |
+| 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | the core dump names clauses and individual check sites; no proof coverage is claimed |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |
 | 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 23 runtime functions bound; no models; 5 fixtures stop at a foreign call |
@@ -244,14 +244,16 @@ v0.2's definition and gate list stand. Four things change inside them:
    run-time errors: the result is determined by the contract (`A`), and
    a weakened contract (result implies a match) is reported `weak` with
    a witness the interpreter replays. One function; the point is the
-   whole path from clause to replayed evidence, once. Done so far: the
-   contracts, run on every source with all contracts checked, and a
-   test that a wrong body fails them. Not done: goals, Rocq replay, the
-   weak-contract witness. Their design is
-   [`contract-pilot.md`](../design/contract-pilot.md) (D030). Its first
-   step is done: interpreted, the compiler's `lex` prints what the
-   compiled one prints, which a test compares on three sources. Of its
-   second, clauses have identities in the core; check sites do not yet.
+   whole path from clause to replayed evidence, once. The bootstrap
+   tests run the lexer contracts and check that a wrong body fails.
+   The core dump names the checked clauses and the sites that can
+   panic. For the scalar withdrawal example, the interpreter observes
+   a call returning 68 and replays its own postcondition with 70: the
+   weak clause accepts it and the exact fee clause rejects it. This
+   is evidence about one call, not a proof of determination. The
+   weakened lexer contract still needs its own witness, and the lexer
+   goals still need export and Rocq replay. See the
+   [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (5 are refused so
