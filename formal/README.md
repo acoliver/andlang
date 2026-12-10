@@ -608,6 +608,22 @@ locals. Graph code replaces its structured body and tail. This is a
 successor model alongside the earlier proofs. No translation theorem
 from structured Core2 or source is assumed.
 
+[OwnedReturn](theories/OwnedReturn.v) compares the two machines at an
+owned return after cleanup. A callee that promises an integer and returns
+unit reaches completion in Core2 when its caller discards the value.
+The corresponding graph fails at the pop. Changing only the declared
+result to unit makes the graph complete. This malformed example rules
+out extending exact agreement to arbitrary calls with this lowering.
+
+The graph resumes exactly when its shape check succeeds. Given the same
+saved signature, typed_delivery derives that check from Core2 control
+typing and proves that both pops retain the same store prefix satisfying
+the caller facts. typed_tail_pop derives this for an atomic return from
+the tail judgment, including the effects of evaluating the atom.
+A full simulation still has to relate the stacks and destinations, reach
+these states with matching stores, and account for any intervening
+cleanup. The examples use hand-written graphs.
+
 Return saves the result before draining reached jobs in each exited
 region. A returned view locks the advertised origins during cleanup,
 then checks the selected path in the surviving prefix. Break and
