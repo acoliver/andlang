@@ -1,0 +1,82 @@
+// A successful run publishes one complete JSON document at a fresh path.
+
+import std.fs
+import std.path
+import self.value.{Value}
+
+extern "C" {
+    fn mkdtemp(template: *mut u8) -> *mut u8
+    fn link(existing: *u8, new_path: *u8) -> i32
+}
+
+pub fn fresh_path(file: str) -> Result[(), String] {
+    if file.is_empty() || file.ends_with("/") {
+        return Err("evidence needs a new file path".to_string())
+    }
+    match fs.exists(file) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("evidence path `{file}` already exists"),
+        Err(e) => Err("cannot inspect evidence path `{file}`: {e}"),
+    }
+}
+
+/// Stage in a private directory on the same filesystem. `link` creates
+/// the destination atomically and exclusively, including against dangling
+/// symlinks and changes to the path since the initial check.
+pub fn publish_evidence(file: str, document: str) -> Result[(), String] {
+    const Some(dst) = CString.new(file) else { return Err("invalid evidence path".to_string()) }
+    const template = path.join(path.parent(file).unwrap_or(""), ".andlang-observe.XXXXXX")
+    var dir = List[u8].new()
+    for b in template.as_str().bytes() {
+        dir.push(b)
+    }
+    dir.push(0)
+    const ptr = unsafe { mkdtemp(std.ptr.addr_of_mut(mut dir[0])) }
+    if ptr.is_null() {
+        return Err("cannot stage evidence beside `{file}`")
+    }
+    const name = unsafe { CStr.from_ptr(ptr) }.to_string().unwrap()
+    const pending = path.join(name.as_str(), "evidence.json")
+    const result = write_evidence(dst, pending.as_str(), document, file)
+    const _ = fs.remove_file(pending.as_str())
+    const _ = fs.remove_dir(name.as_str())
+    result
+}
+
+fn write_evidence(dst: CString, pending: str, document: str, file: str) -> Result[(), String] {
+    match fs.write_file(pending, document) {
+        Ok(_) => {},
+        Err(e) => return Err("cannot write evidence for `{file}`: {e}"),
+    }
+    const src = CString.new(pending).unwrap()
+    if unsafe { link(src.as_ptr(), dst.as_ptr()) } != 0 {
+        return Err("cannot publish evidence at `{file}` (destination must not exist)")
+    }
+    Ok(())
+}
+
+pub fn json_string(s: str) -> String {
+    var out = "\"".to_string()
+    for c in s.chars() {
+        if c == '\\' {
+            out.push_str("\\\\")
+        } else if c == '"' {
+            out.push_str("\\\"")
+        } else if c < ' ' {
+            const v = c as u32
+            out.push_str("\\u{v:04x}")
+        } else {
+            out.push(c)
+        }
+    }
+    out.push('"')
+    out
+}
+
+pub fn json_scalar(v: Value) -> String {
+    match v {
+        .Int(w) => w.to_string(),
+        .Bool(b) => "{b}",
+        _ => "null".to_string(),
+    }
+}

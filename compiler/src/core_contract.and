@@ -5,7 +5,7 @@ import self.types.{Ty}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.ir.{Expr, ClauseCheck}
-import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreFn, CoreOp, CoreTerm, Input, Rule, Site}
+import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site}
 import self.core_build.{new_builder}
 import self.core_lower.{Lower, Pending, Unsupported}
 
@@ -74,6 +74,29 @@ impl Lower {
         Some(out)
     }
 
+    pub fn observed_ensures(self, b: Body) -> List[CoreEnsure]? {
+        var out = List[CoreEnsure].new()
+        for c in b.clause_checks {
+            const Some(target) = self.predicate_targets.get((self.cur_fn, c.condition)) else { return None }
+            if !(c.kind is .Ensures) {
+                continue
+            }
+            const Some(result) = c.result else { return None }
+            const locals = scalar_condition_locals(b, c.condition).unwrap()
+            var result_arg: u32? = None
+            for (k, local) in locals.enumerate() {
+                if !observed_scalar(b.locals[local as usize].ty) {
+                    return None
+                }
+                if local == result {
+                    result_arg = Some(k as! u32)
+                }
+            }
+            out.push(CoreEnsure { target: target as u32, result_arg })
+        }
+        Some(out)
+    }
+
     pub fn predicate_slot(self, local: u32) -> u32 {
         if self.predicate_slots is Some(slots) {
             for (k, id) in slots.enumerate() {
@@ -107,7 +130,7 @@ impl Lower {
             Ok(blocks) => (blocks, self.fb.slots, self.fb.values),
             Err(u) => (refused_predicate(file, take u), params.len() as! u32, 0),
         }
-        CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: false, slots, values, blocks, entry: 0, library: false, predicate: Some(clause) }
+        CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: false, slots, values, blocks, entry: 0, library: false, predicate: Some(clause), observed_ensures: None }
     }
 
     fn predicate_body(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], span: Span) -> Result[List[CoreBlock], Unsupported] {
@@ -127,6 +150,8 @@ fn refused_predicate(file: u32, take u: Unsupported) -> List[CoreBlock] {
     blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
     blocks
 }
+
+pub fn observed_scalar(t: Ty) -> bool { t is .Int(.I64) || t is .Bool }
 
 /// Keep the fragment closed over initialized, by-value scalar reads.
 /// Copying them before `&&` does not evaluate its skipped operations.

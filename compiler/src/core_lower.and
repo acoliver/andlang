@@ -240,7 +240,7 @@ impl Lower {
         sites.push(u.origin.site(self.file(src, g.fns[i].decl.file), u.span, Rule.Jump))
         var blocks = List[CoreBlock].new()
         blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
-        CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false, predicate: None }
+        CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false, predicate: None, observed_ensures: None }
     }
 
     pub fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
@@ -343,7 +343,7 @@ impl Lower {
             }
         }
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library, predicate: None })
+        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library, predicate: None, observed_ensures: self.observed_ensures(b) })
     }
 
     /// A block, a scope: its statements, each with its temporaries, then

@@ -14,6 +14,8 @@ pub struct Options {
     pub command: String
     pub file: String
     pub out: String?
+    pub observe: String?
+    pub alternative: String?
     pub release: bool
     /// The contract level, if given: 0 none, 1 safety, 2 all.
     pub contracts: i32?
@@ -42,7 +44,7 @@ const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false, test: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false, test: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -64,6 +66,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             }
             o.out = Some(args[k].clone())
             k += 1
+        } else if a == "--observe" || a == "--alternative" {
+            observation_option(mut o, a, args, mut k)?
         } else if a == "--lib" || a == "--lib=static" {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
@@ -100,6 +104,21 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
     }
 }
 
+fn observation_option(mut o: Options, option: str, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("--") {
+        return Err("`{option}` needs a value")
+    }
+    if option == "--observe" && o.observe is None {
+        o.observe = Some(args[k].clone())
+    } else if option == "--alternative" && o.alternative is None {
+        o.alternative = Some(args[k].clone())
+    } else {
+        return Err("duplicate `{option}`")
+    }
+    k += 1
+    Ok(())
+}
+
 /// What is wrong with the options as a whole, if anything.
 fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.command.is_empty() {
@@ -112,6 +131,11 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("no source file given".to_string())
     }
     const c = o.command.as_str()
+    if o.observe is Some(_) || o.alternative is Some(_) {
+        if c != "interp" || o.observe is None || o.out is None {
+            return Some("observation needs `interp --observe FUNCTION -o FILE [--alternative VALUE]`".to_string())
+        }
+    }
     if o.lib is Some(_) && c != "build" && c != "check" && c != "emit-c" {
         return Some("`--lib` applies to build, check and emit-c, not `{c}`")
     }

@@ -5,7 +5,7 @@
 // ownership check; that is done on the checked IR before lowering. A
 // violation is a bug in the lowering, so it is reported instead of run.
 
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input, Step, Prim}
+import self.core.{CoreProgram, CoreFn, CoreEnsure, CoreBlock, CoreOp, CoreTerm, Input, Step, Prim}
 
 /// The problems of `p`, each naming the function and block.
 pub fn validate(p: CoreProgram) -> List[String] {
@@ -32,6 +32,13 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
     }
     if f.predicate is Some(c) && c.index as usize >= p.clauses.len() {
         problems.push("fn {i}: predicate clause {c.index} does not exist")
+    }
+    if f.observed_ensures is Some(checks) {
+        for c in checks {
+            if !valid_ensure(p, f, c) {
+                problems.push("fn {i}: invalid observed ensures predicate {c.target}")
+            }
+        }
     }
     if f.entry as usize >= f.blocks.len() {
         problems.push("fn {i}: entry block {f.entry} does not exist")
@@ -75,6 +82,23 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
         }
         validate_term(f, at.as_str(), blk, defined[..], mut problems)
     }
+}
+
+fn valid_ensure(p: CoreProgram, parent: CoreFn, c: CoreEnsure) -> bool {
+    if c.target as usize >= p.fns.len() {
+        return false
+    }
+    ref predicate = p.fns[c.target as usize]
+    if predicate.source != parent.source || predicate.env {
+        return false
+    }
+    if c.result_arg is Some(k) && k as usize >= predicate.params.len() {
+        return false
+    }
+    if predicate.predicate is Some(id) && id.index as usize < p.clauses.len() {
+        return p.clauses[id.index as usize].kind is .Ensures
+    }
+    false
 }
 
 /// What a primitive names exists: the function of a function value

@@ -1,0 +1,172 @@
+// Observation plans and records. The VM executes both the real call
+// and the specialized predicates; this module evaluates no expressions.
+
+import self.core.{CoreProgram, CoreFn, CoreEnsure, CoreOp, CoreTerm}
+import self.core_contract.{observed_scalar}
+import self.driver.{Options}
+import self.globals.{Globals, Sources}
+import self.parser.{parse_u64}
+import self.types.{Ty}
+import self.value.{Value, wide}
+
+pub struct Observation {
+    pub target: usize
+    pub alternative: Value?
+}
+
+pub struct Sample {
+    pub args: List[Value]
+    pub result: Value
+    pub checks: List[Capture]
+}
+
+pub struct Capture {
+    pub target: u32
+    pub args: List[Value]
+    pub actual: Value
+}
+
+pub const OBSERVER_ERROR: i32 = 4
+
+pub fn observation_error(msg: str) -> i32 {
+    eprintln("observation error: {msg}")
+    OBSERVER_ERROR
+}
+
+pub fn observation_plan(p: CoreProgram, g: Globals, src: Sources, o: Options, name: str) -> Result[Observation, String] {
+    if p.contracts != 2 {
+        return Err("observation needs all contracts enabled (--contracts=all)".to_string())
+    }
+    var source: usize? = None
+    for (i, _) in g.fns.enumerate() {
+        if g.fn_ir_name(src, i).as_str() == name {
+            if source is Some(_) {
+                return Err("ambiguous target `{name}`")
+            }
+            source = Some(i)
+        }
+    }
+    const Some(i) = source else { return Err("unknown target `{name}`") }
+    if g.fns[i].owner is Some(_) || !g.fns[i].generics.is_empty() || g.fns[i].inst is Some(_) {
+        return Err("`{name}` is not a non-generic free function")
+    }
+    const ty = g.sigs[i].ret
+    if !observed_scalar(ty) {
+        return Err("`{name}` needs a by-value i64 or bool return")
+    }
+    for arg in g.sigs[i].params {
+        if !observed_scalar(arg.ty) || arg.mode is .Mut {
+            return Err("`{name}` needs by-value i64 or bool parameters")
+        }
+    }
+    for (k, f) in p.fns.enumerate() {
+        if f.source as usize == i && !f.env && f.predicate is None {
+            check_target(p, f)?
+            const alternative = if o.alternative is Some(a) { Some(parse_alternative(a.as_str(), ty)?) } else { None }
+            return Ok(Observation { target: k, alternative })
+        }
+    }
+    Err("`{name}` is not in the executable core")
+}
+
+fn check_target(p: CoreProgram, f: CoreFn) -> Result[(), String] {
+    if f.blocks[f.entry as usize].term is .Refuse(_) {
+        return Err("target `{f.name}` is refused by core lowering")
+    }
+    if f.observed_ensures is Some(checks) {
+        if checks.is_empty() {
+            return Err("`{f.name}` has no ensures")
+        }
+        for c in checks {
+            if !isolated_predicate(p, c) {
+                return Err("an ensures predicate of `{f.name}` cannot be replayed in isolation")
+            }
+        }
+        return Ok(())
+    }
+    Err("a contract check of `{f.name}` was not extracted with supported captures")
+}
+
+/// All opcodes outside local scalar evaluation (including calls,
+/// pointers and host access) are denied. Within this list, only integer
+/// arithmetic can panic on different well-typed scalar inputs.
+fn isolated_predicate(p: CoreProgram, c: CoreEnsure) -> bool {
+    ref f = p.fns[c.target as usize]
+    for b in f.blocks {
+        if !(b.term is .Ret(Some(_)) || b.term is .Goto(_) || b.term is .Branch(..)) {
+            return false
+        }
+        for op in b.ops {
+            const safe = match op {
+                .Const(_, k) => p.lits[k as usize] is .Int(_, .I64) || p.lits[k as usize] is .Bool(_),
+                .Load(..) | .Store(_, .Copy(_)) => true,
+                .Compute(Some(_), .Arith(_, .I64) | .Compare(_) | .Not, args) => {
+                    var copies = true
+                    for a in args {
+                        copies = copies && a is .Copy(_)
+                    }
+                    copies
+                },
+                _ => false,
+            }
+            if !safe {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn parse_alternative(text: str, ty: Ty) -> Result[Value, String] {
+    if ty is .Bool {
+        if text == "true" || text == "false" {
+            return Ok(Value.Bool(text == "true"))
+        }
+        return Err("an alternative for bool must be `true` or `false`".to_string())
+    }
+    if parse_signed(text) is Some(v) {
+        return Ok(v)
+    }
+    Err("alternative `{text}` is not a representable decimal i64")
+}
+
+fn parse_signed(text: str) -> Value? {
+    const neg = text.starts_with("-")
+    const digits = if neg { text[1..text.len()] } else { text }
+    for c in digits.chars() {
+        if !c.is_ascii_digit() {
+            return None
+        }
+    }
+    const Some(mag) = parse_u64(digits) else { return None }
+    const w = wide(neg, mag)
+    if w.fits(.I64) { Some(Value.Int(w)) } else { None }
+}
+
+pub fn is_scalar(v: Value) -> bool {
+    v is .Bool(_) || (v is .Int(w) && w.fits(.I64))
+}
+
+pub fn same_scalar(a: Value, b: Value) -> bool {
+    if a is .Int(l) && b is .Int(r) {
+        return l.cmp(r) == 0
+    }
+    a is .Bool(x) && b is .Bool(y) && x == y
+}
+
+/// The predicate must have run and passed with supported captures and,
+/// if it read the result, the exact value returned by this invocation.
+pub fn valid_capture(c: Capture, expected: CoreEnsure, result: Value) -> bool {
+    if c.target != expected.target || !(c.actual is .Bool(true)) {
+        return false
+    }
+    for v in c.args {
+        if !is_scalar(v) {
+            return false
+        }
+    }
+    if expected.result_arg is Some(k) {
+        return (k as usize) < c.args.len() && same_scalar(c.args[k as usize], result)
+    }
+    true
+}

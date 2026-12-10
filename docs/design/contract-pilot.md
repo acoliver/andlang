@@ -305,6 +305,11 @@ whether each returned true.
   the goal of decision 3, not by the search.
 - A run that ends in a refusal has no result, and is no witness.
 
+The [observed scalar calls](observed-calls.md) implementation covers
+free functions with supported `i64` and `bool` inputs and result. The
+outside replay checks both a weak witness and a rejected alternative.
+It does not yet cover the lexer's borrowed inputs.
+
 For the pilot the program is the compiler lexing a file, through the
 callers in `lex_strings.and` (D023 section 6.1), so the interpreter has
 to run the compiler (step 1 below).

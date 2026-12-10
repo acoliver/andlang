@@ -515,6 +515,16 @@ pub struct CoreFn {
     pub library: bool
     /// The source clause this specialized boolean function implements.
     pub predicate: CoreClauseId?
+    /// Complete list of supported observation sites, or None if any is
+    /// unavailable. An empty list is not an observable contract.
+    pub observed_ensures: List[CoreEnsure]?
+}
+
+pub copy struct CoreEnsure {
+    pub target: u32
+    /// Index in the predicate's argument list, not in the parent frame.
+    /// None means this predicate does not read the checked result local.
+    pub result_arg: u32?
 }
 
 pub struct CoreProgram {

@@ -4,7 +4,7 @@ For [#11](https://github.com/acoliver/andlang/issues/11), using the judgments
 and report vocabulary of [D028](../../../docs/roadmap/formal-plan.md).
 The tables give expected findings for a future verifier. Today the
 [reference model](../../theories/Adequacy.v) checks mathematical cases in
-Rocq and the two Andlang files replay specific calls. Neither changes
+Rocq and the Andlang files replay specific calls. Neither changes
 the language or implements a production report format.
 
 ## Start with one transaction
@@ -45,6 +45,14 @@ It rejects a refusal, unrelated panic or different contract on the second
 alternative. The inputs include zero fee, exact funds, one unit short
 and a debit sum above signed 64-bit maximum. These runs do not establish
 translation correctness or universal machine arithmetic safety.
+
+The interpreter replay also checks a record from `--observe charged`
+with `--alternative 70`. In `withdraw.and` the actual call returns 68
+and its postcondition admits 70. `exact_fee.and` calls the same-named
+function twice. On the first call the range check accepts 70 but the fee
+check rejects it. On the second call 70 is the actual result: both
+checks pass, but an equal alternative is not a weak witness. Native
+runs do not produce observation records.
 
 ## What a diagnostic must distinguish
 

@@ -205,6 +205,8 @@ pub copy struct ClauseCheck {
     /// The exact checked condition expression, before the generated gate
     /// and failure branch. Lowering may use this identity, never source text.
     pub condition: Id[Expr]
+    /// The local the checker bound to the body result, even when unread.
+    pub result: u32?
     pub fail: Id[Expr]
     pub owner: u32
     pub kind: ClauseKind

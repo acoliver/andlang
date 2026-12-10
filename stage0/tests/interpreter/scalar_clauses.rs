@@ -106,3 +106,14 @@ fn a_generic_predicate_is_specialized_and_contract_levels_still_apply() {
         }
     }
 }
+
+#[test]
+fn observed_call_protocol() {
+    let out = Command::new("python3")
+        .current_dir(fixtures::root())
+        .arg("tools/test_observed_calls.py")
+        .arg(compiler())
+        .output()
+        .expect("python3 is required for observed-call controls");
+    assert!(out.status.success(), "{}", fixtures::show(&out.stderr));
+}

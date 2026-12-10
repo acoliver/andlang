@@ -182,7 +182,8 @@ impl Globals {
         const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
         const check = self.add_expr(ExprKind.If(on, block, None), Ty.Unit, c.span)
         const end_expr = self.body.exprs.len()
-        self.body.clause_checks.push(ClauseCheck { first_expr, end_expr, condition: cond, fail, owner: c.owner, kind, index: c.index, file: c.file })
+        const result = if self.body.contract is Some(ctx) { ctx.result } else { None }
+        self.body.clause_checks.push(ClauseCheck { first_expr, end_expr, condition: cond, result, fail, owner: c.owner, kind, index: c.index, file: c.file })
         Stmt.Expr(check)
     }
 

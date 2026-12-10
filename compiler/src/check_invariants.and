@@ -93,7 +93,7 @@ impl Globals {
             const block = self.add_block(Block { stmts: List.new(), tail: Some(test), ty: Ty.Unit })
             const check = self.add_expr(ExprKind.If(on, block, None), Ty.Unit, span)
             const end_expr = self.body.exprs.len()
-            self.body.clause_checks.push(ClauseCheck { first_expr, end_expr, condition: call, fail, owner: inv, kind: ClauseKind.Invariant, index, file })
+            self.body.clause_checks.push(ClauseCheck { first_expr, end_expr, condition: call, result: None, fail, owner: inv, kind: ClauseKind.Invariant, index, file })
             out.push(Stmt.Expr(check))
         }
     }
