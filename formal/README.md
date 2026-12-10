@@ -839,6 +839,27 @@ Modular domains can constrain the incoming target and capture count. Each call s
 
 This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
 
+## Link drop flags across a take
+
+[FlagLink.v](theories/FlagLink.v) uses the signature and continuation
+obligations of Modular with a shared store refinement. Each local proof
+also establishes Flags.valid at its own states. This checks destruction
+permission and preservation across every ordinary successor, including
+push and pop. Linking yields Flags.closed, so the existing prefix theorem
+applies to execution with hooks. Ordinary certification alone is insufficient.
+
+[FlagTransfer.v](theories/FlagTransfer.v) proves the two sides separately.
+The caller moves its record into a take argument and accepts any integer
+result. The callee leaves the record live at return. While suspended, the
+caller slot is vacant and the callee slot is whole. The examples distinguish
+one hook followed by ordered destruction from a hook panic before pop.
+Allowing a half-live callee record at that pop contradicts permission.
+
+The example fixes the caller prefix, one call depth and a resolved hook
+layout. The prefix theorem excludes Wrong for arbitrary integer fields,
+fuel and hook failures. The exact traces are concrete tests. This supplies
+neither automatic flag inference nor a general source destruction theorem.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
