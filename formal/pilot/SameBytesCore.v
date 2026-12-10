@@ -93,3 +93,10 @@ Definition u0_lexer_same_bytes_boundary : Prop :=
 
 Definition u0_lexer_same_bytes_full : Prop :=
   full_correct same_bytes.
+
+Definition u0_lexer_same_bytes_requires_0_rejects : Prop :=
+  forall s i p k, entry_wf s i p k -> ~ requires s i p k ->
+    (forall fuel, full_run fuel true same_bytes s i p k = Stopped Timeout \/
+                  full_run fuel true same_bytes s i p k = Stopped FailedRequires) /\
+    (forall fuel, length (blocks same_bytes) <= fuel ->
+                  full_run fuel true same_bytes s i p k = Stopped FailedRequires).

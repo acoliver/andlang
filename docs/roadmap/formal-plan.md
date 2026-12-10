@@ -185,7 +185,8 @@ missing) · `unsupported` · `tool-error` · `not-requested`.
 
 Strict mode fails on anything but `proved`, and `conditional` where
 policy admits the named premises. A timeout is `unknown`, never a
-defect and never a pass.
+defect and never a pass. The lexer pilot fixes its machine-readable
+spelling in the [report format](../../formal/pilot/Report.md).
 
 ### 2.8 Mutants are for our tests, not for users' proofs
 
@@ -204,9 +205,9 @@ capability; "Stable" is where it is part of the shipped `verify`.
 
 | # | Requirement | Mechanism | First evidence | Stable | Today |
 |---|---|---|---|---|---|
-| 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | `byte_is` and `bytes_at` body safety and predicate determination replay in the Core fragment; no general static diagnostic |
+| 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | lexer pilot emits conditional I and A rows and an observed weak row; no general static diagnostic |
 | 2 | Domains and outcomes checked directly | Case coverage, feasibility and uniqueness goals over the outcome algebra (2.4) | v0.6 | v0.7 | outcomes exist in the core |
-| 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | the core dump names clauses and individual check sites; no proof coverage is claimed |
+| 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | pilot ledger accounts for in-scope Core sites and clauses, with joint function-level evidence; no general proof coverage is claimed |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |
 | 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 23 runtime functions bound; no models; 5 fixtures stop at a foreign call |
@@ -215,7 +216,7 @@ capability; "Stable" is where it is part of the shipped `verify`.
 | 9 | Separate, incremental, schedulable | Search, replay and certification as driver actions with their own cache keys (D022, D023 §6.3) | v0.3: actions and keys specified | v0.5 | ordinary builds run no solver |
 | 10 | Symbolic protocols | Protocol declarations lowered to the same logic as clauses (2.2) | v0.7: single-threaded `Slot`, two packages | v0.8 | design only |
 | 11 | Protocol consistency, service, refinement | Generated goals for initialisation, coverage, feasibility, preservation, progress; simulation relation | v0.7 | after 0.9 for concurrent refinement | design only |
-| 12 | Conflicts across states, packages, revisions | Normalised goal identities; fail closed on contradictory replay | v0.7 | v0.8 | design only |
+| 12 | Conflicts across states, packages, revisions | Normalised goal identities; fail closed on contradictory replay | v0.7 | v0.8 | lexer report rejects an observed witness conflicting with fresh determination evidence; general reconciliation is design only |
 | 13 | Contracts and evidence in interfaces | `.andi` proof projection; provider binding records | v0.3 | v0.5 | D022 format not frozen |
 | 14 | Protected intent | Claim set at the merge base (2.6); policy in the driver | v0.3: without a solver | v0.6: semantic compatibility | nothing |
 
@@ -260,8 +261,13 @@ v0.2's definition and gate list stand. Four things change inside them:
    generated Core, with its loop invariant stated in Rocq (a source gap).
    The weakened clause refutes the generated A goal in Rocq, and the
    interpreter observes a weak record for it on a real lexer call
-   ([observed calls](../design/observed-calls.md)). Report rows and the
-   panic decision remain open. See the
+   ([observed calls](../design/observed-calls.md)). The
+   [report](../../formal/pilot/Report.md) binds these results to the ledger
+   and records the source gap. The real package has 20 `conditional` rows,
+   including both inline requires sites; the rejection proofs cover entries
+   violating the preconditions. The weakened package has one `weak` row
+   and nine `not-requested` rows for `bytes_at`, whose Core differs from
+   the checked artifact. The panic decision remains open. See the
    [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the

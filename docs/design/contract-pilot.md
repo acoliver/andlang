@@ -8,7 +8,7 @@ and item 2 of section 4 of
 and [`bytes_at` implementation (I) and adequacy (A)](../../formal/pilot/BytesAt.md)
 on generated Core. A source-level weakening refutes the generated A goal
 in Rocq and produces an interpreter-observed `bytes_at` witness. Report
-rows and decision 7 remain open.
+rows are implemented; decision 7 remains open.
 
 ## What the gate asks
 
@@ -330,17 +330,19 @@ to run the compiler (step 1 below).
 
 ### 6. The report
 
-One row per goal: its judgment (2.1 of the plan), its status from the
-set of section 2.7, the function, the kind of goal, the identity, and
-the premises or the witness. The spelling is fixed, with a test, when
-the first rows exist.
-Expected for the pilot:
+The [report format](../../formal/pilot/Report.md) fixes the spelling. The
+hand-written goal ledger is checked against the compiler's site, clause
+and predicate identities; generated bindings type-check the cited theorems
+at the exported goals and audit assumptions. The compiler suite checks
+freshness of both generated files.
 
-- every I goal of `byte_is`, `bytes_at` and `same_bytes`, and the A goal
-  of `bytes_at`: `conditional`, on the premises below;
-- the A goal of `bytes_at` with the weakened contract: `weak`, with a
-  witness;
-- the source gap of decision 3.
+On the real package all 20 implementation and adequacy rows are
+`conditional` on the premises below, including both inline requires sites:
+for each, the body theorem covers satisfying entries and a separate
+rejection theorem covers violating entries with checks on. Under the
+weakened `bytes_at` contract, observation yields a `weak` determination row;
+its other nine rows are `not-requested` because its Core changes. The loop
+invariant of decision 3 is recorded as a source gap.
 
 ### 7. A panic in a clause is a panic
 
@@ -360,6 +362,8 @@ A `conditional` row of the pilot rests on these, and says so:
    runs. The compiler under test prints them; tested by the same cases.
 3. **`str-length`:** a `str` is at most `usize.MAX` bytes long. It is a
    condition on a well formed entry state, stated in the goals.
+4. **`usize-64`:** the fragment models 64-bit `usize`; the goals say
+   nothing about any other width.
 
 Premises 1 and 2 are what D023's `E` and a single mechanised semantics
 remove. Until then the pilot's result is about the core, as D023
@@ -434,6 +438,8 @@ fixture still identical interpreted and compiled.
    preservation and strict decrease at that edge. A second goal runs fresh
    recursive frames and the actual return continuation and proves that the
    result is equality of the remaining byte slices, with a finite depth bound.
+   A rejection goal covers well-formed entries outside the precondition:
+   with checks on they time out or fail the requires, but never fault.
 7. [`bytes_at`](../../formal/pilot/BytesAt.md) exports its complete cyclic
    body and linked `ensures.0` helper, which calls the generated
    `same_bytes` code. Rocq proves the body judgment (I), helper exactness,
@@ -443,7 +449,8 @@ fixture still identical interpreted and compiled.
    ensures is extracted and refutes A in Rocq; step 4 checks the separate
    observed witness. These proofs are conditional on the Core fragment and
    dump reflection, not correspondence with the compiler or interpreter.
-8. The report rows, and the spec change and fixture of decision 7, remain open.
+8. [Report rows](../../formal/pilot/Report.md) are generated and checked
+   for the real package. The spec change and fixture of decision 7 remain open.
 
 ## Not in the pilot
 

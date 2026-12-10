@@ -79,7 +79,13 @@ def translate(dump):
         "Definition u0_lexer_same_bytes_boundary : Prop :=\n"
         "  boundary_correct same_bytes.",
         "Definition u0_lexer_same_bytes_full : Prop :=\n"
-        "  full_correct same_bytes.\n",
+        "  full_correct same_bytes.",
+        "Definition u0_lexer_same_bytes_requires_0_rejects : Prop :=\n"
+        "  forall s i p k, entry_wf s i p k -> ~ requires s i p k ->\n"
+        "    (forall fuel, full_run fuel true same_bytes s i p k = Stopped Timeout \\/\n"
+        "                  full_run fuel true same_bytes s i p k = Stopped FailedRequires) /\\\n"
+        "    (forall fuel, length (blocks same_bytes) <= fuel ->\n"
+        "                  full_run fuel true same_bytes s i p k = Stopped FailedRequires).\n",
     ))
 
 

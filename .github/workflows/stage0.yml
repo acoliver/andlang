@@ -2,7 +2,7 @@ name: stage0
 
 # The Rocq development has its own replay workflow (formal.yml). Proof-only
 # changes do not start these jobs. The compiler suite needs formal/cases and
-# checks the freshness of the generated Core exports, so include those inputs.
+# checks the freshness of the generated Core exports and the pilot report.
 on:
   push:
     paths:
@@ -11,6 +11,9 @@ on:
       - "formal/cases/**"
       - "formal/pilot/export_*.py"
       - "formal/pilot/*Core.v"
+      - "formal/pilot/report*"
+      - "formal/pilot/goals.json"
+      - "formal/pilot/ReportAssumptions.v"
   pull_request:
     paths:
       - "**"
@@ -18,6 +21,9 @@ on:
       - "formal/cases/**"
       - "formal/pilot/export_*.py"
       - "formal/pilot/*Core.v"
+      - "formal/pilot/report*"
+      - "formal/pilot/goals.json"
+      - "formal/pilot/ReportAssumptions.v"
 
 env:
   CARGO_TERM_COLOR: always

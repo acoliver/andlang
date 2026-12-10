@@ -1,5 +1,5 @@
 //! Fresh generated-Core evidence and the observed `bytes_at` witness
-//! (docs/design/contract-pilot.md, decisions 4 and 5).
+//! (docs/design/contract-pilot.md, decisions 4–6).
 
 mod fixtures;
 
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// The self-hosted compiler, built once for both tests.
+/// The self-hosted compiler, built once for this test binary.
 fn compiler() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| fixtures::build_stage1("andlang-contract-pilot-stage1"))
@@ -38,6 +38,27 @@ fn contract_pilot_rocq_exports_are_fresh() {
             String::from_utf8_lossy(&out.stderr),
         );
     }
+}
+
+/// Regenerate both report artifacts from a single dump of the actual package.
+#[test]
+fn contract_pilot_report_is_fresh() {
+    let out = Command::new("python3")
+        .arg("-B")
+        .arg("formal/pilot/report.py")
+        .arg(compiler())
+        .args(["--check", "formal/pilot/report.json", "--check-rocq", "formal/pilot/ReportAssumptions.v"])
+        .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-pilot-report-cache"))
+        .current_dir(fixtures::root())
+        .output()
+        .expect("python3 is needed to check the contract report");
+    assert!(
+        out.status.success(),
+        "contract report freshness check failed ({}):\n{}{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
 }
 
 /// The interpreted compiler lexes a raw string under observation: the

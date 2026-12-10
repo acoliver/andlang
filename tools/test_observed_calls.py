@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Focused D030 CLI controls. Run from any directory with a stage1 binary."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -359,9 +362,12 @@ def bytes_at_replay(compiler, tmp, stage0=None):
     lexer = scratch / "src/lexer.and"
     original = lexer.read_text()
     match = "(i + p.len() <= self.src.len() && same_bytes(self.src, i, p, 0))"
-    exact = "ensures result == " + match
-    assert original.count(exact) == 1
-    lexer.write_text(original.replace(exact, "ensures (result == false) || " + match))
+    exact = "        ensures result == "
+    # Preserve both check-site columns inside `match`; the normal spacing
+    # of the longer prefix would change their stable identities.
+    weaker = "ensures (result==false)|| "
+    assert len(exact) == len(weaker) and original.count(exact + match) == 1
+    lexer.write_text(original.replace(exact + match, weaker + match))
 
     def run(exe, *args):
         return subprocess.run([exe, *args], cwd=ROOT, capture_output=True, timeout=180, check=False)
@@ -374,13 +380,77 @@ def bytes_at_replay(compiler, tmp, stage0=None):
     if stage0:
         native = run(stage0, "lex", source)
         assert (native.returncode, native.stdout, native.stderr) == expected, native
+    pilot = ROOT / "formal/pilot"
+    baseline = (pilot / "report.json").read_bytes()
     for pkg, weak in [(package, False), (scratch, True)]:
-        for alternate in [False, True]:
-            path = tmp / f"bytes-at-{weak}-{alternate}.json"
-            observed = run(compiler, *command, "--observe", "Lexer.bytes_at", "--alternative",
-                           str(alternate).lower(), "-o", path, pkg, *guest)
-            assert (observed.returncode, observed.stdout, observed.stderr) == expected, observed
-            check_bytes_at_report(json.loads(path.read_bytes()), data, alternate, weak)
+        # Use the report's own false-alternative runs for the existing
+        # checks too. Only the report's two Core dumps are extra runs.
+        generated = bytes_at_contract_report(compiler, pkg, source, data, expected, weak)
+        if weak:
+            check_weak_contract_report(json.loads(generated), json.loads(baseline), data)
+        else:
+            assert generated == baseline, generated
+        path = tmp / f"bytes-at-{weak}-True.json"
+        observed = run(compiler, *command, "--observe", "Lexer.bytes_at", "--alternative",
+                       "true", "-o", path, pkg, *guest)
+        assert (observed.returncode, observed.stdout, observed.stderr) == expected, observed
+        check_bytes_at_report(json.loads(path.read_bytes()), data, True, weak)
+
+
+def bytes_at_contract_report(compiler, package, source, data, expected, weakened):
+    sys.path.insert(0, str(ROOT / "formal/pilot"))
+    try:
+        import report
+    finally:
+        sys.path.pop(0)
+    run_observation = report.run_observation
+
+    def checked_observation(command, evidence):
+        result, trace = run_observation(command, evidence)
+        assert (result.returncode, result.stdout, result.stderr) == expected, result
+        check_bytes_at_report(trace, data, False, weakened)
+        return result, trace
+
+    # Run report.py's CLI entry point; inspect, but do not replace, its run
+    # of the real interpreter and the evidence it reads.
+    with io.TextIOWrapper(io.BytesIO(), encoding="utf-8") as out:
+        with redirect_stdout(out), patch.object(report, "run_observation", side_effect=checked_observation) as obs:
+            status = report.main([str(compiler), "--package", str(package), "--observe", "Lexer.bytes_at",
+                                  "--alternative", "false", "--lex", str(source)])
+        assert status == 0 and obs.call_count == 1, (status, obs.call_count)
+        return out.buffer.getvalue()
+
+
+def check_weak_contract_report(report, baseline, data):
+    owner = "u0:lexer:Lexer.bytes_at"
+    assert report["schema"] == baseline["schema"] == "andlang-contract-report-v1", report
+    assert report["source_gaps"] == baseline["source_gaps"], report
+    assert report["functions"] == [dict(f, core="differs") if f["owner"] == owner else f
+                                   for f in baseline["functions"]], report
+    assert len(report["rows"]) == len(baseline["rows"]), report
+    for row, old in zip(report["rows"], baseline["rows"]):
+        if old["function"] != owner:
+            assert row == old, row
+            continue
+        common = {k: old[k] for k in ("function", "identity", "judgment", "kind")}
+        if old["kind"] == "determined":
+            assert row == dict(common, status="weak", witness={
+                "schema": "andlang-observed-projected-calls-v2",
+                "alternative": False,
+                "arguments": [
+                    {"abi": 0, "kind": "receiver_field", "field": "src", "type": "str"},
+                    {"abi": 1, "kind": "scalar", "type": "usize"},
+                    {"abi": 2, "kind": "text_parameter", "type": "str"},
+                ],
+                "texts": [data.hex(), b'"#'.hex()],
+                "call": {"args": [0, "4", 1], "requires_passed": True, "result": True,
+                         "alternative": False, "ensures": [{"index": 0, "actual": True, "alternative": True}],
+                         "weak": True},
+            }), row
+        else:
+            assert row == dict(common, status="not-requested", reason=(
+                "The checked proofs are about formal/pilot/BytesAtCore.v, which this Core does not match."
+            )), row
 
 
 def check_bytes_at_report(report, data, alternate, weakened):

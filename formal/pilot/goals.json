@@ -1,0 +1,152 @@
+{
+  "functions": [
+    {
+      "owner": "u0:lexer:Lexer.byte_is",
+      "artifact": "formal/pilot/ByteIsCore.v",
+      "exporter": "export_byte_is",
+      "modules": ["ByteIsCore", "ByteIsProof"],
+      "goals": [
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:Lexer.byte_is sem.desugar.intrinsic +3:31/19",
+          "evidence": [{"goal": "u0_lexer_Lexer_byte_is_body", "theorem": "byte_is_body"}]
+        },
+        {
+          "kind": "clause-defined", "judgment": "I",
+          "identity": "u0:lexer:Lexer.byte_is.predicate.ensures.0 sem.desugar.intrinsic +1:50/19",
+          "evidence": [{"goal": "u0_lexer_Lexer_byte_is_ensures_0", "theorem": "byte_is_predicate"}]
+        },
+        {
+          "kind": "clause-holds", "judgment": "I",
+          "identity": "u0:lexer:Lexer.byte_is ensures.0",
+          "evidence": [
+            {"goal": "u0_lexer_Lexer_byte_is_body", "theorem": "byte_is_body"},
+            {"goal": "u0_lexer_Lexer_byte_is_ensures_0_on_return", "theorem": "byte_is_ensures"}
+          ]
+        },
+        {
+          "kind": "determined", "judgment": "A",
+          "identity": "u0:lexer:Lexer.byte_is",
+          "evidence": [{"goal": "u0_lexer_Lexer_byte_is_ensures_0_determined", "theorem": "byte_is_adequate"}]
+        }
+      ]
+    },
+    {
+      "owner": "u0:lexer:same_bytes",
+      "artifact": "formal/pilot/SameBytesCore.v",
+      "exporter": "export_same_bytes",
+      "modules": ["SameBytesCore", "SameBytesProof", "SameBytesFullProof", "SameBytesRequiresProof"],
+      "goals": [
+        {
+          "kind": "clause-defined", "judgment": "I",
+          "identity": "u0:lexer:same_bytes sem.desugar.ops +1:57/11",
+          "evidence": [
+            {"goal": "u0_lexer_same_bytes_full", "theorem": "same_bytes_full"},
+            {"goal": "u0_lexer_same_bytes_requires_0_rejects", "theorem": "same_bytes_rejects_requires"}
+          ]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:same_bytes sem.desugar.ops +3:32/5",
+          "evidence": [{"goal": "u0_lexer_same_bytes_full", "theorem": "same_bytes_full"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:same_bytes sem.desugar.intrinsic +3:22/16",
+          "evidence": [{"goal": "u0_lexer_same_bytes_full", "theorem": "same_bytes_full"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:same_bytes sem.desugar.intrinsic +3:42/12",
+          "evidence": [{"goal": "u0_lexer_same_bytes_full", "theorem": "same_bytes_full"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:same_bytes sem.desugar.ops +3:78/5",
+          "evidence": [{"goal": "u0_lexer_same_bytes_full", "theorem": "same_bytes_full"}]
+        },
+        {
+          "kind": "call-permitted", "judgment": "I",
+          "identity": "u0:lexer:same_bytes sem.desugar.call +3:58/26",
+          "evidence": [
+            {"goal": "u0_lexer_same_bytes_boundary", "theorem": "same_bytes_boundary"},
+            {"goal": "u0_lexer_same_bytes_full", "theorem": "same_bytes_full"}
+          ]
+        }
+      ]
+    },
+    {
+      "owner": "u0:lexer:Lexer.bytes_at",
+      "artifact": "formal/pilot/BytesAtCore.v",
+      "exporter": "export_bytes_at",
+      "modules": ["BytesAtCore", "BytesAtProof"],
+      "goals": [
+        {
+          "kind": "clause-defined", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at sem.desugar.ops +1:23/19",
+          "evidence": [
+            {"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"},
+            {"goal": "u0_lexer_Lexer_bytes_at_requires_0_rejects", "theorem": "bytes_at_rejects_requires"}
+          ]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at sem.desugar.ops +4:12/11",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at sem.desugar.ops +8:33/5",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at sem.desugar.intrinsic +8:16/23",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at sem.desugar.intrinsic +8:43/12",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"}]
+        },
+        {
+          "kind": "site-safe", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at sem.desugar.for +7:9/131",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"}]
+        },
+        {
+          "kind": "clause-defined", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at.predicate.ensures.0 sem.desugar.ops +2:28/11",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_ensures_0", "theorem": "bytes_at_predicate"}]
+        },
+        {
+          "kind": "call-permitted", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at.predicate.ensures.0 sem.desugar.call +2:61/29",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_ensures_0", "theorem": "bytes_at_predicate"}]
+        },
+        {
+          "kind": "clause-holds", "judgment": "I",
+          "identity": "u0:lexer:Lexer.bytes_at ensures.0",
+          "evidence": [
+            {"goal": "u0_lexer_Lexer_bytes_at_body", "theorem": "bytes_at_body"},
+            {"goal": "u0_lexer_Lexer_bytes_at_ensures_0_on_return", "theorem": "bytes_at_ensures"}
+          ]
+        },
+        {
+          "kind": "determined", "judgment": "A",
+          "identity": "u0:lexer:Lexer.bytes_at",
+          "evidence": [{"goal": "u0_lexer_Lexer_bytes_at_ensures_0_determined", "theorem": "bytes_at_adequate"}]
+        }
+      ]
+    }
+  ],
+  "source_gaps": [
+    {
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.for +7:9/131",
+      "kind": "loop-invariant",
+      "artifact": "formal/pilot/BytesAtProof.v",
+      "lemma": "bytes_at_loop"
+    }
+  ]
+}
