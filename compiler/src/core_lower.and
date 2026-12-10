@@ -16,7 +16,8 @@ import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place, C
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{PredicateCapture, CoreProgram, CoreFn, CoreBlock, CoreClause, CoreClauseId, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
+import self.core_contract.{CapturePlan}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreClauseId, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
 import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
@@ -52,7 +53,7 @@ pub copy struct LoopTarget {
 pub enum Pending {
     Fn(usize),
     Closure(usize, Id[Expr]),
-    Predicate(usize, ClauseCheck, CoreClauseId, List[PredicateCapture]),
+    Predicate(usize, ClauseCheck, CoreClauseId, CapturePlan),
 }
 
 pub struct Lower {
@@ -194,8 +195,8 @@ impl Lower {
         const (i, closure) = match self.pending[k] {
             .Fn(i) => (i, None),
             .Closure(i, e) => (i, Some(e)),
-            .Predicate(i, c, clause, captures) => {
-                const argc = captures.len()
+            .Predicate(i, c, clause, plan) => {
+                const argc = plan.inputs.len()
                 self.cur_fn = i
                 self.predicate_helper = Some(k)
                 if bodies[i] is Some(b) {

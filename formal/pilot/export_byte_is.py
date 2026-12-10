@@ -189,6 +189,7 @@ def validate_op(op, a, state, written, f):
             "Not": (("bool",), "bool"),
             "ContractsOn": ((), "bool"),
             "CallEnsures": (("bool", "usize", "text", "byte"), "bool"),
+            "CallTextEnsures": (("bool", "usize", "text", "text"), "bool"),
             "CallLinked": (("text", "usize", "text", "usize"), "bool"),
             "CallSelf": (("text", "usize", "text", "usize"), "bool"),
         }[op]

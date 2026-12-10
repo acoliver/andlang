@@ -3,8 +3,10 @@
 This is the `byte_is` slice of [decision 4](../../docs/design/contract-pilot.md#4-export-and-replay),
 measured on `f394be48`. The [separate `same_bytes` slice](SameBytes.md)
 proves both the first recursive edge and the result of full execution.
-The [`bytes_at` slice](BytesAt.md) links that generated `same_bytes` code
-and proves the body judgment (I), not the adequacy goal.
+The [`bytes_at` slice](BytesAt.md) links its generated ensures helper to
+`same_bytes` and proves both implementation (I) and clause-only determination
+(A) on generated Core. Its weak-clause control is a Rocq refutation, not an
+interpreter-observed witness.
 
 ## Export and proof boundary
 

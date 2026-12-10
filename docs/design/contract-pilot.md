@@ -5,8 +5,10 @@ is for gate (b)4 of [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md)
 and item 2 of section 4 of
 [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The [generated-Core pilot](../../formal/pilot/README.md) now covers
 `byte_is`, the [first-edge and full recursive `same_bytes` proofs](../../formal/pilot/SameBytes.md),
-and the [`bytes_at` body (I)](../../formal/pilot/BytesAt.md). The gate remains
-open for `bytes_at` adequacy and the weakened-contract witness.
+and [`bytes_at` implementation (I) and adequacy (A)](../../formal/pilot/BytesAt.md)
+on generated Core. A source-level weakening refutes the generated A goal
+in Rocq. The interpreter-observed `bytes_at` witness, report rows and
+decision 7 remain open.
 
 ## What the gate asks
 
@@ -258,7 +260,10 @@ that is well formed:
 "No run" is for every amount of fuel, so a loop needs no bound and
 divergence is not excluded (D023 section 2.2). Whether a `requires`
 holds is the truth of its clause function at `e`. The determined goal
-mentions only clause functions: the body is not in it.
+mentions only clause functions: the body is not in it. In the `bytes_at`
+slice the requires has no clause function; a separate theorem shows its
+inline Core check rejects precisely the entries excluded by the Rocq
+premise (with checks on and sufficient fuel).
 
 The loop of `bytes_at` needs an invariant, and the language has no
 loop invariant yet. The invariant is stated in the Rocq proof, and the
@@ -390,9 +395,15 @@ fixture still identical interpreted and compiled.
    also read the length or a byte of a direct `str` field. The parent
    passes the field once, not the receiver. `Lexer.byte_is` uses this
    path: the byte read stays behind the predicate's bounds comparison.
-   `Lexer.bytes_at` still calls `same_bytes` and stays inline, as do
-   clauses with `old`, dynamic projections or unsupported calls.
-   Library and inherited checks retain their existing lowering.
+   A shared receiver's own postcondition can also capture a by-value
+   `str` parameter and call a non-generic `pure` free function returning
+   a boolean or integer, with admissible by-value arguments. This
+   extracts `Lexer.bytes_at`'s `ensures`: its helper calls `same_bytes`
+   only when the bounds guard succeeds, and `same_bytes` still checks
+   its own precondition. Preconditions that read text or call functions
+   (including those of `bytes_at` and `same_bytes`), clauses with `old`,
+   dynamic projections or unsupported calls, and library and inherited
+   checks stay inline.
 4. `--observe` and `--alternative` (decision 5). The outside replay in
    `formal/cases/adequacy` observes `charged(100, 30, 2)` returning 68.
    Its postcondition also accepts 70; the exact fee clause rejects it.
@@ -413,10 +424,14 @@ fixture still identical interpreted and compiled.
    recursive frames and the actual return continuation and proves that the
    result is equality of the remaining byte slices, with a finite depth bound.
 7. [`bytes_at`](../../formal/pilot/BytesAt.md) exports its complete cyclic
-   body and links the generated `same_bytes` code. Rocq proves the body
-   judgment (I) for both contract settings; the invariant is in Rocq, a
-   source gap. The determined goal is still open: there is no extracted
-   clause function for `bytes_at`.
+   body and linked `ensures.0` helper, which calls the generated
+   `same_bytes` code. Rocq proves the body judgment (I), helper exactness,
+   ensures on return and clause-only determination (A) for both check
+   settings; it also connects the requires premise to the actual inline
+   check. The loop invariant is in Rocq, a source gap. A weakened source
+   ensures is extracted and refutes A in Rocq, not by interpreter
+   observation. These proofs are conditional on the Core fragment and
+   dump reflection, not correspondence with the compiler or interpreter.
 8. The report rows, and the spec change and fixture of decision 7, remain open.
 
 ## Not in the pilot

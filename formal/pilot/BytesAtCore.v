@@ -7,7 +7,7 @@ Import ListNotations.
 (* ensures.0 of u0:lexer:Lexer.bytes_at: result == (i + p.len() <= self.src.len() && same_bytes(self.src, i, p, 0)) *)
 (* u0:lexer:Lexer.bytes_at *)
 Definition bytes_at : code :=
-  Code [0; 1; 2] 10 60 0 [
+  Code [0; 1; 2] 8 49 0 [
     (* block 0 *) Block [
       (ContractsOn 0) (* sem.desugar.intrinsic *)
     ] (Branch 0 1 2);
@@ -98,40 +98,64 @@ Definition bytes_at : code :=
       (Load 42 4); (* sem.desugar.read *)
       (Load 43 1); (* sem.desugar.read *)
       (Load 44 2); (* sem.desugar.read *)
-      (Len 45 44); (* sem.desugar.intrinsic *)
-      (AddUsize 46 43 45); (* u0:lexer:Lexer.bytes_at sem.desugar.ops +2:28/11 *)
-      (GetSrc 47 0); (* sem.desugar.place *)
-      (Len 48 47); (* sem.desugar.intrinsic *)
-      (Le 49 46 48); (* sem.desugar.ops *)
-      (Store 8 49); (* sem.desugar.logic *)
-      (Store 9 42) (* sem.desugar.temp *)
-    ] (Branch 49 21 22);
+      (GetSrc 45 0); (* sem.desugar.place *)
+      (CallTextEnsures 46 42 43 44 45); (* u0:lexer:Lexer.bytes_at sem.desugar.call *)
+      (Not 47 46) (* sem.desugar.ops *)
+    ] (Branch 47 21 22);
     (* block 19 *) Block [
     ] (Goto 20);
     (* block 20 *) Block [
-      (Load 59 4) (* sem.desugar.read *)
-    ] (Ret 59);
+      (Load 48 4) (* sem.desugar.read *)
+    ] (Ret 48);
     (* block 21 *) Block [
-      (GetSrc 50 0); (* sem.desugar.place *)
-      (Load 51 1); (* sem.desugar.read *)
-      (Load 52 2); (* sem.desugar.read *)
-      (ConstUsize 53 0); (* sem.desugar.literal *)
-      (CallLinked 54 50 51 52 53); (* u0:lexer:Lexer.bytes_at sem.desugar.call +2:61/29 *)
-      (Store 8 54) (* sem.desugar.logic *)
-    ] (Goto 22);
-    (* block 22 *) Block [
-      (Load 55 8); (* sem.desugar.logic *)
-      (Load 56 9); (* sem.desugar.temp *)
-      (Eq 57 56 55); (* sem.desugar.ops *)
-      (Not 58 57) (* sem.desugar.ops *)
-    ] (Branch 58 23 24);
-    (* block 23 *) Block [
     ] ContractFail; (* u0:lexer:Lexer.bytes_at sem.desugar.panic +2:9/82 *)
-    (* block 24 *) Block [
-    ] (Goto 25);
-    (* block 25 *) Block [
+    (* block 22 *) Block [
+    ] (Goto 23);
+    (* block 23 *) Block [
     ] (Goto 20)
   ].
 
+(* u0:lexer:Lexer.bytes_at.predicate.ensures.0 *)
+Definition bytes_at_ensures_0 : code :=
+  Code [0; 1; 2; 3] 6 16 0 [
+    (* block 0 *) Block [
+      (Load 0 0); (* sem.desugar.read *)
+      (Load 1 1); (* sem.desugar.read *)
+      (Load 2 2); (* sem.desugar.read *)
+      (Len 3 2); (* sem.desugar.intrinsic *)
+      (AddUsize 4 1 3); (* u0:lexer:Lexer.bytes_at.predicate.ensures.0 sem.desugar.ops +2:28/11 *)
+      (Load 5 3); (* sem.desugar.read *)
+      (Len 6 5); (* sem.desugar.intrinsic *)
+      (Le 7 4 6); (* sem.desugar.ops *)
+      (Store 4 7); (* sem.desugar.logic *)
+      (Store 5 0) (* sem.desugar.temp *)
+    ] (Branch 7 1 2);
+    (* block 1 *) Block [
+      (Load 8 3); (* sem.desugar.read *)
+      (Load 9 1); (* sem.desugar.read *)
+      (Load 10 2); (* sem.desugar.read *)
+      (ConstUsize 11 0); (* sem.desugar.literal *)
+      (CallLinked 12 8 9 10 11); (* u0:lexer:Lexer.bytes_at.predicate.ensures.0 sem.desugar.call +2:61/29 *)
+      (Store 4 12) (* sem.desugar.logic *)
+    ] (Goto 2);
+    (* block 2 *) Block [
+      (Load 13 4); (* sem.desugar.logic *)
+      (Load 14 5); (* sem.desugar.temp *)
+      (Eq 15 14 13) (* sem.desugar.ops *)
+    ] (Ret 15)
+  ].
+
 Definition u0_lexer_Lexer_bytes_at_body : Prop :=
-  bytes_at_correct bytes_at same_bytes.
+  bytes_at_correct bytes_at bytes_at_ensures_0 same_bytes.
+
+Definition u0_lexer_Lexer_bytes_at_ensures_0 : Prop :=
+  bytes_at_predicate_exact bytes_at_ensures_0 same_bytes.
+
+Definition u0_lexer_Lexer_bytes_at_ensures_0_on_return : Prop :=
+  bytes_at_ensures_on_return bytes_at bytes_at_ensures_0 same_bytes.
+
+Definition u0_lexer_Lexer_bytes_at_ensures_0_determined : Prop :=
+  bytes_at_determined bytes_at_ensures_0 same_bytes.
+
+Definition u0_lexer_Lexer_bytes_at_requires_0_rejects : Prop :=
+  bytes_at_requires_rejects bytes_at bytes_at_ensures_0 same_bytes.

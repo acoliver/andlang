@@ -126,8 +126,72 @@ fn compiler_byte_is_links_its_own_postcondition() {
     let parent = "u0:lexer:Lexer.byte_is";
     let clause = &impls[&format!("{parent}.predicate.ensures.0")];
     assert!(core.contains(&format!("  clause {clause} ensures.0 of {parent} ")));
-    assert!(!impls.keys().any(|name| name.contains("Lexer.bytes_at.predicate.")));
     assert_projected_capture(&core, parent, 0);
+}
+
+#[test]
+fn compiler_bytes_at_extracts_only_its_postcondition() {
+    let core = dump(&fixtures::root().join("compiler"));
+    let impls = implementations(&core);
+    let parent = "u0:lexer:Lexer.bytes_at";
+    let name = format!("{parent}.predicate.ensures.0");
+    let clause = &impls[&name];
+    assert!(core.contains(&format!("  clause {clause} ensures.0 of {parent} ")));
+    assert!(!impls.contains_key(&format!("{parent}.predicate.requires.0")));
+    assert!(!impls.keys().any(|name| name.starts_with("u0:lexer:same_bytes.predicate.")));
+    let (callee, _, _) = core_function(&core, "u0:lexer:same_bytes");
+    let (helper, head, predicate) = core_function(&core, &name);
+    assert!(head.contains("params=[s0 s1 s2 s3]"), "{head}");
+    let (_, _, body) = core_function(&core, parent);
+    assert!(!body.contains(&format!("call f{callee}(")));
+    let requires = core
+        .lines()
+        .find_map(|line| {
+            let (id, decl) = line.strip_prefix("  clause ")?.split_once(' ')?;
+            decl.starts_with(&format!("requires.0 of {parent} ")).then_some(id)
+        })
+        .unwrap();
+    let pre = true_arm(body, block(body, "0"));
+    assert!(pre.contains("text.Len("));
+    assert!(true_arm(body, pre).contains(&format!("contract_fail(clause {requires}, Lexer.bytes_at)")));
+    let call = format!("call f{helper}(");
+    assert_eq!(body.matches(&call).count(), 1);
+    let (before, after) = body.split_once(&call).unwrap();
+    let captures: Vec<_> = before.lines().rev().skip(1).take(4).collect();
+    assert_eq!(captures.len(), 4);
+    // The result, i, p and self.src, in first-use order.
+    let expected_slots = ["load s4", "load s1", "load s2", "get s0.0"];
+    let mut inputs = Vec::new();
+    for (line, slot) in captures.into_iter().rev().zip(expected_slots) {
+        let (value, rhs) = line.trim().split_once(" = ").unwrap();
+        assert!(rhs.starts_with(&format!("{slot} [")), "{line}");
+        inputs.push(value);
+    }
+    assert!(after.starts_with(&format!("{})", inputs.join(", "))));
+    let gate = body.rsplit_once("contracts_on.2()").unwrap().1;
+    assert!(true_arm(body, gate).contains(&call));
+    let branch = block(predicate, "0");
+    let rhs = true_arm(predicate, branch);
+    let callee_call = format!("call f{callee}(");
+    assert_eq!(predicate.matches(&callee_call).count(), 1);
+    let offset = rhs.lines().position(|l| l.contains(&callee_call)).unwrap();
+    let block_id = branch_target(branch);
+    assert!(
+        core.contains(&format!("  site {helper}:{block_id}:{offset} \"{name} sem.desugar.call +2:61/29\""))
+    );
+}
+
+fn block<'a>(body: &'a str, id: &str) -> &'a str {
+    body.split_once(&format!("    block {id}\n")).unwrap().1.split("    block ").next().unwrap()
+}
+
+fn branch_target(block: &str) -> &str {
+    let branch = block.lines().find_map(|l| l.trim().strip_prefix("branch ")).unwrap();
+    branch.split_once(" ? ").unwrap().1.split_once(" : ").unwrap().0
+}
+
+fn true_arm<'a>(body: &'a str, from: &str) -> &'a str {
+    block(body, branch_target(from))
 }
 
 fn core_function<'a>(core: &'a str, owner: &str) -> (&'a str, &'a str, &'a str) {
@@ -161,7 +225,12 @@ fn assert_projected_capture(core: &str, parent: &str, field: u32) {
 
 const PROJECTED: &str = r#"scoped struct Text { parts: [str; 1], contents: str }
 
+pure fn generic_bool[T](unused: T, b: bool) -> bool { b }
 pure fn nonempty(s: str) -> bool { s.len() > 0 }
+
+fn free_clause(s: str) -> bool
+    ensures result == nonempty(s)
+{ true }
 
 impl Text {
     fn matches(self, i: usize, b: u8) -> bool
@@ -176,9 +245,19 @@ impl Text {
         ensures result == (self.parts[i].len() > 0)
     { self.parts[i].len() > 0 }
 
+    pure fn has_text(self) -> bool { self.contents.len() > 0 }
+
     fn calls(self) -> bool
-        ensures result == nonempty(self.contents)
-    { nonempty(self.contents) }
+        ensures result == self.has_text()
+    { self.has_text() }
+
+    fn generic(self, b: bool) -> bool
+        ensures result == generic_bool(b, b)
+    { b }
+
+    fn mutable_text(self, mut p: str) -> bool
+        ensures result == (p.len() > 0)
+    { true }
 
     fn clear(mut self) -> bool
         ensures result == (self.contents.len() > 0)
@@ -192,6 +271,8 @@ fn main() {
     var t = Text { parts: ["a"], contents: "a" }
     println("{t.matches(0, 97)} {t.matches(0, 98)} {t.matches(1, 97)} {t.matches(999, 97)}")
     print("{t.snapshot()} {t.indexed(0)} {t.calls()} ")
+    var p: str = "a"
+    if !t.generic(true) || !t.mutable_text(mut p) || !free_clause(p) { panic("unexpected false") }
     const replaced = t.clear()
     println("{replaced} {t.matches(0, 97)}")
 }
@@ -206,7 +287,7 @@ fn projected_clause_short_circuits_and_ineligible_neighbors_stay_inline() {
     assert_projected_capture(&core, &format!("{owner}.matches"), 1);
     let impls = implementations(&core);
     assert_eq!(impls.keys().collect::<Vec<_>>(), [&format!("{owner}.matches.predicate.ensures.0")]);
-    for method in ["snapshot", "indexed", "calls", "clear"] {
+    for method in ["snapshot", "indexed", "calls", "generic", "mutable_text", "clear"] {
         let (_, _, body) = core_function(&core, &format!("{owner}.{method}"));
         assert!(body.contains("contracts_on.") && body.contains("contract_fail(clause "), "{method}");
     }
@@ -223,5 +304,135 @@ fn projected_clause_short_circuits_and_ineligible_neighbors_stay_inline() {
                 "{action} {mode}"
             );
         }
+    }
+}
+
+const CALL_PROBE: &str = r#"scoped struct Probe { src: str }
+
+pure fn same(s: str, i: usize, p: str, k: usize) -> bool
+    requires k <= p.len() && i <= s.len() && p.len() <= s.len() - i
+{
+    k == p.len() || (s.byte_at(i + k) == p.byte_at(k) && same(s, i, p, k + 1))
+}
+
+impl Probe {
+    fn matches(self, i: usize, p: str) -> bool
+        ensures result == (GUARD && same(self.src, i, p, 0))
+    { BODY }
+}
+
+fn main() {
+    const probe = Probe { src: "abc" }
+    println("before")
+    const first = probe.matches(1, "bc")
+    println("{first}")
+    const second = probe.matches(3, "x")
+    println("{second}")
+}
+"#;
+
+#[test]
+fn called_clause_contract_diagnostics_match_all_engines() {
+    let stage0 = Path::new(env!("CARGO_BIN_EXE_andlang"));
+    let bound = "i + p.len() <= self.src.len()";
+    for (name, guard, body, all_stdout, unchecked_stdout, diagnostic) in [
+        ("guarded", bound, "i < self.src.len()", "before\ntrue\nfalse\n", "before\ntrue\nfalse\n", ""),
+        ("wrong", bound, "false", "before\n", "before\nfalse\nfalse\n", "postcondition failed"),
+        (
+            "weak",
+            "i <= self.src.len()",
+            "i < self.src.len()",
+            "before\ntrue\n",
+            "before\ntrue\nfalse\n",
+            "precondition failed",
+        ),
+    ] {
+        let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("clause_{name}.and"));
+        std::fs::write(&p, CALL_PROBE.replace("GUARD", guard).replace("BODY", body)).unwrap();
+        let impls = implementations(&dump(&p));
+        assert_eq!(
+            impls.keys().collect::<Vec<_>>(),
+            [&format!("u0:clause_{name}:Probe.matches.predicate.ensures.0")]
+        );
+        for mode in ["--contracts=all", "--contracts=safety", "--contracts=none"] {
+            let want = invoke(stage0, &["run", mode], &p);
+            let all = mode == "--contracts=all";
+            assert_eq!(want.status.code(), Some(if all && !diagnostic.is_empty() { 101 } else { 0 }));
+            assert_eq!(want.stdout, if all { all_stdout } else { unchecked_stdout }.as_bytes());
+            if all && !diagnostic.is_empty() {
+                assert!(
+                    want.stderr.starts_with(format!("panic: {diagnostic}:").as_bytes()),
+                    "{}",
+                    fixtures::show(&want.stderr)
+                );
+            } else {
+                assert!(want.stderr.is_empty());
+            }
+            for action in ["run", "interp"] {
+                let got = invoke(compiler(), &[action, mode], &p);
+                assert_eq!(
+                    (got.status.code(), &got.stdout, &got.stderr),
+                    (want.status.code(), &want.stdout, &want.stderr),
+                    "{name} {action} {mode}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn impure_clause_call_is_rejected_before_core() {
+    let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join("impure_clause_call.and");
+    std::fs::write(
+        &p,
+        CALL_PROBE.replace("pure fn same", "fn same").replace("GUARD", "true").replace("BODY", "false"),
+    )
+    .unwrap();
+    for exe in [Path::new(env!("CARGO_BIN_EXE_andlang")), compiler()] {
+        let checked = invoke(exe, &["check"], &p);
+        assert!(!checked.status.success());
+        let error = fixtures::show(&checked.stderr);
+        assert!(error.contains("E1101") && error.contains("not a `pure fn`"), "{error}");
+    }
+}
+
+#[test]
+fn new_predicate_forms_do_not_expand_observation() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let p = tmp.join("unobserved_predicates.and");
+    let evidence = tmp.join("unobserved_predicates.json");
+    assert!(!evidence.exists());
+    std::fs::write(
+        &p,
+        r#"scoped struct Probe { src: str }
+pure fn plus_one(i: usize) -> usize { i + 1 }
+impl Probe {
+    fn call(self, i: usize) -> bool
+        ensures result == (i == self.src.len() || plus_one(i) == self.src.len())
+    { true }
+    fn text(self, p: str) -> bool
+        ensures result == (p.len() > 0 && p.byte_at(0) == 97)
+    { true }
+}
+fn main() {
+    const probe = Probe { src: "a" }
+    const text = "a"
+    println("{probe.call(0)} {probe.text(text)}")
+}
+"#,
+    )
+    .unwrap();
+    let impls = implementations(&dump(&p));
+    let run = invoke(compiler(), &["interp", "--contracts=all"], &p);
+    assert_eq!(
+        (run.status.code(), run.stdout.as_slice(), run.stderr.as_slice()),
+        (Some(0), b"true true\n".as_slice(), b"".as_slice())
+    );
+    for name in ["Probe.call", "Probe.text"] {
+        assert!(impls.contains_key(&format!("u0:unobserved_predicates:{name}.predicate.ensures.0")));
+        let out = invoke(compiler(), &["interp", "--observe", name, "-o", evidence.to_str().unwrap()], &p);
+        assert_eq!(out.status.code(), Some(4), "{}", fixtures::show(&out.stderr));
+        assert!(!evidence.exists());
+        assert!(fixtures::show(&out.stderr).contains("observation error:"));
     }
 }

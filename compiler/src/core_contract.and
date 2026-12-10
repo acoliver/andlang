@@ -4,10 +4,17 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
-import self.ir.{Expr, ClauseCheck}
+import self.ir.{Expr, CallArg, ClauseCheck}
 import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site, Step, PredicateCapture}
 import self.core_build.{new_builder}
+import self.core_fn.{borrowed_by_address}
 import self.core_lower.{Lower, Pending, Unsupported}
+
+pub struct CapturePlan {
+    pub inputs: List[PredicateCapture]
+    /// Observation replays only the scalar and receiver-projection fragment.
+    pub observable: bool
+}
 
 impl Lower {
     /// Intern the declaration identity once, shared by all its failures
@@ -42,11 +49,11 @@ impl Lower {
     pub fn predicate_call(mut self, g: Globals, src: Sources, b: Body, c: ClauseCheck) -> u32? {
         ref info = g.fns[self.cur_fn]
         const shared_receiver = c.kind is .Ensures && fn_decl(src, info.decl, info.member).self_param is Some(p) && p.mode is .Borrow
-        var captures = List[PredicateCapture].new()
-        if !(b.exprs.get(c.condition).ty is .Bool) || !condition_captures(g, b, c.condition, shared_receiver, mut captures) {
+        var plan = CapturePlan { inputs: List.new(), observable: true }
+        if !(b.exprs.get(c.condition).ty is .Bool) || !condition_captures(g, src, b, c.condition, shared_receiver, mut plan) {
             return None
         }
-        for capture in captures {
+        for capture in plan.inputs {
             if self.is_alias(capture.local) {
                 return None
             }
@@ -61,13 +68,13 @@ impl Lower {
         const saved = self.fb.origin
         self.fb.origin.synthetic = true
         var inputs = List[Input].new()
-        for capture in captures {
+        for capture in plan.inputs {
             inputs.push(Input.Copy(self.load_capture(capture, span)))
         }
         const target = if self.predicate_targets.get(key) is Some(f) { f as u32 } else {
             const clause = self.intern_clause(g, src, c, text)
             const f = self.pending.len() as! u32
-            self.pending.push(Pending.Predicate(self.cur_fn, c, clause, take captures))
+            self.pending.push(Pending.Predicate(self.cur_fn, c, clause, take plan))
             const _ = self.predicate_targets.insert(key, f)
             f
         }
@@ -98,9 +105,9 @@ impl Lower {
             }
             const Some(result) = c.result else { return None }
             ref pending = self.pending[target as usize]
-            if pending is .Predicate(_, _, clause, captures) {
-                var inputs = List[PredicateCapture].with_capacity(captures.len())
-                for capture in captures {
+            if pending is .Predicate(_, _, clause, plan) && plan.observable {
+                var inputs = List[PredicateCapture].with_capacity(plan.inputs.len())
+                for capture in plan.inputs {
                     inputs.push(capture)
                 }
                 out.push(CoreEnsure { target: target as u32, clause, result, captures: take inputs })
@@ -113,8 +120,8 @@ impl Lower {
 
     pub fn predicate_slot(self, local: u32, field: u32?) -> u32 {
         const Some(i) = self.predicate_helper else { return local }
-        if self.pending[i] is .Predicate(_, _, _, captures) {
-            for (k, capture) in captures.enumerate() {
+        if self.pending[i] is .Predicate(_, _, _, plan) {
+            for (k, capture) in plan.inputs.enumerate() {
                 if capture.local == local && capture.field == field {
                     return k as! u32
                 }
@@ -174,16 +181,27 @@ fn add_capture(mut captures: List[PredicateCapture], local: u32, field: u32?, ty
     captures.push(PredicateCapture { local, field, ty })
 }
 
-/// Only a direct `str` field of the shared receiver (parameter zero).
-/// The caller also rejects by-address parameters via the alias table.
-fn capture_text(g: Globals, b: Body, e: Id[Expr], mut captures: List[PredicateCapture]) -> bool {
+/// A shared `str` parameter or a direct `str` field of the shared
+/// receiver. The caller rejects by-address parameters via the alias table.
+fn capture_text(g: Globals, b: Body, e: Id[Expr], mut plan: CapturePlan) -> bool {
     ref x = b.exprs.get(e)
-    if x.ty is .Str && x.kind is .Field(base, field) {
+    if !(x.ty is .Str) {
+        return false
+    }
+    if x.kind is .Local(id) {
+        ref local = b.locals[id as usize]
+        if !local.hidden && local.kind is .Param(.Borrow) && local.ty is .Str {
+            add_capture(mut plan.inputs, id, None, x.ty)
+            plan.observable = false
+            return true
+        }
+    }
+    if x.kind is .Field(base, field) {
         ref recv = b.exprs.get(base)
         if recv.kind is .Local(id) && id == 0 {
             ref local = b.locals[id as usize]
             if !local.hidden && local.kind is .Param(.Borrow) && local.ty is .Struct(_) && recv.ty == local.ty && g.ir_field_ty(local.ty, field) is .Str {
-                add_capture(mut captures, id, Some(field), x.ty)
+                add_capture(mut plan.inputs, id, Some(field), x.ty)
                 return true
             }
         }
@@ -191,10 +209,37 @@ fn capture_text(g: Globals, b: Body, e: Id[Expr], mut captures: List[PredicateCa
     false
 }
 
-/// The only eager reads are initialized scalar locals and a fixed field
-/// of the shared by-value receiver. Text operations stay in their original
-/// control flow. Hidden locals (`old`), dynamic places and calls stay inline.
-fn condition_captures(g: Globals, b: Body, e: Id[Expr], shared_receiver: bool, mut captures: List[PredicateCapture]) -> bool {
+/// Only calls whose ordinary lowering passes captured values, not places.
+fn capture_call(g: Globals, src: Sources, b: Body, f: usize, args: [CallArg], mut plan: CapturePlan) -> bool {
+    ref info = g.fns[f]
+    if info.owner is Some(_) || !info.generics.is_empty() || info.inst is Some(_) {
+        return false
+    }
+    ref decl = fn_decl(src, info.decl, info.member)
+    if !decl.pure_ || decl.body is None || decl.extern_c {
+        return false
+    }
+    ref sig = g.sigs[f]
+    const ret_borrows = g.holds_ref(sig.ret)
+    for (k, arg) in args.enumerate() {
+        const .Borrow(e) = arg else { return false }
+        ref param = sig.params[k]
+        if !(param.mode is .Borrow) || borrowed_by_address(param.mode, param.ty, ret_borrows) {
+            return false
+        }
+        if b.exprs.get(e).ty is .Str {
+            if !capture_text(g, b, e, mut plan) { return false }
+        } else if !condition_captures(g, src, b, e, true, mut plan) {
+            return false
+        }
+    }
+    plan.observable = false
+    true
+}
+
+/// Only copyable slot contents or a fixed receiver field are read eagerly.
+/// Text operations and pure calls stay in their original control flow.
+fn condition_captures(g: Globals, src: Sources, b: Body, e: Id[Expr], shared_receiver: bool, mut plan: CapturePlan) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(_) => x.ty is .Int(_),
@@ -204,7 +249,7 @@ fn condition_captures(g: Globals, b: Body, e: Id[Expr], shared_receiver: bool, m
             if local.hidden || local.kind is .Ref(_) || local.kind is .Param(.Mut) || !(local.ty is .Int(_) || local.ty is .Bool) || local.ty != x.ty {
                 return false
             }
-            add_capture(mut captures, id, None, x.ty)
+            add_capture(mut plan.inputs, id, None, x.ty)
             true
         },
         .Binary(op, left, right) => {
@@ -216,12 +261,13 @@ fn condition_captures(g: Globals, b: Body, e: Id[Expr], shared_receiver: bool, m
                 .Lt | .Gt | .Le | .Ge => x.ty is .Bool && lt is .Int(_) && rt == lt,
                 _ => false,
             }
-            allowed && condition_captures(g, b, left, shared_receiver, mut captures) && condition_captures(g, b, right, shared_receiver, mut captures)
+            allowed && condition_captures(g, src, b, left, shared_receiver, mut plan) && condition_captures(g, src, b, right, shared_receiver, mut plan)
         },
-        .StrCall("Len", args) => shared_receiver && x.ty is .Int(.Usize) && args.len() == 1 && capture_text(g, b, args[0], mut captures),
+        .Call(f, args) => shared_receiver && (x.ty is .Bool || x.ty is .Int(_)) && capture_call(g, src, b, f as usize, args[..], mut plan),
+        .StrCall("Len", args) => shared_receiver && x.ty is .Int(.Usize) && args.len() == 1 && capture_text(g, b, args[0], mut plan),
         .StrCall("ByteAt", args) => {
             shared_receiver && x.ty is .Int(.U8) && args.len() == 2 && b.exprs.get(args[1]).ty is .Int(.Usize)
-                && capture_text(g, b, args[0], mut captures) && condition_captures(g, b, args[1], shared_receiver, mut captures)
+                && capture_text(g, b, args[0], mut plan) && condition_captures(g, src, b, args[1], shared_receiver, mut plan)
         },
         _ => false,
     }

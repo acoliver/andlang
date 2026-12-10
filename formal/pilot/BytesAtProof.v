@@ -38,17 +38,30 @@ Proof.
 Qed.
 
 Local Abbreviation at_block fuel checks pc s v :=
-  (run_block fuel checks (Some (same_bytes, true)) false bytes_at pc s v).
+  (run_block fuel checks [(bytes_at_ensures_0, false); (same_bytes, true)] false bytes_at pc s v).
 
 Lemma linked_step fuel checks pc s v :
   at_block (S fuel) checks pc s v =
   step_block checks
-    (fun args => start (run_block fuel checks None true same_bytes) same_bytes args)
-    AtSelfCall (run_block fuel checks (Some (same_bytes, true)) false bytes_at)
+    (run_linked fuel checks same_bytes bytes_at_ensures_0)
+    AtSelfCall (run_block fuel checks [(bytes_at_ensures_0, false); (same_bytes, true)] false bytes_at)
     bytes_at pc s v.
 Proof. reflexivity. Qed.
 
 Lemma linked_timeout checks pc s v : at_block 0 checks pc s v = Stopped Timeout.
+Proof. reflexivity. Qed.
+
+Local Abbreviation pred_block fuel checks pc s v :=
+  (run_block fuel checks [(same_bytes, true)] false bytes_at_ensures_0 pc s v).
+
+Lemma predicate_step fuel checks pc s v :
+  pred_block (S fuel) checks pc s v =
+  step_block checks (run_recursive fuel checks same_bytes) AtSelfCall
+    (run_block fuel checks [(same_bytes, true)] false bytes_at_ensures_0)
+    bytes_at_ensures_0 pc s v.
+Proof. reflexivity. Qed.
+
+Lemma predicate_timeout checks pc s v : pred_block 0 checks pc s v = Stopped Timeout.
 Proof. reflexivity. Qed.
 
 Definition completes (r : outcome) (fuel budget : nat) (bit : bool) : Prop :=
@@ -63,7 +76,7 @@ Definition receiver_frame (slots : bank) s i p : Prop :=
   slots 0 = Some (VLexer s) /\ slots 1 = Some (VInt i) /\ slots 2 = Some (VText p).
 
 Ltac reduce_bytes :=
-  cbn [start step_block bytes_at parameters slot_count value_count entry blocks length
+  cbn [start step_block bytes_at bytes_at_ensures_0 parameters slot_count value_count entry blocks length
        forallb andb bind put empty nth_error exec eq_value option_map
        Nat.eqb Nat.ltb Nat.leb negb].
 
@@ -71,6 +84,7 @@ Ltac execute_bytes :=
   reduce_bytes;
   repeat (first
     [ progress rewrite linked_timeout
+    | progress rewrite predicate_timeout
     | match goal with
       | H : (_ <=? _) = _ |- _ => progress rewrite H
       | H : int_lt _ _ = _ |- _ => progress rewrite H
@@ -79,7 +93,8 @@ Ltac execute_bytes :=
       | H : Bool.eqb _ _ = _ |- _ => progress rewrite H
       | H : _ = Some _ |- _ => progress rewrite H
       end
-    | progress rewrite linked_step ]; reduce_bytes;
+    | progress rewrite linked_step
+    | progress rewrite predicate_step ]; reduce_bytes;
       change (N.to_nat 0) with 0;
       change 18446744073709551615%N with usize_max).
 
@@ -89,36 +104,49 @@ Ltac classify_bytes :=
 Tactic Notation "accept_bound" integer(n) ident(fuel) :=
   do n (destruct fuel as [|fuel]; [execute_bytes; classify_bytes |]); execute_bytes.
 
+Lemma bytes_at_predicate_steps checks s i p result fuel :
+  bytes_at_wf s i p -> bytes_at_requires i p ->
+  completes (bytes_at_predicate_run fuel checks bytes_at_ensures_0 same_bytes s i p result)
+    fuel (bytes_at_predicate_fuel p) (Bool.eqb result (window_bit s i p)).
+Proof.
+  intros (Hs & Hi & Hp) Hreq.
+  pose proof (proj2 (entry_arithmetic i p Hp Hreq)) as Hadd.
+  unfold bytes_at_predicate_run, run_linked, bytes_at_predicate_fuel.
+  reduce_bytes.
+  destruct (le_dec (i + length p) (length s)) as [Hroom|Hroom].
+  - assert (Hle : (i + length p <=? length s) = true) by now apply Nat.leb_le.
+    assert (Hoff : usize64 0) by reflexivity.
+    pose proof (same_bytes_full_steps checks s i p 0
+      (conj Hs (conj Hi (conj Hp Hoff))) ltac:(unfold requires; lia)) as Hcallee.
+    rewrite Nat.sub_0_r, <- (window_bit_suffix s i p Hroom) in Hcallee.
+    assert (Hconst : (0 <? usize_limit)%N = true) by reflexivity.
+    accept_bound 2 fuel.
+    change (run_recursive fuel checks same_bytes [VText s; VInt i; VText p; VInt 0])
+      with (full_run fuel checks same_bytes s i p 0).
+    destruct (Hcallee fuel) as [[Hcall Hbudget]|Hcall]; rewrite Hcall.
+    + classify_bytes.
+    + accept_bound 1 fuel. classify_bytes.
+  - assert (Hle : (i + length p <=? length s) = false) by (apply Nat.leb_gt; lia).
+    replace (window_bit s i p) with false by (symmetry; unfold window_bit; now rewrite Hle).
+    accept_bound 2 fuel. classify_bytes.
+Qed.
+
 Lemma bytes_at_return checks s i p slots values fuel :
   bytes_at_wf s i p -> bytes_at_requires i p ->
   receiver_frame slots s i p -> slots 5 = Some (VBool (window_bit s i p)) ->
   completes (at_block fuel checks 8 slots values) fuel (10 + 15 * S (length p)) (window_bit s i p).
 Proof.
   intros Hwf Hreq (H0 & H1 & H2) H5.
-  pose proof (proj2 (entry_arithmetic i p (proj2 (proj2 Hwf)) Hreq)) as Hadd.
   destruct checks.
-  - destruct (le_dec (i + length p) (length s)) as [Hroom|Hroom].
-    + assert (Hle : (i + length p <=? length s) = true) by now apply Nat.leb_le.
-      assert (Hoff : usize64 0) by reflexivity.
-      pose proof (same_bytes_full_steps true s i p 0
-        (conj (proj1 Hwf) (conj (proj1 (proj2 Hwf)) (conj (proj2 (proj2 Hwf)) Hoff)))
-        ltac:(unfold requires; lia)) as Hcallee.
-      rewrite Nat.sub_0_r, <- (window_bit_suffix s i p Hroom) in Hcallee.
-      (* Reach the linked call with its actual argument frame. Split its outcome
-         before proceeding with the caller's comparison and return blocks. *)
-      assert (Hconst : (0 <? usize_limit)%N = true) by reflexivity.
-      accept_bound 3 fuel.
-      change (N.to_nat 0) with 0.
-      change (start (run_block fuel true None true same_bytes) same_bytes
-        [VText s; VInt i; VText p; VInt 0]) with (full_run fuel true same_bytes s i p 0).
-      destruct (Hcallee fuel) as [[Hcall Hbudget]|Hcall]; rewrite Hcall.
-      * classify_bytes.
-      * assert (Heq : Bool.eqb (window_bit s i p) (window_bit s i p) = true)
-          by apply Bool.eqb_reflx.
-        accept_bound 4 fuel. classify_bytes.
-    + assert (Hle : (i + length p <=? length s) = false) by (apply Nat.leb_gt; lia).
-      assert (Hb : window_bit s i p = false) by (unfold window_bit; now rewrite Hle).
-      rewrite Hb in H5 |- *. accept_bound 6 fuel. classify_bytes.
+  - accept_bound 2 fuel.
+    change (run_linked fuel true same_bytes bytes_at_ensures_0
+      [VBool (window_bit s i p); VInt i; VText p; VText s])
+      with (bytes_at_predicate_run fuel true bytes_at_ensures_0 same_bytes s i p (window_bit s i p)).
+    pose proof (bytes_at_predicate_steps true s i p (window_bit s i p) fuel Hwf Hreq) as Hpred.
+    unfold bytes_at_predicate_fuel in Hpred. rewrite Bool.eqb_reflx in Hpred.
+    destruct Hpred as [[Hcall Hbudget]|Hcall]; rewrite Hcall.
+    + classify_bytes.
+    + accept_bound 3 fuel. classify_bytes.
   - accept_bound 3 fuel. classify_bytes.
 Qed.
 
@@ -200,10 +228,10 @@ Proof.
 Qed.
 
 Lemma bytes_at_body_steps checks s i p fuel : bytes_at_wf s i p -> bytes_at_requires i p ->
-  completes (bytes_at_run fuel checks bytes_at same_bytes s i p) fuel (bytes_at_fuel p) (window_bit s i p).
+  completes (bytes_at_run fuel checks bytes_at bytes_at_ensures_0 same_bytes s i p) fuel (bytes_at_fuel p) (window_bit s i p).
 Proof.
   intros Hwf Hreq.
-  unfold bytes_at_run, run_linked, bytes_at_fuel. reduce_bytes.
+  unfold bytes_at_run, bytes_at_fuel. reduce_bytes.
   destruct (entry_arithmetic i p (proj2 (proj2 Hwf)) Hreq) as [Hsub Hadd].
   assert (Hpre : (i <=? N.to_nat usize_max - length p) = true) by now apply Nat.leb_le.
   pose proof (proj1 max_facts) as Hconst.
@@ -229,4 +257,49 @@ Proof.
     + intros fuel b Hret. destruct (Hsteps fuel) as [[H _]|H];
         rewrite Hret in H; [discriminate|injection H as ->].
       apply window_bit_true.
+Qed.
+
+Theorem bytes_at_predicate : u0_lexer_Lexer_bytes_at_ensures_0.
+Proof.
+  unfold u0_lexer_Lexer_bytes_at_ensures_0, bytes_at_predicate_exact.
+  intros checks s i p r Hwf Hreq.
+  pose proof (fun fuel => bytes_at_predicate_steps checks s i p r fuel Hwf Hreq) as Hsteps.
+  split.
+  - intro fuel. destruct (Hsteps fuel) as [[H _]|H]; auto.
+  - intros fuel Hfuel. destruct (Hsteps fuel) as [[_ H]|H]; [lia|exact H].
+Qed.
+
+Theorem bytes_at_ensures : u0_lexer_Lexer_bytes_at_ensures_0_on_return.
+Proof.
+  unfold u0_lexer_Lexer_bytes_at_ensures_0_on_return, bytes_at_ensures_on_return.
+  intros checks s i p fuel r Hwf Hreq Hret.
+  destruct (proj1 (bytes_at_body checks s i p Hwf Hreq) fuel) as [H|H];
+    rewrite H in Hret; [discriminate | injection Hret as <-].
+  rewrite (proj2 (bytes_at_predicate checks s i p _ Hwf Hreq)) by reflexivity.
+  apply f_equal, Bool.eqb_reflx.
+Qed.
+
+Theorem bytes_at_adequate : u0_lexer_Lexer_bytes_at_ensures_0_determined.
+Proof.
+  unfold u0_lexer_Lexer_bytes_at_ensures_0_determined, bytes_at_determined.
+  intros s i p r1 r2 c1 c2 f1 f2 Hwf Hreq H1 H2.
+  destruct (proj1 (bytes_at_predicate c1 s i p r1 Hwf Hreq) f1) as [H|H];
+    rewrite H in H1; [discriminate|injection H1 as H1].
+  destruct (proj1 (bytes_at_predicate c2 s i p r2 Hwf Hreq) f2) as [Hprime|Hprime];
+    rewrite Hprime in H2; [discriminate|injection H2 as H2].
+  apply (proj1 (Bool.eqb_true_iff _ _)) in H1, H2. now rewrite H1, H2.
+Qed.
+
+Theorem bytes_at_rejects_requires : u0_lexer_Lexer_bytes_at_requires_0_rejects.
+Proof.
+  unfold u0_lexer_Lexer_bytes_at_requires_0_rejects, bytes_at_requires_rejects.
+  intros s i p fuel (_ & _ & Hp & _) Hreq.
+  apply max_fit in Hp.
+  pose proof (sub_fits (N.to_nat usize_max) (length p) Hp
+    (proj2 (max_fit (N.to_nat usize_max)) (Nat.le_refl _))) as Hsub.
+  assert (Hpre : (i <=? N.to_nat usize_max - length p) = false) by
+    (apply Nat.leb_gt; unfold bytes_at_requires in Hreq; lia).
+  pose proof (proj1 max_facts) as Hconst.
+  unfold bytes_at_run. reduce_bytes.
+  destruct fuel as [|[|[|fuel]]]; execute_bytes; reflexivity.
 Qed.

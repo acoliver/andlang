@@ -14,7 +14,7 @@ all: source-audit
 			*" $$source "*) \
 				output=$$($(ROCQ) compile -q $(LOADPATH) "$$source"); \
 				printf '%s\n' "$$output"; \
-				if [ "$$output" != 'Closed under the global context' ]; then \
+				if [ -z "$$output" ] || printf '%s\n' "$$output" | grep -qvx 'Closed under the global context'; then \
 					printf '%s failed the assumptions audit\n' "$$source" >&2; exit 1; \
 				fi ;; \
 			*) $(ROCQ) compile -q $(LOADPATH) "$$source" ;; \

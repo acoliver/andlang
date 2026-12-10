@@ -44,14 +44,14 @@ Proof.
 Qed.
 
 Lemma recursive_step fuel checks f pc s v :
-  run_block (S fuel) checks None true f pc s v =
+  run_block (S fuel) checks [] true f pc s v =
   step_block checks (fun _ => invalid)
     (fun src i pat k => full_run fuel checks f src i pat k)
-    (run_block fuel checks None true f) f pc s v.
+    (run_block fuel checks [] true f) f pc s v.
 Proof. reflexivity. Qed.
 
 Lemma recursive_timeout checks f pc s v :
-  run_block 0 checks None true f pc s v = Stopped Timeout.
+  run_block 0 checks [] true f pc s v = Stopped Timeout.
 Proof. reflexivity. Qed.
 
 Ltac reduce_full :=

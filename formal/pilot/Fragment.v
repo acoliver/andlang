@@ -12,6 +12,7 @@ Inductive op :=
 | Lt (dst a b : nat) | Eq (dst a b : nat) | Ne (dst a b : nat)
 | Not (dst src : nat) | ContractsOn (dst : nat)
 | CallEnsures (dst result index src byte : nat)
+| CallTextEnsures (dst result index pattern src : nat)
 | Le (dst a b : nat) | AddUsize (dst a b : nat) | SubUsize (dst a b : nat)
 | ConstUsize (dst : nat) (literal : N) | ConstBool (dst : nat) (literal : bool)
 | CallLinked (dst src index pattern offset : nat)
@@ -158,6 +159,12 @@ Fixpoint exec (checks : bool) (call : list value -> outcome) (f : code)
               resume dst (call [VBool res; VInt ix; VText txt; VInt byte])
           | _, _, _, _ => invalid
           end
+      | CallTextEnsures dst r i p s =>
+          match v r, v i, v p, v s with
+          | Some (VBool res), Some (VInt ix), Some (VText pat), Some (VText src) =>
+              resume dst (call [VBool res; VInt ix; VText pat; VText src])
+          | _, _, _, _ => invalid
+          end
       | CallLinked dst s i p k =>
           match v s, v i, v p, v k with
           | Some (VText src), Some (VInt index), Some (VText pat), Some (VInt off) =>
@@ -208,17 +215,20 @@ Definition step_block (checks : bool) (call : list value -> outcome)
 
 (* Fuel bounds evaluation depth, not dynamic instruction count. A block's
    successor and its calls each have access to the remaining depth;
-   a timeout propagates from a call, never becoming a boolean result. *)
-Fixpoint run_block (fuel : nat) (checks : bool) (helper : option (code * bool))
+   a timeout propagates from a call, never becoming a boolean result.
+   Each function has at most one non-self target. The exporter checks its
+   identity before erasing it; entering that target consumes one link. Self
+   calls reuse the current code and links. All calls use [start]. *)
+Fixpoint run_block (fuel : nat) (checks : bool) (links : list (code * bool))
     (recursive : bool) (f : code) (pc : nat) (s v : bank) : outcome :=
   match fuel with
   | 0 => Stopped Timeout
   | S fuel' =>
-      let jump := run_block fuel' checks helper recursive f in
+      let jump := run_block fuel' checks links recursive f in
       let call := fun args =>
-        match helper with
-        | Some (p, rec) => start (run_block fuel' checks None rec p) p args
-        | None => invalid
+        match links with
+        | (p, rec) :: rest => start (run_block fuel' checks rest rec p) p args
+        | [] => invalid
         end in
       let self :=
         if recursive then fun src i pat k => start jump f [VText src; VInt i; VText pat; VInt k]
@@ -228,15 +238,15 @@ Fixpoint run_block (fuel : nat) (checks : bool) (helper : option (code * bool))
 
 Definition run (fuel : nat) (checks : bool) (helper : option code) (f : code)
     (args : list value) : outcome :=
-  start (run_block fuel checks (option_map (fun p => (p, false)) helper) false f) f args.
+  start (run_block fuel checks (match helper with Some p => [(p, false)] | None => [] end) false f) f args.
 
 Definition run_linked (fuel : nat) (checks : bool) (callee f : code)
     (args : list value) : outcome :=
-  start (run_block fuel checks (Some (callee, true)) false f) f args.
+  start (run_block fuel checks [(callee, true)] false f) f args.
 
 Definition run_recursive (fuel : nat) (checks : bool) (f : code)
     (args : list value) : outcome :=
-  start (run_block fuel checks None true f) f args.
+  start (run_block fuel checks [] true f) f args.
 
 (* 64-bit target and byte-addressed immutable text. No UTF-8 alignment
    premise is necessary: the operation is on bytes, not characters. *)
