@@ -1,0 +1,30 @@
+// spec: items.test, pkg.manifest
+// since: v0.09
+// command: test
+// stdout: running 2 tests\ntest converts_through_the_dependency ... ok\ntest the_dependency_is_built_not_tested ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 filtered out\n
+// `andlang test` tests the package it is given. Its dependency `units`
+// is compiled as `andlang build` compiles it: the dependency's `@test`
+// functions are not compiled, run or counted, and its `@cfg(test)` items
+// are left out. `dep/src/lib.and` has a test that would fail, one that
+// does not type-check, and a `@cfg(test)` function that would change
+// what `scale()` returns.
+import units
+
+fn area_in_mm(side_cm: i64) -> i64 {
+    const side = units.to_mm(side_cm)
+    side * side
+}
+
+fn main() {
+    println("{area_in_mm(2)}")
+}
+
+@test
+fn converts_through_the_dependency() {
+    assert_eq(area_in_mm(2), 400)
+}
+
+@test
+fn the_dependency_is_built_not_tested() {
+    assert_eq(units.scale(), 10)
+}

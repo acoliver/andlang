@@ -21,6 +21,16 @@ fn self_hosted() -> &'static Path {
     EXE.get_or_init(|| fixtures::build_stage1("andlang-libpkg-stage1"))
 }
 
+#[test]
+fn std_modules_and_prelude_keep_build_configuration_under_test() {
+    let status = Command::new("python3")
+        .arg(fixtures::root().join("tools/test_std_cfg.py"))
+        .arg(self_hosted())
+        .status()
+        .unwrap();
+    assert!(status.success(), "std configuration probe: {status}");
+}
+
 fn stage0() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_andlang"))
 }
@@ -215,6 +225,72 @@ fn stage0s_driver_makes_nothing_from_a_library_package_but_its_tests() {
     // Its tests: C with one `main`, the harness's.
     let tested = compile("tests/run/test/library_package", true, CompileMode::EmitC);
     assert_eq!(tested, (Some(1), true, String::new()));
+}
+
+/// A library `util` for the next test: `twice`, and a `mode` that says
+/// how the package was compiled.
+const UTIL: &str = "pub fn twice(n: i32) -> i32 { n * 2 }\n\npub fn mode() -> str { \"plain\" }\n";
+
+/// `andlang test` tests the package it is given ([items.test]). A package
+/// it depends on is compiled as `build` compiles it, so nothing the
+/// dependency keeps for its own tests can change, or break, the
+/// dependent's: not a failing test, not one that does not type-check or
+/// is malformed, and not a `@cfg(test)` item. Both compilers agree, and
+/// the dependency's own `test` still sees all of it.
+#[test]
+fn a_dependencys_test_code_is_not_compiled_when_its_dependent_is_tested() {
+    let group = "libpkg-deptests";
+    let main = "import util\n\nfn main() {\n    println(\"{util.twice(2)} {util.mode()}\")\n}\n\n\
+        @test\nfn app_test() {\n    assert_eq(util.twice(2), 4)\n}\n\n\
+        @test\nfn dependency_is_built() {\n    assert_eq(util.mode(), \"plain\")\n}\n";
+    let app =
+        package(group, "app", "\n[dependencies]\nutil = { path = \"../util\" }\n", &[("main.and", main)]);
+    let passed = "running 2 tests\ntest app_test ... ok\ntest dependency_is_built ... ok\n\n\
+        test result: ok. 2 passed; 0 failed; 0 filtered out\n";
+    let twin =
+        "pub fn twice(n: i32) -> i32 { n * 2 }\n\n@cfg(not(test))\npub fn mode() -> str { \"plain\" }\n\n\
+        @cfg(test)\npub fn mode() -> str { \"under test\" }\n";
+    let cases = [
+        ("no test code", UTIL.to_string()),
+        ("a failing test", format!("{UTIL}\n@test\nfn wrong() {{\n    assert_eq(twice(3), 7)\n}}\n")),
+        ("an ill-typed test", format!("{UTIL}\n@test\nfn ill_typed() {{\n    const x: i32 = \"no\"\n}}\n")),
+        ("a malformed test", format!("{UTIL}\n@test\nfn takes(x: i32) {{}}\n")),
+        ("an ill-typed cfg(test) item", format!("{UTIL}\n@cfg(test)\nfn only() -> i32 {{ no_such_name }}\n")),
+        ("a cfg(test) twin", twin.to_string()),
+    ];
+    for (case, lib) in &cases {
+        package(group, "util", "", &[("lib.and", lib)]);
+        assert_eq!(both("test", &app), (Some(0), passed.to_string(), String::new()), "test, {case}");
+        assert_eq!(both("run", &app), (Some(0), "4 plain\n".to_string(), String::new()), "run, {case}");
+        // What another build driver compiles is the same program.
+        let out = run(self_hosted(), &["emit-c", "--test"], &app);
+        let c = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && c.contains("app_test"), "emit-c --test, {case}");
+        assert!(!c.contains("wrong") && !c.contains("ill_typed") && !c.contains("under test"), "{case}");
+    }
+    // The dependency's own `test` compiles all of it, as before.
+    let util = package(group, "util", "", &[("lib.and", &cases[1].1)]);
+    let (status, stdout, _) = both("test", &util);
+    assert!(status == Some(1) && stdout.contains("test wrong ... FAILED"), "{stdout}");
+    let util = package(group, "util", "", &[("lib.and", &cases[2].1)]);
+    let (status, _, stderr) = both("test", &util);
+    assert!(status == Some(1) && stderr.starts_with("src/lib.and:7:20: error[E0401]"), "{stderr}");
+    let util = package(group, "util", "", &[("lib.and", twin)]);
+    let (status, stdout, _) = both("test", &util);
+    assert!(status == Some(0) && stdout.starts_with("running 0 tests\n"), "{stdout}");
+    // Inside the package under test, a `@test` outside the root module is
+    // still refused: that one is a missing feature, in the author's file.
+    let files = [
+        ("main.and", "import self.helper\n\nfn main() {\n    println(\"{helper.one()}\")\n}\n"),
+        (
+            "helper.and",
+            "pub fn one() -> i32 { 1 }\n\n@test\nfn helper_test() {\n    assert_eq(one(), 1)\n}\n",
+        ),
+    ];
+    let one = package(group, "one", "", &files);
+    let refused =
+        "src/helper.and:4:4: error[E0200]: stage0 runs only the `@test` functions of the entry module\n";
+    assert_eq!(both("test", &one), (Some(1), String::new(), refused.to_string()));
 }
 
 /// `emit-c --test` (self-hosted compiler only) writes a library's test

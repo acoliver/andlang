@@ -43,7 +43,8 @@ fn generated_source(mut user: Ast, text: str, test: bool, library: bool, mut pro
 }
 
 /// E0921 for the entry module's malformed tests and E0200 for tests in
-/// other modules, rendered: stage0 reports them before checking.
+/// the package's other modules, rendered: stage0 reports them before
+/// checking. A dependency has none here: it was loaded without its tests.
 fn test_problems(paths: [String], texts: [String], files: [Ast], mut problems: List[Problem]) -> Result[(), String] {
     var out = String.new()
     for k in 1..files.len() {
@@ -190,7 +191,10 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     const dir = std_dir()
     for name in STD_FILES {
         const shown = "std/{name}"
-        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, test)?
+        // The standard prelude is not the package under test, so it never
+        // sees `cfg(test)`: it is configured as `build` configures it,
+        // whatever the command is ([items.test]).
+        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false)?
         files.push(take ast)
         texts.push(take t)
         paths.push(take shown)
@@ -363,7 +367,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             seen.push(label.clone())
             const file = module_path(label.as_str(), src_dir, pkgs)
             const shown = display_path(label.as_str())
-            var read = load_file(file.as_str(), shown.as_str(), m.debug, m.test)?
+            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()))?
             match take read {
                 .Parsed(ast, t, w) => {
                     slots.push(diags.len())
@@ -390,6 +394,15 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
     }
     place_modules(mut m, take loaded, src_dir, pkgs)
     Ok(())
+}
+
+/// Whether the module `label` is configured for `andlang test`. Only a
+/// module of the root package is: that is the package under test. A
+/// dependency and the standard library are compiled as `build` compiles
+/// them, without their `@test` functions and their `cfg(test)` items
+/// ([items.test]).
+fn tested(m: Modules, label: str) -> bool {
+    m.test && label.starts_with("u0:")
 }
 
 /// Appends the loaded modules to `m` in module order.

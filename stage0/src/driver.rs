@@ -246,11 +246,15 @@ fn check_modules(
             testgen::harness(&testgen::collect(modules[0].file).0, &mut text, &mut generated);
         }
         let derived = (!text.is_empty()).then(|| parse_internal(sources, file_name, text));
+        // The standard prelude is not the package under test, so it never
+        // sees `cfg(test)`: it is configured as `build` configures it,
+        // whatever the command is ([items.test]).
+        let std_config = Config { test: false, ..config };
         let prelude: Vec<_> = STD_SOURCES
             .iter()
             .map(|&(path, text)| {
                 let (id, mut ast) = parse_internal(sources, path, text.into());
-                config.configure(&mut ast);
+                std_config.configure(&mut ast);
                 (id, ast)
             })
             .collect();
@@ -352,7 +356,8 @@ fn output(
 /// attribute. If the checker already explained why the trait cannot be
 /// derived (E0715), the consequences inside the generated code are dropped.
 /// E0921 for the entry module's malformed tests, and E0200 for tests in
-/// other modules, which stage0 does not run. In a library being tested,
+/// the package's other modules, which stage0 does not run. A dependency
+/// has none here: it was loaded without its tests. In a library being tested,
 /// E0200 for a function named `main` in the root module: the harness's
 /// `main` replaces it, and unlike a program's, the library's own code and
 /// its tests may call it.

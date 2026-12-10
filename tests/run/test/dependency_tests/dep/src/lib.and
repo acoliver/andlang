@@ -1,0 +1,32 @@
+// The dependency of the fixture above it. Everything here that is only
+// for tests must stay out of a build of this package, and so out of the
+// tests of a package that depends on it. Some of it is wrong on purpose:
+// `andlang test` on this package itself would be rejected.
+
+/// Millimetres in a centimetre.
+@cfg(not(test))
+pub fn scale() -> i64 { 10 }
+
+/// What `scale` would be if this package were compiled for its tests.
+@cfg(test)
+pub fn scale() -> i64 { 1000 }
+
+pub fn to_mm(cm: i64) -> i64 { cm * scale() }
+
+@test
+fn passes() {
+    assert_eq(to_mm(1), 1000)
+}
+
+@test
+fn fails() {
+    assert_eq(to_mm(1), 7)
+}
+
+@test
+fn does_not_type_check() {
+    const x: i64 = "not a number"
+}
+
+@cfg(test)
+fn only_for_tests() -> i64 { no_such_name }
