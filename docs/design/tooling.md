@@ -92,6 +92,17 @@ if there are no diagnostics. Version 1 fields:
 | `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
 | `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
 
+The self-hosted compiler accepts the same two options. For every
+diagnostic it prints the same line as stage0 up to and including `span`,
+in the same order and with the same exit status, and a driver error
+(a file that cannot be read or written) as the same object with a null
+span. It does not yet record advice or related places, so its `help` is
+always `null` and it writes none of the `borrow`, `related` and `fixes`
+members described below. Measured on the fixtures of `tests/compile_fail`
+and `tests/check` that apply to both compilers: 908 programs, 1,854
+diagnostics, of which 458 are stage0's line in full
+(`stage0/tests/module_parity.rs` pins these counts).
+
 Live-borrow conflicts can add a `borrow` object. It contains the spec
 `rule` (`own.excl`), `operation` (`move`, `assign`, or `mutable_argument`),
 `owner` name, a display label `live_borrow`, and `binding` (the selected

@@ -15,7 +15,7 @@ import self.body.{Body, new_body}
 import self.types.{Ty}
 import self.ast.{Span}
 import self.loader.{sources}
-import self.diag.{short}
+import self.diag.{Format, rendered, driver_text}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
@@ -63,32 +63,38 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_)) {
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format) {
         Ok(s) => {
             var s = s
-            s.human = !o.short
             s.library = o.lib is Some(_)
             Ok(s)
         },
         Err(msg) => {
-            // A driver error reads the same in both formats; rendered
-            // diagnostics are short.
-            if !o.short && !msg.as_str().starts_with("error[") && !msg.as_str().starts_with("not yet ported") {
+            const unported = msg.as_str().starts_with("not yet ported")
+            // A driver error (`error[CODE]: message`, no place) reads the
+            // same in the human and short formats; rendered diagnostics
+            // are short or JSON.
+            if msg.as_str().starts_with("error[") {
+                eprint(driver_text(o.format, msg.as_str(), o.file.as_str()))
+                return Err(1)
+            }
+            if o.format is .Human && !unported {
                 eprintln(HUMAN_NOT_PORTED)
                 return Err(3)
             }
             // Rendered diagnostics end with a newline already.
             if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
-            Err(if msg.as_str().starts_with("not yet ported") { 3 } else { 1 })
+            Err(if unported { 3 } else { 1 })
         },
     }
 }
 
 const HUMAN_NOT_PORTED: str = "not yet ported: human-readable diagnostics (use --error-format=short)"
 
-/// A driver error (stage0's `render_driver_error`), status 1.
-fn driver_error(code: str, msg: str) -> i32 {
-    eprintln("error[{code}]: {msg}")
+/// A driver error (stage0's `render_driver_error`), status 1. `path` is
+/// the file it concerns, which the JSON form names.
+fn driver_error(format: Format, code: str, msg: str, path: str) -> i32 {
+    eprint(driver_text(format, "error[{code}]: {msg}".as_str(), path))
     1
 }
 
@@ -110,7 +116,7 @@ pub fn exec_command(o: Options) -> i32 {
     if o.lib is Some(kind) {
         const out = match o.out {
             Some(p) => p.clone(),
-            None => return driver_error("E0003", "`--lib` needs `-o` with the library to write"),
+            None => return driver_error(o.format, "E0003", "`--lib` needs `-o` with the library to write", o.file.as_str()),
         }
         var made_lib = match take built {
             .One(u) => build_library(kind, u.c.as_str(), u.libraries[..], o.release, contracts, out.as_str()),
@@ -118,7 +124,7 @@ pub fn exec_command(o: Options) -> i32 {
         }
         return match take made_lib {
             Ok(_) => 0,
-            Err(msg) => driver_error("E0002", msg.as_str()),
+            Err(msg) => driver_error(o.format, "E0002", msg.as_str(), o.file.as_str()),
         }
     }
     var made = match take built {
@@ -127,7 +133,7 @@ pub fn exec_command(o: Options) -> i32 {
     }
     const exe = match take made {
         Ok(e) => e,
-        Err(msg) => return driver_error("E0002", msg.as_str()),
+        Err(msg) => return driver_error(o.format, "E0002", msg.as_str(), o.file.as_str()),
     }
     if o.command.as_str() == "build" {
         const out = match o.out {
@@ -136,14 +142,14 @@ pub fn exec_command(o: Options) -> i32 {
         }
         return match fs.copy_file(exe.as_str(), out.as_str()) {
             Ok(_) => 0,
-            Err(e) => driver_error("E0003", "cannot write `{out}`: {e}".as_str()),
+            Err(e) => driver_error(o.format, "E0003", "cannot write `{out}`: {e}".as_str(), out.as_str()),
         }
     }
     if o.command.as_str() == "test" {
         const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
         return match run_tests(exe.as_str(), filter) {
             Ok(status) => status,
-            Err(msg) => driver_error("E0002", msg.as_str()),
+            Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe.as_str()),
         }
     }
     var cmd = Command.new(exe.as_str())
@@ -152,7 +158,7 @@ pub fn exec_command(o: Options) -> i32 {
     }
     match cmd.status() {
         Ok(st) => exit_code(st),
-        Err(e) => driver_error("E0002", "cannot run `{exe}`: {e}".as_str()),
+        Err(e) => driver_error(o.format, "E0002", "cannot run `{exe}`: {e}".as_str(), exe.as_str()),
     }
 }
 
@@ -336,7 +342,7 @@ fn apply_fixes(g: Globals, src: Sources) -> i32? {
         const disk = src.disk[f].as_str()
         match fs.write_file(disk, out.as_str()) {
             Ok(_) => {},
-            Err(e) => return Some(driver_error("E0003", "cannot write `{disk}`: {e}".as_str())),
+            Err(e) => return Some(driver_error(src.format, "E0003", "cannot write `{disk}`: {e}".as_str(), disk)),
         }
         eprintln("andlang: applied {applied} fix(es) to {src.paths[f]}; check again")
     }
@@ -453,9 +459,9 @@ fn report(g: Globals, src: Sources) -> i32 {
     for p in problems {
         const f = p.file as usize
         const shown = src.paths[f].as_str()
-        out.push_str(short(shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
+        out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str()).as_str())
     }
-    if src.human && !out.is_empty() {
+    if src.format is .Human && !out.is_empty() {
         eprintln(HUMAN_NOT_PORTED)
         return 3
     }
@@ -531,7 +537,7 @@ pub fn emit_c_command(o: Options) -> i32 {
     match o.out {
         Some(p) => match fs.write_file(p.as_str(), unit.c.as_str()) {
             Ok(_) => 0,
-            Err(e) => driver_error("E0003", "cannot write `{p}`: {e}".as_str()),
+            Err(e) => driver_error(o.format, "E0003", "cannot write `{p}`: {e}".as_str(), p.as_str()),
         },
         None => {
             print(unit.c)
@@ -567,7 +573,7 @@ fn emit_units_command(o: Options) -> i32 {
     }
     const dir = match o.out {
         Some(d) => d.clone(),
-        None => return driver_error("E0003", "`--units` needs `-o` with the directory to write"),
+        None => return driver_error(o.format, "E0003", "`--units` needs `-o` with the directory to write", o.file.as_str()),
     }
     const contracts = match o.contracts {
         Some(c) => c,
@@ -602,7 +608,7 @@ fn emit_units_command(o: Options) -> i32 {
     files.push(("cflags".to_string(), lines_of(cc_flags(o.release, contracts)[..])))
     files.push(("ldflags".to_string(), lines_of(link_flags(libraries[..])[..])))
     files.push(("libraries".to_string(), lines_of(libraries[..])))
-    write_dir(dir.as_str(), files[..])
+    write_dir(o.format, dir.as_str(), files[..])
 }
 
 /// Each string followed by a newline.
@@ -617,7 +623,7 @@ fn lines_of(items: [String]) -> String {
 /// Writes `files` into a new directory beside `dir`, then renames it to
 /// `dir`. The rename fails if `dir` holds anything, and the new directory
 /// is then removed.
-fn write_dir(given: str, files: [(String, String)]) -> i32 {
+fn write_dir(format: Format, given: str, files: [(String, String)]) -> i32 {
     // `out/` names the directory `out`: without this the temporary
     // directory `out/.tmpN` would be inside the target.
     var dir = given
@@ -627,7 +633,7 @@ fn write_dir(given: str, files: [(String, String)]) -> i32 {
     const tmp = "{dir}.tmp{process.id()}"
     match fs.create_dir_all(tmp.as_str()) {
         Ok(_) => {},
-        Err(e) => return driver_error("E0003", "cannot create `{tmp}`: {e}".as_str()),
+        Err(e) => return driver_error(format, "E0003", "cannot create `{tmp}`: {e}".as_str(), tmp.as_str()),
     }
     var failure: String? = None
     for f in files {
@@ -649,7 +655,7 @@ fn write_dir(given: str, files: [(String, String)]) -> i32 {
         const _ = fs.remove_file(path.join(tmp.as_str(), f.0.as_str()).as_str())
     }
     const _ = fs.remove_dir(tmp.as_str())
-    driver_error("E0003", failure.unwrap().as_str())
+    driver_error(format, "E0003", failure.unwrap().as_str(), dir)
 }
 
 /// A program compiled to C: the translation unit and the libraries it

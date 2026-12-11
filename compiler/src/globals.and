@@ -6,6 +6,7 @@
 // refers to a declaration by its file and item index (`DeclRef`), never by
 // holding the tree.
 
+import self.diag.{Format}
 import self.consteval.{ConstState}
 import self.body.{Body, new_body}
 import self.flow.{FlowCtx, new_flow_ctx}
@@ -62,9 +63,9 @@ pub struct Sources {
     pub file_name: String
     /// The name of each user package, by package number.
     pub pkg_names: List[String]
-    /// Diagnostics are to be rendered in stage0's human format, which is
-    /// not ported (only `--error-format=short` is).
-    pub human: bool
+    /// The format diagnostics are rendered in. Stage0's human format is
+    /// not ported.
+    pub format: Format
     /// Built as a library (`--lib`): no `main`; the `@export` functions
     /// are its roots.
     pub library: bool

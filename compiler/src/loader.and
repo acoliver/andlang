@@ -19,7 +19,7 @@ import self.cfg.{host}
 import self.derive.{generate, Derived}
 import self.globals.{Sources}
 import self.packages.{Package, packages}
-import self.diag.{short}
+import self.diag.{Format, rendered}
 import self.testgen.{Test, Problem, collect, remove_main, harness, foreign_tests, library_main}
 
 /// The derived impls, generated from the entry file as stage0's driver
@@ -45,13 +45,13 @@ fn generated_source(mut user: Ast, text: str, test: bool, library: bool, mut pro
 /// E0921 for the entry module's malformed tests and E0200 for tests in
 /// the package's other modules, rendered: stage0 reports them before
 /// checking. A dependency has none here: it was loaded without its tests.
-fn test_problems(paths: [String], texts: [String], files: [Ast], mut problems: List[Problem]) -> Result[(), String] {
+fn test_problems(format: Format, paths: [String], texts: [String], files: [Ast], mut problems: List[Problem]) -> Result[(), String] {
     var out = String.new()
     for k in 1..files.len() {
         foreign_tests(files[k], k, mut problems)
     }
     for p in problems {
-        out.push_str(short(paths[p.file].as_str(), texts[p.file].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
+        out.push_str(rendered(format, paths[p.file].as_str(), texts[p.file].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str()).as_str())
     }
     if out.is_empty() { Ok(()) } else { Err(out) }
 }
@@ -65,8 +65,8 @@ const STD_FILES: [str; 8] = [
 /// A source file's tree, configured for the host, its text, and its
 /// syntax warnings rendered as diagnostics of `shown` (the path they
 /// name).
-fn load(file: str, shown: str, debug: bool, test: bool) -> Result[(Ast, String, String), String] {
-    var read = load_file(file, shown, debug, test)?
+fn load(file: str, shown: str, debug: bool, test: bool, format: Format) -> Result[(Ast, String, String), String] {
+    var read = load_file(file, shown, debug, test, format)?
     match take read {
         .Parsed(ast, text, warnings) => Ok((ast, text, warnings)),
         .Broken(diags) => Err(diags),
@@ -82,13 +82,13 @@ enum Loaded {
 
 /// `load`, with a file's syntax errors as a result: stage0 goes on to the
 /// other modules of the program and reports them all.
-fn load_file(file: str, shown: str, debug: bool, test: bool) -> Result[Loaded, String] {
+fn load_file(file: str, shown: str, debug: bool, test: bool, format: Format) -> Result[Loaded, String] {
     const text = match fs.read_to_string(file) {
         Ok(t) => t,
-        Err(e) => return Err("error[E0003]: {file}: {e}"),
+        Err(e) => return Err("error[E0003]: cannot read `{file}`: {e}"),
     }
     const body = if text.as_str().starts_with("\u{feff}") { text.as_str()[3..text.len()] } else { text.as_str() }
-    var (ast, warnings) = match parse_text(shown, body) {
+    var (ast, warnings) = match parse_text(shown, body, format) {
         Ok(parsed) => parsed,
         Err(diags) => return Ok(Loaded.Broken(diags)),
     }
@@ -101,14 +101,14 @@ fn load_file(file: str, shown: str, debug: bool, test: bool) -> Result[Loaded, S
 /// The tree of `body` and its syntax warnings, rendered; on a syntax
 /// error, all its syntax diagnostics rendered, as stage0 reports them
 /// (stage0's driver stops there).
-pub fn parse_text(shown: str, body: str) -> Result[(Ast, String), String] {
+pub fn parse_text(shown: str, body: str, format: Format) -> Result[(Ast, String), String] {
     const (tokens, diags) = lex(body)
     // Lexical errors can cause misleading syntax errors: stage0 reports
     // them alone.
     if !diags.is_empty() {
         var out = String.new()
         for d in diags {
-            out.push_str(short(shown, body, d.code.as_str(), d.start, d.message.as_str()).as_str())
+            out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str()).as_str())
         }
         return Err(out)
     }
@@ -117,7 +117,7 @@ pub fn parse_text(shown: str, body: str) -> Result[(Ast, String), String] {
     var failed = false
     for d in pdiags {
         failed = failed || d.code.as_str().starts_with("E")
-        out.push_str(short(shown, body, d.code.as_str(), d.start, d.message.as_str()).as_str())
+        out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str()).as_str())
     }
     if failed {
         return Err(out)
@@ -135,12 +135,12 @@ fn std_dir() -> String {
 /// program: it can be checked, and its tests built, and any other
 /// `command` is E0200, as in stage0. So is `--lib` (`c_library`), which
 /// builds a C library from a program package or a file ([ffi.lib]).
-pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool) -> Result[Sources, String] {
+pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format) -> Result[Sources, String] {
     if file.ends_with(".and") {
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
         pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new(), library: false })
-        return sources_from(file, None, take pkgs, take stem, debug, test)
+        return sources_from(file, None, take pkgs, take stem, debug, test, format)
     }
     const pkgs = packages(file)?
     const library = pkgs[0].library
@@ -153,17 +153,17 @@ pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool
     const module = if library { "lib" } else { "main" }
     const src_dir = path.join(file, "src")
     const entry = path.join(src_dir.as_str(), "{module}.and".as_str())
-    sources_from(entry.as_str(), Some(src_dir), take pkgs, module.to_string(), debug, test)
+    sources_from(entry.as_str(), Some(src_dir), take pkgs, module.to_string(), debug, test, format)
 }
 
-fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool, test: bool) -> Result[Sources, String] {
+fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool, test: bool, format: Format) -> Result[Sources, String] {
     // Stage0 names a package's files from its root (`src/main.and`).
     const shown = if src_dir is Some(_) { "src/{module}.and" } else { file.to_string() }
     const no_main = pkgs[0].library && !test
-    var (user, text, warnings) = load(file, shown.as_str(), debug, test)?
+    var (user, text, warnings) = load(file, shown.as_str(), debug, test, format)?
     var problems = List[Problem].new()
     const (derived, generated) = generated_source(mut user, text.as_str(), test, pkgs[0].library, mut problems)
-    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), disk: List.new(), warnings, debug, test }
+    var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), disk: List.new(), warnings, debug, test, format }
     m.paths.push(take shown)
     m.disk.push(file.to_string())
     m.labels.push("u0:{module}")
@@ -176,11 +176,11 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     var paths = m.paths
     const users = files.len() as! u32
     if test {
-        test_problems(paths[..], texts[..], files[..], mut problems)?
+        test_problems(format, paths[..], texts[..], files[..], mut problems)?
     }
     const file_name = if src_dir is Some(_) { "src/{module}.and" } else { base_name(file) }
     if !derived.is_empty() {
-        const (dast, _) = parse_text("derived impls", derived.as_str())?
+        const (dast, _) = parse_text("derived impls", derived.as_str(), format)?
         files.push(take dast)
         texts.push(derived.clone())
         // Its diagnostics are reported at the attributes; panic sites in
@@ -194,7 +194,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         // The standard prelude is not the package under test, so it never
         // sees `cfg(test)`: it is configured as `build` configures it,
         // whatever the command is ([items.test]).
-        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false)?
+        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false, format)?
         files.push(take ast)
         texts.push(take t)
         paths.push(take shown)
@@ -205,7 +205,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     for p in pkgs {
         pkg_names.push(p.name.clone())
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, human: false, library: false, no_main })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, format, library: false, no_main })
 }
 
 /// The last component of a path.
@@ -236,6 +236,8 @@ struct Modules {
     debug: bool
     /// Configured for `andlang test`.
     test: bool
+    /// How its diagnostics are rendered.
+    format: Format
 }
 
 /// The standard modules bundled with the compiler (stage0's
@@ -311,7 +313,7 @@ fn dependency_aliases(pkgs: [Package]) -> List[List[(String, u32)]] {
 /// name none, rendered as diagnostics of the importing file (`shown`,
 /// `text`): E0305 at an alias that is no dependency of the package
 /// (stage0's `load_imports`).
-fn imported(imports: [ImportDecl], shown: str, text: str, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[(List[String], String), String] {
+fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[(List[String], String), String] {
     var found = List[String].new()
     var errors = String.new()
     for d in imports {
@@ -320,7 +322,7 @@ fn imported(imports: [ImportDecl], shown: str, text: str, package: bool, from: u
             Err(.UnknownAlias) => {
                 ref root = d.path[0]
                 const message = "no direct dependency alias `{root.name}` in this package"
-                errors.push_str(short(shown, text, "E0305", root.span.start, message.as_str()).as_str())
+                errors.push_str(rendered(format, shown, text, "E0305", root.span.start, root.span.end, message.as_str()).as_str())
             },
             Err(.NotPorted(what)) => return Err(what),
         }
@@ -352,11 +354,11 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
     while true {
         const slot = if k == 0 { 0 } else { slots[k - 1] }
         const (found, errors) = if k == 0 {
-            imported(m.files[0].imports[..], m.paths[0].as_str(), m.texts[0].as_str(), package, 0, aliases[..])?
+            imported(m.format, m.files[0].imports[..], m.paths[0].as_str(), m.texts[0].as_str(), package, 0, aliases[..])?
         } else {
             ref at = loaded[k - 1]
             const shown = display_path(at.0.as_str())
-            imported(at.1.imports[..], shown.as_str(), at.2.as_str(), package, label_package(at.0.as_str()), aliases[..])?
+            imported(m.format, at.1.imports[..], shown.as_str(), at.2.as_str(), package, label_package(at.0.as_str()), aliases[..])?
         }
         failed = failed || !errors.is_empty()
         diags[slot].push_str(errors.as_str())
@@ -367,7 +369,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             seen.push(label.clone())
             const file = module_path(label.as_str(), src_dir, pkgs)
             const shown = display_path(label.as_str())
-            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()))?
+            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()), m.format)?
             match take read {
                 .Parsed(ast, t, w) => {
                     slots.push(diags.len())

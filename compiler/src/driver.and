@@ -2,6 +2,7 @@
 // building an executable from the C (`build`, `run`), cached by a hash of
 // the C, the C compiler and its flags.
 
+import self.diag.{Format}
 import std.env
 import std.path
 import std.process.{Command, Child}
@@ -19,8 +20,8 @@ pub struct Options {
     pub release: bool
     /// The contract level, if given: 0 none, 1 safety, 2 all.
     pub contracts: i32?
-    /// `--error-format=short`; the human format is not ported.
-    pub short: bool
+    /// `--error-format`: human (the default, not ported), short or json.
+    pub format: Format
     pub run_args: List[String]
     /// `--lib`: build a library instead of an executable.
     pub lib: LibKind?
@@ -44,7 +45,7 @@ const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false, units: false, test: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, units: false, test: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -78,10 +79,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.units = true
         } else if a == "--test" {
             o.test = true
-        } else if a == "--error-format=short" {
-            o.short = true
-        } else if a == "--error-format=human" {
-            o.short = false
+        } else if format_option(a) is Some(f) {
+            o.format = f
         } else if a == "--" {
             while k < args.len() {
                 o.run_args.push(args[k].clone())
@@ -101,6 +100,17 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
     match usage_problem(o, have_file) {
         Some(msg) => Err(msg),
         None => Ok(o),
+    }
+}
+
+/// The format an `--error-format` option names (`--format=json` is
+/// stage0's alias), if `a` is one.
+fn format_option(a: str) -> Format? {
+    match a {
+        "--error-format=short" => Some(Format.Short),
+        "--error-format=human" => Some(Format.Human),
+        "--error-format=json" | "--format=json" => Some(Format.Json),
+        _ => None,
     }
 }
 

@@ -14,6 +14,10 @@
 //! This is how stage0 reports, which the port follows. Not all of it is
 //! in the specification, so these are not conformance fixtures.
 //!
+//! The last test compares the two compilers' JSON diagnostics
+//! (`--error-format=json`, docs/design/tooling.md) on every fixture that
+//! has diagnostics.
+//!
 //! Not covered, because the compilers still differ: a diagnostic in a
 //! module of a dependency names the file by its full path in stage0 and
 //! from the dependency's root in the self-hosted compiler; and an import
@@ -354,4 +358,114 @@ fn syntax_warnings_keep_their_place_among_the_errors() {
         ),
     ];
     agree("warning", &cases);
+}
+
+/// A compiler's status and JSON diagnostics for one fixture, run from the
+/// repository root as the conformance tests run it.
+fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>, Vec<String>) {
+    let root = fixtures::root();
+    let out = Command::new(compiler)
+        .args([command, "--error-format=json", &fixtures::rel(path)])
+        .current_dir(&root)
+        .env("ANDLANG_STD_DIR", root.join("stage0/std"))
+        .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+        .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("json-parity-cache"))
+        .output()
+        .unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).lines().map(str::to_owned).collect())
+}
+
+/// A JSON diagnostic with only the members both compilers record: `help`
+/// null, and none of the members stage0 writes after it.
+fn base_members(line: &str) -> String {
+    match line.find(",\"help\":") {
+        Some(k) => format!("{},\"help\":null}}", &line[..k]),
+        None => line.to_owned(),
+    }
+}
+
+/// What the two compilers gave for one fixture: its lines, how many are
+/// identical in every member, or why they disagree.
+fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
+    let h = fixtures::headers(path).ok()?;
+    if !fixtures::applies_at(&h, fixtures::MILESTONE) || !fixtures::applies_at(&h, fixtures::SELF_HOSTED) {
+        return None;
+    }
+    let command = if h.test_command { "test" } else { "check" };
+    let (old_status, old) = json_diagnostics(stage0(), command, path);
+    let (new_status, new) = json_diagnostics(self_hosted(), command, path);
+    let reduced: Vec<String> = old.iter().map(|l| base_members(l)).collect();
+    if new_status != old_status || new != reduced {
+        return Some(Err(format!(
+            "{}:\n  stage0 (status {old_status:?}): {old:?}\n  self-hosted (status {new_status:?}): {new:?}",
+            fixtures::rel(path)
+        )));
+    }
+    Some(Ok((old.len(), old.iter().zip(&new).filter(|(a, b)| a == b).count())))
+}
+
+/// On every fixture of `tests/compile_fail` and `tests/check` that applies
+/// to both compilers, the self-hosted compiler prints stage0's JSON
+/// diagnostics: the same status, the same lines in the same order, and in
+/// each the same severity, code, message, path and span. It does not yet
+/// record the advice or the related places stage0 does, so its `help` is
+/// null and it has no `borrow`, `related` or `fixes` member; the last
+/// count below is the lines that are stage0's in full, and rises as
+/// those are ported.
+#[test]
+fn json_diagnostics_agree_on_their_common_members() {
+    let root = fixtures::root();
+    let mut programs = Vec::new();
+    for dir in ["tests/compile_fail", "tests/check"] {
+        fixtures::collect(&root.join(dir), &mut programs);
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    let _ = self_hosted();
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = programs.get(i) else { break };
+                if let Some(r) = json_agreement(path) {
+                    results.lock().unwrap().push(r);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    let mut differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+    differ.sort();
+    assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
+    let lines: usize = results.iter().flatten().map(|r| r.0).sum();
+    let whole: usize = results.iter().flatten().map(|r| r.1).sum();
+    eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
+    assert_eq!(
+        (results.len(), lines, whole),
+        (908, 1854, 458),
+        "programs, lines, and lines identical in full"
+    );
+}
+
+/// A driver error has no place in a file. In JSON both compilers print it
+/// as one object with a null span and the path it concerns; a program
+/// without diagnostics prints nothing.
+#[test]
+fn json_driver_errors_agree() {
+    let missing = Path::new("/nonexistent/andlang-json-parity.and");
+    for command in ["check", "emit-c"] {
+        let old = json_diagnostics(stage0(), command, missing);
+        assert_eq!(old.0, Some(1), "{old:?}");
+        assert!(old.1.len() == 1 && old.1[0].ends_with(",\"span\":null,\"help\":null}"), "{old:?}");
+        assert_eq!(json_diagnostics(self_hosted(), command, missing), old, "{command}");
+    }
+    let hello = fixtures::root().join("tests/run/hello.and");
+    for compiler in [stage0(), self_hosted()] {
+        assert_eq!(
+            json_diagnostics(compiler, "check", &hello),
+            (Some(0), Vec::new()),
+            "{}",
+            compiler.display()
+        );
+    }
 }

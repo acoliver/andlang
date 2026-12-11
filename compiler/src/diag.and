@@ -3,6 +3,74 @@
 // `path:line:column: error[CODE]: message`, the column counted in
 // characters from 1.
 
+/// How diagnostics are printed (stage0's `Format`). The human format is
+/// not ported.
+pub copy enum Format { Human, Short, Json }
+
+/// One diagnostic in `format`: stage0's short line, or its JSON line
+/// (docs/design/tooling.md, version 1). The JSON members stage0 adds
+/// after `help` (`borrow`, `related`, `fixes`) and the help text itself
+/// are not recorded by this compiler yet, so `help` is always null.
+pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, end: usize, message: str) -> String {
+    if !(format is .Json) {
+        return short(path, text, code, start, message)
+    }
+    const (line, col) = line_col(text, start)
+    const sev = if code.starts_with("W") { "warning" } else { "error" }
+    var out = String.from("\{\"version\":1,\"severity\":")
+    out.push_str(json_text(sev).as_str())
+    out.push_str(",\"code\":")
+    out.push_str(json_text(code).as_str())
+    out.push_str(",\"message\":")
+    out.push_str(json_text(message).as_str())
+    out.push_str(",\"path\":")
+    out.push_str(json_text(path).as_str())
+    out.push_str(",\"span\":\{\"start\":{start},\"end\":{end},\"line\":{line},\"column\":{col}\},\"help\":null\}\n".as_str())
+    out
+}
+
+/// A driver error, which has no place in a source file (stage0's
+/// `render_driver_error`): `line` is `error[CODE]: message`, printed as it
+/// is in the human and short formats. In JSON it names `path` and has a
+/// null span.
+pub fn driver_text(format: Format, line: str, path: str) -> String {
+    const text = if line.ends_with("\n") { line[0..line.len() - 1] } else { line }
+    const close = text.find("]: ")
+    if !(format is .Json) || !text.starts_with("error[") || close is None {
+        return "{text}\n"
+    }
+    const k = close.unwrap()
+    var out = String.from("\{\"version\":1,\"severity\":\"error\",\"code\":")
+    out.push_str(json_text(text[6..k]).as_str())
+    out.push_str(",\"message\":")
+    out.push_str(json_text(text[k + 3..text.len()]).as_str())
+    out.push_str(",\"path\":")
+    out.push_str(json_text(path).as_str())
+    out.push_str(",\"span\":null,\"help\":null\}\n")
+    out
+}
+
+/// `s` as a JSON string, escaped as stage0's `json_string` escapes it.
+fn json_text(s: str) -> String {
+    var out = String.from("\"")
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ if c < ' ' => {
+                const v = c as u32
+                out.push_str("\\u{v:04x}".as_str())
+            },
+            _ => out.push(c),
+        }
+    }
+    out.push('"')
+    out
+}
+
 /// The 1-based line and character column of byte `offset` in `text`.
 pub fn line_col(text: str, offset: usize) -> (u32, u32) {
     const end = if offset < text.len() { offset } else { text.len() }
