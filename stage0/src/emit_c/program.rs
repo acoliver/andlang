@@ -467,7 +467,21 @@ fn fn_definition(
         fe.close(depth);
     }
     if let Val::C(c) = v {
-        fe.line(&format!("return {};", c));
+        if f.interrupt {
+            // An `@interrupt` handler's return value is the AX register the
+            // interrupted program sees on `iret`. OpenWatcom's handler
+            // epilogue restores every register from the saved frame after the
+            // body runs, so a C `return` (or a write to the by-value frame
+            // parameter) is overwritten before `iret`. The value is therefore
+            // written straight into the frame's saved-AX slot: wcc's prologue
+            // pushes a fixed register set before `mov bp, sp`, and the slot
+            // ends up at a fixed `bp` offset (+22) regardless of the handler
+            // body, so the inline write survives the epilogue.
+            fe.line(&format!("_asm mov ax, {};", c));
+            fe.line("_asm mov word ptr [bp+22], ax;");
+        } else {
+            fe.line(&format!("return {};", c));
+        }
     }
     let mut out = String::new();
     let _ = writeln!(out, "{} {{", signature(p, f));

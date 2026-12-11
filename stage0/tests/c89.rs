@@ -333,3 +333,68 @@ fn main() {
         "main must not be an interrupt handler"
     );
 }
+
+/// An `@interrupt` handler that reads the saved-register frame and returns a
+/// value (issue #96): the handler takes a `@repr(C)` struct laid out like the
+/// target's frame, and its return value is written into the frame's saved-AX
+/// slot by inline assembly, because the handler epilogue restores every
+/// register from the frame after the body runs (a C `return` would be
+/// overwritten before `iret`).
+#[test]
+fn interrupt_with_frame_param_and_return_writes_ax_slot() {
+    let dir = std::env::temp_dir().join("andlang-c89-interrupt-frame");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("isr_frame.and");
+    std::fs::write(
+        &src,
+        "@repr(C)
+struct Frame {
+    gs: u16
+    fs: u16
+    es: u16
+    ds: u16
+    di: u16
+    si: u16
+    bp: u16
+    sp: u16
+    bx: u16
+    dx: u16
+    cx: u16
+    ax: u16
+    ip: u16
+    cs: u16
+    flags: u32
+}
+
+@interrupt @unchecked
+fn isr(r: Frame) -> u16 {
+    r.ax + r.bx
+}
+
+@unchecked
+fn main() {
+    unsafe {
+        std.x86.set_vector(0x60, isr)
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+
+    // The handler keeps the `interrupt` keyword but takes the frame struct by
+    // value (not `void`).
+    assert!(
+        out.lines().any(|l| l.contains("interrupt ") && l.contains("Frame") && !l.contains("(void)")),
+        "the handler must take the frame struct by value: {out}"
+    );
+    // The return value is written into the saved-AX slot, not returned.
+    assert!(
+        out.contains("_asm mov ax,") && out.contains("[bp+22]"),
+        "the handler return must be written to the saved-AX frame slot: {out}"
+    );
+    assert!(
+        !out.lines().any(|l| l.trim_start().starts_with("return ") && l.contains("isr")),
+        "the handler must not use a C `return` for its result"
+    );
+}

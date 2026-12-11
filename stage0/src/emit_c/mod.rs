@@ -856,11 +856,25 @@ pub(super) fn holds_ref(p: &Program, t: Ty) -> bool {
 pub(super) fn signature(p: &Program, f: &Function) -> String {
     // An `@interrupt` handler ([unsafe.x86]) uses the target's interrupt
     // calling convention: OpenWatcom's `interrupt` keyword, which saves the
-    // registers the handler may clobber and returns with `iret`. It takes no
-    // parameters and returns nothing; the hardware pushes the flag, CS and IP
-    // (and, on a fault, an error code) onto the stack before the handler runs.
+    // registers the handler may clobber and returns with `iret`. The hardware
+    // pushes the flag, CS and IP (and, on a fault, an error code) onto the
+    // stack before the handler runs. A handler may declare a single parameter
+    // of a `@repr(C)` struct laid out like the target's saved-register frame
+    // (OpenWatcom's `INTPACKW`); the C emitter passes it by value and the
+    // target fills it from the frame, so the handler can read the incoming
+    // registers. The return value (when present) is written to the frame's
+    // saved AX slot by the handler's epilogue (see `fn_definition`).
     if f.interrupt {
-        return format!("static AND_UNUSED interrupt {}(void)", mangle(p, f));
+        let mut params = Vec::new();
+        for &id in &f.params {
+            let l = &f.locals[id];
+            if let Some(ct) = c_type(p, l.ty) {
+                let name = format!("l{}_{}", id, sanitize(&l.name));
+                params.push(format!("{} {}", ct, name));
+            }
+        }
+        let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
+        return format!("static AND_UNUSED interrupt {}({})", mangle(p, f), params);
     }
     let ret = match f.ret {
         Ty::Never => "AND_NORETURN void".to_string(),
