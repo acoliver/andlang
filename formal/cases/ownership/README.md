@@ -36,7 +36,9 @@ under both compiled paths and the self-hosted interpreter. Both compilers
 rejected seven negatives at the marked operation and accepted twelve.
 The last two pairs, `returned` and `capture_view`, were added at 651c7ee
 from the reviews of #67 and #71. The compilers' sources there are those
-of eb9327b apart from a move of stage0's manifest tests.
+of eb9327b apart from a move of stage0's manifest tests. The three
+`argument` pairs were added at 4a197910 for #99, where both compilers
+accept all three negatives: 22 pairs, 15 accepted negatives.
 
 | Accepted negative | Why it must fail |
 | --- | --- |
@@ -47,6 +49,7 @@ of eb9327b apart from a move of stage0's manifest tests.
 | index | The current rule protects the whole collection, including an assignment at another index. |
 | returned | A function's deferred cleanup cannot write the origin of the view it returns (#16). |
 | capture_view | No view of a place can be taken while a closure that writes the place can still be called (#16). |
+| argument, argument_take, argument_closure | A borrowed argument of non-copy type keeps its place loaned until the call returns: a later `mut` or `take` argument, or a closure called with it, cannot write or move the place (#99). |
 
 The index case tests the specified conservative granularity. It makes
 no claim that this particular disjoint write reallocates storage.

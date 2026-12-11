@@ -1,0 +1,9 @@
+fn main() {
+    var s = "abc".to_string()
+    const t = s.clone()
+    const g = (x: String) => {
+        s = "longer".to_string()
+        x.len()
+    }
+    println("{g(t)}")
+}

@@ -1,0 +1,11 @@
+struct Named { name: String, id: i64 }
+
+fn name_len(x: Named, n: usize) -> usize { x.name.len() + n }
+
+fn eat(take a: Named) -> usize { a.name.len() }
+
+fn main() {
+    const a = Named { name: "abc".to_string(), id: 1 }
+    const b = Named { name: "four".to_string(), id: 2 }
+    println("{name_len(a, eat(take b))}")
+}

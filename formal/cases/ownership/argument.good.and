@@ -1,0 +1,14 @@
+struct Named { name: String, id: i64 }
+
+fn name_len(x: Named, n: usize) -> usize { x.name.len() + n }
+
+fn rename(mut a: Named) -> usize {
+    a.name = "longer".to_string()
+    1
+}
+
+fn main() {
+    var a = Named { name: "abc".to_string(), id: 1 }
+    const n = rename(mut a)
+    println("{name_len(a, n)}")
+}

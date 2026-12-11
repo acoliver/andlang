@@ -169,5 +169,32 @@
       "E0603"
     ],
     "stdout": "abcd\n"
+  },
+  "argument": {
+    "why": "99. A later `mut` argument cannot write a non-copy value an earlier argument of the same call still borrows. Finishing the write first is legal.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "7\n"
+  },
+  "argument_take": {
+    "why": "99. A later argument cannot move a non-copy value an earlier argument of the same call still borrows. Moving another value is legal.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "7\n"
+  },
+  "argument_closure": {
+    "why": "99. A closure that writes a non-copy variable cannot be called with a borrow of that variable. An independently owned copy is safe.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ],
+    "stdout": "3\n"
   }
 }
