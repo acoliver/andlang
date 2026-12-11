@@ -749,8 +749,8 @@ requires it. There are two loops, and the requirement applies to the first only:
   as D023 requires. A release claim never rests on a warm cache, and this loop is not shortened.
 
 Measured 2026-12-11: there is no `verify` command; `make -C formal check` is an acceptance replay
-of all 62 audits, about 9 minutes whatever changed; and the pilot's freshness checks are per
-artifact. The gate is set when `verify` exists.
+of every source, 62 closed audits in 156 s on a 12-core arm64 Mac, whatever changed; and the
+pilot's freshness checks are per artifact. The gate is set when `verify` exists.
 
 Publish proof coverage with denominators fixed from the chosen roots: reachable functions and fully
 proved function/goal pairs; covered/excluded semantic features; source check sites by class, not
