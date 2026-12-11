@@ -88,7 +88,7 @@ impl Globals {
             },
             .Struct(s) => {
                 const params = self.new_params(d.file, s.generics[..])
-                self.structs.push(struct_info(d, take params, None, 0, s.repr_c))
+                self.structs.push(struct_info(d, take params, None, 0))
                 Entry.Struct((self.structs.len() - 1) as! u32)
             },
             .Static(_) => {

@@ -29,8 +29,6 @@ pub struct StructDef {
     pub drop_fn: Option<usize>,
     /// Tuple structs have fields named `0`, `1`, ...
     pub tuple: bool,
-    /// C-compatible structs retain their by-value ABI.
-    pub repr_c: bool,
     /// The standard `List`: indexed and iterated through its first two
     /// fields (data pointer, length).
     pub seq: bool,

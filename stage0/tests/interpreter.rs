@@ -3,8 +3,6 @@
 //! self-hosted compiler's `interp` and `run` on every run fixture.
 
 mod fixtures;
-#[path = "interpreter/large_shared.rs"]
-mod large_shared;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

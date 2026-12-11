@@ -149,8 +149,7 @@ impl Globals {
         const id = self.structs.len() as! u32
         const decl = self.structs[tpl as usize].decl
         const map = zip_params(self.structs[tpl as usize].params[..], args[..])
-        const repr_c = self.structs[tpl as usize].repr_c
-        self.structs.push(struct_info(decl, List.new(), Some((tpl, args)), 2, repr_c))
+        self.structs.push(struct_info(decl, List.new(), Some((tpl, args)), 2))
         const _ = self.struct_ids.insert(take key, id)
         var fields = List[FieldInfo].new()
         for i in 0..self.structs[tpl as usize].fields.len() {

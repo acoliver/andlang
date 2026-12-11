@@ -19,8 +19,6 @@
 //!
 //! Output is deterministic for the same inputs, including source paths.
 
-mod abi;
-
 use crate::ast::InlineHint;
 use crate::consteval::Value;
 use crate::flow::pat_binds;
@@ -30,7 +28,6 @@ use crate::ir::{
     Program, Proj, Root, Stmt, StrFn, Ty, UnOp,
 };
 use crate::source::{ModuleId, PackageId};
-use abi::{large_shared_param, param_by_pointer, param_sep};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -590,12 +587,12 @@ impl<'a> FnEmitter<'a> {
     }
 
     /// Locals held as C pointers: `mut` parameters, `ref` bindings and
-    /// loop variables, and borrowed parameters passed by address.
+    /// loop variables, and borrowed array parameters.
     pub(super) fn is_ptr_local(&self, id: LocalId) -> bool {
         let l = &self.func.locals[id];
         l.kind == LocalKind::Ref(true)
             || l.kind == LocalKind::Ref(false)
-            || param_by_pointer(self.prog, l.kind, l.ty, self.ret_borrows)
+            || param_by_pointer(l.kind, l.ty, self.ret_borrows)
     }
 
     /// Whether the local owns its value (and has a drop flag).
@@ -691,14 +688,7 @@ impl<'a> FnEmitter<'a> {
     pub(super) fn pointer(&mut self, p: &Place) -> Option<String> {
         if let (Root::Local(id), true) = (p.root, p.path.is_empty()) {
             if self.is_ptr_local(id) && !self.captures.contains_key(&id) {
-                let l = &self.func.locals[id];
-                let name = self.local_name(id);
-                // Shared refs are represented by unqualified pointers internally.
-                if large_shared_param(self.prog, l.kind, l.ty) {
-                    let ct = c_type(self.prog, l.ty).unwrap();
-                    return Some(format!("({ct} *){name}"));
-                }
-                return Some(name);
+                return Some(self.local_name(id));
             }
         }
         let (lv, t) = self.lvalue(p)?;
@@ -818,6 +808,23 @@ pub(super) fn collect_moved_paths(p: &Program, f: &Function, e: &Expr, out: &mut
     e.for_each_child(&mut |c| collect_moved_paths(p, f, c, out));
 }
 
+/// Whether a parameter is passed as a C pointer: `mut` parameters (the
+/// callee writes the caller's place) and borrowed arrays (no copy). A `mut`
+/// slice view is passed by value: writing through it writes the elements,
+/// and its length cannot change ([types.slice]), so the callee keeps the
+/// length in a register instead of reloading it after every store.
+/// Whether a parameter is passed as a pointer: `mut` parameters, borrowed
+/// arrays, and every borrowed parameter of a function whose result may
+/// borrow from its parameters (`ret_borrows`), so the borrow points at the
+/// caller's value rather than at a copy ([own.ref.return]).
+pub(super) fn param_by_pointer(kind: LocalKind, ty: Ty, ret_borrows: bool) -> bool {
+    match kind {
+        LocalKind::Param(ParamMode::Mut) => !matches!(ty, Ty::Slice(_)),
+        LocalKind::Param(ParamMode::Borrow) => matches!(ty, Ty::Array(_)) || ret_borrows,
+        _ => false,
+    }
+}
+
 /// Whether values of `t` may point into a parameter's storage: a `ref`
 /// borrow or a slice view (of an array field, say).
 pub(super) fn holds_ref(p: &Program, t: Ty) -> bool {
@@ -846,13 +853,15 @@ pub(super) fn signature(p: &Program, f: &Function) -> String {
         t => c_type(p, t).unwrap_or_else(|| "void".into()),
     };
     let mut params = Vec::new();
-    let ret_ref = holds_ref(p, f.ret);
     for &id in &f.params {
         let l = &f.locals[id];
         if let Some(ct) = c_type(p, l.ty) {
             let name = format!("l{}_{}", id, sanitize(&l.name));
-            let sep = param_sep(p, l.kind, l.ty, ret_ref);
-            params.push(format!("{ct}{sep}{name}"));
+            if param_by_pointer(l.kind, l.ty, holds_ref(p, f.ret)) {
+                params.push(format!("{} *{}", ct, name));
+            } else {
+                params.push(format!("{} {}", ct, name));
+            }
         }
     }
     let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
@@ -895,10 +904,10 @@ pub(super) fn fn_c_parts(
         t => c_type(p, t).unwrap_or_else(|| "void".into()),
     };
     let mut params = Vec::new();
-    let ret_ref = holds_ref(p, f.ret);
     for (k, &(mode, ty)) in f.params.iter().enumerate() {
         if let Some(ct) = c_type(p, ty) {
-            let star = param_sep(p, LocalKind::Param(mode), ty, ret_ref);
+            let star =
+                if param_by_pointer(LocalKind::Param(mode), ty, holds_ref(p, f.ret)) { " *" } else { " " };
             let name = names.map(|n| n[k].clone()).unwrap_or_default();
             params.push(format!("{}{}{}", ct, star, name).trim_end().to_string());
         }

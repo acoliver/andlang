@@ -353,27 +353,13 @@ impl<'a> FnEmitter<'a> {
         Some(values)
     }
 
-    fn fmt_receiver(&mut self, f: usize, ty: Ty, value: &str) -> String {
-        let callee = &self.prog.fns[f];
-        let recv = &callee.locals[callee.params[0]];
-        let Some(ct) = c_type(self.prog, ty) else { return String::new() };
-        if param_by_pointer(self.prog, recv.kind, recv.ty, holds_ref(self.prog, callee.ret)) {
-            // Keep the snapshot already evaluated for this interpolation.
-            let t = self.temp();
-            self.line(&format!("{ct} {t} = {value};"));
-            format!("&{t}, ")
-        } else {
-            format!("{value}, ")
-        }
-    }
-
     pub(super) fn write_values(&mut self, out: &str, values: Vec<(Ty, String, Mode)>) {
         for (ty, v, mode) in values {
             if let Mode::User(f) = mode {
                 // `fmt(self, mut f: Formatter)`: the formatter by pointer.
                 let o = self.temp();
                 let name = mangle(self.prog, &self.prog.fns[f]);
-                let arg = self.fmt_receiver(f, ty, &v);
+                let arg = if c_type(self.prog, ty).is_some() { format!("{}, ", v) } else { String::new() };
                 self.line(&format!("{{ and_out {} = {}; (void){}({}&{}); }}", o, out, name, arg, o));
                 continue;
             }

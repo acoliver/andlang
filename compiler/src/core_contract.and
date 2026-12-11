@@ -7,6 +7,7 @@ import self.globals.{Globals, Sources, fn_decl}
 import self.ir.{Expr, CallArg, ClauseCheck}
 import self.core.{CoreBlock, CoreClause, CoreClauseId, CoreEnsure, CoreFn, CoreOp, CoreTerm, Input, Rule, Site, Step, PredicateCapture}
 import self.core_build.{new_builder}
+import self.core_fn.{borrowed_by_address}
 import self.core_lower.{Lower, Pending, Unsupported}
 
 pub struct CapturePlan {
@@ -245,7 +246,7 @@ fn capture_call(g: Globals, src: Sources, b: Body, f: usize, args: [CallArg], mu
     for (k, arg) in args.enumerate() {
         const .Borrow(e) = arg else { return false }
         ref param = sig.params[k]
-        if !(param.mode is .Borrow) || g.borrowed_by_address(param.mode, param.ty, ret_borrows) {
+        if !(param.mode is .Borrow) || borrowed_by_address(param.mode, param.ty, ret_borrows) {
             return false
         }
         if b.exprs.get(e).ty is .Str {

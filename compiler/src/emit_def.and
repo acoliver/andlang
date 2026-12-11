@@ -7,6 +7,7 @@ import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Place, Pat, Root, LocalKind, copy_place, local_place}
 import self.globals.{Globals, Sources, fn_decl, source_id}
 import self.emit_names.{sanitize, c_string}
+import self.emit_types.{param_by_pointer}
 import self.emit_fn.{Val, Frame, new_fn_state}
 import self.emit_walk.{preorder}
 import self.ir_types.{field_prefix, fields_only}
@@ -45,7 +46,7 @@ impl Globals {
         for k in 0..sig.params.len() {
             ref l = self.body.locals[k]
             if self.c_type(src, l.ty) is Some(ct) {
-                const star = self.param_sep(l.kind, l.ty, ret_ref)
+                const star = if param_by_pointer(l.kind, l.ty, ret_ref) { " *" } else { " " }
                 params.push("{ct}{star}l{k}_{sanitize(l.name.as_str())}")
             }
         }

@@ -126,7 +126,6 @@ import self.flow_show
 import self.ir_types
 import self.emit_names
 import self.emit_types
-import self.emit_abi
 import self.emit_walk
 import self.emit_fn
 import self.emit_def
