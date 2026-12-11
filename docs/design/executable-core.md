@@ -82,13 +82,11 @@ allocation; `mut` arguments and `mut ref` values, which are the address
 of their place, as the compiled program passes a pointer: a `mut`
 parameter names what its address points at, a function returning `mut
 ref` returns the address, and the place is chosen when the argument is
-passed or the reference made; borrowed arguments the compiled program
-passes by pointer (an array, and every borrowed parameter of a function
-whose result may borrow from its parameters: the C emitter's own rule,
-`emit_types.param_by_pointer`), which are the address of the argument's
-place, or of a slot holding a temporary argument for the call, so that a
-returned borrow is of the caller's value and the parameter has the
-address it has when compiled. Also conversions between integers, `char`
+passed or the reference made; borrowed arguments passed by pointer use
+the address of the argument's place, or of a slot holding a temporary
+argument for the call. This follows the same private calling convention
+as both C emitters (see below), so a returned borrow refers to the caller's
+value, and the parameter has the address it has when compiled. Also conversions between integers, `char`
 and floats, as the constant evaluator converts; the tag of a C-like enum
 and `from_tag`; the float methods (`powi` as the runtime multiplies;
 `powf` for `f64` only); the wrapping operators of `@unchecked` code;
@@ -481,8 +479,19 @@ a borrowed referent. `Read` produces such a non-owning observation for a
 specified consumer only (e.g. comparison, display or ABI snapshot); subsequent
 payload access still checks its provenance. Do not turn an observation into
 an owned value or take a lasting address of a snapshot in place of its source.
-For borrow-mode args use the source storage when required (`emit_types.and::
-param_by_pointer`: arrays or result holds references; `mut` slices pass a view).
+**Private C calling convention** (`emit_abi.and`, stage0 `emit_c/abi.rs`):
+pass borrowed arrays and borrowed parameters of functions whose result can
+borrow from them by address. Also pass borrowed structs with an estimated
+inline footprint of at least 128 bytes as `T const *`. The estimate uses
+LP64 field sizes without padding, counts arrays inline and an enum by its
+tag and largest variant, and does not count storage behind a pointer or
+view. It is an ABI heuristic, not the result of `size_of`. `@repr(C)` structs
+are excluded from this optimization to preserve C linkage and callback
+signatures. `take` is unchanged, and `mut` passes a pointer except for a
+slice, which passes the view itself. Shared loans exclude writes during the
+call ([own.excl]); the address of a borrowed copy is not guaranteed
+([own.param]).
+
 Where C passes a borrowed value by value, model an immutable non-owning shallow
 snapshot in the callee; it doesn't get drop glue. Copies of copy values can be
 ordinary inline snapshot values. An explicit ref to a binding always aliases.

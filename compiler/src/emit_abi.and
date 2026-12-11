@@ -1,0 +1,84 @@
+// The private C calling convention. Keep in step with stage0's emit_c/abi.rs.
+import self.types.{Ty, IntTy}
+import self.ir.{LocalKind}
+import self.globals.{Globals}
+
+const BORROW_INDIRECT_BYTES: u64 = 128
+
+impl Globals {
+    pub fn large_shared_param(self, kind: LocalKind, ty: Ty) -> bool {
+        kind is .Param(.Borrow) && ty is .Struct(s) && !self.structs[s as usize].repr_c && self.inline_bytes(ty) >= BORROW_INDIRECT_BYTES
+    }
+
+    pub fn param_by_pointer(self, kind: LocalKind, ty: Ty, ret_borrows: bool) -> bool {
+        match kind {
+            .Param(.Mut) => !(ty is .Slice(_)),
+            .Param(.Borrow) => ty is .Array(_) || ret_borrows || self.large_shared_param(kind, ty),
+            _ => false,
+        }
+    }
+
+    pub fn param_sep(self, kind: LocalKind, ty: Ty, ret_borrows: bool) -> str {
+        if self.large_shared_param(kind, ty) { " const *" } else if self.param_by_pointer(kind, ty, ret_borrows) { " *" } else { " " }
+    }
+
+    // A capped LP64 estimate, excluding padding. Don't follow indirect storage.
+    fn inline_bytes(self, ty: Ty) -> u64 {
+        match ty {
+            .Int(i) => int_bytes(i),
+            .Float(.F32) | .Char => 4,
+            .Float(.F64) | .Ptr(_) | .Ref(_) | .Boxed(_) => 8,
+            .Bool => 1,
+            .Str | .Slice(_) | .Formatter => 16,
+            .String => 24,
+            .Fn(f) => if self.tables.fn_types[f as usize].c_abi { 8 } else { 16 },
+            .Struct(s) => {
+                var size: u64 = 0
+                for f in self.structs[s as usize].fields {
+                    size += self.inline_bytes(f.ty)
+                    if size >= BORROW_INDIRECT_BYTES { return BORROW_INDIRECT_BYTES }
+                }
+                if size == 0 { 1 } else { size }
+            },
+            .Tuple(t) => {
+                var size: u64 = 0
+                for ty in self.tables.tuples[t as usize] {
+                    size += self.inline_bytes(ty)
+                    if size >= BORROW_INDIRECT_BYTES { return BORROW_INDIRECT_BYTES }
+                }
+                if size == 0 { 1 } else { size }
+            },
+            .Array(a) => {
+                const (elem, len) = self.tables.arrays[a as usize]
+                cap(self.inline_bytes(elem) * if len == 0 { 1 } else { cap(len) })
+            },
+            .Enum(e) => self.enum_bytes(e),
+            _ => 0,
+        }
+    }
+
+    fn enum_bytes(self, e: u32) -> u64 {
+        ref def = self.enums[e as usize]
+        var payload: u64 = 0
+        for v in def.variants {
+            var size: u64 = 0
+            for f in v.fields {
+                size += self.inline_bytes(f.ty)
+                if size >= BORROW_INDIRECT_BYTES { return BORROW_INDIRECT_BYTES }
+            }
+            if size > payload { payload = size }
+        }
+        cap(int_bytes(def.tag_ty) + payload)
+    }
+}
+
+fn cap(n: u64) -> u64 { if n > BORROW_INDIRECT_BYTES { BORROW_INDIRECT_BYTES } else { n } }
+
+fn int_bytes(i: IntTy) -> u64 {
+    match i {
+        .I8 | .U8 => 1,
+        .I16 | .U16 => 2,
+        .I32 | .U32 => 4,
+        _ => 8,
+    }
+}

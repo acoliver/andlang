@@ -7,7 +7,6 @@ import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Block, Place, Root, Proj, LocalKind, copy_place, local_place}
 import self.globals.{Globals, Sources, fn_decl}
 import self.emit_names.{sanitize, c_string}
-import self.emit_types.{param_by_pointer}
 import self.emit_walk.{Strings, preorder}
 import self.ir_types.{field_prefix, fields_only}
 
@@ -211,10 +210,10 @@ impl Globals {
     }
 
     /// Locals held as C pointers: `ref` bindings, `mut` parameters and
-    /// borrowed array parameters.
+    /// borrowed parameters passed by address.
     pub fn em_is_ptr_local(self, id: u32) -> bool {
         ref l = self.body.locals[id as usize]
-        l.kind is .Ref(_) || param_by_pointer(l.kind, l.ty, self.em.ret_borrows)
+        l.kind is .Ref(_) || self.param_by_pointer(l.kind, l.ty, self.em.ret_borrows)
     }
 
     pub fn em_capture_slot(self, id: u32) -> u32? {
@@ -299,7 +298,14 @@ impl Globals {
     /// A pointer to a place, for a `mut` argument or a `ref` binding.
     pub fn em_pointer(mut self, src: Sources, p: Place) -> String? {
         if p.root is .Local(id) && p.path.is_empty() && self.em_is_ptr_local(id) && self.em_capture_slot(id) is None {
-            return Some(self.em_local_name(id))
+            ref l = self.body.locals[id as usize]
+            const name = self.em_local_name(id)
+            // Shared refs are represented by unqualified pointers internally.
+            if self.large_shared_param(l.kind, l.ty) {
+                const ct = self.c_type(src, l.ty).unwrap()
+                return Some("({ct} *){name}")
+            }
+            return Some(name)
         }
         const (lv, t) = self.em_lvalue(src, p)?
         match self.c_type(src, t) {

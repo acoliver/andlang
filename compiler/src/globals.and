@@ -236,6 +236,7 @@ pub struct FieldInfo {
 
 pub struct StructInfo {
     pub decl: DeclRef
+    pub repr_c: bool
     pub fields: List[FieldInfo]
     pub params: List[u32]
     /// An instance: its template and arguments.
@@ -248,8 +249,8 @@ pub struct StructInfo {
     pub invariants: List[u32]
 }
 
-pub fn struct_info(d: DeclRef, take params: List[u32], take generic: (u32, List[Ty])?, state: u8) -> StructInfo {
-    StructInfo { decl: d, fields: List.new(), params, generic, state, methods: Map.new(), drop_fn: None, invariants: List.new() }
+pub fn struct_info(d: DeclRef, take params: List[u32], take generic: (u32, List[Ty])?, state: u8, repr_c: bool) -> StructInfo {
+    StructInfo { decl: d, repr_c, fields: List.new(), params, generic, state, methods: Map.new(), drop_fn: None, invariants: List.new() }
 }
 
 /// What an enum is an instance of.

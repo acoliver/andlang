@@ -7,7 +7,6 @@ import self.ir.{Expr, ExprKind, CallArg, FmtPart, FmtSpec, ContractSide, Builtin
 import self.ast.{ParamMode, Span}
 import self.globals.{Globals, Sources}
 import self.emit_names.{c_prefix, c_string, c_int_literal, c_uint_type, c_fmt}
-import self.emit_types.{param_by_pointer}
 import self.emit_fn.{Val, TempDrop, Except}
 import self.emit_def.{em_file_c}
 import self.value.{signed}
@@ -26,10 +25,18 @@ impl Globals {
     /// to `out`; Never if evaluating it diverges.
     pub fn em_call_arg(mut self, src: Sources, a: CallArg, mode: ParamMode, pty: Ty, ret_ref: bool, mut out: List[String]) -> Val {
         match a {
-            .Borrow(v) if param_by_pointer(LocalKind.Param(mode), pty, ret_ref) => {
-                if self.c_type(src, pty) is Some(_) {
+            .Borrow(v) if self.param_by_pointer(LocalKind.Param(mode), pty, ret_ref) => {
+                if self.c_type(src, pty) is Some(ct) {
                     match self.em_addr_of(src, v) {
-                        .C(c) => out.push(take c),
+                        .C(c) => {
+                            if self.large_shared_param(LocalKind.Param(mode), pty) {
+                                const t = self.em_temp()
+                                self.em_line("{ct} const *{t} = {c};".as_str())
+                                out.push(take t)
+                            } else {
+                                out.push(take c)
+                            }
+                        },
                         .Unit => out.push(String.new()),
                         .Never => return Val.Never,
                     }
@@ -183,6 +190,19 @@ impl Globals {
         Some(values)
     }
 
+    fn em_fmt_receiver(mut self, src: Sources, f: usize, ty: Ty, value: str) -> String {
+        ref p = self.sigs[f].params[0]
+        const Some(ct) = self.c_type(src, ty) else { return String.new() }
+        if self.param_by_pointer(LocalKind.Param(p.mode), p.ty, self.holds_ref(self.sigs[f].ret)) {
+            // Keep the snapshot already evaluated for this interpolation.
+            const t = self.em_temp()
+            self.em_line("{ct} {t} = {value};".as_str())
+            "&{t}, "
+        } else {
+            "{value}, "
+        }
+    }
+
     pub fn em_write_values(mut self, src: Sources, out: str, values: [(Ty, String, FmtMode)]) {
         for val in values {
             const (ty, v, mode) = (val.0, val.1.clone(), val.2)
@@ -190,7 +210,7 @@ impl Globals {
                 // `fmt(self, mut f: Formatter)`: the formatter by pointer.
                 const o = self.em_temp()
                 const name = self.mangle(src, f as usize)
-                const arg = if self.c_type(src, ty) is Some(_) { "{v}, " } else { String.new() }
+                const arg = self.em_fmt_receiver(src, f as usize, ty, v.as_str())
                 self.em_line("{{ and_out {o} = {out}; (void){name}({arg}&{o}); }}".as_str())
                 continue
             }

@@ -1,25 +1,11 @@
 // The C type definitions of a program and the calling convention of its
 // functions (stage0/src/emit_c/program.rs `emit_types`, `type_def`;
-// mod.rs `is_concrete`, `is_aggregate`, `fn_c_parts`, `param_by_pointer`,
+// mod.rs `is_concrete`, `is_aggregate`, `fn_c_parts`,
 // `holds_ref`).
 
 import self.types.{Ty, FnTy}
 import self.ir.{LocalKind}
 import self.globals.{Globals, Sources}
-
-/// Whether a parameter is passed as a C pointer: `mut` parameters (the
-/// callee writes the caller's place) other than slice views (which are
-/// passed by value: writing through one writes the elements, and its length
-/// cannot change), borrowed arrays (no copy), and every borrowed parameter
-/// of a function whose result may borrow from its parameters, so that the
-/// borrow points at the caller's value rather than at a copy.
-pub fn param_by_pointer(kind: LocalKind, ty: Ty, ret_borrows: bool) -> bool {
-    match kind {
-        .Param(.Mut) => !(ty is .Slice(_)),
-        .Param(.Borrow) => ty is .Array(_) || ret_borrows,
-        _ => false,
-    }
-}
 
 impl Globals {
     /// Whether struct `s` is a template: generic, or holding types not yet
@@ -145,7 +131,7 @@ impl Globals {
         var params = List[String].new()
         for (k, p) in ft.params.enumerate() {
             if self.c_type(src, p.ty) is Some(ct) {
-                const star = if param_by_pointer(LocalKind.Param(p.mode), p.ty, ret_ref) { " *" } else { " " }
+                const star = self.param_sep(LocalKind.Param(p.mode), p.ty, ret_ref)
                 const name = if names is Some(ns) { ns[k].clone() } else { String.new() }
                 const full = "{ct}{star}{name}"
                 params.push(full.as_str().trim_end().to_string())

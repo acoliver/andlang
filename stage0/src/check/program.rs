@@ -724,6 +724,7 @@ impl<'a> Globals<'a> {
                 scoped: self.is_scoped(Ty::Struct(i as u32)),
                 drop_fn: s.drop_fn,
                 tuple: matches!(s.decl.kind, ast::StructKind::Tuple(_)),
+                repr_c: s.decl.repr_c,
                 seq: self.list_tpl.is_some()
                     && self.nominal_template(Ty::Struct(i as u32)) == Ty::Struct(self.list_tpl.unwrap()),
                 fields: s

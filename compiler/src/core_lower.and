@@ -23,7 +23,6 @@ import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
 import self.core_build.{FnBuilder, SiteOrigin, local_origin, new_builder}
 import self.core_place.{held, WriteBack, Located}
-import self.core_fn.{borrowed_by_address}
 import self.value.{wide, signed, bits, Value}
 
 /// A form the lowering does not handle yet, where it is.
@@ -324,7 +323,7 @@ impl Lower {
         for k in 0..g.sigs[i].params.len() {
             params.push(k as! u32)
         }
-        self.by_address(b, params[..], g.holds_ref(g.sigs[i].ret))
+        self.by_address(g, b, params[..], g.holds_ref(g.sigs[i].ret))
         const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
         if !library {
             self.index_predicates(b, i)
@@ -798,7 +797,7 @@ impl Lower {
         const ret_ref = g.holds_ref(g.sigs[f].ret)
         var by_addr = List[bool].new()
         for p in g.sigs[f].params {
-            by_addr.push(borrowed_by_address(p.mode, p.ty, ret_ref))
+            by_addr.push(g.borrowed_by_address(p.mode, p.ty, ret_ref))
         }
         const inputs = match self.call_arguments(g, src, b, span, args, by_addr[..])? {
             Some(x) => x,
@@ -864,14 +863,13 @@ impl Lower {
         const empty = self.lit(Lit.Str(String.new()), span)
         self.store(slot, empty, span, Rule.Format)
         var inputs = List[Input].new()
-        // No `fmt` takes `self` by address today: its result holds no
-        // borrow, and a program cannot implement a formatting trait for an
-        // array (E0713).
         const (mode, ty) = (g.sigs[f].params[0].mode, g.sigs[f].params[0].ty)
-        if borrowed_by_address(mode, ty, g.holds_ref(g.sigs[f].ret)) {
-            return Err(self.refuse(span, "formatting a value its `fmt` takes by address"))
-        }
-        if !(ty is .Unit) {
+        if g.borrowed_by_address(mode, ty, g.holds_ref(g.sigs[f].ret)) {
+            // As in C, pass the address of the already evaluated snapshot.
+            const recv = self.fb.slot()
+            self.store(recv, v, span, Rule.Format)
+            inputs.push(Input.Copy(self.addr_at(recv, [][..], span)))
+        } else if !(ty is .Unit) {
             inputs.push(Input.Copy(self.fb.here(v, span)))
         }
         inputs.push(Input.Copy(self.addr_at(slot, [][..], span)))

@@ -564,9 +564,17 @@ impl<'a> FnEmitter<'a> {
         out: &mut Vec<String>,
     ) -> Val {
         match a {
-            CallArg::Borrow(v) if param_by_pointer(LocalKind::Param(mode), pty, ret_ref) => {
+            CallArg::Borrow(v) if param_by_pointer(self.prog, LocalKind::Param(mode), pty, ret_ref) => {
                 if c_type(self.prog, pty).is_some() {
-                    out.push(v!(self.addr_of(v)));
+                    let arg = v!(self.addr_of(v));
+                    if large_shared_param(self.prog, LocalKind::Param(mode), pty) {
+                        let ct = c_type(self.prog, pty).unwrap();
+                        let t = self.temp();
+                        self.line(&format!("{ct} const *{t} = {arg};"));
+                        out.push(t);
+                    } else {
+                        out.push(arg);
+                    }
                 }
             }
             CallArg::Borrow(v) | CallArg::Take(v) => {

@@ -9,7 +9,6 @@
 import self.ast.{Span, ParamMode}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, CallArg, LocalKind}
-import self.emit_types.{param_by_pointer}
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
 import self.diag.{line_col}
@@ -20,14 +19,12 @@ import self.core_place.{held, Located, place_in}
 import self.core_mem.{place_type}
 import self.value.{wide, Value}
 
-/// Whether the argument for a borrowed parameter of type `ty` is the
-/// address of its place, by the C emitter's own rule (emit_types.and
-/// `param_by_pointer`): an array, and every borrowed parameter of a
-/// function whose result may borrow from its parameters, so that the
-/// borrow points at the caller's value and not at a copy. A `()` has no
-/// place.
-pub fn borrowed_by_address(mode: ParamMode, ty: Ty, ret_borrows: bool) -> bool {
-    mode is .Borrow && !(ty is .Unit) && param_by_pointer(LocalKind.Param(mode), ty, ret_borrows)
+impl Globals {
+    /// Use the C convention so the interpreter and compiled program agree
+    /// on the storage for a borrowed parameter. A `()` has no place.
+    pub fn borrowed_by_address(self, mode: ParamMode, ty: Ty, ret_borrows: bool) -> bool {
+        mode is .Borrow && !(ty is .Unit) && self.param_by_pointer(LocalKind.Param(mode), ty, ret_borrows)
+    }
 }
 
 impl Lower {
@@ -111,7 +108,7 @@ impl Lower {
         const ret_ref = g.holds_ref(g.tables.fn_types[f].ret)
         var by_addr = List[bool].new()
         for p in g.tables.fn_types[f].params {
-            by_addr.push(borrowed_by_address(p.mode, p.ty, ret_ref))
+            by_addr.push(g.borrowed_by_address(p.mode, p.ty, ret_ref))
         }
         const inputs = match self.call_arguments(g, src, b, span, args, by_addr[..])? {
             Some(x) => x,
@@ -149,7 +146,7 @@ impl Lower {
                 },
                 // A `mut` view is passed as the view: what is written
                 // through it are the elements it points at
-                // (emit_types.and `param_by_pointer`).
+                // (emit_abi.and `param_by_pointer`).
                 .Mut(p, _) if place_type(g, b, p) is .Slice(_) => match self.read_place(g, src, b, p, span)? {
                     .Value(v) => vals.push(v),
                     _ => return Ok(None),
@@ -196,12 +193,12 @@ impl Lower {
     /// (`borrowed_by_address`), holds the address of the argument's
     /// place: the parameter names what that points at. A `mut` view is
     /// the view itself.
-    pub fn by_address(mut self, b: Body, params: [u32], ret_borrows: bool) {
+    pub fn by_address(mut self, g: Globals, b: Body, params: [u32], ret_borrows: bool) {
         for p in params {
             ref l = b.locals[p as usize]
             const lent = match l.kind {
                 .Param(.Mut) => !(l.ty is .Slice(_)),
-                .Param(mode) => borrowed_by_address(mode, l.ty, ret_borrows),
+                .Param(mode) => g.borrowed_by_address(mode, l.ty, ret_borrows),
                 _ => false,
             }
             if lent {
@@ -266,7 +263,7 @@ impl Lower {
             self.aliases.push((c.0, Located { slot: env, steps, ty: t }))
             k += 1
         }
-        self.by_address(b, params, g.holds_ref(ret))
+        self.by_address(g, b, params, g.holds_ref(ret))
         self.lifted_body(g, src, b, params, body)?
         const blocks = self.fb.take_blocks()
         Ok(CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false, predicate: None, observed_ensures: None })

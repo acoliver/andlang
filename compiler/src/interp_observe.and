@@ -5,7 +5,6 @@ import self.core.{CoreProgram, CoreFn, CoreBlock, CoreEnsure, CoreOp, CoreTerm, 
 import self.core_contract.{observed_scalar}
 import self.driver.{Options}
 import self.globals.{Globals, Sources, Sig, fn_decl}
-import self.core_fn.{borrowed_by_address}
 import self.parser.{parse_u64}
 import self.types.{Ty, IntTy}
 import self.value.{Value, wide}
@@ -72,13 +71,13 @@ pub fn observation_plan(p: CoreProgram, g: Globals, src: Sources, o: Options, na
             return Err("`{name}` needs a shared by-value receiver and its own clauses")
         }
         ref recv = sig.params[0]
-        if !(recv.ty is .Struct(_)) || !(recv.mode is .Borrow) || borrowed_by_address(recv.mode, recv.ty, g.holds_ref(ty)) {
+        if !(recv.ty is .Struct(_)) || !(recv.mode is .Borrow) || g.borrowed_by_address(recv.mode, recv.ty, g.holds_ref(ty)) {
             return Err("`{name}` needs a shared by-value struct receiver")
         }
     }
     var params = List[Ty].with_capacity(sig.params.len())
     for (k, arg) in sig.params.enumerate() {
-        if (!method || k != 0) && (!allowed_parameter(arg.ty, method) || !(arg.mode is .Borrow) || borrowed_by_address(arg.mode, arg.ty, g.holds_ref(ty))) {
+        if (!method || k != 0) && (!allowed_parameter(arg.ty, method) || !(arg.mode is .Borrow) || g.borrowed_by_address(arg.mode, arg.ty, g.holds_ref(ty))) {
             return Err(if method { "`{name}` needs shared by-value scalar or str parameters after the receiver" } else { "`{name}` needs shared by-value i64 or bool parameters" })
         }
         params.push(arg.ty)
@@ -253,7 +252,7 @@ fn check_callee(f: CoreFn, g: Globals, src: Sources) -> Result[(), String] {
         return Err("replay callee `{f.name}` needs a by-value bool return")
     }
     for arg in sig.params {
-        if !(arg.mode is .Borrow) || !allowed_parameter(arg.ty, true) || borrowed_by_address(arg.mode, arg.ty, false) {
+        if !(arg.mode is .Borrow) || !allowed_parameter(arg.ty, true) || g.borrowed_by_address(arg.mode, arg.ty, false) {
             return Err("replay callee `{f.name}` needs shared by-value scalar or str parameters")
         }
     }
