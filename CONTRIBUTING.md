@@ -119,6 +119,16 @@ anything executes, with exit status 3 and `not yet ported: interpreting
 ...`. That is counted as pending and is not a failure. A difference is
 a failure.
 
+## Tools are written in Andlang
+
+No new Python file, or file in any language other than Andlang and the
+Rust of stage0, without a named reason in its header: a library the tool
+needs that would be onerous to write in Andlang now. The existing Python
+tools are being migrated, those on the proof path first
+([#100](https://github.com/acoliver/andlang/issues/100)). A replacement
+lands beside the tool it replaces, with a control showing that it fails
+where the old one fails, before the old one is deleted.
+
 ## Before a pull request
 
 CI runs on every push and pull request: the compiler tests on macOS and

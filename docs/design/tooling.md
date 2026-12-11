@@ -331,5 +331,18 @@ fixtures name the lines of their errors.
 
 ## Editor support
 
-- LSP server and tree-sitter grammar cover VS Code, Neovim, Zed, Helix and
-  GitHub highlighting.
+Two layers, with different owners
+([#106](https://github.com/acoliver/andlang/issues/106)):
+
+- **The compiler provides the data**, as part of the pipeline: diagnostics
+  in the versioned JSON format, definition spans and the type at a
+  position for a checked program, the proof report vocabulary
+  ([formal plan](../roadmap/formal-plan.md), 2.7), and identities that
+  survive lowering. These are release deliverables, and the quality of a
+  failure report is part of them: it is what an agent revising code reads.
+- **Editor integration is allowed, not provided.** An LSP server, hover
+  and go-to-definition in an editor, and interactive proof guidance can be
+  built on those formats by anyone; none is a release gate.
+
+A tree-sitter grammar is still ours: it covers highlighting in VS Code,
+Neovim, Zed, Helix and GitHub, and constrained model output.

@@ -295,3 +295,41 @@ depend on formats v0.3 freezes.
 This plan is reviewed when v0.2's gates close and before each later
 milestone starts; a row that slips is moved in the open, with its
 reason.
+
+## 6. The v0.9 specification subset
+
+Decided 2026-12-11 on [#102](https://github.com/acoliver/andlang/issues/102).
+None of it starts ahead of v0.2's gates 1 to 3.
+
+1. **The logic.** First-order, over the fixed-width integers,
+   mathematical integers, sequences and maps, with bounded
+   quantification, in the one expression grammar of 2.2. Dafny is the
+   precedent for this vocabulary. It is not the precedent for ownership
+   or for evidence: Dafny reasons about a heap of objects with `reads`
+   and `modifies` frames, and in safe Andlang the ownership checker
+   already establishes what a call may touch (2.4), so clauses need no
+   frames. A solver result stays a hint (2.3).
+2. **The acceptance corpus** is a closed set of modules in this
+   repository: the proved lexer and one more compiler component (row 7),
+   and a bounded sequence or buffer module with a client. A downstream
+   port may supply that module's requirements; no port gates a release
+   ([v0.2 plan](v0.2-plan.md), (c)).
+3. **Floats** are outside the proved subset at 0.9.
+4. **Quantifiers are bounded** at 0.9, so a clause that uses one can
+   still be evaluated by the interpreter and by run-time checks.
+
+Measured when decided: loop `invariant` and `decreases` are rejected
+(E0200) by both compilers and the interpreter; `forall` in a clause does
+not parse; `ghost` and `proof` are reserved without a design. The order
+is loop clauses first, since they close the source gap the pilot reports
+for `bytes_at`, then bounded `forall`, then a design for `ghost`.
+
+A verified standard library
+([#103](https://github.com/acoliver/andlang/issues/103)) starts with one
+measured unit, the slice and byte operations the lexer pilot calls. A
+verifier performance gate
+([#104](https://github.com/acoliver/andlang/issues/104)) is set when the
+first search-based discharge exists; until then replay time is published
+per release. The comparison with Dafny and SPARK artifacts
+([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
+hand-translated fixtures with a row per obligation.
