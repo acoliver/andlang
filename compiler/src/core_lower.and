@@ -609,23 +609,12 @@ impl Lower {
     /// A part of a temporary (`make().name`, `*r`) holds the temporary
     /// it is part of instead (emit_expr.and `em_part_of_temp`).
     fn temporary(mut self, g: Globals, src: Sources, b: Body, inner: Id[Expr], ty: Ty, span: Span) -> Result[Out, Unsupported] {
-        var root = inner
-        var part = false
-        loop {
-            ref x = b.exprs.get(root)
-            match x.kind {
-                .Field(base, _) | .Index(base, _) | .Deref(base) => {
-                    root = base
-                    part = true
-                },
-                _ => break,
-            }
-        }
-        if part {
-            if g.needs_drop(b.exprs.get(root).ty) {
-                return Err(self.refuse(span, "a part of a temporary that needs destroying"))
-            }
-            return self.expr(g, src, b, inner)
+        ref x = b.exprs.get(inner)
+        if x.kind is .Field(..) || x.kind is .Index(..) || x.kind is .Deref(_) {
+            const saved = self.enter_expr(b, inner)
+            const out = self.projection(g, src, b, inner, true)
+            self.fb.origin = saved
+            return out
         }
         const out = self.expr(g, src, b, inner)?
         if out is .Value(v) && g.needs_drop(ty) {
@@ -650,7 +639,7 @@ impl Lower {
                 self.emit(CoreOp.Move(v, id), span, Rule.Move)
                 Ok(Out.Value(v))
             },
-            .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e),
+            .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e, false),
             // A reference, shared or `mut`, is the address of its place.
             .AddrOf(p, _) => self.mut_ref(g, src, b, p, span),
             .Struct(_, fields) => self.build_struct(g, src, b, span, Prim.Build, fields[..]),

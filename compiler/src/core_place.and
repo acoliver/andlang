@@ -145,10 +145,17 @@ impl Lower {
     /// (`sem.desugar.place`). None if an index never completes.
     pub fn locate(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Located?, Unsupported] {
         var found = self.root_of(g, b, p, span)?
-        const id = found.0
-        var t = found.1
-        var steps = std.mem.replace(mut found.2, List.new())
-        for pr in p.path {
+        const (id, t) = (found.0, found.1)
+        const steps = std.mem.replace(mut found.2, List.new())
+        self.locate_path(g, src, b, id, t, take steps, p.path[..], span)
+    }
+
+    /// Walks the same checked path whether its root is a place or a
+    /// temporary held for the statement.
+    pub fn locate_path(mut self, g: Globals, src: Sources, b: Body, id: u32, ty: Ty, take prefix: List[Step], path: [Proj], span: Span) -> Result[Located?, Unsupported] {
+        var t = ty
+        var steps = prefix
+        for pr in path {
             match pr {
                 .Field(i) => steps.push(Step.Field(i)),
                 .Index(idx, at) => {
@@ -339,7 +346,7 @@ impl Lower {
 
     /// A field or element: of a place, read in place; of any other
     /// value, projected from it.
-    pub fn projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+    pub fn projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], borrowed: bool) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const span = x.span
         if self.predicate_helper is Some(_) && x.kind is .Field(base, field) {
@@ -354,6 +361,9 @@ impl Lower {
         if place_in(b, e) is Some(p) {
             return self.read_place(g, src, b, p, span)
         }
+        if self.temp_projection(g, src, b, e, borrowed)? is Some(out) {
+            return Ok(out)
+        }
         match x.kind {
             .Field(base, i) => self.apply(g, src, b, span, Prim.Field(i), base, Rule.Place),
             .Index(base, idx) => {
@@ -361,8 +371,7 @@ impl Lower {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
-                // Held for the read, as the compiled program holds a
-                // temporary sequence.
+                // A root with no destruction is held just for the read.
                 const held = self.fb.slot()
                 self.store(held, seq, span, Rule.Place)
                 const k = match self.operand(g, src, b, idx)? {

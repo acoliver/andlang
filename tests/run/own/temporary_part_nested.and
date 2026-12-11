@@ -1,0 +1,35 @@
+// spec: own.move, own.drop
+// since: v0.09
+// stdout: show name and name\ninner name\ndrop inner field\ndrop second\ninner name\ndrop inner field\ndrop first\nshow element\ndrop element\ndrop holder\n
+struct Loud { tag: String }
+impl Drop for Loud {
+    fn drop(mut self) { println("drop {self.tag}") }
+}
+
+struct Inner { name: String, loud: Loud }
+impl Drop for Inner {
+    fn drop(mut self) { println("inner {self.name}") }
+}
+
+struct Outer { inner: Inner, loud: Loud }
+fn make(tag: str) -> Outer {
+    Outer {
+        inner: Inner { name: "name".to_string(), loud: Loud { tag: "inner field".to_string() } },
+        loud: Loud { tag: tag.to_string() },
+    }
+}
+
+struct Holder { list: List[Loud], loud: Loud }
+fn holder() -> Holder {
+    var list: List[Loud] = List.new()
+    list.push(Loud { tag: "element".to_string() })
+    Holder { list: list, loud: Loud { tag: "holder".to_string() } }
+}
+
+fn show(a: String, b: String) { println("show {a} and {b}") }
+fn show_item(x: Loud) { println("show {x.tag}") }
+
+fn main() {
+    show(make("first").inner.name, make("second").inner.name)
+    show_item(holder().list[0])
+}

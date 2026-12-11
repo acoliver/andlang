@@ -11,7 +11,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Block, Pat, Place, Proj}
+import self.ir.{Block, Expr, Pat, Place, Proj}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Glue, GlueParts, Step, Input}
@@ -160,6 +160,54 @@ impl Lower {
         self.emit(CoreOp.Drop(slot, take path, glue), span, Rule.Drop)
     }
 
+    /// A projection of a non-place that needs destroying. Hold its root
+    /// before evaluating any indices, so a jump out of an index leaves it
+    /// through the same cleanup as other temporaries of the statement.
+    pub fn temp_projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], borrowed: bool) -> Result[Out?, Unsupported] {
+        var path = List[Proj].new()
+        const root = temp_chain(b, e, mut path)
+        const t = b.exprs.get(root).ty
+        if path.is_empty() || !g.needs_drop(t) {
+            return Ok(None)
+        }
+        const (ty, span) = (b.exprs.get(e).ty, b.exprs.get(e).span)
+        var fields = List[u32].new()
+        if !borrowed && !g.is_copy(src, ty) {
+            for p in path {
+                if p is .Field(i) {
+                    fields.push(i)
+                } else {
+                    return Err(self.refuse(span, "moving an indexed or dereferenced part of a temporary"))
+                }
+            }
+            // A partial move out of a type that implements `Drop` is E0532
+            // ([own.move]). The checker does not yet reject it when the value
+            // is a temporary, and the compiled program then skips that
+            // `Drop`; the interpreter does not reproduce a rejected program.
+            if crosses_drop(g, t, fields[..]) {
+                return Err(self.refuse(span, "a move out of a temporary whose type implements `Drop` (E0532, #98)"))
+            }
+        }
+        const v = match self.operand(g, src, b, root)? {
+            Some(x) => x,
+            None => return Ok(Some(Out.Never)),
+        }
+        const slot = self.temp_slot(v, t, span)
+        const at = match self.locate_path(g, src, b, slot, t, List.new(), path[..], span)? {
+            Some(x) => x,
+            None => return Ok(Some(Out.Never)),
+        }
+        if ty is .Unit {
+            return Ok(Some(Out.Unit))
+        }
+        const part = self.get_at(slot, at.steps[..], span)
+        if !fields.is_empty() {
+            const moved = self.steps_here(at.steps[..], span)
+            self.mark_moved(slot, take moved, span)
+        }
+        Ok(Some(Out.Value(part)))
+    }
+
     /// A move out of a field of a local (`const q = p.b`): the part's
     /// value, and `()` left in its place.
     pub fn move_part(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Out, Unsupported] {
@@ -274,6 +322,31 @@ impl Lower {
             }
         }
     }
+}
+
+/// Projections from the root outward, including each index's check site.
+fn temp_chain(b: Body, e: Id[Expr], mut path: List[Proj]) -> Id[Expr] {
+    ref x = b.exprs.get(e)
+    const (base, step) = match x.kind {
+        .Field(base, i) => (base, Proj.Field(i)),
+        .Index(base, i) => (base, Proj.Index(i, x.span)),
+        .Deref(base) => (base, Proj.Deref),
+        _ => return e,
+    }
+    const root = temp_chain(b, base, mut path)
+    path.push(take step)
+    root
+}
+
+fn crosses_drop(g: Globals, ty: Ty, fields: [u32]) -> bool {
+    var t = ty
+    for f in fields {
+        if g.has_drop_impl(t) {
+            return true
+        }
+        t = g.ir_field_ty(t, f)
+    }
+    false
 }
 
 fn clone_steps(xs: [Step]) -> List[Step] {

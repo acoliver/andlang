@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 548 of the 562 applicable run fixtures** give the
+in slices. **Progress: 552 of the 565 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 14 are not
-interpreted (8 refused, and the 6 `andlang test` fixtures, which the
+(`stage0/tests/interpreter.rs` asserts the exact count); 13 are not
+interpreted (7 refused, and the 6 `andlang test` fixtures, which the
 interpreter does not run yet), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
@@ -144,11 +144,14 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: of the 8 refused, 5 name a C library function
+the form it stopped at: of the 7 refused, 5 name a C library function
 that a fixture declares itself and that has no model yet (`abs` twice,
-`strlen`, `ldexp`, `div`), and 3 name a form: a part of a temporary
-that needs destroying, a local of a C function pointer type, and `powf`
-of an `f32` (below). The schema in the code
+`strlen`, `ldexp`, `div`), and 2 name a form: a local of a C function
+pointer type and `powf` of an `f32` (below). A field moved out of a
+temporary whose type implements `Drop` is also refused: the specification
+makes it E0532, which the checker does not yet report for a temporary
+([#98](https://github.com/acoliver/andlang/issues/98)), and the compiled
+program then skips that `Drop`. The schema in the code
 (`compiler/src/core.and`) is the part of section 2 those need: a call is
 still an operation, since nothing unwinds. Repository audit: `37063e41`.
 The design is for the self-hosted compiler, not Rust stage0. It does not
