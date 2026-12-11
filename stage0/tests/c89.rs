@@ -253,3 +253,38 @@ fn unknown_target_is_rejected() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("unknown target"), "expected an unknown-target error, got: {err}");
 }
+
+/// `--kernel` emits freestanding 8086 real-mode C (issue #96): the hosted
+/// runtime and the C `main` are gone, the kernel prelude takes the runtime's
+/// place, and the standard prelude is not imported (so no `String`/`List`
+/// drop glue drags the allocator back in). The user's own functions remain.
+#[test]
+fn kernel_emits_freestanding_without_runtime_or_main() {
+    let kernel = cli(&["emit-c", "--kernel", HELLO]);
+
+    // The kernel prelude replaces the hosted runtime.
+    assert!(kernel.contains("ANDLANG_KERNEL_H"), "--kernel output must emit the kernel prelude");
+    assert!(!kernel.contains("ANDLANG_RT_H"), "--kernel output must not emit the hosted runtime");
+
+    // No C `main`: the kernel supplies its own entry point.
+    assert!(!kernel.lines().any(|l| l.contains("int main(")), "--kernel output must not emit a C main");
+
+    // The standard prelude is not imported, so its drop glue (which calls the
+    // allocator) is absent.
+    assert!(
+        !kernel.contains("and_free("),
+        "--kernel output must not pull in the standard prelude's drop glue"
+    );
+
+    // It is still strict C89 apart from the `_Bool` alias the prelude defines.
+    for line in kernel.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let masked = strip_string_literals(line);
+        assert!(
+            !contains_word(&masked, "inline"),
+            "--kernel output still contains the `inline` keyword: {line}"
+        );
+    }
+}

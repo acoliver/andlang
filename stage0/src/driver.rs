@@ -104,9 +104,13 @@ pub enum CompileMode {
     /// Like [`CompileMode::EmitC`], but the generated C is post-processed to
     /// strict C89 ([`emit_c::c89_transform`]) for toolchains that predate C99.
     /// `dos` additionally defines `AND_DOS` so the runtime drops its POSIX
-    /// facilities and targets the OpenWatcom 16-bit DOS C library.
+    /// facilities and targets the OpenWatcom 16-bit DOS C library. `kernel`
+    /// emits freestanding 8086 real-mode C for a bare-metal kernel (issue
+    /// #96): no hosted runtime and no C `main`, only the [`emit_c::KERNEL_H`]
+    /// prelude and the user's own functions.
     C89 {
         dos: bool,
+        kernel: bool,
     },
     /// Stops after type checking to the given depth, before ownership
     /// analysis, and outputs the typed IR as text (`andlang types`, `decls`
@@ -243,14 +247,24 @@ fn check_modules(
             testgen::harness(&testgen::collect(modules[0].file).0, &mut text, &mut generated);
         }
         let derived = (!text.is_empty()).then(|| parse_internal(sources, file_name, text));
-        let prelude: Vec<_> = STD_SOURCES
-            .iter()
-            .map(|&(path, text)| {
-                let (id, mut ast) = parse_internal(sources, path, text.into());
-                config.configure(&mut ast);
-                (id, ast)
-            })
-            .collect();
+        // A freestanding kernel (issue #96) imports no standard library: it
+        // has no `println`, `String`, `List` or allocator, and the standard
+        // prelude's drop glue would drag the hosted runtime back in. The
+        // kernel's own primitives (raw pointers, `@unchecked` arithmetic, the
+        // 8086 intrinsics) are all it needs, so the prelude is left empty.
+        let kernel = matches!(mode, CompileMode::C89 { kernel: true, .. });
+        let prelude: Vec<_> = if kernel {
+            Vec::new()
+        } else {
+            STD_SOURCES
+                .iter()
+                .map(|&(path, text)| {
+                    let (id, mut ast) = parse_internal(sources, path, text.into());
+                    config.configure(&mut ast);
+                    (id, ast)
+                })
+                .collect()
+        };
         (derived, generated, prelude)
     });
     let ast = derived.as_ref().map(|(id, ast)| (*id, ast));
@@ -329,7 +343,8 @@ fn output(
     timings: &mut Timings,
 ) -> Option<String> {
     let p = program?;
-    let dos = matches!(mode, CompileMode::C89 { dos: true });
+    let dos = matches!(mode, CompileMode::C89 { dos: true, .. });
+    let kernel = matches!(mode, CompileMode::C89 { kernel: true, .. });
     let c89 = matches!(mode, CompileMode::C89 { .. });
     match mode {
         CompileMode::EmitC | CompileMode::C89 { .. } => Some(timings.measure("emit-c", || {
@@ -341,6 +356,7 @@ fn output(
                     Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
                 },
                 dos,
+                kernel,
             );
             if c89 {
                 emit_c::c89_transform(&c)

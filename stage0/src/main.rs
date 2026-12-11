@@ -37,6 +37,9 @@ Options:
   --target=dos           emit for the OpenWatcom DOS target: implies --c89 and defines
                          AND_DOS so the runtime drops its POSIX facilities (signals,
                          process spawn, file descriptors) for the 16-bit C library
+  --kernel               emit freestanding 8086 real-mode C for a bare-metal kernel:
+                         implies --c89 and --target=dos, omits the hosted runtime and
+                         C main, and emits only the kernel prelude and your functions
   --error-format=FORMAT  `human` (default), `short`, or `json`
   --format=json          alias for --error-format=json (JSON Lines on stderr)
   --timings              report stage wall times on stderr (not with JSON diagnostics)
@@ -59,6 +62,10 @@ struct Options {
     /// `--target=dos`: emit for the OpenWatcom DOS target (implies `--c89`
     /// and defines `AND_DOS` so the runtime drops its POSIX facilities).
     target_dos: bool,
+    /// `--kernel`: emit freestanding 8086 real-mode C for a bare-metal kernel
+    /// (implies `--c89` and `--target=dos`): no hosted runtime, no C `main`,
+    /// only the kernel prelude and the user's own functions (issue #96).
+    kernel: bool,
     syntax_only: bool,
     /// `check --fix`: apply machine-applicable fixes to the file.
     fix: bool,
@@ -76,6 +83,7 @@ fn parse_args() -> Result<Options, String> {
     let mut contracts = None;
     let mut c89 = false;
     let mut target_dos = false;
+    let mut kernel = false;
     let mut syntax_only = false;
     let mut fix = false;
     let mut format = Format::Human;
@@ -100,6 +108,13 @@ fn parse_args() -> Result<Options, String> {
             }
             s if s.starts_with("--target=") => {
                 return Err(format!("unknown target `{}`: expected dos", &s[9..]))
+            }
+            // `--kernel` implies `--c89` and `--target=dos`: freestanding
+            // 8086 real-mode emit for a bare-metal kernel (issue #96).
+            "--kernel" => {
+                c89 = true;
+                target_dos = true;
+                kernel = true;
             }
             s if s.starts_with("--contracts=") => {
                 let mode = &s["--contracts=".len()..];
@@ -132,6 +147,7 @@ fn parse_args() -> Result<Options, String> {
         contracts,
         c89,
         target_dos,
+        kernel,
         syntax_only,
         fix,
         format,
@@ -151,6 +167,7 @@ fn build_options(
     contracts: Option<Contracts>,
     c89: bool,
     target_dos: bool,
+    kernel: bool,
     syntax_only: bool,
     fix: bool,
     format: Format,
@@ -179,6 +196,7 @@ fn build_options(
         contracts,
         c89,
         target_dos,
+        kernel,
         syntax_only,
         fix,
         format,
@@ -252,7 +270,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         "decls" => CompileMode::Ir(stage0::ir::Depth::Declarations),
         "ir" => CompileMode::Ir(stage0::ir::Depth::Bodies),
         "flow" => CompileMode::Flow,
-        _ if opts.c89 => CompileMode::C89 { dos: opts.target_dos },
+        _ if opts.c89 => CompileMode::C89 { dos: opts.target_dos, kernel: opts.kernel },
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {

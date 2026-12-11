@@ -1,0 +1,130 @@
+/* Andlang freestanding kernel prelude (stage0). Emitted verbatim at the top
+ * of every generated C file when compiling with `--kernel`, in place of the
+ * hosted runtime (`andlang_rt.h`). A kernel has no C library: no stdio, no
+ * allocator, no process spawn, no signals. This prelude provides only what
+ * `@unchecked` andlang code needs to compile as freestanding 8086 real-mode
+ * C:
+ *
+ *   - the fixed-width integer types, defined here rather than pulled from a
+ *     header, so the translation unit depends on nothing but the compiler;
+ *   - the wrapping integer operations, as `static` functions over C's
+ *     well-defined unsigned wraparound (the hosted runtime routes these
+ *     through overflow builtins; a kernel takes full responsibility for its
+ *     own arithmetic and needs no panic path);
+ *   - the 8086 instruction interface (`and_x86_*`), the language's bare-metal
+ *     ABI: software interrupts with register state, port I/O, interrupt-vector
+ *     install, and flag control. These compile to OpenWatcom's intrinsic
+ *     primitives (`int86`, `inp`/`outp`, `_dos_setvect`, `_disable`/`_enable`)
+ *     on the DOS target and to `__asm__` elsewhere; the kernel's dispatch,
+ *     disk geometry, file management and device drivers are written in andlang
+ *     on top of them.
+ *
+ * The kernel supplies its own entry point and memory layout; this prelude
+ * deliberately emits no `main`, no startup and no exit path. */
+
+#ifndef ANDLANG_KERNEL_H
+#define ANDLANG_KERNEL_H
+
+/* ---- Fixed-width integer types ---------------------------------------- */
+/* Defined directly so the unit needs no header. The widths match the andlang
+ * integer types (`u8`..`u64`, `i8`..`i64`); `usize`/`isize` follow the target
+ * pointer width, which on the 8086 real-mode target is 16 bits. */
+typedef unsigned char uint8_t;
+typedef signed char int8_t;
+typedef unsigned short uint16_t;
+typedef signed short int16_t;
+#if defined(__GNUC__) || defined(__clang__)
+typedef unsigned int uint32_t;
+typedef signed int int32_t;
+typedef unsigned long long uint64_t;
+typedef signed long long int64_t;
+typedef unsigned int usize;
+typedef signed int isize;
+#else
+/* OpenWatcom wcc (16-bit): `long` is 32 bits, `long long` is 64. A pointer is
+ * 16 bits (near) in the real-mode model, so `usize`/`isize` are 16 bits. */
+typedef unsigned long uint32_t;
+typedef signed long int32_t;
+typedef unsigned long long uint64_t;
+typedef signed long long int64_t;
+typedef unsigned short usize;
+typedef signed short isize;
+#endif
+
+/* `size_t` is the width of a pointer on the target; the andlang type table
+ * references it for `str`/`String` lengths even when a kernel never builds a
+ * string, so it is defined here rather than pulled from a header. `ptrdiff_t`
+ * is its signed counterpart, used by pointer arithmetic. */
+typedef usize size_t;
+typedef isize ptrdiff_t;
+
+/* `AND_UNUSED` marks a definition the compiler may legitimately leave
+ * unreferenced (a kernel calls only the primitives it needs). The hosted
+ * runtime uses the GCC/Clang attribute; other compilers, including OpenWatcom
+ * wcc, take the empty form. */
+#if defined(__GNUC__) || defined(__clang__)
+#define AND_UNUSED __attribute__((unused))
+#else
+#define AND_UNUSED
+#endif
+
+/* ---- Boolean ----------------------------------------------------------- */
+/* andlang's `bool` lowers to C's `bool`. C89 has no boolean type, but every
+ * target andlang supports (`_Bool` in GCC/Clang, a wcc extension) provides
+ * `_Bool`, so `bool` is an alias for it and `true`/`false` are defined. A
+ * compiler that already has a standard `bool` (C99 and later) is left alone. */
+#if !defined(__bool_true_false_are_defined) && !defined(__cplusplus)
+#define __bool_true_false_are_defined 1
+typedef _Bool bool;
+#define false 0
+#define true 1
+#endif
+
+/* ---- String view types ------------------------------------------------ */
+/* The andlang type table emits a C struct for every `str` and `String` a
+ * program mentions, and `println` mentions `String` even to format an
+ * integer. A kernel that does no formatted output never calls the methods
+ * below, but the structs must still be declared for the emitted type
+ * definitions to compile. They mirror the hosted runtime's layout exactly. */
+typedef struct {
+    const uint8_t *ptr;
+    size_t len;
+} and_str;
+
+typedef struct {
+    uint8_t *ptr;
+    size_t len;
+    size_t cap;
+} and_string;
+
+/* ---- Wrapping integer operations -------------------------------------- */
+/* `@unchecked` andlang arithmetic lowers to these. Unsigned overflow wraps by
+ * definition; signed overflow is formed in the unsigned type and cast back,
+ * which is implementation-defined but well-defined on every target andlang
+ * supports (two's-complement wraparound). No operation can trap, so there is
+ * no panic path and no runtime dependency. */
+
+#define AND_KERNEL_INT_METHODS(S, T, UT, BITS)                                          \
+    static AND_UNUSED T and_wrapping_add_##S(T a, T b) { return (T)(UT)((UT)a + (UT)b); }    \
+    static AND_UNUSED T and_wrapping_sub_##S(T a, T b) { return (T)(UT)((UT)a - (UT)b); }    \
+    static AND_UNUSED T and_wrapping_mul_##S(T a, T b) { return (T)(UT)((UT)a * (UT)b); }    \
+    static AND_UNUSED T and_wrapping_neg_##S(T a) { return (T)(UT)((UT)0 - (UT)a); }         \
+    static AND_UNUSED T and_wrapping_shl_##S(T a, uint32_t n) {                              \
+        return (T)(UT)((UT)a << (n & ((uint32_t)(BITS) - 1)));                           \
+    }                                                                                   \
+    static AND_UNUSED T and_wrapping_shr_##S(T a, uint32_t n) {                              \
+        return (T)(a >> (n & ((uint32_t)(BITS) - 1)));                                   \
+    }
+
+AND_KERNEL_INT_METHODS(u8, uint8_t, uint8_t, 8)
+AND_KERNEL_INT_METHODS(u16, uint16_t, uint16_t, 16)
+AND_KERNEL_INT_METHODS(u32, uint32_t, uint32_t, 32)
+AND_KERNEL_INT_METHODS(u64, uint64_t, uint64_t, 64)
+AND_KERNEL_INT_METHODS(i8, int8_t, uint8_t, 8)
+AND_KERNEL_INT_METHODS(i16, int16_t, uint16_t, 16)
+AND_KERNEL_INT_METHODS(i32, int32_t, uint32_t, 32)
+AND_KERNEL_INT_METHODS(i64, int64_t, uint64_t, 64)
+
+#undef AND_KERNEL_INT_METHODS
+
+#endif /* ANDLANG_KERNEL_H */

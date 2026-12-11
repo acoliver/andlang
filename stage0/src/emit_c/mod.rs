@@ -35,6 +35,10 @@ use std::rc::Rc;
 
 pub const RUNTIME_H: &str = include_str!("../../runtime/andlang_rt.h");
 pub const UNICODE_H: &str = include_str!("../../runtime/andlang_unicode.h");
+/// The freestanding kernel prelude, emitted in place of [`RUNTIME_H`] when
+/// compiling with `--kernel` (a kernel has no C library). See
+/// [`crate::driver`] and issue #96.
+pub const KERNEL_H: &str = include_str!("../../runtime/andlang_kernel.h");
 
 /// Turns an arbitrary name into a C identifier fragment.
 pub fn sanitize(name: &str) -> String {
