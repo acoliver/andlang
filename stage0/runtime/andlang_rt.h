@@ -705,6 +705,61 @@ int32_t and_rt_fs_read_utf8(uint8_t *path, size_t length, and_string *out) {
     return 0;
 }
 
+/* Reads the whole file at `path` as raw bytes, without UTF-8 validation.
+ * Binary data (images, executables) goes through here; `read_to_string`
+ * rejects anything that is not valid UTF-8. out must point to a live owned
+ * String and is only replaced after the entire read succeeds. */
+int32_t and_rt_fs_read_bytes(uint8_t *path, size_t length, and_string *out) {
+    if (length != 0 && memchr(path, 0, length) != NULL) return EINVAL;
+    // Inline the path conversion: and_c_string is defined later in this file.
+    char *c_path = (char *)and_alloc(length + 1);
+    if (c_path == NULL) return ENOMEM;
+    if (length != 0) memcpy(c_path, path, length);
+    c_path[length] = '\0';
+    errno = 0;
+    FILE *file = fopen(c_path, "rb");
+    int open_error = errno;
+    and_free(c_path);
+    if (file == NULL) return open_error != 0 ? open_error : EIO;
+
+    and_string result = and_string_new();
+    uint8_t buffer[8192];
+    for (;;) {
+        errno = 0;
+        size_t count = fread(buffer, 1, sizeof buffer, file);
+        int read_error = errno;
+        if (count != 0) and_string_push_str(&result, (and_str){buffer, count});
+        if (count < sizeof buffer) {
+            if (ferror(file)) {
+                int code = read_error != 0 ? read_error : EIO;
+                and_string_drop(&result);
+                fclose(file);
+                return code;
+            }
+            break;
+        }
+    }
+    errno = 0;
+    int close_error = fclose(file);
+    if (close_error != 0) {
+        and_string_drop(&result);
+        return close_error;
+    }
+    and_string_drop(out);
+    *out = result;
+    return 0;
+}
+
+/* Appends the single byte `value` to `out` without UTF-8 encoding. This is
+ * the write-side counterpart of `and_rt_fs_read_bytes`: `String.push` encodes
+ * a `char` as UTF-8, so binary data cannot be assembled with it. out must be
+ * a live owned String. */
+int32_t and_rt_fs_push_byte(and_string *out, uint8_t value) {
+    and_string_reserve(out, 1);
+    out->ptr[out->len++] = value;
+    return 0;
+}
+
 /* std.io standard streams. Each returns 0 or an errno value; input that is
  * not UTF-8 is EILSEQ, and leaves `out` as it was. Reading and writing use
  * the C streams, so they interleave in order with `print`. */

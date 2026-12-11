@@ -1,0 +1,37 @@
+// spec: std.modules, err.result
+// since: v0.09
+// stdout: wrote true\nread true len 4\nbyte 0 = 255\nbyte 1 = 128\nbyte 2 = 10\nbyte 3 = 65\nremoved true missing false\ndone\n
+// `std.fs` moves raw bytes without UTF-8 validation: `push_byte` appends a
+// single byte to a `String`, `write_file` and `read_bytes` round-trip binary
+// data exactly, including bytes that are not valid UTF-8 on their own.
+import std.fs
+import std.process
+import std.io.{Error}
+
+fn show(r: Result[(), Error]) -> bool { r.is_ok() }
+
+fn main() {
+    const path = "/tmp/andlang-fs-bytes-{process.id()}.bin"
+    var data = String.new()
+    fs.push_byte(std.ptr.addr_of_mut(mut data), 0xFF)
+    fs.push_byte(std.ptr.addr_of_mut(mut data), 0x80)
+    fs.push_byte(std.ptr.addr_of_mut(mut data), 0x0A)
+    fs.push_byte(std.ptr.addr_of_mut(mut data), 0x41)
+    const wrote = show(fs.write_file(path, data))
+    println("wrote {wrote}")
+    const read = fs.read_bytes(path)
+    match read {
+        Ok(back) => {
+            println("read true len {back.len()}")
+            var i = 0
+            while i < back.len() {
+                println("byte {i} = {back.byte_at(i)}")
+                i += 1
+            }
+        }
+        Err(_) => println("read false")
+    }
+    const removed = show(fs.remove_file(path))
+    println("removed {removed} missing {fs.exists(path).unwrap()}")
+    println("done")
+}
