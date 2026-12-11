@@ -561,3 +561,60 @@ fn main() {
         "the kernel prelude must define the IVT read: {out}"
     );
 }
+
+/// An `@interrupt` handler that returns a constant stages the value through a
+/// local before writing it to the saved-AX slot. wcc's inline assembler takes
+/// a bare symbol, not a C cast expression, so `_asm mov ax, ((uint16_t)0)`
+/// would be rejected (E1156); the emitter declares `uint16_t tN = ...` first.
+#[test]
+fn interrupt_constant_return_stages_through_a_local() {
+    let dir = std::env::temp_dir().join("andlang-c89-interrupt-const");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("isr_const.and");
+    std::fs::write(
+        &src,
+        "@repr(C)
+struct Frame {
+    gs: u16
+    fs: u16
+    es: u16
+    ds: u16
+    di: u16
+    si: u16
+    bp: u16
+    sp: u16
+    bx: u16
+    dx: u16
+    cx: u16
+    ax: u16
+    ip: u16
+    cs: u16
+    flags: u32
+}
+
+@interrupt @unchecked
+fn isr(r: Frame) -> u16 {
+    0
+}
+
+@unchecked
+fn main() {
+    unsafe {
+        std.x86.set_vector(0x60, isr)
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    // The constant is staged into a local, and the inline asm reads the local.
+    assert!(
+        out.lines().any(|l| l.trim_start().starts_with('t') && l.contains("= ((uint16_t)0ULL);")),
+        "the constant return must be staged into a local: {out}"
+    );
+    assert!(
+        !out.lines().any(|l| l.contains("_asm mov ax, ((uint16_t)")),
+        "the inline asm must not read a C cast expression directly: {out}"
+    );
+    assert!(out.contains("[bp+22]"), "the staged value must still be written to the saved-AX slot: {out}");
+}

@@ -480,8 +480,11 @@ fn fn_definition(
             // written straight into the frame's saved-AX slot: wcc's prologue
             // pushes a fixed register set before `mov bp, sp`, and the slot
             // ends up at a fixed `bp` offset (+22) regardless of the handler
-            // body, so the inline write survives the epilogue.
-            fe.line(&format!("_asm mov ax, {};", c));
+            // body, so the inline write survives the epilogue. The value is
+            // staged through a local first, because wcc's inline assembler
+            // takes a bare symbol rather than a C cast expression.
+            let tmp = fe.declare_temp(Ty::Int(IntTy::U16), &c);
+            fe.line(&format!("_asm mov ax, {};", tmp));
             fe.line("_asm mov word ptr [bp+22], ax;");
         } else {
             fe.line(&format!("return {};", c));
