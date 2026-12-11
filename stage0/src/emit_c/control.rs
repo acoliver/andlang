@@ -427,6 +427,44 @@ impl<'a> FnEmitter<'a> {
                 self.line("(void)_enable();");
                 return Some(Val::Unit);
             }
+            In::X86SetDs => {
+                // wcc's inline assembler takes a bare symbol or constant, not
+                // a C cast expression, so the value is staged through a
+                // temporary before it is loaded into the register.
+                let tmp = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
+                self.line(&format!("_asm mov ax, {};", tmp));
+                self.line("_asm mov ds, ax;");
+                return Some(Val::Unit);
+            }
+            In::X86SetEs => {
+                let tmp = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
+                self.line(&format!("_asm mov ax, {};", tmp));
+                self.line("_asm mov es, ax;");
+                return Some(Val::Unit);
+            }
+            In::X86SetSsSp => {
+                // SS:SP must be loaded together with interrupts disabled and
+                // in the right order (SP before SS avoids a transient bad
+                // stack); the caller is responsible for `cli`. Each value is
+                // staged through a temporary because wcc's assembler takes a
+                // bare symbol, not a C cast expression.
+                let sp = self.declare_temp(Ty::Int(IntTy::U16), &vs[1]);
+                let ss = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
+                self.line(&format!("_asm mov ax, {};", sp));
+                self.line("_asm mov sp, ax;");
+                self.line(&format!("_asm mov ax, {};", ss));
+                self.line("_asm mov ss, ax;");
+                return Some(Val::Unit);
+            }
+            In::X86GetSp => {
+                // wcc's assembler cannot move SP into a C local directly, so
+                // the value is staged through a file-scope static: the inline
+                // write names a symbol, which wcc resolves, and the C code
+                // then reads it back.
+                self.line("_asm mov ax, sp;");
+                self.line("_asm mov word ptr [and_sp_tmp], ax;");
+                return Some(self.bind(e.ty, "and_sp_tmp"));
+            }
             _ => return None,
         };
         Some(self.bind(e.ty, &c))

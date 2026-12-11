@@ -550,6 +550,17 @@ impl<'a> FnEmitter<'a> {
         format!("t{}", self.tmp)
     }
 
+    /// Declares a fresh temporary of type `ty` initialized with `init`, and
+    /// returns its name. Used where a value must be staged into a bare C
+    /// local before it is consumed by inline assembly (wcc's assembler takes
+    /// a symbol, not a C cast expression).
+    pub(super) fn declare_temp(&mut self, ty: Ty, init: &str) -> String {
+        let ct = c_type(self.prog, ty).unwrap_or_else(|| "unsigned".into());
+        let t = self.temp();
+        self.line(&format!("{} {} = {};", ct, t, init));
+        t
+    }
+
     pub(super) fn label(&mut self) -> String {
         self.tmp += 1;
         format!("m{}", self.tmp)

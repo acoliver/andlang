@@ -496,6 +496,14 @@ pub enum Intrinsic {
     X86Cli,
     /// `x86::sti()` — set the interrupt flag.
     X86Sti,
+    /// `x86::set_ds(seg)` — load the data segment register.
+    X86SetDs,
+    /// `x86::set_es(seg)` — load the extra segment register.
+    X86SetEs,
+    /// `x86::set_ss_sp(ss, sp)` — load the stack segment and stack pointer.
+    X86SetSsSp,
+    /// `x86::get_sp()` — read the stack pointer.
+    X86GetSp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

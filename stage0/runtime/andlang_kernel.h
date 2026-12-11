@@ -185,6 +185,10 @@ extern void _dos_setvect(unsigned nr, void (*handler)(void));
 extern void (*_dos_getvect(unsigned nr))(void);
 extern void _disable(void);
 extern void _enable(void);
+
+/* `std.x86.get_sp()` stages the stack pointer through this static: wcc's
+ * inline assembler writes a named symbol, which C then reads back. */
+static uint16_t and_sp_tmp;
 #endif /* AND_DOS */
 
 #endif /* ANDLANG_KERNEL_H */

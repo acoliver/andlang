@@ -398,3 +398,38 @@ fn main() {
         "the handler must not use a C `return` for its result"
     );
 }
+/// The segment and stack primitives (issue #96) lower to inline assembly
+/// that stages each value through a temporary, because wcc's assembler takes
+/// a bare symbol rather than a C cast expression. The kernel prelude must
+/// also enable its DOS block (the register frame and primitives) by
+/// defining `AND_DOS`.
+#[test]
+fn segment_intrinsics_emit_inline_asm_and_enable_dos() {
+    let dir = std::env::temp_dir().join("andlang-c89-segment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("seg.and");
+    std::fs::write(
+        &src,
+        "@unchecked
+fn main() {
+    unsafe {
+        std.x86.set_ds(0x1234)
+        std.x86.set_es(0x5678)
+        std.x86.set_ss_sp(0x9ABC, 0xDEF0)
+        const sp = std.x86.get_sp()
+        if sp == 0 {
+        }
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+
+    assert!(out.contains("#define AND_DOS 1"), "the kernel must enable the DOS prelude block");
+    assert!(out.contains("_asm mov ds, ax;"), "set_ds must load DS via inline asm");
+    assert!(out.contains("_asm mov es, ax;"), "set_es must load ES via inline asm");
+    assert!(out.contains("_asm mov ss, ax;"), "set_ss_sp must load SS via inline asm");
+    assert!(out.contains("_asm mov sp, ax;"), "set_ss_sp must load SP via inline asm");
+    assert!(out.contains("and_sp_tmp"), "get_sp must stage SP through the prelude static");
+}
