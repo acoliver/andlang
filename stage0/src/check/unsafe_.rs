@@ -6,6 +6,8 @@ use crate::ir::{Intrinsic as In, Proj};
 
 const USIZE: Ty = Ty::Int(IntTy::Usize);
 const ISIZE: Ty = Ty::Int(IntTy::Isize);
+const U8: Ty = Ty::Int(IntTy::U8);
+const U16: Ty = Ty::Int(IntTy::U16);
 
 /// How a `std` function takes an argument.
 #[derive(Clone, Copy)]
@@ -462,6 +464,14 @@ impl FnChecker<'_, '_> {
                     self.g.intern_ptr(t, true)
                 }
             }
+            // 8086 instructions ([unsafe.x86]). `interrupt` yields the
+            // interrupt's exit status (an `u8`, the high byte of AX); the
+            // port reads yield the byte or word read; `get_vector` yields a
+            // code pointer; the rest yield nothing.
+            In::X86Interrupt => U8,
+            In::X86Inb => U8,
+            In::X86Inw => U16,
+            In::X86GetVector => self.g.intern_ptr(Ty::Unit, true),
             _ => Ty::Unit,
         })
     }
@@ -513,6 +523,20 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "mem", "forget"] => (In::MemForget, vec![P::Take], false),
         ["std", "mem", "realloc"] => (In::MemRealloc, vec![P::Ptr, P::Val(Some(USIZE))], true),
         ["std", "mem", "free"] => (In::MemFree, vec![P::Ptr], true),
+        // 8086 real-mode instructions ([unsafe.x86], issue #96). All are
+        // unsafe: they touch hardware state the type system cannot describe.
+        // The register frame is an opaque pointer (the kernel's `@repr(C)`
+        // struct matches the target's register layout); the port number and
+        // value are plain integers.
+        ["std", "x86", "interrupt"] => (In::X86Interrupt, vec![P::Val(Some(U8)), P::Ptr], true),
+        ["std", "x86", "inb"] => (In::X86Inb, vec![P::Val(Some(U16))], true),
+        ["std", "x86", "outb"] => (In::X86Outb, vec![P::Val(Some(U16)), P::Val(Some(U8))], true),
+        ["std", "x86", "inw"] => (In::X86Inw, vec![P::Val(Some(U16))], true),
+        ["std", "x86", "outw"] => (In::X86Outw, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
+        ["std", "x86", "set_vector"] => (In::X86SetVector, vec![P::Val(Some(U8)), P::Ptr], true),
+        ["std", "x86", "get_vector"] => (In::X86GetVector, vec![P::Val(Some(U8))], true),
+        ["std", "x86", "cli"] => (In::X86Cli, vec![], true),
+        ["std", "x86", "sti"] => (In::X86Sti, vec![], true),
         _ => return None,
     })
 }

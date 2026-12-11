@@ -168,6 +168,7 @@ impl<'a> FnEmitter<'a> {
         // Each family claims its own operations.
         let found = self
             .ptr_intrinsic(e, f, args, &vs)
+            .or_else(|| self.x86_intrinsic(e, f, &vs))
             .or_else(|| self.int_intrinsic(e, f, args, &vs))
             .or_else(|| self.text_intrinsic(e, f, &vs))
             .or_else(|| self.char_intrinsic(e, f, &vs))
@@ -349,6 +350,48 @@ impl<'a> FnEmitter<'a> {
                 if !vs[0].is_empty() {
                     self.line(&format!("(void){};", vs[0]));
                 }
+                return Some(Val::Unit);
+            }
+            _ => return None,
+        };
+        Some(self.bind(e.ty, &c))
+    }
+
+    /// 8086 real-mode instructions ([unsafe.x86], issue #96). None if `f` is
+    /// not one of them. Each lowers to the target's instruction interface: on
+    /// the DOS target these are OpenWatcom's `int86`, `inp`/`outp`,
+    /// `_dos_setvect`/`_dos_getvect` and `_disable`/`_enable`, declared by the
+    /// kernel prelude. The register frame is an opaque pointer the caller
+    /// passes, so the emitted call casts it to the target's register type.
+    fn x86_intrinsic(&mut self, e: &Expr, f: In, vs: &[String]) -> Option<Val> {
+        let c = match f {
+            In::X86Interrupt => {
+                // int86(nr, &regs, &regs): the same frame carries the
+                // registers in and the results out; the exit status is the
+                // high byte of AX, which int86 returns.
+                format!("int86((int){}, (union REGS *){}, (union REGS *){})", vs[0], vs[1], vs[1])
+            }
+            In::X86Inb => format!("inp({})", vs[0]),
+            In::X86Outb => {
+                self.line(&format!("(void)outp({}, {});", vs[0], vs[1]));
+                return Some(Val::Unit);
+            }
+            In::X86Inw => format!("inpw({})", vs[0]),
+            In::X86Outw => {
+                self.line(&format!("(void)outpw({}, {});", vs[0], vs[1]));
+                return Some(Val::Unit);
+            }
+            In::X86SetVector => {
+                self.line(&format!("(void)_dos_setvect({}, {});", vs[0], vs[1]));
+                return Some(Val::Unit);
+            }
+            In::X86GetVector => format!("(void *)_dos_getvect({})", vs[0]),
+            In::X86Cli => {
+                self.line("(void)_disable();");
+                return Some(Val::Unit);
+            }
+            In::X86Sti => {
+                self.line("(void)_enable();");
                 return Some(Val::Unit);
             }
             _ => return None,

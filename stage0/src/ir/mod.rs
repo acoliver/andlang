@@ -470,6 +470,30 @@ pub enum Intrinsic {
     BoxIntoInner,
     /// `f.write_str(s)` on a `Formatter`.
     FormatterWriteStr,
+    // 8086 real-mode instructions ([unsafe.x86], issue #96). These are the
+    // language's bare-metal ABI: the kernel's dispatch, geometry and drivers
+    // are written in andlang on top of them, and each lowers to the target's
+    // own instruction interface (OpenWatcom's `int86`, `inp`/`outp`,
+    // `_dos_setvect`, `_disable`/`_enable` on DOS).
+    /// `x86::interrupt(nr, &mut regs)` — issue a software interrupt with the
+    /// given register state, returning the interrupt's exit status.
+    X86Interrupt,
+    /// `x86::inb(port)` — read a byte from an I/O port.
+    X86Inb,
+    /// `x86::outb(port, v)` — write a byte to an I/O port.
+    X86Outb,
+    /// `x86::inw(port)` — read a word from an I/O port.
+    X86Inw,
+    /// `x86::outw(port, v)` — write a word to an I/O port.
+    X86Outw,
+    /// `x86::set_vector(nr, handler)` — install an interrupt handler.
+    X86SetVector,
+    /// `x86::get_vector(nr)` — read the address of an interrupt handler.
+    X86GetVector,
+    /// `x86::cli()` — clear the interrupt flag.
+    X86Cli,
+    /// `x86::sti()` — set the interrupt flag.
+    X86Sti,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

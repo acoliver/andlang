@@ -127,4 +127,64 @@ AND_KERNEL_INT_METHODS(i64, int64_t, uint64_t, 64)
 
 #undef AND_KERNEL_INT_METHODS
 
+/* ---- 8086 instruction interface --------------------------------------- */
+/* The bare-metal operations andlang's `std.x86` intrinsics lower to
+ * ([unsafe.x86], issue #96). On the DOS target these are OpenWatcom's own
+ * primitives: `int86` issues a software interrupt with a register frame,
+ * `inp`/`outp`/`inpw`/`outpw` do port I/O, `_dos_setvect`/`_dos_getvect`
+ * read and write the interrupt vector table, and `_disable`/`_enable`
+ * control the interrupt flag. They are declared here so the emitted calls
+ * compile; the kernel's dispatch, geometry and drivers are written in andlang
+ * on top of them. The register frame matches OpenWatcom's `union REGS`: the
+ * general-purpose registers as words, in AX BX CX DX SI DI order. */
+#if defined(AND_DOS)
+/* One general-purpose register set, word-wise: the six 16-bit registers the
+ * 8086 exposes to a software interrupt, in the order `int86` fills them. */
+typedef struct {
+    uint16_t ax;
+    uint16_t bx;
+    uint16_t cx;
+    uint16_t dx;
+    uint16_t si;
+    uint16_t di;
+} and_regs;
+
+/* OpenWatcom's register frame, laid out to match its own `union REGS`: the
+ * six word registers followed by the flag word. `int86` reads the input
+ * frame and writes the results into the output frame; the andlang kernel
+ * passes an `and_regs` (or a `@repr(C)` struct with the same word order)
+ * cast to this type. */
+typedef struct {
+    uint16_t ax;
+    uint16_t bx;
+    uint16_t cx;
+    uint16_t dx;
+    uint16_t si;
+    uint16_t di;
+    uint32_t cflag;
+} and_regs_w;
+
+union REGS {
+    struct {
+        uint16_t ax;
+        uint16_t bx;
+        uint16_t cx;
+        uint16_t dx;
+        uint16_t si;
+        uint16_t di;
+        uint32_t cflag;
+    } w;
+};
+
+extern int int86(int nr, const union REGS *in, union REGS *out);
+extern unsigned inp(unsigned port);
+extern unsigned outp(unsigned port, unsigned value);
+extern unsigned inpw(unsigned port);
+extern unsigned outpw(unsigned port, unsigned value);
+extern void _dos_setvect(unsigned nr, void (*handler)(void));
+extern void (*_dos_getvect(unsigned nr))(void);
+extern void _disable(void);
+extern void _enable(void);
+#endif /* AND_DOS */
+
 #endif /* ANDLANG_KERNEL_H */
