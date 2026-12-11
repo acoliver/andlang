@@ -533,7 +533,7 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "x86", "outb"] => (In::X86Outb, vec![P::Val(Some(U16)), P::Val(Some(U8))], true),
         ["std", "x86", "inw"] => (In::X86Inw, vec![P::Val(Some(U16))], true),
         ["std", "x86", "outw"] => (In::X86Outw, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
-        ["std", "x86", "set_vector"] => (In::X86SetVector, vec![P::Val(Some(U8)), P::Ptr], true),
+        ["std", "x86", "set_vector"] => (In::X86SetVector, vec![P::Val(Some(U8)), P::Take], true),
         ["std", "x86", "get_vector"] => (In::X86GetVector, vec![P::Val(Some(U8))], true),
         ["std", "x86", "cli"] => (In::X86Cli, vec![], true),
         ["std", "x86", "sti"] => (In::X86Sti, vec![], true),

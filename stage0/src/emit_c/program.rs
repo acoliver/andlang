@@ -332,6 +332,20 @@ pub fn emit(p: &Program, source_location: &SourceLocation<'_>, dos: bool, kernel
         // not provide.
         out.push_str(&lifted.defs);
         out.push_str(&bodies);
+        // A kernel linked as a DOS program (COM/EXE) needs an entry point for
+        // the linker. The freestanding emit omits the hosted `main` startup,
+        // so provide a plain C `main` that calls the kernel's own entry (the
+        // `main` function the kernel source defines). It is non-static, with C
+        // linkage, so `wlink` can resolve it.
+        let entry = mangle(p, &p.fns[p.main]);
+        out.push_str(&format!(
+            "
+int main(void) {{
+    {entry}();
+    return 0;
+}}
+"
+        ));
         return out;
     }
     if dos {

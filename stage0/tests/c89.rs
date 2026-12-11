@@ -266,8 +266,14 @@ fn kernel_emits_freestanding_without_runtime_or_main() {
     assert!(kernel.contains("ANDLANG_KERNEL_H"), "--kernel output must emit the kernel prelude");
     assert!(!kernel.contains("ANDLANG_RT_H"), "--kernel output must not emit the hosted runtime");
 
-    // No C `main`: the kernel supplies its own entry point.
-    assert!(!kernel.lines().any(|l| l.contains("int main(")), "--kernel output must not emit a C main");
+    // The kernel emits a minimal C `main` entry that calls the kernel's own
+    // entry function, so the linker can resolve an entry point. It is not the
+    // hosted startup (no argc/argv, no runtime init).
+    let main_line = kernel
+        .lines()
+        .find(|l| l.contains("int main("))
+        .expect("--kernel output must emit a C main entry for the linker");
+    assert!(main_line.contains("void"), "--kernel main entry must take no arguments: {main_line}");
 
     // The standard prelude is not imported, so its drop glue (which calls the
     // allocator) is absent.

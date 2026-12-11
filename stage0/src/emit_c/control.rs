@@ -156,7 +156,21 @@ impl<'a> FnEmitter<'a> {
             return self.slice_update(e, f, args);
         }
         let mut vs = Vec::new();
-        for a in args {
+        for (i, a) in args.iter().enumerate() {
+            // `std.x86.set_vector`'s handler is an `@interrupt` function whose
+            // name decays to a pointer in C. It is emitted as its own name by
+            // `x86_intrinsic`, so the argument is not lowered here: routing it
+            // through `self.arg` would build a C-ABI thunk that the vector must
+            // not use (and would drag in the thunk's environment pointer).
+            if f == In::X86SetVector
+                && i == 1
+                && matches!(
+                    a,
+                    CallArg::Borrow(v) | CallArg::Take(v) if matches!(v.kind, ExprKind::FnRef(_))
+                )
+            {
+                continue;
+            }
             match self.arg(a) {
                 Some(v) => vs.push(v),
                 None => return Val::Never,
@@ -168,7 +182,7 @@ impl<'a> FnEmitter<'a> {
         // Each family claims its own operations.
         let found = self
             .ptr_intrinsic(e, f, args, &vs)
-            .or_else(|| self.x86_intrinsic(e, f, &vs))
+            .or_else(|| self.x86_intrinsic(e, f, args, &vs))
             .or_else(|| self.int_intrinsic(e, f, args, &vs))
             .or_else(|| self.text_intrinsic(e, f, &vs))
             .or_else(|| self.char_intrinsic(e, f, &vs))
@@ -363,7 +377,7 @@ impl<'a> FnEmitter<'a> {
     /// `_dos_setvect`/`_dos_getvect` and `_disable`/`_enable`, declared by the
     /// kernel prelude. The register frame is an opaque pointer the caller
     /// passes, so the emitted call casts it to the target's register type.
-    fn x86_intrinsic(&mut self, e: &Expr, f: In, vs: &[String]) -> Option<Val> {
+    fn x86_intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg], vs: &[String]) -> Option<Val> {
         let c = match f {
             In::X86Interrupt => {
                 // int86(nr, &regs, &regs): the same frame carries the
@@ -382,7 +396,26 @@ impl<'a> FnEmitter<'a> {
                 return Some(Val::Unit);
             }
             In::X86SetVector => {
-                self.line(&format!("(void)_dos_setvect({}, {});", vs[0], vs[1]));
+                // The handler is an `@interrupt` function: its name decays to
+                // a pointer in C, which is the vector entry `_dos_setvect`
+                // installs. A function reference is emitted as its own name,
+                // not through a C-ABI thunk, so the interrupt calling
+                // convention is preserved. The argument is skipped during
+                // value lowering (see `intrinsic`), so the name is read from
+                // the argument expression directly.
+                let handler = match args.get(1) {
+                    Some(CallArg::Borrow(v) | CallArg::Take(v)) if matches!(v.kind, ExprKind::FnRef(_)) => {
+                        super::mangle(
+                            self.prog,
+                            &self.prog.fns[match v.kind {
+                                ExprKind::FnRef(f) => f,
+                                _ => unreachable!(),
+                            }],
+                        )
+                    }
+                    _ => vs.get(1).cloned().unwrap_or_default(),
+                };
+                self.line(&format!("(void)_dos_setvect({}, {});", vs[0], handler));
                 return Some(Val::Unit);
             }
             In::X86GetVector => format!("(void *)_dos_getvect({})", vs[0]),
