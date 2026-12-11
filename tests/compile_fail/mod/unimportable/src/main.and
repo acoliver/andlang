@@ -1,0 +1,13 @@
+// spec: mod.import, ffi.extern
+// since: v0.09
+// expect-error: E0200 at 9:18
+// no-other-diagnostics
+// stderr-contains: stage0 only supports importing Andlang functions, constants, structs, enums and type aliases
+// A foreign function is callable only in the module that declares it: it
+// cannot be imported. Nothing is checked after that, so the call is not
+// reported as well.
+import self.ffi.{c_abs}
+
+fn main() {
+    println("{c_abs(-1)}")
+}

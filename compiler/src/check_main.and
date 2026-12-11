@@ -31,6 +31,10 @@ import std.fs
 fn check_types(src: Sources) -> Globals {
     var g = new_globals(src)
     g.collect_modules(src)
+    // The resolver's errors are reported alone (stage0's `check_graph`).
+    if g.stopped {
+        return g
+    }
     g.check_exposure(src)
     if g.has_code("E0200") {
         g.stopped = true

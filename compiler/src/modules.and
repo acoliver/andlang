@@ -1,85 +1,179 @@
 // Imports between the modules of a compilation (stage0/src/resolve.rs and
 // check/modules.rs): a module import binds a module name, a selective
 // import binds the declarations it names. Only the standard modules
-// bundled with the compiler are loaded so far; the resolver's E0305,
-// E0306 and E0200 for an imported name are not ported.
+// bundled with the compiler are loaded so far.
+//
+// Stage0 binds imports twice, and so does this. Its resolver
+// (resolve.rs) binds every module's imports by name, in module order, and
+// reports a missing member (E0305), an inaccessible one (E0306) and a
+// conflicting local name (E0303); if it reports anything, nothing is
+// checked. Its checker (check/modules.rs) then enters the bindings in its
+// tables, and refuses the declarations it cannot import (E0200).
 
 import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility, Ident}
-import self.globals.{Globals, Sources, Entry, declared_name, struct_decl}
+import self.globals.{Globals, Sources, Entry, Problem, declared_name, struct_decl}
 import self.const_expr.{cexpr}
-import self.loader.{import_label, label_package}
+import self.loader.{import_label, label_package, module_before}
 
 impl Globals {
     /// Binds every user module's imports, once all their declarations are
-    /// collected (stage0's `bind_imports`).
+    /// collected (stage0's two `bind_imports`). After a resolver error
+    /// only the resolver's errors are reported, and checking stops.
     pub fn bind_imports(mut self, src: Sources) {
-        for v in 0..src.users {
-            self.set_view(v as usize)
-            for d in src.files[v as usize].imports {
-                const target = match module_view(src, v as usize, d) {
-                    Some(t) => t,
+        var errors = List[Problem].new()
+        var bound = List[List[String]].new()
+        for _ in 0..src.users {
+            bound.push(List.new())
+        }
+        for v in resolve_order(src) {
+            for d in src.files[v].imports {
+                match module_view(src, v, d) {
+                    Some(target) => resolve_import(src, v, target, d, mut bound[v], mut errors),
                     None => {
-                        self.error("X0001", v, d.span, "this import".to_string())
+                        self.error("X0001", v as! u32, d.span, "this import".to_string())
                         return
                     },
                 }
-                match d.kind {
-                    .Module(alias) => {
-                        const id = if alias is Some(a) { a.clone() } else { d.path[d.path.len() - 1].clone() }
-                        self.bind_import_name(v, id.span, take id.name, Entry.Module(target as! u32))
-                    },
-                    .Selective(items) => {
-                        for it in items {
-                            const local = if it.alias is Some(a) { a.name.clone() } else { it.name.name.clone() }
-                            match self.member(src, v, target, it.name.name.as_str(), it.span) {
-                                Some(e) => self.bind_import_name(v, it.span, take local, e),
-                                None => return,
-                            }
-                        }
-                    },
+            }
+        }
+        if !errors.is_empty() {
+            self.problems = errors
+            self.stopped = true
+            return
+        }
+        for v in 0..src.users as usize {
+            self.set_view(v)
+            for d in src.files[v].imports {
+                if module_view(src, v, d) is Some(target) {
+                    self.enter_import(src, v as! u32, target, d)
                 }
             }
         }
         self.set_view(0)
     }
 
-    /// An imported name in the current view (stage0's `bind`): E0303 if
-    /// the module already defines or imports it.
-    fn bind_import_name(mut self, file: u32, span: Span, take local: String, e: Entry) {
-        if self.lookup(local.as_str()) is Some(_) {
-            self.error("E0303", file, span, "the imported name `{local}` conflicts with another name in this module")
-            return
+    /// Enters what a resolved import binds in the current view (stage0's
+    /// checker `bind_import`): a module, or each declaration it names.
+    /// E0200 for one that cannot be imported: a foreign function, a
+    /// static or a trait.
+    fn enter_import(mut self, src: Sources, file: u32, target: usize, d: ImportDecl) {
+        match d.kind {
+            .Module(alias) => {
+                const local = if alias is Some(a) { a.name.clone() } else { d.path[d.path.len() - 1].name.clone() }
+                self.declare(take local, Entry.Module(target as! u32))
+            },
+            .Selective(items) => {
+                for it in items {
+                    const local = if it.alias is Some(a) { a.name.clone() } else { it.name.name.clone() }
+                    match self.imported_entry(src, target, it.name.name.as_str()) {
+                        Some(e) => self.declare(take local, e),
+                        None => {
+                            const msg = "stage0 only supports importing Andlang functions, constants, structs, enums and type aliases"
+                            self.error("E0200", file, it.name.span, msg.to_string())
+                        },
+                    }
+                }
+            },
         }
-        self.declare(take local, e)
     }
 
-    /// The declaration `name` of module `target`, imported into module
-    /// `from`: an Andlang function, constant, struct, enum or alias that
-    /// the importing module may see (stage0's `member` and `importable`).
-    fn member(mut self, src: Sources, from: u32, target: usize, name: str, span: Span) -> Entry? {
-        var found: bool = false
-        var ok: bool = false
+    /// The table entry of declaration `name` of module `target`, if it is
+    /// one that can be imported (stage0's `importable`).
+    fn imported_entry(mut self, src: Sources, target: usize, name: str) -> Entry? {
         for item in src.files[target].items {
-            if !found && declared_name(item) is Some((n, _)) && n.as_str() == name {
-                found = true
-                const denied = match item.vis {
-                    .Private => target != from as usize,
-                    .Pkg => !same_package(src, from, target),
-                    .Pub => false,
+            if declared_name(item) is Some((n, _)) && n.as_str() == name {
+                if !importable(item) {
+                    return None
                 }
-                ok = importable(item) && !denied
+                const prev = self.view
+                self.set_view(target)
+                const e = self.lookup(name)
+                self.set_view(prev)
+                return e
             }
         }
-        if !found || !ok {
-            self.error("X0001", from, span, "E0305, E0306 or E0200 for an imported name".to_string())
-            return None
-        }
-        const prev = self.view
-        self.set_view(target)
-        const e = self.lookup(name)
-        self.set_view(prev)
-        e
+        None
     }
+}
+
+/// The user views in the order stage0's resolver visits their modules:
+/// by package, then by name (`ModuleId`'s order). The views after the
+/// entry are in that order already; the entry takes its place among
+/// them.
+fn resolve_order(src: Sources) -> List[usize] {
+    var out = List[usize].new()
+    var placed = false
+    for v in 1..src.users as usize {
+        if !placed && module_before(src.labels[0].as_str(), src.labels[v].as_str()) {
+            out.push(0)
+            placed = true
+        }
+        out.push(v)
+    }
+    if !placed {
+        out.push(0)
+    }
+    out
+}
+
+/// The resolver's part of one import of module `from` (stage0's
+/// `GraphBindings.bind_import`): the names it binds are added to `bound`,
+/// and what is wrong with it to `errors`.
+fn resolve_import(src: Sources, from: usize, target: usize, d: ImportDecl, mut bound: List[String], mut errors: List[Problem]) {
+    match d.kind {
+        .Module(alias) => {
+            const id = if alias is Some(a) { a.clone() } else { d.path[d.path.len() - 1].clone() }
+            bind_local(src, from, id.name.as_str(), id.span, true, mut bound, mut errors)
+        },
+        .Selective(items) => {
+            for it in items {
+                const local = if it.alias is Some(a) { a.name.as_str() } else { it.name.name.as_str() }
+                var found = find_member(src, from, target, it.name, from as! u32)
+                const ok = found is Ok(_)
+                if take found is Err(p) {
+                    errors.push(take p)
+                }
+                bind_local(src, from, local, it.span, ok, mut bound, mut errors)
+            }
+        },
+    }
+}
+
+/// Binds `local` in module `from` if the import resolved (stage0's
+/// `bind`): E0303 if the module already declares or imports the name,
+/// whether or not it resolved.
+fn bind_local(src: Sources, from: usize, local: str, span: Span, resolved: bool, mut bound: List[String], mut errors: List[Problem]) {
+    var conflict = bound.contains(local.to_string())
+    for item in src.files[from].items {
+        conflict = conflict || (declared_name(item) is Some((n, _)) && n.as_str() == local)
+    }
+    if conflict {
+        const message = "the imported name `{local}` conflicts with another name in this module"
+        errors.push(Problem { code: "E0303".to_string(), file: from as! u32, span, message })
+    } else if resolved {
+        bound.push(local.to_string())
+    }
+}
+
+/// The index of declaration `name` of module `target`, as module `from`
+/// may name it (stage0's `ModuleBindings.member`): E0305 if the module
+/// declares no such name, E0306 if `from` may not see it. The error is
+/// for file `file`.
+fn find_member(src: Sources, from: usize, target: usize, name: Ident, file: u32) -> Result[usize, Problem] {
+    for (k, item) in src.files[target].items.enumerate() {
+        if declared_name(item) is Some((n, _)) && n.as_str() == name.name.as_str() {
+            const reason = match item.vis {
+                .Pkg if !same_package(src, from as! u32, target) => "not public outside its package",
+                .Private if target != from => "private to its declaring module",
+                _ => return Ok(k),
+            }
+            return Err(Problem { code: "E0306".to_string(), file, span: name.span, message: "item `{name.name}` is {reason}" })
+        }
+    }
+    const label = src.labels[target].as_str()
+    const colon = if label.find(":") is Some(c) { c } else { 0 }
+    const module = label[colon + 1..label.len()]
+    Err(Problem { code: "E0305".to_string(), file, span: name.span, message: "no item named `{name.name}` in module `{module}`" })
 }
 
 impl Globals {
@@ -178,13 +272,13 @@ pub enum Qualified {
     /// `m` is not an unshadowed module name.
     NotModule,
     Fn(u32),
-    /// A member that is not an accessible Andlang function (E0305,
-    /// E0306, E0200): not ported.
+    /// A member that is not an accessible Andlang function. It has been
+    /// reported: E0305, E0306 or E0200.
     Other,
 }
 
 impl Globals {
-    pub fn qualified_function(mut self, src: Sources, base: Id[AstExpr], name: str) -> Qualified {
+    pub fn qualified_function(mut self, src: Sources, base: Id[AstExpr], name: Ident) -> Qualified {
         ref b = cexpr(src, self.body.file, base)
         const n = match b.kind {
             .Name(id) => id.name.clone(),
@@ -197,27 +291,26 @@ impl Globals {
             Some(.Module(t)) => t as usize,
             _ => return Qualified.NotModule,
         }
-        const from = self.view as! u32
-        for item in src.files[target].items {
-            if declared_name(item) is Some((x, _)) && x.as_str() == name {
-                const denied = match item.vis {
-                    .Private => target != from as usize,
-                    .Pkg => !same_package(src, from, target),
-                    .Pub => false,
-                }
-                if denied || !(item.kind is .Fn(_)) || !importable(item) {
-                    return Qualified.Other
-                }
-                const prev = self.view
-                self.set_view(target)
-                const e = self.lookup(name)
-                self.set_view(prev)
-                return match e {
-                    Some(.Fn(f)) => Qualified.Fn(f),
-                    _ => Qualified.Other,
-                }
+        const file = self.body.file
+        var found = find_member(src, self.view, target, name, file)
+        const k = match take found {
+            Ok(k) => k,
+            Err(p) => {
+                self.error(p.code.as_str(), file, p.span, p.message.clone())
+                return Qualified.Other
+            },
+        }
+        ref item = src.files[target].items[k]
+        if item.kind is .Fn(_) && importable(item) {
+            const prev = self.view
+            self.set_view(target)
+            const e = self.lookup(name.name.as_str())
+            self.set_view(prev)
+            if e is Some(.Fn(f)) {
+                return Qualified.Fn(f)
             }
         }
+        self.error("E0200", file, name.span, "stage0 only supports qualifying Andlang functions".to_string())
         Qualified.Other
     }
 }
@@ -228,7 +321,7 @@ impl Globals {
     pub fn fn_named(mut self, src: Sources, e: Id[AstExpr]) -> Qualified {
         ref x = cexpr(src, self.body.file, e)
         match x.kind {
-            .Field(base, name) => self.qualified_function(src, base, name.name.as_str()),
+            .Field(base, name) => self.qualified_function(src, base, name),
             .Name(id) => {
                 if self.lookup_local(id.name.as_str()) is Some(_) {
                     return Qualified.NotModule

@@ -99,8 +99,8 @@ in the same order and with the same exit status, and a driver error
 span. It does not yet record advice or related places, so its `help` is
 always `null` and it writes none of the `borrow`, `related` and `fixes`
 members described below. Measured on the fixtures of `tests/compile_fail`
-and `tests/check` that apply to both compilers: 908 programs, 1,854
-diagnostics, of which 458 are stage0's line in full
+and `tests/check` that apply to both compilers: 911 programs, 1,870
+diagnostics, of which 474 are stage0's line in full
 (`stage0/tests/module_parity.rs` pins these counts).
 
 Live-borrow conflicts can add a `borrow` object. It contains the spec

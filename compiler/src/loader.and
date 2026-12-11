@@ -478,7 +478,7 @@ pub fn label_package(label: str) -> u32 {
 
 /// Whether module `a` comes before `b`: the user's package before the
 /// standard library's, then by name (stage0's `ModuleId` order).
-fn module_before(a: str, b: str) -> bool {
+pub fn module_before(a: str, b: str) -> bool {
     const (sa, sb) = (a.starts_with("std:"), b.starts_with("std:"))
     if sa != sb {
         return sb

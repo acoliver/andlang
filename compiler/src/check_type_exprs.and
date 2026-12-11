@@ -142,7 +142,7 @@ impl Globals {
         const f = match self.fn_named(src, base) {
             .Fn(f) => f,
             .Other => {
-                self.unported("E0305, E0306 or E0200 for a qualified function")
+                self.skip_args(src, Some(args))
                 return Some(self.error_expr(span))
             },
             .NotModule => return None,

@@ -442,7 +442,7 @@ fn json_diagnostics_agree_on_their_common_members() {
     eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
     assert_eq!(
         (results.len(), lines, whole),
-        (908, 1854, 458),
+        (911, 1870, 474),
         "programs, lines, and lines identical in full"
     );
 }

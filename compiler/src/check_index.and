@@ -332,12 +332,9 @@ impl Globals {
                 Some(.Fn(i)) => i,
                 _ => return None,
             },
-            .Field(b, m) => match self.qualified_function(src, b, m.name.as_str()) {
+            .Field(b, m) => match self.qualified_function(src, b, m) {
                 .Fn(f) => f,
-                .Other => {
-                    self.unported("E0305, E0306 or E0200 for a qualified function")
-                    return Some(self.error_expr(span))
-                },
+                .Other => return Some(self.error_expr(span)),
                 .NotModule => return None,
             },
             _ => return None,

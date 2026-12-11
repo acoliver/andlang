@@ -304,12 +304,9 @@ impl Globals {
     pub fn field_expr(mut self, src: Sources, base: Id[AstExpr], name: Ident, span: Span) -> Id[Expr] {
         const b0 = cexpr(src, self.body.file, base)
         // `m.f`: a function of an imported module, as a value.
-        match self.qualified_function(src, base, name.name.as_str()) {
+        match self.qualified_function(src, base, name) {
             .Fn(f) => return self.fn_value(src, f, span),
-            .Other => {
-                self.unported("E0305, E0306 or E0200 for a qualified function")
-                return self.error_expr(span)
-            },
+            .Other => return self.error_expr(span),
             .NotModule => {},
         }
         if self.unbound_path(src, base) is Some(p) && p[0].as_str() == "std" {

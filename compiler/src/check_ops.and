@@ -317,10 +317,11 @@ impl Globals {
                 return self.error_expr(span)
             }
         }
-        match self.qualified_function(src, base, m.name.as_str()) {
+        match self.qualified_function(src, base, m) {
             .Fn(f) => return self.user_call(src, f, m.name.as_str(), args, span),
+            // The arguments are still checked (stage0's `call_named`).
             .Other => {
-                self.unported("E0305, E0306 or E0200 for a qualified function")
+                self.skip_args(src, Some(args))
                 return self.error_expr(span)
             },
             .NotModule => {},

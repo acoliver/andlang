@@ -1,0 +1,27 @@
+// spec: mod.import, mod.resolve, items.vis, ffi.extern
+// since: v0.09
+// expect-error: E0305 at 23:19
+// expect-error: E0306 at 23:33
+// expect-error: E0305 at 23:47
+// expect-error: E0305 at 24:19
+// expect-error: E0305 at 25:19
+// expect-error: E0305 at 25:24
+// expect-error: E0200 at 26:19
+// expect-error: E0200 at 26:31
+// no-other-diagnostics
+// stderr-contains: no item named `nope` in module `fs`
+// stderr-contains: stage0 only supports qualifying Andlang functions
+// `m.f` names a function of the imported module `m` that the importer may
+// see: a missing one is E0305 and a private one E0306, at the name, called
+// or not. The arguments of such a call are still checked. Only an Andlang
+// function can be named this way so far: a constant or a foreign function
+// is E0200.
+import self.lib
+import std.fs
+
+fn main() {
+    println("{lib.gone(1)} {lib.hidden()} {fs.nope()}")
+    const f = lib.gone
+    println("{lib.gone(undefined_name)}")
+    println("{lib.LIMIT} {lib.c_abs(-1)} {lib.shown()}")
+}
