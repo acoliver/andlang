@@ -507,6 +507,10 @@ pub enum Intrinsic {
     X86SetSsSp,
     /// `x86::get_sp()` — read the stack pointer.
     X86GetSp,
+    /// `x86::get_ds()` — read the data segment register. A kernel needs this
+    /// to point `ES` at the same segment as `DS` before a BIOS disk transfer,
+    /// whose buffer address is `ES:BX`.
+    X86GetDs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

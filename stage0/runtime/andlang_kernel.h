@@ -235,6 +235,9 @@ extern void _enable(void);
  * inline assembler writes a named symbol, which C then reads back. */
 static uint16_t and_sp_tmp;
 
+/* `std.x86.get_ds()` stages the data segment the same way. */
+static uint16_t and_ds_tmp;
+
 /* Interrupt-vector access for a kernel that replaces DOS. The interrupt
  * vector table lives at physical address 0; entry `nr` holds the far
  * pointer (offset, then segment) of handler `nr`. `and_x86_read_vector`

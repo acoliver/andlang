@@ -475,6 +475,7 @@ impl FnChecker<'_, '_> {
             In::X86GetVector => self.g.intern_ptr(Ty::Unit, true),
             In::X86ReadVector => U32,
             In::X86GetSp => U16,
+            In::X86GetDs => U16,
             _ => Ty::Unit,
         })
     }
@@ -545,6 +546,7 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "x86", "set_es"] => (In::X86SetEs, vec![P::Val(Some(U16))], true),
         ["std", "x86", "set_ss_sp"] => (In::X86SetSsSp, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
         ["std", "x86", "get_sp"] => (In::X86GetSp, vec![], true),
+        ["std", "x86", "get_ds"] => (In::X86GetDs, vec![], true),
         _ => return None,
     })
 }

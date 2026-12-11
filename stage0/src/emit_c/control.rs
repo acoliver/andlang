@@ -477,6 +477,14 @@ impl<'a> FnEmitter<'a> {
                 self.line("_asm mov word ptr [and_sp_tmp], ax;");
                 return Some(self.bind(e.ty, "and_sp_tmp"));
             }
+            In::X86GetDs => {
+                // Read the data segment register the same way `get_sp` reads
+                // SP: wcc's assembler cannot move a segment register into a C
+                // local directly, so it is staged through a file-scope static.
+                self.line("_asm mov ax, ds;");
+                self.line("_asm mov word ptr [and_ds_tmp], ax;");
+                return Some(self.bind(e.ty, "and_ds_tmp"));
+            }
             _ => return None,
         };
         Some(self.bind(e.ty, &c))
