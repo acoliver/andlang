@@ -308,6 +308,21 @@ pub fn gave_up(path: &Path, pid: u32, waited: Duration) -> String {
     )
 }
 
+/// What to say of a run that finished, if it took a third of the
+/// watchdog's limit or more: the margin a host leaves is then in every
+/// log, and a fixture drifting towards the limit is seen before it is
+/// stopped.
+pub fn near_limit(path: &Path, took: Duration, limit: Duration) -> Option<String> {
+    (took * 3 >= limit).then(|| {
+        format!(
+            "{}: finished after {:.1} s of wall time; it is stopped at {:.0} s",
+            rel(path),
+            took.as_secs_f64(),
+            limit.as_secs_f64()
+        )
+    })
+}
+
 /// As `observe`, with a watchdog: a run still going after `limit` is
 /// stopped and gives `None`. That is the harness giving up, not a result
 /// of the program.
@@ -333,12 +348,15 @@ pub fn observe_within(
         }
         std::thread::sleep(Duration::from_millis(5));
     };
+    // Not `eprintln!`: the test harness captures that, and shows it only
+    // if the test fails. A stop, or a run close to one, belongs in the log
+    // either way.
     if status.is_none() {
-        // Not `eprintln!`: the test harness captures that, and shows it only
-        // if the test fails. A stop belongs in the log either way.
         let _ = writeln!(std::io::stderr(), "{}", gave_up(path, child.id(), started.elapsed()));
         child.kill().map_err(|e| e.to_string())?;
         child.wait().map_err(|e| e.to_string())?;
+    } else if let Some(said) = near_limit(path, started.elapsed(), limit) {
+        let _ = writeln!(std::io::stderr(), "{said}");
     }
     let stdout = stdout.join().expect("the stdout reader").map_err(|e| e.to_string())?;
     let stderr = stderr.join().expect("the stderr reader").map_err(|e| e.to_string())?;

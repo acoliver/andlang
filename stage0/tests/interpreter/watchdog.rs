@@ -47,3 +47,17 @@ fn a_stop_is_reported_with_processor_time_and_load() {
     assert!(said.contains(" of processor time; ") && said.contains("load average"), "{said}");
     assert!(!said.contains("gave nothing"), "{said}");
 }
+
+/// A run that finishes in a third of the limit or more is reported with
+/// both times; a quicker one is not.
+#[test]
+fn a_run_close_to_the_limit_is_reported() {
+    use std::time::Duration;
+    let hello = fixtures::root().join("tests/run/hello.and");
+    let limit = Duration::from_secs(30);
+    assert_eq!(fixtures::near_limit(&hello, Duration::from_millis(9_900), limit), None);
+    assert_eq!(
+        fixtures::near_limit(&hello, Duration::from_millis(10_000), limit).as_deref(),
+        Some("tests/run/hello.and: finished after 10.0 s of wall time; it is stopped at 30 s")
+    );
+}
