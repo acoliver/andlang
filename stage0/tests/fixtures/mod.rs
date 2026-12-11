@@ -285,6 +285,29 @@ fn start(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Resu
     Ok(child)
 }
 
+/// What a tool prints about the host, trimmed, or a note that it could
+/// not be asked. `ps` and `uptime` are on every host the suite runs on.
+fn host_says(tool: &str, args: &[&str]) -> String {
+    match Command::new(tool).args(args).output() {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        _ => format!("(`{tool}` gave nothing)"),
+    }
+}
+
+/// What a run had used when the watchdog gave up on it. Whether it was
+/// short of processor time, or was not being given any, decides what to
+/// do about a fixture that is stopped on one host and finishes on another.
+pub fn gave_up(path: &Path, pid: u32, waited: Duration) -> String {
+    let used = host_says("ps", &["-o", "time=", "-p", &pid.to_string()]);
+    let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+    format!(
+        "{}: stopped after {:.1} s of wall time, having used {used} of processor time; {cores} processors; {}",
+        rel(path),
+        waited.as_secs_f64(),
+        host_says("uptime", &[])
+    )
+}
+
 /// As `observe`, with a watchdog: a run still going after `limit` is
 /// stopped and gives `None`. That is the harness giving up, not a result
 /// of the program.
@@ -311,6 +334,9 @@ pub fn observe_within(
         std::thread::sleep(Duration::from_millis(5));
     };
     if status.is_none() {
+        // Not `eprintln!`: the test harness captures that, and shows it only
+        // if the test fails. A stop belongs in the log either way.
+        let _ = writeln!(std::io::stderr(), "{}", gave_up(path, child.id(), started.elapsed()));
         child.kill().map_err(|e| e.to_string())?;
         child.wait().map_err(|e| e.to_string())?;
     }

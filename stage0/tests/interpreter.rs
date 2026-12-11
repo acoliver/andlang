@@ -10,8 +10,9 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 /// How long the interpreter may run one fixture before the harness stops
-/// it. The fixtures it finishes take under a second each; this is for a
-/// program it cannot finish at all, which would otherwise hang the test.
+/// it. This is for a program it cannot finish at all, which would
+/// otherwise hang the test. Most fixtures take well under a second; the
+/// longest, `std/map_set.and`, took six alone where this was measured.
 const INTERP_LIMIT: Duration = Duration::from_secs(30);
 
 /// The self-hosted compiler, built once by stage0 with `--release`.
@@ -125,7 +126,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     let mut programs = Vec::new();
     fixtures::collect(&root.join("tests").join("run"), &mut programs);
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-cache");
-    let results = par_map(&programs, |p| interpret_fixture(p, &cache));
+    let mut results = par_map(&programs, |p| interpret_fixture(p, &cache));
+    let rerun = watchdog::rerun_alone(&mut results, &cache);
     let same = results.iter().filter(|r| matches!(r, Interpreted::Same)).count();
     let pending = results.iter().filter(|r| matches!(r, Interpreted::Pending)).count();
     let differ: Vec<&String> =
@@ -141,7 +143,7 @@ fn interpreter_matches_compiled_run_fixtures() {
         differ.len()
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish");
+    assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
     assert_eq!(same + pending + slow.len(), 560, "applicable run fixtures");
     assert_eq!(same, 545, "run fixtures identical when interpreted");
 }
@@ -973,3 +975,6 @@ mod check_sites;
 
 #[path = "interpreter/scalar_clauses.rs"]
 mod scalar_clauses;
+
+#[path = "interpreter/watchdog.rs"]
+mod watchdog;
