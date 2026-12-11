@@ -347,7 +347,7 @@ impl Globals {
                 const t = if self.const_ty(src, file, l) is Some(lt) { lt } else { self.operand_ty(src, file, r) }
                 const lv = self.eval_at(src, file, l, t)?
                 const rv = self.eval_at(src, file, r, t)?
-                match compare_values(op, take lv, take rv) {
+                match compare_values(op, lv, rv) {
                     Some(b) => Ok(Value.Bool(b)),
                     None => Err(Stop.NotConstant(whole)),
                 }

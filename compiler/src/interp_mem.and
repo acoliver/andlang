@@ -366,7 +366,7 @@ fn view_op(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
         "ViewContains" => {
             const x = arg(inputs, vals, 2)
             for k in 0..n {
-                if (compare_values(BinOp.Eq, cell(heap, p, k), x.clone()) is Some(true)) {
+                if (compare_values(BinOp.Eq, cell(heap, p, k), x) is Some(true)) {
                     return Value.Bool(true)
                 }
             }
