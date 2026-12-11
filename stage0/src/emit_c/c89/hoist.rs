@@ -304,6 +304,12 @@ fn split_declaration(indent: &str, parsed: ParsedDecl) -> Classified {
     if !arr.is_empty() || init.starts_with('{') {
         return whole(&base, &stars);
     }
+    // A `static` definition at file scope keeps its initializer: splitting it
+    // would leave an assignment at file scope, which C89 does not allow. Only
+    // block-local declarations are split.
+    if parsed.ty.split_whitespace().next() == Some("static") {
+        return whole(&base, &stars);
+    }
     if var_is_const(parsed.ty) {
         if is_constant_init(init) {
             return whole(&base, &stars);

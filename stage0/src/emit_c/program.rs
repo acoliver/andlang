@@ -294,7 +294,11 @@ pub fn emit(p: &Program, source_location: &SourceLocation<'_>, dos: bool, kernel
     emit_types(p, &mut head);
     for (i, st) in p.statics.iter().enumerate() {
         if let (Some(ct), Some(init)) = (c_type(p, st.ty), c_init(p, st.ty, &st.value)) {
-            let _ = writeln!(head, "static const {} {} = {};", ct, static_c_name(p, i), init);
+            // A `static mut` ([items.static]) is emitted without `const`: the
+            // kernel writes its drive tables and current-drive index as the
+            // system runs. A plain `static` stays a compile-time constant.
+            let qual = if st.mut_ { "" } else { "const " };
+            let _ = writeln!(head, "static {qual}{} {} = {};", ct, static_c_name(p, i), init);
         }
     }
     head.push('\n');

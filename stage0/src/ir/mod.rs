@@ -119,6 +119,8 @@ pub struct StaticDef {
     pub name: String,
     pub ty: Ty,
     pub value: crate::consteval::Value,
+    /// `static mut`: the global is mutable ([items.static]).
+    pub mut_: bool,
 }
 
 /// A place: a local or static and a path of projections into it.

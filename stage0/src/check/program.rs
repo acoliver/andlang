@@ -739,7 +739,12 @@ impl<'a> Globals<'a> {
                 let ConstState::Done(ty, v) = &self.static_state[i] else {
                     unreachable!("static not evaluated")
                 };
-                ir::StaticDef { name: self.statics[i].name.name.clone(), ty: *ty, value: v.clone() }
+                ir::StaticDef {
+                    name: self.statics[i].name.name.clone(),
+                    ty: *ty,
+                    value: v.clone(),
+                    mut_: self.statics[i].mut_,
+                }
             })
             .collect()
     }

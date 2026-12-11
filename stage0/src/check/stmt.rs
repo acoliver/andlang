@@ -413,6 +413,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let local = match p.root {
             ir::Root::Local(l) => l,
             ir::Root::Static(i) => {
+                // A `static mut` ([items.static]) is a mutable place: the
+                // kernel's drive tables and current-drive index are written
+                // as the system runs. A plain `static` stays immutable.
+                if self.g.statics[i].mut_ && p.path.is_empty() {
+                    return Some((p, ty));
+                }
                 let name = self.g.statics[i].name.name.clone();
                 self.push(
                     Diagnostic::error(

@@ -845,16 +845,19 @@ impl Parser {
     /// `static NAME: T = expr` ([items.static]).
     pub(super) fn static_decl(&mut self) -> PResult<StaticDecl> {
         self.bump(); // static
-        if self.tok().is_kw(Kw::Mut) {
-            return self.unsupported("`static mut` (it needs `unsafe`) is");
-        }
+        let mut_ = if self.tok().is_kw(Kw::Mut) {
+            self.bump();
+            true
+        } else {
+            false
+        };
         let name = self.ident("a static name")?;
         self.expect_punct(":")?;
         let ty = self.type_expr()?;
         self.expect_punct("=")?;
         let value = self.expr_no_assign()?;
         self.end_of_statement()?;
-        Ok(StaticDecl { name, ty, value })
+        Ok(StaticDecl { name, ty, value, mut_ })
     }
 
     /// `type Name[T] = Type` ([items.alias]). Its parameters have no bounds:

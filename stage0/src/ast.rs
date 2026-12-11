@@ -220,6 +220,10 @@ pub struct StaticDecl {
     pub name: Ident,
     pub ty: TypeExpr,
     pub value: Expr,
+    /// `static mut`: the global is mutable ([items.static]). The kernel's
+    /// drive tables, current-drive index and FAT pointer are written as the
+    /// system runs, so they are not compile-time constants.
+    pub mut_: bool,
 }
 
 /// Patterns ([gram.pat], [pat.forms]).
