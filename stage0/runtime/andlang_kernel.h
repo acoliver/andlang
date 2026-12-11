@@ -192,6 +192,32 @@ extern void _enable(void);
 /* `std.x86.get_sp()` stages the stack pointer through this static: wcc's
  * inline assembler writes a named symbol, which C then reads back. */
 static uint16_t and_sp_tmp;
+
+/* Interrupt-vector access for a kernel that replaces DOS. The interrupt
+ * vector table lives at physical address 0; entry `nr` holds the far
+ * pointer (offset, then segment) of handler `nr`. `and_x86_read_vector`
+ * returns `(segment << 16) | offset`, reading the table through ES with the
+ * segment registers it clobbers saved and restored. A kernel uses this to
+ * save the vector it is about to replace. */
+static uint16_t and_ivt_off;
+static uint16_t and_ivt_seg;
+
+static uint32_t and_x86_read_vector(uint16_t nr) {
+    _asm push es;
+    _asm xor ax, ax;
+    _asm mov es, ax;
+    _asm push bx;
+    _asm mov bx, nr;
+    _asm shl bx, 1;
+    _asm shl bx, 1;
+    _asm mov ax, es:[bx];
+    _asm mov word ptr and_ivt_off, ax;
+    _asm mov ax, es:[bx+2];
+    _asm mov word ptr and_ivt_seg, ax;
+    _asm pop bx;
+    _asm pop es;
+    return ((uint32_t)and_ivt_seg << 16) | (uint32_t)and_ivt_off;
+}
 #endif /* AND_DOS */
 
 #endif /* ANDLANG_KERNEL_H */

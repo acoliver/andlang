@@ -430,6 +430,7 @@ impl<'a> FnEmitter<'a> {
                 return Some(Val::Unit);
             }
             In::X86GetVector => format!("(void *)_dos_getvect({})", vs[0]),
+            In::X86ReadVector => format!("and_x86_read_vector({})", vs[0]),
             In::X86Cli => {
                 self.line("(void)_disable();");
                 return Some(Val::Unit);

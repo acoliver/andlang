@@ -8,6 +8,7 @@ const USIZE: Ty = Ty::Int(IntTy::Usize);
 const ISIZE: Ty = Ty::Int(IntTy::Isize);
 const U8: Ty = Ty::Int(IntTy::U8);
 const U16: Ty = Ty::Int(IntTy::U16);
+const U32: Ty = Ty::Int(IntTy::U32);
 
 /// How a `std` function takes an argument.
 #[derive(Clone, Copy)]
@@ -472,6 +473,7 @@ impl FnChecker<'_, '_> {
             In::X86Inb => U8,
             In::X86Inw => U16,
             In::X86GetVector => self.g.intern_ptr(Ty::Unit, true),
+            In::X86ReadVector => U32,
             In::X86GetSp => U16,
             _ => Ty::Unit,
         })
@@ -536,6 +538,7 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "x86", "outw"] => (In::X86Outw, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
         ["std", "x86", "set_vector"] => (In::X86SetVector, vec![P::Val(Some(U8)), P::Take], true),
         ["std", "x86", "get_vector"] => (In::X86GetVector, vec![P::Val(Some(U8))], true),
+        ["std", "x86", "read_vector"] => (In::X86ReadVector, vec![P::Val(Some(U16))], true),
         ["std", "x86", "cli"] => (In::X86Cli, vec![], true),
         ["std", "x86", "sti"] => (In::X86Sti, vec![], true),
         ["std", "x86", "set_ds"] => (In::X86SetDs, vec![P::Val(Some(U16))], true),

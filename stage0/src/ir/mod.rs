@@ -492,6 +492,9 @@ pub enum Intrinsic {
     X86SetVector,
     /// `x86::get_vector(nr)` — read the address of an interrupt handler.
     X86GetVector,
+    /// `x86::read_vector(nr)` — read the raw far vector from the interrupt
+    /// vector table, as `(segment << 16) | offset`.
+    X86ReadVector,
     /// `x86::cli()` — clear the interrupt flag.
     X86Cli,
     /// `x86::sti()` — set the interrupt flag.

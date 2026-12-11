@@ -532,3 +532,32 @@ fn main() {
         "int86 must receive the address of the private output frame: {out}"
     );
 }
+
+/// `std.x86.read_vector` reads the raw far vector from the interrupt vector
+/// table (physical address 0), returning `(segment << 16) | offset`. A kernel
+/// uses it to save the vector it is about to replace.
+#[test]
+fn read_vector_emits_the_ivt_read() {
+    let dir = std::env::temp_dir().join("andlang-c89-readvector");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("rv.and");
+    std::fs::write(
+        &src,
+        "@unchecked
+fn main() {
+    unsafe {
+        const v = std.x86.read_vector(0x21)
+        if v == 0 {
+        }
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    assert!(out.contains("and_x86_read_vector("), "read_vector must lower to the prelude's IVT read: {out}");
+    assert!(
+        out.contains("static uint32_t and_x86_read_vector("),
+        "the kernel prelude must define the IVT read: {out}"
+    );
+}
