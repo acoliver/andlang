@@ -8,9 +8,10 @@ claims; it says where to look.
 
 1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.
 2. [`decisions.md`](decisions.md): the decision log, D001 onward. Every
-   approved policy (D017 verification tiers, D019 certification, D022 build
-   model, D023 formal policy, D028 formal plan, D030 contract check sites)
-   is recorded here with its date and approver. When two documents disagree
+   adopted policy (D017 formal methods from the start, D019 a verified
+   compiler path, D022 separate compilation, D023 formal verification,
+   D028 checked intent, D030 the gate 4 pilot) is recorded here with its
+   date and who adopted it. When two documents disagree
    about a formal deliverable, this log and the plan it points to are current.
 3. [`formal-verification.md`](formal-verification.md): the theorem ledger and
    the verification architecture. §1.3 is the ledger of what is claimed;
@@ -39,27 +40,29 @@ claims; it says where to look.
 | What is the interpreter's role? | [`executable-core.md`](executable-core.md) (gate b2); D028 §2.3 makes it the checker of counterexamples |
 | What are the approved decisions? | `decisions.md`, D001 onward |
 | What is deferred, and why? | `formal-plan.md` §3 (not credible for 1.0 as composed claims) and §4 (changes to v0.2) |
+| What will the specification logic be at 0.9? | `formal-plan.md` §6 |
+| Which illegal programs must the v0.2 checker reject? | [`formal/cases/ownership`](../../formal/cases/ownership/README.md): paired illegal and legal programs, with the ones still accepted named |
 
-## The survey: which published system has proved the analogous theorem
+## The survey: the precedent for each target property
 
 `contract-research.md` is organised as evaluation tasks: each entry states the
 question a source informs and the experiment that tests its limits. That is the
 right shape for the work. This table is the cross-cutting view: per Andlang
-target property, which published system has proved the analogous theorem, what
-exactly it proves, and where the corpus cites it. It adds no new claims; every
-row points at an existing source and an existing corpus ID.
+target property, the published work the corpus cites for it and what the
+corpus takes from that work. The third column paraphrases the corpus entry;
+it is not the source's theorem statement, and for a source's exact claim the
+source itself is the reference. One row has no corpus entry yet and says so.
 
-| Andlang target property | Precedent system | What it proves (exact theorem shape) | Corpus ID |
+| Andlang target property | Precedent | What the corpus takes from it | Corpus ID |
 |---|---|---|---|
-| Ownership soundness (no use-after-free, no double-free) | RustBelt (Jung et al.) | Safe clients are sound against synchronization abstraction invariants, including unsafe implementations and a specified memory model | D1 |
-| Ownership soundness, linear/affine core | RustBelt meets Relaxed Memory; Iris linearizability | Client proofs against a relaxation-tolerant memory model; concurrent histories connected to sequential operations via logically atomic specs | D1, D2 |
-| Absence of run-time errors (AoRTE) | SPARK/GNATprove | Verification conditions discharged for runtime-error classes (overflow, range, division by zero, access) on the emitted code; iFACTS: 98.76% automatic discharge on 250 kloc | A6, G7 |
-| Contract refinement (impl meets spec) | Dafny; SPARK subprogram contracts | The implementation refines the `requires`/`ensures` contract on every admitted execution; SPARK contract cases have distinct completeness rules | A6, G8 |
+| Ownership soundness (no use after free, no double free) | RustBelt (Jung et al.) | Safe clients proved against abstraction invariants, including libraries with unsafe implementations and a specified memory model. The corpus files it under concurrency; Andlang's own ownership proofs are in [`formal/README.md`](../../formal/README.md) | D1 |
+| Absence of run-time errors (AoRTE) | SPARK/GNATprove | No corpus entry yet. The corpus cites SPARK for subprogram and package contracts (A6, G7), not for its run-time error conditions; an entry with a source and a limit to test is owed before this row is relied on | none |
+| Contract refinement (implementation meets specification) | SPARK, ACSL and JML contracts; Dafny | Contract cases, complete and disjoint behaviours and exceptional exits compared, with explicit coverage across all selected exits (A6); module refinement with private definitions and explicit reveals (G8) | A6, G8 |
 | Contract adequacy (spec covers the domain) | Specifying Reusable Components (Polikarpova/Furia/Meyer); completeness checking (Heitmeyer et al.) | An abstraction and observational equivalence defined before uniqueness is asked; tabular requirements checked for gaps and conflicts against a separately defined domain | A2, A3 |
 | Protocol refinement (state machine) | Event-B; IronFleet; Verus transition systems | Distinct well-definedness, initialization, feasibility, invariant, guard, simulation and convergence goals; system laws separated from protocol and implementation; tracked permissions derived from transitions | G1, G4, G6 |
 | Resource leaks / must-settle duties | Lightweight modular resource leak verification (Kellogg et al.); Checker Framework | Responsibility for mandatory calls tracked through ownership transfers, extended from calling close to proving its post-state | C2 |
 | Race freedom / concurrency | RustBelt; Iris linearizability; Deadlock-free Channels and Locks | Safe clients against abstraction invariants; linearizability under separation logic; order constraints combined with communication obligations, with a lock/channel cycle as a negative case | D1, D2, D3 |
-| Foreign trust boundaries | Verified Software Toolchain (VST); SQLite contracts | A C specification, memory ownership and implementation theorem connected to the compiled artifact; real counterexample to "error implies no resource" | F1, F2 |
+| Foreign trust boundaries | Verified Software Toolchain (VST); SQLite's documented contracts | How a C specification, memory ownership and implementation theorem could connect to the compiled artifact (F1). SQLite is documentation, not a proof: a real counterexample to "error implies no resource", supplying premises until discharged (F2) | F1, F2 |
 | Mathematical artifact boundaries | Fiat-Crypto; HACL*/EverCrypt; s2n-bignum | Mathematical operations connected to word representations and implementations; machine-code proof boundaries and ISA assumptions audited against a pre-optimization IR boundary | E2, E5 |
 | Constant-time / leakage | Verifying Constant-Time Implementations; The Last Mile | Pairs of executions compared under a stated leakage model; the claimed artifact verified, not just functional equivalence | E3 |
 | Vacuity / "proof tells us too little" | Vacuity detection in temporal model checking (Beer et al.); Dafny proof dependencies; static coverage (Tomb/Joshi) | A conditional guarantee can succeed because its trigger never occurs; solver evidence mapped to assumptions, statements and goals; unused facts separated from semantic omissions | B1, B2 |
