@@ -1,0 +1,71 @@
+# Design documents: which one answers which question
+
+The formal work is spread over several documents because they answer different
+questions and change at different times. This page is the map. It adds no new
+claims; it says where to look.
+
+## Reading order
+
+1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.
+2. [`decisions.md`](decisions.md): the decision log, D001 onward. Every
+   approved policy (D017 verification tiers, D019 certification, D022 build
+   model, D023 formal policy, D028 formal plan, D030 contract check sites)
+   is recorded here with its date and approver. When two documents disagree
+   about a formal deliverable, this log and the plan it points to are current.
+3. [`formal-verification.md`](formal-verification.md): the theorem ledger and
+   the verification architecture. §1.3 is the ledger of what is claimed;
+   §6.2 is the milestone table (what each version must prove); §6.3 is
+   incrementality and operating cost.
+4. [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md): D028. The plan
+   that extends D023: the three judgments (I/A/R), the evidence rules, the
+   coverage matrix for #11, and what changes inside v0.2.
+5. [`formal/README.md`](../../formal/README.md): what is actually proved
+   today, per theory, with the exact theorems and the replay instructions.
+6. [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md): the v0.2 gates and
+   the seven approved decisions, including the rule that the proof precedes
+   the checker.
+
+## Question to document
+
+| Question | Document |
+|---|---|
+| What are we trying to prove? | Theorem ledger, `formal-verification.md` §1.3; coverage matrix, `formal-plan.md` §3 |
+| What can be proved, and when? | The First evidence / Stable columns of the coverage matrix; the claims ruled out for 1.0 in `formal-plan.md` §3 |
+| What is proved today? | `formal/README.md` (per theory, with exact theorems); `formal/pilot/Report.md` (the lexer pilot's rows) |
+| What is the evidence rule? | D028 §2.3 in `formal-plan.md`: proved only by independent replay; refuted/weak only by a run witness |
+| What is the report vocabulary? | D028 §2.7 in `formal-plan.md`; the pilot fixes its machine-readable spelling in `formal/pilot/Report.md` |
+| What precedes exist for each property? | [`contract-research.md`](contract-research.md), and the survey table below |
+| How do contracts, protocols and proofs fit together? | [`contract-adequacy.md`](contract-adequacy.md), [`protocols.md`](protocols.md), [`contract-pilot.md`](contract-pilot.md) |
+| What is the interpreter's role? | [`executable-core.md`](executable-core.md) (gate b2); D028 §2.3 makes it the checker of counterexamples |
+| What are the approved decisions? | `decisions.md`, D001 onward |
+| What is deferred, and why? | `formal-plan.md` §3 (not credible for 1.0 as composed claims) and §4 (changes to v0.2) |
+
+## The survey: which published system has proved the analogous theorem
+
+`contract-research.md` is organised as evaluation tasks: each entry states the
+question a source informs and the experiment that tests its limits. That is the
+right shape for the work. This table is the cross-cutting view: per Andlang
+target property, which published system has proved the analogous theorem, what
+exactly it proves, and where the corpus cites it. It adds no new claims; every
+row points at an existing source and an existing corpus ID.
+
+| Andlang target property | Precedent system | What it proves (exact theorem shape) | Corpus ID |
+|---|---|---|---|
+| Ownership soundness (no use-after-free, no double-free) | RustBelt (Jung et al.) | Safe clients are sound against synchronization abstraction invariants, including unsafe implementations and a specified memory model | D1 |
+| Ownership soundness, linear/affine core | RustBelt meets Relaxed Memory; Iris linearizability | Client proofs against a relaxation-tolerant memory model; concurrent histories connected to sequential operations via logically atomic specs | D1, D2 |
+| Absence of run-time errors (AoRTE) | SPARK/GNATprove | Verification conditions discharged for runtime-error classes (overflow, range, division by zero, access) on the emitted code; iFACTS: 98.76% automatic discharge on 250 kloc | A6, G7 |
+| Contract refinement (impl meets spec) | Dafny; SPARK subprogram contracts | The implementation refines the `requires`/`ensures` contract on every admitted execution; SPARK contract cases have distinct completeness rules | A6, G8 |
+| Contract adequacy (spec covers the domain) | Specifying Reusable Components (Polikarpova/Furia/Meyer); completeness checking (Heitmeyer et al.) | An abstraction and observational equivalence defined before uniqueness is asked; tabular requirements checked for gaps and conflicts against a separately defined domain | A2, A3 |
+| Protocol refinement (state machine) | Event-B; IronFleet; Verus transition systems | Distinct well-definedness, initialization, feasibility, invariant, guard, simulation and convergence goals; system laws separated from protocol and implementation; tracked permissions derived from transitions | G1, G4, G6 |
+| Resource leaks / must-settle duties | Lightweight modular resource leak verification (Kellogg et al.); Checker Framework | Responsibility for mandatory calls tracked through ownership transfers, extended from calling close to proving its post-state | C2 |
+| Race freedom / concurrency | RustBelt; Iris linearizability; Deadlock-free Channels and Locks | Safe clients against abstraction invariants; linearizability under separation logic; order constraints combined with communication obligations, with a lock/channel cycle as a negative case | D1, D2, D3 |
+| Foreign trust boundaries | Verified Software Toolchain (VST); SQLite contracts | A C specification, memory ownership and implementation theorem connected to the compiled artifact; real counterexample to "error implies no resource" | F1, F2 |
+| Mathematical artifact boundaries | Fiat-Crypto; HACL*/EverCrypt; s2n-bignum | Mathematical operations connected to word representations and implementations; machine-code proof boundaries and ISA assumptions audited against a pre-optimization IR boundary | E2, E5 |
+| Constant-time / leakage | Verifying Constant-Time Implementations; The Last Mile | Pairs of executions compared under a stated leakage model; the claimed artifact verified, not just functional equivalence | E3 |
+| Vacuity / "proof tells us too little" | Vacuity detection in temporal model checking (Beer et al.); Dafny proof dependencies; static coverage (Tomb/Joshi) | A conditional guarantee can succeed because its trigger never occurs; solver evidence mapped to assumptions, statements and goals; unused facts separated from semantic omissions | B1, B2 |
+| Uniqueness / underconstraint | DafnyCert (Silva et al.) | A uniqueness harness; relational underconstraint witnessed by two validated permitted abstract outcomes | B3 |
+
+The rule from the corpus applies to every row: a paper, third-party verifier
+success, bounded exploration or benchmark is evidence about feasibility. Only
+D023-compatible replay earns an unconditional checked label within the declared
+model. A citation supplies precedent, never proof credit.
