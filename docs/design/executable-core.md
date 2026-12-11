@@ -2,10 +2,10 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 539 of the 553 applicable run fixtures** give the
+in slices. **Progress: 548 of the 562 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 14 are not
-interpreted (9 refused, and the 5 `andlang test` fixtures, which the
+interpreted (8 refused, and the 6 `andlang test` fixtures, which the
 interpreter does not run yet), and none differs. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
@@ -65,7 +65,9 @@ element in it, `std.ptr` and `std.mem` operate on them, a `List` is
 indexed, sliced and iterated through its pointer and length as the
 compiled program does, `size_of` gives the C layout's size, and a debug
 build reports the allocations still live when `main` returns (boxes and
-raw memory; a box is still held as its contents); function values
+raw memory; a box is still held as its contents, and a box of `()` as
+an empty aggregate, because `()` in a place means its value has been
+moved out); function values
 (`compiler/src/core_fn.and`), held as C holds them, a function and an
 environment: a closure's body is lifted into a function that takes the
 environment first, and the environment points at each captured local, so
@@ -142,9 +144,11 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: of the 9 refused, 5 name a C library function
+the form it stopped at: of the 8 refused, 5 name a C library function
 that a fixture declares itself and that has no model yet (`abs` twice,
-`strlen`, `ldexp`, `div`). The schema in the code
+`strlen`, `ldexp`, `div`), and 3 name a form: a part of a temporary
+that needs destroying, a local of a C function pointer type, and `powf`
+of an `f32` (below). The schema in the code
 (`compiler/src/core.and`) is the part of section 2 those need: a call is
 still an operation, since nothing unwinds. Repository audit: `37063e41`.
 The design is for the self-hosted compiler, not Rust stage0. It does not

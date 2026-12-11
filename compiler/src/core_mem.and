@@ -15,7 +15,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
-import self.value.{wide}
+import self.value.{wide, Value}
 
 /// The type of place `p` of body `b`.
 pub fn place_type(g: Globals, b: Body, p: Place) -> Ty {
@@ -212,9 +212,14 @@ impl Lower {
         var vals = List[u32].new()
         for a in args {
             match a {
-                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
-                    Some(v) => vals.push(v),
-                    None => return Ok(Out.Never),
+                .Borrow(e) | .Take(e) => match self.expr(g, src, b, e)? {
+                    .Value(v) => vals.push(v),
+                    // `Box.new(())` and `std.mem.forget(())` take the one
+                    // value of `()`. Any other raw operation on a `()` (a
+                    // write through a `*mut ()`, say) stays refused.
+                    .Unit if n == "BoxNew" || n == "MemForget" => vals.push(self.lit(Lit.Static(Value.Unit), span)),
+                    .Unit => return Err(self.refuse(b.exprs.get(e).span, "a `()` operand")),
+                    .Never => return Ok(Out.Never),
                 },
                 _ => return Err(self.refuse(span, "a raw operation on a place")),
             }

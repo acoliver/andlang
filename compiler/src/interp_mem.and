@@ -312,10 +312,15 @@ pub fn overflows(inputs: [Input], vals: [Value], k: usize) -> bool {
 pub fn raw(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
     match name {
         "PtrNull" => null(),
-        // A box is held as its contents; its allocation is counted.
+        // A box is held as its contents; its allocation is counted. `()`
+        // in a place means what was there has been moved out, so a box of
+        // `()` is held as an empty aggregate: it is still to be freed.
         "BoxNew" => {
             heap.live += 1
-            arg(inputs, vals, 0)
+            match arg(inputs, vals, 0) {
+                .Unit => Value.Agg(List.new()),
+                v => v,
+            }
         },
         "BoxIntoInner" => {
             heap.live -= 1

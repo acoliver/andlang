@@ -45,7 +45,7 @@ fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
         // A box is held as its contents: it is their only owner.
         .Boxed(x) => {
             const inner = g.tables.boxes[x as usize]
-            !(inner is .Unit) && held_in(g, inner, mut seen)
+            held_in(g, inner, mut seen)
         },
         .Enum(_) | .Struct(_) => {
             for s in seen {

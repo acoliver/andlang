@@ -1,0 +1,33 @@
+// spec: mem.box, types.unit, own.drop
+// since: v0.09
+// stdout: some\n1 3 7 true true\ndone\n
+// A `Box[()]` is an allocation like any other box: it is moved, stored
+// in a field, a list and an option, opened and dropped, and every one is
+// freed (a debug build would report one that was not).
+struct Marker { b: Box[()], n: i32 }
+
+fn make() -> Box[()] { Box.new(()) }
+
+fn pass(take b: Box[()]) -> Box[()] { b }
+
+fn open[T](take b: Box[T]) -> T { Box.into_inner(take b) }
+
+fn main() {
+    const a = Box.new(())
+    const b = pass(make())
+    const m = Marker { b: Box.new(()), n: 3 }
+    const u: () = Box.into_inner(Box.new(()))
+    const w: () = open(make())
+    var xs: List[Box[()]] = List.new()
+    xs.push(Box.new(()))
+    xs.push(make())
+    const last = xs.pop()
+    var o: Box[()]? = Some(make())
+    if o is Some(_) {
+        println("some")
+    }
+    o = None
+    const i = Box.new(7)
+    println("{xs.len()} {m.n} {open(take i)} {last is Some(_)} {o is None}")
+    println("done")
+}

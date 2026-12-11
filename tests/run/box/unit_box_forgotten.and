@@ -1,0 +1,11 @@
+// spec: mem.box, types.unit
+// since: v0.09
+// exit: 102
+// stdout: leaked\n
+// stderr: error: 1 heap allocations were not freed at exit (checked in debug builds)\n
+// A forgotten `Box[()]` is a leaked allocation, though it holds no data.
+fn main() {
+    const b = Box.new(())
+    std.mem.forget(take b)
+    println("leaked")
+}
