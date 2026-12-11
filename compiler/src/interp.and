@@ -19,7 +19,7 @@ import self.interp_fmt.{spec_text, debug_text, display_text}
 import self.int_methods.{int_method}
 import self.interp_num.{float_method}
 import self.const_expr.{convert}
-import self.interp_text.{str_method, char_method, str_name}
+import self.interp_text.{str_method, char_method, str_name, pieces}
 import self.interp_host.{host_call}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
 import self.interp_observe.{Observation, Sample, Capture, observation_error, fits_scalar, same_scalar, valid_capture, retain_argument, entry_sample, replay_arguments}
@@ -151,7 +151,12 @@ fn call_frame(f: CoreFn, take args: List[Value], mut heap: Heap) -> usize {
 
 fn step_block(p: CoreProgram, f: CoreFn, blk: CoreBlock, caller: Spot?, frame: usize, mut vals: List[Value], mut moved: List[bool], mut heap: Heap, observing: bool, mut captured: List[Capture]) {
     for (k, op) in blk.ops.enumerate() {
-        step(p, op, reported(f.library, Spot { site: blk.sites[k], marked: op_check(op) is Some(_) }, caller), mut vals, frame, mut moved, mut heap)
+        match op {
+            .Const(..) | .Load(..) | .Move(..) | .Store(..) | .Get(..) | .AddrOf(..) | .Set(..) => step_plain(p, op, mut vals, frame, mut moved, mut heap),
+            .Compute(..) | .Call(..) | .CallValue(..) | .Drop(..) => {
+                step(p, op, reported(f.library, Spot { site: blk.sites[k], marked: op_check(op) is Some(_) }, caller), mut vals, frame, mut moved, mut heap)
+            },
+        }
         if heap.probe is Some(true) {
             return
         }
@@ -175,7 +180,9 @@ fn step_block(p: CoreProgram, f: CoreFn, blk: CoreBlock, caller: Spot?, frame: u
     }
 }
 
-fn step(p: CoreProgram, op: CoreOp, spot: Spot, mut vals: List[Value], frame: usize, mut moved: List[bool], mut heap: Heap) {
+/// The operations that read, write or address a slot. None can end a
+/// run with a panic of the program's, so none needs a report site.
+fn step_plain(p: CoreProgram, op: CoreOp, mut vals: List[Value], frame: usize, mut moved: List[bool], mut heap: Heap) {
     match op {
         .Const(v, l) => { vals[v as usize] = literal(p.lits[l as usize]) },
         .Load(v, s) => {
@@ -191,6 +198,23 @@ fn step(p: CoreProgram, op: CoreOp, spot: Spot, mut vals: List[Value], frame: us
             set_slot(mut heap, frame, s as usize, get(input, vals[..]).clone())
             moved[s as usize] = false
         },
+        .Get(v, s, path) => {
+            live(moved[..], s)
+            vals[v as usize] = load(heap, locate(heap, frame, s as usize, path[..], vals[..]))
+        },
+        .AddrOf(v, s, path) => { vals[v as usize] = locate(heap, frame, s as usize, path[..], vals[..]) },
+        .Set(s, path, input) => {
+            live(moved[..], s)
+            const at = locate(heap, frame, s as usize, path[..], vals[..])
+            store(mut heap, at, get(input, vals[..]).clone())
+        },
+        .Compute(..) | .Call(..) | .CallValue(..) | .Drop(..) => panic("the interpreter stepped an operation without its report site"),
+    }
+}
+
+/// The operations that can end a run: `spot` is where that is reported.
+fn step(p: CoreProgram, op: CoreOp, spot: Spot, mut vals: List[Value], frame: usize, mut moved: List[bool], mut heap: Heap) {
+    match op {
         .Compute(out, prim, inputs) => {
             for input in inputs {
                 if input is .Loan(s) {
@@ -218,20 +242,11 @@ fn step(p: CoreProgram, op: CoreOp, spot: Spot, mut vals: List[Value], frame: us
                 vals[v as usize] = r
             }
         },
-        .Get(v, s, path) => {
-            live(moved[..], s)
-            vals[v as usize] = load(heap, locate(heap, frame, s as usize, path[..], vals[..]))
-        },
-        .AddrOf(v, s, path) => { vals[v as usize] = locate(heap, frame, s as usize, path[..], vals[..]) },
-        .Set(s, path, input) => {
-            live(moved[..], s)
-            const at = locate(heap, frame, s as usize, path[..], vals[..])
-            store(mut heap, at, get(input, vals[..]).clone())
-        },
         .Drop(s, path, glue) => {
             const at = locate(heap, frame, s as usize, path[..], vals[..])
             drop_at(p, glue, take at, spot, mut heap)
         },
+        .Const(..) | .Load(..) | .Move(..) | .Store(..) | .Get(..) | .AddrOf(..) | .Set(..) => step_plain(p, op, mut vals, frame, mut moved, mut heap),
     }
 }
 
@@ -516,55 +531,6 @@ fn aggregate(p: CoreProgram, prim: Prim, inputs: [Input], vals: [Value], spot: S
         .Split => split(text_operand(inputs[0], vals), text_operand(inputs[1], vals)),
         _ => panic("the interpreter has no aggregate primitive for this"),
     }
-}
-
-/// The bytes, characters, character offsets or lines of `s`.
-fn pieces(prim: Prim, s: str) -> Value {
-    match prim {
-        .Bytes => {
-            var out = List[Value].new()
-            for c in s.bytes() {
-                out.push(Value.Int(wide(false, c as u64)))
-            }
-            Value.Agg(take out)
-        },
-        .Chars => {
-            var out = List[Value].new()
-            for c in s.chars() {
-                out.push(Value.Int(wide(false, c as u32 as u64)))
-            }
-            Value.Agg(take out)
-        },
-        .CharStarts => {
-            var out = List[Value].new()
-            for (k, _) in s.char_indices() {
-                out.push(Value.Int(wide(false, k as u64)))
-            }
-            Value.Agg(take out)
-        },
-        .Lines => lines(s),
-        _ => panic("the interpreter has no text primitive for this"),
-    }
-}
-
-/// The lines of `s` as `and_str_next_line` finds them: up to each `\n`,
-/// without a `\r` before it, and the rest if it is not empty.
-fn lines(s: str) -> Value {
-    var out = List[Value].new()
-    var pos: usize = 0
-    while pos < s.len() {
-        var i = pos
-        while i < s.len() && s.byte_at(i) != 10 {
-            i += 1
-        }
-        var end = i
-        if end > pos && s.byte_at(end - 1) == 13 && i < s.len() {
-            end -= 1
-        }
-        out.push(Value.Str(s[pos..end].to_string()))
-        pos = if i < s.len() { i + 1 } else { s.len() }
-    }
-    Value.Agg(take out)
 }
 
 /// The view `lo..hi` of the `len` elements at a pointer (`Prim.Range`).
