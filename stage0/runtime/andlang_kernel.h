@@ -129,6 +129,48 @@ AND_KERNEL_INT_METHODS(isize, isize, usize, 16)
 
 #undef AND_KERNEL_INT_METHODS
 
+/* ---- Checked arithmetic ------------------------------------------------- */
+/* Division, remainder, negation and the shift counts that andlang checks for
+ * a trap still lower to a call here even inside `@unchecked`, because the
+ * check is for a divide-by-zero or an overflow that the *caller* would have to
+ * report. A kernel has nowhere to report to and supplies its own well-formed
+ * operands, so these are the plain C operations: the check is simply absent.
+ * The `site` argument (a panic location) is accepted and ignored, which keeps
+ * the emitted call sites unchanged. */
+typedef struct { const char *file; int line, col; } and_location;
+typedef struct { and_location caller, library; } and_panic_site;
+
+/* The per-program source name the panic sites name. A kernel never reaches a
+ * panic path, so an empty name is enough to satisfy the initializer. */
+static const char AND_FILE[] = "";
+
+#define AND_KERNEL_CHECKED(S, T, UT, SIGNED, MINV)                                       \
+    static AND_UNUSED T and_div_##S(T a, T b, and_panic_site site) {                      \
+        (void)site;                                                                      \
+        return (T)(a / b);                                                               \
+    }                                                                                     \
+    static AND_UNUSED T and_rem_##S(T a, T b, and_panic_site site) {                      \
+        (void)site;                                                                      \
+        return (T)(a % b);                                                               \
+    }                                                                                     \
+    static AND_UNUSED T and_neg_##S(T a, and_panic_site site) {                           \
+        (void)site;                                                                      \
+        return (T)(-a);                                                                  \
+    }
+
+AND_KERNEL_CHECKED(u8, uint8_t, uint8_t, 0, 0)
+AND_KERNEL_CHECKED(u16, uint16_t, uint16_t, 0, 0)
+AND_KERNEL_CHECKED(u32, uint32_t, uint32_t, 0, 0)
+AND_KERNEL_CHECKED(u64, uint64_t, uint64_t, 0, 0)
+AND_KERNEL_CHECKED(i8, int8_t, uint8_t, 1, 0x80)
+AND_KERNEL_CHECKED(i16, int16_t, uint16_t, 1, 0x8000)
+AND_KERNEL_CHECKED(i32, int32_t, uint32_t, 1, 0x80000000)
+AND_KERNEL_CHECKED(i64, int64_t, uint64_t, 1, 0x8000000000000000LL)
+AND_KERNEL_CHECKED(usize, usize, usize, 0, 0)
+AND_KERNEL_CHECKED(isize, isize, isize, 1, 0x8000)
+
+#undef AND_KERNEL_CHECKED
+
 /* ---- 8086 instruction interface --------------------------------------- */
 /* The bare-metal operations andlang's `std.x86` intrinsics lower to
  * ([unsafe.x86], issue #96). On the DOS target these are OpenWatcom's own
