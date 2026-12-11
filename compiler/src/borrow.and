@@ -15,6 +15,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, Block}
 import self.globals.{Globals, Sources}
+import self.diag.{Extra, no_extra}
 import self.borrow_types.{Origin, o_static, o_param, o_local, o_temp, o_add, o_union, new_borrow_ctx}
 
 impl Globals {
@@ -61,9 +62,14 @@ impl Globals {
     /// Reports an error, if none has been reported in this function.
     /// The borrow check's one error for a body, with its advice.
     pub fn bw_error(mut self, code: str, span: Span, take msg: String, help: str) {
+        self.bw_error_extra(code, span, take msg, help, no_extra())
+    }
+
+    /// `bw_error` for an error that carries a borrow conflict.
+    pub fn bw_error_extra(mut self, code: str, span: Span, take msg: String, help: str, take extra: Extra) {
         if self.bw.report && !self.bw.reported {
             self.bw.reported = true
-            self.error_help(code, self.body.file, span, take msg, help)
+            self.error_extra(code, self.body.file, span, take msg, Some(help.to_string()), take extra)
         }
     }
 

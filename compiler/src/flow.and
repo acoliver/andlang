@@ -10,7 +10,7 @@ import self.ast.{Span}
 import self.ir.{Place, Root, Block, copy_place}
 import self.globals.{Globals, Sources}
 import self.ir_types.{field_prefix, fields_only, copy_root}
-import self.diag.{line_col}
+import self.diag.{line_col, Extra, no_extra, related_extra}
 
 /// The state of a local on a path.
 pub enum St {
@@ -268,9 +268,14 @@ impl Globals {
         }
     }
 
+    /// `flow_report_extra` for an error without secondary spans.
+    pub fn flow_report(mut self, root: Root, code: str, span: Span, take msg: String, help: str) {
+        self.flow_report_extra(root, code, span, take msg, help, no_extra())
+    }
+
     /// Reports an error, with its advice, once per local or static (later
     /// errors on the same variable are usually consequences of the first).
-    pub fn flow_report(mut self, root: Root, code: str, span: Span, take msg: String, help: str) {
+    pub fn flow_report_extra(mut self, root: Root, code: str, span: Span, take msg: String, help: str, take extra: Extra) {
         if self.flow.quiet > 0 {
             return
         }
@@ -288,13 +293,20 @@ impl Globals {
                 self.flow.reported_static[k as usize] = true
             },
         }
-        self.flow_error(code, span, take msg, help)
+        self.flow_error_extra(code, span, take msg, help, take extra)
     }
 
     pub fn flow_error(mut self, code: str, span: Span, take msg: String, help: str) {
         if !self.flow.discard {
             const file = self.body.file
             self.error_help(code, file, span, take msg, help)
+        }
+    }
+
+    pub fn flow_error_extra(mut self, code: str, span: Span, take msg: String, help: str, take extra: Extra) {
+        if !self.flow.discard {
+            const file = self.body.file
+            self.error_extra(code, file, span, take msg, Some(help.to_string()), take extra)
         }
     }
 
@@ -387,7 +399,12 @@ impl Globals {
                 ("use of partially moved value `{shown}`", "`{what}` was moved on line {line}")
             }
         }
-        self.flow_report(copy_root(place.root), code, span, take msg, help.as_str())
+        const extra = if code == "E0510" {
+            related_extra(self.body.locals[id].decl, "declared here")
+        } else {
+            related_extra(at, "moved here")
+        }
+        self.flow_report_extra(copy_root(place.root), code, span, take msg, help.as_str(), take extra)
         false
     }
 

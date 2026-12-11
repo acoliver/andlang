@@ -65,11 +65,12 @@ impl Globals {
                 seen = seen || (x.code.as_str() == p.code.as_str() && x.file == p.file && x.span.start == p.span.start && x.span.end == p.span.end)
             }
             if !seen {
-                const help = match p.help {
+                var kept = p
+                kept.help = Some(match kept.help {
                     Some(h) => "{h} ({what})",
                     None => what.clone(),
-                }
-                self.problems.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone(), help: Some(help) })
+                })
+                self.problems.push(take kept)
             }
         }
     }

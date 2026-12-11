@@ -1,0 +1,16 @@
+// spec: lex.keyword
+// since: v0.09
+// expect-error: E0108 at 11:15
+// expect-error: E0108 at 12:15
+// no-other-diagnostics
+// `let` inside an interpolation is E0108 as anywhere else. Its fix is
+// placed in the file, not in the interpolation's own text, so that
+// `check --fix` rewrites the right bytes; inside a multi-line string no
+// position is exact, and no fix is offered.
+fn main() {
+    println("{let}")
+    const s = """
+        {let}
+        """
+    println(s)
+}

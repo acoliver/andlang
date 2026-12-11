@@ -8,6 +8,15 @@ import self.ir.{Place, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse}
 import self.borrow_ir.{place_indices}
+import self.diag.{BorrowNote, borrow_extra}
+
+/// Where `capture` was made, if it is a capture of `owner`.
+fn capture_of(capture: (u32, Span)?, owner: u32) -> Span? {
+    match capture {
+        Some((local, span)) if local == owner => Some(span),
+        _ => None,
+    }
+}
 
 /// A live borrow of a changed place: its owner, the use, and how the
 /// diagnostic names it.
@@ -103,7 +112,67 @@ impl Globals {
             "read" => "use the `mut ref` binding for the last time before using its place",
             _ => "use the view for the last time before the mutable call",
         }
-        self.bw_error(code, span, take msg, help)
+        const note = self.conflict_note(c, what)
+        self.bw_error_extra(code, span, take msg, help, borrow_extra(take note))
+    }
+
+    /// What is known of conflict `c` (stage0's `BorrowConflict` in
+    /// `report_live_conflict`): the binding that holds the borrow, where
+    /// the borrow was made, and where it is used later.
+    fn conflict_note(self, c: Conflict, what: str) -> BorrowNote {
+        var binding: u32? = None
+        var creation: Span? = None
+        var later_use: Span? = None
+        match c.use_ {
+            .Local(id) => {
+                binding = Some(id)
+                creation = capture_of(self.bw.binding_captures[id as usize], c.owner)
+                for u in self.bw.pending_view_uses {
+                    if u.0 == id {
+                        later_use = Some(u.1)
+                    }
+                }
+            },
+            .Argument(_, _, made, later) | .FormattedView(_, _, made, later) | .AggregateMember(_, _, made, later) => {
+                creation = Some(made)
+                later_use = later
+            },
+            .StringSlice(_, _, made, later) | .IndexedSlice(_, _, made, later) | .ArraySubview(_, _, made, later) => {
+                creation = Some(made)
+                later_use = later
+            },
+            .CleanupResult(_, _, made) => { creation = Some(made) },
+            .SplitText(_, later, capture) => {
+                creation = capture_of(capture, c.owner)
+                later_use = later
+            },
+            .Iterator(id) => {
+                var k = self.bw.live_loops.len()
+                while k > 0 && later_use is None {
+                    k -= 1
+                    ref t = self.bw.live_loops[k]
+                    if t.id == id {
+                        later_use = Some(t.span)
+                        creation = if capture_of(t.captures[0], c.owner) is Some(s) { Some(s) } else { capture_of(t.captures[1], c.owner) }
+                    }
+                }
+            },
+        }
+        const operation = match what {
+            "move" | "assign" | "read" => what,
+            _ => "mutable_argument",
+        }
+        ref o = self.body.locals[c.owner as usize]
+        BorrowNote {
+            operation: operation.to_string(),
+            owner: o.name.clone(),
+            live_borrow: c.view.clone(),
+            binding: if binding is Some(id) { Some(self.body.locals[id as usize].name.clone()) } else { None },
+            owner_decl: o.decl,
+            binding_decl: if binding is Some(id) { Some(self.body.locals[id as usize].decl) } else { None },
+            creation,
+            later_use,
+        }
     }
 
     pub fn check_live_expr(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {

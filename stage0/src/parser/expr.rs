@@ -916,7 +916,18 @@ impl Parser {
             t.nl_before = false;
         }
         for mut d in ldiags.items {
-            d.span = if exact { d.span.rebase(span.source, span.start) } else { span };
+            if exact {
+                // The lexer saw only the interpolation: every span of the
+                // diagnostic, not just its own, is relative to it.
+                d.span = d.span.rebase(span.source, span.start);
+                d.remap_secondary(|s| s.rebase(span.source, span.start));
+            } else {
+                // No position inside a multi-line string is exact, so a
+                // fix has no place to be applied.
+                d.span = span;
+                d.remap_secondary(|_| span);
+                d.fixes.clear();
+            }
             self.diags.push(d);
         }
         let mut sub = Parser::new(toks);

@@ -13,6 +13,7 @@
 import self.ast.{Item as AstItem, Expr as AstExpr, ImportDecl, Span, Visibility, Ident}
 import self.globals.{Globals, Sources, Entry, Problem, declared_name, struct_decl}
 import self.const_expr.{cexpr}
+import self.diag.{no_extra}
 import self.loader.{import_label, label_package, module_before}
 
 impl Globals {
@@ -149,7 +150,7 @@ fn bind_local(src: Sources, from: usize, local: str, span: Span, resolved: bool,
     }
     if conflict {
         const message = "the imported name `{local}` conflicts with another name in this module"
-        errors.push(Problem { code: "E0303".to_string(), file: from as! u32, span, message, help: None })
+        errors.push(Problem { code: "E0303".to_string(), file: from as! u32, span, message, help: None, extra: no_extra() })
     } else if resolved {
         bound.push(local.to_string())
     }
@@ -167,13 +168,13 @@ fn find_member(src: Sources, from: usize, target: usize, name: Ident, file: u32)
                 .Private if target != from => "private to its declaring module",
                 _ => return Ok(k),
             }
-            return Err(Problem { code: "E0306".to_string(), file, span: name.span, message: "item `{name.name}` is {reason}", help: None })
+            return Err(Problem { code: "E0306".to_string(), file, span: name.span, message: "item `{name.name}` is {reason}", help: None, extra: no_extra() })
         }
     }
     const label = src.labels[target].as_str()
     const colon = if label.find(":") is Some(c) { c } else { 0 }
     const module = label[colon + 1..label.len()]
-    Err(Problem { code: "E0305".to_string(), file, span: name.span, message: "no item named `{name.name}` in module `{module}`", help: None })
+    Err(Problem { code: "E0305".to_string(), file, span: name.span, message: "no item named `{name.name}` in module `{module}`", help: None, extra: no_extra() })
 }
 
 impl Globals {

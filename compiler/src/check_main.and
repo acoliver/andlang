@@ -15,7 +15,7 @@ import self.body.{Body, new_body}
 import self.types.{Ty}
 import self.ast.{Span}
 import self.loader.{sources}
-import self.diag.{Format, rendered, driver_text}
+import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
@@ -463,7 +463,7 @@ fn report(g: Globals, src: Sources) -> i32 {
     for p in problems {
         const f = p.file as usize
         const shown = src.paths[f].as_str()
-        out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str(), p.help).as_str())
+        out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str(), p.help, p.extra).as_str())
     }
     if src.format is .Human && !out.is_empty() {
         eprintln(HUMAN_NOT_PORTED)
@@ -475,22 +475,54 @@ fn report(g: Globals, src: Sources) -> i32 {
 
 /// The problems as stage0's driver reports them (`remap_derived`): one in
 /// a derived impl is shown at its `@derive` attribute, as "in the derived
-/// `T` impl: ...", or dropped if an E0715 there explains it already.
+/// `T` impl: ...", or dropped if an E0715 there explains it already. Its
+/// secondary spans in derived code are shown there too.
 fn remap_derived(g: Globals, src: Sources) -> List[Problem] {
     var out = List[Problem].new()
     for p in g.problems {
+        var extra = clone_extra(p.extra)
+        if extra.borrow is Some(b) {
+            var note = clone_note(b)
+            note.owner_decl = shown_span(g, src, p.file, note.owner_decl)
+            note.binding_decl = shown_opt(g, src, p.file, note.binding_decl)
+            note.creation = shown_opt(g, src, p.file, note.creation)
+            note.later_use = shown_opt(g, src, p.file, note.later_use)
+            extra.borrow = Some(note)
+        }
+        for k in 0..extra.related.len() {
+            extra.related[k].span = shown_span(g, src, p.file, extra.related[k].span)
+        }
+        for k in 0..extra.fixes.len() {
+            extra.fixes[k].span = shown_span(g, src, p.file, extra.fixes[k].span)
+        }
         match derived_at(g, src, p.file, p.span) {
             Some(k) => {
                 if !explained(g, src, k) {
                     ref d = src.derived[k]
                     const message = "in {d.context}: {p.message}"
-                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message, help: clone_opt(p.help) })
+                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message, help: clone_opt(p.help), extra })
                 }
             },
-            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone(), help: clone_opt(p.help) }),
+            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone(), help: clone_opt(p.help), extra }),
         }
     }
     out
+}
+
+fn shown_opt(g: Globals, src: Sources, file: u32, span: Span?) -> Span? {
+    match span {
+        Some(s) => Some(shown_span(g, src, file, s)),
+        None => None,
+    }
+}
+
+/// `span` of `file`, or the `@derive` attribute of the derived impl it
+/// lies in (stage0's `remap_secondary`).
+fn shown_span(g: Globals, src: Sources, file: u32, span: Span) -> Span {
+    match derived_at(g, src, file, span) {
+        Some(k) => src.derived[k].attr,
+        None => span,
+    }
 }
 
 /// The derived impl `span` of `file` lies in, if any.

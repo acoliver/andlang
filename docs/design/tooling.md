@@ -96,13 +96,17 @@ The self-hosted compiler accepts the same two options. For every
 diagnostic it prints the same line as stage0 up to and including `span`,
 in the same order and with the same exit status, and a driver error
 (a file that cannot be read or written) as the same object with a null
-span, and the same `help`. It writes none of the `borrow`, `related`
-and `fixes` members described below. Measured on the fixtures of
-`tests/compile_fail` and `tests/check` that apply to both compilers:
-913 programs and 1,877 diagnostics, every one with stage0's `help`, of
-which 913 are stage0's line in full and 964 lack only those members
-(`stage0/tests/module_parity.rs` requires the first and pins the
-counts). Advice that no fixture reaches is not covered by that
+span, and the same `help`. After `help` it writes the `borrow`,
+`related` and `fixes` members described below as stage0 does, with two
+kinds of place left out because it does not record them yet: where a
+live borrow is used later, and where the borrow of an iterator or of a
+split's input was made. It never writes a place stage0 does not.
+Measured on the fixtures of `tests/compile_fail` and `tests/check` that
+apply to both compilers: 914 programs and 1,879 diagnostics, of which
+1,534 are stage0's line in full and 345 lack only such a place
+(`stage0/tests/module_parity.rs` requires each line to be stage0's or
+stage0's without those places, and pins the counts). Advice that no
+fixture reaches is not covered by that
 measurement. Nine of stage0's advice texts are not in the self-hosted
 compiler. Seven belong to diagnostics it does not report yet; probes of
 five of them (an unknown method of `str` or of a float, a float method

@@ -4,7 +4,8 @@
 
 import self.lex_strings
 import self.token.{Kw, StrKind, StrPart, Token, TokenKind, Diag, keyword}
-import self.diag.{escape_default}
+import self.diag.{escape_default, Edit}
+import self.ast.{Span}
 
 /// A decoded character and its length in bytes.
 copy struct Decoded {
@@ -221,12 +222,29 @@ impl Lexer {
     }
 
     pkg fn err(mut self, code: str, start: usize, end: usize, message: str) {
-        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: None })
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: None, fix: None })
+    }
+
+    /// E0108 for `let` at `start..pos`, with its fix ([lex.keyword]):
+    /// `let mut` becomes `var`, and `let` becomes `const`.
+    fn let_error(mut self, start: usize) {
+        var gap: usize = 0
+        while self.pos + gap < self.src.len() && (self.src.byte_at(self.pos + gap) == b' ' || self.src.byte_at(self.pos + gap) == b'\t') {
+            gap += 1
+        }
+        const after = self.src[self.pos + gap..self.src.len()]
+        const more = after.len() > 3 && is_ident_continue(after.byte_at(3) as char)
+        const is_mut = gap > 0 && after.starts_with("mut") && !more
+        const (end, replacement) = if is_mut { (self.pos + gap + 3, "var") } else { (self.pos, "const") }
+        const fix = Edit { span: Span { start, end }, replacement: replacement.to_string() }
+        const message = "`let` is not an Andlang keyword".to_string()
+        const help = "use `const` for an immutable binding or `var` for a mutable one".to_string()
+        self.diags.push(Diag { code: "E0108".to_string(), start, end: self.pos, message, help: Some(help), fix: Some(fix) })
     }
 
     /// An error with advice.
     pkg fn err_help(mut self, code: str, start: usize, end: usize, message: str, help: str) {
-        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: Some(help.to_string()) })
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: Some(help.to_string()), fix: None })
     }
 
     fn push(mut self, take kind: TokenKind, start: usize, nl: bool) {
@@ -446,7 +464,7 @@ impl Lexer {
         }
         if reserved(word) {
             if word == "let" {
-                self.err_help("E0108", start, self.pos, "`let` is not an Andlang keyword", "use `const` for an immutable binding or `var` for a mutable one")
+                self.let_error(start)
             } else {
                 self.err("E0104", start, self.pos, "`{word}` is reserved for future use".as_str())
             }

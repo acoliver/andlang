@@ -3,15 +3,114 @@
 // `path:line:column: error[CODE]: message`, the column counted in
 // characters from 1.
 
+import self.ast.{Span}
+
 /// How diagnostics are printed (stage0's `Format`). The human format is
 /// not ported.
 pub copy enum Format { Human, Short, Json }
 
+/// A secondary span of a diagnostic, in the diagnostic's own file, and
+/// what it shows (stage0's `Related`).
+pub struct Related {
+    pub span: Span
+    pub message: String
+}
+
+/// A suggested edit: replace `span` with `replacement` (an empty span
+/// inserts). Every one is machine-applicable ([tooling]): applying it
+/// gives a program that compiles and means the same.
+pub struct Edit {
+    pub span: Span
+    pub replacement: String
+}
+
+/// A change of a place while a borrow of it is live ([own.excl];
+/// stage0's `BorrowConflict`): what was done to the owner, how the
+/// diagnostic names the borrow, the binding that holds it if one does,
+/// and where the borrow was made and is used later, as far as known.
+pub struct BorrowNote {
+    /// `move`, `assign`, `mutable_argument` or `read`.
+    pub operation: String
+    pub owner: String
+    pub live_borrow: String
+    pub binding: String?
+    pub owner_decl: Span
+    pub binding_decl: Span?
+    pub creation: Span?
+    pub later_use: Span?
+}
+
+/// What a diagnostic carries besides its place, message and advice: the
+/// JSON members after `help` (stage0's `borrow`, `related` and `fixes`).
+pub struct Extra {
+    pub borrow: BorrowNote?
+    pub related: List[Related]
+    pub fixes: List[Edit]
+}
+
+pub fn no_extra() -> Extra { Extra { borrow: None, related: List.new(), fixes: List.new() } }
+
+/// A borrow conflict; where the borrow was made and is used later are
+/// secondary spans as well (stage0's `with_borrow`).
+pub fn borrow_extra(take note: BorrowNote) -> Extra {
+    var x = no_extra()
+    if note.creation is Some(span) {
+        x.related.push(Related { span, message: "`{note.owner}` is borrowed here" })
+    }
+    if note.later_use is Some(span) {
+        x.related.push(Related { span, message: "the borrow is used later here".to_string() })
+    }
+    x.borrow = Some(note)
+    x
+}
+
+pub fn clone_note(b: BorrowNote) -> BorrowNote {
+    BorrowNote {
+        operation: b.operation.clone(),
+        owner: b.owner.clone(),
+        live_borrow: b.live_borrow.clone(),
+        binding: if b.binding is Some(n) { Some(n.clone()) } else { None },
+        owner_decl: b.owner_decl,
+        binding_decl: b.binding_decl,
+        creation: b.creation,
+        later_use: b.later_use,
+    }
+}
+
+/// One secondary span.
+pub fn related_extra(span: Span, message: str) -> Extra {
+    var x = no_extra()
+    x.related.push(Related { span, message: message.to_string() })
+    x
+}
+
+/// One fix, if there is one.
+pub fn fix_extra(fix: Edit?) -> Extra {
+    var x = no_extra()
+    if fix is Some(e) {
+        x.fixes.push(Edit { span: e.span, replacement: e.replacement.clone() })
+    }
+    x
+}
+
+pub fn clone_extra(x: Extra) -> Extra {
+    var out = no_extra()
+    if x.borrow is Some(b) {
+        out.borrow = Some(clone_note(b))
+    }
+    for r in x.related {
+        out.related.push(Related { span: r.span, message: r.message.clone() })
+    }
+    for e in x.fixes {
+        out.fixes.push(Edit { span: e.span, replacement: e.replacement.clone() })
+    }
+    out
+}
+
 /// One diagnostic in `format`: stage0's short line, or its JSON line
-/// (docs/design/tooling.md, version 1), with its advice as `help`. The
-/// members stage0 adds after `help` (`borrow`, `related`, `fixes`) are
-/// not recorded by this compiler yet.
-pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, end: usize, message: str, help: String?) -> String {
+/// (docs/design/tooling.md, version 1), with its advice as `help` and
+/// then what `extra` holds.
+pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, end: usize, message: str, help: String?, extra: Extra) -> String {
     if !(format is .Json) {
         return short(path, text, code, start, message)
     }
@@ -30,8 +129,83 @@ pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, e
         Some(h) => out.push_str(json_text(h.as_str()).as_str()),
         None => out.push_str("null"),
     }
+    out.push_str(json_tail(path, text, extra).as_str())
     out.push_str("\}\n")
     out
+}
+
+/// The JSON members after `help` (stage0's `json_tail`): `borrow`, then
+/// `related`, then `fixes`. An entry without a place in `text` is left
+/// out, and a member without entries is not written.
+fn json_tail(path: str, text: str, x: Extra) -> String {
+    var out = String.new()
+    if x.borrow is Some(b) {
+        out.push_str(json_borrow(path, text, b).as_str())
+    }
+    var n: usize = 0
+    for r in x.related {
+        if located(text, r.span) {
+            out.push_str(if n == 0 { ",\"related\":[\{" } else { ",\{" })
+            out.push_str(json_location(path, text, r.span).as_str())
+            out.push_str(",\"message\":")
+            out.push_str(json_text(r.message.as_str()).as_str())
+            out.push_str("\}")
+            n += 1
+        }
+    }
+    if n > 0 {
+        out.push(']')
+    }
+    n = 0
+    for e in x.fixes {
+        // An insertion has an empty span: its place is the byte after it.
+        const end = if e.span.start < e.span.end { e.span.end } else { e.span.start + 1 }
+        if end <= text.len() {
+            out.push_str(if n == 0 { ",\"fixes\":[\{" } else { ",\{" })
+            out.push_str(json_location(path, text, e.span).as_str())
+            out.push_str(",\"replacement\":")
+            out.push_str(json_text(e.replacement.as_str()).as_str())
+            out.push_str(",\"applicability\":\"machine-applicable\"\}")
+            n += 1
+        }
+    }
+    if n > 0 {
+        out.push(']')
+    }
+    out
+}
+
+/// Whether `span` has a place in `text` (stage0's `location_in`).
+fn located(text: str, span: Span) -> bool { span.start < span.end && span.end <= text.len() }
+
+/// The `borrow` member (stage0's `json_borrow`): the conflict, then each
+/// of its places that has one in `text`.
+fn json_borrow(path: str, text: str, b: BorrowNote) -> String {
+    var out = String.from(",\"borrow\":\{\"rule\":\"own.excl\",\"operation\":")
+    out.push_str(json_text(b.operation.as_str()).as_str())
+    out.push_str(",\"owner\":")
+    out.push_str(json_text(b.owner.as_str()).as_str())
+    out.push_str(",\"live_borrow\":")
+    out.push_str(json_text(b.live_borrow.as_str()).as_str())
+    out.push_str(",\"binding\":")
+    match b.binding {
+        Some(n) => out.push_str(json_text(n.as_str()).as_str()),
+        None => out.push_str("null"),
+    }
+    const places = [("owner_decl", Some(b.owner_decl)), ("binding_decl", b.binding_decl), ("creation", b.creation), ("later_use", b.later_use)]
+    for p in places {
+        if p.1 is Some(span) && located(text, span) {
+            out.push_str(",\"{p.0}\":\{{json_location(path, text, span)}\}".as_str())
+        }
+    }
+    out.push_str("\}")
+    out
+}
+
+/// The members that place `span` (stage0's `json_location`).
+fn json_location(path: str, text: str, span: Span) -> String {
+    const (line, col) = line_col(text, span.start)
+    "\"path\":{json_text(path)},\"start\":{span.start},\"end\":{span.end},\"line\":{line},\"column\":{col}"
 }
 
 /// A driver error, which has no place in a source file (stage0's

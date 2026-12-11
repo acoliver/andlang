@@ -6,7 +6,7 @@
 // refers to a declaration by its file and item index (`DeclRef`), never by
 // holding the tree.
 
-import self.diag.{Format}
+import self.diag.{Format, Extra, Edit, no_extra, fix_extra}
 import self.consteval.{ConstState}
 import self.body.{Body, new_body}
 import self.flow.{FlowCtx, new_flow_ctx}
@@ -304,14 +304,16 @@ pub struct AliasInfo {
     pub state: u8
 }
 
-/// A diagnostic of the checker: code, file, span and message, and
-/// advice on what to write instead if it has any (stage0's `help`).
+/// A diagnostic of the checker: code, file, span and message, advice on
+/// what to write instead if it has any (stage0's `help`), and its
+/// secondary spans and fixes, which are in the same file.
 pub struct Problem {
     pub code: String
     pub file: u32
     pub span: Span
     pub message: String
     pub help: String?
+    pub extra: Extra
 }
 
 /// A machine-applicable fix for a reported problem: replace `span` of
@@ -477,7 +479,7 @@ impl Globals {
         if self.muted > 0 {
             return
         }
-        self.problems.push(Problem { code: code.to_string(), file, span, message, help: None })
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help: None, extra: no_extra() })
     }
 
     /// An error or warning with advice (stage0's `with_help`).
@@ -485,7 +487,16 @@ impl Globals {
         if self.muted > 0 {
             return
         }
-        self.problems.push(Problem { code: code.to_string(), file, span, message, help: Some(help.to_string()) })
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help: Some(help.to_string()), extra: no_extra() })
+    }
+
+    /// An error or warning with secondary spans or fixes (stage0's
+    /// `with_related` and `with_fix`).
+    pub fn error_extra(mut self, code: str, file: u32, span: Span, take message: String, take help: String?, take extra: Extra) {
+        if self.muted > 0 {
+            return
+        }
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help, extra })
     }
 
     /// An error with a machine-applicable fix: `replacement` for `at`.
@@ -493,7 +504,8 @@ impl Globals {
         if self.muted > 0 {
             return
         }
-        self.error(code, file, span, take message)
+        const shown = Edit { span: at, replacement: replacement.clone() }
+        self.error_extra(code, file, span, take message, None, fix_extra(Some(shown)))
         self.fixes.push(Fix { file, span: at, replacement })
     }
 

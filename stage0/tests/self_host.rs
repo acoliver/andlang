@@ -529,7 +529,7 @@ fn compare_rejection(path: &Path, (phase, mode): (&str, stage0::driver::CompileM
 /// something not yet ported.
 #[test]
 fn diagnostics_match_stage0() {
-    rejections_match(IR, 198);
+    rejections_match(IR, 199);
 }
 
 /// The programs stage0 rejects by the end of move checking: those the
@@ -537,7 +537,7 @@ fn diagnostics_match_stage0() {
 /// moves out of borrows, statics and indexed places it then finds.
 #[test]
 fn flow_diagnostics_match_stage0() {
-    rejections_match(FLOW, 217);
+    rejections_match(FLOW, 218);
 }
 
 /// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): every
@@ -546,14 +546,14 @@ fn flow_diagnostics_match_stage0() {
 /// may exit and branching members), gets the same diagnostics.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 908);
+    rejections_match(CHECK, 909);
 }
 
 /// Building runs the same checks: `emit-c` rejects every program stage0's
 /// rejects, with its diagnostics.
 #[test]
 fn emit_c_diagnostics_match_stage0() {
-    rejections_match(EMIT_C, 908);
+    rejections_match(EMIT_C, 909);
 }
 
 /// Whether stage0's `check` accepts a program: no errors after the

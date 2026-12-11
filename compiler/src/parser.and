@@ -11,6 +11,7 @@
 import self.ast.{Ast, BinOp, Expr, Ident, Span, join, new_ast, span}
 import self.lexer.{lex}
 import self.token.{Diag, Kw, StrKind, StrPart, Token, TokenKind, clone_opt}
+import self.diag.{Edit}
 
 impl PartialEq for Kw {
     fn eq(self, other: Kw) -> bool { self.text() == other.text() }
@@ -366,7 +367,7 @@ impl Parser {
             Some(o) => o,
             None => at,
         }
-        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string(), help: None })
+        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string(), help: None, fix: None })
     }
 
     /// An error or warning with advice (stage0's `with_help`).
@@ -375,7 +376,7 @@ impl Parser {
             Some(o) => o,
             None => at,
         }
-        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string(), help: Some(help.to_string()) })
+        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string(), help: Some(help.to_string()), fix: None })
     }
 
     /// E0200 at the current token: `what` is not yet supported.
@@ -595,7 +596,13 @@ impl Parser {
         }
         for d in ldiags {
             const s = if exact { span(d.start + at.start, d.end + at.start) } else { at }
-            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end, message: d.message.clone(), help: clone_opt(d.help) })
+            // The lexer saw only the interpolation, so a fix is placed
+            // relative to it; without an exact position it has no place.
+            const fix = match d.fix {
+                Some(f) if exact => Some(Edit { span: span(f.span.start + at.start, f.span.end + at.start), replacement: f.replacement.clone() }),
+                _ => None,
+            }
+            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end, message: d.message.clone(), help: clone_opt(d.help), fix })
         }
         const saved_toks = drain(mut self.toks)
         const saved_pos = self.pos

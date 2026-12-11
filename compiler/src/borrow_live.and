@@ -7,11 +7,13 @@
 // passing it as `mut` (E0601), or using a place a live `mut ref`
 // borrows (E0602). Loops are scanned to a fixpoint without reporting,
 // then once more reporting. stage0 records, for its notes, where each
-// borrow was created and used later; the port's diagnostics have no
-// notes, so that evidence (`later_use`, binding captures of loops and
-// split inputs, pending view uses) is not kept: it never decides which
-// error is reported. Paths stage0 plans separately (borrow_guard.and)
-// are not ported yet.
+// borrow was created and used later. Of that evidence the port keeps
+// where a borrow was created (a use's own span, or its binding's
+// capture); where it is used later (`later_use`, pending view uses) and
+// the captures of loops and split inputs are not kept yet, so a
+// diagnostic leaves those places out (borrow_conflict.and
+// `conflict_note`). None of it decides which error is reported. Paths
+// stage0 plans separately (borrow_guard.and) are not ported yet.
 
 import self.ast.{Span}
 import self.types.{Ty}

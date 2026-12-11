@@ -63,6 +63,31 @@ fn let_has_a_machine_applicable_fix() {
 }
 
 #[test]
+fn a_fix_inside_an_interpolation_is_applied_there() {
+    let text = "fn main() {\n    println(\"{let}\")\n}\n";
+    let path = scratch("let_interpolated.and", text);
+    let (json, code) = check(&["--format=json"], &path);
+    assert_eq!(code, 1);
+    assert!(json.contains(r#""start":26,"end":29,"line":2,"column":15,"replacement":"const""#), "{json}");
+    let (_, code) = check(&["--fix"], &path);
+    assert_eq!(code, 1);
+    let fixed = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(fixed, "fn main() {\n    println(\"{const}\")\n}\n");
+}
+
+#[test]
+fn a_fix_inside_a_multiline_string_is_not_offered() {
+    let text = "fn main() {\n    const s = \"\"\"\n        {let}\n        \"\"\"\n    println(s)\n}\n";
+    let path = scratch("let_multiline.and", text);
+    let (json, code) = check(&["--format=json"], &path);
+    assert_eq!(code, 1);
+    assert!(json.contains(r#""code":"E0108""#) && !json.contains("fixes"), "{json}");
+    let (_, code) = check(&["--fix"], &path);
+    assert_eq!(code, 1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[test]
 fn fix_is_only_for_check() {
     let path = scratch("hello.and", "fn main() {}\n");
     let out = Command::new(env!("CARGO_BIN_EXE_andlang")).args(["run", "--fix"]).arg(&path).output().unwrap();

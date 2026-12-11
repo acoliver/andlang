@@ -1,5 +1,7 @@
 // Tokens ([lex.token]) and their text dump, the same as `andlang lex`.
 
+import self.diag.{Edit}
+
 /// A keyword ([lex.keyword]). `as?` and `as!` are single tokens.
 pub copy enum Kw {
     As, AsQ, AsBang, Asm, Break, Comptime, Const, Continue, Copy, Defer, Dyn, Else,
@@ -88,6 +90,8 @@ pub struct Diag {
     pub message: String
     /// Advice on what to write instead, if the diagnostic has any.
     pub help: String?
+    /// The edit that corrects it, if one is certain to.
+    pub fix: Edit?
 }
 
 /// A copy of an optional string.

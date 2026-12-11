@@ -375,15 +375,43 @@ fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>
     (out.status.code(), String::from_utf8_lossy(&out.stderr).lines().map(str::to_owned).collect())
 }
 
+/// `line` without the place `key` of its `borrow` member and without
+/// the `related` entry whose message ends with `message`: what stage0's
+/// line is when that place is not known.
+fn without_place(line: &str, key: &str, message: &str) -> String {
+    let mut out = line.to_string();
+    let member = format!(",\"{key}\":{{");
+    if let Some(start) = out.find(&member) {
+        let end = start + out[start..].find('}').expect("a place is an object") + 1;
+        out.replace_range(start..end, "");
+    }
+    let closing = format!("{message}\"}}");
+    if let Some(at) = out.find(&closing) {
+        let end = at + closing.len();
+        let start = out[..at].rfind("{\"path\":").expect("a related entry starts with its path");
+        // The entry goes with one of the commas beside it.
+        if out[..start].ends_with(',') {
+            out.replace_range(start - 1..end, "");
+        } else if out[end..].starts_with(',') {
+            out.replace_range(start..end + 1, "");
+        } else {
+            out.replace_range(start..end, "");
+        }
+        out = out.replace(",\"related\":[]", "");
+    }
+    out
+}
+
 /// Whether the self-hosted compiler's JSON diagnostic `new` is stage0's
-/// `old` as far as it goes: the same members up to and including `help`,
-/// and none of the members stage0 writes after `help`.
-fn agrees_through_help(old: &str, new: &str) -> bool {
-    // Stage0's `help` is followed by the end of the object or by a member.
-    new.strip_suffix('}')
-        .and_then(|shared| old.strip_prefix(shared))
-        .is_some_and(|after| after.starts_with(['}', ',']))
-        && new.contains(",\"help\":")
+/// `old`, or `old` without the places this compiler does not record yet:
+/// where a borrow is used later, and where an iterator's or a split's
+/// borrow was made.
+fn agrees_as_far_as_it_goes(old: &str, new: &str) -> bool {
+    let later = without_place(old, "later_use", "the borrow is used later here");
+    let unmade = |line: &str| without_place(line, "creation", " is borrowed here");
+    let loop_borrow = old.contains("\"live_borrow\":\"the iterator\"")
+        || old.contains("\"live_borrow\":\"the split input\"");
+    new == old || new == later || (loop_borrow && (new == unmade(old) || new == unmade(&later)))
 }
 
 /// What the two compilers gave for one fixture: its lines and how many
@@ -396,7 +424,7 @@ fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
     let command = if h.test_command { "test" } else { "check" };
     let (old_status, old) = json_diagnostics(stage0(), command, path);
     let (new_status, new) = json_diagnostics(self_hosted(), command, path);
-    let agree = new.len() == old.len() && old.iter().zip(&new).all(|(o, n)| agrees_through_help(o, n));
+    let agree = new.len() == old.len() && old.iter().zip(&new).all(|(o, n)| agrees_as_far_as_it_goes(o, n));
     if new_status != old_status || !agree {
         return Some(Err(format!(
             "{}:\n  stage0 (status {old_status:?}): {old:?}\n  self-hosted (status {new_status:?}): {new:?}",
@@ -409,9 +437,12 @@ fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
 /// On every fixture of `tests/compile_fail` and `tests/check` that applies
 /// to both compilers, the self-hosted compiler prints stage0's JSON
 /// diagnostics: the same status, the same lines in the same order, and in
-/// each the same severity, code, message, path, span and `help`. It has
-/// no `borrow`, `related` or `fixes` member; the last count below is the
-/// lines that are stage0's in full, and rises as those are ported.
+/// each the same severity, code, message, path, span and `help`. After
+/// `help` it writes `borrow`, `related` and `fixes` as stage0 does, except
+/// that it does not yet know every place a borrow is used later, or where
+/// an iterator's or a split's borrow was made: there it leaves the place
+/// out and never writes another. The last count below is the lines that
+/// are stage0's in full, and rises as those places are ported.
 #[test]
 fn json_diagnostics_agree_on_their_common_members() {
     let root = fixtures::root();
@@ -442,7 +473,7 @@ fn json_diagnostics_agree_on_their_common_members() {
     eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
     assert_eq!(
         (results.len(), lines, whole),
-        (913, 1877, 913),
+        (914, 1879, 1534),
         "programs, lines, and lines identical in full"
     );
 }

@@ -9,6 +9,7 @@ import self.globals.{
     item_of, trait_decl, fn_decl, fn_info, struct_info, struct_decl, enum_decl, declared_name, visible, copy_ids, copy_tys,
 }
 import self.types.{IntTy}
+import self.diag.{related_extra}
 
 impl Globals {
     /// Every declaration of the user's files, then the library's, each in
@@ -58,7 +59,11 @@ impl Globals {
         }
         const (name, span) = declared_name(item).unwrap()
         if self.lookup(name.as_str()) is Some(_) && !self.is_std(d.file) {
-            self.error("E0301", d.file, span, "the name `{name}` is defined more than once".to_string())
+            if first_definition(src, d, name.as_str()) is Some(first) {
+                self.error_extra("E0301", d.file, span, "the name `{name}` is defined more than once".to_string(), None, related_extra(first, "first defined here"))
+            } else {
+                self.error("E0301", d.file, span, "the name `{name}` is defined more than once".to_string())
+            }
             return
         }
         const entry = self.item_entry(src, d)
@@ -422,6 +427,18 @@ impl Globals {
         }
         (tys, map)
     }
+}
+
+/// The name span of the first item of `d`'s file that declares `name`.
+fn first_definition(src: Sources, d: DeclRef, name: str) -> Span? {
+    for i in 0..d.item as usize {
+        if declared_name(item_of(src, DeclRef { file: d.file, item: i as! u32 })) is Some((n, s)) {
+            if n.as_str() == name {
+                return Some(s)
+            }
+        }
+    }
+    None
 }
 
 fn has_name(xs: [(String, u32)], name: str) -> bool { assoc_index(xs, name) is Some(_) }
