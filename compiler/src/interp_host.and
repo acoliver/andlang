@@ -52,7 +52,7 @@ extern "C" {
 }
 
 /// The `String` at address `at`.
-fn text_at(heap: Heap, at: Value) -> String {
+fn text_at(heap: ref Heap, at: Value) -> String {
     var v = load(heap, at)
     match take v {
         .Str(s) => s,
@@ -79,7 +79,7 @@ fn span(args: [Value], k: usize) -> (*u8, usize) {
 }
 
 /// The `n` strings at address `at`.
-fn strings_at(heap: Heap, at: Value, n: u64) -> List[String] {
+fn strings_at(heap: ref Heap, at: Value, n: u64) -> List[String] {
     var out = List[String].new()
     for k in 0..n {
         out.push(text_at(heap, offset(heap, at.clone(), k as! i64)))

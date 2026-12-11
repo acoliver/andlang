@@ -78,7 +78,7 @@ pub fn leave(mut heap: Heap, frame: usize) -> List[Value] {
 pub fn slot_address(frame: usize, s: usize) -> Value { Value.Ptr(frame as! u32, s as! i64, List.new()) }
 
 /// A copy of slot `s` of the call whose slots are allocation `frame`.
-pub fn slot(heap: Heap, frame: usize, s: usize) -> Value { heap.allocs[frame][s].clone() }
+pub fn slot(heap: ref Heap, frame: usize, s: usize) -> Value { heap.allocs[frame][s].clone() }
 
 pub fn set_slot(mut heap: Heap, frame: usize, s: usize, take v: Value) {
     heap.allocs[frame][s] = v
@@ -116,7 +116,7 @@ pub fn field_position(i: u32) -> u32 {
 /// The address of the part at `steps` of slot `s` of the call whose
 /// slots are allocation `frame`: a `Deref` or `Cell` step goes on from
 /// what the pointer held there points at.
-pub fn locate(heap: Heap, frame: usize, s: usize, steps: [Step], vals: [Value]) -> Value {
+pub fn locate(heap: ref Heap, frame: usize, s: usize, steps: [Step], vals: [Value]) -> Value {
     var at = slot_address(frame, s)
     for st in steps {
         at = match st {
@@ -144,7 +144,7 @@ fn member(take at: Value, part: Part) -> Value {
 
 /// Pointer `at` moved by `n` elements, within the allocation or the
 /// array it points into. A local and a field have no neighbours.
-pub fn offset(heap: Heap, take at: Value, n: i64) -> Value {
+pub fn offset(heap: ref Heap, take at: Value, n: i64) -> Value {
     if n == 0 {
         return at
     }
@@ -165,7 +165,7 @@ pub fn offset(heap: Heap, take at: Value, n: i64) -> Value {
 }
 
 /// The allocation and element address `at` is in, both live.
-fn target(heap: Heap, at: Value) -> (usize, usize) {
+fn target(heap: ref Heap, at: Value) -> (usize, usize) {
     const (a, k) = match at {
         .Ptr(a, k, _) => (a as usize, k),
         _ => undefined("a pointer that is not one"),
@@ -187,7 +187,7 @@ fn path_of(at: Value) -> [Part] {
 }
 
 /// A copy of the value at address `at`.
-pub fn load(heap: Heap, at: Value) -> Value {
+pub fn load(heap: ref Heap, at: Value) -> Value {
     const (a, k) = target(heap, at)
     part_of(heap.allocs[a][k], path_of(at))
 }
@@ -259,7 +259,7 @@ fn put(mut v: Value, path: [Part], take x: Value) {
 }
 
 /// The element pointer `v` points at, moved by `off` elements.
-fn cell(heap: Heap, v: Value, off: i64) -> Value { load(heap, offset(heap, v.clone(), off)) }
+fn cell(heap: ref Heap, v: Value, off: i64) -> Value { load(heap, offset(heap, v.clone(), off)) }
 
 fn set_cell(mut heap: Heap, v: Value, off: i64, take x: Value) {
     const at = offset(heap, v.clone(), off)
@@ -405,7 +405,7 @@ fn copy_cells(mut heap: Heap, take from: Value, take to: Value, n: u64) {
 
 /// The allocation `v` points at the start of, if the program allocated
 /// it and has not freed it; `what` is the undefined behavior otherwise.
-fn allocation(heap: Heap, take v: Value, what: str) -> usize {
+fn allocation(heap: ref Heap, take v: Value, what: str) -> usize {
     match v {
         .Ptr(a, 0, path) if path.is_empty() && heap.kinds[a as usize] is .Memory => a as usize,
         _ => undefined(what),

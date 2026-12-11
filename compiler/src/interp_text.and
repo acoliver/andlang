@@ -103,7 +103,7 @@ pub fn str_name(name: str) -> bool {
 }
 
 /// The bytes, characters, character offsets or lines of `s`.
-pub fn pieces(prim: Prim, s: str) -> Value {
+pub fn pieces(prim: ref Prim, s: str) -> Value {
     match prim {
         .Bytes => {
             var out = List[Value].new()

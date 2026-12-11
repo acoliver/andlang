@@ -39,7 +39,7 @@ pub copy enum CheckKind {
 
 /// The check a primitive makes, if it makes one. Every primitive is
 /// named, so that a new one cannot be left unmarked without a decision.
-pub fn prim_check(prim: Prim) -> CheckKind? {
+pub fn prim_check(prim: ref Prim) -> CheckKind? {
     match prim {
         .Arith(op, _) => match op {
             .Add | .Sub | .Mul | .Div | .Rem | .Shl | .Shr => Some(CheckKind.Arith),
@@ -56,7 +56,7 @@ pub fn prim_check(prim: Prim) -> CheckKind? {
 }
 
 /// The check an operation makes, if it makes one.
-pub fn op_check(op: CoreOp) -> CheckKind? {
+pub fn op_check(op: ref CoreOp) -> CheckKind? {
     match op {
         .Compute(_, prim, _) => prim_check(prim),
         .Call(..) => Some(CheckKind.Call),
@@ -68,7 +68,7 @@ pub fn op_check(op: CoreOp) -> CheckKind? {
 
 /// The check a terminator makes, if it makes one. `exit` ends a run
 /// without failing.
-pub fn term_check(t: CoreTerm) -> CheckKind? {
+pub fn term_check(t: ref CoreTerm) -> CheckKind? {
     match t {
         .Abort(_) => Some(CheckKind.Abort),
         .ContractFail(..) => Some(CheckKind.ContractFail),
