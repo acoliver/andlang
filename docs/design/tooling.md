@@ -346,3 +346,17 @@ Two layers, with different owners
 
 A tree-sitter grammar is still ours: it covers highlighting in VS Code,
 Neovim, Zed, Helix and GitHub, and constrained model output.
+
+## Where requirements come from
+
+Eliciting requirements and decomposing them from prose happen outside
+the compiler, and no tool for either is built here
+([#107](https://github.com/acoliver/andlang/issues/107)). What this
+repository offers that work is an interface: a requirement written as
+Andlang source, in the same logic as contracts, and the claim set that
+protects it ([formal plan](../roadmap/formal-plan.md), 2.1, 2.2 and
+2.6). Checking that the contracts, composed, imply a requirement is the
+compiler's and the proof checker's work. A process that hands over only
+`requires` and `ensures` clauses leaves that check with nothing
+independent to compare against. Requirement modules are designed and
+not yet implemented.

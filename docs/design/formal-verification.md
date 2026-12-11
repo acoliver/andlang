@@ -735,6 +735,23 @@ changed ABI, and changing only diagnostic spans. Put proof objects under a separ
 cannot evict the normal edit working set. Do not reuse `unknown` under different budgets as a
 verdict.
 
+**The edit loop is a required behaviour, not only a key scheme**
+([#108](https://github.com/acoliver/andlang/issues/108)). The keys above make reuse possible; this
+requires it. There are two loops, and the requirement applies to the first only:
+
+- **Edit loop** (a developer or agent revising code). A failed claim is reported with its clause,
+  call-site or check-site identity, its judgment and, if refuted, its witness. After an edit,
+  `verify` re-discharges only the obligations whose keyed inputs changed. A body edit does not
+  invalidate callers whose summary is unchanged. A contract edit invalidates its actual readers and
+  no more. Each of those two cases has a test, and a published warm-edit measurement shows that the
+  cost follows the size of the change, not of the package.
+- **Acceptance replay** (CI and release). It replays everything from sources and trusts no cache,
+  as D023 requires. A release claim never rests on a warm cache, and this loop is not shortened.
+
+Measured 2026-12-11: there is no `verify` command; `make -C formal check` is an acceptance replay
+of all 62 audits, about 9 minutes whatever changed; and the pilot's freshness checks are per
+artifact. The gate is set when `verify` exists.
+
 Publish proof coverage with denominators fixed from the chosen roots: reachable functions and fully
 proved function/goal pairs; covered/excluded semantic features; source check sites by class, not
 split SMT queries; live unsafe/FFI obligations and unresolved premises; functions/packages with
