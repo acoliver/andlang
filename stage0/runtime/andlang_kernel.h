@@ -124,6 +124,8 @@ AND_KERNEL_INT_METHODS(i8, int8_t, uint8_t, 8)
 AND_KERNEL_INT_METHODS(i16, int16_t, uint16_t, 16)
 AND_KERNEL_INT_METHODS(i32, int32_t, uint32_t, 32)
 AND_KERNEL_INT_METHODS(i64, int64_t, uint64_t, 64)
+AND_KERNEL_INT_METHODS(usize, usize, usize, 16)
+AND_KERNEL_INT_METHODS(isize, isize, usize, 16)
 
 #undef AND_KERNEL_INT_METHODS
 
@@ -150,10 +152,13 @@ typedef struct {
 } and_regs;
 
 /* OpenWatcom's register frame, laid out to match its own `union REGS`: the
- * six word registers followed by the flag word. `int86` reads the input
- * frame and writes the results into the output frame; the andlang kernel
- * passes an `and_regs` (or a `@repr(C)` struct with the same word order)
- * cast to this type. */
+ * six word registers, in the order `int86` fills them. `int86` reads the
+ * input frame and writes the results into the output frame; the andlang
+ * kernel passes an `and_regs` (or a `@repr(C)` struct with the same word
+ * order) cast to this type. OpenWatcom's `union REGS` is exactly these six
+ * words (its `x`/`w`/`h` members are aliases over the same 12 bytes), so the
+ * frame must not grow a flags field: a wider struct makes the copy in and out
+ * of the frame read and write past what `int86` expects. */
 typedef struct {
     uint16_t ax;
     uint16_t bx;
@@ -161,7 +166,6 @@ typedef struct {
     uint16_t dx;
     uint16_t si;
     uint16_t di;
-    uint32_t cflag;
 } and_regs_w;
 
 union REGS {
@@ -172,7 +176,6 @@ union REGS {
         uint16_t dx;
         uint16_t si;
         uint16_t di;
-        uint32_t cflag;
     } w;
 };
 

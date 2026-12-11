@@ -380,10 +380,21 @@ impl<'a> FnEmitter<'a> {
     fn x86_intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg], vs: &[String]) -> Option<Val> {
         let c = match f {
             In::X86Interrupt => {
-                // int86(nr, &regs, &regs): the same frame carries the
-                // registers in and the results out; the exit status is the
-                // high byte of AX, which int86 returns.
-                format!("int86((int){}, (union REGS *){}, (union REGS *){})", vs[0], vs[1], vs[1])
+                // int86 does not support aliasing its input and output frames:
+                // it loads the registers from the input frame, runs the
+                // interrupt, then stores the registers back, and a shared
+                // frame is clobbered before the results are read. The frame is
+                // therefore split: the caller's struct is the input, a private
+                // frame collects the output, and the frame is copied back so
+                // the caller sees the results (the exit status, the high byte
+                // of AX, is what int86 returns).
+                let out = self.temp();
+                self.line(&format!("union REGS {};", out));
+                self.line(&format!("{} = *({} *){};", out, "union REGS", vs[1]));
+                let status = self.declare_temp(Ty::Int(IntTy::U8), "0");
+                self.line(&format!("{} = int86((int){}, (union REGS *){}, &{});", status, vs[0], vs[1], out));
+                self.line(&format!("*({} *){} = {};", "union REGS", vs[1], out));
+                return Some(self.bind(e.ty, &status));
             }
             In::X86Inb => format!("inp({})", vs[0]),
             In::X86Outb => {
@@ -415,7 +426,7 @@ impl<'a> FnEmitter<'a> {
                     }
                     _ => vs.get(1).cloned().unwrap_or_default(),
                 };
-                self.line(&format!("(void)_dos_setvect({}, {});", vs[0], handler));
+                self.line(&format!("(void)_dos_setvect({}, (void (*)(void)){});", vs[0], handler));
                 return Some(Val::Unit);
             }
             In::X86GetVector => format!("(void *)_dos_getvect({})", vs[0]),

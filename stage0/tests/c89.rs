@@ -433,3 +433,102 @@ fn main() {
     assert!(out.contains("_asm mov sp, ax;"), "set_ss_sp must load SP via inline asm");
     assert!(out.contains("and_sp_tmp"), "get_sp must stage SP through the prelude static");
 }
+
+/// `std.x86.set_vector` installs a handler whose C signature is
+/// `void (*)(void)` in OpenWatcom's `_dos_setvect`, but an andlang
+/// `@interrupt` handler takes a register frame by value. The emitter casts
+/// the handler to the C-ABI function-pointer type at the call site so the
+/// parameter types agree (wcc E1071 otherwise).
+#[test]
+fn set_vector_casts_handler_to_c_abi_function_pointer() {
+    let dir = std::env::temp_dir().join("andlang-c89-setvector");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("vec.and");
+    std::fs::write(
+        &src,
+        "@repr(C)
+struct Frame {
+    gs: u16
+    fs: u16
+    es: u16
+    ds: u16
+    di: u16
+    si: u16
+    bp: u16
+    sp: u16
+    bx: u16
+    dx: u16
+    cx: u16
+    ax: u16
+    ip: u16
+    cs: u16
+    flags: u32
+}
+
+@interrupt @unchecked
+fn isr(r: Frame) -> u16 {
+    r.ax
+}
+
+@unchecked
+fn main() {
+    unsafe {
+        std.x86.set_vector(0x60, isr)
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    assert!(
+        out.contains("(void)_dos_setvect(") && out.contains("(void (*)(void))"),
+        "set_vector must cast the handler to a C-ABI function pointer: {out}"
+    );
+}
+
+/// `std.x86.interrupt` lowers to OpenWatcom's `int86`, which does not support
+/// aliasing its input and output register frames: the frame is split into a
+/// private output frame and copied back, so the two `int86` frame arguments
+/// are never the same object.
+#[test]
+fn interrupt_uses_separate_in_out_frames() {
+    let dir = std::env::temp_dir().join("andlang-c89-int86");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("intr.and");
+    std::fs::write(
+        &src,
+        "@repr(C)
+struct Regs {
+    ax: u16
+    bx: u16
+    cx: u16
+    dx: u16
+    si: u16
+    di: u16
+}
+
+@unchecked
+fn main() {
+    unsafe {
+        var r: Regs = Regs { ax: 0, bx: 0, cx: 0, dx: 0, si: 0, di: 0 }
+        const p = std.ptr.addr_of_mut(mut r)
+        const _ = std.x86.interrupt(0x21, p)
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    // int86 is called with a private output frame, not the same pointer twice.
+    assert!(out.contains("int86("), "interrupt must lower to int86: {out}");
+    // The input and output frame arguments must differ: there is a separate
+    // `union REGS` output temp whose address is passed to int86.
+    assert!(
+        out.lines().any(|l| l.trim_start().starts_with("union REGS t") && l.trim_end().ends_with(";")),
+        "interrupt must declare a private output frame: {out}"
+    );
+    assert!(
+        out.contains("&t") && out.contains("int86("),
+        "int86 must receive the address of the private output frame: {out}"
+    );
+}
