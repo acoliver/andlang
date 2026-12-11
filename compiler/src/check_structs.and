@@ -44,7 +44,7 @@ impl Globals {
         ref decl = struct_decl(src, self.structs[sid as usize].decl)
         const tname = decl.name.name.clone()
         if decl.kind is .Tuple(_) {
-            self.error("E0403", self.body.file, path[0].span, "`{tname}` is a tuple struct")
+            self.error_help("E0403", self.body.file, path[0].span, "`{tname}` is a tuple struct", "construct it by calling it: `{tname}(...)`".as_str())
             return self.error_expr(span)
         }
         var out = List[(u32, Id[Expr])].new()
@@ -169,7 +169,7 @@ impl Globals {
             ref decl = struct_decl(src, self.structs[sid as usize].decl)
             const s = if missing.len() == 1 { "" } else { "s" }
             const msg = "missing field{s} {join_list(missing[..])} in the struct literal of `{decl.name.name}`"
-            self.error("E0511", self.body.file, pspan, take msg)
+            self.error_help("E0511", self.body.file, pspan, take msg, "give every field a value, or use `..base` to take the rest from another value")
             return false
         }
         ok
@@ -357,7 +357,11 @@ impl Globals {
                     return Some((i as! u32, self.structs[sid as usize].fields[i].ty))
                 }
                 ref decl = struct_decl(src, self.structs[sid as usize].decl)
-                self.error("E0403", file, name.span, "`{decl.name.name}` has no field `{name.name}`")
+                const msg = "`{decl.name.name}` has no field `{name.name}`"
+                match self.field_advice(sid, name.name.as_str()) {
+                    Some(help) => self.error_help("E0403", file, name.span, take msg, help.as_str()),
+                    None => self.error("E0403", file, name.span, take msg),
+                }
                 None
             },
             .Infer(_) if self.class_of(t) is Some(.Any) => {
@@ -394,7 +398,12 @@ impl Globals {
         ref d = struct_decl(src, self.structs[sid as usize].decl)
         const tuple = d.kind is .Tuple(_)
         if !tuple {
-            self.error("E0401", self.body.file, span, "`{name}` is a struct type, not a function")
+            const help = if d.kind is .Unit {
+                "`{name}` is a unit struct; write `{name}` without parentheses"
+            } else {
+                "construct it with braces: `{name} \{ ... \}`"
+            }
+            self.error_help("E0401", self.body.file, span, "`{name}` is a struct type, not a function", help.as_str())
         }
         if !tuple || args.len() != n {
             for a in args {
@@ -446,7 +455,7 @@ impl Globals {
                 self.error_expr(span)
             },
             .Named(_) => {
-                self.error("E0401", file, span, "`{name}` is a struct type, not a value")
+                self.error_help("E0401", file, span, "`{name}` is a struct type, not a value", "construct a value with `{name} \{ ... \}`".as_str())
                 self.error_expr(span)
             },
         }

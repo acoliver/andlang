@@ -90,7 +90,7 @@ impl Globals {
         const t = match ty {
             Some(te) => self.resolve_type(src, file, te, None),
             None => {
-                self.error("E0404", file, name.span, "{what} needs a type annotation")
+                self.error_help("E0404", file, name.span, "{what} needs a type annotation", "write `const {name.name}: i64 = ...`".as_str())
                 Ty.Error
             },
         }
@@ -238,7 +238,12 @@ impl Globals {
             const tag = match vd.tag {
                 Some(x) if !explicit || payloads => {
                     const span = src.files[d.file as usize].exprs.get(x).span
-                    self.error("E0414", d.file, span, "the variant `{vd.name.name}` has an explicit tag value")
+                    const help = if payloads {
+                        "tag values are only allowed in enums without payloads".to_string()
+                    } else {
+                        "give the enum a tag type: `enum {decl.name.name}: u8 \{ ... \}`"
+                    }
+                    self.error_help("E0414", d.file, span, "the variant `{vd.name.name}` has an explicit tag value", help.as_str())
                     next
                 },
                 Some(x) => self.explicit_tag(src, d.file, vd.name, x, it, next),

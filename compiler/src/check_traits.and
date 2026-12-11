@@ -87,7 +87,8 @@ impl Globals {
                     continue
                 }
                 const msg = "the associated type `{an}` is `{self.ty_name(src, t)}`, which does not implement `{self.trait_name(src, want)}`"
-                self.error("E0703", self.impls[i].file, self.impls[i].assoc_spans[k], take msg)
+                const help = "the trait `{self.trait_decl_name(src, b.trait_id)}` requires `type {an}: {self.trait_name(src, pb)}`"
+                self.error_help("E0703", self.impls[i].file, self.impls[i].assoc_spans[k], take msg, help.as_str())
             }
         }
     }
@@ -140,7 +141,8 @@ impl Globals {
         const role = match derive_role(d.name.as_str()) {
             Some(r) => r,
             None => {
-                self.error("E0715", file, d.span, "`{d.name}` cannot be derived")
+                const help = "the derivable traits are Eq, PartialEq, Ord, PartialOrd, Hash, Clone, Debug and Default; write an `impl` for others"
+                self.error_help("E0715", file, d.span, "`{d.name}` cannot be derived", help)
                 return
             },
         }
@@ -150,7 +152,7 @@ impl Globals {
         }
         if t is .Enum(e) && role == "default" && self.enums[e as usize].variants.len() > 0 && !self.enums[e as usize].variants[0].fields.is_empty() {
             const msg = "cannot derive `Default` for `{tname}`: its first variant `{self.enums[e as usize].variants[0].name}` has a payload"
-            self.error("E0715", file, d.span, take msg)
+            self.error_help("E0715", file, d.span, take msg, "a derived `Default` is the first variant; put a variant without payload first, or write the impl")
             return
         }
         for f in self.derive_fields(t) {

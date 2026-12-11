@@ -1,0 +1,94 @@
+// Suggestions for a misspelled name (stage0's `suggest`, `edit_distance`
+// and the field advice of `field_index`).
+
+import self.globals.{Globals}
+
+/// The Levenshtein distance between `a` and `b`, in characters.
+pub fn edit_distance(a: str, b: str) -> usize {
+    var x = List[char].new()
+    for c in a.chars() {
+        x.push(c)
+    }
+    var y = List[char].new()
+    for c in b.chars() {
+        y.push(c)
+    }
+    var prev = List[usize].new()
+    for j in 0..y.len() + 1 {
+        prev.push(j)
+    }
+    for i in 1..x.len() + 1 {
+        var cur = List[usize].new()
+        for _ in 0..y.len() + 1 {
+            cur.push(i)
+        }
+        for j in 1..y.len() + 1 {
+            const change: usize = if x[i - 1] != y[j - 1] { 1 } else { 0 }
+            var best = prev[j - 1] + change
+            if prev[j] + 1 < best {
+                best = prev[j] + 1
+            }
+            if cur[j - 1] + 1 < best {
+                best = cur[j - 1] + 1
+            }
+            cur[j] = best
+        }
+        prev = cur
+    }
+    prev[y.len()]
+}
+
+/// The candidate nearest to `name` within two edits: the first of those
+/// equally near.
+pub fn nearest(candidates: [String], name: str) -> String? {
+    var best: String? = None
+    var least: usize = 3
+    for c in candidates {
+        const d = edit_distance(c.as_str(), name)
+        if d < least {
+            least = d
+            best = Some(c.clone())
+        }
+    }
+    best
+}
+
+impl Globals {
+    /// A name within two edits of `name`: a declaration or import of the
+    /// module, a print function or, with `locals`, a local in scope.
+    pub fn suggest(self, name: str, locals: bool) -> String? {
+        var candidates = List[String].new()
+        for k in self.views[self.view].keys() {
+            candidates.push(k.clone())
+        }
+        for p in ["print", "println", "eprint", "eprintln"] {
+            candidates.push(p.to_string())
+        }
+        if locals {
+            for s in self.body.scopes {
+                for id in s {
+                    ref n = self.body.locals[id as usize].name
+                    if !n.as_str().starts_with("(") {
+                        candidates.push(n.clone())
+                    }
+                }
+            }
+        }
+        candidates.sort()
+        nearest(candidates[..], name)
+    }
+
+    /// The advice for a field `name` struct `sid` does not have: a method
+    /// of that name, or a field within two edits.
+    pub fn field_advice(self, sid: u32, name: str) -> String? {
+        if self.structs[sid as usize].methods.get(name.to_string()) is Some(_) {
+            return Some("`{name}` is a method; call it: `.{name}(...)`")
+        }
+        var fields = List[String].new()
+        for f in self.structs[sid as usize].fields {
+            fields.push(f.name.clone())
+        }
+        const s = nearest(fields[..], name)?
+        Some("a similar field exists: `{s}`")
+    }
+}

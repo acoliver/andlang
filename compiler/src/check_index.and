@@ -32,7 +32,7 @@ impl Globals {
         }
         if rt is .Str || rt is .String {
             const msg = "a `{self.show_ty(src, rt)}` cannot be indexed by an integer"
-            self.error("E0410", file, span, take msg)
+            self.error_help("E0410", file, span, take msg, "use `s.byte_at(i)` for a byte, `s.chars()` for characters, or slice it with a range: `s[a..b]`")
             return None
         }
         if rt is .Error {
@@ -271,7 +271,7 @@ impl Globals {
             Some(.Trait(x)) if has => x,
             _ => {
                 const tname = if st is Some(t) { self.show_ty(src, self.resolve(t)) } else { String.new() }
-                self.error("E0503", self.body.file, span, "an element of `{tname}` cannot be assigned through indexing")
+                self.error_help("E0503", self.body.file, span, "an element of `{tname}` cannot be assigned through indexing", "use `get_mut(k)`, or `insert(k, v)` to replace the value")
                 return None
             },
         }
@@ -295,7 +295,7 @@ impl Globals {
             .Error => return None,
             _ => {
                 const msg = if t is .Ref(_) { "cannot assign through a shared borrow" } else { "this expression is not a place that can be assigned or passed as `mut`" }
-                self.error("E0503", self.body.file, span, msg.to_string())
+                self.error_help("E0503", self.body.file, span, msg.to_string(), "a call can be assigned through only if it returns a `mut ref`")
                 return None
             },
         }
@@ -363,8 +363,12 @@ impl Globals {
             const b = self.auto_deref(b0)
             const t = self.resolve(self.ty_of(b))
             const indexable = t is .Str || t is .String || self.elem_of(t) is Some(_) || self.has_lang_impl(t, "index")
-            const msg = if indexable { "an index is one expression, but this gives {args.len()}" } else { "the type `{self.show_ty(src, t)}` cannot be indexed" }
-            self.error("E0405", self.body.file, span, take msg)
+            if indexable {
+                self.error_help("E0405", self.body.file, span, "an index is one expression, but this gives {args.len()}", "index once per dimension: `a[i][j]`")
+            } else {
+                const msg = "the type `{self.show_ty(src, t)}` cannot be indexed"
+                self.error("E0405", self.body.file, span, take msg)
+            }
         }
         self.error_expr(span)
     }

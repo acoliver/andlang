@@ -375,27 +375,20 @@ fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>
     (out.status.code(), String::from_utf8_lossy(&out.stderr).lines().map(str::to_owned).collect())
 }
 
-/// How the self-hosted compiler's JSON diagnostic `new` stands to stage0's
-/// `old`: `None` if it says anything stage0's does not. Otherwise whether
-/// its `help` is stage0's. The members up to `span` must be equal. Its
-/// `help` is stage0's or null, and it has none of the members stage0
-/// writes after `help`.
-fn help_agrees(old: &str, new: &str) -> Option<bool> {
-    const HELP: &str = ",\"help\":";
-    let k = new.find(HELP)?;
-    if !old.starts_with(&new[..k + HELP.len()]) {
-        return None;
-    }
-    let (old_rest, new_help) = (&old[k + HELP.len()..], new[k + HELP.len()..].strip_suffix('}')?);
-    // Stage0's help is followed by the end of the object or by a member.
-    let same = old_rest.strip_prefix(new_help).is_some_and(|after| after.starts_with(['}', ',']));
-    (same || new_help == "null").then_some(same)
+/// Whether the self-hosted compiler's JSON diagnostic `new` is stage0's
+/// `old` as far as it goes: the same members up to and including `help`,
+/// and none of the members stage0 writes after `help`.
+fn agrees_through_help(old: &str, new: &str) -> bool {
+    // Stage0's `help` is followed by the end of the object or by a member.
+    new.strip_suffix('}')
+        .and_then(|shared| old.strip_prefix(shared))
+        .is_some_and(|after| after.starts_with(['}', ',']))
+        && new.contains(",\"help\":")
 }
 
-/// What the two compilers gave for one fixture: its lines, how many are
-/// identical in every member and how many have stage0's `help`; or why
-/// they disagree.
-fn json_agreement(path: &Path) -> Option<Result<[usize; 3], String>> {
+/// What the two compilers gave for one fixture: its lines and how many
+/// are identical in every member; or why they disagree.
+fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
     let h = fixtures::headers(path).ok()?;
     if !fixtures::applies_at(&h, fixtures::MILESTONE) || !fixtures::applies_at(&h, fixtures::SELF_HOSTED) {
         return None;
@@ -403,26 +396,22 @@ fn json_agreement(path: &Path) -> Option<Result<[usize; 3], String>> {
     let command = if h.test_command { "test" } else { "check" };
     let (old_status, old) = json_diagnostics(stage0(), command, path);
     let (new_status, new) = json_diagnostics(self_hosted(), command, path);
-    let helps: Vec<Option<bool>> = old.iter().zip(&new).map(|(o, n)| help_agrees(o, n)).collect();
-    if new_status != old_status || new.len() != old.len() || helps.contains(&None) {
+    let agree = new.len() == old.len() && old.iter().zip(&new).all(|(o, n)| agrees_through_help(o, n));
+    if new_status != old_status || !agree {
         return Some(Err(format!(
             "{}:\n  stage0 (status {old_status:?}): {old:?}\n  self-hosted (status {new_status:?}): {new:?}",
             fixtures::rel(path)
         )));
     }
-    let whole = old.iter().zip(&new).filter(|(a, b)| a == b).count();
-    Some(Ok([old.len(), whole, helps.iter().filter(|h| **h == Some(true)).count()]))
+    Some(Ok((old.len(), old.iter().zip(&new).filter(|(a, b)| a == b).count())))
 }
 
 /// On every fixture of `tests/compile_fail` and `tests/check` that applies
 /// to both compilers, the self-hosted compiler prints stage0's JSON
 /// diagnostics: the same status, the same lines in the same order, and in
-/// each the same severity, code, message, path and span. Its `help` is
-/// stage0's advice wherever it gives any, and is never different advice;
-/// where the advice is not ported yet it is null. It has no `borrow`,
-/// `related` or `fixes` member. The last two counts below are the lines
-/// that are stage0's in full, and those whose `help` is stage0's (null
-/// included); both rise as the rest is ported.
+/// each the same severity, code, message, path, span and `help`. It has
+/// no `borrow`, `related` or `fixes` member; the last count below is the
+/// lines that are stage0's in full, and rises as those are ported.
 #[test]
 fn json_diagnostics_agree_on_their_common_members() {
     let root = fixtures::root();
@@ -448,16 +437,13 @@ fn json_diagnostics_agree_on_their_common_members() {
     let mut differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     differ.sort();
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    let total = |k: usize| results.iter().flatten().map(|r| r[k]).sum::<usize>();
-    let (lines, whole, helped) = (total(0), total(1), total(2));
-    eprintln!(
-        "JSON diagnostics: {} programs, {lines} lines, {whole} identical in full, {helped} with stage0's help",
-        results.len()
-    );
+    let lines: usize = results.iter().flatten().map(|r| r.0).sum();
+    let whole: usize = results.iter().flatten().map(|r| r.1).sum();
+    eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
     assert_eq!(
-        (results.len(), lines, whole, helped),
-        (911, 1870, 540, 1482),
-        "programs, lines, lines identical in full, and lines with stage0's help"
+        (results.len(), lines, whole),
+        (913, 1877, 913),
+        "programs, lines, and lines identical in full"
     );
 }
 

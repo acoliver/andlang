@@ -413,7 +413,7 @@ impl Globals {
     /// temporary (the rest of it could not be destroyed separately).
     fn temp_part_move(mut self, src: Sources, consume: bool, ty: Ty, span: Span, what: str) {
         if consume && !self.ir_is_copy(src, ty) && ty != Ty.Never && self.flow.quiet == 0 {
-            self.flow_error("E0530", span, "cannot move out of {what}")
+            self.flow_error("E0530", span, "cannot move out of {what}", "store the temporary in a binding first, or copy the part you need")
         }
     }
 }

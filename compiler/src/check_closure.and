@@ -126,7 +126,7 @@ impl Globals {
                             .Borrow(v) => self.body.exprs.get(v).span,
                             _ => panic("a closure argument is borrowed"),
                         }
-                        self.error("E0601", self.body.file, span, take msg)
+                        self.error_help("E0601", self.body.file, span, take msg, "a closure borrows what it captures for as long as it is alive ([expr.closure])")
                         return false
                     }
                 }
@@ -144,7 +144,7 @@ impl Globals {
         if !self.fns[i as usize].generics.is_empty() {
             ref d = fn_decl(src, self.fns[i as usize].decl, self.fns[i as usize].member)
             const msg = "using the generic function `{d.name.name}` as a value is not yet supported by stage0"
-            self.error("E0200", self.body.file, span, take msg)
+            self.error_help("E0200", self.body.file, span, take msg, "wrap the function call in a closure")
             return self.error_expr(span)
         }
         var params = List[FnParam].new()

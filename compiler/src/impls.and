@@ -163,7 +163,7 @@ impl Globals {
         const tspan = self.self_span(src, d)
         if !std && self.foreign_type(self_ty) {
             const msg = "cannot define methods on `{self.ty_name(src, self_ty)}`, which belongs to the standard library"
-            self.error("E0710", d.file, tspan, take msg)
+            self.error_help("E0710", d.file, tspan, take msg, "define a function, or wrap the value in a struct of this package")
             return
         }
         const allowed = owner is .Struct(_) || owner is .Enum(_) || (std && owner is .Slice(_))
@@ -232,12 +232,12 @@ impl Globals {
         const tspan = self.self_span(src, d)
         if !self.is_std(d.file) && self.is_std(self.traits[tid].decl.file) && self.foreign_type(self_ty) {
             const msg = "cannot implement `{tname}` for `{self.ty_name(src, self_ty)}`: both belong to the standard library"
-            self.error("E0713", d.file, tspan, take msg)
+            self.error_help("E0713", d.file, tspan, take msg, "implement the trait for a type of this package, or define a trait of your own")
             return
         }
         if self.overlaps(b.trait_id, params[..], self_ty) {
             const msg = "conflicting implementations of `{tname}` for `{self.ty_name(src, self_ty)}`"
-            self.error("E0714", d.file, tspan, take msg)
+            self.error_help("E0714", d.file, tspan, take msg, "two impls of a trait may not apply to the same type; there is no specialization")
             return
         }
         var methods = List[(String, u32)].new()
@@ -406,7 +406,7 @@ impl Globals {
         }
         const tname = self.ty_name(src, owner)
         if !self.drop_shape(src, d) {
-            self.error("E0401", d.file, tspan, "`impl Drop for {tname}` must define exactly `fn drop(mut self)`")
+            self.error_help("E0401", d.file, tspan, "`impl Drop for {tname}` must define exactly `fn drop(mut self)`", "`drop` takes `mut self` and returns nothing")
             return
         }
         const (is_copy, existing) = match owner {
@@ -415,7 +415,8 @@ impl Globals {
             _ => (false, None),
         }
         if is_copy {
-            self.error("E0502", d.file, tspan, "`{tname}` is a `copy` type, so it cannot implement `Drop`")
+            const help = "copy types are duplicated bit for bit and have no destructor; remove `copy`"
+            self.error_help("E0502", d.file, tspan, "`{tname}` is a `copy` type, so it cannot implement `Drop`", help)
             return
         }
         if existing is Some(_) {

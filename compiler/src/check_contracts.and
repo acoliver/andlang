@@ -199,7 +199,8 @@ impl Globals {
         }
         const file = self.body.file
         const code = if self.std_package(src, file) { "E1102" } else { "W1102" }
-        self.error(code, file, f.name.span, "the public `unsafe fn {f.name.name}` does not state its safety condition")
+        const help = "add a `requires(safety)` clause, or `@safety_doc_only(\"reason\")` if it cannot be written as an expression"
+        self.error_help(code, file, f.name.span, "the public `unsafe fn {f.name.name}` does not state its safety condition", help)
     }
 
     /// The function's name in a failure message: `Type.method` or `name`.

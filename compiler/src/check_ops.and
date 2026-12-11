@@ -40,7 +40,14 @@ impl Globals {
                 _ => "-",
             }
             const msg = "the operator `{sym}` is not defined for `{self.show_ty(src, vt)}`"
-            self.error("E0405", self.body.file, span, take msg)
+            const t = self.resolve(vt)
+            if op is .Not && (t is .Int(_) || self.class_of(vt) is Some(.Int)) {
+                self.error_help("E0405", self.body.file, span, take msg, "use `~` for bitwise NOT of an integer")
+            } else if op is .BitNot && t is .Bool {
+                self.error_help("E0405", self.body.file, span, take msg, "use `!` for logical NOT")
+            } else {
+                self.error("E0405", self.body.file, span, take msg)
+            }
             return self.error_expr(span)
         }
         const wop = if op is .Neg && self.body.unchecked_depth > 0 { UnOp.WrappingNeg } else { op }
@@ -102,7 +109,11 @@ impl Globals {
     /// E0405 for `op` on `t`; returns `Error`.
     fn op_not_defined(mut self, src: Sources, op: BinOp, t: Ty, op_span: Span) -> Ty {
         const msg = "the operator `{op.symbol()}` is not defined for `{self.show_ty(src, t)}`"
-        self.error("E0405", self.body.file, op_span, take msg)
+        if self.resolve(t) is .Bool && (op is .BitAnd || op is .BitOr) {
+            self.error_help("E0405", self.body.file, op_span, take msg, "use `{op.symbol()}{op.symbol()}` for logical operators".as_str())
+        } else {
+            self.error("E0405", self.body.file, op_span, take msg)
+        }
         Ty.Error
     }
 
@@ -117,7 +128,7 @@ impl Globals {
             l
         } else {
             const msg = "mismatched types: `{op.symbol()}` operands are `{self.show_ty(src, l)}` and `{self.show_ty(src, r)}`"
-            self.error("E0401", self.body.file, op_span, take msg)
+            self.error_help("E0401", self.body.file, op_span, take msg, "convert one operand with `as` (lossless) or `as!` (wrapping or rounding)")
             return Ty.Error
         }
         const t = self.resolve(joined)
@@ -143,7 +154,7 @@ impl Globals {
         const r = self.resolve(t)
         if !(r is .Never) && !(r is .Error) && !self.unify(t, Ty.Bool) {
             const msg = "the condition must be `bool`, found `{self.show_ty(src, t)}`"
-            self.error("E0440", self.body.file, cexpr(src, self.body.file, c).span, take msg)
+            self.error_help("E0440", self.body.file, cexpr(src, self.body.file, c).span, take msg, "compare explicitly, for example `x != 0`")
         }
         v
     }
@@ -559,7 +570,7 @@ impl Globals {
             },
             (.Mut, _) => {
                 const _ = self.expr(src, a.value)
-                self.error("E0504", self.body.file, x.span, "`{callee}` takes `{pname}` as `mut`; the argument needs the `mut` marker")
+                self.error_help("E0504", self.body.file, x.span, "`{callee}` takes `{pname}` as `mut`; the argument needs the `mut` marker", "write `mut` before the argument: `f(mut x)`")
                 None
             },
             (_, .Mut) => {
@@ -719,7 +730,7 @@ impl Globals {
         const ft = self.final_ty(src, self.ty_of(v))
         if self.is_scoped_in(src, ft) {
             const msg = "`Box` cannot hold `{self.show_ty(src, ft)}`, which borrows"
-            self.error("E0611", self.body.file, aspan, take msg)
+            self.error_help("E0611", self.body.file, aspan, take msg, "a box owns its contents and may outlive any borrow; box an owned type such as `String`")
             return self.error_expr(span)
         }
         const ret = self.tables.boxed(ft)

@@ -10,11 +10,12 @@
 import self.ast.{Expr, TypeExpr, ExprKind, Ident, Span, UnOp, BinOp, CastKind, StrPiece, Stmt}
 import self.types.{Ty, IntTy, FloatTy, int_from_name}
 import self.value.{
-    Value, Wide, wide, small, signed, bits, wrap, wrap_bits, round_f32, float_to_int, clone_values,
+    Value, Wide, wide, small, signed, bits, wrap, wrap_bits, round_f32, float_to_int, clone_values, int_min,
+    range_help,
 }
 import self.globals.{Globals, Sources, Entry}
 import self.token.{clone_opt}
-import self.const_ops.{Stop, parse_int, parse_float, compare_values, int_op, int_unary, float_op}
+import self.const_ops.{Stop, parse_int, is_two_pow_64, parse_float, compare_values, int_op, int_unary, float_op}
 
 impl Globals {
     /// The type `e` has without an expected type; None for a literal that
@@ -277,16 +278,26 @@ impl Globals {
                 return Err(Stop.Reported)
             },
         }
+        // As for a literal in a body (stage0's `int_literal`, `zonk_literal`):
+        // 2^64 is the largest magnitude a literal may have.
+        const huge = parse_int(digits) is None && is_two_pow_64(digits)
         const mag = match parse_int(digits) {
             Some(m) => m,
+            None if huge => 18446744073709551615,
             None => {
-                self.error("E0105", file, span, "the literal `{digits}` does not fit in `{it.name()}`")
+                self.error("E0105", file, span, "integer literal is too large for any integer type".to_string())
                 return Err(Stop.Reported)
             },
         }
         const w = wide(neg, mag)
-        if !w.fits(it) {
-            self.error("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{it.name()}`")
+        if w.neg && !int_min(it).neg {
+            self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{it.name()}`")
+            return Err(Stop.Reported)
+        }
+        if huge || !w.fits(it) {
+            const sign = if w.neg { "-" } else { "" }
+            const text = if huge { "{sign}18446744073709551616" } else { w.to_string() }
+            self.error_help("E0105", file, span, "the literal `{text}` does not fit in `{it.name()}`", range_help(it).as_str())
             return Err(Stop.Reported)
         }
         Ok(Value.Int(w))

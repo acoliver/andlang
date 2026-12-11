@@ -5,10 +5,10 @@
 import self.ast.{Span, Block as AstBlock, FnDecl, TypeExpr}
 import self.types.{Ty, FloatTy}
 import self.ir.{IterSrc, Place, Expr, ExprKind, Block, Stmt, CallArg, FmtPart, LocalKind, Local}
-import self.globals.{Globals, Sources, fn_decl}
+import self.globals.{Globals, Sources, Problem, fn_decl}
 import self.body.{new_body}
 import self.check_invariants.{InvariantPlan}
-import self.value.{round_f32, int_min}
+import self.value.{round_f32, int_min, range_help}
 import self.const_ops.{parse_float}
 
 type BytePtr = *u8
@@ -27,6 +27,54 @@ impl Globals {
     /// Checks function `i` into `self.body`; false (with `body.unported`
     /// set) if it needs a form the self-hosted checker does not handle yet.
     pub fn check_fn(mut self, src: Sources, i: usize) -> bool {
+        const from = self.problems.len()
+        const ok = self.check_fn_body(src, i)
+        if self.fns[i].inst is Some(_) {
+            self.keep_instance_problems(src, from, i)
+        }
+        ok
+    }
+
+    /// An instance repeats its template's checks. The template reported
+    /// its own errors, so of those reported since `from` an instance keeps
+    /// only new ones: they depend on its types, which their advice names
+    /// (stage0's `keep_instance_diags`).
+    fn keep_instance_problems(mut self, src: Sources, from: usize, i: usize) {
+        ref d = fn_decl(src, self.fns[i].decl, self.fns[i].member)
+        var what = "in `{d.name.name}` with "
+        if self.fns[i].inst is Some(x) {
+            for k in 0..self.fns[i].generics.len() {
+                if k > 0 {
+                    what.push_str(", ")
+                }
+                const p = self.fns[i].generics[k]
+                what.push_str("`{self.params[p as usize].name} = {self.ty_name(src, x.1[k])}`".as_str())
+            }
+        }
+        var tail = List[Problem].new()
+        while self.problems.len() > from {
+            if self.problems.pop() is Some(p) {
+                tail.push(take p)
+            }
+        }
+        loop {
+            const Some(p) = tail.pop() else { break }
+            var seen = false
+            for k in 0..from {
+                ref x = self.problems[k]
+                seen = seen || (x.code.as_str() == p.code.as_str() && x.file == p.file && x.span.start == p.span.start && x.span.end == p.span.end)
+            }
+            if !seen {
+                const help = match p.help {
+                    Some(h) => "{h} ({what})",
+                    None => what.clone(),
+                }
+                self.problems.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone(), help: Some(help) })
+            }
+        }
+    }
+
+    fn check_fn_body(mut self, src: Sources, i: usize) -> bool {
         ref info = self.fns[i]
         const d = info.decl
         const owner = info.owner
@@ -105,12 +153,16 @@ impl Globals {
         const tail = self.body.blocks.get(body).tail
         if tail is None && b is .Unit {
             const msg = "the function `{name}` must return `{r.name()}`, but its body ends without a value"
-            self.error("E0401", self.body.file, end, take msg)
+            self.error_help("E0401", self.body.file, end, take msg, "end the body with an expression (no `;`), or use `return`")
             return
         }
         const at = if tail is Some(t) { self.body.exprs.get(t).span } else { end }
         const msg = "mismatched types: the function `{name}` returns `{self.show_ty(src, ret)}`, but its body has type `{self.show_ty(src, bt)}`"
-        self.error("E0401", self.body.file, at, take msg)
+        if r is .Unit {
+            self.error_help("E0401", self.body.file, at, take msg, "the last expression of a body is its value; end it with `;` to discard it")
+        } else {
+            self.error("E0401", self.body.file, at, take msg)
+        }
     }
 
     /// The signature of a C function (stage0's `check_ffi_sig`): not
@@ -128,7 +180,8 @@ impl Globals {
                 self.error("E0910", file, f.params[k].name.span, take msg)
             } else if !self.ffi_safe(src, self.resolve(t)) {
                 const msg = "`{self.show_ty(src, t)}` is not FFI-safe"
-                self.error("E0910", file, src.files[file as usize].types.get(f.params[k].ty).span(), take msg)
+                const help = "C functions take integers, floats, `bool`, `char`, raw pointers and `extern \"C\" fn` pointers"
+                self.error_help("E0910", file, src.files[file as usize].types.get(f.params[k].ty).span(), take msg, help)
             }
         }
         const ret = self.sigs[i].ret
@@ -136,7 +189,8 @@ impl Globals {
         if !(r is .Unit) && !(r is .Never) && !self.ffi_safe(src, r) {
             const span = if f.ret is Some(rt) { src.files[file as usize].types.get(rt).span() } else { f.sig_span }
             const msg = "`{self.show_ty(src, ret)}` is not FFI-safe"
-            self.error("E0910", file, span, take msg)
+            const help = "C functions return integers, floats, `bool`, `char`, raw pointers, `extern \"C\" fn` pointers or `()`"
+            self.error_help("E0910", file, span, take msg, help)
         }
     }
 
@@ -155,7 +209,8 @@ impl Globals {
             }
             if !self.concrete(t) && !self.contains_error(t) && !reported {
                 const msg = "the type of `{self.body.locals[k].name}` cannot be inferred"
-                self.error("E0404", self.body.file, self.body.locals[k].decl, take msg)
+                const help = "add a type: `var {self.body.locals[k].name}: i64`"
+                self.error_help("E0404", self.body.file, self.body.locals[k].decl, take msg, help.as_str())
             }
         }
         self.body.root = body
@@ -253,9 +308,9 @@ impl Globals {
                     self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{t.name()}`")
                 } else if self.body.huge_literals.contains(e) {
                     const sign = if w.neg { "-" } else { "" }
-                    self.error("E0105", file, span, "the literal `{sign}18446744073709551616` does not fit in `{t.name()}`")
+                    self.error_help("E0105", file, span, "the literal `{sign}18446744073709551616` does not fit in `{t.name()}`", range_help(t).as_str())
                 } else if !w.fits(t) {
-                    self.error("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{t.name()}`")
+                    self.error_help("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{t.name()}`", range_help(t).as_str())
                 }
             },
             .Unary(.Neg, _) | .Unary(.WrappingNeg, _) => if x.ty is .Int(t) && !int_min(t).neg {

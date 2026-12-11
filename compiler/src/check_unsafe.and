@@ -19,7 +19,7 @@ impl Globals {
     pub fn require_unsafe(mut self, span: Span, what: str) {
         self.require_pure(span, what)
         if self.body.unsafe_depth == 0 {
-            self.error("E0901", self.body.file, span, "{what} requires an `unsafe` block")
+            self.error_help("E0901", self.body.file, span, "{what} requires an `unsafe` block", "wrap it in `unsafe \{ ... \}` after checking the conditions it relies on")
         }
     }
 

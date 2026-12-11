@@ -48,6 +48,12 @@ pub fn int_min(t: IntTy) -> Wide { wide(true, min_mag(t)) }
 
 pub fn int_max(t: IntTy) -> Wide { wide(false, max_mag(t)) }
 
+/// The advice for a literal that does not fit `t`: the type's range.
+pub fn range_help(t: IntTy) -> String {
+    const lo = if int_min(t).is_zero() { "0".to_string() } else { int_min(t).to_string() }
+    "the range of `{t.name()}` is {lo} to {int_max(t).to_string()}"
+}
+
 impl Wide {
     pub fn fits(self, t: IntTy) -> bool { if self.neg { self.mag <= min_mag(t) } else { self.mag <= max_mag(t) } }
 

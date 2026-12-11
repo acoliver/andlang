@@ -23,7 +23,7 @@ impl Globals {
             .Local(l) => l,
             .Static(i) => {
                 const name = static_name(src, self.statics[i as usize])
-                self.error(code, file, span, "cannot {verb} the static `{name}`; statics are immutable")
+                self.error_help(code, file, span, "cannot {verb} the static `{name}`; statics are immutable", "keep the state in a `var` and pass it as `mut`")
                 return None
             },
         }
@@ -62,7 +62,7 @@ impl Globals {
                 .Index(_, _) => {
                     const view_is_mut = k == 0 && (mut_param || self.is_mut_view(l))
                     if rt is .Slice(_) && !view_is_mut && !mut_param {
-                        self.error(code, file, span, "cannot {verb} {what}: slice views are read-only")
+                        self.error_help(code, file, span, "cannot {verb} {what}: slice views are read-only", "modify the array itself, or pass a mutable view to a `mut` parameter: `f(mut xs[..])`")
                         return None
                     }
                     t = if self.elem_of(rt) is Some(x) { x } else { Ty.Error }
@@ -72,14 +72,14 @@ impl Globals {
                         if self.tables.refs[r as usize].1 {
                             return Some(true)
                         }
-                        self.error(code, file, span, "cannot {verb} {what}: it is reached through a `*T` pointer")
+                        self.error_help(code, file, span, "cannot {verb} {what}: it is reached through a `*T` pointer", "use a `*mut T` pointer to modify what it points to")
                         return None
                     },
                     .Ref(r) => {
                         if self.tables.refs[r as usize].1 {
                             return Some(true)
                         }
-                        self.error(code, file, span, "cannot {verb} {what}: it is reached through a shared borrow")
+                        self.error_help(code, file, span, "cannot {verb} {what}: it is reached through a shared borrow", "the borrow must be a `mut ref` to modify what it names")
                         return None
                     },
                     _ => {
@@ -123,16 +123,20 @@ impl Globals {
         const name = self.body.locals[l as usize].name.clone()
         const of = "`{self.place_name(src, p)}`"
         const the = if p.path.is_empty() { String.new() } else { " `{name}`" }
-        const msg = match self.body.locals[l as usize].kind {
+        const (msg, help) = match self.body.locals[l as usize].kind {
             .Var | .Param(.Mut) | .Ref(true) => return true,
-            .Ref(false) => "cannot {verb} {of}: `{name}` is a shared `ref` binding",
-            .Const => "cannot {verb} {of}: the binding{the} is `const`",
-            .Param(.Borrow) if name.as_str() == "self" => "cannot {verb} {of}: the method borrows `self` immutably",
-            .Param(.Borrow) => "cannot {verb} {of}: the parameter{the} is borrowed immutably",
-            .Param(.Take) => "cannot {verb} {of}: `take` parameters are immutable bindings",
+            .Ref(false) => ("cannot {verb} {of}: `{name}` is a shared `ref` binding", "bind it with `mut ref {name} = ...` to modify the place it names"),
+            .Const => ("cannot {verb} {of}: the binding{the} is `const`", "declare `{name}` with `var` to make it mutable"),
+            .Param(.Borrow) if name.as_str() == "self" => {
+                ("cannot {verb} {of}: the method borrows `self` immutably", "declare the method with `mut self`".to_string())
+            },
+            .Param(.Borrow) => {
+                ("cannot {verb} {of}: the parameter{the} is borrowed immutably", "declare the parameter as `mut {name}` to modify the caller's value")
+            },
+            .Param(.Take) => ("cannot {verb} {of}: `take` parameters are immutable bindings", "rebind it as mutable: `var {name} = {name}`"),
         }
         const file = self.body.file
-        self.error(code, file, span, take msg)
+        self.error_help(code, file, span, take msg, help.as_str())
         false
     }
 }

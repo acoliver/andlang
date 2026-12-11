@@ -1,0 +1,24 @@
+// spec: lex.literal.int
+// since: v0.09
+// expect-error: E0105 at 15:17
+// expect-error: E0405 at 16:17
+// expect-error: E0105 at 17:18
+// expect-error: E0305 at 18:20
+// no-other-diagnostics
+// stderr-contains: integer literal is too large for any integer type
+// stderr-contains: the operator `-` is not defined for the unsigned type `u8`
+// stderr-contains: the literal `128` does not fit in `i8`
+// An integer literal in a constant follows the rules of one in a function
+// body: one beyond 2^64 fits no integer type, `-` is not defined for an
+// unsigned type, and one outside its type's range is E0105. A misspelled
+// name is reported as unknown.
+const BIG: u8 = 99999999999999999999999
+const NEG: u8 = -1
+const OVER: i8 = 128
+const NAMED: i32 = LIMTI
+
+const LIMIT: i32 = 3
+
+fn main() {
+    println("{BIG} {NEG} {OVER} {NAMED} {LIMIT}")
+}

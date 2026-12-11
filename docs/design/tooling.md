@@ -96,14 +96,20 @@ The self-hosted compiler accepts the same two options. For every
 diagnostic it prints the same line as stage0 up to and including `span`,
 in the same order and with the same exit status, and a driver error
 (a file that cannot be read or written) as the same object with a null
-span. Its `help` is stage0's advice where that is ported (the lexer's,
-the parser's, the test generator's and the borrow check's) and `null`
-elsewhere; it is never different advice. It writes none of the
-`borrow`, `related` and `fixes` members described below. Measured on
-the fixtures of `tests/compile_fail` and `tests/check` that apply to
-both compilers: 911 programs and 1,870 diagnostics; 1,482 have stage0's
-`help`, 388 lack advice stage0 gives, and 540 are stage0's line in full
-(`stage0/tests/module_parity.rs` pins these counts).
+span, and the same `help`. It writes none of the `borrow`, `related`
+and `fixes` members described below. Measured on the fixtures of
+`tests/compile_fail` and `tests/check` that apply to both compilers:
+913 programs and 1,877 diagnostics, every one with stage0's `help`, of
+which 913 are stage0's line in full and 964 lack only those members
+(`stage0/tests/module_parity.rs` requires the first and pins the
+counts). Advice that no fixture reaches is not covered by that
+measurement. Nine of stage0's advice texts are not in the self-hosted
+compiler. Seven belong to diagnostics it does not report yet; probes of
+five of them (an unknown method of `str` or of a float, a float method
+on an untyped literal, `*` of a value that is not a pointer, a pointer
+converted with `as` to a number) stop with "not yet ported", status 3.
+Two belong to rules v0.2 replaced: a loop body or an `if` block that
+ends in a value is accepted since D024.
 
 Live-borrow conflicts can add a `borrow` object. It contains the spec
 `rule` (`own.excl`), `operation` (`move`, `assign`, or `mutable_argument`),

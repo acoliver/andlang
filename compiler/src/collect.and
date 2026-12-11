@@ -76,7 +76,7 @@ impl Globals {
             .Fn(f) => {
                 if f.self_param is Some(sp) {
                     const msg = "a `self` parameter is only allowed in a method".to_string()
-                    self.error("E0203", d.file, sp.span, take msg)
+                    self.error_help("E0203", d.file, sp.span, take msg, "methods are functions inside an `impl Type \{ ... \}` block")
                 }
                 const generics = self.new_params(d.file, f.generics[..])
                 self.fns.push(fn_info(d, None, None, take generics))
@@ -414,7 +414,7 @@ impl Globals {
                 Ty.Param(h)
             } else {
                 const msg = "stage0 needs the associated type `{an}` of `{name}` given here: `{name}[{an} = T]`"
-                self.error("E0200", file, span, take msg)
+                self.error_help("E0200", file, span, take msg, "only the bounds of a function's own parameters may leave it open")
                 Ty.Error
             }
             map.push((ap, t))

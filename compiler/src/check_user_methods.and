@@ -53,7 +53,7 @@ impl Globals {
                 .Struct(sid) => self.struct_name(src, sid),
                 _ => self.show_ty(src, rt),
             }
-            self.error("E0403", self.body.file, name.span, "`{m}` is an associated function of `{tname}`, not a method")
+            self.error_help("E0403", self.body.file, name.span, "`{m}` is an associated function of `{tname}`, not a method", "call it as `{tname}.{m}(...)`".as_str())
             self.skip_args(src, Some(args))
             return self.error_expr(span)
         }
@@ -137,7 +137,7 @@ impl Globals {
                     if !p0.path.is_empty() || !self.is_mut_view(l) {
                         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
                         const msg = "cannot call `{d.name.name}` on `{self.place_name(src, p0)}`: slice views are read-only"
-                        self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, take msg)
+                        self.error_help("E0503", self.body.file, cexpr(src, self.body.file, base).span, take msg, "bind a mutable view with `mut ref v = xs[..]`, or pass one to a `mut` parameter")
                         self.skip_args(src, Some(args))
                         return self.error_expr(span)
                     }
@@ -162,7 +162,7 @@ impl Globals {
             .Value(_) => {
                 ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
                 const msg = "`{d.name.name}` takes `mut self`, but this receiver is a temporary value"
-                self.error("E0503", self.body.file, rspan, take msg)
+                self.error_help("E0503", self.body.file, rspan, take msg, "store the value in a `var` first")
                 self.skip_args(src, Some(args))
                 self.error_expr(span)
             },
@@ -204,7 +204,8 @@ impl Globals {
                     const tn = self.trait_name(src, found[k].1.clone())
                     names.push_str("`{tn}`")
                 }
-                self.error("E0720", self.body.file, s, "the method `{name}` is ambiguous: it is provided by {names}")
+                const first = self.trait_name(src, found[0].1.clone())
+                self.error_help("E0720", self.body.file, s, "the method `{name}` is ambiguous: it is provided by {names}", "call it through its trait to choose one: `{first}.{name}(x)`".as_str())
             }
             return None
         }

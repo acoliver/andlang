@@ -120,7 +120,7 @@ impl Globals {
                 // the borrow check's (E0612), which `ir` does not run.
                 if mutable && !self.place_is_mutable(copy_place(p)) && !self.shared_param_place(p) {
                     const msg = "cannot borrow `{self.place_name(src, p)}` as `mut ref`: it is not mutable"
-                    self.error("E0604", self.body.file, span, take msg)
+                    self.error_help("E0604", self.body.file, span, take msg, "declare it with `var`, or take it as a `mut` parameter")
                 }
                 self.add_expr(ExprKind.AddrOf(p, mutable), h, span)
             },
@@ -211,14 +211,14 @@ impl Globals {
             Some(p) => {
                 if mutable && !self.place_is_mutable(copy_place(p)) {
                     const msg = "cannot borrow `{self.place_name(src, p)}` as `mut ref`: it is not mutable"
-                    self.error("E0604", self.body.file, span, take msg)
+                    self.error_help("E0604", self.body.file, span, take msg, "declare it with `var`, or take it as a `mut` parameter")
                     return e
                 }
                 const espan = self.body.exprs.get(e).span
                 self.add_expr(ExprKind.AddrOf(p, mutable), expected, espan)
             },
             None => {
-                self.error("E0614", self.body.file, span, "a borrow of a temporary value cannot be kept".to_string())
+                self.error_help("E0614", self.body.file, span, "a borrow of a temporary value cannot be kept".to_string(), "bind the value first: `const v = ...`, then borrow `v`")
                 e
             },
         }

@@ -278,7 +278,7 @@ impl Globals {
             // Modifying the elements of a slice view needs a mutable view.
             if self.resolve(vt) is .Slice(_) && mp.root is .Local(ml) && !(mp.path.is_empty() && self.is_mut_view(ml)) {
                 const msg = "cannot call `{mname}` on `{self.place_name(src, mp)}`: slice views are read-only"
-                self.error("E0503", self.body.file, cexpr(src, self.body.file, base).span, take msg)
+                self.error_help("E0503", self.body.file, cexpr(src, self.body.file, base).span, take msg, "bind a mutable view with `mut ref v = xs[..]`, or pass one to a `mut` parameter")
                 self.skip_args(src, Some(args))
                 return self.error_expr(span)
             }
@@ -343,7 +343,7 @@ impl Globals {
             }
             if used {
                 const n = self.place_name(src, place)
-                self.error("E0601", self.body.file, mspan, "`{n}` is modified by `{mname}` and also used by its argument")
+                self.error_help("E0601", self.body.file, mspan, "`{n}` is modified by `{mname}` and also used by its argument", "copy the value first: `const copy = {n}.clone()`".as_str())
                 return false
             }
         }
@@ -614,7 +614,7 @@ impl Globals {
     /// ported. True if so (reported).
     fn builtin_unavailable(mut self, rt: Ty, m: str, span: Span) -> bool {
         if (rt is .String || rt is .Str) && is_str_pieces(m) {
-            self.error("E0200", self.body.file, span, "`{m}()` can only be used as the iterable of `for` in stage0")
+            self.error_help("E0200", self.body.file, span, "`{m}()` can only be used as the iterable of `for` in stage0", "collect the pieces in a `for` loop")
             return true
         }
         if self.builtin_method_unported(rt, m) {

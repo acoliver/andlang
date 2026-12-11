@@ -266,7 +266,7 @@ impl Globals {
         }
         const espan = cexpr(src, self.body.file, e).span
         if ve.kind is .Float(_) || ve.kind is .FloatLit(_) {
-            self.error("E0811", self.body.file, espan, "float literals cannot be used as patterns".to_string())
+            self.error_help("E0811", self.body.file, espan, "float literals cannot be used as patterns".to_string(), "compare in a guard instead: `x if x == 1.5 => ...`")
             return Some(Pat.Wild)
         }
         if !self.unify(vt, t) {
@@ -410,7 +410,7 @@ impl Globals {
                 }
                 if !found {
                     const aspan = pat_span(src.files[self.body.file as usize], src.files[self.body.file as usize].pats.get(alts[k]))
-                    self.error("E0810", self.body.file, aspan, "`{n.name}` is bound in the first alternative but not in this one")
+                    self.error_help("E0810", self.body.file, aspan, "`{n.name}` is bound in the first alternative but not in this one", "every alternative of `|` must bind the same names")
                 }
             }
         }

@@ -143,7 +143,17 @@ impl Globals {
         }
         if !is_iterator {
             const msg = "cannot iterate over `{self.show_ty(src, rt)}` with `for`"
-            self.error("E0401", self.body.file, span, take msg)
+            // The trait is named as the library declares it.
+            const tr = match self.lang.get(role.to_string()) {
+                Some(.Trait(id)) => self.trait_decl_name(src, id),
+                _ => role.to_string(),
+            }
+            const help = match mode {
+                .Borrow => "implement `Iterable` (or `Iterator`) for the type".to_string(),
+                .Mut => "`for ... in mut` needs an implementation of `{tr}`",
+                .Take => "`for ... in take` needs an implementation of `{tr}`",
+            }
+            self.error_help("E0401", self.body.file, span, take msg, help.as_str())
             return None
         }
         match take r {

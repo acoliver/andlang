@@ -83,13 +83,24 @@ impl Globals {
             None => {
                 const what = if s is .Int(_) && tt is .Char { "char".to_string() } else { self.show_ty(src, tt) }
                 const msg = "cannot convert `{self.show_ty(src, self.ty_of(v))}` to `{what}` with `as`"
-                self.error("E0401", file, span, take msg)
+                if s is .Int(_) && tt is .Char {
+                    self.error_help("E0401", file, span, take msg, "only `u8` converts to `char` with `as`; use `char.from_u32(v)`, which returns `char?`")
+                } else {
+                    self.error("E0401", file, span, take msg)
+                }
                 return self.error_expr(span)
             },
         }
         if !wrapping && !lossless {
             const msg = "`{self.show_ty(src, self.ty_of(v))}` cannot be converted to `{tt.name()}` without possible loss"
-            self.error("E0420", file, span, take msg)
+            const help = if s is .Float(_) && tt is .Int(_) {
+                "use `as!` to truncate toward zero (saturating at the limits, NaN to 0)"
+            } else if tt is .Float(_) {
+                "use `as!` to round to the nearest representable value"
+            } else {
+                "use `as!` to truncate or wrap; `as?` (checked) comes with optional types"
+            }
+            self.error_help("E0420", file, span, take msg, help)
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Convert(wrapping, v), tt, span)
@@ -160,7 +171,7 @@ impl Globals {
         }
         if !c_like {
             const msg = "cannot convert `{self.show_ty(src, Ty.Enum(eid))}` to `{t.name()}` with `as`"
-            self.error("E0401", self.body.file, span, take msg)
+            self.error_help("E0401", self.body.file, span, take msg, "only enums with a tag type and no payloads convert to integers: `enum E: u8 \{ ... \}`")
             return self.error_expr(span)
         }
         const tag_ty = self.enums[eid as usize].tag_ty
@@ -170,7 +181,7 @@ impl Globals {
         }
         if !wrapping && !int_lossless(tag_ty, t) {
             const msg = "the tags of `{self.show_ty(src, Ty.Enum(eid))}` are `{tag_ty.name()}`, which cannot be converted to `{t.name()}` without possible loss"
-            self.error("E0420", self.body.file, span, take msg)
+            self.error_help("E0420", self.body.file, span, take msg, "use `as!` to wrap")
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Convert(wrapping, tag), Ty.Int(t), span)
@@ -235,14 +246,16 @@ impl Globals {
             },
         }
         const name = self.body.locals[l as usize].name.clone()
-        const (code, msg) = match self.body.locals[l as usize].kind {
+        const (code, msg, help) = match self.body.locals[l as usize].kind {
             // Any binding that owns its value can be moved out of (D027);
             // only assigning to it again needs `var`.
             .Var | .Const | .Param(.Take) => return self.add_expr(ExprKind.Take(p), ty, span),
-            .Param(_) => ("E0530", "cannot move out of `{name}`, which is borrowed from the caller"),
-            .Ref(_) => ("E0530", "cannot move out of `{name}`, which is a `ref` binding"),
+            .Param(_) => {
+                ("E0530", "cannot move out of `{name}`, which is borrowed from the caller", "copy the value instead, or declare the parameter `take`")
+            },
+            .Ref(_) => ("E0530", "cannot move out of `{name}`, which is a `ref` binding", "a `ref` binding borrows its place; move out of the place itself"),
         }
-        self.error(code, self.body.file, ispan, take msg)
+        self.error_help(code, self.body.file, ispan, take msg, help)
         self.error_expr(span)
     }
 }

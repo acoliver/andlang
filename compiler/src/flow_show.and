@@ -55,7 +55,7 @@ impl Globals {
 
     /// E0530's message for moving out through a pointer, a borrow, a box
     /// or an index.
-    pub fn move_through_message(self, src: Sources, place: Place) -> String {
+    pub fn move_through_message(self, src: Sources, place: Place) -> (String, String) {
         const name = self.show_place(src, place)
         var (through_ref, through_ptr, through_box) = (false, false, false)
         var t = self.root_ty(place.root)
@@ -70,14 +70,16 @@ impl Globals {
             }
             t = self.proj_ty(t, pr)
         }
+        // The message, then the advice.
         if through_ptr {
-            "cannot move out of `{name}`, which is reached through a raw pointer"
+            const help = "move it out with `std.ptr.read(p)`, which leaves the memory to be overwritten"
+            ("cannot move out of `{name}`, which is reached through a raw pointer", help.to_string())
         } else if through_ref {
-            "cannot move out of `{name}`, which is reached through a borrow"
+            ("cannot move out of `{name}`, which is reached through a borrow", "copy or `.clone()` the value, or borrow it where it is needed".to_string())
         } else if through_box {
-            "cannot move out of `{name}`, the contents of a `Box`"
+            ("cannot move out of `{name}`, the contents of a `Box`", "move the whole box, or use `Box.into_inner(take b)`".to_string())
         } else {
-            "cannot move out of `{name}`, an element reached through an index"
+            ("cannot move out of `{name}`, an element reached through an index", "borrow it with `ref x = ...`, or swap or replace the element".to_string())
         }
     }
 }

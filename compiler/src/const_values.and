@@ -15,7 +15,11 @@ impl Globals {
             Some(.Static(i)) => self.eval_static(src, i as usize),
             Some(.Struct(_)) | Some(.Enum(_)) => return Err(Stop.NotPorted("a type used as a constant value", id.span)),
             None => {
-                self.error("E0305", file, id.span, "unknown name `{id.name}`")
+                // A constant is checked on its own: no local is in scope.
+                match self.suggest(id.name.as_str(), false) {
+                    Some(s) => self.error_help("E0305", file, id.span, "unknown name `{id.name}`", "a similar name exists: `{s}`".as_str()),
+                    None => self.error("E0305", file, id.span, "unknown name `{id.name}`"),
+                }
                 return Err(Stop.Reported)
             },
             _ => return Err(Stop.NotConstant(id.span)),

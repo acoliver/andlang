@@ -65,7 +65,7 @@ impl Globals {
             // and test harness compiled with it.
             Some(.Fn(i)) if self.fns[i as usize].decl.file == 0 || (self.fns[i as usize].decl.file >= src.users && self.fns[i as usize].decl.file < src.std_first) => i,
             _ => {
-                self.error("E0001", 0, Span { start: 0, end: 0 }, "no `main` function".to_string())
+                self.error_help("E0001", 0, Span { start: 0, end: 0 }, "no `main` function".to_string(), "add `fn main() \{ ... \}` to the file being run")
                 return None
             },
         }
@@ -77,11 +77,12 @@ impl Globals {
         if self.main_error_ty(ret) is Some(t) && !displayable(t) && f.ret is Some(r) {
             const name = self.ty_name(src, t)
             const span = src.files[d.file as usize].types.get(r).span()
-            self.error("E0703", d.file, span, "`main` returns `Result[(), {name}]`, but `{name}` cannot be displayed")
+            const help = "the error of `main` is printed as `error: \{e\}`; use a displayable type such as `str`"
+            self.error_help("E0703", d.file, span, "`main` returns `Result[(), {name}]`, but `{name}` cannot be displayed", help)
         }
         const ret_ok = ret is .Unit || ret is .Error || self.main_error_ty(ret) is Some(_)
         if !f.params.is_empty() || !ret_ok {
-            self.error("E0004", d.file, f.sig_span, "`main` must have the signature `fn main()`".to_string())
+            self.error_help("E0004", d.file, f.sig_span, "`main` must have the signature `fn main()`".to_string(), "or `fn main() -> Result[(), E]` where `E` can be displayed")
         }
         Some(i)
     }

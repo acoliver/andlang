@@ -114,14 +114,14 @@ impl Globals {
             },
             _ if self.resolve(self.ty_of(c)) is .Error => return self.error_expr(span),
             _ => {
-                self.error("E1004", file, cspan, "the length in `[value; length]` must be a constant".to_string())
+                self.error_help("E1004", file, cspan, "the length in `[value; length]` must be a constant".to_string(), "use a literal or a `const`")
                 return self.error_expr(span)
             },
         }
         const vt = self.resolve(self.ty_of(v))
         if !(vt is .Infer(_)) && !(vt is .Error) && !self.is_copy(src, vt) {
             const msg = "`[value; length]` copies the value, but `{self.show_ty(src, vt)}` is not a copy type"
-            self.error("E0501", file, vspan, take msg)
+            self.error_help("E0501", file, vspan, take msg, "write the elements out, or build the array with a loop")
             return self.error_expr(span)
         }
         const ty = self.tables.array(self.ty_of(v), n)

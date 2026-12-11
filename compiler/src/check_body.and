@@ -59,7 +59,8 @@ impl Globals {
                 const e = if xe.kind is .Block(_) { self.discard_value(e0, xe.span) } else { e0 }
                 if self.is_result(self.ty_of(e)) {
                     const span = cexpr(src, self.body.file, x).span
-                    self.error("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string())
+                    const help = "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`"
+                    self.error_help("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string(), help)
                 }
                 out.push(Stmt.Expr(e))
             },
@@ -116,7 +117,7 @@ impl Globals {
             },
         }
         if !mutable && value is None {
-            self.error("E0503", self.body.file, span, "`const` binding `{name.name}` needs an initializer")
+            self.error_help("E0503", self.body.file, span, "`const` binding `{name.name}` needs an initializer", "declare it with `var` to assign it later")
         }
         const local_ty = if annotated is Some(t) { t } else if value is Some(v) { self.ty_of(v) } else { self.fresh(Class.Any) }
         const id = self.declare_local(name.name.as_str(), name.span, local_ty, kind)
@@ -178,7 +179,11 @@ impl Globals {
             return true
         }
         const msg = "mismatched types: {what} `{self.show_ty(src, expected)}`, found `{self.show_ty(src, actual)}`"
-        self.error("E0401", self.body.file, span, take msg)
+        if self.class_of(actual) is Some(.Int) && self.resolve(expected) is .Float(_) {
+            self.error_help("E0401", self.body.file, span, take msg, "integers do not convert to floats implicitly; write a float literal such as `1.0`")
+        } else {
+            self.error("E0401", self.body.file, span, take msg)
+        }
         false
     }
 
@@ -373,7 +378,7 @@ impl Globals {
                     .Alias(_) => "a type alias".to_string(),
                     .Enum(e) => {
                         const name = self.enums[e as usize].name.clone()
-                        self.error("E0401", self.body.file, id.span, "`{name}` is an enum type, not a value")
+                        self.error_help("E0401", self.body.file, id.span, "`{name}` is an enum type, not a value", "name a variant: `{name}.Variant`".as_str())
                         return self.error_expr(span)
                     },
                     _ => panic("handled above"),
@@ -400,7 +405,7 @@ impl Globals {
         const file = self.body.file
         for n in self.body.cond_names {
             if n == id.name {
-                self.error("E0310", file, id.span, "`{id.name}` is bound by an `is` test and is not in scope here")
+                self.error_help("E0310", file, id.span, "`{id.name}` is bound by an `is` test and is not in scope here", "`is` bindings are visible only in the rest of an `&&` chain and the block it guards")
                 return
             }
         }
@@ -416,7 +421,10 @@ impl Globals {
             self.error("E1106", file, id.span, take msg)
             return
         }
-        self.error("E0305", file, id.span, "unknown name `{id.name}`")
+        match self.suggest(id.name.as_str(), true) {
+            Some(s) => self.error_help("E0305", file, id.span, "unknown name `{id.name}`", "a similar name exists: `{s}`".as_str()),
+            None => self.error("E0305", file, id.span, "unknown name `{id.name}`"),
+        }
     }
 
     /// Whether a jump (`what`, at `span`) to the loop at `loop_index`
@@ -429,7 +437,7 @@ impl Globals {
         if loop_index is Some(i) && i >= barrier {
             return false
         }
-        self.error("E0460", self.body.file, span, "`{what}` cannot leave a `defer` block")
+        self.error_help("E0460", self.body.file, span, "`{what}` cannot leave a `defer` block", "a deferred block runs while its scope is already exiting; it must finish normally")
         true
     }
 

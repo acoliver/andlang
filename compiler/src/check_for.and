@@ -320,13 +320,14 @@ impl Globals {
     /// `char_indices()` loop's pairs.
     pub fn pairs_expected(mut self, src: Sources, pat: Id[AstPat]) {
         const span = pat_span(src.files[self.body.file as usize], src.files[self.body.file as usize].pats.get(pat))
-        self.error("E0401", self.body.file, span, "this loop yields `(index, value)` pairs".to_string())
+        self.error_help("E0401", self.body.file, span, "this loop yields `(index, value)` pairs".to_string(), "bind both: `for (i, x) in ...`")
     }
 
     /// E0401 for a value `for` cannot iterate (stage0's `not_iterable`).
     fn not_iterable(mut self, src: Sources, t: Ty, span: Span) -> ForSource? {
         const msg = "cannot iterate over `{self.show_ty(src, t)}` with `for`"
-        self.error("E0401", self.body.file, span, take msg)
+        const help = "`for` iterates over ranges, arrays, slices, the `chars()`, `bytes()`, `char_indices()`, `split(sep)` and `lines()` of strings, and types that implement `Iterable` or `Iterator`"
+        self.error_help("E0401", self.body.file, span, take msg, help)
         None
     }
 }

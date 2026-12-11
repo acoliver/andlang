@@ -111,7 +111,7 @@ impl Globals {
             const pty = self.subst(src, self.sigs[f as usize].params[first + k].ty, map)
             if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[first + k].name {
                 const msg = "argument label `{l.name}` does not match the parameter `{self.sigs[f as usize].params[first + k].name}`"
-                self.error("E0430", self.body.file, l.span, take msg)
+                self.error_help("E0430", self.body.file, l.span, take msg, "labels must name the parameters in order")
                 ok = false
             }
             ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)

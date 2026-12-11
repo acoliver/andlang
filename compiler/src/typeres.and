@@ -212,7 +212,7 @@ impl Globals {
         }
         if self.is_scoped_in(src, tys[0]) {
             const msg = "`Box` cannot hold `{self.ty_name(src, tys[0])}`, which borrows"
-            self.error("E0611", file, span, take msg)
+            self.error_help("E0611", file, span, take msg, "a box owns its contents and may outlive any borrow; box an owned type such as `String`")
             return Ty.Error
         }
         self.tables.boxed(tys[0])
@@ -252,7 +252,7 @@ impl Globals {
             if self_ty is Some(_) {
                 return self_ty
             }
-            self.error("E0305", file, span, "unknown type `Self`".to_string())
+            self.error_help("E0305", file, span, "unknown type `Self`".to_string(), "`Self` names the type of an `impl` block")
             return Some(Ty.Error)
         }
         if name == "i128" || name == "u128" {
@@ -279,7 +279,8 @@ impl Globals {
             Some(.Enum(e)) => Some(Ty.Enum(e)),
             Some(.Alias(i)) => Some(self.alias_type(src, i, List[Ty].new()[..], file, span)),
             Some(.Trait(_)) => {
-                self.error("E0401", file, span, "`{name}` is a trait, not a type".to_string())
+                const help = "use a generic parameter bounded by the trait: `fn f[T: Trait](x: T)`; trait objects (`dyn`) are not in the core profile"
+                self.error_help("E0401", file, span, "`{name}` is a trait, not a type".to_string(), help)
                 Some(Ty.Error)
             },
             _ => None,

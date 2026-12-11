@@ -40,7 +40,7 @@ impl Globals {
             if k < decl.generics.len() && !self.field_uses(fields[..], params[k]) {
                 ref g = decl.generics[k].name
                 const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
-                self.error("E0701", d.file, g.span, take msg)
+                self.error_help("E0701", d.file, g.span, take msg, "use it in a field, or remove it")
             }
         }
         self.structs[sid].fields = fields
@@ -120,7 +120,7 @@ impl Globals {
             if k < decl.generics.len() && !self.variants_use(eid, params[k]) {
                 ref g = decl.generics[k].name
                 const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
-                self.error("E0701", d.file, g.span, take msg)
+                self.error_help("E0701", d.file, g.span, take msg, "use it in a variant, or remove it")
             }
         }
         self.set_view(prev)
