@@ -288,3 +288,42 @@ fn kernel_emits_freestanding_without_runtime_or_main() {
         );
     }
 }
+
+/// `@interrupt` marks a function as an 8086 interrupt handler: the emitter
+/// gives it the target's interrupt calling convention (OpenWatcom's
+/// `interrupt` keyword), which restores the registers and returns with `iret`
+/// ([unsafe.x86], issue #96). The handler takes no parameters and returns
+/// nothing.
+#[test]
+fn interrupt_emits_the_target_interrupt_convention() {
+    let dir = std::env::temp_dir().join("andlang-c89-interrupt");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("isr.and");
+    std::fs::write(
+        &src,
+        "@interrupt @unchecked
+fn isr() {
+    var x: u8 = 1
+    x = x + 1
+}
+
+@unchecked
+fn main() {
+    isr()
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+
+    // The handler is declared and defined with the `interrupt` keyword and an
+    // empty parameter list, not the hosted C signature.
+    assert!(
+        out.contains("interrupt ") && out.contains("(void)"),
+        "--interrupt output must use the interrupt calling convention with no parameters"
+    );
+    assert!(
+        !out.lines().any(|l| l.contains("interrupt") && l.contains("int main(")),
+        "main must not be an interrupt handler"
+    );
+}

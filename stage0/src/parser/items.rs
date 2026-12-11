@@ -229,6 +229,7 @@ impl Parser {
             test,
             inline,
             cold,
+            interrupt,
         } = attrs;
         let mut item = self.item_inner(start)?;
         item.lang = lang;
@@ -260,6 +261,9 @@ impl Parser {
                 ItemKind::Fn(f) => f.inline = Some(InlineHint::Cold),
                 _ => self.error("E0203", span, "`@cold` applies only to functions"),
             }
+        }
+        if let Some(span) = interrupt {
+            self.apply_interrupt(&mut item, span);
         }
         if let Some(span) = repr_c {
             match &mut item.kind {
@@ -294,6 +298,15 @@ impl Parser {
             }
         }
         Ok(item)
+    }
+
+    /// Apply `@interrupt` to an item ([unsafe.x86]): it marks a function as
+    /// an 8086 interrupt handler, which only a free function can be.
+    fn apply_interrupt(&mut self, item: &mut Item, span: Span) {
+        match &mut item.kind {
+            ItemKind::Fn(f) => f.interrupt = true,
+            _ => self.error("E0203", span, "`@interrupt` applies only to functions"),
+        }
     }
 
     pub(super) fn item_inner(&mut self, start: Span) -> PResult<Item> {
@@ -421,6 +434,7 @@ impl Parser {
             extern_c: false,
             link: None,
             c_abi: false,
+            interrupt: false,
             export: None,
             safe: false,
             params,

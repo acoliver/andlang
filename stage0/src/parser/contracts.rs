@@ -59,6 +59,7 @@ impl Parser {
                 extern_c: false,
                 link: None,
                 c_abi: false,
+                interrupt: false,
                 export: None,
                 safe: false,
                 params: Vec::new(),

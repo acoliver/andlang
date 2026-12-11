@@ -567,6 +567,7 @@ impl<'a> Globals<'a> {
                 .chain(&plan.inherited)
                 .any(|c| c.kind != ast::ContractKind::Ensures),
             inline: f.inline,
+            interrupt: f.interrupt,
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -617,6 +618,7 @@ impl<'a> Globals<'a> {
                 .chain(&plan.inherited)
                 .any(|c| c.kind != ast::ContractKind::Ensures),
             inline: f.inline,
+            interrupt: f.interrupt,
         }
     }
 
@@ -843,5 +845,6 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
         export: None,
         preconditions: false,
         inline: None,
+        interrupt: false,
     }
 }

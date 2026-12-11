@@ -854,6 +854,14 @@ pub(super) fn holds_ref(p: &Program, t: Ty) -> bool {
 }
 
 pub(super) fn signature(p: &Program, f: &Function) -> String {
+    // An `@interrupt` handler ([unsafe.x86]) uses the target's interrupt
+    // calling convention: OpenWatcom's `interrupt` keyword, which saves the
+    // registers the handler may clobber and returns with `iret`. It takes no
+    // parameters and returns nothing; the hardware pushes the flag, CS and IP
+    // (and, on a fault, an error code) onto the stack before the handler runs.
+    if f.interrupt {
+        return format!("static AND_UNUSED interrupt {}(void)", mangle(p, f));
+    }
     let ret = match f.ret {
         Ty::Never => "AND_NORETURN void".to_string(),
         t => c_type(p, t).unwrap_or_else(|| "void".into()),

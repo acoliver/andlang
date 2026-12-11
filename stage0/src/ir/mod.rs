@@ -728,6 +728,10 @@ pub struct Function {
     pub preconditions: bool,
     /// `@inline`, `@inline(never)` or `@cold`: a hint for the C compiler.
     pub inline: Option<crate::ast::InlineHint>,
+    /// `@interrupt`: an 8086 interrupt handler ([unsafe.x86]). The emitter
+    /// gives it the target's interrupt calling convention, which restores the
+    /// registers and returns with `iret`.
+    pub interrupt: bool,
 }
 
 impl Function {

@@ -409,6 +409,9 @@ pub struct FnDecl {
     /// Defined with the C calling convention: `extern "C" fn f() { ... }`
     /// ([ffi.extern]). Its value is an `extern "C" fn` pointer.
     pub c_abi: bool,
+    /// `@interrupt`: an 8086 interrupt handler with the target's interrupt
+    /// calling convention and an `iret` epilogue ([unsafe.x86]).
+    pub interrupt: bool,
     /// The C symbol from `@export("name")`, for a `c_abi` function.
     pub export: Option<Ident>,
     pub safe: bool,
