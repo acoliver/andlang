@@ -1,0 +1,69 @@
+// spec: own.param, own.excl
+// since: v0.09
+// stdout: 8\n8\n8\n7\n7\n8\n
+// A borrowed argument of a copy type is the value the place had when the
+// argument was evaluated: a later argument, the receiver's own exclusive
+// borrow, or a closure the callee runs may write the place, and the
+// callee does not see it. The struct is large on purpose, so that an
+// implementation which passes it by address must still give these
+// results.
+copy struct Large { words: [i64; 16] }
+
+fn first(x: Large, n: i64) -> i64 { x.words[0] + n }
+
+fn bump(mut a: Large) -> i64 {
+    a.words[0] = 5
+    1
+}
+
+impl Large {
+    fn head(self, n: i64) -> i64 { self.words[0] + n }
+
+    fn lower(mut self) -> i64 {
+        self.words[0] = 5
+        1
+    }
+}
+
+struct Holder { big: Large, n: i64 }
+
+impl Holder {
+    fn set(mut self, x: Large) {
+        self.big.words[0] = 0
+        self.big.words[1] = x.words[0]
+    }
+}
+
+copy struct Small { n: i64 }
+
+fn small_first(x: Small, n: i64) -> i64 { x.n + n }
+
+fn small_bump(mut a: Small) -> i64 {
+    a.n = 5
+    1
+}
+
+fn main() {
+    var a = Large { words: [7; 16] }
+    println("{first(a, bump(mut a))}")
+
+    var b = Large { words: [7; 16] }
+    println("{b.head(b.lower())}")
+
+    var c = Large { words: [7; 16] }
+    println("{first(c, { c.words[0] = 5; 1 })}")
+
+    var h = Holder { big: Large { words: [7; 16] }, n: 1 }
+    h.set(h.big)
+    println("{h.big.words[1]}")
+
+    var d = Large { words: [7; 16] }
+    const g = (x: Large) => {
+        d.words[0] = 5
+        x.words[0]
+    }
+    println("{g(d)}")
+
+    var s = Small { n: 7 }
+    println("{small_first(s, small_bump(mut s))}")
+}
