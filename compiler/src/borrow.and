@@ -59,10 +59,11 @@ impl Globals {
     }
 
     /// Reports an error, if none has been reported in this function.
-    pub fn bw_error(mut self, code: str, span: Span, take msg: String) {
+    /// The borrow check's one error for a body, with its advice.
+    pub fn bw_error(mut self, code: str, span: Span, take msg: String, help: str) {
         if self.bw.report && !self.bw.reported {
             self.bw.reported = true
-            self.error(code, self.body.file, span, take msg)
+            self.error_help(code, self.body.file, span, take msg, help)
         }
     }
 

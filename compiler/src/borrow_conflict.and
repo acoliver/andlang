@@ -97,7 +97,13 @@ impl Globals {
             "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
             _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
         }
-        self.bw_error(code, span, take msg)
+        const help = match what {
+            "move" => "use the view for the last time before moving its owner",
+            "assign" => "use the view for the last time before assigning to its owner",
+            "read" => "use the `mut ref` binding for the last time before using its place",
+            _ => "use the view for the last time before the mutable call",
+        }
+        self.bw_error(code, span, take msg, help)
     }
 
     pub fn check_live_expr(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {

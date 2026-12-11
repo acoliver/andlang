@@ -10,7 +10,7 @@
 
 import self.ast.{Ast, BinOp, Expr, Ident, Span, join, new_ast, span}
 import self.lexer.{lex}
-import self.token.{Diag, Kw, StrKind, StrPart, Token, TokenKind}
+import self.token.{Diag, Kw, StrKind, StrPart, Token, TokenKind, clone_opt}
 
 impl PartialEq for Kw {
     fn eq(self, other: Kw) -> bool { self.text() == other.text() }
@@ -366,7 +366,16 @@ impl Parser {
             Some(o) => o,
             None => at,
         }
-        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string() })
+        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string(), help: None })
+    }
+
+    /// An error or warning with advice (stage0's `with_help`).
+    pkg fn error_help(mut self, code: str, at: Span, message: str, help: str) {
+        const s = match self.span_override {
+            Some(o) => o,
+            None => at,
+        }
+        self.diags.push(Diag { code: code.to_string(), start: s.start, end: s.end, message: message.to_string(), help: Some(help.to_string()) })
     }
 
     /// E0200 at the current token: `what` is not yet supported.
@@ -426,7 +435,7 @@ impl Parser {
 
     /// [types.tuple]: tuples have two or more elements.
     pkg fn one_tuple[T](mut self, at: Span) -> T? {
-        self.error("E0203", at, "a tuple has at least two elements")
+        self.error_help("E0203", at, "a tuple has at least two elements", "remove the trailing comma for a parenthesized value; a struct with one field wraps a single value")
         None
     }
 
@@ -586,7 +595,7 @@ impl Parser {
         }
         for d in ldiags {
             const s = if exact { span(d.start + at.start, d.end + at.start) } else { at }
-            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end, message: d.message.clone() })
+            self.diags.push(Diag { code: d.code.clone(), start: s.start, end: s.end, message: d.message.clone(), help: clone_opt(d.help) })
         }
         const saved_toks = drain(mut self.toks)
         const saved_pos = self.pos

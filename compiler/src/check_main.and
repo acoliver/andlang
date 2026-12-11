@@ -463,7 +463,7 @@ fn report(g: Globals, src: Sources) -> i32 {
     for p in problems {
         const f = p.file as usize
         const shown = src.paths[f].as_str()
-        out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str()).as_str())
+        out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str(), p.help).as_str())
     }
     if src.format is .Human && !out.is_empty() {
         eprintln(HUMAN_NOT_PORTED)
@@ -484,10 +484,10 @@ fn remap_derived(g: Globals, src: Sources) -> List[Problem] {
                 if !explained(g, src, k) {
                     ref d = src.derived[k]
                     const message = "in {d.context}: {p.message}"
-                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message })
+                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message, help: clone_opt(p.help) })
                 }
             },
-            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone() }),
+            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone(), help: clone_opt(p.help) }),
         }
     }
     out

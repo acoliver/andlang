@@ -31,7 +31,7 @@ impl Globals {
         self.scan_live_block(src, body, mut live)
         if self.bw.aggregate_limit is Some(span) {
             const msg = "borrow checking exceeded its branch limit for this aggregate".to_string()
-            self.bw_error("E0605", span, take msg)
+            self.bw_error("E0605", span, take msg, "split the aggregate into smaller expressions using local bindings")
         }
     }
 

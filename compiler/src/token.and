@@ -85,8 +85,9 @@ pub struct Diag {
     pub code: String
     pub start: usize
     pub end: usize
-    /// The message; empty for the lexer's, whose messages are not ported.
     pub message: String
+    /// Advice on what to write instead, if the diagnostic has any.
+    pub help: String?
 }
 
 /// A copy of an optional string.

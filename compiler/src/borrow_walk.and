@@ -103,14 +103,14 @@ impl Globals {
     /// A borrow with origins `o` is stored in local `target`.
     pub fn bw_stored(mut self, o: [Origin], target: u32, span: Span) {
         if o_has(o, o_temp()) {
-            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed at the end of the statement".to_string())
+            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed at the end of the statement".to_string(), "store the value in a binding first, and borrow from that binding")
             return
         }
         for x in o {
             if is_local(x) && self.bw.depth[o_id(x) as usize] > self.bw.depth[target as usize] {
                 const s = self.body.locals[o_id(x) as usize].name.clone()
                 const t = self.body.locals[target as usize].name.clone()
-                self.bw_error("E0614", span, "`{t}` borrows from `{s}`, which is destroyed before `{t}`")
+                self.bw_error("E0614", span, "`{t}` borrows from `{s}`, which is destroyed before `{t}`", "declare the borrowed value in the same block as the binding, or earlier")
                 return
             }
         }
@@ -132,7 +132,7 @@ impl Globals {
     }
 
     pub fn bw_static_field_error(mut self, span: Span) {
-        self.bw_error("E0611", span, "a `ref(static) str` field can only hold a string literal or a static".to_string())
+        self.bw_error("E0611", span, "a `ref(static) str` field can only hold a string literal or a static".to_string(), "declare the type `scoped` to hold borrowed strings, or store an owned `String`")
     }
 
     /// The function's result `v` may borrow only from what the derivation
@@ -147,8 +147,8 @@ impl Globals {
             return
         }
         for x in o {
-            if self.bad_return_origin(src, x) is Some(msg) {
-                self.bw_error("E0613", span, take msg)
+            if self.bad_return_origin(src, x) is Some((msg, help)) {
+                self.bw_error("E0613", span, take msg, help.as_str())
                 return
             }
         }
@@ -162,19 +162,21 @@ impl Globals {
                 continue
             }
             const name = self.body.locals[o_id(x) as usize].name.clone()
-            self.bw_error("E0612", span, "this returns a `mut ref` derived from `{name}`, which is not borrowed as `mut`")
+            const help = if name.as_str() == "self" { "declare the method with `mut self`".to_string() } else { "declare the parameter `mut {name}`" }
+            self.bw_error("E0612", span, "this returns a `mut ref` derived from `{name}`, which is not borrowed as `mut`", help.as_str())
             return true
         }
         false
     }
 
     /// Why a returned borrow may not have origin `x`, if it may not.
-    pub fn bad_return_origin(self, src: Sources, x: Origin) -> String? {
+    /// (message, advice).
+    pub fn bad_return_origin(self, src: Sources, x: Origin) -> (String, String)? {
         if x == o_static() {
             return None
         }
         if x == o_temp() {
-            return Some("this returns a borrow of a temporary value".to_string())
+            return Some(("this returns a borrow of a temporary value".to_string(), "the temporary is destroyed when the function returns; return an owned value".to_string()))
         }
         const id = o_id(x)
         ref l = self.body.locals[id as usize]
@@ -186,13 +188,22 @@ impl Globals {
             } else {
                 l.kind is .Param(.Borrow) || l.kind is .Param(.Mut) || self.bw_scoped(src, l.ty)
             }
-            return if allowed { None } else { Some("this returns a borrow of the parameter `{l.name}`") }
+            const help = if self.bw.borrows_first {
+                "this library helper returns borrows from its first parameter only"
+            } else {
+                "a method's returned borrow derives from `self` only ([own.ref.return])"
+            }
+            return if allowed { None } else { Some(("this returns a borrow of the parameter `{l.name}`", help.to_string())) }
         }
         if !(l.kind is .Param(.Take)) || self.bw.has_self {
-            return Some("this returns a borrow of the local `{l.name}`")
+            return Some(("this returns a borrow of the local `{l.name}`", "the local is destroyed when the function returns; return an owned value such as a `String`".to_string()))
         }
         // A `take` parameter of a scoped type passes its borrow along.
-        if self.bw_scoped(src, l.ty) { None } else { Some("this returns a borrow of `{l.name}`, which the function owns") }
+        if self.bw_scoped(src, l.ty) {
+            None
+        } else {
+            Some(("this returns a borrow of `{l.name}`, which the function owns", "the parameter is destroyed when the function returns; return an owned value".to_string()))
+        }
     }
 
     /// A closure's result may borrow from its parameters, from what it
@@ -214,7 +225,7 @@ impl Globals {
             if e.kind is .Block(b) && self.body.blocks.get(b).tail is Some(t) {
                 span = self.body.exprs.get(t).span
             }
-            self.bw_error("E0613", span, take msg)
+            self.bw_error("E0613", span, take msg, "the value is destroyed when the closure returns; return an owned value")
             return
         }
     }

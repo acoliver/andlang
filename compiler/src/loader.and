@@ -51,7 +51,7 @@ fn test_problems(format: Format, paths: [String], texts: [String], files: [Ast],
         foreign_tests(files[k], k, mut problems)
     }
     for p in problems {
-        out.push_str(rendered(format, paths[p.file].as_str(), texts[p.file].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str()).as_str())
+        out.push_str(rendered(format, paths[p.file].as_str(), texts[p.file].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str(), p.help).as_str())
     }
     if out.is_empty() { Ok(()) } else { Err(out) }
 }
@@ -108,7 +108,7 @@ pub fn parse_text(shown: str, body: str, format: Format) -> Result[(Ast, String)
     if !diags.is_empty() {
         var out = String.new()
         for d in diags {
-            out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str()).as_str())
+            out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str(), d.help).as_str())
         }
         return Err(out)
     }
@@ -117,7 +117,7 @@ pub fn parse_text(shown: str, body: str, format: Format) -> Result[(Ast, String)
     var failed = false
     for d in pdiags {
         failed = failed || d.code.as_str().starts_with("E")
-        out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str()).as_str())
+        out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str(), d.help).as_str())
     }
     if failed {
         return Err(out)
@@ -322,7 +322,7 @@ fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, packag
             Err(.UnknownAlias) => {
                 ref root = d.path[0]
                 const message = "no direct dependency alias `{root.name}` in this package"
-                errors.push_str(rendered(format, shown, text, "E0305", root.span.start, root.span.end, message.as_str()).as_str())
+                errors.push_str(rendered(format, shown, text, "E0305", root.span.start, root.span.end, message.as_str(), None).as_str())
             },
             Err(.NotPorted(what)) => return Err(what),
         }

@@ -657,8 +657,7 @@ impl Parser {
         }
         const close = self.bump()
         if fs.is_empty() {
-            self.error("E0203", join(open, close), "a variant payload needs at least one field")
-            const _ = vname
+            self.error_help("E0203", join(open, close), "a variant payload needs at least one field", "write `{vname}` for a variant without payload".as_str())
             return None
         }
         Some(fs)

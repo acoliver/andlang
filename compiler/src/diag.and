@@ -8,10 +8,10 @@
 pub copy enum Format { Human, Short, Json }
 
 /// One diagnostic in `format`: stage0's short line, or its JSON line
-/// (docs/design/tooling.md, version 1). The JSON members stage0 adds
-/// after `help` (`borrow`, `related`, `fixes`) and the help text itself
-/// are not recorded by this compiler yet, so `help` is always null.
-pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, end: usize, message: str) -> String {
+/// (docs/design/tooling.md, version 1), with its advice as `help`. The
+/// members stage0 adds after `help` (`borrow`, `related`, `fixes`) are
+/// not recorded by this compiler yet.
+pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, end: usize, message: str, help: String?) -> String {
     if !(format is .Json) {
         return short(path, text, code, start, message)
     }
@@ -25,7 +25,12 @@ pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, e
     out.push_str(json_text(message).as_str())
     out.push_str(",\"path\":")
     out.push_str(json_text(path).as_str())
-    out.push_str(",\"span\":\{\"start\":{start},\"end\":{end},\"line\":{line},\"column\":{col}\},\"help\":null\}\n".as_str())
+    out.push_str(",\"span\":\{\"start\":{start},\"end\":{end},\"line\":{line},\"column\":{col}\},\"help\":".as_str())
+    match help {
+        Some(h) => out.push_str(json_text(h.as_str()).as_str()),
+        None => out.push_str("null"),
+    }
+    out.push_str("\}\n")
     out
 }
 

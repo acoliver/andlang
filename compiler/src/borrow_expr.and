@@ -41,7 +41,7 @@ impl Globals {
             .Struct(sid, fs) => {
                 for f in fs {
                     if self.structs[sid as usize].fields[f.0 as usize].static_ref && !self.only_static_value(src, f.1) {
-                        self.bw_error("E0611", self.body.exprs.get(f.1).span, "a `ref(static) str` field can only hold a string literal or a static".to_string())
+                        self.bw_error("E0611", self.body.exprs.get(f.1).span, "a `ref(static) str` field can only hold a string literal or a static".to_string(), "declare the type `scoped` to hold borrowed strings, or store an owned `String`")
                     }
                 }
             },
@@ -162,7 +162,7 @@ impl Globals {
             for x in o {
                 if x != o_static() {
                     const name = self.body.locals[id as usize].name.clone()
-                    self.bw_error("E0610", span, "this borrow is stored in `{name}`, which outlives the call")
+                    self.bw_error("E0610", span, "this borrow is stored in `{name}`, which outlives the call", "a `mut` parameter belongs to the caller; it can only hold borrows of static data")
                     return
                 }
             }

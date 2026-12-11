@@ -290,7 +290,7 @@ impl Parser {
         if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) {
             const s = self.espan(side)
             const msg = "`{inner.symbol()}` mixed with `{op.symbol()}` without parentheses"
-            self.error("W0201", s, msg.as_str())
+            self.error_help("W0201", s, msg.as_str(), "add parentheses to make the intended grouping explicit")
         }
     }
 
@@ -621,7 +621,7 @@ impl Parser {
         const e = self.expr()?
         if assign_op(self.tok()).is_some() && (!self.at_nl() || is_continuation(self.tok())) {
             const s = self.tok_span()
-            self.error("E0201", s, "assignment is a statement and cannot be used as a value")
+            self.error_help("E0201", s, "assignment is a statement and cannot be used as a value", "put the assignment in a block: `pattern => \{ x += 1 \}`")
             return None
         }
         if !self.eat_punct(",") && !self.at_punct("}}") {

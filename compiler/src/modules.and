@@ -149,7 +149,7 @@ fn bind_local(src: Sources, from: usize, local: str, span: Span, resolved: bool,
     }
     if conflict {
         const message = "the imported name `{local}` conflicts with another name in this module"
-        errors.push(Problem { code: "E0303".to_string(), file: from as! u32, span, message })
+        errors.push(Problem { code: "E0303".to_string(), file: from as! u32, span, message, help: None })
     } else if resolved {
         bound.push(local.to_string())
     }
@@ -167,13 +167,13 @@ fn find_member(src: Sources, from: usize, target: usize, name: Ident, file: u32)
                 .Private if target != from => "private to its declaring module",
                 _ => return Ok(k),
             }
-            return Err(Problem { code: "E0306".to_string(), file, span: name.span, message: "item `{name.name}` is {reason}" })
+            return Err(Problem { code: "E0306".to_string(), file, span: name.span, message: "item `{name.name}` is {reason}", help: None })
         }
     }
     const label = src.labels[target].as_str()
     const colon = if label.find(":") is Some(c) { c } else { 0 }
     const module = label[colon + 1..label.len()]
-    Err(Problem { code: "E0305".to_string(), file, span: name.span, message: "no item named `{name.name}` in module `{module}`" })
+    Err(Problem { code: "E0305".to_string(), file, span: name.span, message: "no item named `{name.name}` in module `{module}`", help: None })
 }
 
 impl Globals {

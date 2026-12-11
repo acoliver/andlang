@@ -29,7 +29,7 @@ impl Globals {
                 if self.bound_view_of(src, b, owner) is Some(view) {
                     const o = self.body.locals[owner as usize].name.clone()
                     const v = self.body.locals[view as usize].name.clone()
-                    self.bw_error("E0601", span, "`{o}` is passed as `mut` while `{v}` borrows it in the same call")
+                    self.bw_error("E0601", span, "`{o}` is passed as `mut` while `{v}` borrows it in the same call", "use a view of separate storage for the other argument")
                     return
                 }
             }

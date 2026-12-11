@@ -221,7 +221,12 @@ impl Lexer {
     }
 
     pkg fn err(mut self, code: str, start: usize, end: usize, message: str) {
-        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string() })
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: None })
+    }
+
+    /// An error with advice.
+    pkg fn err_help(mut self, code: str, start: usize, end: usize, message: str, help: str) {
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: Some(help.to_string()) })
     }
 
     fn push(mut self, take kind: TokenKind, start: usize, nl: bool) {
@@ -441,7 +446,7 @@ impl Lexer {
         }
         if reserved(word) {
             if word == "let" {
-                self.err("E0108", start, self.pos, "`let` is not an Andlang keyword")
+                self.err_help("E0108", start, self.pos, "`let` is not an Andlang keyword", "use `const` for an immutable binding or `var` for a mutable one")
             } else {
                 self.err("E0104", start, self.pos, "`{word}` is reserved for future use".as_str())
             }

@@ -304,12 +304,14 @@ pub struct AliasInfo {
     pub state: u8
 }
 
-/// A diagnostic of the checker: code, file, span and message.
+/// A diagnostic of the checker: code, file, span and message, and
+/// advice on what to write instead if it has any (stage0's `help`).
 pub struct Problem {
     pub code: String
     pub file: u32
     pub span: Span
     pub message: String
+    pub help: String?
 }
 
 /// A machine-applicable fix for a reported problem: replace `span` of
@@ -475,7 +477,15 @@ impl Globals {
         if self.muted > 0 {
             return
         }
-        self.problems.push(Problem { code: code.to_string(), file, span, message })
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help: None })
+    }
+
+    /// An error or warning with advice (stage0's `with_help`).
+    pub fn error_help(mut self, code: str, file: u32, span: Span, take message: String, help: str) {
+        if self.muted > 0 {
+            return
+        }
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help: Some(help.to_string()) })
     }
 
     /// An error with a machine-applicable fix: `replacement` for `at`.
