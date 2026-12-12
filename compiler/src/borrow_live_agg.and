@@ -165,6 +165,7 @@ impl Globals {
         }
         const start = self.bw.capture_slots
         self.bw.capture_slots += values.len()
+        const use_depth = self.bw.pending_view_uses.len()
         var later_use: Span? = if self.bw.report && !self.bw.reported { Some(self.espan(consumer)) } else { None }
         for v in values {
             if !self.falls_through_expr(v, false) {
@@ -191,6 +192,7 @@ impl Globals {
         }
         self.cap_split_off(start)
         self.bw.capture_slots = start
+        self.bw.pending_view_uses.truncate(use_depth)
     }
 
     fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, later_use: Span?, mut live: List[LiveUse]) {
@@ -204,7 +206,17 @@ impl Globals {
             }
             return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v)), later_use))
         }
-        self.add_local(mut live, self.retained_view_local(src, v))
+        const id = match self.retained_view_local(src, v) {
+            Some(id) => id,
+            None => return,
+        }
+        // The consumer uses a view binding it names after every value.
+        ref x = self.body.exprs.get(v)
+        const named = x.kind is .Local(local) && local == id
+        if named && later_use is Some(span) {
+            self.bw.pending_view_uses.push((id, span))
+        }
+        live_add(mut live, LiveUse.Local(id))
     }
 
     pub fn scan_captured_value(mut self, src: Sources, usage: LiveUse, p: Place, value: Id[Expr], source: Id[Expr]?, mut live: List[LiveUse]) {

@@ -404,7 +404,8 @@ fn without_place(line: &str, key: &str, message: &str) -> String {
 
 /// Whether the self-hosted compiler's JSON diagnostic `new` is stage0's
 /// `old`, or `old` without the one place this compiler does not record
-/// yet: where a borrow held by a named binding is used later.
+/// on every path yet: where a borrow held by a named binding is used
+/// later.
 fn agrees_as_far_as_it_goes(old: &str, new: &str) -> bool {
     let held_by_binding = old.contains(",\"borrow\":{") && !old.contains(",\"binding\":null");
     new == old || (held_by_binding && new == without_place(old, "later_use", "the borrow is used later here"))
@@ -434,9 +435,9 @@ fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
 /// to both compilers, the self-hosted compiler prints stage0's JSON
 /// diagnostics: the same status and the same lines in the same order,
 /// each identical to stage0's. The one exception is where a borrow held
-/// by a named binding is used later, which this compiler does not record
-/// yet: there it leaves the place out and never writes another. The last
-/// count below is the lines that are stage0's in full.
+/// by a named binding is used later, which this compiler does not yet
+/// record on every path: there it leaves the place out and never writes
+/// another. The last count below is the lines that are stage0's in full.
 #[test]
 fn json_diagnostics_agree_on_their_common_members() {
     let root = fixtures::root();
@@ -467,7 +468,7 @@ fn json_diagnostics_agree_on_their_common_members() {
     eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
     assert_eq!(
         (results.len(), lines, whole),
-        (914, 1879, 1590),
+        (914, 1879, 1831),
         "programs, lines, and lines identical in full"
     );
 }

@@ -16,7 +16,9 @@ pub enum Op {
     Join,
     Eval(Id[Expr]),
     Block(Id[Block]),
-    Cleanup(Id[Block]),
+    /// A deferred block, and the one that runs after it, if any does
+    /// something.
+    Cleanup(Id[Block], Id[Block]?),
     /// A match arm's pattern: the locals it binds.
     Bind(List[u32]),
     Initialize(u32),
@@ -157,9 +159,13 @@ impl Globals {
     /// order backwards.
     pub fn cfg_cleanup(self, mut cfg: Cfg, scopes: [Scope], next0: usize) -> usize {
         var next = next0
+        var successor: Id[Block]? = None
         for s in scopes {
             for d in self.scope_defers(s) {
-                next = self.cfg_node(mut cfg, Op.Cleanup(d), edges(next))
+                next = self.cfg_node(mut cfg, Op.Cleanup(d, successor), edges(next))
+                if !self.does_nothing(d) {
+                    successor = Some(d)
+                }
             }
         }
         next
@@ -329,5 +335,5 @@ impl Globals {
 
 /// A placeholder left where a plan was moved out.
 pub fn dummy_path() -> CleanupPath {
-    CleanupPath { scopes: List.new(), result: JumpResult.Parts(List.new()), jump: Jump.Return }
+    CleanupPath { scopes: List.new(), result: JumpResult.Parts(List.new()), operand: None, jump: Jump.Return }
 }

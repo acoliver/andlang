@@ -10,10 +10,11 @@
 // borrow was created and used later. The port keeps where a borrow was
 // created (a use's own span, or the capture of its binding, loop or
 // split input) and where a use that is not a binding is used later
-// (`later_use`). The pending view uses, which say where a binding's
-// borrow is used later, are not kept yet, so a diagnostic leaves that
-// place out (borrow_conflict.and `conflict_note`). None of it decides
-// which error is reported. Paths
+// (`later_use`), and the pending view uses, which say where a binding's
+// borrow is used later (borrow_evidence.and). Statements scanned as part
+// of a graph of exits (borrow_cfg.and) are not yet told what runs after
+// them, so a diagnostic there can leave that place out. None of it
+// decides which error is reported. Paths
 // stage0 plans separately (borrow_guard.and) are not ported yet.
 
 import self.ast.{Span}
@@ -64,7 +65,7 @@ impl Globals {
         } else if tail is Some(t) {
             self.scan_tail_with_registered_defers(src, b, t, mut live)
         }
-        self.scan_statements(src, self.whole(b), skip_defers, mut live)
+        self.scan_statements(src, self.whole(b), skip_defers, tail, mut live)
     }
 
     /// A borrowed result carried out of a nested block in the tail.
@@ -242,7 +243,7 @@ impl Globals {
         if operand is Some(v) && self.bw_scoped(src, self.ety(v)) && self.crosses_registered_defer(jump) {
             const none = List[Scope].new()
             if self.jump_result(src, operand, none[..]) is Some(result) {
-                return self.scan_cleanup_path(src, CleanupPath { scopes: List.new(), result, jump }, mut live)
+                return self.scan_cleanup_path(src, CleanupPath { scopes: List.new(), result, operand, jump }, mut live)
             }
         }
         const no_uses = List[LiveUse].new()

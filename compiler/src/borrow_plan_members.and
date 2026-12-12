@@ -35,7 +35,7 @@ impl Globals {
     fn append_block_members(self, b: Id[Block], tail: Id[Expr], mut out: List[Member]) {
         const s = self.whole(b)
         if s.end > 0 {
-            out.push(Member.Enter(s))
+            out.push(Member.Enter(s, tail))
         }
         self.append_members(tail, mut out)
         if s.end > 0 {
@@ -377,9 +377,9 @@ impl Globals {
             .BoxAddress(owner, span) => parts.push(Part.BoxAddress(owner, span)),
             .RefAddress(id) => parts.push(Part.RefAddress(id)),
             .Invoke(call) => parts.push(Part.Invoke(call)),
-            .Enter(s) => {
+            .Enter(s, tail) => {
                 if self.scope_falls_through(s) {
-                    parts.push(Part.Prefix(s))
+                    parts.push(Part.Prefix(s, tail))
                 } else {
                     const exits = match self.statement_exits(src, s, scopes[..]) {
                         Some(e) => e,

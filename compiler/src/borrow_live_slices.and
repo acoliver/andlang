@@ -24,7 +24,16 @@ impl Globals {
             if self.bw.reported {
                 return
             }
+            // The index expression uses the view once the index has run.
+            const used = self.bw.report && self.falls_through_expr(index, false)
+            if used {
+                const at = self.espan(e)
+                self.bw.pending_view_uses.push((id, at))
+            }
             self.scan_live_result(src, index, mut live)
+            if used {
+                const _ = self.bw.pending_view_uses.pop()
+            }
             if !self.bw.reported {
                 self.scan_live_result(src, base, mut live)
             }
@@ -110,7 +119,21 @@ impl Globals {
         }
         // The saved base still points into its owner while the bounds run.
         live_add(mut live, LiveUse.Local(id))
+        const (lo, hi) = self.slice_bounds(view)
+        var used = self.bw.report
+        for b in [lo, hi] {
+            if b is Some(x) && !self.falls_through_expr(x, false) {
+                used = false
+            }
+        }
+        if used {
+            const at = self.espan(view)
+            self.bw.pending_view_uses.push((id, at))
+        }
         self.scan_slice_bounds(src, view, mut live)
+        if used {
+            const _ = self.bw.pending_view_uses.pop()
+        }
         if !self.bw.reported {
             self.scan_live_result(src, base, mut live)
         }

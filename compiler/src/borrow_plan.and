@@ -145,7 +145,8 @@ pub enum Part {
     BoxAddress(u32, Span),
     RefAddress(u32),
     Cleanup(Scope),
-    Prefix(Scope),
+    /// A block's statements and the tail that runs after them.
+    Prefix(Scope, Id[Expr]),
     Discard(Box[JumpResult]),
     /// The condition, the jump, and whether it exits when true.
     ConditionalExit(Id[Expr], Box[JumpArm], bool),
@@ -171,6 +172,8 @@ pub enum JumpResult {
 pub struct CleanupPath {
     pub scopes: List[Scope]
     pub result: JumpResult
+    /// The jump's operand, for the evidence of what it reads first.
+    pub operand: Id[Expr]?
     pub jump: Jump
 }
 
@@ -258,7 +261,7 @@ pub copy enum Member {
     BoxAddress(u32, Span),
     RefAddress(u32),
     /// Entering a block's statements before its tail.
-    Enter(Scope),
+    Enter(Scope, Id[Expr]),
     Leave(Scope),
 }
 

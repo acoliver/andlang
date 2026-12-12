@@ -98,11 +98,11 @@ in the same order and with the same exit status, and a driver error
 (a file that cannot be read or written) as the same object with a null
 span, and the same `help`. After `help` it writes the `borrow`,
 `related` and `fixes` members described below as stage0 does, with one
-place left out because it does not record it yet: where a borrow held
-by a named binding is used later. It never writes a place stage0 does
-not. Measured on the fixtures of `tests/compile_fail` and `tests/check`
+place left out in some programs because it does not record it there
+yet: where a borrow held by a named binding is used later. It never
+writes a place stage0 does not. Measured on the fixtures of `tests/compile_fail` and `tests/check`
 that apply to both compilers: 914 programs and 1,879 diagnostics, of
-which 1,590 are stage0's line in full and 289 lack only that place
+which 1,831 are stage0's line in full and 48 lack only that place
 (`stage0/tests/module_parity.rs` requires each line to be stage0's or
 stage0's without that place, and pins the counts). Advice that no
 fixture reaches is not covered by that

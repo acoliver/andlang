@@ -86,7 +86,8 @@ impl Globals {
         match take op {
             .Join | .Destination(_) => {},
             .Eval(e) => self.scan_live_result(src, e, mut live),
-            .Block(b) | .Cleanup(b) => self.scan_live_block(src, b, mut live),
+            .Block(b) => self.scan_live_block(src, b, mut live),
+            .Cleanup(b, successor) => self.scan_cleanup_block(src, b, successor, mut live),
             .Bind(binds) => kill_binds(binds[..], mut live),
             .Initialize(id) => {
                 const _ = live_remove(mut live, LiveUse.Local(id))
@@ -98,13 +99,13 @@ impl Globals {
                 self.scan_live_store(src, p, span, mut live)
             },
             .BindReference(id, p) => self.bind_live_reference(src, id, p, mut live),
-            .Statements(s) => self.scan_statements(src, s, true, mut live),
+            .Statements(s) => self.scan_statements(src, s, true, None, mut live),
             .StatementSuffix(s, k) => {
                 const base = self.bw.enclosing_defers.len()
                 for d in self.scope_defers(Scope { block: s.block, start: s.start, end: k }) {
                     self.bw.enclosing_defers.push(d)
                 }
-                self.scan_statements(src, Scope { block: s.block, start: k, end: s.end }, true, mut live)
+                self.scan_statements(src, Scope { block: s.block, start: k, end: s.end }, true, None, mut live)
                 self.bw.enclosing_defers.truncate(base)
             },
             .JumpCleanup(j, uses) => self.seed_cleanup_jump(src, j, uses[..], mut live),

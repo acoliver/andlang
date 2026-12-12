@@ -42,6 +42,10 @@ impl Globals {
             }
         }
         const later_use = self.call_later_use(call, args)
+        const use_depth = self.bw.pending_view_uses.len()
+        if later_use is Some(span) {
+            self.record_pending_call_uses(src, span, args)
+        }
         // Distinct slots keep repeated borrows of one owner independent.
         const start = self.bw.capture_slots
         self.bw.capture_slots += args.len()
@@ -63,6 +67,23 @@ impl Globals {
         }
         self.cap_split_off(start)
         self.bw.capture_slots = start
+        self.bw.pending_view_uses.truncate(use_depth)
+    }
+
+    /// The call at `span` uses each view binding passed to it by name
+    /// (stage0's `record_pending_call_uses`).
+    fn record_pending_call_uses(mut self, src: Sources, span: Span, args: [CallArg]) {
+        for a in args {
+            const v = match a {
+                .Borrow(v) | .Take(v) => v,
+                _ => continue,
+            }
+            ref x = self.body.exprs.get(v)
+            const named = if x.kind is .Local(id) { Some(id) } else { None }
+            if named is Some(id) && self.retained_view_arg(src, a) == Some(id) {
+                self.bw.pending_view_uses.push((id, span))
+            }
+        }
     }
 
     /// Where a call uses the views its arguments capture: the call, if

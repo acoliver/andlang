@@ -1,0 +1,433 @@
+// Where a view binding is used later, for the notes of a live-borrow
+// conflict (stage0/src/borrow/live/blocks/cleanup.rs, and blocks.rs
+// `statement_use_inputs` through `record_statement_uses`). The scan
+// runs backwards, so when it reaches a statement it already knows the
+// inputs that the code after it evaluates first on every path. Those are
+// kept as pending view uses (`bw.pending_view_uses`), and a conflict
+// found in the statement cites the nearest one. None of this decides
+// whether there is a conflict.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Expr, Block, Stmt, CallArg}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_add}
+import self.borrow_plan.{Scope}
+import self.borrow_ir.{place_indices}
+import self.borrow_shape.{scalar, scalar_call_result, part_values}
+
+/// The view bindings an input reads, and where the input is.
+pub struct InputUse {
+    pub reads: List[LiveUse]
+    pub span: Span
+}
+
+impl Globals {
+    /// The inputs evaluated on entry to `e`, in order, before anything in
+    /// it can jump away; whether all of `e` was covered, so that what
+    /// follows it is reached (stage0's `collect_entry_input_uses`).
+    pub fn collect_entry_input_uses(self, src: Sources, e: Id[Expr], mut uses: List[InputUse]) -> bool {
+        ref x = self.body.exprs.get(e)
+        // Only the inputs evaluated before a loop can start iterating.
+        const test = match x.kind {
+            .For(_, _, start, end, _, _) => {
+                const bounds = [start, end]
+                const _ = self.collect_ordered_input_uses(src, bounds[..], mut uses)
+                return false
+            },
+            .ForEach(_, _, _, it, _) => match it {
+                .Chars(t) | .Bytes(t) | .CharIndices(t) | .Lines(t) => t,
+                .Split(t, sep) => {
+                    const inputs = [t, sep]
+                    const _ = self.collect_ordered_input_uses(src, inputs[..], mut uses)
+                    return false
+                },
+                .Elems(p, _, source) => {
+                    self.element_input_uses(src, p, source, mut uses)
+                    return false
+                },
+            },
+            .While(_, cond, _) => cond,
+            _ => return self.collect_non_loop_input_uses(src, e, mut uses),
+        }
+        self.collect_test_input_uses(src, test, mut uses)
+        false
+    }
+
+    /// `collect_entry_input_uses` of each input in turn: one that may not
+    /// finish blocks the evidence of those after it.
+    pub fn collect_ordered_input_uses(self, src: Sources, inputs: [Id[Expr]], mut uses: List[InputUse]) -> bool {
+        for input in inputs {
+            if !self.collect_entry_input_uses(src, input, mut uses) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn collect_non_loop_input_uses(self, src: Sources, input: Id[Expr], mut uses: List[InputUse]) -> bool {
+        if self.nested_block(input) is Some(b) {
+            return self.collect_block_entry_uses(src, b, mut uses)
+        }
+        var reads = List[LiveUse].new()
+        if self.collect_view_reads(src, input, mut reads) {
+            if !reads.is_empty() {
+                uses.push(InputUse { reads, span: self.espan(input) })
+            }
+            return true
+        }
+        self.collect_composite_input_uses(src, input, mut uses)
+    }
+
+    /// An input that selects or is built from parts: the parts that are
+    /// certain to run, in evaluation order.
+    fn collect_composite_input_uses(self, src: Sources, input: Id[Expr], mut uses: List[InputUse]) -> bool {
+        ref x = self.body.exprs.get(input)
+        const finishes = !(x.ty == Ty.Never)
+        match x.kind {
+            .If(_, _, _) | .Match(_, _, _) | .Is(_, _, _) => self.collect_selected_input_uses(src, input, mut uses),
+            .Binary(op, l, r) => {
+                if op is .And || op is .Or {
+                    return self.collect_selected_input_uses(src, input, mut uses)
+                }
+                const sides = [l, r]
+                scalar(self.ety(l)) && scalar(self.ety(r)) && self.collect_ordered_input_uses(src, sides[..], mut uses) && finishes
+            },
+            .Array(es) | .Tuple(es) => self.collect_ordered_input_uses(src, es[..], mut uses) && finishes,
+            .Unary(_, v) | .Convert(_, v) => scalar(x.ty) && scalar(self.ety(v)) && self.collect_entry_input_uses(src, v, mut uses),
+            .Call(_, args) | .GenericCall(_, _, args) => scalar_call_result(x.ty) && self.collect_scalar_call_args(src, args[..], mut uses),
+            .CallValue(callee, args) => {
+                scalar_call_result(x.ty) && self.collect_entry_input_uses(src, callee, mut uses) && self.collect_scalar_call_args(src, args[..], mut uses)
+            },
+            .FloatCall(_, vs) | .StrCall(_, vs) => self.collect_ordered_input_uses(src, vs[..], mut uses) && finishes,
+            .Field(_, _) | .Index(_, _) | .Slice(_, _, _, _) => self.collect_projection_inputs(src, input, mut uses),
+            .Intrinsic(name, args) => {
+                if name == "SliceContains" && args.len() == 2 && args[0] is .Borrow(base) && args[1] is .Borrow(needle) {
+                    const pair = [base, needle]
+                    return self.collect_ordered_input_uses(src, pair[..], mut uses) && finishes
+                }
+                false
+            },
+            // Even a zero-length array evaluates its operand once.
+            .Repeat(v, _) => self.collect_entry_input_uses(src, v, mut uses) && finishes,
+            .Struct(_, fs) | .Variant(_, _, fs) => {
+                var vs = List[Id[Expr]].new()
+                for f in fs {
+                    vs.push(f.1)
+                }
+                self.collect_ordered_input_uses(src, vs[..], mut uses) && finishes
+            },
+            .Format(parts) | .Print(_, parts) => self.collect_ordered_input_uses(src, part_values(parts[..])[..], mut uses),
+            .Panic(parts) => {
+                const _ = self.collect_ordered_input_uses(src, part_values(parts[..])[..], mut uses)
+                false
+            },
+            .Return(Some(v)) | .Break(_, Some(v)) | .Exit(v) => {
+                self.collect_test_input_uses(src, v, mut uses)
+                false
+            },
+            _ => false,
+        }
+    }
+
+    /// Selection evaluates the selector, but no one arm is guaranteed.
+    fn collect_selected_input_uses(self, src: Sources, input: Id[Expr], mut uses: List[InputUse]) -> bool {
+        self.collect_test_input_uses(src, input, mut uses)
+        self.falls_through_expr(input, false)
+    }
+
+    /// The inputs of what `input` evaluates before it selects a branch.
+    fn collect_test_input_uses(self, src: Sources, input0: Id[Expr], mut uses: List[InputUse]) {
+        var input = input0
+        loop {
+            ref x = self.body.exprs.get(input)
+            input = match x.kind {
+                .Binary(op, first, _) if op is .And || op is .Or => first,
+                .Is(first, _, _) => first,
+                .If(cond, _, _) => cond,
+                .Match(scrutinee, _, _) => scrutinee,
+                _ => break,
+            }
+        }
+        const _ = self.collect_entry_input_uses(src, input, mut uses)
+    }
+
+    fn collect_projection_inputs(self, src: Sources, input: Id[Expr], mut uses: List[InputUse]) -> bool {
+        ref x = self.body.exprs.get(input)
+        const finishes = !(x.ty == Ty.Never)
+        match x.kind {
+            .Field(_, _) => {
+                if !scalar(x.ty) {
+                    return false
+                }
+                match self.place_of(input) {
+                    Some(p) => self.owned_or_inline_place(src, p) && self.collect_place_index_uses(src, p, mut uses),
+                    None => self.collect_entry_input_uses(src, self.outermost_field_base(input), mut uses),
+                }
+            },
+            .Index(base, index) => {
+                const pair = [base, index]
+                if self.ety(base) is .Slice(_) {
+                    return self.collect_ordered_input_uses(src, pair[..], mut uses) && finishes
+                }
+                if !self.plain_array_read(src, base, x.ty) {
+                    return false
+                }
+                match self.place_of(input) {
+                    // The indices of owned storage; the base is not read as a value.
+                    Some(p) => {
+                        const owned = self.storage_root(src, p, false) is Some(_) || (scalar(x.ty) && self.owned_projection(src, p))
+                        owned && self.collect_place_index_uses(src, p, mut uses)
+                    },
+                    // A temporary array is evaluated before its index.
+                    None => self.collect_ordered_input_uses(src, pair[..], mut uses) && finishes,
+                }
+            },
+            .Slice(base, lo, hi, _) => self.collect_slice_inputs(src, base, lo, hi, finishes, mut uses),
+            _ => false,
+        }
+    }
+
+    fn collect_slice_inputs(self, src: Sources, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, finishes: bool, mut uses: List[InputUse]) -> bool {
+        const bt = self.ety(base)
+        const array = bt is .Array(_)
+        var inputs = List[Id[Expr]].new()
+        if bt is .Str || bt == Ty.String || bt is .Slice(_) {
+            inputs.push(base)
+        } else if array {
+            const p = match self.place_of(base) {
+                Some(p) => p,
+                None => return false,
+            }
+            if !self.owned_or_inline_place(src, p) {
+                return false
+            }
+            place_indices(p, mut inputs)
+        } else {
+            return false
+        }
+        for b in [lo, hi] {
+            if b is Some(y) {
+                inputs.push(y)
+            }
+        }
+        self.collect_ordered_input_uses(src, inputs[..], mut uses) && (array || finishes)
+    }
+
+    fn collect_place_index_uses(self, src: Sources, p: Place, mut uses: List[InputUse]) -> bool {
+        var xs = List[Id[Expr]].new()
+        place_indices(p, mut xs)
+        self.collect_ordered_input_uses(src, xs[..], mut uses)
+    }
+
+    fn owned_or_inline_place(self, src: Sources, p: Place) -> bool {
+        self.storage_root(src, p, false) is Some(_) || self.owned_projection(src, p)
+    }
+
+    fn outermost_field_base(self, e0: Id[Expr]) -> Id[Expr] {
+        var e = e0
+        loop {
+            ref x = self.body.exprs.get(e)
+            e = match x.kind {
+                .Field(b, _) => b,
+                _ => break,
+            }
+        }
+        e
+    }
+
+    /// Stops at an argument whose evaluation or retained borrow is not
+    /// modelled here.
+    fn collect_scalar_call_args(self, src: Sources, args: [CallArg], mut uses: List[InputUse]) -> bool {
+        for a in args {
+            const v = match a {
+                .Borrow(v) | .Take(v) => v,
+                _ => return false,
+            }
+            if !scalar(self.ety(v)) || !self.collect_entry_input_uses(src, v, mut uses) {
+                return false
+            }
+        }
+        true
+    }
+}
+
+impl Globals {
+    /// The entry inputs of block `b`; whether the whole block was
+    /// covered, so that a caller can go on past it.
+    fn collect_block_entry_uses(self, src: Sources, b: Id[Block], mut uses: List[InputUse]) -> bool {
+        for input in self.block_witness_inputs(src, b) {
+            const e = match input {
+                Some(e) => e,
+                None => return false,
+            }
+            if !self.collect_entry_input_uses(src, e, mut uses) {
+                return false
+            }
+        }
+        true
+    }
+
+    /// The inputs block `b` evaluates, in order; None where what it
+    /// evaluates next is not modelled as a sequence of inputs.
+    fn block_witness_inputs(self, src: Sources, b: Id[Block]) -> List[Id[Expr]?] {
+        ref blk = self.body.blocks.get(b)
+        var out = List[Id[Expr]?].new()
+        var deferred = false
+        for s in blk.stmts {
+            match s {
+                // Neither a declaration without a value nor registering a
+                // defer evaluates an input.
+                .Defer(_) => { deferred = true },
+                .Let(_, None) => {},
+                .Let(_, Some(v)) | .Expr(v) => out.push(Some(v)),
+                .Assign(p, v) | .CompoundAssign(p, _, v, _) => {
+                    if self.storage_root(src, p, false) is None {
+                        out.push(None)
+                        continue
+                    }
+                    // The value runs before the target's indices and the store.
+                    out.push(Some(v))
+                    var xs = List[Id[Expr]].new()
+                    place_indices(p, mut xs)
+                    for i in xs {
+                        out.push(Some(i))
+                    }
+                },
+                .LetRef(_, p) => {
+                    out.push(first_reference_index(p))
+                    // The rest of the reference's place is not modelled.
+                    out.push(None)
+                },
+            }
+        }
+        if blk.tail is Some(t) {
+            out.push(Some(t))
+        }
+        // No evidence passes the block's deferred cleanup.
+        if deferred {
+            out.push(None)
+        }
+        out
+    }
+
+    /// The first input scope `s` evaluates, or `fallback` if it evaluates
+    /// none (stage0's `first_entry_input`).
+    pub fn first_entry_input(self, s: Scope, fallback: Id[Expr]?) -> Id[Expr]? {
+        ref blk = self.body.blocks.get(s.block)
+        for k in s.start..s.end {
+            match blk.stmts[k] {
+                .Defer(_) => {},
+                .Let(_, None) => {},
+                .Let(_, Some(v)) | .Expr(v) => return Some(v),
+                // An assignment evaluates its value before its target.
+                .Assign(_, v) | .CompoundAssign(_, _, v, _) => return Some(v),
+                .LetRef(_, p) => return first_reference_index(p),
+            }
+        }
+        fallback
+    }
+
+    /// The inputs of a loop over the elements of `p`, whose source
+    /// expression is at `source`.
+    fn element_input_uses(self, src: Sources, p: Place, source: Span?, mut uses: List[InputUse]) {
+        var own = List[InputUse].new()
+        var xs = List[Id[Expr]].new()
+        place_indices(p, mut xs)
+        const indices_finish = self.collect_ordered_input_uses(src, xs[..], mut own)
+        if self.storage_root(src, p, false) is None {
+            own.clear()
+        }
+        // Index reads before it stay valid even if the source is never formed.
+        if indices_finish && source is Some(span) {
+            var reads = List[LiveUse].new()
+            for id in self.element_source_reads(src, p) {
+                live_add(mut reads, LiveUse.Local(id))
+            }
+            own.push(InputUse { reads, span })
+        }
+        for u in take own {
+            uses.push(take u)
+        }
+    }
+
+    /// What statement `s` reads on entry; whether the evidence recorded
+    /// for what follows it still holds before it.
+    pub fn collect_statement_uses(self, src: Sources, s: Stmt, mut uses: List[InputUse]) -> bool {
+        if !self.bw.report {
+            return false
+        }
+        match s {
+            .Expr(e) | .Let(_, Some(e)) => self.collect_entry_input_uses(src, e, mut uses),
+            .Assign(p, v) | .CompoundAssign(p, _, v, _) => {
+                if self.storage_root(src, p, false) is None {
+                    return false
+                }
+                var xs = List[Id[Expr]].new()
+                xs.push(v)
+                place_indices(p, mut xs)
+                self.collect_ordered_input_uses(src, xs[..], mut uses)
+            },
+            .LetRef(_, p) => {
+                if first_reference_index(p) is Some(i) {
+                    const _ = self.collect_entry_input_uses(src, i, mut uses)
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+
+    /// Records the collected uses, the first one last, so that the
+    /// nearest is found first; `uses` is left empty.
+    pub fn record_prefix_uses(mut self, mut uses: List[InputUse]) {
+        loop {
+            const Some(u) = uses.pop() else { break }
+            for r in u.reads {
+                if r is .Local(id) {
+                    self.bw.pending_view_uses.push((id, u.span))
+                }
+            }
+        }
+    }
+
+    /// A deferred block, scanned knowing what the block that runs after
+    /// it (`successor`) reads first (stage0's `scan_cleanup_block`).
+    pub fn scan_cleanup_block(mut self, src: Sources, block: Id[Block], successor: Id[Block]?, mut live: List[LiveUse]) {
+        const depth = self.bw.pending_view_uses.len()
+        if self.bw.report && successor is Some(next) {
+            var uses = List[InputUse].new()
+            // No successor read is attached if this block could bypass it.
+            if self.collect_block_entry_uses(src, block, mut uses) {
+                uses.clear()
+                const _ = self.collect_block_entry_uses(src, next, mut uses)
+                self.record_prefix_uses(mut uses)
+            }
+        }
+        self.scan_live_block(src, block, mut live)
+        self.bw.pending_view_uses.truncate(depth)
+    }
+
+    /// Whether a deferred block does nothing: it can neither bypass a
+    /// read nor supply one.
+    pub fn does_nothing(self, b: Id[Block]) -> bool {
+        ref blk = self.body.blocks.get(b)
+        blk.stmts.is_empty() && blk.tail is None
+    }
+}
+
+/// The index a reference to `p` evaluates first, if its place starts at
+/// a local and reaches an index through fields only.
+pub fn first_reference_index(p: Place) -> Id[Expr]? {
+    if !(p.root is .Local(_)) {
+        return None
+    }
+    for pr in p.path {
+        match pr {
+            .Field(_) => {},
+            .Index(i, _) => return Some(i),
+            .Deref => return None,
+        }
+    }
+    None
+}
