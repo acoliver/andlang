@@ -144,6 +144,14 @@ typedef struct { and_location caller, library; } and_panic_site;
  * panic path, so an empty name is enough to satisfy the initializer. */
 static const char AND_FILE[] = "";
 
+/* Bounds-checked index: a kernel has nowhere to report an out-of-bounds
+ * access, so this is the identity. The caller supplies well-formed indices. */
+static AND_UNUSED size_t and_index(size_t i, size_t len, and_panic_site site) {
+    (void)len;
+    (void)site;
+    return i;
+}
+
 #define AND_KERNEL_CHECKED(S, T, UT, SIGNED, MINV)                                       \
     static AND_UNUSED T and_div_##S(T a, T b, and_panic_site site) {                      \
         (void)site;                                                                      \
