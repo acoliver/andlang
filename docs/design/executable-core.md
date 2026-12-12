@@ -2,11 +2,11 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 554 of the 567 applicable run fixtures** give the
+in slices. **Progress: 560 of the 567 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 13 are not
-interpreted (7 refused, and the 6 `andlang test` fixtures, which the
-interpreter does not run yet), and none differs. Implemented so far:
+(`stage0/tests/interpreter.rs` asserts the exact count); 7 are refused, and none
+of the others differs. The count includes the six `andlang test`
+fixtures, compared with `test --interp`. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `char`, `str`, `String`, and tuples, arrays, views and structs of them
@@ -845,9 +845,16 @@ headers. Required families:
   are an explicit non-passing bucket. Use trusted summaries/scripts only
   when tied to concrete provider behavior, never to fixture path/output.
 
-For `andlang test --interp`, use the same generated dispatch/filter/status as
-`testgen.and`, running each guest test in an isolated interpreter child
-process. `should_panic` observes the existing test boundary; the guest never
+`andlang test --interp` uses the same generated dispatch, selection and
+reporting as `test`. The listing and each selected test run in separate
+`interp --test` workers; each reloads and checks the sources, which must
+stay unchanged for the run. The listing reports compile diagnostics once.
+Only the generated module's two argument declarations can use the guest
+argv bindings outside `std`. The interpreter does not grant bindings to
+user externs by symbol name. A worker tags a guest exit with low byte 3
+so the parent can distinguish it from an interpreter refusal even when
+the guest prints diagnostic-like text. The runner removes that tag.
+`should_panic` observes the existing test boundary; the guest never
 catches or unwinds. A mode runner returning `Outcome` aids unit tests; CLI
 flushes streams and exits. For the eventual `comptime` job of [sem.interp],
 reuse the stepper with a const-only primitive/call whitelist, no ambient I/O,

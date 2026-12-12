@@ -60,24 +60,27 @@ fn refused(out: &std::process::Output) -> bool {
     out.status.code() == Some(3) && last.is_some_and(|line| line.starts_with(b"not yet ported: "))
 }
 
-/// Runs a run fixture with `interp` and, unless the interpreter refuses
-/// it, compiled with `run`: both must give the fixture's output and status,
+/// Compare `interp` with `run`, or `test --interp` with `test`. Both
+/// engines must give the fixture's output and status unless refused,
 /// and exactly the same bytes as each other ([sem.diff]).
 fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
     let h = fixtures::headers(p).unwrap_or_else(|e| panic!("{}: {e}", fixtures::rel(p)));
     if !fixtures::applies_at(&h, fixtures::SELF_HOSTED) {
         return None;
     }
-    if h.test_command {
-        // `andlang test --interp` is a later slice.
-        return Some(Interpreted::Pending);
-    }
     let command = || {
         let mut c = Command::new(compiler());
         c.current_dir(fixtures::root()).env("ANDLANG_CACHE_DIR", cache);
         c
     };
-    let interp = match fixtures::observe_within(command(), "interp", p, &h, INTERP_LIMIT) {
+    let mut interpreted = command();
+    let (guest, native) = if h.test_command {
+        interpreted.arg("--interp").env("CC", "/nonexistent/andlang-no-cc");
+        ("test", "test")
+    } else {
+        ("interp", "run")
+    };
+    let interp = match fixtures::observe_within(interpreted, guest, p, &h, INTERP_LIMIT) {
         Ok(Some(o)) => o,
         Ok(None) => return Some(Interpreted::TimedOut(fixtures::rel(p))),
         Err(e) => return Some(Interpreted::Differs(format!("{}: {e}", fixtures::rel(p)))),
@@ -89,7 +92,7 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
     if let Err(e) = fixtures::check_output(&interp, &h) {
         return Some(Interpreted::Differs(format!("{rel} (interpreted): {e}")));
     }
-    let run = match fixtures::observe(command(), "run", p, &h) {
+    let run = match fixtures::observe(command(), native, p, &h) {
         Ok(o) => o,
         Err(e) => return Some(Interpreted::Differs(format!("{rel}: {e}"))),
     };
@@ -145,7 +148,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
     assert_eq!(same + pending + slow.len(), 567, "applicable run fixtures");
-    assert_eq!(same, 554, "run fixtures identical when interpreted");
+    assert_eq!(same, 560, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -989,3 +992,6 @@ mod scalar_clauses;
 
 #[path = "interpreter/watchdog.rs"]
 mod watchdog;
+
+#[path = "interpreter/test_command.rs"]
+mod test_command;

@@ -13,6 +13,7 @@
 // struct or enum is copied at each call (#41), and these are passed for
 // every operation the interpreter runs.
 
+import self.testgen.{GUEST_EXIT_TAG}
 import self.core.{CoreProgram, CoreFn, CoreBlock, CoreEnsure, CoreOp, CoreTerm, Lit, Prim, Input, Site}
 import self.ast.{BinOp}
 import self.types.{IntTy}
@@ -51,8 +52,9 @@ copy struct Spot {
 }
 
 /// Runs the program from its entry; returns the exit status.
-pub fn run_core(p: ref CoreProgram, take observation: Observation?, out: str) -> i32 {
+pub fn run_core(p: ref CoreProgram, take observation: Observation?, out: str, test_case: bool) -> i32 {
     var heap = new_heap(p.statics[..])
+    heap.test_case = test_case
     heap.observation = observation
     const r = call(p, p.entry as usize, List.new(), None, mut heap)
     if p.main_error is Some(class) && r is .Variant(1, _) {
@@ -136,7 +138,7 @@ fn call(p: ref CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut
                 }
                 contract_failed(p, side, p.clauses[c.index as usize].text.as_str(), name.as_str(), spot, if side is .Precondition { caller } else { Some(spot) })
             },
-            .Exit(v) => process.exit(status(int(vals[v as usize]))),
+            .Exit(v) => guest_exit(status(int(vals[v as usize])), heap.test_case),
             .Unreachable => panic("the interpreter reached unreachable code in {f.name}"),
             .Refuse(what) => refuse(what.as_str(), f.source),
         }
@@ -832,6 +834,14 @@ fn contract_failed(p: ref CoreProgram, side: ContractSide, text: str, name: str,
         None => eprint("  in {name}\n"),
     }
     process.exit(PANIC_STATUS)
+}
+
+/// Only the internal worker needs to disambiguate these two status codes.
+fn guest_exit(code: i32, test_case: bool) -> Never {
+    if test_case && (code & 255) == NOT_PORTED {
+        eprint(GUEST_EXIT_TAG)
+    }
+    process.exit(code)
 }
 
 /// A function with a form the interpreter does not run yet was called:

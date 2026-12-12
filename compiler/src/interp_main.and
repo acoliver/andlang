@@ -3,7 +3,7 @@
 // as `run` admits it (checking, move and borrow checks, warnings), then
 // lowered to the core, validated and run, or with `core` printed.
 
-import std.path
+import std.env
 import self.driver.{Options, unit_name}
 import self.globals.{new_globals}
 import self.body.{Body}
@@ -14,6 +14,54 @@ import self.core_check.{validate}
 import self.interp.{run_core, INVALID_CORE}
 import self.interp_observe.{observation_plan, observation_error}
 import self.interp_evidence.{fresh_path}
+import self.testgen.{run_tests}
+
+pub fn interp_test_command(o: Options) -> i32 {
+    const args = env.args()
+    if args.is_empty() {
+        eprintln("andlang: cannot find the compiler executable")
+        return 2
+    }
+    const prefix = test_prefix(o)
+    const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
+    match run_tests(args[0].as_str(), prefix[..], filter) {
+        Ok(status) => status,
+        Err(msg) => {
+            eprintln("andlang: {msg}")
+            2
+        },
+    }
+}
+
+/// The internal `interp --test` command prefix shared by listing and cases.
+fn test_prefix(o: Options) -> List[String] {
+    var prefix = List[String].new()
+    prefix.push("interp".to_string())
+    prefix.push("--test".to_string())
+    if o.release {
+        prefix.push("--release".to_string())
+    }
+    if o.contracts is Some(level) {
+        prefix.push("--contracts={contract_name(level)}")
+    }
+    prefix.push(match o.format {
+        .Human => "--error-format=human".to_string(),
+        .Short => "--error-format=short".to_string(),
+        .Json => "--error-format=json".to_string(),
+    })
+    prefix.push(o.file.clone())
+    prefix.push("--".to_string())
+    prefix
+}
+
+/// The name of a contract level in the command line.
+fn contract_name(level: i32) -> str {
+    match level {
+        0 => "none",
+        1 => "safety",
+        _ => "all",
+    }
+}
 
 pub fn interp_command(o: Options) -> i32 {
     const src = match program_sources(o) {
@@ -26,7 +74,9 @@ pub fn interp_command(o: Options) -> i32 {
         Ok(m) => m,
         Err(status) => return status,
     }
-    if warned_unported(g, src) {
+    // The listing has already reported the warnings for every named case.
+    const test_case = o.test && !o.run_args.is_empty()
+    if !test_case && warned_unported(g, src) {
         return 3
     }
     var p = lower_program(g, src, bodies[..], main, o.observe is Some(_))
@@ -51,8 +101,7 @@ pub fn interp_command(o: Options) -> i32 {
     // The compiled program's first argument is the path of its
     // executable, which is named after the source; there is no
     // executable here, so it is that name.
-    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), "src/main.and") }
-    p.args.push(unit_name(source.as_str()))
+    p.args.push(unit_name(src.file_name.as_str()))
     for a in o.run_args {
         p.args.push(a.clone())
     }
@@ -61,9 +110,9 @@ pub fn interp_command(o: Options) -> i32 {
             return observation_error(e.as_str())
         }
         match observation_plan(p, g, src, o, name.as_str()) {
-            Ok(plan) => return run_core(p, Some(plan), out.as_str()),
+            Ok(plan) => return run_core(p, Some(plan), out.as_str(), test_case),
             Err(e) => return observation_error(e.as_str()),
         }
     }
-    run_core(p, None, "")
+    run_core(p, None, "", test_case)
 }

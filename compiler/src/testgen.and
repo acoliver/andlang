@@ -11,6 +11,7 @@
 import std.process.{Command, Output, ExitStatus}
 import self.ast.{Ast, Item, ItemKind, FnDecl, TestKind, TypeExpr, Span}
 import self.derive.{Derived}
+import self.driver.{exit_code}
 
 /// One `@test` function.
 pub struct Test {
@@ -148,17 +149,26 @@ struct Listed {
     should_panic: bool
 }
 
+/// An interpreted case that explicitly exits with status 3 appends this
+/// tag. A refusal ends with a newline. Never infer refusal from guest text.
+pub const GUEST_EXIT_TAG: str = "guest-exit-3"
+
+/// `prefix` is empty for a compiled harness. In interpreted mode it
+/// selects the same generated harness in a fresh compiler process.
 /// Runs the tests of `exe` whose names contain `filter` (all if it is
 /// empty), printing a line per test and a summary; the exit status, or
 /// why the tests could not be run. A filter that selects no test is an
 /// error: a misspelled name must not pass by running nothing.
-pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
-    const listing = match Command.new(exe).output() {
+pub fn run_tests(exe: str, prefix: [String], filter: str) -> Result[i32, String] {
+    const listing = match runner_command(exe, prefix).output() {
         Ok(o) => o,
         Err(e) => return Err("cannot run `{exe}`: {e}"),
     }
     if !listing.status.success() {
-        return Err("cannot list the tests: `{exe}` failed")
+        return listing_failure(listing, exe, prefix)
+    }
+    if !prefix.is_empty() {
+        eprint(listing.stderr)
     }
     var selected = List[Listed].new()
     var total: usize = 0
@@ -179,9 +189,19 @@ pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
     println("running {selected.len()} test{plural}")
     var failed = List[(usize, Output)].new()
     for (k, t) in selected.enumerate() {
-        const output = match Command.new(exe).arg(t.name.as_str()).output() {
+        var output = match runner_command(exe, prefix).arg(t.name.as_str()).output() {
             Ok(o) => o,
             Err(e) => return Err("cannot run `{exe}`: {e}"),
+        }
+        if !prefix.is_empty() && output.status.code() == Some(3) {
+            if !output.stderr.as_str().ends_with(GUEST_EXIT_TAG) {
+                print(output.stdout)
+                eprintln("while interpreting test `{t.name}`:")
+                eprint(output.stderr)
+                return Ok(3)
+            }
+            const end = output.stderr.len() - GUEST_EXIT_TAG.len()
+            output.stderr.truncate(end)
         }
         const passed = if t.should_panic { output.status.code() == Some(PANIC_STATUS) } else { output.status.success() }
         const verdict = if passed { "ok" } else { "FAILED" }
@@ -198,6 +218,25 @@ pub fn run_tests(exe: str, filter: str) -> Result[i32, String] {
     const filtered_out = total - selected.len()
     println("\ntest result: {verdict}. {passed} passed; {failed.len()} failed; {filtered_out} filtered out")
     Ok(if failed.is_empty() { 0 } else { 1 })
+}
+
+/// Preserves interpreter listing diagnostics and status; the C runner stays as before.
+fn listing_failure(listing: Output, exe: str, prefix: [String]) -> Result[i32, String] {
+    if prefix.is_empty() {
+        return Err("cannot list the tests: `{exe}` failed")
+    }
+    print(listing.stdout)
+    eprint(listing.stderr)
+    Ok(exit_code(listing.status))
+}
+
+/// Runs a command with the common arguments used for listing and each test.
+fn runner_command(exe: str, prefix: [String]) -> Command {
+    var cmd = Command.new(exe)
+    for arg in prefix {
+        cmd = cmd.arg(arg.as_str())
+    }
+    cmd
 }
 
 fn report_failure(t: Listed, output: Output) {

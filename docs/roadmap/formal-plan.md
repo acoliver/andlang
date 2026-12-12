@@ -31,7 +31,7 @@ tests in that setting, and the plan is organised around them:
 | Piece | State |
 |---|---|
 | Ownership model | Core0, Core1 and Core2, the rule fragments and the composed graph machine replay in Rocq ([proofs](../../formal/README.md)). `Modular.link` links per-function graph proofs; the loop example uses a header invariant. Separate drop-flag proofs cover moving a hooked record on one or both paths. The graph has checked last use for local owners and can pass a nonescaping callback. These are not yet one checker for source programs. The remaining obligations are in [gate 1](v0.2-plan.md) and [#38](https://github.com/acoliver/andlang/issues/38). For view origins, a boolean validator accepts exactly the certificates and a search finds the least one. The compiler suite runs the 19 ownership pairs; both compilers reject 7 illegal programs and accept the other 12. |
-| Reference interpreter | 554 of the 567 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. 7 are refused, 6 of them at a C function the fixture declares itself, which has no model yet, and the 6 `andlang test` fixtures are not run. A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 23 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
+| Reference interpreter | 560 of the 567 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. All 6 `andlang test` fixtures match `test --interp`. Of the 7 refusals, 6 name a foreign function without a model; the other is `f32` `powf`. A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 23 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
 | Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `stage0/std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
 | Static verification | Manual Rocq replay of generated Core for `Lexer.byte_is`, `same_bytes`, and the [`Lexer.bytes_at` implementation and adequacy (I and A)](../../formal/pilot/BytesAt.md); there is no `verify` command. |
 | Borrow checker | Stage0's, with three known accepted use-after-free families: [#15](https://github.com/acoliver/andlang/issues/15), [#16](https://github.com/acoliver/andlang/issues/16) and [#35](https://github.com/acoliver/andlang/issues/35). |
@@ -210,7 +210,7 @@ capability; "Stable" is where it is part of the shipped `verify`.
 | 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | pilot ledger accounts for in-scope Core sites and clauses, with joint function-level evidence; no general proof coverage is claimed |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |
-| 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 23 runtime functions bound; no models; 5 fixtures stop at a foreign call |
+| 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 23 runtime functions bound; no models; see the reference interpreter counts above |
 | 7 | End-to-end proofs of demanding code | `proof` blocks and lemmas; goals exported for manual Rocq proof | v0.2: pilot goals are replayed by hand-off to Rocq | after 0.9 for relational and probabilistic claims | `byte_is`, `same_bytes`, and `bytes_at` (I and A for `bytes_at`): fresh Core exports and kernel replay |
 | 8 | Concurrency | Data-race freedom from `Send`/`Sync` in the ownership model; lock-order ranks; then histories | v0.6 with threads | lock order v0.8; the rest after 0.9 | sequential only |
 | 9 | Separate, incremental, schedulable | Search, replay and certification as driver actions with their own cache keys (D022, D023 §6.3) | v0.3: actions and keys specified | v0.5 | ordinary builds run no solver |
@@ -272,9 +272,8 @@ v0.2's definition and gate list stand. Four things change inside them:
    [pilot design](../design/contract-pilot.md) for the remaining steps.
 3. **Gate 2, the interpreter, runs host bindings and models** (2.5), so
    a fixture that calls a foreign function is either run through the
-   runtime or refused for a named missing model (5 are refused so
-   today), and the interpreter is
-   usable as the witness checker of 2.3.
+   runtime or refused for a named missing model (see the current counts
+   above), and the interpreter is usable as the witness checker of 2.3.
 4. **Gate 1's remaining model work is tracked as its own item:** index
    paths, early exits, `defer`, closures, drop order and panics. The
    checker still waits for it.

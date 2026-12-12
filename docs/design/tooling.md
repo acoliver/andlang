@@ -72,6 +72,13 @@ matches no test is an error (D029): it prints ``error: no test matches
 name cannot pass by running nothing. With no filter, a program with no
 tests prints `running 0 tests` and exits 0.
 
+The self-hosted compiler also accepts `andlang test --interp FILE [-- FILTER]`.
+It runs the same generated harness with the interpreter, in a separate
+process per selected test, without invoking a C compiler. `--release`
+and `--contracts` apply to the test program. An unsupported operation
+stops the run with status 3 and names the test and the refusal, rather
+than counting it as a test failure or an expected panic.
+
 `andlang check FILE` runs the same front end as `emit-c`, including flow
 and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
 A library package ([pkg.manifest]) is checked from `src/lib.and` and needs

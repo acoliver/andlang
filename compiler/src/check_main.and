@@ -19,9 +19,9 @@ import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
-import self.driver.{Options, build_executable, build_units, build_library, unit_name, unit_text, cc_flags, link_flags}
+import self.driver.{Options, exit_code, build_executable, build_units, build_library, unit_name, unit_text, cc_flags, link_flags}
 import self.emit_split.{CUnits, split_build}
-import std.process.{Command, ExitStatus}
+import std.process.{Command}
 import std.process
 import std.path
 import std.fs
@@ -159,7 +159,7 @@ pub fn exec_command(o: Options) -> i32 {
     }
     if o.command.as_str() == "test" {
         const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
-        return match run_tests(exe.as_str(), filter) {
+        return match run_tests(exe.as_str(), [][..], filter) {
             Ok(status) => status,
             Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe.as_str()),
         }
@@ -172,21 +172,6 @@ pub fn exec_command(o: Options) -> i32 {
         Ok(st) => exit_code(st),
         Err(e) => driver_error(o.format, "E0002", "cannot run `{exe}`: {e}".as_str(), exe.as_str()),
     }
-}
-
-/// The status to exit with for a program that ended with `st`: its exit
-/// code, or 128 plus the signal that ended it, as a byte.
-fn exit_code(st: ExitStatus) -> i32 {
-    if st.code() is Some(c) {
-        return c & 255
-    }
-    // `ExitStatus` shows a signal as `signal: N`.
-    const shown = "{st}"
-    var n: i32 = 0
-    for k in 8..shown.len() {
-        n = n * 10 + (shown.as_str().byte_at(k) as i32 - 48)
-    }
-    (128 + n) & 255
 }
 
 /// Runs `andlang types FILE`; returns the exit status.

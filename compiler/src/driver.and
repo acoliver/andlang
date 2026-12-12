@@ -5,7 +5,7 @@
 import self.diag.{Format}
 import std.env
 import std.path
-import std.process.{Command, Child}
+import std.process.{Command, Child, ExitStatus}
 import std.fs
 import std.process
 import self.emit_names.{sanitize}
@@ -35,10 +35,12 @@ pub struct Options {
     /// `emit-c --units`: write the C as a build compiles it, as units in
     /// the `-o` directory, for another build driver.
     pub units: bool
-    /// `emit-c --test`, `check --test`: the program as `andlang test`
+    /// `emit-c --test`, `check --test`, `interp --test`: the program as `andlang test`
     /// builds it, with `@test` functions and `cfg(test)` items and a `main`
     /// that lists and runs them.
     pub test: bool
+    /// `test --interp`: run the generated test harness in the interpreter.
+    pub test_interp: bool
 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
@@ -49,7 +51,7 @@ const COMMANDS: [str; 12] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -75,6 +77,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.lib = Some(LibKind.Shared)
         } else if a == "--fix" {
             o.fix = true
+        } else if a == "--interp" {
+            o.test_interp = true
         } else if a == "--units" {
             o.units = true
         } else if a == "--test" {
@@ -198,8 +202,14 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
-    if o.test && c != "emit-c" && c != "check" {
+    if o.test && c != "emit-c" && c != "check" && c != "interp" {
         return Some("`--test` applies to emit-c and check, not `{c}`")
+    }
+    if o.test_interp && c != "test" {
+        return Some("`--interp` applies only to test, not `{c}`")
+    }
+    if c == "test" && o.test_interp && o.run_args.len() > 1 {
+        return Some("`test --interp` accepts at most one filter after `--`".to_string())
     }
     if o.units && c != "emit-c" {
         return Some("`--units` applies to emit-c, not `{c}`")
@@ -208,6 +218,21 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("`--units` needs `-o` with the directory to write".to_string())
     }
     None
+}
+
+/// The status to exit with for a program that ended with `st`: its exit
+/// code, or 128 plus the signal that ended it, as a byte.
+pub fn exit_code(st: ExitStatus) -> i32 {
+    if st.code() is Some(c) {
+        return c & 255
+    }
+    // `ExitStatus` shows a signal as `signal: N`.
+    const shown = "{st}"
+    var n: i32 = 0
+    for k in 8..shown.len() {
+        n = n * 10 + (shown.as_str().byte_at(k) as i32 - 48)
+    }
+    (128 + n) & 255
 }
 
 /// The C compiler command: `CC`, split at spaces, or `cc`.

@@ -36,6 +36,8 @@ pub struct Heap {
     pub observed_texts: List[String]
     /// None in the guest; Some(failed) in a private predicate run.
     pub probe: bool?
+    /// A named test worker distinguishes guest exit 3 from a refusal.
+    pub test_case: bool
 }
 
 /// The memory a run starts with: each static of the program is an
@@ -51,7 +53,7 @@ pub fn new_heap(statics: [Value]) -> Heap {
         allocs.push(take cell)
         kinds.push(AllocKind.Static)
     }
-    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None }
+    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false }
 }
 
 /// The address of static `k` of the program: allocation 0 is the null
