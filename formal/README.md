@@ -244,6 +244,29 @@ as `xs`; `len` reads its first field and `push`/`set` update its second.
 | `f(a, mut xs, len(xs))` | Untypable: the second formal is not the receiver, so its exclusive protection already excludes the inner shared borrow. |
 | `push(mut xs, writer(mut xs))` | Untypable: the nested writer cannot acquire its exclusive grant while the outer receiver is reserved. |
 
+### Shared arguments and copies ([#99](https://github.com/acoliver/andlang/issues/99))
+
+[ArgumentLoan.v](theories/ArgumentLoan.v) connects a successful Core2
+reservation to two checks during argument evaluation. For every grant
+in the plan, `argument_protected` proves that an authorized change and
+a typed move in the protected scope must each be disjoint from the
+grant's physical target. This includes a nested call requesting a
+mutable receiver, even when the outer argument is shared.
+
+The examples check reservation and argument typing separately from the
+outer function body. A shared lend of a pair allows a nested reader and
+rules out a nested writer on that pair. Moving that pair as the second
+argument also fails, while moving a second pair succeeds. Copying the
+first integer into an owned slot allows the writer. A separate execution
+lemma, `copy_result`, starts with any pair `(a,b)`. The nested writer
+sets it to `(10,11)`. Returning the saved integer into the second field
+leaves `(10,a)`.
+
+Core2 plans lends before evaluating owned operands. These proofs cover
+that evaluation phase. They do not establish when a surface loan begins,
+how the compiler chooses a lend or a copy, or correspondence to the
+nested consuming call and closure cases in the [corpus](cases/ownership/README.md).
+
 ## Indexed loans ([#38](https://github.com/acoliver/andlang/issues/38))
 
 [Core for indexing](theories/Index.v) separates the address used to load
