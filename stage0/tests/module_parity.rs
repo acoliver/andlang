@@ -14,7 +14,7 @@
 //! This is how stage0 reports, which the port follows. Not all of it is
 //! in the specification, so these are not conformance fixtures.
 //!
-//! The last test compares the two compilers' JSON diagnostics
+//! The JSON parity test compares the two compilers' JSON diagnostics
 //! (`--error-format=json`, docs/design/tooling.md) on every fixture that
 //! has diagnostics.
 //!
@@ -423,6 +423,85 @@ fn json_diagnostics_match_stage0() {
     let lines: usize = results.iter().flatten().sum();
     eprintln!("JSON diagnostics: {} programs, {lines} lines, all identical", results.len());
     assert_eq!((results.len(), lines), (914, 1879), "programs and diagnostic lines");
+}
+
+/// The diagnostic and the edit use the same byte offsets. Compare both
+/// on independent copies at the same display path, including the notice.
+#[test]
+fn syntax_fixes_match_stage0() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("syntax-fixes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("entry.and");
+    let bindings = "fn main() {\n    let mutable = 1\n    let\tmut n = 2\n    n += mutable\n}\n";
+    let fixed = "fn main() {\n    const mutable = 1\n    var n = 2\n    n += mutable\n}\n";
+    let interpolation = "fn main() {\n    println(\"é {let}\")\n}\n";
+    let multiline = "fn main() {\n    const s = \"\"\"\n        {let}\n        \"\"\"\n}\n";
+    for (text, expected) in [
+        (bindings, fixed),
+        ("\u{feff}fn main() { let x = 1 }\n", "fn main() { const x = 1 }\n"),
+        (interpolation, "fn main() {\n    println(\"é {const}\")\n}\n"),
+        (multiline, multiline),
+    ] {
+        for format in ["--error-format=short", "--error-format=json"] {
+            let apply = |exe: &Path| {
+                std::fs::write(&path, text).unwrap();
+                let out = Command::new(exe)
+                    .args(["check", "--fix", format])
+                    .arg(&path)
+                    .current_dir(fixtures::root())
+                    .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+                    .env("ANDLANG_STD_DIR", fixtures::root().join("stage0/std"))
+                    .env("ANDLANG_RUNTIME_DIR", fixtures::root().join("stage0/runtime"))
+                    .output()
+                    .unwrap();
+                assert_eq!(out.status.code(), Some(1), "{exe:?}: {out:?}");
+                assert!(out.stdout.is_empty(), "{exe:?}: {out:?}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), expected, "{exe:?}");
+                String::from_utf8(out.stderr).unwrap()
+            };
+            let reference = apply(stage0());
+            assert!(reference.contains("E0108"), "{reference}");
+            assert_eq!(apply(self_hosted()), reference);
+        }
+    }
+}
+
+#[test]
+fn syntax_fixes_do_not_escape_the_entry_file() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("syntax-fix-scope");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.join("andlang.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2027\"\n",
+    )
+    .unwrap();
+    let entry = src.join("main.and");
+    let child = src.join("child.and");
+    let main = "import self.child\nfn main() {}\n";
+    let module = "pub fn f() { let x = 1 }\n";
+    std::fs::write(&entry, main).unwrap();
+    std::fs::write(&child, module).unwrap();
+    for (path, args, code, diagnostic) in [
+        (&dir, vec!["--fix", "--error-format=short"], 1, "E0108"),
+        (&child, vec!["--error-format=json"], 1, "E0108"),
+        (&child, vec!["--fix"], 3, "not yet ported"),
+    ] {
+        let out = Command::new(self_hosted())
+            .arg("check")
+            .args(args)
+            .arg(path)
+            .current_dir(fixtures::root())
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .env("ANDLANG_STD_DIR", fixtures::root().join("stage0/std"))
+            .env("ANDLANG_RUNTIME_DIR", fixtures::root().join("stage0/runtime"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(diagnostic), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&entry).unwrap(), main);
+        assert_eq!(std::fs::read_to_string(&child).unwrap(), module);
+    }
 }
 
 /// A driver error has no place in a file. In JSON both compilers print it

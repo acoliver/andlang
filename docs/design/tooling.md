@@ -245,6 +245,10 @@ and borrow conflicts (where the borrow is created and used later), and the
 machine-applicable fix for `let` (E0108: `const`, or `var` for `let mut`).
 `andlang check --fix FILE` applies the machine-applicable fixes to `FILE`,
 reports how many, and exits as the check did; run it again to confirm.
+For a standalone file, the self-hosted compiler applies `let` fixes in
+short and JSON modes. The application count is a plain-text notice after
+the diagnostics, even in JSON mode. An interpolation edit requires an
+exact location; a multi-line string does not supply one.
 Usage errors and a `run` program's own stderr are outside this
 format; use `check` for a compiler-only stream. `--timings` cannot be
 combined with JSON. The default human format and `--error-format=short`

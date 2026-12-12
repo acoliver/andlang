@@ -14,7 +14,7 @@ import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
 import self.types.{Ty}
 import self.ast.{Span}
-import self.loader.{sources}
+import self.loader.{sources, syntax_edits}
 import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
@@ -67,7 +67,8 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format) {
+    var fixes = syntax_edits(o.fix && o.lib is None)
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, mut fixes) {
         Ok(s) => {
             var s = s
             s.library = o.lib is Some(_)
@@ -88,6 +89,13 @@ pub fn program_sources(o: Options) -> Result[Sources, i32] {
             }
             // Rendered diagnostics end with a newline already.
             if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
+            // A lexer error stops loading before the checker can apply fixes.
+            if !unported && !fixes.edits.is_empty() {
+                const file = o.file.as_str()
+                if apply_file_fixes(o.format, file, file, fixes.text.as_str(), mut fixes.edits) is Some(failed) {
+                    return Err(failed)
+                }
+            }
             Err(if unported { 3 } else { 1 })
         },
     }
@@ -320,36 +328,44 @@ fn apply_fixes(g: Globals, src: Sources) -> i32? {
                 fixes.push((x.span.start, x.span.end, x.replacement.clone()))
             }
         }
-        if fixes.is_empty() {
-            continue
+        if apply_file_fixes(src.format, src.disk[f].as_str(), src.paths[f].as_str(), src.texts[f].as_str(), mut fixes) is Some(failed) {
+            return Some(failed)
         }
-        fixes.sort()
-        ref text = src.texts[f]
-        var out = String.new()
-        var at: usize = 0
-        var applied: usize = 0
-        var last: (usize, usize)? = None
-        for x in fixes {
-            const (start, end) = (x.0, x.1)
-            // The same fix reported twice (a generic body checked for two
-            // instances) is applied once.
-            const again = last is Some(l) && l.0 == start && l.1 == end
-            if !again && start >= at && end <= text.len() {
-                last = Some((start, end))
-                out.push_str(text.as_str()[at..start])
-                out.push_str(x.2.as_str())
-                at = end
-                applied += 1
-            }
-        }
-        out.push_str(text.as_str()[at..text.len()])
-        const disk = src.disk[f].as_str()
-        match fs.write_file(disk, out.as_str()) {
-            Ok(_) => {},
-            Err(e) => return Some(driver_error(src.format, "E0003", "cannot write `{disk}`: {e}".as_str(), disk)),
-        }
-        eprintln("andlang: applied {applied} fix(es) to {src.paths[f]}; check again")
     }
+    None
+}
+
+/// Sorts, filters overlaps, applies and writes one source file's edits.
+fn apply_file_fixes(format: Format, disk: str, shown: str, text: str, mut fixes: List[(usize, usize, String)]) -> i32? {
+    if fixes.is_empty() {
+        return None
+    }
+    fixes.sort()
+    var out = String.new()
+    var at: usize = 0
+    var applied: usize = 0
+    var last: (usize, usize)? = None
+    for x in fixes {
+        const (start, end) = (x.0, x.1)
+        // Duplicate fixes can be reported by multiple generic instances.
+        const again = last is Some(l) && l.0 == start && l.1 == end
+        if !again && start >= at && end <= text.len() {
+            last = Some((start, end))
+            out.push_str(text[at..start])
+            out.push_str(x.2.as_str())
+            at = end
+            applied += 1
+        }
+    }
+    if applied == 0 {
+        return None
+    }
+    out.push_str(text[at..text.len()])
+    match fs.write_file(disk, out.as_str()) {
+        Ok(_) => {},
+        Err(e) => return Some(driver_error(format, "E0003", "cannot write `{disk}`: {e}".as_str(), disk)),
+    }
+    eprintln("andlang: applied {applied} fix(es) to {shown}; check again")
     None
 }
 
