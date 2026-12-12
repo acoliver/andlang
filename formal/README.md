@@ -906,6 +906,29 @@ second supplies the result. The execution theorems fix both the value
 and the surviving caller store for all integer contents and either order.
 The checked behavior is for this graph and its fixed lifted body.
 
+### When a closure argument aliases its capture
+
+[ArgumentClosure.v](theories/ArgumentClosure.v) models the
+[conflicting call](cases/ownership/argument_closure.bad.and) and
+[separate clone](cases/ownership/argument_closure.good.and) with an
+exclusive capture and a shared argument. Given individual authorization
+for both accesses, `capture_compatibility` proves that reservation of
+this two-operand list succeeds exactly when the physical places are
+disjoint. It applies to projections and accesses through grant names.
+
+Both graphs pass callback dispatch. The receiver takes the capture and
+the explicit argument together, so the alias fails at receiver reservation,
+before either body runs. `alias_rejected` excludes every certificate for
+that graph at entry, regardless of initial facts or postcondition.
+With distinct slots the receiver forwards both grants and the graph
+certifies. For all starting integers `a,b`, the callback writes 6 through
+its capture, reads and returns `b`, and leaves the caller with `6,b`.
+Equal starting contents are allowed.
+
+The integers stand for lengths. The graph assumes separate storage for
+the clone and a shared argument. It does not prove cloning, string
+semantics, capture inference, source loan timing or compiler lowering.
+
 ## Link drop flags across a take
 
 [FlagLink.v](theories/FlagLink.v) uses the signature and continuation
