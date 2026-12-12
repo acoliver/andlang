@@ -112,6 +112,10 @@ impl Globals {
     }
 
     pub fn scan_place_use(mut self, src: Sources, p: Place, mut live: List[LiveUse]) {
+        // A scoped element stored in a list carries origins of its own.
+        if p.root is .Local(id) && self.list_elem(self.bw_local_ty(id)) is Some(_) && self.bw_scoped(src, self.place_ty(p)) {
+            live_add(mut live, LiveUse.Local(id))
+        }
         self.add_local(mut live, self.reborrow_local(src, p))
         self.scan_live_indices(src, p, mut live)
     }

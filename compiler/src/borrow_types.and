@@ -263,6 +263,10 @@ pub struct BorrowCtx {
     pub report: bool
     pub changed: bool
     pub reported: bool
+    /// Closure binding and local it captures exclusively.
+    pub exclusive_captures: List[(u32, u32)]
+    /// Origins of mutable descriptors with a known reaching definition.
+    pub reaching: List[(u32, List[Origin])]
     /// The closures being analyzed, innermost last: the first local
     /// declared in each and its result type.
     pub closures: List[(usize, Ty)]
@@ -288,6 +292,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         origins: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
+        exclusive_captures: List.new(), reaching: List.new(),
         live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),

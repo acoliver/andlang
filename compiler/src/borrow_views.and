@@ -44,7 +44,17 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
+    pub fn mutable_descriptor(self, id: u32) -> bool {
+        const t = self.bw_local_ty(id)
+        self.bw_local_kind(id) is .Var && (t is .Str || t is .Slice(_) || t is .Ref(_))
+    }
+
     pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
+        for entry in self.bw.reaching {
+            if entry.0 == view {
+                return o_has(entry.1[..], o_local(owner)) || o_has(entry.1[..], o_param(owner))
+            }
+        }
         const o = self.bw.origins[view as usize][..]
         o_has(o, o_local(owner)) || o_has(o, o_param(owner))
     }
@@ -107,7 +117,8 @@ impl Globals {
         None
     }
 
-    // Fields and fixed-array elements stay inside the root storage. A box
+    // List elements are owned by the list. As with arrays, any two indices
+    // overlap until the last use of a loan through either index. A box
     // owns the storage behind its dereference; other pointers and views
     // can reach unrelated storage.
     pub fn storage_root(self, src: Sources, p: Place, follow_owner: bool) -> u32? {
@@ -119,7 +130,7 @@ impl Globals {
         for (depth, pr) in p.path.enumerate() {
             const ok = match pr {
                 .Field(_) => true,
-                .Index(_, _) => ty is .Array(_),
+                .Index(_, _) => ty is .Array(_) || self.list_elem(ty) is Some(_),
                 // The root reference has tracked origins; a reference
                 // reached through a field may have different origins.
                 .Deref => follow_owner && (ty is .Boxed(_) || (depth == 0 && ty is .Ref(_))),

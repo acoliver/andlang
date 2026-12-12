@@ -33,6 +33,7 @@ impl Globals {
             },
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
                 self.check_bound_view_args(src, args[..])
+                if k is .CallValue(c, _) { self.check_capture_args(src, c, args[..]) }
             },
             .Closure(params, body, _, first, _) => {
                 self.bw_closure(src, self.body.exprs.get(e).ty, params[..], body, first as usize, depth)
@@ -82,6 +83,23 @@ impl Globals {
             _ => {},
         }
         true
+    }
+
+    /// The callee can write its captures while its arguments are live.
+    fn check_capture_args(mut self, src: Sources, c: Id[Expr], args: [CallArg]) {
+        if !self.bw.report || self.bw.exclusive_captures.is_empty() {
+            return
+        }
+        ref callee = self.body.exprs.get(c)
+        const id = match callee.kind {
+            .Local(i) => i,
+            _ => return,
+        }
+        for a in args {
+            if self.direct_argument_borrow(src, a) is Some(d) && self.bw.exclusive_captures.contains((id, d.owner)) {
+                return self.report_capture_read(id, d.owner, self.espan(d.value))
+            }
+        }
     }
 
     pub fn only_static_value(self, src: Sources, e: Id[Expr]) -> bool {
@@ -194,6 +212,11 @@ impl Globals {
             const borrows = (place is Some(_) && !moves) || b.2
             if borrows && !self.ir_is_copy(src, self.bw_local_ty(id)) {
                 self.bw.alias[id as usize] = true
+                // The discriminant and payload must both survive the borrow.
+                if place is Some(p) && !moves && !b.2 {
+                    self.bw.alias_places[id as usize] = self.owned_alias_place(src, p)
+                    self.bw.alias_storage[id as usize] = self.owned_storage_root(src, p)
+                }
             }
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
                 self.bw_add(id, o[..])
