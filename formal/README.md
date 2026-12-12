@@ -267,6 +267,32 @@ that evaluation phase. They do not establish when a surface loan begins,
 how the compiler chooses a lend or a copy, or correspondence to the
 nested consuming call and closure cases in the [corpus](cases/ownership/README.md).
 
+### A consuming call inside a later argument
+
+[NestedTake.v](theories/NestedTake.v) models the call structure of
+[`argument_take`](cases/ownership/argument_take.bad.and) and its
+[legal neighbor](cases/ownership/argument_take.good.and). The outer
+call borrows the first pair. Its second argument calls a function
+that takes a whole pair and returns the first integer in it.
+
+- `same_root_rejected` rules out a Core2 program typing for **any**
+  initial facts when the inner call consumes the borrowed pair. The
+  proof follows both calls to the move and applies `argument_protected`
+  there, before the outer call rechecks its inputs.
+- `different_root_typed` types the complete program when the inner call
+  consumes the second pair. This includes both function bodies and an
+  assignment to the first pair after the call returns.
+- `different_root_result` checks the exact final store for all integer
+  inputs. Starting with `(a,b)` and `(c,d)`, the second slot is empty.
+  The first pair becomes `(a,0)` if `a` is zero and `(a,c)` otherwise.
+  This makes the result depend on both the borrowed and consumed values.
+
+The pairs stand in for owned records. The conditional makes both reads
+observable in Core2, which has no string length or addition in its
+expression syntax. This checks the modeled ownership choices only.
+Translation of the Andlang fixtures, general argument timing and closure
+capture remain separate obligations.
+
 ## Indexed loans ([#38](https://github.com/acoliver/andlang/issues/38))
 
 [Core for indexing](theories/Index.v) separates the address used to load
