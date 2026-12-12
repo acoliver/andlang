@@ -529,3 +529,88 @@ fn json_driver_errors_agree() {
         );
     }
 }
+
+/// The checked-facts interface uses byte offsets into a specific module,
+/// not the displayed name of a binding or the order of compiler instances.
+fn facts(dir: &Path, args: &[&str], status: i32) -> String {
+    let root = fixtures::root();
+    let out = Command::new(self_hosted())
+        .args(["facts", "--error-format=json", "."])
+        .args(args)
+        .current_dir(dir)
+        .env("ANDLANG_STD_DIR", root.join("stage0/std"))
+        .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+        .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(status), "{args:?}: {out:?}");
+    if status != 0 {
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(!out.stderr.is_empty());
+        return String::from_utf8(out.stderr).unwrap();
+    }
+    assert!(out.stderr.is_empty(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn facts_select_the_smallest_checked_span_in_the_requested_module() {
+    let main = "import self.util\nimport std.env\nfn main() { const r#type = util.twice(3) }\n";
+    let util = "\u{feff}// é\npub fn twice(n: i32) -> i32 { n + n }\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("facts-package");
+    let app = write(&dir, &case("facts", "", &[("main.and", main), ("util.and", util)], 0, &[]));
+    let prefix = concat!(
+        r#"{"version":1,"definitions":["#,
+        r#"{"source":"u0:main","path":"src/main.and","kind":"fn","name":"main","span":{"start":35,"end":39},"type":"fn()"},"#,
+        r#"{"source":"u0:main","path":"src/main.and","kind":"local","name":"type","span":{"start":50,"end":56},"type":"i32"},"#,
+        r#"{"source":"u0:util","path":"src/util.and","kind":"fn","name":"twice","span":{"start":13,"end":18},"type":"fn(i32) -> i32"},"#,
+        r#"{"source":"u0:util","path":"src/util.and","kind":"parameter","name":"n","span":{"start":19,"end":20},"type":"i32"}],"query":"#,
+    );
+    assert_eq!(facts(&app, &[], 0), format!("{prefix}null}}\n"));
+    for (at, ty, span) in [
+        (13, r#""fn(i32) -> i32""#, r#"{"start":13,"end":18}"#),
+        (36, r#""i32""#, r#"{"start":36,"end":37}"#),
+        (37, r#""i32""#, r#"{"start":36,"end":41}"#),
+        (0, "null", "null"),
+    ] {
+        let query = format!(
+            r#"{{"source":"u0:util","path":"src/util.and","offset":{at},"type":{ty},"span":{span}}}"#
+        );
+        let out = facts(&app, &["--source", "u0:util", "--at", &at.to_string()], 0);
+        assert_eq!(out, format!("{prefix}{query}}}\n"));
+    }
+    assert!(
+        facts(&app, &["--at", "50"], 0).ends_with("\"type\":\"i32\",\"span\":{\"start\":50,\"end\":56}}}\n")
+    );
+    for args in [
+        &["--source", "u0:util", "--at", "4"][..], // inside é
+        &["--source", "std:env", "--at", "0"],
+        &["--source", "u0:util"],
+        &["--at", "999"],
+        &["--at", "18446744073709551616"],
+        &["--at", "0x10"],
+        &["--at", "0", "--at", "1"],
+        &["--fix"],
+        &["--", "arg"],
+    ] {
+        facts(&app, args, 2);
+    }
+}
+
+#[test]
+fn facts_use_templates_not_instances_and_require_a_checked_program() {
+    let text = "struct Wrap[T] { value: T }\nfn id[T](take x: T) -> T { x }\nfn main() {\n    const n = id(1)\n    const b = id(true)\n}\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("facts-generics");
+    let app = write(&dir, &case("facts", "", &[("main.and", text)], 0, &[]));
+    let at = text.find("true").unwrap().to_string();
+    let out = facts(&app, &["--at", &at], 0);
+    assert_eq!(out, facts(&app, &["--at", &at], 0));
+    assert_eq!(out.matches(r#""name":"id""#).count(), 1);
+    assert_eq!(out.matches(r#""kind":"type_parameter""#).count(), 2);
+    assert!(out.contains(r#""kind":"field","name":"value""#));
+    assert!(out.contains(r#""type":"fn(take T) -> T""#));
+    assert!(out.split_once(r#""query":"#).unwrap().1.contains(r#""type":"bool""#));
+    let rejected = "fn main() {\n    const s = String.new()\n    const t = s\n    println(\"{s}\")\n}\n";
+    std::fs::write(app.join("src/main.and"), rejected).unwrap();
+    assert!(facts(&app, &[], 1).contains(r#""code":"E0505""#));
+}

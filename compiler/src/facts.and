@@ -1,0 +1,441 @@
+// Checked facts for tooling: source declarations and the checked types of
+// retained function bodies, after the same ownership pipeline as `check`.
+
+import self.ast.{Span, StructKind, VariantDecl, GenericParam, FnDecl}
+import self.body.{Body, new_body}
+import self.check_main.{program_sources, owned, warned_unported}
+import self.parser.{parse_u64}
+import self.diag.{json_text}
+import self.driver.{Options}
+import self.globals.{Globals, Sources, DeclRef, new_globals}
+import self.types.{Ty, FnTy, FnParam}
+
+struct Report {
+    definitions: List[String]
+    position: (usize, usize)?
+    candidate: Candidate?
+}
+
+struct Candidate {
+    span: Span
+    width: usize
+    ty: String?
+}
+
+/// `andlang facts FILE`: checked source facts, or a query at one byte offset.
+pub fn facts_command(o: Options) -> i32 {
+    const offset = match o.facts_at {
+        Some(raw) => match parse_offset(raw.as_str()) {
+            Some(n) => Some(n),
+            None => return facts_usage_error("`--at` needs a non-overflowing decimal byte offset"),
+        },
+        None => None,
+    }
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    const position = match offset {
+        Some(n) => {
+            const file = match source_index(src, o.facts_source) {
+                Some(f) => f,
+                None => return facts_usage_error("`--source` must name a loaded user module label"),
+            }
+            match checked_offset(src.texts[file].as_str(), n) {
+                Some(at) => Some((file, at)),
+                None => return facts_usage_error("query byte offset is out of range or inside a UTF-8 code point"),
+            }
+        },
+        None => None,
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    match owned(mut g, src, mut bodies) {
+        Ok(_) => {},
+        Err(status) => return status,
+    }
+    if warned_unported(g, src) {
+        return 3
+    }
+    print(facts_json(mut g, src, mut bodies, position))
+    0
+}
+
+fn facts_usage_error(message: str) -> i32 {
+    eprintln("andlang: facts: {message}\nusage: andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE")
+    2
+}
+
+fn parse_offset(text: str) -> u64? {
+    // Command-line offsets are decimal, not source-language literals.
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            return None
+        }
+    }
+    parse_u64(text)
+}
+
+fn source_index(src: Sources, label: String?) -> usize? {
+    const wanted = match label {
+        Some(name) => name.as_str(),
+        None => return Some(0),
+    }
+    for file in 0..src.users as usize {
+        if !src.labels[file].as_str().starts_with("std:") && src.labels[file].as_str() == wanted {
+            return Some(file)
+        }
+    }
+    None
+}
+
+fn checked_offset(text: str, offset: u64) -> usize? {
+    if offset > text.len() as u64 {
+        return None
+    }
+    const at = offset as! usize
+    if at < text.len() {
+        const byte = text.byte_at(at)
+        if byte >= 128 && byte <= 191 {
+            return None
+        }
+    }
+    Some(at)
+}
+
+fn facts_json(mut g: Globals, src: Sources, mut bodies: List[Body?], position: (usize, usize)?) -> String {
+    var report = Report { definitions: List.new(), position, candidate: None }
+    for file in 0..src.users as usize {
+        if src.labels[file].as_str().starts_with("std:") {
+            continue
+        }
+        for item_index in 0..src.files[file].items.len() {
+            const d = DeclRef { file: file as! u32, item: item_index as! u32 }
+            append_item(mut g, src, d, mut bodies, mut report)
+        }
+    }
+    var out = String.from("\{\"version\":1,\"definitions\":[")
+    out.push_str(report.definitions.join(",").as_str())
+    out.push_str("],\"query\":")
+    match position {
+        Some((file, at)) => out.push_str(query_json(src, file, at, report.candidate).as_str()),
+        None => out.push_str("null"),
+    }
+    out.push_str("\}\n")
+    out
+}
+
+fn append_item(mut g: Globals, src: Sources, d: DeclRef, mut bodies: List[Body?], mut report: Report) {
+    ref item = src.files[d.file as usize].items[d.item as usize]
+    match item.kind {
+        .Fn(f) => append_function(mut g, src, d, None, "fn", f, mut bodies, mut report),
+        .Struct(s) => append_struct(g, src, d, s.name.name.as_str(), s.name.span, s.generics[..], s.kind, mut report),
+        .Enum(e) => append_enum(g, src, d, e.name.name.as_str(), e.name.span, e.generics[..], e.variants, mut report),
+        .Const(c) => append_definition(mut report, src, d.file as usize, "const", c.name.name.as_str(), c.name.span, const_type(g, src, d)),
+        .Static(s) => append_definition(mut report, src, d.file as usize, "static", s.name.name.as_str(), s.name.span, static_type(g, src, d)),
+        .Trait(t) => {
+            append_definition(mut report, src, d.file as usize, "trait", t.name.name.as_str(), t.name.span, None)
+            append_type_parameters(mut report, src, d.file as usize, t.generics[..])
+            for associated in t.assoc {
+                append_definition(mut report, src, d.file as usize, "associated_type", associated.name.name.as_str(), associated.name.span, None)
+            }
+            for (member, f) in t.fns.enumerate() {
+                append_function(mut g, src, d, Some(member as! u32), "method", f, mut bodies, mut report)
+            }
+        },
+        .Alias(a) => {
+            append_definition(mut report, src, d.file as usize, "alias", a.name.name.as_str(), a.name.span, None)
+            append_type_parameters(mut report, src, d.file as usize, a.generics[..])
+        },
+        .Impl(i) => {
+            append_type_parameters(mut report, src, d.file as usize, i.generics[..])
+            for associated in i.assoc {
+                const ty = impl_associated_type(g, src, d, associated.name.name.as_str())
+                append_definition(mut report, src, d.file as usize, "associated_type", associated.name.name.as_str(), associated.name.span, ty)
+            }
+            for (member, f) in i.fns.enumerate() {
+                append_function(mut g, src, d, Some(member as! u32), "method", f, mut bodies, mut report)
+            }
+        },
+    }
+}
+
+fn impl_associated_type(g: Globals, src: Sources, d: DeclRef, name: str) -> String? {
+    for implementation in g.impls {
+        if implementation.file != d.file {
+            continue
+        }
+        var belongs = false
+        for (_, method) in implementation.methods {
+            ref info = g.fns[method as usize]
+            if info.decl.file == d.file && info.decl.item == d.item {
+                belongs = true
+                break
+            }
+        }
+        if !belongs {
+            continue
+        }
+        const bound = match implementation.bound {
+            Some(b) => b.clone(),
+            None => continue,
+        }
+        ref trait_info = g.traits[bound.trait_id as usize]
+        for (position, associated) in trait_info.assoc.enumerate() {
+            if associated.0.as_str() == name {
+                const argument = trait_info.declared + position
+                if argument < bound.args.len() {
+                    return checked_type(g, src, bound.args[argument])
+                }
+                return None
+            }
+        }
+    }
+    None
+}
+
+fn append_type_parameters(mut report: Report, src: Sources, file: usize, generics: [GenericParam]) {
+    for parameter in generics {
+        append_definition(mut report, src, file, "type_parameter", parameter.name.name.as_str(), parameter.name.span, None)
+    }
+}
+
+fn append_struct(g: Globals, src: Sources, d: DeclRef, name: str, name_span: Span, generics: [GenericParam], kind: StructKind, mut report: Report) {
+    const id = struct_index(g, d)
+    const ty = match id {
+        Some(i) => Some(g.ty_name(src, Ty.Struct(i as! u32))),
+        None => None,
+    }
+    append_definition(mut report, src, d.file as usize, "struct", name, name_span, ty)
+    append_type_parameters(mut report, src, d.file as usize, generics)
+    if id is Some(i) && kind is .Named(fields) {
+        for (k, field) in fields.enumerate() {
+            const field_name = field.name.clone()
+            const field_ty = if k < g.structs[i].fields.len() { checked_type(g, src, g.structs[i].fields[k].ty) } else { None }
+            append_definition(mut report, src, d.file as usize, "field", field_name.name.as_str(), field_name.span, field_ty)
+        }
+    }
+}
+
+fn append_enum(g: Globals, src: Sources, d: DeclRef, name: str, name_span: Span, generics: [GenericParam], variants: List[VariantDecl], mut report: Report) {
+    const id = enum_index(g, d)
+    const ty = match id {
+        Some(i) => Some(g.ty_name(src, Ty.Enum(i as! u32))),
+        None => None,
+    }
+    append_definition(mut report, src, d.file as usize, "enum", name, name_span, ty)
+    append_type_parameters(mut report, src, d.file as usize, generics)
+    if id is Some(i) {
+        for (v, variant) in variants.enumerate() {
+            const variant_ty = Some(g.ty_name(src, Ty.Enum(i as! u32)))
+            append_definition(mut report, src, d.file as usize, "variant", variant.name.name.as_str(), variant.name.span, variant_ty)
+            if variant.fields is Some(fields) {
+                for (k, field) in fields.enumerate() {
+                    if field.name is Some(field_name) && k < g.enums[i].variants[v].fields.len() {
+                        const field_ty = checked_type(g, src, g.enums[i].variants[v].fields[k].ty)
+                        append_definition(mut report, src, d.file as usize, "field", field_name.name.as_str(), field_name.span, field_ty)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn append_function(mut g: Globals, src: Sources, d: DeclRef, member: u32?, kind: str, f: FnDecl, mut bodies: List[Body?], mut report: Report) {
+    const index = function_index(g, d, member)
+    if index is None {
+        return
+    }
+    const i = index.unwrap()
+    var params = List[FnParam].new()
+    for p in g.sigs[i].params {
+        params.push(FnParam { mode: p.mode, ty: p.ty })
+    }
+    const fn_ty = g.tables.function(FnTy { params, ret: g.sigs[i].ret, c_abi: f.c_abi })
+    append_definition(mut report, src, d.file as usize, kind, f.name.name.as_str(), f.name.span, checked_type(g, src, fn_ty))
+    append_type_parameters(mut report, src, d.file as usize, f.generics[..])
+    for p in g.sigs[i].params {
+        append_definition(mut report, src, d.file as usize, "parameter", p.name.as_str(), p.span, checked_type(g, src, p.ty))
+    }
+    append_body(mut g, src, i, mut bodies, mut report)
+}
+
+fn append_body(mut g: Globals, src: Sources, i: usize, mut bodies: List[Body?], mut report: Report) {
+    var stored = bodies[i].take_out()
+    if stored is None {
+        return
+    }
+    g.body = stored.unwrap()
+    for local in g.body.locals {
+        if local.hidden || local.name.as_str().starts_with("(") || local.kind is .Param(_) || !source_name_span(src, g.body.file as usize, local.name.as_str(), local.decl) {
+            continue
+        }
+        const kind = if local.pattern { "pattern" } else { "local" }
+        append_definition(mut report, src, g.body.file as usize, kind, local.name.as_str(), local.decl, checked_type(g, src, local.ty))
+    }
+    if report.position is Some((file, at)) && file == g.body.file as usize {
+        collect_expressions(g, src, at, mut report.candidate)
+    }
+    bodies[i] = Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None)))
+}
+
+fn collect_expressions(g: Globals, src: Sources, offset: usize, mut candidate: Candidate?) {
+    for (_, expr) in g.body.exprs {
+        if expr.span.start <= offset && offset < expr.span.end && expr.span.start < expr.span.end {
+            if !(expr.kind is .Temp(_)) {
+                consider(mut candidate, expr.span, checked_type(g, src, expr.ty))
+            }
+        }
+    }
+}
+
+fn consider(mut best: Candidate?, span: Span, take ty: String?) {
+    const width = span.end - span.start
+    if best is Some(current) && current.width <= width {
+        return
+    }
+    best = Some(Candidate { span, width, ty })
+}
+
+fn checked_type(g: Globals, src: Sources, ty: Ty) -> String? {
+    if known_type(g, ty) { Some(g.show_ty(src, g.resolve(ty))) } else { None }
+}
+
+fn known_type(g: Globals, ty: Ty) -> bool {
+    match g.resolve(ty) {
+        .Error | .Infer(_) => false,
+        .Tuple(id) => known_types(g, g.tables.tuples[id as usize][..]),
+        .Array(id) => known_type(g, g.tables.arrays[id as usize].0),
+        .Slice(id) => known_type(g, g.tables.slices[id as usize]),
+        .Boxed(id) => known_type(g, g.tables.boxes[id as usize]),
+        .Ref(id) | .Ptr(id) => known_type(g, g.tables.refs[id as usize].0),
+        .Fn(id) => {
+            ref fn_ty = g.tables.fn_types[id as usize]
+            if !known_type(g, fn_ty.ret) { return false }
+            for parameter in fn_ty.params {
+                if !known_type(g, parameter.ty) { return false }
+            }
+            true
+        },
+        .Struct(id) => match g.structs[id as usize].generic {
+            Some((_, args)) => known_types(g, args[..]),
+            None => true,
+        },
+        .Enum(id) => match g.enums[id as usize].generic {
+            Some((_, args)) => known_types(g, args[..]),
+            None => true,
+        },
+        _ => true,
+    }
+}
+
+fn known_types(g: Globals, types: [Ty]) -> bool {
+    for ty in types {
+        if !known_type(g, ty) {
+            return false
+        }
+    }
+    true
+}
+
+fn source_name_span(src: Sources, file: usize, name: str, span: Span) -> bool {
+    const text = src.texts[file].as_str()
+    if span.start > span.end || span.end > text.len() {
+        return false
+    }
+    const token = text[span.start..span.end]
+    token == name || (token.starts_with("r#") && token[2..token.len()] == name)
+}
+
+fn append_definition(mut report: Report, src: Sources, file: usize, kind: str, name: str, span: Span, ty: String?) {
+    if report.position is Some((selected, offset)) && file == selected && span.start <= offset && offset < span.end {
+        const value = if ty is Some(t) { Some(t.clone()) } else { None }
+        consider(mut report.candidate, span, take value)
+    }
+    var item = String.from("\{\"source\":")
+    item.push_str(json_text(src.labels[file].as_str()).as_str())
+    item.push_str(",\"path\":")
+    item.push_str(json_text(src.paths[file].as_str()).as_str())
+    item.push_str(",\"kind\":")
+    item.push_str(json_text(kind).as_str())
+    item.push_str(",\"name\":")
+    item.push_str(json_text(name).as_str())
+    item.push_str(",\"span\":\{\"start\":{span.start},\"end\":{span.end}\},\"type\":")
+    append_json_type(mut item, ty)
+    item.push_str("\}")
+    report.definitions.push(take item)
+}
+
+fn append_json_type(mut out: String, ty: String?) {
+    match ty {
+        Some(text) => out.push_str(json_text(text.as_str()).as_str()),
+        None => out.push_str("null"),
+    }
+}
+
+fn query_json(src: Sources, file: usize, offset: usize, candidate: Candidate?) -> String {
+    var out = String.from("\{\"source\":")
+    out.push_str(json_text(src.labels[file].as_str()).as_str())
+    out.push_str(",\"path\":")
+    out.push_str(json_text(src.paths[file].as_str()).as_str())
+    out.push_str(",\"offset\":{offset},\"type\":")
+    match candidate {
+        Some(found) => {
+            append_json_type(mut out, found.ty)
+            out.push_str(",\"span\":\{\"start\":{found.span.start},\"end\":{found.span.end}\}\}")
+        },
+        None => out.push_str("null,\"span\":null\}"),
+    }
+    out
+}
+
+fn function_index(g: Globals, d: DeclRef, member: u32?) -> usize? {
+    for (i, f) in g.fns.enumerate() {
+        if f.decl.file == d.file && f.decl.item == d.item && f.member == member && f.inst is None {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn struct_index(g: Globals, d: DeclRef) -> usize? {
+    for (i, item) in g.structs.enumerate() {
+        if item.decl.file == d.file && item.decl.item == d.item && item.generic is None {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn enum_index(g: Globals, d: DeclRef) -> usize? {
+    for (i, item) in g.enums.enumerate() {
+        if item.decl is Some(decl) && decl.file == d.file && decl.item == d.item && item.generic is None {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn const_type(g: Globals, src: Sources, d: DeclRef) -> String? {
+    for (i, decl) in g.consts.enumerate() {
+        if decl.file == d.file && decl.item == d.item {
+            return match g.const_state[i] {
+                .Done(ty, _) => checked_type(g, src, ty),
+                _ => None,
+            }
+        }
+    }
+    None
+}
+
+fn static_type(g: Globals, src: Sources, d: DeclRef) -> String? {
+    for (i, decl) in g.statics.enumerate() {
+        if decl.file == d.file && decl.item == d.item {
+            return match g.static_state[i] {
+                .Done(ty, _) => checked_type(g, src, ty),
+                _ => None,
+            }
+        }
+    }
+    None
+}

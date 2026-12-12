@@ -174,8 +174,9 @@ import self.interp_observe
 import self.interp_evidence
 import self.suggest
 import self.interp_main.{interp_command}
+import self.facts.{facts_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -258,6 +259,7 @@ fn main() {
         "ir" => ir_command(o),
         "flow" => flow_command(o),
         "check" => check_command(o),
+        "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),
         "interp" | "core" => interp_command(o),
         _ => exec_command(o),

@@ -349,6 +349,55 @@ fixtures name the lines of their errors.
   model output can be constrained to the grammar.
 - Language freeze discipline: after 1.0, changes only through editions.
 
+## Checked program facts
+
+The self-hosted compiler provides `andlang facts FILE` for a standalone
+source or package. Add `--at BYTE` to ask about one position. It defaults
+to the entry file; `--source LABEL` selects a loaded user module by the
+`source` label in the output. For example, for a package with an imported
+`util` module:
+
+```sh
+andlang facts --error-format=json .
+andlang facts --error-format=json --source u0:util --at 36 .
+```
+
+The command uses the same type, move and borrow checks as `check`,
+including the choice of configuration with `--release`. It does not run
+the program. Diagnostics go to stderr. On failure stdout is empty; an
+invalid query is a usage error (exit 2). `--error-format` controls only
+diagnostics. This command is not implemented in the Rust bootstrap.
+
+On success stdout is one JSON object followed by a newline. Version 1:
+
+- `version`: the integer `1`.
+- `definitions`: an array of records with `source`, `path`, `kind`,
+  `name`, `span` and `type`. `source` identifies a module within this
+  invocation; `path` is its diagnostic display path. The span covers the
+  name token, including a raw identifier's `r#` prefix; `name` omits the
+  prefix. Generic definitions appear once, not per instantiation.
+- `kind`: `fn`, `method`, `struct`, `enum`, `variant`, `field`, `const`,
+  `static`, `trait`, `alias`, `type_parameter`, `associated_type`,
+  `parameter`, `local` or `pattern`. These are source declarations and
+  named bindings in the checked program, not imports, implicit temporaries,
+  generated implementations or standard-library declarations.
+- `type`: a display string from the checker, not an identity or a type
+  grammar. It is `null` without a known type, including for type aliases,
+  traits and generic parameter declarations.
+- `query`: `null` without `--at`; otherwise an object with `source`,
+  `path`, `offset`, `type` and `span`. The smallest enclosing definition
+  name or retained function-body expression wins. Equal widths keep the
+  first candidate visited (declarations before expressions in a body).
+  No match gives `null` for both `type` and `span`. This is not a token
+  index: not every syntactic position, such as an assignment target, has
+  its own retained expression.
+
+`BYTE`, `offset` and each `span`'s `start` and `end` are zero-based UTF-8
+byte offsets after removing any leading BOM. Spans exclude `end`. Supply
+`BYTE` in decimal on a character boundary, at most the file length. End
+of file is valid and matches nothing. Consumers should use the module
+label and span, not array indices, to identify a location.
+
 ## Editor support
 
 Two layers, with different owners

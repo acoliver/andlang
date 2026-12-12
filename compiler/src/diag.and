@@ -230,7 +230,7 @@ pub fn driver_text(format: Format, line: str, path: str) -> String {
 }
 
 /// `s` as a JSON string, escaped as stage0's `json_string` escapes it.
-fn json_text(s: str) -> String {
+pub fn json_text(s: str) -> String {
     var out = String.from("\"")
     for c in s.chars() {
         match c {
