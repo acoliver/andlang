@@ -134,3 +134,5 @@ theories/ChildLast.v
 theories/ChildLastAssumptions.v
 theories/CaptureOrder.v
 theories/CaptureOrderAssumptions.v
+theories/ArgumentClosure.v
+theories/ArgumentClosureAssumptions.v
