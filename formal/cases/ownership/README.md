@@ -60,3 +60,23 @@ no claim that this particular disjoint write reallocates storage.
 The other pairs guard against regressions in alias tracking, branch
 and loop liveness, disjoint fields, closure capture, cleanup order and
 receiver activation. These observations cover this snapshot only.
+
+## Coverage beyond the 22 pairs
+
+The v0.2 milestone fixtures in `tests/check/loan_*.and` and
+`tests/compile_fail/own/loan_*.and` also check ordinary argument reads
+during an exclusive borrow, views stored in a list inside a tuple,
+and writes to a pattern field or its sibling, including a reborrow.
+
+Two known gaps remain outside this corpus. Check these cases only.
+The current pass still accepts both.
+
+- If `view(p: Pair) -> str` returns `p.a.as_str()`, assigning `view(p)`
+  to a mutable view loses the field path. The checker can miss a write
+  to `p.a` before the view's last use.
+- In [#99](https://github.com/acoliver/andlang/issues/99), the outer
+  call in `f(a, rename(mut a))` can return an owned `String`. That form
+  bypasses the ordered argument scan used for scalar results.
+
+Passing these tests does not establish the replacement checker's
+correspondence to the ownership model or discharge its proof obligations.

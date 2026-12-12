@@ -4,7 +4,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Expr, ExprKind, Block, LocalKind, IterSrc, Pat, CallArg}
+import self.ir.{Place, Proj, Expr, ExprKind, Block, LocalKind, IterSrc, Pat, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union}
 import self.borrow_ir.{iter_src_exprs}
@@ -212,15 +212,34 @@ impl Globals {
             const borrows = (place is Some(_) && !moves) || b.2
             if borrows && !self.ir_is_copy(src, self.bw_local_ty(id)) {
                 self.bw.alias[id as usize] = true
-                // The discriminant and payload must both survive the borrow.
                 if place is Some(p) && !moves && !b.2 {
-                    self.bw.alias_places[id as usize] = self.owned_alias_place(src, p)
-                    self.bw.alias_storage[id as usize] = self.owned_storage_root(src, p)
+                    self.record_pattern_place(src, id, p, b.1[..])
                 }
             }
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
                 self.bw_add(id, o[..])
             }
+        }
+    }
+
+    /// A pattern borrows the selected payload. Replacing an ancestor
+    /// overlaps it, but writing a sibling does not. Alternative patterns
+    /// may bind the same name to more than one projection.
+    fn record_pattern_place(mut self, src: Sources, id: u32, p: Place, path: [u32]) {
+        var selected = match self.owned_alias_place(src, p) {
+            Some(q) => q,
+            None => return,
+        }
+        for field in path {
+            selected.path.push(Proj.Field(field))
+        }
+        const i = id as usize
+        self.bw.alias_storage[i] = self.owned_storage_root(src, selected)
+        if !self.places_contain(self.bw.binding_places[i][..], selected) {
+            // A subsequent ref binding can reuse a unique target. An
+            // or-pattern with different targets has no such single place.
+            self.bw.alias_places[i] = if self.bw.binding_places[i].is_empty() { Some(copy_place(selected)) } else { None }
+            self.bw.binding_places[i].push(take selected)
         }
     }
 }
