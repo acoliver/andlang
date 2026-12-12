@@ -79,18 +79,27 @@ impl Globals {
                 if !in_chain && self.bw.alias_places[id as usize] is Some(ap) {
                     return Some(self.place_overlaps(ap, target))
                 }
-                for bp in self.bw.binding_places[id as usize] {
-                    if self.place_overlaps(bp, target) {
-                        return Some(true)
+                for view in self.bw.reaching {
+                    if view.local == id {
+                        return Some(self.any_overlaps(view.places[..], target))
                     }
                 }
-                Some(false)
+                Some(self.any_overlaps(self.bw.binding_places[id as usize][..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .CleanupResult(s, c, _) if c == owner => self.captured_overlaps(s, target),
             _ => None,
         }
+    }
+
+    fn any_overlaps(self, places: [Place], target: Place) -> bool {
+        for p in places {
+            if self.place_overlaps(p, target) {
+                return true
+            }
+        }
+        false
     }
 
     fn captured_overlaps(self, slot: usize, target: Place) -> bool? {

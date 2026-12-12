@@ -51,8 +51,8 @@ impl Globals {
 
     pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
         for entry in self.bw.reaching {
-            if entry.0 == view {
-                return o_has(entry.1[..], o_local(owner)) || o_has(entry.1[..], o_param(owner))
+            if entry.local == view {
+                return o_has(entry.origins[..], o_local(owner)) || o_has(entry.origins[..], o_param(owner))
             }
         }
         const o = self.bw.origins[view as usize][..]

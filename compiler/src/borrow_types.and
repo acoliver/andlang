@@ -234,6 +234,15 @@ pub struct LoopTargets {
     pub captures: [(u32, Span)?; 2]
 }
 
+/// The definition of a live mutable view on a straight-line path.
+/// The backward scan reuses it until it reaches the defining statement.
+pub struct ReachingView {
+    pub local: u32
+    pub start: usize
+    pub origins: List[Origin]
+    pub places: List[Place]
+}
+
 /// The borrow check's state for one function (stage0's `Analyzer`).
 pub struct BorrowCtx {
     /// The function: its index, its number of parameters (the first
@@ -266,7 +275,7 @@ pub struct BorrowCtx {
     /// Closure binding and local it captures exclusively.
     pub exclusive_captures: List[(u32, u32)]
     /// Origins of mutable descriptors with a known reaching definition.
-    pub reaching: List[(u32, List[Origin])]
+    pub reaching: List[ReachingView]
     /// The closures being analyzed, innermost last: the first local
     /// declared in each and its result type.
     pub closures: List[(usize, Ty)]
