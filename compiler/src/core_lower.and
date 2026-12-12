@@ -651,7 +651,7 @@ impl Lower {
             .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
             .Intrinsic(_, _) => self.intrinsic(g, src, b, ty, span, e),
             .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
-            .FnRef(f) => self.fn_ref(g, ty, span, f),
+            .FnRef(f) => self.fn_ref(g, src, span, f),
             .PtrCast(x) => self.ptr_cast(g, src, b, ty, span, x),
             .Tag(x, tags) => self.tag(g, src, b, span, x, tags[..]),
             .FromTag(eid, x) => self.from_tag(g, src, b, span, eid, x),

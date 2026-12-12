@@ -31,12 +31,16 @@ pub fn borrowed_by_address(mode: ParamMode, ty: Ty, ret_borrows: bool) -> bool {
 }
 
 impl Lower {
-    /// The value of function `f` of the checked program.
-    pub fn fn_ref(mut self, g: Globals, ty: Ty, span: Span, f: u32) -> Result[Out, Unsupported] {
-        if ty is .Fn(t) && g.tables.fn_types[t as usize].c_abi {
-            return Err(self.refuse(span, "a C function pointer"))
+    /// A named function with an Andlang body has no environment, even
+    /// with the C ABI. A foreign declaration has no Core body to call.
+    pub fn fn_ref(mut self, g: Globals, src: Sources, span: Span, f: u32) -> Result[Out, Unsupported] {
+        const i = f as usize
+        if g.fn_kind(src, i) == "extern" {
+            const name = g.fn_ir_name(src, i)
+            const symbol = name.as_str()[1..]
+            return Err(self.refuse(span, "the foreign function `{symbol}`, which has no model".as_str()))
         }
-        const callee = self.callee(f as usize)
+        const callee = self.callee(i)
         Ok(Out.Value(self.compute(Prim.FnValue(callee), [][..], span, Rule.Call)))
     }
 
@@ -95,9 +99,6 @@ impl Lower {
         const f = match b.exprs.get(c).ty {
             .Fn(f) => f as usize,
             _ => return Err(self.refuse(span, "a call of this value")),
-        }
-        if g.tables.fn_types[f].c_abi {
-            return Err(self.refuse(span, "a call of a C function pointer"))
         }
         for p in g.tables.fn_types[f].params {
             if !held(g, p.ty) {

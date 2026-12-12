@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 552 of the 565 applicable run fixtures** give the
+in slices. **Progress: 554 of the 567 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
 (`stage0/tests/interpreter.rs` asserts the exact count); 13 are not
 interpreted (7 refused, and the 6 `andlang test` fixtures, which the
@@ -144,10 +144,12 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: of the 7 refused, 5 name a C library function
+the form it stopped at: of the 7 refused, 6 name a C library function
 that a fixture declares itself and that has no model yet (`abs` twice,
-`strlen`, `ldexp`, `div`), and 2 name a form: a local of a C function
-pointer type and `powf` of an `f32` (below). A field moved out of a
+`strlen`, `ldexp`, `div`, `qsort`); the other is `powf` of an `f32`
+(below). An `extern "C" fn` with an Andlang body can be held and called
+as a Core function with no environment. This does not call native code:
+a reference to a foreign declaration is refused by symbol name. A field moved out of a
 temporary whose type implements `Drop` is also refused: the specification
 makes it E0532, which the checker does not yet report for a temporary
 ([#98](https://github.com/acoliver/andlang/issues/98)), and the compiled

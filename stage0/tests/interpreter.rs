@@ -144,8 +144,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
-    assert_eq!(same + pending + slow.len(), 566, "applicable run fixtures");
-    assert_eq!(same, 553, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 567, "applicable run fixtures");
+    assert_eq!(same, 554, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -524,6 +524,15 @@ fn main() {
     println("{unsafe { abs(-3) }}")
 }
 "#;
+    const FOREIGN_VALUE: &str = r#"extern "C" {
+    fn unmodeled_probe() -> i32
+}
+
+fn main() {
+    const callback = unmodeled_probe
+    println("{callback()}")
+}
+"#;
     const RUNTIME_SYMBOL: &str = r#"// A program's own declaration of a runtime symbol is not `std`'s.
 extern "C" {
     fn and_rt_stream_flush(fd: i32) -> i32
@@ -535,9 +544,11 @@ fn main() {
 "#;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-foreign");
     std::fs::create_dir_all(&dir).unwrap();
-    for (name, text, symbol) in
-        [("foreign_abs", ABS, "abs"), ("foreign_runtime_symbol", RUNTIME_SYMBOL, "and_rt_stream_flush")]
-    {
+    for (name, text, symbol) in [
+        ("foreign_abs", ABS, "abs"),
+        ("foreign_value", FOREIGN_VALUE, "unmodeled_probe"),
+        ("foreign_runtime_symbol", RUNTIME_SYMBOL, "and_rt_stream_flush"),
+    ] {
         let program = dir.join(format!("{name}.and"));
         std::fs::write(&program, text).unwrap();
         let out = Command::new(compiler())
