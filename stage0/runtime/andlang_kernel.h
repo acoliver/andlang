@@ -271,6 +271,31 @@ static uint32_t and_x86_read_vector(uint16_t nr) {
     _asm pop es;
     return ((uint32_t)and_ivt_seg << 16) | (uint32_t)and_ivt_off;
 }
+
+/* Far control transfer for a kernel that installs its own interrupt vectors
+ * and dispatches through the vector table. wcc's inline assembler rejects
+ * `call far ptr <symbol>` and `call far ptr [symbol]` (E1156), but accepts
+ * `call dword ptr [<array>]` where the array holds the far pointer's two
+ * words: [0] the offset, [1] the segment (verified in DOSBox). The pointer is
+ * staged into a file-scope array first because the assembler takes a bare
+ * symbol, not a C expression. A kernel uses `std.x86.far_call` to jump to a
+ * handler whose segment and offset it read from the vector table. */
+static uint16_t and_far_ptr[2];
+
+static void and_x86_far_call(uint16_t seg, uint16_t off) {
+    and_far_ptr[0] = off;
+    and_far_ptr[1] = seg;
+    _asm call dword ptr [and_far_ptr];
+}
+
+/* A far jump through a far pointer staged the same way. `jmp dword ptr
+ * [<array>]` is the form wcc accepts (verified in DOSBox); a near jump would
+ * not leave the caller's segment, which a vector-table dispatch must. */
+static void and_x86_far_jump(uint16_t seg, uint16_t off) {
+    and_far_ptr[0] = off;
+    and_far_ptr[1] = seg;
+    _asm jmp dword ptr [and_far_ptr];
+}
 #endif /* AND_DOS */
 
 #endif /* ANDLANG_KERNEL_H */

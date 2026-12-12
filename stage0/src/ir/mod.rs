@@ -511,6 +511,13 @@ pub enum Intrinsic {
     /// to point `ES` at the same segment as `DS` before a BIOS disk transfer,
     /// whose buffer address is `ES:BX`.
     X86GetDs,
+    /// `x86::far_call(seg, off)` — a far call to the given segment:offset.
+    /// A kernel uses it to dispatch through a vector table it read with
+    /// `read_vector`.
+    X86FarCall,
+    /// `x86::far_jump(seg, off)` — a far jump to the given segment:offset,
+    /// transferring control without returning to the caller.
+    X86FarJump,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

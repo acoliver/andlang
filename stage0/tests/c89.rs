@@ -668,3 +668,50 @@ fn main() {{
     assert!(!out.status.success(), "asm outside unsafe must fail: {stderr}");
     assert!(stderr.contains("E0901"), "asm outside unsafe must report E0901: {stderr}");
 }
+
+/// `std.x86.far_call` and `std.x86.far_jump` lower to the prelude's far
+/// transfer helpers. wcc's inline assembler rejects `call far ptr <expr>`
+/// (E1156) but accepts `call dword ptr [<array>]` over a far pointer staged
+/// into a file-scope array, so the helpers stage the segment and offset into
+/// `and_far_ptr` before the transfer. Both are unsafe (E0901 outside `unsafe`).
+#[test]
+fn far_transfer_intrinsics_lower_to_prelude_helpers() {
+    let dir = std::env::temp_dir().join("andlang-c89-far");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("far.and");
+    std::fs::write(
+        &src,
+        "@unchecked
+fn main() {
+    unsafe {
+        std.x86.far_call(0x1234, 0x5678)
+        std.x86.far_jump(0xABCD, 0xEF01)
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    // The call sites lower to the prelude helpers, not to inline `call far`.
+    assert!(
+        out.contains("and_x86_far_call(") && out.contains("and_x86_far_jump("),
+        "far transfer must lower to the prelude helpers: {out}"
+    );
+    // The prelude defines the helpers and stages through the far-pointer array.
+    assert!(
+        out.contains("static void and_x86_far_call(uint16_t seg, uint16_t off)"),
+        "the prelude must define the far-call helper: {out}"
+    );
+    assert!(
+        out.contains("_asm call dword ptr [and_far_ptr];"),
+        "the far-call helper must use the verified `call dword ptr [<array>]` form: {out}"
+    );
+    assert!(
+        out.contains("_asm jmp dword ptr [and_far_ptr];"),
+        "the far-jump helper must use the verified `jmp dword ptr [<array>]` form: {out}"
+    );
+    assert!(
+        out.contains("static uint16_t and_far_ptr[2];"),
+        "the prelude must stage the far pointer through a two-word array: {out}"
+    );
+}

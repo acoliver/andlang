@@ -414,18 +414,7 @@ impl<'a> FnEmitter<'a> {
                 // convention is preserved. The argument is skipped during
                 // value lowering (see `intrinsic`), so the name is read from
                 // the argument expression directly.
-                let handler = match args.get(1) {
-                    Some(CallArg::Borrow(v) | CallArg::Take(v)) if matches!(v.kind, ExprKind::FnRef(_)) => {
-                        super::mangle(
-                            self.prog,
-                            &self.prog.fns[match v.kind {
-                                ExprKind::FnRef(f) => f,
-                                _ => unreachable!(),
-                            }],
-                        )
-                    }
-                    _ => vs.get(1).cloned().unwrap_or_default(),
-                };
+                let handler = self.vector_handler(args, vs);
                 self.line(&format!("(void)_dos_setvect({}, (void (*)(void)){});", vs[0], handler));
                 return Some(Val::Unit);
             }
@@ -485,9 +474,51 @@ impl<'a> FnEmitter<'a> {
                 self.line("_asm mov word ptr [and_ds_tmp], ax;");
                 return Some(self.bind(e.ty, "and_ds_tmp"));
             }
+            In::X86FarCall => {
+                // wcc's assembler rejects `call far ptr <expr>` (E1156) but
+                // accepts `call dword ptr [<array>]` over a far pointer staged
+                // into a file-scope array. The prelude helper does the
+                // staging; the arguments are passed through as C values.
+                self.far_transfer("and_x86_far_call", vs);
+                return Some(Val::Unit);
+            }
+            In::X86FarJump => {
+                self.far_transfer("and_x86_far_jump", vs);
+                return Some(Val::Unit);
+            }
             _ => return None,
         };
         Some(self.bind(e.ty, &c))
+    }
+
+    /// A far control transfer (`far_call`/`far_jump`): each argument is staged
+    /// through a temporary (wcc's assembler takes a bare symbol, not a C cast
+    /// expression) and passed to the named prelude helper, which stages the
+    /// segment and offset into the far-pointer array before the transfer.
+    fn far_transfer(&mut self, helper: &str, vs: &[String]) {
+        let seg = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
+        let off = self.declare_temp(Ty::Int(IntTy::U16), &vs[1]);
+        self.line(&format!("{helper}({seg}, {off});"));
+    }
+
+    /// The C name of the handler `_dos_setvect` installs. An `@interrupt`
+    /// function reference decays to its own mangled name, not through a
+    /// C-ABI thunk, so the interrupt calling convention is preserved; the
+    /// argument is skipped during value lowering (see `intrinsic`), so the
+    /// name is read from the argument expression directly.
+    fn vector_handler(&self, args: &[CallArg], vs: &[String]) -> String {
+        match args.get(1) {
+            Some(CallArg::Borrow(v) | CallArg::Take(v)) if matches!(v.kind, ExprKind::FnRef(_)) => {
+                super::mangle(
+                    self.prog,
+                    &self.prog.fns[match v.kind {
+                        ExprKind::FnRef(f) => f,
+                        _ => unreachable!(),
+                    }],
+                )
+            }
+            _ => vs.get(1).cloned().unwrap_or_default(),
+        }
     }
 
     /// Integer and float methods ([types.int]). None if `f` is not one of them.

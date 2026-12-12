@@ -547,6 +547,8 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "x86", "set_ss_sp"] => (In::X86SetSsSp, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
         ["std", "x86", "get_sp"] => (In::X86GetSp, vec![], true),
         ["std", "x86", "get_ds"] => (In::X86GetDs, vec![], true),
+        ["std", "x86", "far_call"] => (In::X86FarCall, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
+        ["std", "x86", "far_jump"] => (In::X86FarJump, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
         _ => return None,
     })
 }
