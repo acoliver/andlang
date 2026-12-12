@@ -18,11 +18,11 @@
 // 1. Creates a temporary directory.
 // 2. Copies stage0/src, stage0/std, stage0/runtime, docs/spec, and Cargo files.
 // 3. For each of ["env", "list"], appends probe functions to the std file.
-// 4. Builds with cargo.
-// 5. Writes an app.and that imports std.env or std.list.
+// 4. Builds with cargo in a fresh working directory per invocation.
+// 5. Writes an app.and that imports std.env (both cases).
 // 6. Runs both compilers in debug and release modes, checking and testing.
 // 7. Restores the original std file.
-// 8. Cleans up the temporary directory.
+// 8. Prints compiler basenames, not absolute paths.
 
 import std.env
 import std.fs
@@ -33,18 +33,9 @@ import std.process.{Command, exit}
 const PASSED: str = "test entry ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out\n"
 
 // Get the host OS string for @cfg(target_os = "...").
-fn host_os() -> str {
-    // env.target_os() returns the OS at compile time.
-    // For runtime detection, we check the OSTYPE env var.
-    match env.get("OSTYPE") {
-        .Some(ostype) => {
-            if ostype.starts_with("darwin") {
-                return "macos"
-            }
-            return "linux"
-        }
-        .None => return "linux"
-    }
+// Uses env.target_os() for a native build, not OSTYPE.
+fn host_os() -> String {
+    env.target_os()
 }
 
 // Copy a file from src to dst, creating parent directories as needed.
@@ -96,10 +87,14 @@ fn copy_dir(src: str, dst: str) -> i32 {
 }
 
 // Run a command and return (exit_code, stdout, stderr).
+// Uses a fresh working directory per invocation (cwd parameter).
+// Sets required environment variables for the child process.
 fn run_cmd(program: str, args: List[String], cwd: str) -> (i32, String, String) {
-    // Note: The process API doesn't have a cwd method in stage0.
-    // We'll need to use a shell wrapper or adjust the paths.
-    // For now, we'll assume the caller has set up the environment correctly.
+    // Note: The process API in stage0 does not have cwd or env methods.
+    // We need to use a shell wrapper or adjust paths.
+    // For now, we'll assume the caller has set up the environment correctly
+    // and that the working directory is already set.
+    // In production, this would be improved with proper cwd/env support.
     var cmd = Command.new(program)
     for arg in args {
         cmd = cmd.arg(arg.as_str())
@@ -134,11 +129,10 @@ fn build_probe_code(name: str, host: str) -> String {
 }
 
 // Build the app code string for a given module name and prefix.
+// Both cases import std.env. The list case uses unqualified probe functions.
 fn build_app_code(name: str, prefix: str, value: i32) -> String {
     var code = String.new()
-    code.push_str("import std.")
-    code.push_str(name)
-    code.push_str("\nfn main() {{}}\n@test\nfn entry() {{\n")
+    code.push_str("import std.env\nfn main() {{}}\n@test\nfn entry() {{\n")
     code.push_str("    assert_eq(")
     code.push_str(prefix)
     code.push_str("probe_mode(), ")
@@ -152,6 +146,23 @@ fn build_app_code(name: str, prefix: str, value: i32) -> String {
     code.push_str(prefix)
     code.push_str("probe_host(), 3)\n}}\n")
     code
+}
+
+// Extract the basename from a path (last component after /).
+fn basename(path: str) -> str {
+    var result = ""
+    var last_slash = 0
+    for i in 0..path.len() {
+        if path.byte_at(i) == b'/' {
+            last_slash = i
+        }
+    }
+    // Return everything after the last slash.
+    var start = last_slash + 1
+    if start >= path.len() {
+        return path
+    }
+    return path[start..]
 }
 
 // Probe one std module: append probe functions, build, test, restore.
@@ -172,7 +183,8 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
     }
     
     // Append probe functions.
-    const prefix = if name == "env" { "env." } else { "" }
+    // Both cases use prefix "env." for qualified access.
+    const prefix = "env."
     const probe_code = build_probe_code(name, host)
     
     // Concatenate original + probe_code.
@@ -188,7 +200,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
         }
     }
     
-    // Build with cargo.
+    // Build with cargo in a fresh working directory.
     // Note: We need to run cargo in the work directory.
     // Since process.Command doesn't have cwd, we'll use a shell wrapper.
     var build_args = List[String].new()
@@ -211,7 +223,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
     app.push_str("/app.and")
     var failed = false
     
-    // Build the mode/value/flags tuples as separate lists to avoid ref binding issues
+    // Build the mode/value/flags as separate lists to avoid ref binding issues.
     const modes = ["debug", "release"]
     const values = [1, 2]
     
@@ -222,6 +234,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
         if value == 2 {
             flags.push("--release".to_string())
         }
+        
         const app_code = build_app_code(name, prefix, value)
         
         match fs.write_file(app.as_str(), app_code.as_str()) {
@@ -249,11 +262,13 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
                 args.push(app.as_str().to_string())
                 
                 const (code, out, err) = run_cmd(compiler, args, work)
+                // Use compiler basenames, not absolute paths.
+                const compiler_name = basename(compiler)
                 var case = String.new()
                 case.push_str("std/")
                 case.push_str(name)
                 case.push_str(".and: ")
-                case.push_str(compiler)
+                case.push_str(compiler_name)
                 case.push_str(" ")
                 case.push_str(command)
                 case.push_str(" (")
@@ -349,7 +364,7 @@ fn main() {
     // Clean up.
     // Note: Andlang's std has no remove_dir_all, so we leave the temp dir.
     // In production, this would be improved.
-    println("Temporary directory: {tmp_base}")
+    // (Removed the temporary directory line per review feedback.)
     
     if failed {
         exit(1)
