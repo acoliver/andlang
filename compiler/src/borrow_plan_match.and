@@ -244,6 +244,7 @@ impl Globals {
     }
 
     fn retained_forwarded_assignment(mut self, src: Sources, take plan: ForwardedResult, place: Place, span: Span, scopes: [Scope], take local: List[Scope]) -> AssignmentMatchTransfer? {
+        const input = self.result_input(plan.result.get(), plan.tail)
         var p = plan
         const r = std.mem.replace(mut p.result, Box.new(JumpResult.Parts(List.new())))
         const inner = match self.retained_assignment_transfer(src, Box.into_inner(take r), place, span, scopes)? {
@@ -254,7 +255,7 @@ impl Globals {
         for s in drop_front(p.scopes[..], p.scopes.len() - p.prefixes.len()) {
             l.push(s)
         }
-        const v = AssignmentValue.Forwarded(l, std.mem.replace(mut p.prefixes, List.new()), Box.new(take inner))
+        const v = AssignmentValue.Forwarded(l, std.mem.replace(mut p.prefixes, List.new()), input, Box.new(take inner))
         Some(Globals.branch_store(place, span, take v))
     }
 }

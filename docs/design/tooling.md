@@ -92,22 +92,16 @@ if there are no diagnostics. Version 1 fields:
 | `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
 | `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
 
-The self-hosted compiler accepts the same two options. For every
-diagnostic it prints the same line as stage0 up to and including `span`,
-in the same order and with the same exit status, and a driver error
-(a file that cannot be read or written) as the same object with a null
-span, and the same `help`. After `help` it writes the `borrow`,
-`related` and `fixes` members described below as stage0 does, with one
-place left out in some programs because it does not record it there
-yet: where a borrow held by a named binding is used later. It never
-writes a place stage0 does not. Measured on the fixtures of `tests/compile_fail` and `tests/check`
-that apply to both compilers: 914 programs and 1,879 diagnostics, of
-which 1,831 are stage0's line in full and 48 lack only that place
-(`stage0/tests/module_parity.rs` requires each line to be stage0's or
-stage0's without that place, and pins the counts). Advice that no
-fixture reaches is not covered by that
-measurement. Nine of stage0's advice texts are not in the self-hosted
-compiler. Seven belong to diagnostics it does not report yet; probes of
+The self-hosted compiler accepts the same two options. On the 914
+programs in `tests/compile_fail` and `tests/check` that apply to both
+compilers, the exit statuses and all 1,879 JSON diagnostic lines match
+stage0 byte for byte, including `help`, `borrow`, `related` and `fixes`.
+`stage0/tests/module_parity.rs` compares the complete output and pins
+both counts. It also checks a missing file (a driver error with a null
+span) and a successful check with no diagnostics.
+
+The fixture comparison does not cover every diagnostic. Nine of
+stage0's advice texts are not in the self-hosted compiler. Seven belong to diagnostics it does not report yet; probes of
 five of them (an unknown method of `str` or of a float, a float method
 on an untyped literal, `*` of a value that is not a pointer, a pointer
 converted with `as` to a number) stop with "not yet ported", status 3.

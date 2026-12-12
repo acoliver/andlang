@@ -385,7 +385,7 @@ impl Globals {
                         Some(e) => e,
                         None => return false,
                     }
-                    parts.push(Part.ExitingPrefix(SequencePrefix { stmts: s, exits }))
+                    parts.push(Part.ExitingPrefix(SequencePrefix { stmts: s, exits }, tail))
                 }
                 scopes.push(s)
             },

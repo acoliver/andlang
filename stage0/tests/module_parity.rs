@@ -362,7 +362,7 @@ fn syntax_warnings_keep_their_place_among_the_errors() {
 
 /// A compiler's status and JSON diagnostics for one fixture, run from the
 /// repository root as the conformance tests run it.
-fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>, Vec<String>) {
+fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>, String) {
     let root = fixtures::root();
     let out = Command::new(compiler)
         .args([command, "--error-format=json", &fixtures::rel(path)])
@@ -372,48 +372,11 @@ fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>
         .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("json-parity-cache"))
         .output()
         .unwrap();
-    (out.status.code(), String::from_utf8_lossy(&out.stderr).lines().map(str::to_owned).collect())
+    (out.status.code(), String::from_utf8(out.stderr).expect("UTF-8 JSON diagnostics"))
 }
 
-/// `line` without the place `key` of its `borrow` member and without
-/// the `related` entry whose message ends with `message`: what stage0's
-/// line is when that place is not known.
-fn without_place(line: &str, key: &str, message: &str) -> String {
-    let mut out = line.to_string();
-    let member = format!(",\"{key}\":{{");
-    if let Some(start) = out.find(&member) {
-        let end = start + out[start..].find('}').expect("a place is an object") + 1;
-        out.replace_range(start..end, "");
-    }
-    let closing = format!("{message}\"}}");
-    if let Some(at) = out.find(&closing) {
-        let end = at + closing.len();
-        let start = out[..at].rfind("{\"path\":").expect("a related entry starts with its path");
-        // The entry goes with one of the commas beside it.
-        if out[..start].ends_with(',') {
-            out.replace_range(start - 1..end, "");
-        } else if out[end..].starts_with(',') {
-            out.replace_range(start..end + 1, "");
-        } else {
-            out.replace_range(start..end, "");
-        }
-        out = out.replace(",\"related\":[]", "");
-    }
-    out
-}
-
-/// Whether the self-hosted compiler's JSON diagnostic `new` is stage0's
-/// `old`, or `old` without the one place this compiler does not record
-/// on every path yet: where a borrow held by a named binding is used
-/// later.
-fn agrees_as_far_as_it_goes(old: &str, new: &str) -> bool {
-    let held_by_binding = old.contains(",\"borrow\":{") && !old.contains(",\"binding\":null");
-    new == old || (held_by_binding && new == without_place(old, "later_use", "the borrow is used later here"))
-}
-
-/// What the two compilers gave for one fixture: its lines and how many
-/// are identical in every member; or why they disagree.
-fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
+/// Compare the entire UTF-8 stream, including optional fields and line endings.
+fn json_agreement(path: &Path) -> Option<Result<usize, String>> {
     let h = fixtures::headers(path).ok()?;
     if !fixtures::applies_at(&h, fixtures::MILESTONE) || !fixtures::applies_at(&h, fixtures::SELF_HOSTED) {
         return None;
@@ -421,25 +384,19 @@ fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
     let command = if h.test_command { "test" } else { "check" };
     let (old_status, old) = json_diagnostics(stage0(), command, path);
     let (new_status, new) = json_diagnostics(self_hosted(), command, path);
-    let agree = new.len() == old.len() && old.iter().zip(&new).all(|(o, n)| agrees_as_far_as_it_goes(o, n));
-    if new_status != old_status || !agree {
+    if new_status != old_status || new != old {
         return Some(Err(format!(
             "{}:\n  stage0 (status {old_status:?}): {old:?}\n  self-hosted (status {new_status:?}): {new:?}",
             fixtures::rel(path)
         )));
     }
-    Some(Ok((old.len(), old.iter().zip(&new).filter(|(a, b)| a == b).count())))
+    Some(Ok(old.lines().count()))
 }
 
-/// On every fixture of `tests/compile_fail` and `tests/check` that applies
-/// to both compilers, the self-hosted compiler prints stage0's JSON
-/// diagnostics: the same status and the same lines in the same order,
-/// each identical to stage0's. The one exception is where a borrow held
-/// by a named binding is used later, which this compiler does not yet
-/// record on every path: there it leaves the place out and never writes
-/// another. The last count below is the lines that are stage0's in full.
+/// For every shared check and compile-fail fixture, require the same exit
+/// status and byte-identical JSON diagnostics. Pin coverage separately.
 #[test]
-fn json_diagnostics_agree_on_their_common_members() {
+fn json_diagnostics_match_stage0() {
     let root = fixtures::root();
     let mut programs = Vec::new();
     for dir in ["tests/compile_fail", "tests/check"] {
@@ -463,14 +420,9 @@ fn json_diagnostics_agree_on_their_common_members() {
     let mut differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     differ.sort();
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    let lines: usize = results.iter().flatten().map(|r| r.0).sum();
-    let whole: usize = results.iter().flatten().map(|r| r.1).sum();
-    eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
-    assert_eq!(
-        (results.len(), lines, whole),
-        (914, 1879, 1831),
-        "programs, lines, and lines identical in full"
-    );
+    let lines: usize = results.iter().flatten().sum();
+    eprintln!("JSON diagnostics: {} programs, {lines} lines, all identical", results.len());
+    assert_eq!((results.len(), lines), (914, 1879), "programs and diagnostic lines");
 }
 
 /// A driver error has no place in a file. In JSON both compilers print it
@@ -482,14 +434,17 @@ fn json_driver_errors_agree() {
     for command in ["check", "emit-c"] {
         let old = json_diagnostics(stage0(), command, missing);
         assert_eq!(old.0, Some(1), "{old:?}");
-        assert!(old.1.len() == 1 && old.1[0].ends_with(",\"span\":null,\"help\":null}"), "{old:?}");
+        assert!(
+            old.1.lines().count() == 1 && old.1.trim_end().ends_with(",\"span\":null,\"help\":null}"),
+            "{old:?}"
+        );
         assert_eq!(json_diagnostics(self_hosted(), command, missing), old, "{command}");
     }
     let hello = fixtures::root().join("tests/run/hello.and");
     for compiler in [stage0(), self_hosted()] {
         assert_eq!(
             json_diagnostics(compiler, "check", &hello),
-            (Some(0), Vec::new()),
+            (Some(0), String::new()),
             "{}",
             compiler.display()
         );
