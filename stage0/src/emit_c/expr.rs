@@ -159,6 +159,10 @@ impl<'a> FnEmitter<'a> {
                 self.enum_expr(e)
             }
             ExprKind::Match { scrutinee, arms, moves } => self.match_code(e, scrutinee, arms, *moves),
+            ExprKind::Asm(template) => {
+                self.asm_code(template);
+                Val::Unit
+            }
         }
     }
 

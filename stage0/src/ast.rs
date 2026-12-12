@@ -745,6 +745,11 @@ pub enum ExprKind {
     /// `@unchecked { ... }`: integer arithmetic in the block wraps
     /// ([attr.unchecked]).
     Unchecked(Block),
+    /// An inline-assembly escape (`asm "..."`), a statement that emits the
+    /// template's instructions verbatim on the target ([hw.asm]). Only
+    /// allowed inside an `unsafe` block: it bypasses the type system's
+    /// account of what the surrounding code does.
+    Asm(String),
 }
 
 #[derive(Debug, Clone)]

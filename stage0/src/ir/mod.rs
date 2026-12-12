@@ -683,6 +683,10 @@ pub enum ExprKind {
     PtrCast(Box<Expr>),
     /// `std.mem.size_of[T]()` (`false`) and `align_of[T]()` (`true`).
     SizeOf(Ty, bool),
+    /// An inline-assembly escape ([hw.asm]): the template's instructions are
+    /// emitted verbatim on the target. A leaf (no sub-expressions); the
+    /// template is raw target text the kernel author is responsible for.
+    Asm(String),
 }
 
 #[derive(Debug, Clone)]

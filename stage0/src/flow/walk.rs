@@ -131,6 +131,7 @@ impl Analyzer<'_> {
             | ExprKind::FnRef(_)
             | ExprKind::ContractsOn(_)
             | ExprKind::ContractFail(_)
+            | ExprKind::Asm(_)
             | ExprKind::Unit => {}
             ExprKind::Local(_) | ExprKind::Static(_) => unreachable!("handled as places"),
             ExprKind::Closure { .. }

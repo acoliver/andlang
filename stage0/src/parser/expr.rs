@@ -703,7 +703,7 @@ impl Parser {
                 self.unexpected("`{` after `unsafe`")
             }
             TokenKind::Kw(Kw::Comptime) => self.unsupported("`comptime` is"),
-            TokenKind::Kw(Kw::Asm) => self.unsupported("inline assembly is"),
+            TokenKind::Kw(Kw::Asm) => self.asm_expr(&t),
             TokenKind::Kw(Kw::SelfValue | Kw::SelfType) => {
                 self.bump();
                 let name = if t.is_kw(Kw::SelfValue) { "self" } else { "Self" };
@@ -756,6 +756,40 @@ impl Parser {
             }
             _ => unreachable!("`primary` sends only literals to `literal`"),
         }
+    }
+
+    /// An inline-assembly escape: `asm "template"`. The template is the raw
+    /// target instructions, emitted verbatim on the DOS target as OpenWatcom
+    /// `_asm` statements (one per `;`-separated instruction). The parser does
+    /// not interpret the text; the checker requires an `unsafe` block around
+    /// it ([hw.asm]). Only a plain (non-interpolated) string is accepted: an
+    /// escape hatch that computed its own instructions would defeat its
+    /// purpose.
+    fn asm_expr(&mut self, t: &Token) -> PResult<Expr> {
+        self.bump();
+        let lit = match &self.tok().kind {
+            TokenKind::Str(lit) => lit.clone(),
+            _ => return self.unexpected("a string literal after `asm`"),
+        };
+        let start = self.bump().span;
+        if lit.kind == StrKind::Multiline || lit.kind == StrKind::Raw {
+            return self.error_and_fail("E0950", t.span, "an inline-asm template must be a plain string");
+        }
+        let Some(text) = lit.plain_text() else {
+            return self.error_and_fail(
+                "E0950",
+                t.span,
+                "an inline-asm template must not interpolate: write the instructions literally",
+            );
+        };
+        let span = t.span.to(start);
+        Ok(Expr { kind: ExprKind::Asm(text), span })
+    }
+
+    /// Reports `code` at `span` and returns `Err(())` for recovery.
+    fn error_and_fail<T>(&mut self, code: &'static str, span: Span, msg: impl Into<String>) -> PResult<T> {
+        self.error(code, span, msg);
+        Err(())
     }
 
     /// A string literal, with its interpolations parsed.

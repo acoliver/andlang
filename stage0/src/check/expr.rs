@@ -85,15 +85,31 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 error_expr(loc)
             }
             A::Break { label, value } => self.break_expr(label.as_ref(), value.as_deref(), e.span),
-            A::Continue { label } => {
-                let Some(i) = self.jump_target(label.as_ref(), e.span, "continue") else {
-                    return error_expr(loc);
-                };
-                let id = self.loops[i].id;
-                ir::Expr { kind: ir::ExprKind::Continue(id), ty: Ty::Never, loc }
-            }
+            A::Continue { label } => self.continue_expr(label.as_ref(), e.span),
             A::Return(value) => self.return_expr(value.as_deref(), e.span),
+            A::Asm(template) => self.asm_expr(template, e.span),
         }
+    }
+
+    /// An inline-assembly escape ([hw.asm]): the template is emitted verbatim
+    /// on the target. It is only allowed inside an `unsafe` block, like the
+    /// other operations that touch hardware the type system cannot describe
+    /// ([unsafe.ops]). The result is `()`; an escape hatch that produced a
+    /// value would need an operand model stage0 does not have yet.
+    fn asm_expr(&mut self, template: &str, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        self.require_unsafe(span, "inline assembly");
+        ir::Expr { kind: ir::ExprKind::Asm(template.to_string()), ty: Ty::Unit, loc }
+    }
+
+    /// `continue`, resolving its label to a loop.
+    fn continue_expr(&mut self, label: Option<&ast::Ident>, span: Span) -> ir::Expr {
+        let loc = self.loc(span);
+        let Some(i) = self.jump_target(label, span, "continue") else {
+            return error_expr(loc);
+        };
+        let id = self.loops[i].id;
+        ir::Expr { kind: ir::ExprKind::Continue(id), ty: Ty::Never, loc }
     }
 
     /// `base.name`: a module function, a field, or a member named through

@@ -566,6 +566,22 @@ impl<'a> FnEmitter<'a> {
         format!("m{}", self.tmp)
     }
 
+    /// An inline-assembly escape ([hw.asm]): the template is emitted verbatim
+    /// on the target. On the DOS target each `;`-separated instruction becomes
+    /// one OpenWatcom `_asm` statement, which wcc's inline assembler accepts
+    /// as long as each operand is a bare symbol or constant (never a C cast
+    /// expression). The template text is the kernel author's responsibility;
+    /// the emitter only splits it and wraps each piece.
+    pub(super) fn asm_code(&mut self, template: &str) {
+        for instr in template.split(';') {
+            let instr = instr.trim();
+            if instr.is_empty() {
+                continue;
+            }
+            self.line(&format!("_asm {};", instr));
+        }
+    }
+
     pub(super) fn needs_drop(&self, t: Ty) -> bool {
         self.prog.needs_drop(t)
     }

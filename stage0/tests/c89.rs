@@ -618,3 +618,53 @@ fn main() {
     );
     assert!(out.contains("[bp+22]"), "the staged value must still be written to the saved-AX slot: {out}");
 }
+
+/// The inline-assembly escape (`asm "..."`, [hw.asm]) emits the template's
+/// instructions verbatim as OpenWatcom `_asm` statements on the DOS target,
+/// one per `;`-separated instruction. It is only allowed inside an `unsafe`
+/// block: outside one it is E0901.
+#[test]
+fn asm_escape_emits_verbatim_and_requires_unsafe() {
+    let dir = std::env::temp_dir().join("andlang-c89-asm");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("asm.and");
+    let q = '\u{22}';
+    let program = format!(
+        "@unchecked
+fn main() {{
+    unsafe {{
+        asm {q}mov ax, ds; mov word ptr [and_ds_tmp], ax{q}
+        asm {q}cli{q}
+    }}
+}}
+"
+    );
+    std::fs::write(&src, program).unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    // Each instruction becomes one `_asm` statement, split on `;`.
+    assert!(out.contains("_asm mov ax, ds;"), "the template's first instruction must be emitted: {out}");
+    assert!(
+        out.contains("_asm mov word ptr [and_ds_tmp], ax;"),
+        "the template's second instruction must be emitted: {out}"
+    );
+    assert!(out.contains("_asm cli;"), "a second asm statement must be emitted: {out}");
+
+    // Outside an `unsafe` block the escape is rejected (E0901).
+    let bad = dir.join("asm_bad.and");
+    let bad_program = format!(
+        "@unchecked
+fn main() {{
+    asm {q}cli{q}
+}}
+"
+    );
+    std::fs::write(&bad, bad_program).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(repo_root())
+        .args(["emit-c", "--kernel", bad.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "asm outside unsafe must fail: {stderr}");
+    assert!(stderr.contains("E0901"), "asm outside unsafe must report E0901: {stderr}");
+}
