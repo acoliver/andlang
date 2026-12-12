@@ -403,15 +403,11 @@ fn without_place(line: &str, key: &str, message: &str) -> String {
 }
 
 /// Whether the self-hosted compiler's JSON diagnostic `new` is stage0's
-/// `old`, or `old` without the places this compiler does not record yet:
-/// where a borrow is used later, and where an iterator's or a split's
-/// borrow was made.
+/// `old`, or `old` without the one place this compiler does not record
+/// yet: where a borrow held by a named binding is used later.
 fn agrees_as_far_as_it_goes(old: &str, new: &str) -> bool {
-    let later = without_place(old, "later_use", "the borrow is used later here");
-    let unmade = |line: &str| without_place(line, "creation", " is borrowed here");
-    let loop_borrow = old.contains("\"live_borrow\":\"the iterator\"")
-        || old.contains("\"live_borrow\":\"the split input\"");
-    new == old || new == later || (loop_borrow && (new == unmade(old) || new == unmade(&later)))
+    let held_by_binding = old.contains(",\"borrow\":{") && !old.contains(",\"binding\":null");
+    new == old || (held_by_binding && new == without_place(old, "later_use", "the borrow is used later here"))
 }
 
 /// What the two compilers gave for one fixture: its lines and how many
@@ -436,13 +432,11 @@ fn json_agreement(path: &Path) -> Option<Result<(usize, usize), String>> {
 
 /// On every fixture of `tests/compile_fail` and `tests/check` that applies
 /// to both compilers, the self-hosted compiler prints stage0's JSON
-/// diagnostics: the same status, the same lines in the same order, and in
-/// each the same severity, code, message, path, span and `help`. After
-/// `help` it writes `borrow`, `related` and `fixes` as stage0 does, except
-/// that it does not yet know every place a borrow is used later, or where
-/// an iterator's or a split's borrow was made: there it leaves the place
-/// out and never writes another. The last count below is the lines that
-/// are stage0's in full, and rises as those places are ported.
+/// diagnostics: the same status and the same lines in the same order,
+/// each identical to stage0's. The one exception is where a borrow held
+/// by a named binding is used later, which this compiler does not record
+/// yet: there it leaves the place out and never writes another. The last
+/// count below is the lines that are stage0's in full.
 #[test]
 fn json_diagnostics_agree_on_their_common_members() {
     let root = fixtures::root();
@@ -473,7 +467,7 @@ fn json_diagnostics_agree_on_their_common_members() {
     eprintln!("JSON diagnostics: {} programs, {lines} lines, {whole} identical in full", results.len());
     assert_eq!(
         (results.len(), lines, whole),
-        (914, 1879, 1534),
+        (914, 1879, 1590),
         "programs, lines, and lines identical in full"
     );
 }

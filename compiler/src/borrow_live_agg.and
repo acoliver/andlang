@@ -43,12 +43,12 @@ impl Globals {
                 if panics {
                     live.clear()
                 }
-                self.scan_retained_values(src, reversed(vals[..])[..], true, mut live)
+                self.scan_retained_values(src, e, reversed(vals[..])[..], true, mut live)
             },
             // The operand runs once, even for an empty array.
             .Repeat(y, _) if scalar(self.ety(y)) => self.scan_live_result(src, y, mut live),
             .Values(vals, _) if self.all_ordered_members(src, vals[..], false) => {
-                self.scan_retained_values(src, reversed(vals[..])[..], false, mut live)
+                self.scan_retained_values(src, e, reversed(vals[..])[..], false, mut live)
             },
             _ => {
                 if !self.scan_branching_call_arguments(src, e, mut live) && !self.scan_fallthrough_aggregate(src, e, mut live) {
@@ -156,7 +156,7 @@ impl Globals {
     /// Rendering or assembling the values still needs the views they
     /// capture after they are evaluated (stage0's `scan_retained_values`;
     /// `values` are in scan order, last first).
-    pub fn scan_retained_values(mut self, src: Sources, values: [Id[Expr]], formatting: bool, mut live: List[LiveUse]) {
+    pub fn scan_retained_values(mut self, src: Sources, consumer: Id[Expr], values: [Id[Expr]], formatting: bool, mut live: List[LiveUse]) {
         var directs = List[DirectView?].new()
         var refs = List[(u32, Place)?].new()
         for v in values {
@@ -165,19 +165,25 @@ impl Globals {
         }
         const start = self.bw.capture_slots
         self.bw.capture_slots += values.len()
+        var later_use: Span? = if self.bw.report && !self.bw.reported { Some(self.espan(consumer)) } else { None }
+        for v in values {
+            if !self.falls_through_expr(v, false) {
+                later_use = None
+            }
+        }
         for i in 0..values.len() {
-            self.retain_value(src, start + i, values[i], directs[i], refs[i], formatting, mut live)
+            self.retain_value(src, start + i, values[i], directs[i], refs[i], formatting, later_use, mut live)
         }
         for i in 0..values.len() {
             const v = values[i]
             if refs[i] is Some(r) {
                 // The broader reference is only needed to form this view.
-                const _ = live_remove(mut live, member_use(formatting, start + i, r.0, self.espan(v)))
+                const _ = live_remove(mut live, member_use(formatting, start + i, r.0, self.espan(v), later_use))
                 self.scan_live_result(src, v, mut live)
             } else if directs[i] is Some(d) {
                 // The captured view reads its place now, under the live borrows.
                 self.check_live_place_reads(src, v, live[..])
-                const usage = member_use(formatting, start + i, d.owner, self.espan(d.source.unwrap_or(v)))
+                const usage = member_use(formatting, start + i, d.owner, self.espan(d.source.unwrap_or(v)), later_use)
                 self.scan_captured_value(src, usage, d.place, v, d.source, mut live)
             } else if !self.bw.reported {
                 self.scan_live_result(src, v, mut live)
@@ -187,16 +193,16 @@ impl Globals {
         self.bw.capture_slots = start
     }
 
-    fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, mut live: List[LiveUse]) {
+    fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, later_use: Span?, mut live: List[LiveUse]) {
         if referenced is Some(r) {
             self.cap_insert(slot, copy_place(r.1))
-            return live_add(mut live, member_use(formatting, slot, r.0, self.espan(v)))
+            return live_add(mut live, member_use(formatting, slot, r.0, self.espan(v), later_use))
         }
         if direct is Some(d) {
             if self.owned_storage_root(src, d.place) == Some(d.owner) {
                 self.cap_insert(slot, copy_place(d.place))
             }
-            return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v))))
+            return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v)), later_use))
         }
         self.add_local(mut live, self.retained_view_local(src, v))
     }
@@ -253,8 +259,8 @@ impl Globals {
 }
 
 /// A view captured as a formatted part or an aggregate member.
-fn member_use(formatting: bool, slot: usize, owner: u32, creation: Span) -> LiveUse {
-    if formatting { LiveUse.FormattedView(slot, owner, creation, None) } else { LiveUse.AggregateMember(slot, owner, creation, None) }
+fn member_use(formatting: bool, slot: usize, owner: u32, creation: Span, later_use: Span?) -> LiveUse {
+    if formatting { LiveUse.FormattedView(slot, owner, creation, later_use) } else { LiveUse.AggregateMember(slot, owner, creation, later_use) }
 }
 
 pub fn reversed(xs: [Id[Expr]]) -> List[Id[Expr]] {

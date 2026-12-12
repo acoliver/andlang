@@ -8,8 +8,9 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Expr, Block, CallArg, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, LoopTargets, Origin, o_union, is_local, is_param, o_id, live_add, live_remove, live_extend, live_copy, live_cmp}
+import self.borrow_types.{LiveUse, LoopTargets, Origin, o_union, is_local, is_param, o_id, live_add, live_remove, live_extend, live_copy, live_cmp, o_has, o_local, o_param}
 import self.borrow_shape.{LoopHead}
+import self.borrow_ir.{arg_exprs}
 
 impl Globals {
     pub fn scan_live_intrinsic(mut self, src: Sources, e: Id[Expr], name: str, args: [CallArg], mut live: List[LiveUse]) {
@@ -40,38 +41,58 @@ impl Globals {
                 self.add_local(mut live, self.retained_view_arg(src, args[i]))
             }
         }
+        const later_use = self.call_later_use(call, args)
         // Distinct slots keep repeated borrows of one owner independent.
         const start = self.bw.capture_slots
         self.bw.capture_slots += args.len()
         for i in 0..args.len() {
             if refs[i] is Some(r) {
                 self.cap_insert(start + i, copy_place(r.1))
-                live_add(mut live, LiveUse.Argument(start + i, r.0, self.espan(arg_value(args[i])), None))
+                live_add(mut live, LiveUse.Argument(start + i, r.0, self.espan(arg_value(args[i])), later_use))
             } else if self.direct_argument_borrow(src, args[i]) is Some(d) {
                 if self.owned_storage_root(src, d.place) == Some(d.owner) {
                     self.cap_insert(start + i, copy_place(d.place))
                 }
-                live_add(mut live, LiveUse.Argument(start + i, d.owner, self.espan(d.source.unwrap_or(d.value)), None))
+                live_add(mut live, LiveUse.Argument(start + i, d.owner, self.espan(d.source.unwrap_or(d.value)), later_use))
             }
         }
         var i = args.len()
         while i > 0 {
             i -= 1
-            self.scan_ordered_arg(src, start + i, args[i], refs[i], mut live)
+            self.scan_ordered_arg(src, start + i, args[i], refs[i], later_use, mut live)
         }
         self.cap_split_off(start)
         self.bw.capture_slots = start
     }
 
-    fn scan_ordered_arg(mut self, src: Sources, slot: usize, a: CallArg, referenced: (u32, Place)?, mut live: List[LiveUse]) {
+    /// Where a call uses the views its arguments capture: the call, if
+    /// every argument is certain to finish (stage0's `later_use` in
+    /// `scan_ordered_call`).
+    fn call_later_use(self, call: Id[Expr], args: [CallArg]) -> Span? {
+        if !self.bw.report || self.bw.reported {
+            return None
+        }
+        var xs = List[Id[Expr]].new()
+        for a in args {
+            arg_exprs(a, mut xs)
+        }
+        for x in xs {
+            if !self.falls_through_expr(x, false) {
+                return None
+            }
+        }
+        Some(self.espan(call))
+    }
+
+    fn scan_ordered_arg(mut self, src: Sources, slot: usize, a: CallArg, referenced: (u32, Place)?, later_use: Span?, mut live: List[LiveUse]) {
         if referenced is Some(r) {
             // Only forming the view uses the broader reference.
             const v = arg_value(a)
-            const _ = live_remove(mut live, LiveUse.Argument(slot, r.0, self.espan(v), None))
+            const _ = live_remove(mut live, LiveUse.Argument(slot, r.0, self.espan(v), later_use))
             return self.scan_live_result(src, v, mut live)
         }
         if self.direct_argument_borrow(src, a) is Some(d) {
-            const usage = LiveUse.Argument(slot, d.owner, self.espan(d.source.unwrap_or(d.value)), None)
+            const usage = LiveUse.Argument(slot, d.owner, self.espan(d.source.unwrap_or(d.value)), later_use)
             return self.scan_captured_value(src, usage, d.place, d.value, d.source, mut live)
         }
         if self.bw.reported {
@@ -90,6 +111,39 @@ impl Globals {
 
     /// What the iteration of a `for` over a source borrows: the element
     /// local and the origins of the source (stage0's `iteration_borrow`).
+    /// Where the borrows a loop's iterator holds were made, for a
+    /// diagnostic (stage0's `captures` in `scan_live_loop`).
+    fn loop_captures(self, src: Sources, kind: LoopHead) -> [(u32, Span)?; 2] {
+        match kind {
+            .Finite(_, _, Some(it)) => self.source_captures(src, it),
+            _ => [None, None],
+        }
+    }
+
+    fn source_captures(self, src: Sources, it: IterSrc) -> [(u32, Span)?; 2] {
+        match it {
+            .Chars(t) | .Bytes(t) | .CharIndices(t) | .Lines(t) => [self.iterator_capture(src, t), None],
+            .Split(t, sep) => [self.split_capture(src, t, sep), self.split_capture(src, sep, t)],
+            .Elems(_, _, _) => [None, None],
+        }
+    }
+
+    /// The owner `text` borrows directly and where (stage0's
+    /// `iterator_capture`).
+    fn iterator_capture(self, src: Sources, text: Id[Expr]) -> (u32, Span)? {
+        const d = self.direct_value_borrow(src, text)?
+        Some((d.owner, self.espan(d.source.unwrap_or(d.value))))
+    }
+
+    /// `iterator_capture` of one input of a split, unless the other input
+    /// borrows the same owner: a split can hold two borrows of it, and
+    /// then no one place made "the" borrow (stage0's `split_capture`).
+    fn split_capture(self, src: Sources, input: Id[Expr], other: Id[Expr]) -> (u32, Span)? {
+        const (owner, span) = self.iterator_capture(src, input)?
+        const origins = self.bw_value(src, other)
+        if o_has(origins[..], o_local(owner)) || o_has(origins[..], o_param(owner)) { None } else { Some((owner, span)) }
+    }
+
     fn iteration_borrow(self, src: Sources, kind: LoopHead) -> (u32, List[Origin])? {
         match kind {
             .Finite(v, _, Some(it)) => self.source_borrow(src, v, it),
@@ -142,18 +196,18 @@ impl Globals {
         self.bw.loop_input_defer_base = saved
     }
 
-    pub fn scan_foreach_input(mut self, src: Sources, id: u32, it: IterSrc, mut live: List[LiveUse]) {
+    pub fn scan_foreach_input(mut self, src: Sources, id: u32, it: IterSrc, span: Span, mut live: List[LiveUse]) {
         // The iterator is not live until its source is evaluated.
         const _ = live_remove(mut live, LiveUse.Iterator(id))
         if self.bw.reported {
             return
         }
         const saved = std.mem.replace(mut self.bw.loop_input_defer_base, self.bw.enclosing_defers.len())
-        self.scan_iteration_source(src, id, it, mut live)
+        self.scan_iteration_source(src, id, it, span, mut live)
         self.bw.loop_input_defer_base = saved
     }
 
-    fn scan_iteration_source(mut self, src: Sources, id: u32, it: IterSrc, mut live: List[LiveUse]) {
+    fn scan_iteration_source(mut self, src: Sources, id: u32, it: IterSrc, span: Span, mut live: List[LiveUse]) {
         match it {
             .Elems(p, _, _) => {
                 for r in self.element_source_reads(src, p) {
@@ -164,7 +218,9 @@ impl Globals {
             .Split(t, sep) => {
                 // The text is evaluated when the separator runs, but the
                 // separator's own borrow does not exist yet.
-                const prepared = LiveUse.SplitText(id, None, None)
+                // The loop uses the text once the separator has run.
+                const later_use = if self.bw.report && self.falls_through_expr(sep, false) { Some(span) } else { None }
+                const prepared = LiveUse.SplitText(id, later_use, self.iterator_capture(src, t))
                 const text_origins = self.bw_value(src, t)
                 self.bw.prepared_split.push((id, text_origins))
                 live_add(mut live, prepared)
@@ -204,7 +260,8 @@ impl Globals {
         const report = self.bw.report
         self.bw.report = false
         const source = self.iteration_borrow(src, kind)
-        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: self.bw.enclosing_defers.len(), source, captures: [None, None] })
+        const captures = self.loop_captures(src, kind)
+        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: self.bw.enclosing_defers.len(), source, captures })
         // At the fixpoint, every `continue` sees the same set as the
         // back edge; `break`s use the loop's exit.
         var head = List[LiveUse].new()

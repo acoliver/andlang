@@ -2,12 +2,19 @@
 // (stage0/src/borrow/live/slices.rs): a view keeps its owner borrowed
 // while the bounds and the index that consume it run.
 
+import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse, live_add, live_remove}
 
 impl Globals {
+    /// Where `consumer` uses the view it captures: itself, if it is
+    /// certain to finish (stage0's `consumer_witness`).
+    fn consumer_witness(self, consumer: Id[Expr]) -> Span? {
+        if self.bw.report && self.falls_through_expr(consumer, false) { Some(self.espan(consumer)) } else { None }
+    }
+
     pub fn scan_view_index(mut self, src: Sources, e: Id[Expr], base: Id[Expr], index: Id[Expr], mut live: List[LiveUse]) {
         if self.scan_referenced_view(src, e, base, Some(index), mut live) {
             return
@@ -27,7 +34,7 @@ impl Globals {
             // The first slice captures the array pointer; later bounds
             // and the final index still need that storage.
             const (owner, source) = (c.0, c.2)
-            const usage = LiveUse.IndexedSlice(self.bw.capture_slots, owner, self.espan(source), None)
+            const usage = LiveUse.IndexedSlice(self.bw.capture_slots, owner, self.espan(source), self.consumer_witness(e))
             const slot = self.reserve_slice_capture(src, owner, c.1)
             live_add(mut live, usage)
             self.scan_live_result(src, index, mut live)
@@ -47,12 +54,13 @@ impl Globals {
         const owner = b.0
         const slot = self.reserve_slice_capture(src, owner, b.1)
         const creation = self.espan(slice)
+        const later_use = self.consumer_witness(consumer)
         const usage = if index is Some(_) {
-            LiveUse.IndexedSlice(slot, owner, creation, None)
+            LiveUse.IndexedSlice(slot, owner, creation, later_use)
         } else if self.ety(slice) == Ty.Str {
-            LiveUse.StringSlice(slot, owner, creation, None)
+            LiveUse.StringSlice(slot, owner, creation, later_use)
         } else {
-            LiveUse.ArraySubview(slot, owner, creation, None)
+            LiveUse.ArraySubview(slot, owner, creation, later_use)
         }
         live_add(mut live, usage)
         if index is Some(i) {
@@ -116,11 +124,12 @@ impl Globals {
         // The source view has captured its pointer before the subview bounds.
         const (owner, source) = (c.0, c.2)
         const creation = self.espan(source)
+        const later_use = self.consumer_witness(view)
         const slot0 = self.bw.capture_slots
         const usage = if self.ety(view) == Ty.Str {
-            LiveUse.StringSlice(slot0, owner, creation, None)
+            LiveUse.StringSlice(slot0, owner, creation, later_use)
         } else {
-            LiveUse.ArraySubview(slot0, owner, creation, None)
+            LiveUse.ArraySubview(slot0, owner, creation, later_use)
         }
         const slot = self.reserve_slice_capture(src, owner, c.1)
         live_add(mut live, usage)
@@ -145,7 +154,7 @@ impl Globals {
             Some(d) => d,
             None => return self.scan_linear_result(src, view, mut live),
         }
-        const usage = LiveUse.StringSlice(self.bw.capture_slots, d.0, self.espan(view), None)
+        const usage = LiveUse.StringSlice(self.bw.capture_slots, d.0, self.espan(view), self.consumer_witness(view))
         const slot = self.reserve_slice_capture(src, d.0, d.1)
         live_add(mut live, usage)
         self.scan_direct_borrow(src, usage, d.1, Some(view), mut live)
@@ -165,7 +174,7 @@ impl Globals {
             None => return false,
         }
         const slot = self.reserve_slice_capture(src, owner, backing)
-        const usage = LiveUse.StringSlice(slot, owner, self.espan(view), None)
+        const usage = LiveUse.StringSlice(slot, owner, self.espan(view), self.consumer_witness(view))
         live_add(mut live, usage)
         self.scan_slice_bounds(src, view, mut live)
         const _ = live_remove(mut live, usage)
