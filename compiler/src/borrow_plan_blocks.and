@@ -156,7 +156,8 @@ impl Globals {
         }
         const scopes = with_scope(inherited, prefix)
         const plan = self.structured_statement_result(src, test, scopes[..])?
-        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Structured(Box.new(take plan)) })
+        const input = self.result_input(plan, None)
+        Some(StatementExit { index: prefix.end - prefix.start, input, kind: ExitKind.Structured(Box.new(take plan)) })
     }
 
     /// An `if` statement with an arm that jumps (stage0's `statement_exit`).
@@ -181,7 +182,7 @@ impl Globals {
             return None
         }
         const kind = ExitKind.Conditional(Box.new(ConditionalStatement { cond, then_arm, else_arm }))
-        Some(StatementExit { index: prefix.end - prefix.start, kind })
+        Some(StatementExit { index: prefix.end - prefix.start, input: Some(cond), kind })
     }
 
     /// The `if` where a block may leave early (stage0's `conditional_exit`).

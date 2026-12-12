@@ -12,7 +12,7 @@ import self.types.{Ty}
 import self.ir.{Place, Expr, Block, Stmt, CallArg}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse, live_add}
-import self.borrow_plan.{Scope}
+import self.borrow_plan.{Scope, Part, JumpResult, ForwardedResult, SequencePrefix, JumpArm, parts_have_exits}
 import self.borrow_ir.{place_indices}
 import self.borrow_shape.{scalar, scalar_call_result, part_values}
 
@@ -326,6 +326,91 @@ impl Globals {
             }
         }
         fallback
+    }
+
+    /// The first input among these scopes, or `fallback` if they evaluate none.
+    pub fn first_scope_entry_input(self, scopes: [Scope], fallback: Id[Expr]?) -> Id[Expr]? {
+        var input = fallback
+        var k = scopes.len()
+        while k > 0 {
+            k -= 1
+            input = self.first_entry_input(scopes[k], input)
+        }
+        input
+    }
+
+    /// The first input among these prefixes, or `fallback` if they evaluate none.
+    fn first_prefix_entry_input(self, prefixes: [SequencePrefix], fallback: Id[Expr]?) -> Id[Expr]? {
+        var input = fallback
+        var k = prefixes.len()
+        while k > 0 {
+            k -= 1
+            input = self.first_entry_input(prefixes[k].stmts, input)
+        }
+        input
+    }
+
+    /// The first result member that contributes an input to its consumer.
+    pub fn leading_input(self, parts: [Part], test: Id[Expr]) -> Id[Expr]? {
+        if parts.is_empty() {
+            return Some(test)
+        }
+        match parts[0] {
+            .Plain(e) | .Stable(_, e) | .Captured(_, _, e, _) | .ReferencedView(_, _, e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// The first operand evaluated by a jump arm.
+    pub fn jump_input(self, jump: ref JumpArm) -> Id[Expr]? {
+        match jump {
+            .Direct(path, _) => {
+                ref p = path.get()
+                self.result_input(p.result, p.operand)
+            },
+            .Conditional(branch) => Some(branch.get().cond),
+            .Sequence(_) => None,
+        }
+    }
+
+    /// The input that a forwarded result evaluates before its result.
+    pub fn forwarded_input(self, plan: ref ForwardedResult) -> Id[Expr]? {
+        match plan.result.get() {
+            .Exit(jump) => self.jump_input(jump.get()),
+            result => self.result_input(result, plan.tail),
+        }
+    }
+
+    /// The first expression evaluated on entry to a planned result.
+    pub fn result_input(self, result: ref JumpResult, operand: Id[Expr]?) -> Id[Expr]? {
+        match result {
+            .Conditional(_, cond, leading, _, _) => self.leading_input(leading[..], cond),
+            .Match(scrutinee, leading, _) => self.leading_input(leading[..], scrutinee),
+            .Parts(parts) => {
+                if parts.len() == 1 {
+                    ref first = parts[0]
+                    if first is .Discard(plan) {
+                        return self.result_input(plan.get(), None)
+                    }
+                }
+                if parts_have_exits(parts[..]) { None } else { operand }
+            },
+            .Forwarded(plan) => self.first_prefix_entry_input(plan.prefixes[..], self.forwarded_input(plan)),
+            .BorrowedSequence(plan) => {
+                ref p = plan.get()
+                const fallback = self.first_entry_input(p.prefix, Some(p.terminal.cond))
+                self.first_prefix_entry_input(p.wrappers[..], fallback)
+            },
+            .Exit(_) => None,
+        }
+    }
+
+    /// The witness for an input whose plan may exit before completing.
+    pub fn exiting_input_witness(self, plan: ref JumpResult) -> Id[Expr]? {
+        match plan {
+            .Exit(jump) => self.jump_input(jump.get()),
+            _ => self.result_input(plan, None),
+        }
     }
 
     /// The inputs of a loop over the elements of `p`, whose source

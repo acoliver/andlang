@@ -145,7 +145,7 @@ impl Globals {
                 Some(e) => e,
                 None => return false,
             }
-            parts.push(Part.ExitingPrefix(SequencePrefix { stmts: prefix, exits }))
+            parts.push(Part.ExitingPrefix(SequencePrefix { stmts: prefix, exits }, tail))
         } else if prefix.end > 0 {
             parts.push(Part.Prefix(prefix, tail))
         }

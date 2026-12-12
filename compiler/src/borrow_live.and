@@ -6,16 +6,10 @@
 // borrows is an error: moving it (E0603), assigning to it (E0603),
 // passing it as `mut` (E0601), or using a place a live `mut ref`
 // borrows (E0602). Loops are scanned to a fixpoint without reporting,
-// then once more reporting. stage0 records, for its notes, where each
-// borrow was created and used later. The port keeps where a borrow was
-// created (a use's own span, or the capture of its binding, loop or
-// split input) and where a use that is not a binding is used later
-// (`later_use`), and the pending view uses, which say where a binding's
-// borrow is used later (borrow_evidence.and). Statements scanned as part
-// of a graph of exits (borrow_cfg.and) are not yet told what runs after
-// them, so a diagnostic there can leave that place out. None of it
-// decides which error is reported. Paths
-// stage0 plans separately (borrow_guard.and) are not ported yet.
+// then once more reporting. The graph carries the next input after a
+// sequence of statements so diagnostics can cite a later use of a view
+// (borrow_evidence.and). This evidence does not affect liveness.
+// Paths stage0 plans separately (borrow_guard.and) are not ported yet.
 
 import self.ast.{Span}
 import self.types.{Ty}

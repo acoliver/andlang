@@ -9,8 +9,8 @@
 // (`&'b [Stmt]`, `&'b Expr`); here a statement slice is a range of a
 // block's statements (`Scope`) and an expression its arena id. stage0
 // also records, for its notes, the expression where each path is entered
-// (`input`, `result_input`, `first_entry_input`); the port's diagnostics
-// have no notes, so it does not.
+// (`input`, `result_input`, `first_entry_input`). The port carries these
+// operands only as evidence for later-use notes, not as ownership inputs.
 
 import self.ast.{Span}
 import self.ir.{Place, Expr, Block}
@@ -113,6 +113,7 @@ pub enum StatementEnd {
 
 pub struct StatementExit {
     pub index: usize
+    pub input: Id[Expr]?
     pub kind: ExitKind
 }
 
@@ -150,7 +151,7 @@ pub enum Part {
     Discard(Box[JumpResult]),
     /// The condition, the jump, and whether it exits when true.
     ConditionalExit(Id[Expr], Box[JumpArm], bool),
-    ExitingPrefix(SequencePrefix),
+    ExitingPrefix(SequencePrefix, Id[Expr]),
     Stable(u32, Id[Expr]),
     /// The owner, its place, and the view.
     ReferencedView(u32, Place, Id[Expr]),
@@ -213,8 +214,8 @@ pub enum AssignmentValue {
     Result(JumpResult),
     Match(Id[Expr], List[Part], List[AssignmentMatchArm]),
     Branch(Box[AssignmentStoreBranch]),
-    /// Local scopes, prefixes, and the assignment they lead to.
-    Forwarded(List[Scope], List[SequencePrefix], Box[AssignmentExit]),
+    /// Local scopes, prefixes, the following input, and the assignment.
+    Forwarded(List[Scope], List[SequencePrefix], Id[Expr]?, Box[AssignmentExit]),
     Retained(List[Part], CapturePrefix),
 }
 
@@ -282,7 +283,7 @@ pub fn with_scope(s: [Scope], x: Scope) -> List[Scope] {
 
 pub fn parts_have_exits(parts: [Part]) -> bool {
     for p in parts {
-        if p is .Discard(_) || p is .ExitingPrefix(_) || p is .ConditionalExit(_, _, _) {
+        if p is .Discard(_) || p is .ExitingPrefix(_, _) || p is .ConditionalExit(_, _, _) {
             return true
         }
     }

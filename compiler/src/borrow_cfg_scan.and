@@ -17,12 +17,13 @@ impl Globals {
     /// Lowers `result` with `scopes` active, after the statements of
     /// `prefix`, and scans it.
     pub fn scan_result_cfg(mut self, src: Sources, take result: JumpResult, scopes: [Scope], prefix: Scope?, mut live: List[LiveUse]) {
+        const input = self.result_input(result, None)
         var cfg = new_cfg(self.bw.capture_slots)
         const dest = self.cfg_node(mut cfg, Op.Continuation, no_edges())
         var entry = self.cfg_lower_result(src, mut cfg, take result, scopes, dest)
         if prefix is Some(p) && p.end > p.start {
             const ps = [p]
-            entry = self.cfg_prepend_scopes(mut cfg, ps[..], entry)
+            entry = self.cfg_prepend_scopes(mut cfg, ps[..], entry, input)
         }
         self.scan_cfg(src, take cfg, entry, mut live)
     }
@@ -99,13 +100,13 @@ impl Globals {
                 self.scan_live_store(src, p, span, mut live)
             },
             .BindReference(id, p) => self.bind_live_reference(src, id, p, mut live),
-            .Statements(s) => self.scan_statements(src, s, true, None, mut live),
-            .StatementSuffix(s, k) => {
+            .Statements(s, tail) => self.scan_statements(src, s, true, tail, mut live),
+            .StatementSuffix(s, k, tail) => {
                 const base = self.bw.enclosing_defers.len()
                 for d in self.scope_defers(Scope { block: s.block, start: s.start, end: k }) {
                     self.bw.enclosing_defers.push(d)
                 }
-                self.scan_statements(src, Scope { block: s.block, start: k, end: s.end }, true, None, mut live)
+                self.scan_statements(src, Scope { block: s.block, start: k, end: s.end }, true, tail, mut live)
                 self.bw.enclosing_defers.truncate(base)
             },
             .JumpCleanup(j, uses) => self.seed_cleanup_jump(src, j, uses[..], mut live),
@@ -190,11 +191,11 @@ impl Globals {
         if pushed {
             const _ = cfg.registered.pop()
         }
-        const node = match end {
-            Some(n) => n,
+        const (node, operand) = match end {
+            Some(pair) => pair,
             None => return false,
         }
-        const entry = self.cfg_prefix_with_tail(src, mut cfg, stmts, take exits, node)
+        const entry = self.cfg_prefix_with_tail(src, mut cfg, stmts, take exits, node, operand)
         self.scan_cfg(src, take cfg, entry, mut live)
         true
     }
@@ -215,27 +216,36 @@ impl Globals {
         false
     }
 
-    fn lower_statement_end(mut self, src: Sources, mut cfg: Cfg, take terminal_in: StatementEnd, stmts: Scope, dest: usize) -> usize? {
+    fn lower_statement_end(mut self, src: Sources, mut cfg: Cfg, take terminal_in: StatementEnd, stmts: Scope, dest: usize) -> (usize, Id[Expr]?)? {
         var terminal = terminal_in
         const own = [stmts]
         match take terminal {
-            .Conditional(exit) => Some(self.cfg_statement_exit(src, mut cfg, take exit, dest)),
-            .BorrowedTail(tail) => {
-                const r = self.borrowed_tail(src, stmts, tail)?
-                const none = List[Scope].new()
-                Some(self.cfg_lower_result(src, mut cfg, take r, none[..], dest))
+            .Conditional(exit) => {
+                const input = exit.input
+                Some((self.cfg_statement_exit(src, mut cfg, take exit, dest), input))
             },
-            .Nested(path) => Some(self.cfg_jump(src, mut cfg, JumpArm.Direct(Box.new(take path), 1))),
+            .BorrowedTail(tail) => {
+                const result = self.borrowed_tail(src, stmts, tail)?
+                const input = self.result_input(result, None)
+                const none = List[Scope].new()
+                Some((self.cfg_lower_result(src, mut cfg, take result, none[..], dest), input))
+            },
+            .Nested(path) => {
+                const input = self.first_scope_entry_input(path.scopes[1..], self.result_input(path.result, path.operand))
+                Some((self.cfg_jump(src, mut cfg, JumpArm.Direct(Box.new(take path), 1)), input))
+            },
             .Result(Some(jump), operand) => {
-                const r = self.jump_result(src, operand, own[..])?
+                const result = self.jump_result(src, operand, own[..])?
+                const input = self.result_input(result, operand)
                 const d = self.cfg_node(mut cfg, Op.Destination(jump), no_edges())
-                Some(self.cfg_lower_result(src, mut cfg, take r, own[..], d))
+                Some((self.cfg_lower_result(src, mut cfg, take result, own[..], d), input))
             },
             .Result(None, operand) => {
                 // The result planner separates supported nested exits from
                 // fallthrough and rejects operands it cannot lower.
-                const r = self.jump_result(src, operand, own[..])?
-                Some(self.cfg_lower_result(src, mut cfg, take r, own[..], dest))
+                const result = self.jump_result(src, operand, own[..])?
+                const input = self.result_input(result, operand)
+                Some((self.cfg_lower_result(src, mut cfg, take result, own[..], dest), input))
             },
         }
     }

@@ -15,6 +15,7 @@ import std.path
 import self.ast.{Ast, ImportDecl}
 import self.lexer.{lex}
 import self.parser.{parse}
+import self.token.{Diag}
 import self.cfg.{host}
 import self.derive.{generate, Derived}
 import self.globals.{Sources}
@@ -62,11 +63,23 @@ const STD_FILES: [str; 8] = [
     "arena.and", "ffi.and",
 ]
 
+/// Edits refer to the exact text parsed, after stripping a leading BOM.
+/// Only the standalone entry file may fill the driver's buffer.
+pub struct EntrySyntaxFixes {
+    pub enabled: bool
+    pub text: String
+    pub edits: List[(usize, usize, String)]
+}
+
+pub fn syntax_edits(enabled: bool) -> EntrySyntaxFixes {
+    EntrySyntaxFixes { enabled, text: String.new(), edits: List.new() }
+}
+
 /// A source file's tree, configured for the host, its text, and its
 /// syntax warnings rendered as diagnostics of `shown` (the path they
 /// name).
-fn load(file: str, shown: str, debug: bool, test: bool, format: Format) -> Result[(Ast, String, String), String] {
-    var read = load_file(file, shown, debug, test, format)?
+fn load(file: str, shown: str, debug: bool, test: bool, format: Format, mut syntax_fixes: EntrySyntaxFixes) -> Result[(Ast, String, String), String] {
+    var read = load_file(file, shown, debug, test, format, mut syntax_fixes)?
     match take read {
         .Parsed(ast, text, warnings) => Ok((ast, text, warnings)),
         .Broken(diags) => Err(diags),
@@ -82,15 +95,20 @@ enum Loaded {
 
 /// `load`, with a file's syntax errors as a result: stage0 goes on to the
 /// other modules of the program and reports them all.
-fn load_file(file: str, shown: str, debug: bool, test: bool, format: Format) -> Result[Loaded, String] {
+fn load_file(file: str, shown: str, debug: bool, test: bool, format: Format, mut syntax_fixes: EntrySyntaxFixes) -> Result[Loaded, String] {
     const text = match fs.read_to_string(file) {
         Ok(t) => t,
         Err(e) => return Err("error[E0003]: cannot read `{file}`: {e}"),
     }
     const body = if text.as_str().starts_with("\u{feff}") { text.as_str()[3..text.len()] } else { text.as_str() }
-    var (ast, warnings) = match parse_text(shown, body, format) {
+    var (ast, warnings) = match parse_text(shown, body, format, mut syntax_fixes) {
         Ok(parsed) => parsed,
-        Err(diags) => return Ok(Loaded.Broken(diags)),
+        Err(diags) => {
+            if !syntax_fixes.edits.is_empty() {
+                syntax_fixes.text = body.to_string()
+            }
+            return Ok(Loaded.Broken(diags))
+        },
     }
     var config = host(debug)
     config.test = test
@@ -101,14 +119,14 @@ fn load_file(file: str, shown: str, debug: bool, test: bool, format: Format) -> 
 /// The tree of `body` and its syntax warnings, rendered; on a syntax
 /// error, all its syntax diagnostics rendered, as stage0 reports them
 /// (stage0's driver stops there).
-pub fn parse_text(shown: str, body: str, format: Format) -> Result[(Ast, String), String] {
+fn parse_text(shown: str, body: str, format: Format, mut fixes: EntrySyntaxFixes) -> Result[(Ast, String), String] {
     const (tokens, diags) = lex(body)
     // Lexical errors can cause misleading syntax errors: stage0 reports
     // them alone.
     if !diags.is_empty() {
         var out = String.new()
         for d in diags {
-            out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str(), d.help, fix_extra(d.fix)).as_str())
+            out.push_str(render_syntax_diag(format, shown, body, d, mut fixes).as_str())
         }
         return Err(out)
     }
@@ -117,12 +135,19 @@ pub fn parse_text(shown: str, body: str, format: Format) -> Result[(Ast, String)
     var failed = false
     for d in pdiags {
         failed = failed || d.code.as_str().starts_with("E")
-        out.push_str(rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str(), d.help, fix_extra(d.fix)).as_str())
+        out.push_str(render_syntax_diag(format, shown, body, d, mut fixes).as_str())
     }
     if failed {
         return Err(out)
     }
     Ok((ast, out))
+}
+
+fn render_syntax_diag(format: Format, shown: str, body: str, d: Diag, mut fixes: EntrySyntaxFixes) -> String {
+    if fixes.enabled && d.fix is Some(f) {
+        fixes.edits.push((f.span.start, f.span.end, f.replacement.clone()))
+    }
+    rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str(), d.help, fix_extra(d.fix))
 }
 
 fn std_dir() -> String {
@@ -135,12 +160,12 @@ fn std_dir() -> String {
 /// program: it can be checked, and its tests built, and any other
 /// `command` is E0200, as in stage0. So is `--lib` (`c_library`), which
 /// builds a C library from a program package or a file ([ffi.lib]).
-pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format) -> Result[Sources, String] {
+pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format, mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
     if file.ends_with(".and") {
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
         pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new(), library: false })
-        return sources_from(file, None, take pkgs, take stem, debug, test, format)
+        return sources_from(file, None, take pkgs, take stem, debug, test, format, mut syntax_fixes)
     }
     const pkgs = packages(file)?
     const library = pkgs[0].library
@@ -153,14 +178,15 @@ pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool
     const module = if library { "lib" } else { "main" }
     const src_dir = path.join(file, "src")
     const entry = path.join(src_dir.as_str(), "{module}.and".as_str())
-    sources_from(entry.as_str(), Some(src_dir), take pkgs, module.to_string(), debug, test, format)
+    var ignored = syntax_edits(false)
+    sources_from(entry.as_str(), Some(src_dir), take pkgs, module.to_string(), debug, test, format, mut ignored)
 }
 
-fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool, test: bool, format: Format) -> Result[Sources, String] {
+fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take module: String, debug: bool, test: bool, format: Format, mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
     // Stage0 names a package's files from its root (`src/main.and`).
     const shown = if src_dir is Some(_) { "src/{module}.and" } else { file.to_string() }
     const no_main = pkgs[0].library && !test
-    var (user, text, warnings) = load(file, shown.as_str(), debug, test, format)?
+    var (user, text, warnings) = load(file, shown.as_str(), debug, test, format, mut syntax_fixes)?
     var problems = List[Problem].new()
     const (derived, generated) = generated_source(mut user, text.as_str(), test, pkgs[0].library, mut problems)
     var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), disk: List.new(), warnings, debug, test, format }
@@ -179,8 +205,9 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         test_problems(format, paths[..], texts[..], files[..], mut problems)?
     }
     const file_name = if src_dir is Some(_) { "src/{module}.and" } else { base_name(file) }
+    var ignored = syntax_edits(false)
     if !derived.is_empty() {
-        const (dast, _) = parse_text("derived impls", derived.as_str(), format)?
+        const (dast, _) = parse_text("derived impls", derived.as_str(), format, mut ignored)?
         files.push(take dast)
         texts.push(derived.clone())
         // Its diagnostics are reported at the attributes; panic sites in
@@ -194,7 +221,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         // The standard prelude is not the package under test, so it never
         // sees `cfg(test)`: it is configured as `build` configures it,
         // whatever the command is ([items.test]).
-        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false, format)?
+        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false, format, mut ignored)?
         files.push(take ast)
         texts.push(take t)
         paths.push(take shown)
@@ -338,6 +365,7 @@ fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, packag
 /// module with a syntax error are not followed. Any error fails the load,
 /// with every diagnostic.
 fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(), String] {
+    var ignored = syntax_edits(false)
     const aliases = dependency_aliases(pkgs)
     const package = src_dir is Some(_)
     var seen = List[String].new()
@@ -351,7 +379,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
     var slots = List[usize].new()
     var failed = false
     var k: usize = 0
-    while true {
+    while k <= loaded.len() {
         const slot = if k == 0 { 0 } else { slots[k - 1] }
         const (found, errors) = if k == 0 {
             imported(m.format, m.files[0].imports[..], m.paths[0].as_str(), m.texts[0].as_str(), package, 0, aliases[..])?
@@ -369,7 +397,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             seen.push(label.clone())
             const file = module_path(label.as_str(), src_dir, pkgs)
             const shown = display_path(label.as_str())
-            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()), m.format)?
+            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()), m.format, mut ignored)?
             match take read {
                 .Parsed(ast, t, w) => {
                     slots.push(diags.len())
@@ -384,9 +412,6 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             }
         }
         k += 1
-        if k > loaded.len() {
-            break
-        }
     }
     for d in diags {
         m.warnings.push_str(d.as_str())
