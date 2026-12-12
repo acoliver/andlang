@@ -444,7 +444,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1313);
+    whole_dumps_match(IR, 1315);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -537,7 +537,7 @@ fn diagnostics_match_stage0() {
 /// moves out of borrows, statics and indexed places it then finds.
 #[test]
 fn flow_diagnostics_match_stage0() {
-    rejections_match(FLOW, 218);
+    rejections_match(FLOW, 220);
 }
 
 /// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): every
@@ -546,14 +546,14 @@ fn flow_diagnostics_match_stage0() {
 /// may exit and branching members), gets the same diagnostics.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 909);
+    rejections_match(CHECK, 911);
 }
 
 /// Building runs the same checks: `emit-c` rejects every program stage0's
 /// rejects, with its diagnostics.
 #[test]
 fn emit_c_diagnostics_match_stage0() {
-    rejections_match(EMIT_C, 909);
+    rejections_match(EMIT_C, 911);
 }
 
 /// Whether stage0's `check` accepts a program: no errors after the

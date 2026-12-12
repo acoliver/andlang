@@ -180,10 +180,8 @@ impl Lower {
                     return Err(self.refuse(span, "moving an indexed or dereferenced part of a temporary"))
                 }
             }
-            // A partial move out of a type that implements `Drop` is E0532
-            // ([own.move]). The checker does not yet reject it when the value
-            // is a temporary, and the compiled program then skips that
-            // `Drop`; the interpreter does not reproduce a rejected program.
+            // The move checker rejects this as E0532 ([own.move]). If it
+            // reaches lowering, refuse rather than silently skip `Drop`.
             if crosses_drop(g, t, fields[..]) {
                 return Err(self.refuse(span, "a move out of a temporary whose type implements `Drop` (E0532, #98)"))
             }

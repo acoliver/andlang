@@ -169,6 +169,13 @@ impl Globals {
             }
             return
         }
+        // Only the outermost projection can move a field. Its bases are
+        // non-places too, so place_flow visits them via flow_kind directly.
+        ref projection = self.body.exprs.get(e)
+        if consume && self.flow.quiet == 0 && projection.kind is .Field(base, _) && projection.ty != Ty.Never && !self.ir_is_copy(src, projection.ty) {
+            const span = projection.span
+            self.check_temporary_move(base, span)
+        }
         self.flow_kind(src, e, mut s, consume)
         // A borrowed temporary with a destructor is destroyed at the end of
         // its statement.
@@ -383,13 +390,13 @@ impl Globals {
                     self.flow_kind(src, base, mut s, false)
                     self.temp_part_move(src, consume, ety, span, "a part of a temporary")
                 } else {
-                    self.flow_expr(src, base, mut s, true)
+                    self.flow_kind(src, base, mut s, true)
                 }
             },
             // An element of a temporary (`make()[i]`): the temporary is
             // consumed, the index read.
             .Index(base, idx) => {
-                self.flow_expr(src, base, mut s, true)
+                self.flow_kind(src, base, mut s, true)
                 self.flow_expr(src, idx, mut s, false)
                 self.temp_part_move(src, consume, ety, span, "an element of a temporary array")
             },
@@ -402,11 +409,37 @@ impl Globals {
                 } else {
                     "the contents of a temporary `Box`"
                 }
-                self.flow_expr(src, base, mut s, true)
+                self.flow_kind(src, base, mut s, true)
                 self.temp_part_move(src, consume, ety, span, what)
             },
             _ => {},
         }
+    }
+
+    /// Check the field owners, not the moved value itself. Index and
+    /// dereference projections have their own E0530 check.
+    fn check_temporary_move(mut self, first: Id[Expr], span: Span) {
+        var base = first
+        var inner_drop = false
+        loop {
+            ref x = self.body.exprs.get(base)
+            match x.kind {
+                .Field(parent, _) => {
+                    inner_drop = inner_drop || self.has_drop_impl(x.ty)
+                    base = parent
+                },
+                .Index(_, _) | .Deref(_) => return,
+                _ => break,
+            }
+        }
+        const owner = if self.has_drop_impl(self.ty_of(base)) {
+            "a temporary"
+        } else if inner_drop {
+            "a part of a temporary"
+        } else {
+            return
+        }
+        self.flow_error("E0532", span, "cannot move a field out of {owner} whose type implements `Drop`", "move the whole value, or replace the field instead of moving it")
     }
 
     /// E0530 for moving a non-copy part out of an indexed or boxed

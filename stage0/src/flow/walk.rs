@@ -103,6 +103,13 @@ impl Analyzer<'_> {
             }
             return;
         }
+        // Only the outermost projection can move a field. Its bases are
+        // non-places too, so place_flow visits them via expr_kind directly.
+        if let ExprKind::Field(base, _) = &e.kind {
+            if consume && self.quiet == 0 && e.ty != Ty::Never && !self.p.is_copy(e.ty) {
+                self.check_temporary_move(base, e.loc.span);
+            }
+        }
         self.expr_kind(e, s, consume);
         // A borrowed temporary with a destructor is destroyed at the end of
         // its statement.
@@ -311,11 +318,11 @@ impl Analyzer<'_> {
                 self.expr_kind(base, s, false);
                 self.temp_part_move(consume, ety, span, "a part of a temporary");
             }
-            ExprKind::Field(base, _) => self.expr(base, s, true),
+            ExprKind::Field(base, _) => self.expr_kind(base, s, true),
             // An element or the inside of a temporary (`make()[i]`): the
             // temporary is consumed, the index read.
             ExprKind::Index(base, idx) => {
-                self.expr(base, s, true);
+                self.expr_kind(base, s, true);
                 self.expr(idx, s, false);
                 self.temp_part_move(consume, ety, span, "an element of a temporary array");
             }
@@ -327,11 +334,39 @@ impl Analyzer<'_> {
                 } else {
                     "the contents of a temporary `Box`"
                 };
-                self.expr(base, s, true);
+                self.expr_kind(base, s, true);
                 self.temp_part_move(consume, ety, span, what);
             }
             _ => unreachable!("`expr_kind` sends only its own kinds to `place_flow`"),
         }
+    }
+
+    /// A field move must leave every enclosing destructor a whole value.
+    /// Index and dereference projections have their own E0530 check.
+    fn check_temporary_move(&mut self, mut base: &Expr, span: Span) {
+        let mut inner_drop = false;
+        while let ExprKind::Field(parent, _) = &base.kind {
+            inner_drop |= self.p.has_drop_impl(base.ty);
+            base = parent;
+        }
+        if matches!(base.kind, ExprKind::Index(..) | ExprKind::Deref(_)) {
+            return;
+        }
+        let owner = if self.p.has_drop_impl(base.ty) {
+            "a temporary"
+        } else if inner_drop {
+            "a part of a temporary"
+        } else {
+            return;
+        };
+        self.diags.push(
+            Diagnostic::error(
+                "E0532",
+                span,
+                format!("cannot move a field out of {owner} whose type implements `Drop`"),
+            )
+            .with_help("move the whole value, or replace the field instead of moving it"),
+        );
     }
 
     /// `if`, blocks, `is` and `match`: the states of the branches join.

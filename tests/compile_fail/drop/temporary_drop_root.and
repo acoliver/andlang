@@ -1,0 +1,15 @@
+// spec: own.move, own.drop
+// since: v0.09
+// expect-error: E0532 at 13:18
+// no-other-diagnostics
+struct Guard { name: String }
+impl Drop for Guard {
+    fn drop(mut self) { println(self.name) }
+}
+
+fn make() -> Guard { Guard { name: "root".to_string() } }
+
+fn main() {
+    const name = make().name
+    println(name)
+}

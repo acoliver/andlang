@@ -149,11 +149,11 @@ that a fixture declares itself and that has no model yet (`abs` twice,
 `strlen`, `ldexp`, `div`, `qsort`); the other is `powf` of an `f32`
 (below). An `extern "C" fn` with an Andlang body can be held and called
 as a Core function with no environment. This does not call native code:
-a reference to a foreign declaration is refused by symbol name. A field moved out of a
-temporary whose type implements `Drop` is also refused: the specification
-makes it E0532, which the checker does not yet report for a temporary
-([#98](https://github.com/acoliver/andlang/issues/98)), and the compiled
-program then skips that `Drop`. The schema in the code
+a reference to a foreign declaration is refused by symbol name. Both
+move checkers reject a field move that would leave a temporary or an
+intermediate owner with a `Drop` implementation partially moved (E0532,
+[#98](https://github.com/acoliver/andlang/issues/98)). Core lowering
+keeps a defensive refusal for that case. The schema in the code
 (`compiler/src/core.and`) is the part of section 2 those need: a call is
 still an operation, since nothing unwinds. Repository audit: `37063e41`.
 The design is for the self-hosted compiler, not Rust stage0. It does not
