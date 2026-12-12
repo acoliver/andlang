@@ -113,6 +113,9 @@ impl Globals {
             return self.scan_live_result(src, v, mut live)
         }
         if self.direct_argument_borrow(src, a) is Some(d) {
+            // Capturing a place bypasses scan_live_result. Its read still
+            // has to respect exclusive loans live at this argument.
+            self.check_live_place_read(src, d.value, live[..])
             const usage = LiveUse.Argument(slot, d.owner, self.espan(d.source.unwrap_or(d.value)), later_use)
             return self.scan_captured_value(src, usage, d.place, d.value, d.source, mut live)
         }

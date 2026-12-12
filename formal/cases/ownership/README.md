@@ -1,13 +1,13 @@
 # Paired ownership cases for the v0.2 checker
 
 Run from the repository root with a compiler executable. Only the legal
-neighbor may be executed. Some negatives still pass checking and would
+neighbor may be executed. Stage0 accepts negatives that would
 read invalid or overwritten storage. Never run the negative programs.
 
 ```sh
 python3 formal/cases/ownership/check.py target/debug/andlang --positive run --baseline
-python3 formal/cases/ownership/check.py ./andlang --positive interp --baseline
-python3 formal/cases/ownership/check.py ./andlang --positive run --baseline
+python3 formal/cases/ownership/check.py ./andlang --positive interp
+python3 formal/cases/ownership/check.py ./andlang --positive run
 ```
 
 Omit `--positive` for checking alone. Omit `--baseline` for the target
@@ -26,8 +26,12 @@ checker that rejects both sides fails. These are target cases outside the
 versioned fixture census so known unsound acceptances do not become
 required language behavior. Promote pairs into the normal suites as
 the checker lands. CI's proof replay does not run this separate command.
-The compiler's test suite does, in baseline mode with both compilers
-(`stage0/tests/formal_cases.rs`), and pins the baseline below.
+The compiler's test suite does, in `stage0/tests/formal_cases.rs`. Stage0 keeps its
+historical baseline. The self-hosted compiler runs the strict gate for
+both execution modes. All 22 negatives must be rejected at the marked
+operation, including the 15 reported as CLOSED relative to stage0.
+These checks cover specific cases of the existing live-borrow pass.
+They do not establish soundness of the planned replacement checker.
 
 ## Baseline at eb9327b
 
@@ -56,3 +60,23 @@ no claim that this particular disjoint write reallocates storage.
 The other pairs guard against regressions in alias tracking, branch
 and loop liveness, disjoint fields, closure capture, cleanup order and
 receiver activation. These observations cover this snapshot only.
+
+## Coverage beyond the 22 pairs
+
+The v0.2 milestone fixtures in `tests/check/loan_*.and` and
+`tests/compile_fail/own/loan_*.and` also check ordinary argument reads
+during an exclusive borrow, views stored in a list inside a tuple,
+and writes to a pattern field or its sibling, including a reborrow.
+
+Two known gaps remain outside this corpus. Check these cases only.
+The current pass still accepts both.
+
+- If `view(p: Pair) -> str` returns `p.a.as_str()`, assigning `view(p)`
+  to a mutable view loses the field path. The checker can miss a write
+  to `p.a` before the view's last use.
+- In [#99](https://github.com/acoliver/andlang/issues/99), the outer
+  call in `f(a, rename(mut a))` can return an owned `String`. That form
+  bypasses the ordered argument scan used for scalar results.
+
+Passing these tests does not establish the replacement checker's
+correspondence to the ownership model or discharge its proof obligations.

@@ -112,8 +112,25 @@ impl Globals {
     }
 
     pub fn scan_place_use(mut self, src: Sources, p: Place, mut live: List[LiveUse]) {
+        // A list can be reached through a tuple or a struct. Its stored
+        // views keep the containing binding's origins live as well.
+        if p.root is .Local(id) && self.reads_list_view(src, p, id) {
+            live_add(mut live, LiveUse.Local(id))
+        }
         self.add_local(mut live, self.reborrow_local(src, p))
         self.scan_live_indices(src, p, mut live)
+    }
+
+    fn reads_list_view(self, src: Sources, p: Place, id: u32) -> bool {
+        var ty = self.bw_local_ty(id)
+        var indexed_list = false
+        for pr in p.path {
+            if pr is .Index(_, _) && self.list_elem(ty) is Some(_) {
+                indexed_list = true
+            }
+            ty = self.proj_ty(ty, pr)
+        }
+        indexed_list && self.bw_scoped(src, ty)
     }
 
     fn scan_scalar_field(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {

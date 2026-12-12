@@ -1,0 +1,15 @@
+// spec: own.excl, expr.index
+// since: v0.2
+// expect-error: E0603 at 12:9
+// no-other-diagnostics
+// An indexed list inside a tuple keeps the stored string view alive.
+fn main() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push("old")
+    vs[0] = s.as_str()
+    const held = (vs, 0)
+    s = "new".to_string()
+    const saved = held.0[0]
+    println(saved)
+}

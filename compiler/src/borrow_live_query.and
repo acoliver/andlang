@@ -146,8 +146,10 @@ impl Globals {
             .Borrow(v) | .Take(v) => v,
             _ => return None,
         }
-        // Borrowed arrays capture an address after the place indices run.
-        if a is .Borrow(_) && self.ety(v) is .Array(_) {
+        // Arrays are passed by address. A non-copy borrow also keeps
+        // its place alive until the call, even when passed by value.
+        const ty = self.ety(v)
+        if a is .Borrow(_) && (ty is .Array(_) || (!self.ir_is_copy(src, ty) && !self.bw_scoped(src, ty))) {
             const p = self.place_of(v)?
             const root = self.storage_root(src, p, true)?
             const owner = self.whole_owner(src, local_place(root))?
@@ -165,7 +167,8 @@ impl Globals {
         self.add_local(mut reads, self.stable_view_base(src, e))
         if self.read_local(src, e) is Some(id) {
             const k = self.bw_local_kind(id)
-            if self.tracks_alias(id) || (k is .Const && self.bw_scoped(src, self.ety(e))) {
+            const list = k is .Var && self.list_elem(self.ety(e)) is Some(_)
+            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.mutable_descriptor(id) {
                 live_add(mut reads, LiveUse.Local(id))
             }
         }
@@ -182,7 +185,7 @@ impl Globals {
         true
     }
 
-    fn linear_kind(self, e: Id[Expr]) -> bool {
+    pub fn linear_kind(self, e: Id[Expr]) -> bool {
         ref x = self.body.exprs.get(e)
         if x.ty == Ty.Never {
             return false

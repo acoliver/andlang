@@ -1,0 +1,14 @@
+// spec: own.excl, own.param
+// since: v0.2
+// expect-error: E0602 at 11:22
+// no-other-diagnostics
+// An ordinary borrowed argument reads its place before the call.
+fn length(s: String) -> usize { s.len() }
+
+fn main() {
+    var s = String.from("a")
+    mut ref m = s
+    const n = length(s)
+    m.push_str("b")
+    println("{n}")
+}
