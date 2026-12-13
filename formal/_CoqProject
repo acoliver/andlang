@@ -152,3 +152,5 @@ theories/ArgumentClosure.v
 theories/ArgumentClosureAssumptions.v
 theories/CallbackInterface.v
 theories/CallbackInterfaceAssumptions.v
+theories/CallbackMutable.v
+theories/CallbackMutableAssumptions.v

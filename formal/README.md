@@ -964,9 +964,23 @@ the first target's parameter from shared to exclusive makes dispatch fail:
 `upgrade_rejected` rules out a certificate at the first site for any entry
 facts and postcondition.
 
-The capture place, caller prefix and grant chain are fixed. There are no
-explicit callback arguments. This is not a proof of capture inference,
-source lowering or a general interface for mutable or multiple captures.
+That shared interface has no explicit callback arguments.
+[CallbackMutable](theories/CallbackMutable.v) gives a second reusable
+receiver proof for one exclusive integer capture and one owned integer
+argument. The receiver forwards the grant and moves its own slot into
+the callback. `target_inputs` checks the capture both before and after
+that move. The receiver needs the target descriptor and a separate entry,
+not the target body. The two bodies are checked separately before linking.
+
+Both root sites copy the captured integer before activation. Both targets
+replace that integer. For any initial and replacement values, the first
+site returns the saved copy and the second returns the replacement. Both
+leave the replacement in the caller's slot. Giving the receiver only a
+shared grant or moving from its hidden capture slot instead of its owned
+argument rules out every certificate at the first site.
+
+Both interfaces fix the capture place, caller prefix and grant chain.
+Neither proves capture inference, source lowering or multiple captures.
 
 [CallbackCopy](theories/CallbackCopy.v) checks the closure call `g(d)` in
 [the copy-argument fixture](../tests/run/own/borrowed_copy_argument.and)
