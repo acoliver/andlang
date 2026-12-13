@@ -32,20 +32,21 @@ wins unless the decision record says otherwise.
 - No hidden costs: no implicit allocation, no implicit reference counting,
   no implicit copies of non-`copy` types, no hidden dynamic dispatch.
 - No stack unwinding. Panics abort. Errors are values.
-- Release builds fully specialize generics and optimize across modules.
+- Release builds specialize where measurements justify the cost (D022).
+  Track actual cross-module body imports.
 - Target for the first public release (0.9): geometric mean within 5% of idiomatic Rust on the
   benchmark suite in [`../evals/performance.md`](../evals/performance.md),
   with no single benchmark worse than 1.25×.
 
 ### G3. Fast builds and small caches
 
-- Separate compilation with real interface boundaries. Changing a function
-  body never forces downstream packages to recompile.
+- Separate compilation with real interface boundaries. An ordinary private
+  body edit never forces downstream packages to recompile.
 - Every build artifact is content-addressed, deterministic and shareable
   between machines.
 - No compiled macros and no per-dependency build scripts.
-- Dev builds compile generics once per memory layout. Release builds
-  specialize fully.
+- Dev builds share equivalent layouts and witness ABIs. Build each
+  matching instance once across all consumers (D022).
 - Targets for the self-hosted compiler: `andlang check` after a body edit in
   well under one second; cache size at least 10× smaller than an equivalent
   Cargo `target/`. See [`../evals/compile-speed.md`](../evals/compile-speed.md).
@@ -125,3 +126,21 @@ unless the goals above change.
    existing ecosystems rather than reinventing them.
 6. **Freeze early.** Language churn hurts LLMs more than imperfect syntax.
    After 1.0, breaking changes go through editions only.
+
+## Feature cost rule (proposed, #135)
+
+Preserve separate compilation, bounded shared storage and the existing
+[build](../evals/compile-speed.md) and [runtime](../evals/performance.md)
+targets when adding features. Measure their effects on users who enable
+them and on ordinary programs that do not. Keep a feature experimental
+or revise it if it would require relaxing a gate.
+
+Ordinary builds never launch a solver or replay a proof. Proof-dependent
+optimizations are opt-in, independently cached and bound to validated
+evidence for the exact inputs. Without that evidence, retain the safe
+operation. Fail a requested strict audit when its guarantee is unmet.
+Additional specialization requires a measured benefit that justifies
+its build time, artifact size and invalidation cost. Keep the shared path
+when evidence is inconclusive. Apply this rule to both
+[the Goose proposals](goose.md) and
+[the Futhark proposals](https://github.com/acoliver/andlang/pull/129).

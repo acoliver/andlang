@@ -59,3 +59,6 @@ scope. Keep the approved v0.2 gates and D023 assurance boundary intact.
 5. Performance and compile-speed numbers are recorded from v0.03 onward so
    regressions are visible early ([`../evals/performance.md`](../evals/performance.md),
    [`../evals/compile-speed.md`](../evals/compile-speed.md)).
+6. **Proposed in #135.** Apply the [feature cost rule](../design/goals.md)
+   before promoting a feature. See the [milestone deltas](goose.md) for
+   arena identity, validated positions, performance audits and storage.

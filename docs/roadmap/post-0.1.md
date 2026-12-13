@@ -59,6 +59,10 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - The panic-containment design (opt-in boundaries, D010 abort by default)
   settled before v0.4 fixes the ABI.
 - Compile-speed targets enforced in CI.
+- **Proposed in #135.** Before freezing interfaces, review the
+  [milestone schedule](goose.md) for validated positions and performance
+  summaries. Keep the initial library change separate from v0.4 code
+  generation and the later storage experiments.
 
 **Proposed array work.** Ship shared split, chunks, windows, sized zip variants
 and the first lazy map/filter/fold chain. Compare all contract modes.
