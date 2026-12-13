@@ -138,3 +138,5 @@ theories/CaptureOrder.v
 theories/CaptureOrderAssumptions.v
 theories/ArgumentClosure.v
 theories/ArgumentClosureAssumptions.v
+theories/CallbackInterface.v
+theories/CallbackInterfaceAssumptions.v

@@ -832,7 +832,7 @@ These are small graph witnesses. Strings, variants, heap collections and source-
 
 Modular.function_ok quantifies over every admitted entry prefix, grant environment and opaque caller continuation. A domain is an explicit precondition at every call. Push checks entry facts and requires a continuation for every permitted result. Pop and Project must establish that result relation, preserving the prefix and checking returned selectors. Function proofs cannot finish the root. Modular.link constructs the original CallGraph certificate by linking local invariants along finite runtime stacks. Recursive calls use the same signature rule, with no depth bound or termination claim.
 
-One unary proof serves two root sites and a recursive call with a reachable base case. A separate linked example returns a shared selector after cleanup. The examples restrict their domains explicitly. The theorem is propositional and still parameterized over arbitrary stack tails. An executable finite validator, isolation of unchanged code for incremental reuse, source correspondence and linkage of destruction obligations remain open.
+One unary proof serves two root sites and a recursive call with a reachable base case. A separate linked example returns a shared selector after cleanup. The examples restrict their domains explicitly. The theorem is propositional and still parameterized over arbitrary stack tails. An executable finite validator, isolation of unchanged code for incremental reuse and source correspondence remain open. For destruction with a shared store refinement, see [FlagLink](theories/FlagLink.v) below.
 
 [Proofs](theories/Modules.v)
 
@@ -844,7 +844,7 @@ Both root sites call the same recursive entry. This example does not exercise mu
 
 Flags.closed strengthens the store information available to destruction with a separately checked refinement. It retains the original graph obligations. The refinement must hold on entry, permit each schedule and survive every successful ordinary transfer. Flags.prefixes proves safety for the existing Lifetime.observe including hook failure. The old Lifetime.closed remains sufficient when ordinary initialization facts alone suffice.
 
-For a hooked pair, one flag admits either both fields present or both absent at a join. The actual cells determine which schedule runs. Half-empty records are excluded by proof of preservation. Both a whole move into the result and a conditional move have certificates for arbitrary input integers and hook outcomes. Traces distinguish skip, destruction and abort. This is a semantic refinement obligation. Automatic flag inference, arbitrary temporary lifetimes and linking these refinements across independently checked functions remain open.
+For a hooked pair, one flag admits either both fields present or both absent at a join. The actual cells determine which schedule runs. Half-empty records are excluded by proof of preservation. Both a whole move into the result and a conditional move have certificates for arbitrary input integers and hook outcomes. Traces distinguish skip, destruction and abort. This is a semantic refinement obligation. Automatic flag inference and arbitrary temporary lifetimes remain open. [FlagTransfer](theories/FlagTransfer.v) links a caller and callee using one such refinement.
 
 [Proofs](theories/FlagCases.v)
 
@@ -897,7 +897,28 @@ The caller supplies a finite list of receiver PCs. The graph checks membership, 
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.
 
-This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
+This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The comparator example fixes the callback target and has no captures.
+
+### One receiver for different callback targets
+
+[CallbackInterface](theories/CallbackInterface.v) proves `callback_receiver`
+for any graph whose instruction at PC 1 invokes its incoming callback once
+and returns the result. The `accepts` precondition requires one shared
+integer capture, a separate target entry and an exact descriptor lookup.
+The receiver proof forwards the grant and accepts any integer result. It
+uses neither the target body nor a list of possible target numbers.
+
+`target_library` supplies the separate body proofs needed by `Modular.link`.
+`both_sites` certifies two entry points in the same graph. For every initial
+integer `z`, `results` checks that the first returns the captured `z` and
+the second returns 9. Both leave `z` in the caller's slot. Changing only
+the first target's parameter from shared to exclusive makes dispatch fail:
+`upgrade_rejected` rules out a certificate at the first site for any entry
+facts and postcondition.
+
+The capture place, caller prefix and grant chain are fixed. There are no
+explicit callback arguments. This is not a proof of capture inference,
+source lowering or a general interface for mutable or multiple captures.
 
 [CallbackCopy](theories/CallbackCopy.v) checks the closure call `g(d)` in
 [the copy-argument fixture](../tests/run/own/borrowed_copy_argument.and)
