@@ -1405,6 +1405,39 @@ is rejected while reading another local is accepted, and an assignment
 job performed while `x` is lent exclusively is accepted through the loan
 and rejected through the owner.
 
+[GraphNames](theories/GraphNames.v), [GraphIndex](theories/GraphIndex.v),
+[GraphPrivate](theories/GraphPrivate.v) and
+[GraphSelect](theories/GraphSelect.v) add a frame's private names and
+literal indexing. Each table row also records the frame's names: shared
+named views over its own locals with their selected paths, and exclusive
+writers. Places are local to the frame, so rows still do not depend on
+the caller, and a callee starts with no names. `Watch`, `WatchMut`,
+`Alias`, `Last`, `LastMut`, `Touch` and `SetMut` jobs and the `ReadNamed`
+and `ReadMut` nodes are checked. A shared name protects its whole anchor,
+and a writer protects its root from every access except through that
+writer. Every other read, write, borrow and call argument is checked
+clear of these protections. `IndexInto` and `IndexMut` are accepted only
+for a nonnegative literal index into a place addressed through a local
+owner (the whole local or one of its fields). An index past the end
+panics, which is a defined outcome; the facts carry no integer values,
+so a computed index is still rejected. While a view result is
+unwinding, the validator conservatively accepts only hooks, assertions,
+panics and the name-only jobs `Alias`, `Last` and `LastMut`, even where
+the machine could run a disjoint memory job. `validated8_certified` states that an accepted
+table implies `certified`.
+
+The controls bind element 1 of a pair to a shared name, read it, release
+it and then write the pair; the run returns 4. With an identical table,
+writing the pair before the release is rejected, and that graph goes
+wrong at run time, so no certificate exists for it. A second pair
+differs at one program point only: reading the live name is accepted,
+writing `x.Fst` in its place is rejected and goes wrong. A private writer
+obtained by `IndexMut` is written and read through and then released;
+reading the other field while it is live is rejected with the same
+table and also goes wrong. Index 2 into the pair is accepted and panics
+with `BadIndex 2 2`; index -1 is rejected. The slice-3c validator
+rejects that indexing graph. Closures (`WithClosure`) and callbacks remain.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.

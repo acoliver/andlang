@@ -188,3 +188,11 @@ theories/GraphJobs.v
 theories/GraphJobsAssumptions.v
 theories/GraphLoop.v
 theories/GraphLoopAssumptions.v
+theories/GraphNames.v
+theories/GraphNamesAssumptions.v
+theories/GraphIndex.v
+theories/GraphIndexAssumptions.v
+theories/GraphPrivate.v
+theories/GraphPrivateAssumptions.v
+theories/GraphSelect.v
+theories/GraphSelectAssumptions.v
