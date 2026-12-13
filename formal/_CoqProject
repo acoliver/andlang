@@ -180,3 +180,5 @@ theories/GraphScope.v
 theories/GraphScopeAssumptions.v
 theories/GraphRegion.v
 theories/GraphRegionAssumptions.v
+theories/GraphView.v
+theories/GraphViewAssumptions.v

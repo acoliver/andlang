@@ -1334,6 +1334,28 @@ is rejected. The slice-2c validator rejects the same graph. `Iter`
 regions, `Continue`, `Leave` (break), deferred jobs and view results are
 still not accepted.
 
+[GraphView](theories/GraphView.v) adds view results: a callee ending in
+`ReturnView` and a caller binding the call with `BindView`. On the
+callee side the validator checks that the selected origin and path are
+allowed by the declared signature and that every advertised origin is a
+borrowed parameter; given the callee's checked call inputs, the
+machine's origin locks and return scope then exist. On the caller side the view becomes one more child level whose
+footprint is the advertised origins. The callee may select any allowed
+origin and path, so the caller's table must have a successor row for
+each of them, not only for the one a particular callee makes; the
+validator enumerates them from the declared types. View calls are
+accepted as statements bound by `BindView`, not as arguments of other
+calls. `validated6_certified` states that an accepted table implies
+`certified`.
+
+In the controls, `pick(mut x)` returns a mutable view of `x.Snd`; main
+writes 7 through it, leaves the view's region and returns `x.Snd`, and
+the run ends with `x = (3,7)`. With identical tables, writing `x.Snd`
+through its owner while the view is live is rejected. Dropping the rows
+for the `Fst` selection, which this callee never makes, is rejected, as
+is a callee that selects the whole pair. The slice-3a validator rejects
+the same graph.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
