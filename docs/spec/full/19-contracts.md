@@ -152,7 +152,7 @@ from the compiled program) and `proof` (proof blocks for a static verifier)
 are reserved keywords now so that tier 3 can be added without breaking
 code. Their design is not specified.
 
-## 19.9 Array operation checks [contract.array_ops] [full]
+## 19.9 Array operation checks (proposed) [contract.array_ops] [full]
 
 Proposed for [std.array_ops]. Domain branches that return false or None
 and specified panics are executable semantics in every [contract.check]

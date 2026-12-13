@@ -59,11 +59,12 @@ copy of the elements, tuple of escaping mutable references or user
 assertion of disjointness is needed.
 
 [own.excl] still treats general indexing as borrowing the whole
-collection. The exception is a *constructor* for two fresh grants. Inside
-each child, ordinary indexing still borrows that whole child. At the
-call boundary the caller needs only the existing exclusive argument and
-non-escaping callback rules. A checker can keep the parent frozen for
-the whole call. No arithmetic solver runs during borrowing.
+collection. Keep this rule until the graph supports an atomic split
+and a group close. A scoped callback limits lifetime, but two ordinary
+borrows cannot express the split. In [CallGraph](../../formal/theories/CallGraph.v),
+`Borrow` installs one grant and `end_child` ends the innermost one.
+The current grants have neither an interval nor a sibling group identity.
+Within a partition, ordinary indexing would still borrow the whole child.
 
 ### Model change and proof order
 
@@ -83,16 +84,17 @@ for [own.partition], independent of the eventual instruction encoding.
    that parent alone. Check representability of target offsets separately.
    Empty views require no dereference or null-pointer arithmetic. For
    zero-size layouts track logical element identity even at equal addresses.
-3. Suspend ordinary parent access, including through aliases, reentry,
-   moves, resize, drop and queued actions. Install fresh noncopyable
-   sibling grants together, retaining every ancestor exclusion. The
-   validator recomputes the split from the evaluated parent and cut.
-   Reject mismatched roots, bounds, modes, generations or duplicate names.
+3. In one atomic transition validate disjointness, suspend parent access
+   and install both noncopyable grants with the same fresh group identity.
+   Recompute the intervals from the evaluated parent and cut. Reject
+   mismatched roots, bounds, modes, generations or duplicate names before
+   changing permissions. Retain ancestor exclusions and block access via
+   aliases, reentry, moves, resize, drop and queued parent actions.
    A validated split inside a child subdivides only its own interval.
-4. End descendants and their cleanup before closing the sibling group.
-   On normal exit restore the exact saved permissions once, with both
-   child names dead and writes preserved. Refuse a live dependent result,
-   retained capture or pending child job. D010 abort has no resumption or
+4. Finish all descendant borrows and child cleanup. Refuse a live
+   dependent result, retained capture or pending child job. One group
+   close retires both siblings together before restoring the exact saved
+   parent permissions once. Writes persist. D010 abort has no resumption or
    synthetic drops. A future caught unwind needs its own checked cleanup
    path before a grant can be resumed. No rollback promise.
 
@@ -187,6 +189,8 @@ fn main() {
 For a Rust port keep zip truncating. For record and numeric code use
 try_zip_eq when a mismatch is data, or zip_eq when it is a bug. These
 operations need known sizes upfront, so they accept slices first.
+Both compare lengths before yielding the first pair or calling user code.
+On mismatch `zip_eq` panics and `try_zip_eq` returns `None`.
 
 The postcondition checks the returned value. It cannot show termination,
 absence of panic, or that a strict zip visited every pair exactly once.
@@ -285,10 +289,10 @@ and premises. Keep it outside the sequential assurance claim.
 
 ## 5. Review and acceptance
 
-* v0.2 review question for the compiler lead: can the graph validate
-  the sibling group as one scoped call, or does it need a dedicated
-  transition? Preserve conservative indexing either way. Record the
-  answer before implementing mutable partitions.
+* The [ownership review](https://github.com/acoliver/andlang/pull/129#issuecomment-7675059910)
+  requires an atomic split and a single group close. Check that a
+  failed split leaves the parent unchanged and that ending just one
+  child can never restore parent access.
 * For every operation, pin positive run and negative diagnostic fixtures
   to the relevant spec labels. Compare compiled and interpreted results,
   writes and diagnostics in all three contract modes for the supported

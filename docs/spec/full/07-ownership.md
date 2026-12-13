@@ -362,7 +362,7 @@ Programs written before v0.2 must still obey the law of exclusivity; v0.2
 only starts diagnosing violations. Until then, violating it in safe code is a
 bug in the program, not undefined behavior that the language permits.
 
-## 7.12 Checked slice partitions [own.partition] [full]
+## 7.12 Checked slice partitions (proposed) [own.partition] [full]
 
 Proposed in [#128](../../design/array-pipelines.md). Ordinary overlapping
 index paths still conflict under [own.excl]. Only a validated partition
@@ -370,6 +370,11 @@ of one live exclusive slice may introduce sibling writers into its
 backing. A valid cut m divides n elements into the half-open ranges
 0..m and m..n. A failed cut introduces no loan. A length comparison,
 user contract or difference in variable names alone grants no authority.
+
+One atomic transition validates disjointness, suspends the parent and
+installs both exclusive grants with a common group identity. Two
+ordinary borrows cannot create this group. One group close retires
+both grants together before parent access resumes.
 
 Both children retain the captured backing, parent origin, initialized
 extent and enclosing exclusions. Each child is exclusive within its own

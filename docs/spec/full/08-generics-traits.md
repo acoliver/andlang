@@ -220,7 +220,7 @@ pub trait Iterable {
 
 **[full]** Generators (`gen fn`) produce iterators without writing a struct.
 
-## 8.14 Lazy iteration [trait.adapters] [full]
+## 8.14 Lazy iteration (proposed) [trait.adapters] [full]
 
 Proposed extension to [trait.iter]. Calling map or filter on an iterator
 creates a lazy adapter. Existing list and slice map calls and list filter

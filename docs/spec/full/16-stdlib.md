@@ -76,7 +76,7 @@ every other character as itself.
   depend on hashing. (This costs some memory; `HashMapUnordered` is [full].)
 - The self-hosted compiler relies on this for reproducible output.
 
-## 16.5 Slice operations [std.array_ops] [full]
+## 16.5 Slice operations (proposed) [std.array_ops] [full]
 
 Proposed library surface for [types.slice] under
 [the array plan](../../design/array-pipelines.md). All views borrow the
