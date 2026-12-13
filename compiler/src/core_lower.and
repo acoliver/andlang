@@ -584,17 +584,11 @@ impl Lower {
                 _ => self.text(g, src, b, ty, span, Prim.Text("FloatToString"), args),
             },
             _ if raw_builtin(n) => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
-            // `powf` of an `f32` has no one compiled result to agree with:
-            // the C compiler folds a call with constant arguments to `pow`
-            // rounded to `f32`, and the C library's `powf` at run time can
-            // give the neighbouring value (0.730121374 to the power
-            // 1.50217581, read as an `f64`, was 0.6234410405158997 folded
-            // and 0.6234409809112549 at run time).
             "Powi" | "Powf" if !args.is_empty() => match args[0] {
-                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Float(t) && (n == "Powi" || t is .F64) => {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Float(t) => {
                     self.text(g, src, b, ty, span, Prim.FloatMethod(n, t is .F32), args)
                 },
-                _ => Err(self.refuse(span, "`powf` of an `f32`")),
+                _ => Err(self.refuse(span, "a power of a non-float")),
             },
             _ if int_builtin(n) && !args.is_empty() => match args[0] {
                 .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Int(t) => self.text(g, src, b, ty, span, Prim.IntMethod(n, t), args),

@@ -121,6 +121,8 @@ fn validate_prim(p: CoreProgram, at: str, prim: Prim, inputs: usize, mut problem
         .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && inputs != 0 => {
             problems.push("{at}: function value of function {callee} with {inputs} captures")
         },
+        .Model(m) if inputs != m.arity() => problems.push("{at}: model {m.symbol()} with {inputs} arguments"),
+        .TextBytes | .Erase(..) | .Restore(..) if inputs != 1 => problems.push("{at}: pointer conversion with {inputs} arguments"),
         .Host(h) if inputs != h.arity() => {
             problems.push("{at}: {h.symbol()} with {inputs} arguments")
         },

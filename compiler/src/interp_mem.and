@@ -13,6 +13,7 @@
 // allocation add one, `and_free` of one removes it. A call's slots are
 // not counted.
 
+import self.types.{Ty}
 import self.ast.{BinOp}
 import self.const_ops.{compare_values}
 import self.core.{Input, Step}
@@ -23,7 +24,11 @@ import self.interp_observe.{Observation, Sample}
 
 /// What an allocation is: memory the program allocated, the slots of a
 /// running call, a static, or none of them any more.
-pub copy enum AllocKind { Freed, Memory, Frame, Static }
+pub copy enum AllocKind {
+    Freed, Memory, Frame, Static,
+    /// Byte capacity, established cell type and width for libc storage.
+    Foreign(u64, Ty?, u64),
+}
 
 /// The allocations of a run, never renumbered; allocation 0 is the null
 /// pointer's, which holds nothing.
@@ -156,6 +161,7 @@ pub fn offset(heap: ref Heap, take at: Value, n: i64) -> Value {
             var parts = path
             match parts.pop() {
                 Some(.Elem(i)) => parts.push(Part.Elem(i + n)),
+                Some(.Erased(..)) => undefined("arithmetic on an erased pointer"),
                 Some(.Field(_)) => undefined("arithmetic on a pointer to a field"),
                 None if heap.kinds[a as usize] is .Frame => undefined("arithmetic on a pointer to a local"),
                 None => return Value.Ptr(a, k + n, take parts),
@@ -191,7 +197,14 @@ fn path_of(at: Value) -> [Part] {
 /// A copy of the value at address `at`.
 pub fn load(heap: ref Heap, at: Value) -> Value {
     const (a, k) = target(heap, at)
-    part_of(heap.allocs[a][k], path_of(at))
+    const path = path_of(at)
+    if !path.is_empty() && path[path.len() - 1] is .Erased(..) {
+        undefined("a read through an opaque pointer")
+    }
+    if heap.kinds[a] is .Foreign(..) && heap.allocs[a][k] is .Unit {
+        undefined("a read of uninitialized C storage")
+    }
+    part_of(heap.allocs[a][k], path)
 }
 
 /// Sets the value at address `at`.
@@ -201,13 +214,18 @@ pub fn store(mut heap: Heap, at: Value, take x: Value) {
     if heap.kinds[a] is .Static {
         undefined("a write to a static")
     }
-    put(mut heap.allocs[a][k], path_of(at), take x)
+    const path = path_of(at)
+    if !path.is_empty() && path[path.len() - 1] is .Erased(..) {
+        undefined("a write through an opaque pointer")
+    }
+    put(mut heap.allocs[a][k], path, take x)
 }
 
 /// Where a step of a pointer's path goes among `n` parts.
 fn position(part: Part, n: usize) -> usize {
     match part {
         // A pointer into the payload of a variant the value no longer is.
+        .Erased(..) => undefined("access through an erased pointer"),
         .Field(i) if i as usize >= n => undefined("an access to a part of a value that is no longer there"),
         .Field(i) => i as usize,
         .Elem(i) => {
@@ -290,6 +308,7 @@ fn same_part(l: Part, r: Part) -> bool {
     match (l, r) {
         (.Field(a), .Field(b)) => a == b,
         (.Elem(a), .Elem(b)) => a == b,
+        (.Erased(a, _, _), .Erased(b, _, _)) => a == b,
         _ => false,
     }
 }

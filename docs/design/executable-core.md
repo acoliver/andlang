@@ -2,10 +2,9 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 560 of the 567 applicable run fixtures** give the
-same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 7 are refused, and none
-of the others differs. The count includes the six `andlang test`
+in slices. **All 567 applicable run fixtures** give the
+same output, status and panic text interpreted as compiled.
+`stage0/tests/interpreter.rs` asserts the exact count. The count includes the six `andlang test`
 fixtures, compared with `test --interp`. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
@@ -91,7 +90,7 @@ returned borrow is of the caller's value and the parameter has the
 address it has when compiled. Also conversions between integers, `char`
 and floats, as the constant evaluator converts; the tag of a C-like enum
 and `from_tag`; the float methods (`powi` as the runtime multiplies;
-`powf` for `f64` only); the wrapping operators of `@unchecked` code;
+`powf` for both widths); the wrapping operators of `@unchecked` code;
 `trim` and its relatives; the `str` and `char` methods that only read
 their arguments (`starts_with`, `find`, `strip_prefix`, `to_upper`,
 `is_alphabetic`, `char.from_u32` and the rest), each done by the method
@@ -126,7 +125,8 @@ language requires, at arithmetic on a pointer to a local or a field,
 which have no neighbours it knows: one past such an object may be
 computed and compared ([ub.bounds]), and the compiled program does so. A
 pointer has no numeric value: only `==` and `!=` compare two, and a cast
-that changes what is pointed at is refused. Where the C program keeps a
+that changes what is pointed at is refused except for the checked
+C storage and opaque pointer conversions below. Where the C program keeps a
 drop flag for an owned local or a moved part, the interpreter leaves
 `()` in the slot or part, which a destruction skips (no type that needs
 destroying is `()`). A `String`'s buffer is not counted as an
@@ -144,12 +144,11 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: of the 7 refused, 6 name a C library function
-that a fixture declares itself and that has no model yet (`abs` twice,
-`strlen`, `ldexp`, `div`, `qsort`); the other is `powf` of an `f32`
-(below). An `extern "C" fn` with an Andlang body can be held and called
-as a Core function with no environment. This does not call native code:
-a reference to a foreign declaration is refused by symbol name. A field moved out of a
+the form it stopped at. An `extern "C" fn` with an Andlang body can be
+held and called as a Core function with no environment. Direct calls
+to modeled C declarations run as described below. Taking a foreign
+declaration as a function value is still refused by symbol name.
+A field moved out of a
 temporary whose type implements `Drop` is also refused: the specification
 makes it E0532, which the checker does not yet report for a temporary
 ([#98](https://github.com/acoliver/andlang/issues/98)), and the compiled
@@ -184,10 +183,9 @@ are copied into an allocation of the program's, counted like any other,
 and the runtime's buffer is freed at once. `and_rt_cstr_len` is the one
 binding done in the interpreter's own memory, since its argument is a
 pointer into it. The process id is the interpreter's own, which is the
-process the program runs in. Any other foreign function, including a
-program's own declaration of a runtime symbol, has no model, and a
-function that calls one is refused by its name; a test pins that. An
-error a binding reports carries the operating system's code and message,
+process the program runs in. Outside these bindings and the
+explicit models below, a foreign call is refused by name. This includes
+a program's own declaration of a runtime symbol. An error a binding reports carries the operating system's code and message,
 so that path is compared with the compiled program in a test and is not
 a fixture. `and_rt_stream_flush` is bound and has no mutant: through a
 pipe that is flushed at exit, nothing a test can see depends on it.
@@ -246,13 +244,37 @@ removed: the compiled fixture takes 0.06 seconds and the interpreted one
 a sequence did cost its length squared, from a copy of the sequence per
 element; with that removed, a `for`, an `iter()` and an indexed `while`
 over 8000 elements went from 4.73 seconds to 0.06, and a test runs
-50000.) One refusal is deliberate: `powf` of an `f32` is refused because
-the compiled program has no single answer: with constant arguments the C
-compiler computes `pow` rounded to `f32`, and at run time the C
-library's `powf` can give the neighbouring value (0.730121374 to the
-power 1.50217581, read as an `f64`, printed 0.6234410405158997 from the
-first and 0.6234409809112549 from the second, from both compilers, in
-debug and release builds).
+50000.)
+
+### C library models and single-precision powers
+
+Core records a direct modeled call as `model.c.<symbol>`. The declaration
+must match the signature, including pointer mutability, C layout for
+`div` and the comparator type for `qsort`. An explicit link must name the
+expected library. The standard C library behavior is an assumption.
+Observation and replay stop at a modeled call until they can record
+that premise. These models are separate from the 23 runtime bindings.
+
+- `abs` and `div` use signed 32-bit C integers. `ldexp`, `hypot` and
+  `cbrt` pass copied scalar values to the target math library.
+- `strlen` and `strcmp` read guest bytes. Only the sign of the first
+  differing byte subtraction is portable. `puts` assumes successful
+  UTF-8 output and returns zero. `getenv` copies the result or returns
+  null. Literal and library string views use read-only snapshots.
+- `malloc` and `realloc` model successful allocations from 1 byte
+  through 1 MiB. A resize invalidates the old pointer. `free` accepts
+  null or a live allocation base. Typed storage retains the cell type.
+  Opaque byte pointers retain the original type for restoration.
+- `qsort` checks the width and count against the typed array and calls
+  the interpreted comparator on guest elements. Comparison order and
+  the order of equal elements are implementation choices.
+
+The C compiler could fold `0.730121374f32.powf(1.50217581)` differently
+from the runtime library by one rounding step. Both emitters now call
+the same runtime helper through a volatile function pointer for `f32`.
+The interpreter uses the same single-precision operation. A differential
+test compares constant and dynamic operands in debug and release on
+the same target. Results can still vary across math libraries.
 
 ## 1. Boundary and decision
 

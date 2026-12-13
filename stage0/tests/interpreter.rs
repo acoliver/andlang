@@ -148,7 +148,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
     assert_eq!(same + pending + slow.len(), 567, "applicable run fixtures");
-    assert_eq!(same, 560, "run fixtures identical when interpreted");
+    assert_eq!(same, 567, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -512,15 +512,12 @@ fn main() {
     );
 }
 
-/// A foreign function that is not a runtime function declared by `std`
-/// has no model, and a function that calls one is refused by the foreign
-/// function's name: in these programs `main`, so before anything runs. A
-/// program's own declaration of a runtime symbol is not `std`'s, so it is
-/// refused too.
+/// Reject an incorrect C signature even for a known name. Foreign
+/// function values and redeclared runtime symbols remain unsupported.
 #[test]
 fn a_foreign_function_without_a_model_is_refused() {
     const ABS: &str = r#"extern "C" {
-    fn abs(x: i32) -> i32
+    fn abs(x: i64) -> i64
 }
 
 fn main() {
@@ -995,3 +992,6 @@ mod watchdog;
 
 #[path = "interpreter/test_command.rs"]
 mod test_command;
+
+#[path = "interpreter/models.rs"]
+mod models;

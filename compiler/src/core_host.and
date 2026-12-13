@@ -3,6 +3,7 @@
 // The generated test harness has only its argv bindings as an exception;
 // user externs are never trusted by their declared names.
 
+import self.core_model.{model}
 import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{CallArg, Expr}
@@ -21,9 +22,11 @@ impl Lower {
         const file = g.fns[f].decl.file
         const library = g.module_label(src, file).as_str().starts_with("std:")
         const generated = file >= src.users && file < src.std_first
-        const host = match host_fn(symbol) {
-            Some(h) if library => h,
-            Some(h) if generated && (h is .ArgCount || h is .Arg) => h,
+        const declared = if file < src.users { model(g, src, f, symbol) } else { None }
+        const prim = match (host_fn(symbol), declared) {
+            (Some(h), _) if library => Prim.Host(h),
+            (Some(h), _) if generated && (h is .ArgCount || h is .Arg) => Prim.Host(h),
+            (None, Some(m)) => Prim.Model(m),
             _ => return Err(self.refuse(span, "the foreign function `{symbol}`, which has no model".as_str())),
         }
         var vals = List[u32].new()
@@ -32,7 +35,8 @@ impl Lower {
                 .Borrow(e) | .Take(e) => e,
                 _ => return Err(self.refuse(span, "a place lent to a foreign function")),
             }
-            match self.host_operand(g, src, b, e)? {
+            const lowered = if prim is .Host(_) { self.host_operand(g, src, b, e)? } else { self.operand(g, src, b, e)? }
+            match lowered {
                 Some(v) => vals.push(v),
                 None => return Ok(Out.Never),
             }
@@ -42,7 +46,7 @@ impl Lower {
             inputs.push(Input.Copy(self.fb.here(v, span)))
         }
         const out = if ty is .Unit { None } else { Some(self.fb.value()) }
-        self.emit(CoreOp.Compute(out, Prim.Host(host), take inputs), span, Rule.Call)
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Call)
         Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
     }
 

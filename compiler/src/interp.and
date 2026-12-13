@@ -27,6 +27,8 @@ import self.int_methods.{int_method}
 import self.interp_num.{float_method}
 import self.const_expr.{convert}
 import self.interp_text.{str_method, char_method, str_name, pieces}
+import self.interp_model.{model_call}
+import self.interp_foreign.{erase, restore, text_bytes}
 import self.interp_host.{host_call}
 import self.interp_mem.{Heap, new_heap, enter, leave, slot, set_slot, take_slot, locate, load, store, slot_address, field_position, offset, static_address, raw, overflows}
 import self.interp_observe.{Observation, Sample, Capture, observation_error, fits_scalar, same_scalar, valid_capture, retain_argument, entry_sample, replay_arguments}
@@ -46,7 +48,7 @@ pub const INVALID_CORE: i32 = 70
 
 /// Diagnostic location and permission to report a guest panic. A callee
 /// may choose its own location without losing an unmarked caller edge.
-copy struct Spot {
+pub copy struct Spot {
     site: Site
     marked: bool
 }
@@ -90,7 +92,7 @@ pub fn run_core(p: ref CoreProgram, take observation: Observation?, out: str, te
 /// runs (`interp_mem.enter`), so that a pointer can name one. `caller`
 /// is the call that entered the standard library, for a library
 /// function.
-fn call(p: ref CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut heap: Heap) -> Value {
+pub fn call(p: ref CoreProgram, i: usize, take args: List[Value], caller: Spot?, mut heap: Heap) -> Value {
     ref f = p.fns[i]
     var sample = if heap.observation is Some(trace) && trace.target == i {
         Some(entry_sample(trace, args[..], mut heap.observed_texts))
@@ -280,7 +282,7 @@ fn literal(l: Lit) -> Value {
 
 /// The function a function value calls, and what it is given first: a
 /// closure its environment (`Prim.FnValue`).
-fn callee_of(p: ref CoreProgram, fv: Value) -> (usize, Value?) {
+pub fn callee_of(p: ref CoreProgram, fv: Value) -> (usize, Value?) {
     match fv {
         .Agg(parts) => {
             const callee = int(parts[0]).mag as! usize
@@ -468,6 +470,10 @@ fn compute(p: ref CoreProgram, prim: ref Prim, inputs: [Input], vals: [Value], f
         .FnValue(f) => return fn_value(f, inputs, vals),
         .ConvertFloat(t) => return convert(get(inputs[0], vals).clone(), t),
         .FloatMethod(name, f32_) => return float_method(name, f32_, values(inputs, vals)[..]),
+        .Model(m) => return model_call(p, m, values(inputs, vals)[..], spot, mut heap),
+        .Erase(t, size, count) => return erase(get(inputs[0], vals).clone(), t, size, count),
+        .Restore(t, size) => return restore(mut heap, get(inputs[0], vals).clone(), t, size),
+        .TextBytes => return text_bytes(mut heap, text_operand(inputs[0], vals), false),
         .Host(h) => return host_call(h, values(inputs, vals)[..], p.args[..], mut heap),
         .Raw(name) => {
             if (name == "MemAlloc" && overflows(inputs, vals, 0)) || (name == "MemRealloc" && overflows(inputs, vals, 1)) {

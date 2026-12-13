@@ -656,11 +656,12 @@ on an issue or in the interpreter's design note.
   pointer to another object is unspecified, since layout is
   ([abi.layout]). The interpreter stops instead of answering, and that
   stays.
-- **`powf` of an `f32`** stays refused by the interpreter: the C
-  compiler's folded result and the library's run-time result differ
-  (0.6234410405158997 and 0.6234409809112549 for one pair of operands),
-  so there is no one compiled answer. It is a row of the
-  floating-point coverage, not an interpreter gap.
+- **`powf` of an `f32`** originally stayed refused because constant
+  folding and the library call could differ by one rounding step.
+  Both emitters now route single-precision powers through the same
+  runtime call, including for constant operands. This removes the
+  reason for refusal on a given target. Cross-target agreement remains
+  a separate floating-point coverage question.
 - **`Map.remove`** being linear per call is a defect of `std`, fixed
   there; the fixture is not shrunk.
 - **Manifests:** the self-hosted reader must reject what stage0 rejects

@@ -4,7 +4,7 @@
 // before its range check, and an intermediate beyond that range overflows
 // every type anyway.
 
-import self.types.{IntTy, FloatTy}
+import self.types.{IntTy, FloatTy, Ty}
 import self.token.{quoted}
 
 /// An integer: `mag`, negated if `neg` (never `-0`).
@@ -165,7 +165,13 @@ pub enum Value {
 
 /// One step of a pointer's path: a field of a struct, tuple or variant
 /// payload, or an element of an array.
-pub copy enum Part { Field(u32), Elem(i64) }
+pub copy enum Part {
+    Field(u32),
+    Elem(i64),
+    /// Opaque C address. The original element type, size and array bound
+    /// are needed to validate restoration and callback access.
+    Erased(Ty, u64, u64?),
+}
 
 impl Clone for Value {
     fn clone(self) -> Value {

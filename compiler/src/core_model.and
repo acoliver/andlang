@@ -1,0 +1,88 @@
+// Explicit assumptions for direct calls to C library declarations. A
+// matching name alone never grants a binding. Preserve the model's name
+// in Core, separately from the trusted runtime imports (D028, section 2.5).
+import self.globals.{Globals, Sources, fn_decl, struct_decl}
+import self.types.{Ty, IntTy, FloatTy}
+
+pub copy enum Model {
+    Abs, Div, Ldexp, Cbrt, Hypot, Strlen, Strcmp, Puts, Getenv,
+    Malloc, Realloc, Free, Qsort,
+}
+
+impl Model {
+    pub fn symbol(self) -> str {
+        match self {
+            .Abs => "abs", .Div => "div", .Ldexp => "ldexp", .Cbrt => "cbrt",
+            .Hypot => "hypot", .Strlen => "strlen", .Strcmp => "strcmp",
+            .Puts => "puts", .Getenv => "getenv", .Malloc => "malloc",
+            .Realloc => "realloc", .Free => "free", .Qsort => "qsort",
+        }
+    }
+
+    pub fn arity(self) -> usize {
+        match self {
+            .Qsort => 4,
+            .Div | .Ldexp | .Hypot | .Strcmp | .Realloc => 2,
+            _ => 1,
+        }
+    }
+}
+
+fn bytes(g: Globals, t: Ty, writable: bool) -> bool {
+    t is .Ptr(i) && g.tables.refs[i as usize].0 is .Int(.U8) && g.tables.refs[i as usize].1 == writable
+}
+
+fn comparator(g: Globals, t: Ty) -> bool {
+    const Ty.Fn(i) = t else { return false }
+    ref sig = g.tables.fn_types[i as usize]
+    if !sig.c_abi || sig.params.len() != 2 || !(sig.ret is .Int(.I32)) {
+        return false
+    }
+    for p in sig.params {
+        if !(p.mode is .Borrow) || !bytes(g, p.ty, false) { return false }
+    }
+    true
+}
+
+fn quotient_pair(g: Globals, src: Sources, t: Ty) -> bool {
+    const Ty.Struct(i) = t else { return false }
+    ref s = g.structs[i as usize]
+    struct_decl(src, s.decl).repr_c && s.fields.len() == 2
+        && g.ir_field_ty(t, 0) is .Int(.I32) && g.ir_field_ty(t, 1) is .Int(.I32)
+}
+
+pub fn model(g: Globals, src: Sources, f: usize, symbol: str) -> Model? {
+    ref sig = g.sigs[f]
+    ref info = g.fns[f]
+    ref decl = fn_decl(src, info.decl, info.member)
+    if decl.link is Some(lib) {
+        const expected = if symbol == "cbrt" || symbol == "ldexp" || symbol == "hypot" { "m" } else { "c" }
+        if lib.name.as_str() != expected { return None }
+    }
+    for p in sig.params {
+        if !(p.mode is .Borrow) { return None }
+    }
+    const n = sig.params.len()
+    if n == 0 { return None }
+    const a = sig.params[0].ty
+    const b = if n >= 2 { sig.params[1].ty } else { Ty.Unit }
+    const r = sig.ret
+    const found = match symbol {
+        "abs" if a is .Int(.I32) && r is .Int(.I32) => Model.Abs,
+        "div" if a is .Int(.I32) && b is .Int(.I32) && quotient_pair(g, src, r) => Model.Div,
+        "ldexp" if a is .Float(.F64) && b is .Int(.I32) && r is .Float(.F64) => Model.Ldexp,
+        "cbrt" if a is .Float(.F64) && r is .Float(.F64) => Model.Cbrt,
+        "hypot" if a is .Float(.F64) && b is .Float(.F64) && r is .Float(.F64) => Model.Hypot,
+        "strlen" if bytes(g, a, false) && r is .Int(.Usize) => Model.Strlen,
+        "strcmp" if bytes(g, a, false) && bytes(g, b, false) && r is .Int(.I32) => Model.Strcmp,
+        "puts" if bytes(g, a, false) && r is .Int(.I32) => Model.Puts,
+        "getenv" if bytes(g, a, false) && bytes(g, r, false) => Model.Getenv,
+        "malloc" if a is .Int(.Usize) && bytes(g, r, true) => Model.Malloc,
+        "realloc" if bytes(g, a, true) && b is .Int(.Usize) && bytes(g, r, true) => Model.Realloc,
+        "free" if bytes(g, a, true) && r is .Unit => Model.Free,
+        "qsort" if n == 4 && bytes(g, a, true) && b is .Int(.Usize) && sig.params[2].ty is .Int(.Usize)
+            && comparator(g, sig.params[3].ty) && r is .Unit => Model.Qsort,
+        _ => return None,
+    }
+    if n == found.arity() { Some(found) } else { None }
+}

@@ -117,7 +117,8 @@ impl Globals {
             return Some(self.em_bind(src, ty, "and_powi{fsfx}({vs[0]}, {vs[1]})".as_str()))
         }
         if f == "Powf" {
-            return Some(self.em_bind(src, ty, "pow{fsfx}({vs[0]}, {vs[1]})".as_str()))
+            const power = if recv_ty is .Float(.F32) { "and_pow_f32" } else { "pow" }
+            return Some(self.em_bind(src, ty, "{power}({vs[0]}, {vs[1]})".as_str()))
         }
         const known = f == "IntAbs" || f == "IntPow" || f == "IntMin" || f == "IntMax"
         if !known && int_binary_helper(f) is None && int_unary_helper(f) is None {

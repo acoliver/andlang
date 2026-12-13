@@ -6,8 +6,8 @@
 // the `f64` of the same value and rounded to `f32`: `f64` has more than
 // twice the digits of `f32`, so rounding twice gives the `f32` result.
 // `powi` is the runtime's own loop of multiplications. `powf` is the C
-// library's `pow`, which the language does not promise to be the same on
-// every target; it is lowered for `f64` only (`core_lower.and`).
+// library power function at the receiver precision. Both emitters
+// prevent constant folding of the single-precision call (D029).
 
 import self.value.{Value, Wide, round_f32}
 
@@ -42,6 +42,7 @@ pub fn float_method(name: str, f32_: bool, args: [Value]) -> Value {
         "IsNan" => return Value.Bool(a.is_nan()),
         "IsFinite" => return Value.Bool(a.is_finite()),
         "Powi" => return Value.Float(powi(a, int_of(args[1]), f32_)),
+        "Powf" if f32_ => return Value.Float((a as! f32).powf(float_of(args[1]) as! f32) as f64),
         "Powf" => a.powf(float_of(args[1])),
         _ => panic("the interpreter has no float method `{name}`"),
     }

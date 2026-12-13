@@ -1,0 +1,100 @@
+// Object-preserving C pointer conversions for the interpreter. No guest
+// pointer is converted to a host address. Keep byte capacity separately
+// from the cells a typed access may read or write.
+import self.types.{Ty}
+import self.value.{Value, Part, wide}
+import self.interp_mem.{Heap, AllocKind, undefined, int_of}
+import self.core_model.{Model}
+import std.process
+
+pub fn unsupported(reason: str) -> Never {
+    eprintln("not yet ported: interpreting {reason}")
+    process.exit(3)
+}
+
+pub fn erase(take ptr: Value, ty: Ty, size: u64, count: u64?) -> Value {
+    match take ptr {
+        .Ptr(a, k, path) => {
+            var parts = path
+            if a != 0 { parts.push(Part.Erased(ty, size, count)) }
+            Value.Ptr(a, k, take parts)
+        },
+        _ => undefined("erasing a non-pointer"),
+    }
+}
+
+pub fn restore(mut heap: Heap, take ptr: Value, ty: Ty, size: u64) -> Value {
+    match take ptr {
+        .Ptr(a, k, path) => {
+            var parts = path
+            if a == 0 { return Value.Ptr(a, k, take parts) }
+            const base = k == 0 && parts.is_empty()
+            if parts.pop() is Some(Part.Erased(t, width, count)) {
+                if t != ty || width != size { unsupported("a mismatched opaque pointer cast") }
+                if count is Some(_) { parts.push(Part.Elem(0)) }
+            } else if base && heap.kinds[a as usize] is .Foreign(bytes, cell, _) {
+                if cell is Some(t) && t != ty { unsupported("reinterpreting C storage as a different type") }
+                if cell is None {
+                    for v in heap.allocs[a as usize] {
+                        if !(v is .Unit) { unsupported("reinterpreting initialized C bytes") }
+                    }
+                    heap.kinds[a as usize] = AllocKind.Foreign(bytes, Some(ty), size)
+                    resize(mut heap.allocs[a as usize], bytes / size)
+                }
+            } else {
+                unsupported("restoring an untyped pointer")
+            }
+            Value.Ptr(a, k, take parts)
+        },
+        _ => undefined("restoring a non-pointer"),
+    }
+}
+
+fn resize(mut cells: List[Value], n: u64) {
+    cells.truncate(n as! usize)
+    while cells.len() < n as! usize { cells.push(Value.Unit) }
+}
+
+fn release(mut heap: Heap, ptr: Value) -> (List[Value], Ty?, u64) {
+    if ptr is .Ptr(0, 0, _) { return (List.new(), None, 1) }
+    if ptr is .Ptr(a, 0, path) && heap.kinds[a as usize] is .Foreign(_, ty, width) {
+        if path.is_empty() || (path.len() == 1 && path[0] is .Erased(_, _, None)) {
+            heap.kinds[a as usize] = AllocKind.Freed
+            heap.live -= 1
+            return (std.mem.replace(mut heap.allocs[a as usize], List.new()), ty, width)
+        }
+    }
+    undefined("free or realloc requires the base of a live C allocation")
+}
+
+/// Model successful allocation. A resize always invalidates the old
+/// address, including when the new capacity happens to be identical.
+pub fn storage(m: Model, args: [Value], mut heap: Heap) -> Value {
+    const (old, ty, width) = if m is .Malloc {
+        (List[Value].new(), None, 1u64)
+    } else {
+        release(mut heap, args[0])
+    }
+    if m is .Free { return Value.Unit }
+    const bytes = int_of(args[args.len() - 1]).mag
+    if bytes == 0 || bytes > 1048576 { unsupported("a C allocation outside the modeled size range") }
+    const a = heap.allocs.len()
+    var cells = old
+    resize(mut cells, bytes / width)
+    heap.allocs.push(take cells)
+    heap.kinds.push(AllocKind.Foreign(bytes, ty, width))
+    heap.live += 1
+    Value.Ptr(a as! u32, 0, List.new())
+}
+
+/// A read-only guest buffer for static literals, C string views and
+/// copied environment strings. It never contributes a malloc obligation.
+pub fn text_bytes(mut heap: Heap, s: str, terminate: bool) -> Value {
+    var cells = List[Value].new()
+    for b in s.bytes() { cells.push(Value.Int(wide(false, b as u64))) }
+    if terminate { cells.push(Value.Int(wide(false, 0))) }
+    const a = heap.allocs.len()
+    heap.allocs.push(take cells)
+    heap.kinds.push(AllocKind.Static)
+    Value.Ptr(a as! u32, 0, List.new())
+}

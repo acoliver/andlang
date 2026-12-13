@@ -410,7 +410,8 @@ impl<'a> FnEmitter<'a> {
                 return Some(Val::C(r));
             }
             In::Powi => format!("and_powi{}({}, {})", float_sfx(recv_ty), vs[0], vs[1]),
-            In::Powf => format!("pow{}({}, {})", float_sfx(recv_ty), vs[0], vs[1]),
+            In::Powf if recv_ty == Ty::Float(FloatTy::F32) => format!("and_pow_f32({}, {})", vs[0], vs[1]),
+            In::Powf => format!("pow({}, {})", vs[0], vs[1]),
             _ => return None,
         };
         Some(self.bind(e.ty, &c))
