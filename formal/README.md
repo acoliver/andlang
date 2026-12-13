@@ -956,6 +956,22 @@ the generated call, regardless of the explicit arguments that follow.
 receiver checks. Prefix agreement alone does not type the explicit
 arguments, authorize a loan or establish that the bodies are safe.
 
+[CaptureGrants](theories/CaptureGrants.v) tracks each capture through
+both reservations. `forwarded_grant` assumes prefix agreement, successful
+receiver and callback reservations, and the receiver's installed grant
+namespace at invocation. At each capture index `i`, both plans grant the
+same mode and absolute place. The callback prepends `base + i` to the
+original ancestor chain, where `base` counts the caller's active grants.
+The capture prefix contains no owned slots, so installation skips no
+positions there. The two explicit argument lists need not be alike.
+
+The mixed-mode control starts with one enclosing grant. The receiver's
+second capture reborrows it, and the callback's ancestor chain for that
+slot is `[2;0]`. Adding a pending shared loan on that place leaves the
+namespace and signatures unchanged but blocks the exclusive reservation.
+This is a result about successful plans, not about inferring grants or
+proving that every compatible signature leads to a successful call.
+
 The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.

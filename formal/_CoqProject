@@ -156,3 +156,5 @@ theories/CallbackMutable.v
 theories/CallbackMutableAssumptions.v
 theories/CapturePrefix.v
 theories/CapturePrefixAssumptions.v
+theories/CaptureGrants.v
+theories/CaptureGrantsAssumptions.v
