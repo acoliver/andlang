@@ -4,6 +4,10 @@ The formal work is spread over several documents because they answer different
 questions and change at different times. This page is the map. It adds no new
 claims; it says where to look.
 
+For the proposed library extension in #128 see
+[Scoped slice partitions and array pipelines](array-pipelines.md).
+Its proof obligations are proposals, separate from the adopted ledger.
+
 ## Reading order
 
 1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.

@@ -75,3 +75,23 @@ every other character as itself.
 - `Map` and `Set` iterate in insertion order, so program output does not
   depend on hashing. (This costs some memory; `HashMapUnordered` is [full].)
 - The self-hosted compiler relies on this for reproducible output.
+
+## 16.5 Slice operations (proposed) [std.array_ops] [full]
+
+Proposed library surface for [types.slice] under
+[the array plan](../../design/array-pipelines.md). All views borrow the
+input. Operations are sequential and allocate no element buffers.
+
+| Operation | Required behavior |
+|---|---|
+| `split_at(m)` | Return two shared views in order. Panic if m exceeds len. |
+| `chunks(w)`, `windows(w)` | Shared chunks advance by w with a short final chunk allowed. Shared windows advance by one and have exactly w elements. Zero width panics on construction. Empty input yields no views for positive w. |
+| `with_split_mut(mut xs, m, visit)` | Return false for m greater than len, without calling visit. Otherwise call once with both parts under [own.partition], including empty parts, then return true. |
+| `with_chunks_mut(mut xs, w, visit)` | Zero width panics before any visit. Otherwise visit each chunk in order with an exclusive view that expires before the next visit. |
+| `zip(other)` | Like Rust, stop at the shorter slice. Each pair is in source order. |
+| `zip_eq(other)` | Compare lengths before yielding or invoking user code. Panic on mismatch. |
+| `try_zip_eq(other)` | Return None on mismatch, otherwise Some of the same scoped iterator as zip_eq. Empty equal inputs succeed. |
+
+Pairs borrow from both sources. Sized zip checks use the two slice
+descriptors, never a size hint or a preliminary traversal. Construction
+does not invoke element callbacks. Checks obey [contract.array_ops].

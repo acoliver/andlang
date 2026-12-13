@@ -276,7 +276,8 @@ or assigned (E0601, E0602, E0603).
   the scope).
 - Borrowing a field borrows only that field; disjoint fields can be borrowed
   independently. Borrowing an element by index borrows the whole collection
-  (indices are not tracked).
+  (indices are not tracked). See [own.partition] for the proposed
+  checked operation that creates distinct child collections.
 - Two-phase borrows: in `v.push(v.len())`, arguments are evaluated before
   the receiver's exclusive borrow begins, so this is accepted.
 - Accesses through raw pointers in `unsafe` code are not checked; violating
@@ -361,3 +362,27 @@ Per decision D003:
 Programs written before v0.2 must still obey the law of exclusivity; v0.2
 only starts diagnosing violations. Until then, violating it in safe code is a
 bug in the program, not undefined behavior that the language permits.
+
+## 7.12 Checked slice partitions (proposed) [own.partition] [full]
+
+Proposed in [#128](../../design/array-pipelines.md). Ordinary overlapping
+index paths still conflict under [own.excl]. Only a validated partition
+of one live exclusive slice may introduce sibling writers into its
+backing. A valid cut m divides n elements into the half-open ranges
+0..m and m..n. A failed cut introduces no loan. A length comparison,
+user contract or difference in variable names alone grants no authority.
+
+One atomic transition validates disjointness, suspends the parent and
+installs both exclusive grants with a common group identity. Two
+ordinary borrows cannot create this group. One group close retires
+both grants together before parent access resumes.
+
+Both children retain the captured backing, parent origin, initialized
+extent and enclosing exclusions. Each child is exclusive within its own
+interval. The parent and aliases cannot access the partitioned storage
+until all children, reborrows and their cleanup have ended. A child may
+be subdivided by the same rule. No child may escape the visitor through
+a result, capture, stored view or delayed work. Restore the original
+permissions exactly once on normal return. Writes persist. Abort does
+not restore access to a continuing caller. No implicit transfer of
+ownership or element moves are permitted.

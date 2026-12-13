@@ -225,3 +225,26 @@ pub trait Iterable {
 `for x in take coll` uses `IntoIterator.into_iter(take self)`.
 
 **[full]** Generators (`gen fn`) produce iterators without writing a struct.
+
+## 8.14 Lazy iteration (proposed) [trait.adapters] [full]
+
+Proposed extension to [trait.iter]. Calling map or filter on an iterator
+creates a lazy adapter. Existing list and slice map calls and list filter
+remain eager. A pull evaluates upstream in order only until it can yield
+one item or report exhaustion. No adapter reads ahead past a satisfied
+request. Dropping the chain makes no further pulls.
+
+Start with map, filter, enumerate, zip and ordered fold. A fold threads
+its initial value left to right and returns it unchanged for empty input.
+Add filter_map, chain, skip, take_n (the word take is reserved), scan
+and reduce next. A stateful scan advances state once per consumed item
+and stops at its first absent output. An unseeded reduce starts with the
+first element and returns None for an empty source. For general iterator
+zip, pull left first, then right. If right ends, the last left item may
+already have been consumed. Strict zip in [std.array_ops] requires slices.
+
+A chain borrowing a source or environment remains scoped to all such
+origins. [expr.closure] still prohibits escaping a borrowed callback.
+Consumption, short circuit and destruction follow [own.drop]. Intermediate
+collections require explicit materialization. See [the evaluation
+plan](../../evals/performance.md).

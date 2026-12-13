@@ -141,3 +141,19 @@ Medians in ms, 15 measured runs per case after three warmups:
 
 `check` recorded no emitter or executable build stage. These numbers are
 an attribution baseline, not a speedup claim against an earlier compiler.
+
+## Proposed adapter cost cases (#128)
+
+Build a producer and a consumer with 1, 8 and 32 same-layout map stages.
+Vary runtime lengths and duplicate the same pipeline at 100 sites with
+distinct callback bodies. Compare with a hand loop. Record cold and
+warm build time, peak memory, cache bytes, object bytes and unique
+adapter bodies by layout in dev mode. Separate callback symbols from
+adapter bodies. Require no extra adapter specialization solely for
+runtime lengths or callback identity. Report inline release costs apart.
+
+Edit a private helper, then change strict mismatch behavior in its
+summary. Verify the first edit leaves non-inlining consumer objects
+reusable and rechecks the provider. The second must invalidate dependent
+contract claims even when ABI bytes match. Record action counts across
+the existing shared worktrees. See [the array plan](../design/array-pipelines.md).
