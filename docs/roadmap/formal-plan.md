@@ -340,6 +340,8 @@ hand-translated fixtures with a row per obligation.
 
 ## 7. Evidence to collect beyond the lexer
 
+> **Proposed for 0.9** · [Sparquic #153](sparquic-protocols.md). Extend the two-package protocol exercise to independently specified application outcomes.
+
 These experiments track [#97](https://github.com/acoliver/andlang/issues/97),
 gaps 3 and 4. They do not change the release gates.
 
