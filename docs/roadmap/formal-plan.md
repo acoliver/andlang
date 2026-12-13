@@ -126,6 +126,8 @@ refer to them:
 
 ### 2.5 Foreign code: bindings, models and premises
 
+> **Proposed for 0.9** · [Sparquic #145](sparquic-platform.md). Distinguish verified Andlang OS adapters from the external host operations they invoke.
+
 A call the compiler cannot see into is one of three things, and reports
 say which:
 
