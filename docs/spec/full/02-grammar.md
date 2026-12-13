@@ -1,10 +1,12 @@
 # 2. Grammar
 
-The executable form of this grammar is the tree-sitter grammar in
+The executable form of the **bootstrap** grammar is the tree-sitter grammar in
 [`grammar/tree-sitter-andlang`](../../../grammar/tree-sitter-andlang/README.md).
 CI parses every `andlang` code block in these documents with it
 ([gram.check]). Where this chapter and the tree-sitter grammar disagree, it
 is a bug to be fixed in one of them, and this chapter is normative.
+The v0.2 changes in [gram.generics] and [gram.ambiguity] are specified
+in advance. The executable grammar and runnable examples still use v0.1.
 
 ## 2.1 Notation [gram.notation]
 
@@ -105,9 +107,9 @@ punct           = "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
 
 ## 2.3 Design constraints [gram.constraints] [core]
 
-- The grammar is parseable by recursive descent with bounded lookahead,
-  plus one bounded scan described in [gram.ambiguity] (closure parameter
-  lists).
+- Recursive descent uses bounded lookahead except for the scans in
+  [gram.ambiguity]: closure parameter lists and, from v0.2, a trial
+  parse of generic arguments in expressions.
 - Parsing never needs type information or name resolution.
 - A struct literal `Name { ... }` is not allowed at the top level of a
   **condition position**: the condition of `if` and `while`, the scrutinee of
@@ -169,6 +171,22 @@ origin_name     = identifier | "static" | "self" ;
 ```
 
 ## 2.6 Generics [gram.generics]
+
+**v0.2 (D026).** These two productions replace their v0.1 counterparts;
+the two spellings are not alternatives within one version.
+
+```ebnf
+generic_params  = "<" generic_param { "," generic_param } [ "," ] ">" ;
+generic_args    = "<" generic_arg { "," generic_arg } [ "," ] ">" ;
+```
+
+In a declaration or type, `<` in a generic-list position on the same
+line as the preceding name or `impl` opens the list without a trial or
+follower test. A malformed list is a syntax error. `impl<T> ...` declares
+a parameter; `impl [T] ...` starts with a slice type. Array and slice
+types keep their brackets. In expressions use [gram.ambiguity] instead.
+
+**Bootstrap productions and shared list contents:**
 
 ```ebnf
 generic_params  = "[" generic_param { "," generic_param } [ "," ] "]" ;
@@ -347,7 +365,7 @@ postfix_expr    = primary { postfix } ;
 postfix         = "." identifier                        (* field or method name *)
                 | "." int_lit                           (* tuple field *)
                 | call_args
-                | "[" index_or_args "]"                 (* index or generic args *)
+                | "[" index_or_args "]"                 (* v0.1; v0.2: see gram.ambiguity *)
                 | "?"                                   (* propagate *)
                 | "?." identifier                       (* optional chaining; full *)
                 ;
@@ -394,6 +412,13 @@ asm_operand     = asm_dir "(" ( string_lit | identifier ) ")" expr
 asm_dir         = "in" | "out" | "inout" | "lateout" ;
 ```
 
+- **v0.2:** Replace the `"[" index_or_args "]"` alternative of `postfix`
+  with `"[" expr "]"` (including ranges for slicing) and `expr_type_args`
+  as defined in [gram.ambiguity]. Drop `index_or_args` and `index_item`.
+  Omit `[ generic_args ]` from `struct_lit`: `{` is not a generic-list
+  follower. For example, write `const p: Cell<i32> = Cell { value: 0 }`,
+  not `Cell<i32> { value: 0 }`. The condition-position restriction in
+  [gram.constraints] still applies.
 - `x.y` where `x` is a module or type is a path; where `x` is a value it is
   a field access. `x.m(args)` is a method call. Name resolution decides; the
   parser produces the same postfix chain.
@@ -444,20 +469,72 @@ tool attaches them ([lex.comment]).
 
 ## 2.13 Ambiguities and how they are resolved [gram.ambiguity] [core]
 
+### Generic arguments in expressions (v0.2, D026)
+
+After a path (a name or a postfix ending in a named member such as
+`codec.parse`), `<` may start a postfix at the same precedence as a
+call. There is no turbofish (`::<`). A call result, an index or a tuple
+field by itself is not a name. `[]` after an expression is always
+indexing or slicing, never instantiation, even inside a trial.
+
+```ebnf
+expr_type_args  = "<" type_shape { "," type_shape } [ "," ] ">" ;
+```
+
+Decide from tokens and their line breaks alone, before name lookup:
+
+1. Try `expr_type_args` only if there is no line break before `<`.
+   Horizontal space does not matter. Each `type_shape` must parse as an
+   expression of one of these forms: a name, a named field of a shape,
+   a nested instantiation of such a path, `()`, a parenthesized shape,
+   a tuple of shapes, a one-element array `[T]`, a repeat `[T; n]` or
+   `T?`. Here `T` is a shape and `n` is an expression, not a type test.
+   A name counts even if it denotes a value. Calls, arithmetic and bare
+   numbers are not shapes. The broader `generic_arg` production for type
+   positions does not apply here: neither `zeros<8>()` nor
+   `f<Iter<Item = T>>()` passes the trial.
+2. At the list's delimiter depth a leading `>` closes the list
+   ([lex.token]); it is not a binary operator. Match intervening `()`,
+   `[]` and `{}` first. Apply the same trial recursively to nested lists.
+   Immediately after each close, require a line break, end of file,
+   one of `(` `)` `]` `}` `,` `.` `?` `;` `==` `!=` `&&` `||` `:` `=>`,
+   or a `>` closing an enclosing list at that depth. Test any unconsumed
+   suffix of a split token first. A line break here permits the parse;
+   it does not override statement termination ([lex.semi]).
+3. If any test fails, restore the input at `<` and parse it as a
+   comparison. Undo all tentative splits, diagnostics and formatter
+   marks, including those of successful inner trials. Otherwise commit
+   to instantiation. A later name or type error never reopens the choice.
+
+For example, `Map<String, List<i32>>.new()` has two generic lists;
+`xs[i](x)` calls the indexed value. In `a < b >> c` the trial fails and
+`>>` remains a shift. In `f(a < b, c >= d)` the trial leaves `=`, which
+is not a follower, so the comparison keeps `>=`. In `f(a < b, c > d)`
+the identifier `d` is not a follower either. Both calls have two arguments.
+
+In contrast, `f(a < b, c > (d))` has **one** argument, `a<b, c>(d)`.
+If the base of such a generic call resolves to a non-generic value,
+report E0204 at the base (`a` here). Explain that the `(` following `>`
+selected generic arguments and suggest parenthesizing the comparisons:
+`f((a < b), (c > (d)))`. Spaces alone never trigger E0204. `a < b > c` still fails as a
+chained comparison (E0202).
+
+### Other ambiguities and bootstrap rules
+
 | Construct | Ambiguity | Resolution |
 |---|---|---|
 | `(a, b) => e` vs `(a, b)` | closure parameters vs tuple or parenthesized expression | On `(` in expression position, scan to the matching `)`; if the next token is `=>` or `->`, it is a closure. The scan is bounded by the parenthesized text. |
 | `x => e` | closure vs a match arm | Closures are expressions; a match arm's left side is parsed as a pattern, so `pat => e` at arm position is an arm. |
 | `take x => e` vs `take x` | `take` closure vs explicit move | After `take`, a closure follows if the next tokens are an identifier followed by `=>`/`->`, or a parenthesized list followed by `=>`/`->` (same scan as above); otherwise `take` is the prefix move operator. |
-| `a[b]` | indexing vs explicit generic arguments | Parsed as one index-or-instantiate node; name resolution decides ([gen.explicit]). |
+| `a[b]` (v0.1) | indexing vs explicit generic arguments | Parsed as one index-or-instantiate node; name resolution decides ([gen.explicit]). |
 | `x.y` | field vs path | One postfix chain; name resolution decides. |
-| `impl [T] ...` | generic parameters vs an impl for the slice type `[T]` | Generic parameters, unless the `]` is followed by `{`, `for` or `where`, in which case `[T]` is the self type. Write `impl[T]` without a space for generic parameters by convention. |
+| `impl [T] ...` (v0.1) | generic parameters vs an impl for the slice type `[T]` | Generic parameters, unless the `]` is followed by `{`, `for` or `where`, in which case `[T]` is the self type. Write `impl[T]` without a space for generic parameters by convention. |
 | `import a.b.{X}` | path segment vs import list | A `.` followed by `{` in an import begins the import list (two-token lookahead). |
 | `Name {` in `if`/`while`/`match`/`for`/`lock`/contract clauses | struct literal vs body | Never a struct literal in condition position ([gram.constraints]). |
 | `label: loop` | label vs other uses of `:` | An identifier followed by `:` at statement start is a label only if the next token is `loop`, `while` or `for`. Andlang has no other statement form `ident :`. |
 | `const` | local binding vs constant item | In a block: binding. At module, trait or impl level: constant item. |
 | `x is A \| B` | pattern alternation vs bitwise or | The pattern after `is` extends as far as `\|` can continue it. Write `(x is A) \| b` for bitwise or. |
-| `str(a)`, `Lexer(src)` | type with origin vs call | Types and expressions are separate contexts. Inside `[...]` after an expression, the index-or-instantiate node accepts both and resolution decides. |
+| `str(a)`, `Lexer(src)` | type with origin vs call | Types and expressions are separate contexts. In v0.1 only, inside `[...]` after an expression, the index-or-instantiate node accepts both and resolution decides. |
 | `fn f() -> T` + line break + `{` in a trait | declaration without body vs body | In traits and extern blocks, a line break after the signature ends the declaration; the body's `{` must be on the signature's line or after a contract clause. |
 | `if c { ... }.f()` | postfix on block-like expression statement | Not allowed at statement start ([gram.stmt]); parenthesize. |
 | Line starting with `-` or `*` | binary operator vs new statement with a prefix operator | New statement ([lex.semi]). Put the operator at the end of the previous line to continue. |
@@ -466,8 +543,8 @@ tool attaches them ([lex.comment]).
 
 ## 2.14 Grammar checks [gram.check] [core]
 
-- The tree-sitter grammar in `grammar/tree-sitter-andlang` implements this
-  chapter, with an external scanner for [lex.semi], raw strings and
+- The tree-sitter grammar in `grammar/tree-sitter-andlang` implements the
+  bootstrap grammar, with an external scanner for [lex.semi], raw strings and
   multi-line strings.
 - `tools/check_doc_examples.py` extracts every fenced `andlang` code block
   from `docs/` and `README.md` and parses it. A block that does not parse

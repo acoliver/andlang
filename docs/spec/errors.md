@@ -23,6 +23,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0201 | Assignment used as an expression | [stmt.assign] |
 | E0203 | Unexpected token | [gram] |
 | E0202 | Chained comparison | [gram.expr] |
+| E0204 | Generic call parsed on a non-generic value; parenthesize intended comparisons (v0.2) | [gram.ambiguity] |
 | E0301 | Duplicate item name | [items.scope] |
 | E0302 | Public item exposes a less-visible type | [items.vis] |
 | E0303 | Conflicting imported name | [mod.import] |

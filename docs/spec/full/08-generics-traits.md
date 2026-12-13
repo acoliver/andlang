@@ -3,7 +3,9 @@
 ## 8.1 Generic declarations [gen.decl] [core]
 
 Functions, structs, enums, traits, impls and type aliases may have generic
-parameters in square brackets:
+parameters. From v0.2 (D026) write `fn max<T: Ord>`, `struct Pair<A, B>`
+and `impl<K: Hash + Eq, V> Map<K, V>` ([gram.generics]). The examples
+below use the v0.1 bootstrap spelling:
 
 ```andlang
 pub fn max[T: Ord](a: T, b: T) -> ref T {     // result borrows from a and b
@@ -34,10 +36,14 @@ impl[K: Hash + Eq, V] Map[K, V] {
 
 ## 8.2 Explicit instantiation [gen.explicit] [core]
 
-When arguments cannot be inferred, generic arguments are written after the
-name: `parse[u16](s)`, `List[String].new()`, `size_of[T]()`.
+When arguments cannot be inferred, supply them after the name. From
+v0.2 write `parse<u16>(s)`, `List<String>.new()` and `size_of<T>()`.
+The token rule in [gram.ambiguity] decides whether `<` opens a list.
+`a[b]` is always indexing, even if `a` names a generic function.
 
-The parser does not decide between indexing and instantiation; `a[b]` is
+**v0.1 bootstrap only:** `parse[u16](s)`, `List[String].new()`, `size_of[T]()`.
+
+The v0.1 parser does not decide between indexing and instantiation; `a[b]` is
 resolved by name resolution: if `a` names a generic item, `[b]` is a generic
 argument list; otherwise it is an index ([gram.constraints]).
 

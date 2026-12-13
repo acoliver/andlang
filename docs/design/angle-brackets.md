@@ -78,8 +78,8 @@ occur in the corpus. It needs all of the following:
 - type-shaped operands between them;
 - a `(` (or `.`) straight after the `>`.
 
-The prototype reports it with a targeted error rather than a confusing
-call error:
+When `a` is a non-generic value, the prototype reports a targeted error.
+It can also report E0402 if `f` expects two arguments:
 
 ```text
 error[E0204]: `<` after `a` starts generic arguments here, because `>(` follows; for comparisons, parenthesize them
@@ -144,9 +144,32 @@ evidence: one model, zero-shot only (the agent loop was not run), and a
 reference that shows the notation in use, so it says nothing about a
 writer with no reference to hand.
 
+## From the prototype to v0.2
+
+The [v0.2 grammar](../spec/full/02-grammar.md#generic-arguments-in-expressions-v02-d026)
+is normative. In `30b5e6ea`, `parse_angle.and` tries type-shaped expressions
+and checks the follower before committing. `check_ops.and` uses lookup
+**after** the parse for E0204. The prototype is not the cutover patch:
+
+- The bootstrap parsers and tree-sitter still allow comma lists in a
+  bracket suffix. The prototype's `bracket_suffix` still builds an
+  instantiation for `Map[K, V]` even inside `f<Map[K, V]>()`. D026 does
+  not allow that fallback. Write `f<Map<K, V>>()`.
+- The prototype rejects `Cell<i32> { value: 0 }`, consistent with the
+  follower set. The old optional generic list in `struct_lit` cannot
+  simply change delimiters. Put the type arguments in the annotation.
+- The prototype suppresses `>>` as an operator even inside the length
+  in `f<[i32; 8 >> 1]>()`. Delimiter depth matters for parsing; whether
+  that length is permitted in a profile is a separate check.
+
 ## Not done yet
 
-- **The specification text:** [gram.ambiguity] and every example.
-- **Moving main:** stage0 keeps `[]`. The switch can only happen once the
-  self-hosted compiler no longer has to be built by stage0, with `fmt`
-  rewriting the corpus by the same marks.
+- **Examples and conformance:** migrate runnable examples and tree-sitter
+  with the syntax switch. Pin the cases above, the comparison trap and
+  its repair, split-token rollback and line breaks in parser and `fmt`
+  round-trip fixtures. Formatting must preserve the chosen parse.
+- **Moving main:** stage0 keeps `[]`. Only after gate 7, when stage0 no
+  longer parses the self-hosted compiler, use `andlang fmt` to rewrite
+  generic delimiters identified in the old syntax. Preserve indexing,
+  slicing and arrays. Check generated sources and syntax-error fixtures
+  separately where marks are missing.

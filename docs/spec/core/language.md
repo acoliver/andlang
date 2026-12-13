@@ -315,7 +315,10 @@ const k = largest[i64](nums[..])  // explicit generic args when needed
 const empty = List[Key].new()
 ```
 
-- Generic parameters use `[ ]`. Bounds inline or in `where` clauses.
+- The examples use v0.1 brackets. From v0.2, write `fn largest<T: Ord>` and
+  `largest<i64>(nums[..])`. Indexing and slices keep `[ ]`. See
+  [the ambiguity rule](../full/02-grammar.md#generic-arguments-in-expressions-v02-d026).
+  Bounds go inline or in `where` clauses.
 - Generic bodies are checked once against their bounds.
 - `impl Trait for Type` must live in the trait's or the type's package.
 - Iteration: implement `Iterable` (returning a `scoped` iterator) and
