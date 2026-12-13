@@ -16,7 +16,7 @@ import self.types.{Ty}
 import self.ir.{Place, Expr, Block, Stmt}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy}
-import self.borrow_shape.{Shape, LoopHead, scalar, scalar_call_result, copy_iter_src}
+import self.borrow_shape.{Shape, LoopHead, scalar, copy_iter_src}
 import self.borrow_ir.{copy_proj}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupPath}
 
@@ -169,6 +169,11 @@ impl Globals {
             }
             return
         }
+        // A temporary keeps the result alive, not the argument loans used
+        // to produce it. Scan the call at its own evaluation point.
+        if self.wrapped_owned_call(src, e) is Some(call) {
+            return self.scan_live_result(src, call, mut live)
+        }
         self.check_live_place_read(src, e, live[..])
         const ty = self.ety(e)
         match self.live_shape(e) {
@@ -211,10 +216,10 @@ impl Globals {
     fn scan_live_control(mut self, src: Sources, e: Id[Expr], take shape: Shape, mut live: List[LiveUse]) {
         const span = self.espan(e)
         match shape {
-            .Call(f, args) if scalar_call_result(self.sigs[f as usize].ret) && self.all_ordered(src, args[..]) => {
+            .Call(_, args) if self.non_borrowing_call_result(src, e) && self.all_ordered(src, args[..]) => {
                 self.scan_ordered_call(src, e, args[..], mut live)
             },
-            .CallValue(c, args) if self.scalar_fn_value(c) && self.all_ordered(src, args[..]) => {
+            .CallValue(c, args) if self.non_borrowing_call_result(src, e) && self.all_ordered(src, args[..]) => {
                 self.scan_ordered_call(src, e, args[..], mut live)
                 // The callee is evaluated before the arguments.
                 if !self.bw.reported {
@@ -234,13 +239,6 @@ impl Globals {
             .Break(id, v) => self.scan_live_jump(src, Jump.Loop(id, false), v, mut live),
             .Continue(id) => self.scan_live_jump(src, Jump.Loop(id, true), None, mut live),
             _ => self.scan_live_aggregate_or_linear(src, e, mut live),
-        }
-    }
-
-    pub fn scalar_fn_value(self, c: Id[Expr]) -> bool {
-        match self.ety(c) {
-            .Fn(id) => scalar_call_result(self.tables.fn_types[id as usize].ret),
-            _ => false,
         }
     }
 

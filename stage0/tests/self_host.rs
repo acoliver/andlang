@@ -996,5 +996,5 @@ fn self_hosted_milestone_fixtures() {
         failed.len()
     );
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(new.len(), 19, "fixtures run");
+    assert_eq!(new.len(), 21, "fixtures run");
 }

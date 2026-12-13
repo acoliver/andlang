@@ -1,0 +1,54 @@
+// spec: own.excl, own.param
+// since: v0.2
+// expect-error: E0601 at 20:26
+// expect-error: E0601 at 24:21
+// expect-error: E0601 at 38:33
+// expect-error: E0601 at 42:34
+// expect-error: E0602 at 50:26
+// no-other-diagnostics
+// The result owns its storage, but the call still reads its first argument.
+struct Named { name: String }
+
+fn rename(mut a: Named) -> usize {
+    a.name = "changed".to_string()
+    1
+}
+
+fn render(a: Named, n: usize) -> String { "{a.name} {n}" }
+
+fn direct(mut a: Named) -> String {
+    render(a, rename(mut a))
+}
+
+fn indirect(f: fn(Named, usize) -> String, mut a: Named) -> String {
+    f(a, rename(mut a))
+}
+
+fn replace_name(mut a: Named) -> String {
+    a.name = "new".to_string()
+    a.name.clone()
+}
+
+fn forward[T](a: Named, take value: T) -> T {
+    println(a.name)
+    value
+}
+
+fn generic(mut a: Named) -> String {
+    forward(a, replace_name(mut a))
+}
+
+fn temporary(mut a: Named) {
+    println(render(a, rename(mut a)))
+}
+
+fn snapshot(xs: [i32; 2]) -> [i32; 2] { [xs[0], 0] }
+
+fn array_read() {
+    var xs = [1i32, 2]
+    mut ref m = xs
+    const out = snapshot(xs)
+    m[0] = out[0]
+}
+
+fn main() {}

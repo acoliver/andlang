@@ -32,6 +32,28 @@ impl Globals {
         self.storage_root(src, p, false) is Some(_) || self.stable_ref_projection(src, p) is Some(_)
     }
 
+    /// Use the checked result, including generic substitutions. Only a
+    /// returning call whose result holds no borrow may release its inputs.
+    pub fn non_borrowing_call_result(self, src: Sources, call: Id[Expr]) -> bool {
+        const ty = self.ety(call)
+        ty != Ty.Never && !self.bw_scoped(src, ty)
+    }
+
+    /// A string view of a temporary call result borrows only the temporary.
+    /// Never peel a view of a named place: that needs its own capture.
+    pub fn wrapped_owned_call(self, src: Sources, v: Id[Expr]) -> Id[Expr]? {
+        const base = self.as_str_base(v).unwrap_or(v)
+        ref x = self.body.exprs.get(base)
+        if x.kind is .Temp(inner) && self.is_call(inner) && self.non_borrowing_call_result(src, inner) {
+            return Some(inner)
+        }
+        None
+    }
+
+    fn owned_call_input(self, src: Sources, v: Id[Expr]) -> bool {
+        (self.is_call(v) && self.non_borrowing_call_result(src, v)) || self.wrapped_owned_call(src, v) is Some(_)
+    }
+
     pub fn all_ordered(self, src: Sources, args: [CallArg]) -> bool {
         for a in args {
             if !self.ordered_arg(src, a) {
@@ -43,7 +65,7 @@ impl Globals {
 
     pub fn ordered_arg(self, src: Sources, a: CallArg) -> bool {
         match a {
-            .Borrow(v) | .Take(v) => scalar(self.ety(v)) || self.retained_view_arg(src, a) is Some(_) || self.direct_argument_borrow(src, a) is Some(_),
+            .Borrow(v) | .Take(v) => scalar(self.ety(v)) || self.owned_call_input(src, v) || self.retained_view_arg(src, a) is Some(_) || self.direct_argument_borrow(src, a) is Some(_),
             .Mut(p, _) => self.ordered_stable_place(src, p) || self.mutable_arg_use(src, a) is Some(_),
             .MutView(view, p, _) => self.slice_base(view) is Some(_) && self.ordered_stable_place(src, p) && self.place_ty(p) is .Array(_),
         }
@@ -93,7 +115,7 @@ impl Globals {
     }
 
     pub fn ordered_value(self, src: Sources, v: Id[Expr]) -> bool {
-        scalar(self.ety(v)) || self.retained_view_local(src, v) is Some(_)
+        scalar(self.ety(v)) || self.owned_call_input(src, v) || self.retained_view_local(src, v) is Some(_)
     }
 
     pub fn retained_view_local(self, src: Sources, v: Id[Expr]) -> u32? {

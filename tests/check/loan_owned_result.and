@@ -1,0 +1,54 @@
+// spec: own.excl, own.param
+// since: v0.2
+// no-other-diagnostics
+// The result owns its storage, but the call still reads its first argument.
+struct Named { name: String }
+
+fn rename(mut a: Named) -> usize {
+    a.name = "changed".to_string()
+    1
+}
+
+fn render(a: Named, n: usize) -> String { "{a.name} {n}" }
+
+fn direct(mut a: Named) -> String {
+    const n = rename(mut a)
+    const result = render(a, n)
+    const _ = rename(mut a)
+    result
+}
+
+fn indirect(f: fn(Named, usize) -> String, a: Named, mut b: Named) -> String {
+    f(a, rename(mut b))
+}
+
+fn replace_name(mut a: Named) -> String {
+    a.name = "new".to_string()
+    a.name.clone()
+}
+
+fn forward[T](a: Named, take value: T) -> T {
+    println(a.name)
+    value
+}
+
+fn generic(a: Named, mut b: Named) -> String {
+    forward(a, replace_name(mut b))
+}
+
+fn temporary(mut a: Named) {
+    const n = rename(mut a)
+    println(render(a, n))
+    a.name.clear()
+}
+
+fn snapshot(xs: [i32; 2]) -> [i32; 2] { [xs[0], 0] }
+
+fn array_read() {
+    var xs = [1i32, 2]
+    mut ref m = xs
+    m[0] = 0
+    const out = snapshot(xs)
+}
+
+fn main() {}

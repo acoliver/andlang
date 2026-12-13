@@ -69,15 +69,18 @@ and reads through `as_str()` and subviews during an exclusive borrow,
 views stored in a list inside a tuple,
 and writes to a pattern field or its sibling, including a reborrow.
 
-Two known gaps remain outside this corpus. Check these cases only.
-The current pass still accepts both.
+The `loan_owned_result` pair checks [#99](https://github.com/acoliver/andlang/issues/99)
+when the outer call returns an owned `String`. The first argument still
+borrows its place while later arguments run. The pair covers direct and
+indirect calls, a generic `take` of a nested call result and a temporary
+used by `println`. It also checks that a read of an array conflicts with
+a live exclusive loan, but not after its last use.
 
-- If `view(p: Pair) -> str` returns `p.a.as_str()`, assigning `view(p)`
-  to a mutable view loses the field path. The checker can miss a write
-  to `p.a` before the view's last use.
-- In [#99](https://github.com/acoliver/andlang/issues/99), the outer
-  call in `f(a, rename(mut a))` can return an owned `String`. That form
-  bypasses the ordered argument scan used for scalar results.
+The ordered scan still depends on the shapes of the arguments. A separate
+known gap remains outside this corpus: if `view(p: Pair) -> str` returns
+`p.a.as_str()`, assigning `view(p)` to a mutable view can lose the field
+path. The checker can miss a write to `p.a` before the view's last use.
+Check that case only.
 
 Passing these tests does not establish the replacement checker's
 correspondence to the ownership model or discharge its proof obligations.
