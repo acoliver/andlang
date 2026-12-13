@@ -1007,6 +1007,19 @@ succeeds in both cases. Moving the sibling field typechecks; moving the
 reserved field fails operand typing for every output frame. These are
 expression and operand judgments, not proofs of the descriptor bodies.
 
+[CaptureSuffix](theories/CaptureSuffix.v) separates the generated lends
+from the explicit operands for any capture count. Given an aligned frame,
+a target lookup and matching capture prefixes, `forwarded_call_iff`
+characterizes Core2 typing of the generated call. The target must return
+the requested owned type, the **whole** call must have a checked plan,
+and the explicit operands must type against the remaining formals under
+that plan's protections. Only the operand judgment skips the prefix.
+
+With a shared and a mutable capture, an integer literal typechecks. A
+unit literal gets the same plan but fails operand typing for every output
+frame. This does not replace callback visibility checks, prove the target
+body safe or establish source lowering.
+
 The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.

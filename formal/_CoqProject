@@ -164,3 +164,5 @@ theories/OperandFrame.v
 theories/OperandFrameAssumptions.v
 theories/CaptureTyped.v
 theories/CaptureTypedAssumptions.v
+theories/CaptureSuffix.v
+theories/CaptureSuffixAssumptions.v
