@@ -72,3 +72,10 @@ The rule from the corpus applies to every row: a paper, third-party verifier
 success, bounded exploration or benchmark is evidence about feasibility. Only
 D023-compatible replay earns an unconditional checked label within the declared
 model. A citation supplies precedent, never proof credit.
+
+## Proposals for review
+
+[Collection identity, storage and performance requirements](goose.md)
+maps the relevant Goose sources to Andlang's ownership model, build
+policy and verification obligations. See the
+[proposed schedule](../roadmap/goose.md) for feature-level gates.

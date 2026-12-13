@@ -44,3 +44,6 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 5. Performance and compile-speed numbers are recorded from v0.03 onward so
    regressions are visible early ([`../evals/performance.md`](../evals/performance.md),
    [`../evals/compile-speed.md`](../evals/compile-speed.md)).
+6. **Proposed in #135.** Apply the [feature cost rule](../design/goals.md)
+   before promoting a feature. See the [milestone deltas](goose.md) for
+   arena identity, validated positions, performance audits and storage.

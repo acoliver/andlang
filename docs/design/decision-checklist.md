@@ -5,6 +5,26 @@ compiler design decision. Record the answers in the pull request or in
 [`decisions.md`](decisions.md). A "no" is not automatically fatal, but it must
 be justified against the goals in [`goals.md`](goals.md).
 
+## Proposed feature cost review (#135)
+
+Use the [feature cost rule](goals.md) for both library and compiler
+changes. A design PR can name the experiment. Before promotion record
+the evidence and disposition. Do not waive the existing gates.
+
+- [ ] Compare the baseline, feature enabled and unused feature on matched
+      workloads. Include run time, memory, cold build, private edit,
+      check time, cache growth and affected packages.
+- [ ] For extra specialization, compare shared and specialized versions.
+      Count actual instances, build and runtime costs, bytes and cache
+      invalidations. Which measured result warrants the extra code?
+- [ ] Show that runtime lengths, owner IDs and callback identities alone
+      create no additional generic bodies in development.
+- [ ] Check that ordinary compilation invokes no solver or proof replay.
+      Test absent and stale evidence, safe fallback, independent audit
+      caching and rejection of an unmet strict requirement.
+- [ ] Name the experiment that would cause deferral. See the
+      [workload matrix](goose.md) for examples.
+
 ## 1. Build speed and caching (G3)
 
 - [ ] Can a change to a function body be made without changing any
