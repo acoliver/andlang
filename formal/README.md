@@ -1076,6 +1076,23 @@ and the lexical Core2 program leave the same final store for arbitrary
 initial and written integers. This compares concrete executions of one
 family, not a translation theorem.
 
+[ChildLoop](theories/ChildLoop.v) checks a cyclic graph with a mutable
+integer receiver. A zero input returns immediately. Each nonzero trip
+opens an iteration, writes through a fresh exclusive child, ends the
+child, writes through the receiver and continues. The proof uses
+`induction_at_cut` at the receiver test. It bounds the distance to the
+next test or exit, not the number of iterations. `loop_certificate_iff`
+requires the release even though a zero input never visits it: without
+it a nonzero input reaches a conflicting receiver write.
+
+`one_back_edge` restores the complete header frame in 17 graph steps,
+including the original grant and name tables and the empty region stack.
+A zero parent write makes the next test exit. For nonzero input and a
+nonzero parent write, `repeat_header` proves the exact control, store
+and empty trace after any positive number of trips. No child names or
+regions accumulate. The proof fixes one initialized caller integer and
+one receiver grant; it does not require termination.
+
 This does not infer lifetimes over general control flow, release through
 queued jobs, translate dynamic receiver indexing, or establish frontend
 behavior for `FnBuilder.here`. The record examples are graph observations.

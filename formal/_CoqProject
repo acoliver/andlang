@@ -142,6 +142,8 @@ theories/ChildLast.v
 theories/ChildLastAssumptions.v
 theories/ChildBranch.v
 theories/ChildBranchAssumptions.v
+theories/ChildLoop.v
+theories/ChildLoopAssumptions.v
 theories/CaptureOrder.v
 theories/CaptureOrderAssumptions.v
 theories/ArgumentClosure.v
