@@ -392,6 +392,8 @@ struct FnChecker<'g, 'a> {
     invariant_of: Option<u32>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
+    /// Resolved method identities for receiver moves in this body.
+    receiver_moves: Vec<ir::ReceiverMove>,
 }
 
 /// A closure being checked: its first local and its captures.

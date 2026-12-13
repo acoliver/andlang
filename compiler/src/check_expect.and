@@ -23,6 +23,10 @@ impl Globals {
             self.unported("E0402 for `expect`")
             return self.error_expr(span)
         }
+        const rspan = self.body.exprs.get(recv).span
+        if self.place_of(recv) is Some(p) {
+            self.record_receiver_move(p, rspan, "expect")
+        }
         const message = args[0].value
         var interpolated = false
         ref mx = cexpr(src, self.body.file, message)

@@ -10,6 +10,7 @@ import self.globals.{Globals, Sources, Bound, Entry, fn_decl}
 import self.body.{Class}
 import self.const_expr.{cexpr}
 import self.check_type_exprs.{is_type_expr}
+import self.ir_types.{field_prefix}
 
 /// The receiver of a method call: a place, or a value.
 pub enum Recv {
@@ -58,7 +59,7 @@ impl Globals {
             Some(rv) => {
                 const pmode = self.sigs[f as usize].params[0].mode
                 var rv1 = rv
-                match self.receiver_arg(pmode, take rv1, rspan) {
+                match self.receiver_arg(src, f, pmode, take rv1, rspan) {
                     Some(a) => out.push(take a),
                     None => return self.error_expr(span),
                 }
@@ -79,11 +80,15 @@ impl Globals {
     }
 
     /// The receiver as the first argument, by the mode of `self`.
-    fn receiver_arg(mut self, pmode: ParamMode, take r: Recv, rspan: Span) -> CallArg? {
+    fn receiver_arg(mut self, src: Sources, f: u32, pmode: ParamMode, take r: Recv, rspan: Span) -> CallArg? {
         var rr = r
         match take rr {
             .Place(p, _) if pmode is .Mut => Some(CallArg.Mut(p, rspan)),
             .Place(p, _) => {
+                if pmode is .Take {
+                    ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+                    self.record_receiver_move(p, rspan, d.name.name.as_str())
+                }
                 const v = self.place_expr(p, rspan)?
                 Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) })
             },
@@ -92,6 +97,15 @@ impl Globals {
                 None
             },
             .Value(v) => Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) }),
+        }
+    }
+
+    /// Records the checked method that consumes this exact receiver place.
+    pub fn record_receiver_move(mut self, p: Place, span: Span, method: str) {
+        const path = field_prefix(p)
+        match p.root {
+            .Local(l) => self.body.receiver_moves.push((l, path, span, method.to_string())),
+            .Static(_) => {},
         }
     }
 

@@ -107,9 +107,9 @@ if there are no diagnostics. Version 1 fields:
 | `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
 | `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
 
-The self-hosted compiler accepts the same two options. On the 920
+The self-hosted compiler accepts the same two options. On the 921
 programs in `tests/compile_fail` and `tests/check` that apply to both
-compilers, the exit statuses and all 1,902 JSON diagnostic lines match
+compilers, the exit statuses and all 1,906 JSON diagnostic lines match
 stage0 byte for byte, including `help`, `borrow`, `related` and `fixes`.
 `stage0/tests/module_parity.rs` compares the complete output and pins
 both counts. It also checks a missing file (a driver error with a null

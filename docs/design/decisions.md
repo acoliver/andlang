@@ -602,8 +602,9 @@ compiler are correct.
   checked, generic ones once per instance the corpus creates, and a scan
   of the library's calls to its own `take`-parameter functions found no
   other site.
-  The diagnostic naming a consuming receiver at a later use (E0505) is
-  not done yet.
+  Both compilers now name the consuming method and the line of the
+  receiver move in E0505 advice. The related span points to the receiver
+  selected by move analysis; the primary span remains the later use.
 
 ## D028. Checked intent: adequacy, protocols and protected claims (#11)
 

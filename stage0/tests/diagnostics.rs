@@ -93,3 +93,40 @@ fn fix_is_only_for_check() {
     let out = Command::new(env!("CARGO_BIN_EXE_andlang")).args(["run", "--fix"]).arg(&path).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+/// Compare the actual receiver span as well as the method name. The shared
+/// JSON fixture harness compares this entire stream with the self-host.
+#[test]
+fn moved_receiver_points_to_the_consuming_method() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/compile_fail/own/consuming_receiver.and");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (json, status) = check(&["--format=json"], &path);
+    assert_eq!(status, 1);
+    let lines: Vec<_> = json.lines().collect();
+    assert_eq!(lines.len(), 4, "{json}");
+    for (line, receiver, method, number) in
+        [(lines[0], "h.item", "finish", 17), (lines[1], "b", "finish", 21), (lines[2], "v", "expect", 25)]
+    {
+        let start = text.find(&format!("{receiver}.{method}(")).unwrap();
+        let end = start + receiver.len();
+        let note = format!("receiver consumed by `{method}` here");
+        assert!(
+            line.contains(&format!(
+                "`{receiver}` was moved by `{method}` (which takes `self`) on line {number}"
+            )),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!(
+                r#""start":{start},"end":{end},"line":{number},"column":15,"message":"{note}""#
+            )),
+            "{line}"
+        );
+    }
+    // Reinitialization ended the earlier move. The explicit take is the cause.
+    assert!(lines[3].contains(r#""line":31,"column":15,"message":"moved here""#), "{json}");
+    assert!(!lines[3].contains("finish"), "{json}");
+    let (human, _) = check(&[], &path);
+    assert!(human.contains("consuming_receiver.and:17:15: receiver consumed by `finish` here"), "{human}");
+}

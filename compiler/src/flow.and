@@ -355,6 +355,33 @@ impl Globals {
         true
     }
 
+    fn receiver_method(self, id: usize, path: [u32], at: Span) -> String? {
+        for moved in self.body.receiver_moves {
+            if moved.0 as usize == id && moved.2.start == at.start && moved.2.end == at.end && path_cmp(moved.1[..], path) == 0 {
+                return Some(moved.3.clone())
+            }
+        }
+        None
+    }
+
+    /// Use the move witness chosen by the analysis, not the last method
+    /// seen in source order. Replacing the whole value is still legal.
+    fn moved_error(mut self, src: Sources, place: Place, id: usize, path: [u32], at: Span, span: Span, assign: bool) {
+        const shown = self.show_place(src, place)
+        const what = self.show_path(src, place.root, path)
+        const line = self.flow_line(src, at)
+        const msg = if assign { "cannot assign to `{shown}`: `{what}` was moved" } else { "use of moved value `{shown}`" }
+        const (help, extra) = if self.receiver_method(id, path, at) is Some(method) {
+            const suffix = if assign { "; assign the whole value first" } else { "" }
+            ("`{what}` was moved by `{method}` (which takes `self`) on line {line}{suffix}", related_extra(at, "receiver consumed by `{method}` here"))
+        } else if assign {
+            ("`{what}` was moved on line {line}; assign the whole value first", no_extra())
+        } else {
+            ("`{what}` was moved on line {line}; move `{what}.clone()` there instead, or assign `{what}` a new value first", related_extra(at, "moved here"))
+        }
+        self.flow_report_extra(copy_root(place.root), "E0505", span, take msg, help.as_str(), take extra)
+    }
+
     /// Whether `place` can be read: E0510 if unassigned, E0505 or E0506 if
     /// it or a part of it was moved.
     fn flow_readable(mut self, src: Sources, place: Place, id: usize, path: [u32], s: FlowState, span: Span) -> bool {
@@ -385,24 +412,20 @@ impl Globals {
                 }
             },
         }
-        const (msg, help) = if code == "E0510" {
+        if code == "E0505" {
+            self.moved_error(src, place, id, part[..], at, span, false)
+            return false
+        }
+        const (msg, help, extra) = if code == "E0510" {
             const name = self.body.locals[id].name.clone()
-            const line = self.flow_line(src, self.body.locals[id].decl)
-            ("`{name}` is used before it is definitely assigned", "`{name}` is declared on line {line} without a value")
+            const decl = self.body.locals[id].decl
+            const line = self.flow_line(src, decl)
+            ("`{name}` is used before it is definitely assigned", "`{name}` is declared on line {line} without a value", related_extra(decl, "declared here"))
         } else {
             const shown = self.show_place(src, place)
             const what = self.show_path(src, place.root, part[..])
             const line = self.flow_line(src, at)
-            if code == "E0505" {
-                ("use of moved value `{shown}`", "`{what}` was moved on line {line}; move `{what}.clone()` there instead, or assign `{what}` a new value first")
-            } else {
-                ("use of partially moved value `{shown}`", "`{what}` was moved on line {line}")
-            }
-        }
-        const extra = if code == "E0510" {
-            related_extra(self.body.locals[id].decl, "declared here")
-        } else {
-            related_extra(at, "moved here")
+            ("use of partially moved value `{shown}`", "`{what}` was moved on line {line}", related_extra(at, "moved here"))
         }
         self.flow_report_extra(copy_root(place.root), code, span, take msg, help.as_str(), take extra)
         false
@@ -528,12 +551,7 @@ impl Globals {
             return
         }
         if blocked is Some((p, at)) {
-            const shown = self.show_place(src, place)
-            const what = self.show_path(src, place.root, p[..])
-            const msg = "cannot assign to `{shown}`: `{what}` was moved"
-            const help = "`{what}` was moved on line {self.flow_line(src, at)}; assign the whole value first"
-            self.flow_report(copy_root(place.root), "E0505", span, take msg, help.as_str())
-            return
+            return self.moved_error(src, place, id, p[..], at, span, true)
         }
         s.st[id] = if rest.is_empty() { St.Init } else { St.Moved(rest) }
     }

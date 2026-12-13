@@ -81,10 +81,11 @@ Moving a named place into a `take` parameter is written with `take`, so
 that a call which ends the life of its argument does not read like one
 that borrows it: `register(take name)`, `list.push(take item)`,
 `eat(take order.items)`. Without the marker the call is an error (E0507,
-from v0.2), with a fix that inserts it. No marker is written where
-nothing named is moved: for a temporary, a literal or a call result
-(`register(read_name())`), for a value of a copy type, or for a method's
-receiver (`name.into_bytes()`).
+from v0.2), with a fix that inserts it. A temporary, a literal, a call
+result (`register(read_name())`) or a value of a copy type needs no
+marker. A method receiver is also unmarked (`name.into_bytes()`), even
+when `take self` moves it. If that move causes a later E0505, the
+advice names the consuming method and points back to the receiver.
 
 `take` is required where a place would otherwise be borrowed: as a `match`
 scrutinee (`match take msg { ... }`) or a `for` iterable

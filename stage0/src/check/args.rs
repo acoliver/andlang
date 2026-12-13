@@ -52,6 +52,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if let Some((r, rspan)) = recv {
             let p = &params[0];
             let rloc = self.loc(rspan);
+            if let (ParamMode::Take, Recv::Place(pl, _)) = (p.mode, &r) {
+                self.record_receiver_move(pl, rspan, &name);
+            }
             match (p.mode, r) {
                 (ParamMode::Mut, Recv::Place(pl, _)) => out.push(CallArg::Mut(pl, rloc)),
                 (ParamMode::Mut, Recv::Value(_)) => unreachable!("checked by method_call"),

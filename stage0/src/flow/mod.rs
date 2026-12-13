@@ -235,6 +235,37 @@ impl Analyzer<'_> {
         self.src.get(span.source).line_col(span.start).0
     }
 
+    /// Only the move witness selected by flow analysis may explain a later use.
+    fn receiver_move(&self, id: LocalId, path: &[u32], at: Span) -> Option<&str> {
+        self.f
+            .receiver_moves
+            .iter()
+            .find(|m| m.local == id && m.path == path && m.span == at)
+            .map(|m| m.method.as_str())
+    }
+
+    fn moved_error(
+        &self,
+        id: LocalId,
+        path: &[u32],
+        at: Span,
+        what: &str,
+        d: Diagnostic,
+        assign: bool,
+    ) -> Diagnostic {
+        let line = self.line_of(at);
+        if let Some(method) = self.receiver_move(id, path, at) {
+            let why = format!("`{what}` was moved by `{method}` (which takes `self`) on line {line}");
+            let help = if assign { format!("{why}; assign the whole value first") } else { why };
+            return d.with_help(help).with_related(at, format!("receiver consumed by `{method}` here"));
+        }
+        if assign {
+            return d.with_help(format!("`{what}` was moved on line {line}; assign the whole value first"));
+        }
+        d.with_help(format!("`{what}` was moved on line {line}; move `{what}.clone()` there instead, or assign `{what}` a new value first"))
+            .with_related(at, "moved here")
+    }
+
     /// Reports `d` once per root (later errors on the same variable are
     /// usually consequences of the first).
     pub(super) fn report(&mut self, root: Root, d: Diagnostic) {
@@ -346,13 +377,7 @@ impl Analyzer<'_> {
                 if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(p, path)) {
                     let (what, at) = (self.show(place.root, p), *at);
                     let msg = format!("use of moved value `{}`", self.show_place(place));
-                    let help = format!(
-                        "`{0}` was moved on line {1}; move `{0}.clone()` there instead, or assign `{0}` a new value first",
-                        what,
-                        self.line_of(at)
-                    );
-                    let d =
-                        Diagnostic::error("E0505", span, msg).with_help(help).with_related(at, "moved here");
+                    let d = self.moved_error(id, p, at, &what, Diagnostic::error("E0505", span, msg), false);
                     self.report(place.root, d);
                     return false;
                 }
@@ -540,12 +565,8 @@ impl Analyzer<'_> {
                         "E0505",
                         span,
                         format!("cannot assign to `{}`: `{}` was moved", self.show_place(place), what),
-                    )
-                    .with_help(format!(
-                        "`{}` was moved on line {}; assign the whole value first",
-                        what,
-                        self.line_of(at)
-                    ));
+                    );
+                    let d = self.moved_error(id, p, at, &what, d, true);
                     self.report(place.root, d);
                     return;
                 }

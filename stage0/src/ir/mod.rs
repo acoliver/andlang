@@ -681,6 +681,15 @@ pub enum FnKind {
     Extern,
 }
 
+/// A checked consuming method receiver, retained for move diagnostics.
+#[derive(Debug, Clone)]
+pub struct ReceiverMove {
+    pub local: LocalId,
+    pub path: Vec<u32>,
+    pub span: Span,
+    pub method: String,
+}
+
 #[derive(Debug)]
 pub struct Function {
     pub kind: FnKind,
@@ -693,6 +702,8 @@ pub struct Function {
     pub ret: Ty,
     pub locals: Vec<Local>,
     pub body: Block,
+    /// Resolved method identities for consuming receivers in this body.
+    pub receiver_moves: Vec<ReceiverMove>,
     /// Number of loops (loop ids are `0..loops`).
     pub loops: usize,
     /// Only the first argument can contribute to a returned borrow.
