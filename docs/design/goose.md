@@ -32,6 +32,22 @@ after destruction. Moving the owner preserves its identity. Never derive
 identity from a relocatable buffer address. Report exhaustion explicitly.
 A new runtime or a loaded image cannot import this identity by copying bits.
 
+**Sizing decision.** Positions track the target's native collection length
+(`usize`). Generation width is the greater of 64 bits and the target
+position width. Space bounds and creation rates differ. Even at 1,000
+new arenas per second with few live arenas, a 32-bit non-recycling
+issuer runs out in about 50 days. A typed phantom parameter
+([#169](https://github.com/acoliver/andlang/pull/169)) removes the null
+pointer previously used to mark T. Two 64-bit words still fit the old
+16-byte handle on x86-64. Check size, alignment, counter support and
+creation throughput separately on each port.
+
+A future 128-bit address-space port must widen both fields, handle
+hashing, casts, checked byte offsets, atomic or serialized issuance,
+guest arithmetic and the proof model together. The current conversion
+rules assume at most 64-bit pointers. A 128-bit scalar on an ordinary
+64-bit target changes neither position width nor addressable memory.
+
 Keep these statements separate in the model:
 
 1. An arena has a logical issuer. A transition that creates an arena
@@ -75,6 +91,18 @@ origin. Growth preserves established lower bounds for the same append-only
 owner. Reacquire its descriptor before access. Shrink, view replacement,
 unknown mutation or incompatible control-flow joins kill unsupported facts.
 Never infer content stability from unchanged length.
+
+**Optional dense positions.** In the v0.3 experiment compare checked
+u16 and u32 positions with native IDs on AST and graph workloads.
+A narrower field beside a u64 issuer can lose its entire saving to
+padding. Prefer an owner-bound edge table carrying one validated
+issuer and many compact offsets when that layout actually saves space.
+Reject an index that does not fit before insertion. Check endpoints
+separately, including the full u16 table whose length 65,536 cannot fit
+in u16. No unchecked narrowing, per-arena instantiation or reduction in
+the issuer width. A detached position must be revalidated. Expose a
+public width parameter only if measurements justify its API and code
+cost under the [feature rule](goals.md).
 
 For a graph traversal, validate an imported edge table against its target
 node table once. Tie the validation to both tables and their relevant
