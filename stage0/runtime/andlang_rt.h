@@ -2208,12 +2208,23 @@ static int and_win_capture(FILE *f, and_string *dest) {
     return 0;
 }
 
+/* The Microsoft CRT tmpfile can require write access to the drive root.
+ * Keep capture files in the user's temp directory and delete on close. */
+static FILE *and_win_temp(void) {
+    wchar_t dir[MAX_PATH], file[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH || !GetTempFileNameW(dir, L"and", 0, file)) return NULL;
+    FILE *f = _wfopen(file, L"w+bTD");
+    if (!f) DeleteFileW(file);
+    return f;
+}
+
 int32_t and_rt_command_run(uint8_t *p, size_t n, and_string *args, size_t count,
                            bool capture, and_string *out, and_string *err, int32_t *status) {
     FILE *a = NULL, *b = NULL;
     if (capture) {
-        a = tmpfile();
-        b = tmpfile();
+        a = and_win_temp();
+        b = and_win_temp();
         if (!a || !b) {
             if (a) fclose(a);
             if (b) fclose(b);

@@ -31,7 +31,9 @@ jobs:
           ./stage3.exe build tests/run/hello.and -o 'hello world.exe'
           if ((& './hello world.exe') -ne 'Hello, world!') { throw 'wrong program output' }
           if ((./stage3.exe run tests/run/hello.and) -ne 'Hello, world!') { throw 'run failed' }
+          $lines = ./stage3.exe run --error-format=short tests/run/std/env/args.and -- 'two words' 'end\' 'a"b'
+          if ($lines[1] -ne '1: [two words] 9' -or $lines[2] -ne '2: [end\] 4' -or $lines[3] -ne '3: [a"b] 3') { throw "argument mismatch: $lines" }
           $PSNativeCommandUseErrorActionPreference = $false
-          ./stage3.exe check tests/compile_fail/bad_escape.and
+          ./stage3.exe check --error-format=short tests/compile_fail/bad_escape.and
           if ($LASTEXITCODE -ne 1) { throw 'expected a source diagnostic' }
           exit 0
