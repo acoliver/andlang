@@ -170,8 +170,13 @@ function the compiled program calls, with the same stream buffers, and
 output written through it and through `print` stays in order. What
 crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
-the program's memory before the call and written back after it. All 23
-of the runtime's functions are bound. The program's arguments are not
+the program's memory before the call and written back after it. All 24
+runtime functions are bound. For `and_rt_arena_generation` each guest
+starts with a fresh counter at zero. Issue the next positive u32 or
+return zero permanently on exhaustion, as the native runtime does.
+Host compiler arenas cannot consume guest identities. The agreement of
+these counters is a runtime premise tested by examples, outside the
+current ownership theorem. The program's arguments are not
 the runtime's, which are the interpreter's own: they are the program's
 name and what follows `--` on the command line, and the name is the
 source file's stem, where the compiled program has the path of its
@@ -181,8 +186,8 @@ are in the program's memory. A list of strings (a command's arguments)
 is copied out of the program's memory for the call.
 `and_rt_fs_read_bytes` returns a buffer the program must free: the bytes
 are copied into an allocation of the program's, counted like any other,
-and the runtime's buffer is freed at once. `and_rt_cstr_len` is the one
-binding done in the interpreter's own memory, since its argument is a
+and the runtime's buffer is freed at once. `and_rt_cstr_len` is a
+binding implemented in the interpreter's own memory, since its argument is a
 pointer into it. The process id is the interpreter's own, which is the
 process the program runs in. By default, any other foreign function,
 including a program's own declaration of a runtime symbol, is refused

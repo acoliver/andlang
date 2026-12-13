@@ -53,6 +53,21 @@ const b = nodes.add(Node { value: 2, next: Some(a) })
 nodes[b].value += 10           // index by handle; panics if stale
 ```
 
+An ID identifies one element of one arena. Equality compares the issuing
+arena and position. Moving the arena or growing its buffer preserves
+IDs, without extending any outstanding reference. Iteration yields the
+same IDs as insertion. The position returned by `index()` alone conveys
+no identity. A lookup through `get`, `get_mut` or indexing with a foreign
+or retired ID panics before element access, in every contract mode.
+
+In the current append-only implementation each new arena receives a
+distinct nonzero 32-bit generation within its runtime. Generations survive
+moves and cannot be recycled after destruction because IDs may outlive
+the arena. Exhausting the generation space panics on construction.
+Insertion beyond the largest representable 32-bit position panics before
+changing the arena. Neither field wraps. IDs are runtime-local and have
+no portable serialized or cross-library identity.
+
 Arenas plus handles are the idiomatic representation for graphs, ASTs and
 other structures with many cross-links. The self-hosted compiler uses them.
 

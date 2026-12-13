@@ -31,6 +31,8 @@ pub struct Heap {
     pub allocs: List[List[Value]]
     pub kinds: List[AllocKind]
     pub live: i64
+    /// Fresh arena identities belong to the guest, independent of host allocations.
+    pub last_arena: u32
     pub observation: Observation?
     pub samples: List[Sample]
     pub observed_texts: List[String]
@@ -53,7 +55,7 @@ pub fn new_heap(statics: [Value]) -> Heap {
         allocs.push(take cell)
         kinds.push(AllocKind.Static)
     }
-    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false }
+    Heap { allocs, kinds, live: 0, last_arena: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false }
 }
 
 /// The address of static `k` of the program: allocation 0 is the null

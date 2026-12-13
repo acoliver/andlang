@@ -1,6 +1,10 @@
 
 // ------------------------------------------------------------- Arena
 
+extern "C" {
+    fn and_rt_arena_generation() -> u32
+}
+
 /// A handle to a value in an `Arena[T]` (core/stdlib.md, [mem.arena]): the
 /// value's index and the arena's generation. It is a copy type, so it can
 /// be stored anywhere. `of` is always null: it records the element type,
@@ -34,7 +38,7 @@ impl[T] Clone for Id[T] {
 
 impl[T] Hash for Id[T] {
     fn hash(self, mut h: Hasher) {
-        h.write_u64(self.index as u64)
+        h.write_u64((self.generation as u64 << 32) | self.index as u64)
     }
 }
 
@@ -45,9 +49,9 @@ impl[T] Debug for Id[T] {
 }
 
 /// Values of type `T` freed together when the arena is destroyed. Values
-/// are never removed, so every handle an arena returned stays valid and
-/// the generation is always 0 in stage0; a handle that is out of range
-/// (from another arena) panics.
+/// are never removed. A generation names one arena in this runtime and
+/// follows it through moves and buffer growth. No arena reuses a generation
+/// even after destruction, since a copy of a handle might still exist.
 pub struct Arena[T] {
     items: List[T]
     generation: u32
@@ -55,11 +59,19 @@ pub struct Arena[T] {
 
 impl[T] Arena[T] {
     pub fn new() -> Arena[T] {
-        Arena { items: List.new(), generation: 0 }
+        // No pointers cross this call. Zero reports permanent exhaustion.
+        const generation = unsafe { and_rt_arena_generation() }
+        if generation == 0 {
+            panic("arena identity exhausted")
+        }
+        Arena { items: List.new(), generation }
     }
 
     pub fn add(mut self, take v: T) -> Id[T] {
         const index = self.items.len()
+        if index > u32.MAX as usize {
+            panic("arena index exhausted")
+        }
         self.items.push(take v)
         Id { index: index as! u32, generation: self.generation, of: std.ptr.null[T]() }
     }

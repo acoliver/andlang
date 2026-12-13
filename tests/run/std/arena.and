@@ -8,6 +8,7 @@
 struct Node { value: i64, name: String, next: Id[Node]? }
 
 fn main() {
+    identity()
     var nodes = Arena[Node].new()
     const a = nodes.add(Node { value: 1, name: String.from("a"), next: None })
     const b = nodes.add(Node { value: 2, name: String.from("b"), next: Some(a) })
@@ -26,5 +27,30 @@ fn main() {
     const n = nodes[b].next
     if n is Some(id) {
         println("next of {b.index()}: {nodes[id].name.len() - 1}")
+    }
+}
+
+fn other_id() -> Id[i64] {
+    var old = Arena[i64].new()
+    old.add(7)
+}
+
+fn identity() {
+    const stale = other_id()
+    var a = Arena[i64].new()
+    var b = Arena[i64].new()
+    const i = a.add(11)
+    const j = b.add(22)
+    assert(i.index() == j.index())
+    assert(i != j && i != stale && j != stale)
+    for k in 0..128 {
+        a.add(k as i64)
+    }
+    var moved = take a
+    moved.get_mut(i) = 12
+    assert(moved[i] == 12 && b[j] == 22)
+    for (id, v) in moved.iter() {
+        assert(moved[id] == v)
+        if id.index() == 0 { assert(id == i) }
     }
 }

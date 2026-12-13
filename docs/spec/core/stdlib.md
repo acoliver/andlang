@@ -198,6 +198,10 @@ fn len(self) -> usize
 fn iter(self) -> ArenaIter[T]                   // (Id[T], ref T)
 ```
 
+IDs belong to the issuing arena. Its moves and growth preserve them.
+Read and write access through a foreign or retired ID panics even at
+an in-range position. See [mem.arena] for identity and exhaustion.
+
 ## `std.fmt`
 
 `Display` and `Debug` traits with `fn fmt(self, mut f: Formatter) ->
