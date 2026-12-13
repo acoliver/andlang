@@ -941,6 +941,21 @@ These are explicit graph identities. Lowering must preserve each use and disting
 
 PassCallback supplies a lifted function index and borrowed captures to a receiver. The immediate return edge carries the target and capture count. ApplyCallback forwards the leading grants in order, then the explicit arguments. Each invocation uses normal reservation, activation, cleanup and return checks. Both functions must return owned values. A closure cannot be stored as a value in this fragment.
 
+[CapturePrefix](theories/CapturePrefix.v) characterizes the signature
+check for any capture count `n`. `capture_prefix_spec` proves that it
+succeeds exactly when both signatures have a formal at each index below
+`n`, with identical shape and the same passing mode (`ByBorrow` or
+`ByMut`). Even two matching `ByTake` formals fail in a capture slot.
+Once both lists contain at least `n` formals, `prefix_suffixes` shows
+that appending unrelated parameters to either list changes neither
+success nor failure.
+
+`forwarded_slots` connects each such index `i` to `Lend (Via i [])` in
+the generated call, regardless of the explicit arguments that follow.
+`passage_iff` keeps the separate lookup, destination, owned-return and
+receiver checks. Prefix agreement alone does not type the explicit
+arguments, authorize a loan or establish that the bodies are safe.
+
 The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.

@@ -154,3 +154,5 @@ theories/CallbackInterface.v
 theories/CallbackInterfaceAssumptions.v
 theories/CallbackMutable.v
 theories/CallbackMutableAssumptions.v
+theories/CapturePrefix.v
+theories/CapturePrefixAssumptions.v
