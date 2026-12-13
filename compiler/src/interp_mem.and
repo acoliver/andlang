@@ -308,28 +308,40 @@ fn same(heap: ref Heap, take l: Value, take r: Value) -> bool {
             if a == b && i != 0 && j != 0 && p.len() == 1 && q.len() == 1 && (p[0] is .Bytes) != (q[0] is .Bytes) {
                 unsupported("comparing byte and typed offsets into C storage")
             }
-            if a != b || i != j || p.len() != q.len() {
-                return false
-            }
-            for (n, x) in p.enumerate() {
-                if !same_part(x, q[n]) {
-                    return false
-                }
-            }
-            true
+            if a != b || i != j { return false }
+            same_address_path(p[..], q[..])
         },
         _ => undefined("a comparison of pointers that are not pointers"),
     }
 }
 
-fn same_part(l: Part, r: Part) -> bool {
-    match (l, r) {
-        (.Field(a), .Field(b)) => a == b,
-        (.Elem(a), .Elem(b)) => a == b,
-        (.Bytes, .Bytes) | (.Erased(..), .Bytes) | (.Bytes, .Erased(..)) => true,
-        (.Erased(a, _, _), .Erased(b, _, _)) => a == b,
-        _ => false,
+// Erasure records how to restore a pointer, not an address displacement.
+// An array and its first element start at the same address, including
+// inside another array or field. Keep the original paths for access.
+fn address_depth(path: [Part]) -> usize {
+    var n = path.len()
+    if n > 0 && (path[n - 1] is .Erased(..) || path[n - 1] is .Bytes) { n -= 1 }
+    while n > 0 && path[n - 1] is .Elem(0) { n -= 1 }
+    n
+}
+
+fn same_address_path(p: [Part], q: [Part]) -> bool {
+    const left = address_depth(p)
+    const right = address_depth(q)
+    var k: usize = 0
+    while k < left && k < right {
+        match (p[k], q[k]) {
+            (.Field(a), .Field(b)) => if a != b { return false },
+            (.Elem(a), .Elem(b)) => if a != b { return false },
+            _ => unsupported("comparing pointers with incompatible paths"),
+        }
+        k += 1
     }
+    if left == right { return true }
+    // A nonzero index is displaced. A field may start at offset zero.
+    const next = if k < left { p[k] } else { q[k] }
+    if next is .Elem(i) && i != 0 { return false }
+    unsupported("pointer identity across an object and a subobject")
 }
 
 fn arg(inputs: [Input], vals: [Value], k: usize) -> Value {

@@ -5,12 +5,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(name: &str, source: &str, command: &str, release: bool) -> Output {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interp-models").join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.and");
-    std::fs::write(&file, source).unwrap();
+    let file = source_file(name, source);
+    let cache = file.with_file_name("cache");
     let mut c = Command::new(compiler());
-    c.current_dir(fixtures::root()).env("ANDLANG_CACHE_DIR", dir.join("cache")).arg(command);
+    c.current_dir(fixtures::root()).env("ANDLANG_CACHE_DIR", cache).arg(command);
     if release {
         c.arg("--release");
     }
@@ -135,6 +133,16 @@ const IDENTITY: &str = r#"fn main() {
 }
 "#;
 
+const FIELD: &str = r#"@repr(C)
+copy struct Record { a: i32, b: i32 }
+fn main() {
+    var r = Record { a: 1, b: 2 }
+    const base = std.ptr.addr_of_mut(mut r) as *mut u8
+    const first = std.ptr.addr_of_mut(mut r.a) as *mut u8
+    println("{base == first}")
+}
+"#;
+
 const EXPORT: &str = r#"extern "C" { fn abs(x: i32) -> i32 }
 @export("abs")
 extern "C" fn different(x: i32) -> i32 { 9 }
@@ -148,6 +156,7 @@ fn refuse_ambiguous_addresses_results_and_providers() {
     let wrong = LIBRARY.replace("abs(x: i32) -> i32", "abs(x: i64) -> i64");
     for (name, source, why) in [
         ("identity", IDENTITY, "pointer identity"),
+        ("field", FIELD, "pointer identity"),
         ("effect", effect.as_str(), "read-only comparator"),
         ("tied", tied.as_str(), "equal keys"),
         ("export", EXPORT, "`abs`, which has no model"),
@@ -213,4 +222,123 @@ fn six_conditional_matches_are_separate_from_the_default_count() {
         assert_eq!(out.stderr, native.stderr, "{name}");
         eprintln!("conditional match: {name} with {models}");
     }
+}
+
+const ARRAY: &str = r#"fn echo(b: bool) -> bool
+    ensures result == b
+{ b }
+fn main() {
+    var xs = [1i32, 2]
+    const base = std.ptr.addr_of_mut(mut xs) as *mut u8
+    const first = std.ptr.addr_of_mut(mut xs[0]) as *mut u8
+    const second = std.ptr.addr_of_mut(mut xs[1]) as *mut u8
+    println("{echo(base == first)} {first == base} {base == second} {first == second}")
+}
+"#;
+
+fn source_file(name: &str, source: &str) -> std::path::PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("interp-models").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.and");
+    std::fs::write(&file, source).unwrap();
+    file
+}
+
+fn invoke() -> Command {
+    let mut cmd = Command::new(compiler());
+    cmd.current_dir(fixtures::root()).env("CC", "/nonexistent/no-guest-compiler");
+    cmd
+}
+
+#[test]
+fn array_base_and_first_element_have_one_address() {
+    let file = source_file("array", ARRAY);
+    let default = invoke().arg("interp").arg(&file).output().unwrap();
+    assert!(refused(&default), "{default:?}");
+    for release in [false, true] {
+        let native = run("array", ARRAY, "run", release);
+        let mut cmd = invoke();
+        cmd.args(["interp", "--model=libc.qsort"]);
+        if release {
+            cmd.arg("--release");
+        }
+        let guest = cmd.arg(&file).output().unwrap();
+        assert!(native.status.success(), "{native:?}");
+        assert!(guest.status.success(), "{guest:?}");
+        assert_eq!(native.stdout, b"true true false false\n");
+        assert_eq!(guest.stdout, native.stdout);
+        assert_eq!(guest.stderr, native.stderr);
+    }
+}
+
+#[test]
+fn selecting_any_model_excludes_observation_before_execution() {
+    let file = source_file("no-evidence", ARRAY);
+    for model in ["--model=libc.qsort", "--model=libc.strlen", "--model=libc.abs.i32"] {
+        let record = file.with_extension(format!("{}.json", std::process::id()));
+        assert!(!record.exists());
+        let out = invoke()
+            .args(["interp", "--observe", "echo", "-o"])
+            .arg(&record)
+            .arg(model)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty() && !record.exists(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("`--model` cannot be used with `--observe`"), "{err}");
+    }
+}
+
+#[test]
+fn unused_link_directives_also_affect_the_provider() {
+    let source = r#"@link("other")
+extern "C" { fn another() }
+extern "C" { fn abs(x: i32) -> i32 }
+fn main() { println("{unsafe { abs(-3) }}") }
+"#;
+    let file = source_file("other-link", source);
+    let core = invoke().args(["core", "--model=libc.abs.i32"]).arg(&file).output().unwrap();
+    let dump = String::from_utf8(core.stdout).unwrap();
+    assert!(core.status.success() && !dump.contains("model.libc.abs.i32"), "{dump}");
+    assert!(dump.contains("`abs`, which has no model"), "{dump}");
+    let out = invoke().args(["interp", "--model=libc.abs.i32"]).arg(file).output().unwrap();
+    assert!(refused(&out) && out.stdout.is_empty(), "{out:?}");
+}
+
+#[test]
+fn file_commands_validate_all_options_before_touching_input() {
+    let source = "fn main(){println(\"raw\")}\n";
+    let file = source_file("file-commands", source);
+    for command in ["fmt", "lex", "parse"] {
+        for first in [true, false] {
+            let mut cmd = invoke();
+            cmd.arg(command);
+            if first {
+                cmd.arg("--model=libc.qsort").arg(&file);
+            } else {
+                cmd.arg(&file).arg("--model=libc.qsort");
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(2), "{out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("`--model` requires"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+        }
+    }
+}
+
+#[test]
+fn model_spelling_after_separator_is_guest_data() {
+    let source = r#"import std.env
+fn main() {
+    const args = env.args()
+    println("{args[1]}")
+}
+"#;
+    let file = source_file("guest-args", source);
+    let out = invoke().arg("interp").arg(file).args(["--", "--model=unrecognized"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"--model=unrecognized\n");
 }

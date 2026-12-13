@@ -44,13 +44,22 @@ pub fn select_model(mut selected: List[Model], option: str) -> Result[(), String
         if m.id() == id { return Err("duplicate model `{id}`") }
     }
     for m in [Model.Abs, Model.Div, Model.Ldexp, Model.Cbrt, Model.Hypot, Model.Strlen, Model.Strcmp,
-              Model.Puts, Model.Getenv, Model.Malloc, Model.Realloc, Model.Free, Model.Qsort] {
-        if m.id() == id {
-            selected.push(m)
-            return Ok(())
+        Model.Puts, Model.Getenv, Model.Malloc, Model.Realloc, Model.Free, Model.Qsort] {
+            if m.id() == id {
+                selected.push(m)
+                return Ok(())
+            }
         }
-    }
     Err("unknown model `{id}`")
+}
+
+// Native emission links the entire program, even libraries requested by
+// unused declarations. An additional provider can change symbol resolution.
+pub fn known_libraries(g: Globals, src: Sources) -> bool {
+    for lib in g.link_library_list(src) {
+        if lib.as_str() != "c" && lib.as_str() != "m" { return false }
+    }
+    true
 }
 
 // A choice is a premise about one declaration, never a symbol override.

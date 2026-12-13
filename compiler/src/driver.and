@@ -197,6 +197,8 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         }
     }
     if o.observe is Some(_) || o.alternative is Some(_) {
+        // Selecting a model also enables casts and snapshots without a call.
+        if !o.models.is_empty() { return Some("`--model` cannot be used with `--observe` or `--alternative`".to_string()) }
         if c != "interp" || o.observe is None || o.out is None {
             return Some("observation needs `interp --observe FUNCTION -o FILE [--alternative VALUE]`".to_string())
         }

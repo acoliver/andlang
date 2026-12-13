@@ -260,17 +260,23 @@ Without `--model`, user-declared C calls remain unsupported. For example,
 `andlang interp --model=libc.abs.i32 tests/run/cfg/cfg_items.and` selects
 one premise. Repeat the flag for additional declarations. The same flags
 work for `core` and `test --interp`, including the isolated workers.
-Unknown or repeated selections are usage errors.
+Unknown or repeated selections are usage errors. The file commands
+`fmt`, `lex` and `parse` reject a model option before opening any file.
+After `--`, the interpreter passes the remaining arguments to the guest.
 
 Core names the selected premise, for example `model.libc.abs.i32`.
 Selection requires a unique foreign declaration of the right type,
 including pointer mutability, C layout for `div` and the comparator
-signature for `qsort`. A competing export, a second declaration or an
-incompatible link disqualifies the call. The actual linked provider
-remains an assumption. These conditional results are counted separately
-from the default comparisons. Observation and replay stop at modeled
-calls until they can carry the premises. The 23 runtime bindings are
-independent of these options.
+signature for `qsort`. A competing export, a second declaration or a
+mismatched link disqualifies the call. A link to a library other than
+`c` or `m` disables models for the entire program, even when the
+declaration is unused. The actual linked provider remains an assumption.
+Conditional results are counted separately from default comparisons.
+Model selection also enables pointer casts and snapshots without a
+foreign call. Until evidence can record those
+premises, `--model` cannot be combined with `--observe` or `--alternative`.
+The driver rejects the combination before execution or file creation.
+The 23 runtime bindings are independent of these options.
 
 - `libc.abs.i32` and `libc.div.i32` use signed 32-bit integers.
   `libm.ldexp.f64`, `libm.hypot.f64` and `libm.cbrt.f64` pass copied
@@ -284,7 +290,9 @@ independent of these options.
   1 byte through 1 MiB. A resize invalidates the old pointer.
   `libc.free` accepts null or a live allocation base. Opaque pointers
   retain the original type for restoration. The allocation address is
-  preserved on a round trip. Byte access to typed cells is refused.
+  preserved on a round trip. An array and element zero share the same
+  address. If a field offset is unknown, a comparison with its enclosing
+  object is refused. Typed cells cannot be read as individual bytes.
 - `libc.qsort` checks width and count against a typed array. It accepts
   only read-only comparisons over guest values. The interpreter checks
   every block and direct callee before the first comparison, and refuses
