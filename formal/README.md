@@ -267,6 +267,25 @@ that evaluation phase. They do not establish when a surface loan begins,
 how the compiler chooses a lend or a copy, or correspondence to the
 nested consuming call and closure cases in the [corpus](cases/ownership/README.md).
 
+### Extra arguments and nested writes
+
+[ArgumentArity.v](theories/ArgumentArity.v) addresses the
+[third-argument case](https://github.com/acoliver/andlang/issues/99#issuecomment-7670635062).
+For any well-typed operand list under an outer reservation,
+`nested_mut_disjoint` proves that each mutable lend of a directly
+nested call must resolve to a place disjoint from every planned outer
+grant. Both lists can have arbitrary length. The proof pairs each inner
+lend with its own formal and follows the typing derivation to the call,
+allowing earlier operands to change the caller's initialization facts.
+
+`shared_writer_any_arity` rules out the writer on the first shared
+pair anywhere in the remaining arguments, for all incoming and outgoing
+facts. With a pair literal in the third slot, changing just the nested
+callee from the writer to the reader makes the operands typable.
+The literal stands for an unrelated owned value. Core2 does not model
+the string conversion intrinsic, the source checker's argument scan,
+or the mapping of source types to passing modes.
+
 ### A consuming call inside a later argument
 
 [NestedTake.v](theories/NestedTake.v) models the call structure of

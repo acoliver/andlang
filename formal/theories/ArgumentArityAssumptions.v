@@ -1,0 +1,4 @@
+From Core0 Require Import ArgumentArity.
+Definition audited := (planned_lend, operand_reservation, nested_mut_disjoint,
+  shared_writer_any_arity, three_slot_writer, three_slot_reader).
+Print Assumptions audited.
