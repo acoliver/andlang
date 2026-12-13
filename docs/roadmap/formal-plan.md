@@ -294,6 +294,8 @@ depend on formats v0.3 freezes.
 
 ## 5. Who does what next
 
+> **Proposed for 0.9** · [Sparquic #155](sparquic-scheduling.md). Decide whether 0.9 can support conditional service proofs for a restricted task profile.
+
 | Work | Owner |
 |---|---|
 | Interpreter: host bindings for the runtime primitives, then declared models; remaining refusals | compiler lead |
