@@ -32,7 +32,31 @@ jobs:
         run: ANDLANG_STAGE0=target/debug/andlang python3 tools/test_repair_trial.py
       - name: Every andlang code block in the docs parses (tree-sitter and stage0)
         run: python3 tools/check_doc_examples.py -v --stage0 target/debug/andlang
-      - name: Links and spec labels
-        run: python3 tools/check_doc_links.py
+      - name: Compare Andlang links and spec labels with the Python oracle
+        run: |
+          work="$RUNNER_TEMP/doc-links"
+          fixture="$work/sample root"
+          mkdir -p "$fixture/tools" "$fixture/docs/a" "$fixture/docs-old" "$fixture/node_modules"
+          target/debug/andlang build tools/doc_links -o "$work/check"
+          compare() {
+            local root=$1 expected=$2 py=0 andlang=0
+            python3 "$root/tools/check_doc_links.py" >"$work/py.out" 2>"$work/py.err" || py=$?
+            "$work/check" "$root" >"$work/and.out" 2>"$work/and.err" || andlang=$?
+            cat "$work/py.out" "$work/py.err"
+            diff -u "$work/py.out" "$work/and.out"
+            diff -u "$work/py.err" "$work/and.err"
+            test "$py" -eq "$expected"
+            test "$andlang" -eq "$expected"
+          }
+          compare "$GITHUB_WORKSPACE" 0
+          cp tools/check_doc_links.py "$fixture/tools/"
+          echo '[outside.ignore]' > "$fixture/docs-old/other.md"
+          echo '[skip](missing.md)' > "$fixture/node_modules/ignored.md"
+          printf '%s\n' '# [own.move.field]' '[own.move] [.precision] [skip](.md)' > "$fixture/docs/a.md"
+          echo '[ok](../a.md#section)' > "$fixture/docs/a/index.md"
+          compare "$fixture" 0
+          echo '[first](one.md) [z.missing]' >> "$fixture/docs/a/index.md"
+          echo '[second](two.md) [z.missing] [a.missing]' >> "$fixture/docs/a.md"
+          compare "$fixture" 1
       - name: Generated library files are up to date
         run: python3 tools/gen_prelude.py --check

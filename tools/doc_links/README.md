@@ -1,6 +1,6 @@
 # doc_links
 
-Andlang replacement for `tools/check_doc_links.py` (issue #100 step 1).
+Andlang replacement for `tools/check_doc_links.py` (issue #100 step 4).
 
 Checks relative Markdown links and spec label references in the docs.
 Every `[a.b]` label used in text must be defined in a heading or in a
@@ -8,10 +8,15 @@ table row that starts with the label. Exit status 1 on any problem.
 
 ## Status
 
-This is the first file migrated from Python to Andlang under #100.
-The Python original (`tools/check_doc_links.py`) remains as the control:
-both must produce the same output. The Python version is the differential
-oracle until the Andlang version is verified in CI.
+The docs workflow runs both checkers. It compares exit status, stdout
+and stderr on the checkout and a temporary tree with broken links and
+undefined labels. `tools/check_doc_links.py` remains the oracle.
+
+Use a readable UTF-8 checkout without directory symlinks. The Andlang
+walker uses `fs.read_dir` to distinguish files from directories; it
+cannot distinguish a directory symlink from a directory. The comparison
+covers the project's Markdown conventions, not arbitrary filesystem or
+Unicode whitespace behavior.
 
 ## Build
 
@@ -31,5 +36,5 @@ Where `root` is the repository root (default: `.`).
 
 Andlang's std has no regex. The Python original uses two regexes
 (`LABEL` and `LINK`); this version parses by hand with `byte_at` and
-slicing. The parsers are simple enough that the absence of regex is not
-a limitation for this tool.
+slicing. The label scanner requires a lowercase initial segment, so
+`[.precision]` in formatting examples is not a spec reference.
