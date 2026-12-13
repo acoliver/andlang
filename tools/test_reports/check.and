@@ -1,5 +1,7 @@
 // Run from the repository root with a self-hosted compiler as argv[1].
 import std.env
+import std.fs
+import std.process
 import std.process.{Command, Output}
 
 fn run(compiler: str, interp: bool, format: str, file: str, filter: str, code: i32) -> Output {
@@ -40,10 +42,35 @@ fn completed(compiler: str, interp: bool) {
     assert(x.stdout.as_str().contains("&lt;&amp;&gt;&quot;\t\\�"))
 }
 
+fn file_options(compiler: str) {
+    const path = "test_report_args_{process.id()}.and"
+    const source = "import std.env\nfn main()\{const args=env.args()\nprintln(args[1])\}\n"
+    assert(!fs.exists(path.as_str()).unwrap())
+    fs.write_file(path.as_str(), source).unwrap()
+    defer { fs.remove_file(path.as_str()).unwrap() }
+    for command in ["fmt", "lex", "parse"] {
+        for flag in [JSON, XML, "--test-format", "--test-format=bad"] {
+            for first in [true, false] {
+                const a = if first { flag } else { path.as_str() }
+                const b = if first { path.as_str() } else { flag }
+                const out = Command.new(compiler).arg(command).arg(a).arg(b).output().unwrap()
+                const after = fs.read_to_string(path.as_str()).unwrap()
+                assert_eq(after.as_str(), source)
+                assert(out.status.code() == Some(2))
+                assert(out.stdout.is_empty() && out.stderr.as_str().contains("--test-format applies only to test"))
+            }
+        }
+    }
+    const guest = Command.new(compiler).arg("run").arg(path.as_str()).arg("--").arg(JSON).output().unwrap()
+    assert(guest.status.code() == Some(0))
+    assert_eq(guest.stdout.as_str(), "--test-format=json\n")
+}
+
 fn main() {
     const args = env.args()
     assert_eq(args.len(), 2)
     const compiler = args[1].as_str()
+    file_options(compiler)
     completed(compiler, false)
     completed(compiler, true)
     for format in [JSON, XML] {
