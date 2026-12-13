@@ -91,6 +91,8 @@ A missing optimization must preserve semantics.
 
 ## v0.5: C interop and SIMD
 
+> **Proposed for 0.9** · [Sparquic #150](sparquic-crypto.md). Require a verified scalar definition for each crypto acceleration path shipped in the application.
+
 - `import c "header.h"` via libclang ([ffi.cimport]).
 - C export: static/shared libraries with generated headers.
 - Single-binary toolchain with bundled clang/lld and libc sysroots;
