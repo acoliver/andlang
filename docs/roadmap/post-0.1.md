@@ -4,6 +4,11 @@ The first public release is **0.9** (decision D016). Everything before it is
 developed locally and shared privately. Order is indicative; each milestone
 gets a detailed plan when it starts.
 
+The **proposed array work** below belongs to
+[#128](../design/array-pipelines.md). Acceptance criteria apply to the
+named feature. An unproved extension stays unavailable without moving
+the already approved gates. Experiments do not gate a release.
+
 ## v0.2: safety complete and tooling basics
 
 The detailed plan, with acceptance evidence and the decisions that come
@@ -32,6 +37,10 @@ formal deliverable, that plan and D023's ledger are current.
     type-safety proof ([sem.model]). **The exclusivity checker is
     implemented only after the model's rules are stated and proved.**
 
+**Proposed array work.** Review the sibling grant representation under the
+[v0.2 plan](v0.2-plan.md). Preserve whole-collection conflicts for
+ordinary indices. No new parser or checker feature in this milestone.
+
 ## v0.3: build model and tier-1 shared libraries
 
 Decision D022, [`../design/build-architecture.md`](../design/build-architecture.md).
@@ -49,6 +58,12 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
   settled before v0.4 fixes the ABI.
 - Compile-speed targets enforced in CI.
 
+**Proposed array work.** Ship shared split, chunks, windows, sized zip variants
+and the first lazy map/filter/fold chain. Compare all contract modes.
+Record capture origins and proof dependencies before freezing interfaces.
+Target with_split_mut and with_chunks_mut only after [own.partition]
+replay and lowering checks. Test stale child rejection and parent reuse.
+
 ## v0.4: LLVM backend for development and release
 
 - LLVM IR generated directly through the LLVM C API (D022), emitting
@@ -64,6 +79,12 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - No in-house backend: one is considered only with the evidence D022
   names.
 
+**Proposed array work.** Finish sequential adapters in [trait.adapters].
+Exercise two disjoint mutable selections through the checked constructor
+if available. Demonstrate zero intermediate buffers and ordered effects
+against a hand loop. Run the [build-cost cases](../evals/compile-speed.md).
+A missing optimization must preserve semantics.
+
 ## v0.5: C interop and SIMD
 
 - `import c "header.h"` via libclang ([ffi.cimport]).
@@ -77,6 +98,11 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
   on the generated C, checking contracts and undefined behavior up to loop
   bounds) and `andlang fuzz` (inputs generated from `requires`, checked
   against `ensures`); loop `invariant`/`decreases` ([contract.loop]).
+
+**Proposed array work.** Reuse established length equalities for zip and
+fixed-width blocks with a scalar tail. Compare scalar and SIMD outputs
+at widths W−1, W and W+1. Include zero length and a stale fact after
+rebinding. Retain checks on paths lacking evidence. Fuzz bad shapes too.
 
 ## v0.6: full-profile language and graphics
 
@@ -93,6 +119,11 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - Rocq model extended to the full core language (drops, enums, `match`, raw
   pointers, explicit checks) ([sem.certified]).
 
+**Proposed array work.** Experiment with scoped parallel map, ordered output,
+OR reduction and inclusive scan under [conc.array_ops]. Compare with
+sequential execution at one and multiple workers. Reject overlapping
+writes and missing Send or Sync. Report concurrency claims separately.
+
 ## v0.7: beachheads
 
 - Python extension modules (build backend, abi3 wheels).
@@ -100,6 +131,10 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - WASM Component Model.
 - The beachhead demo: a slow JS/TS or Python library reimplemented in
   Andlang, with published comparisons.
+
+**Proposed array work.** Try a read-only strided matrix package and a
+checked transpose from a host buffer. Test empty dimensions, overflow,
+out-of-bounds strides and host lifetime. Record foreign premises.
 
 ## v0.8: ecosystem reach and stable ABI
 
@@ -111,6 +146,11 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - Windows support (COFF and CodeView through LLVM).
 - Verified core-to-Clight translation and its proof in Rocq; verified core
   checker ([sem.certified]).
+
+**Proposed array work.** For supported Rust adapters test a borrowed slice
+round trip, early return and refusal of an escaping child. Tie the
+lifetime to its owner and pin layout and panic assumptions. Keep
+adapter costs separate from the pure Andlang measurements.
 
 ## 0.9: first public release
 
@@ -138,6 +178,11 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
   - LLM: agent-loop pass@1 ≥ 95% of Rust.
 - Public documentation site, tutorial, and the beachhead demos.
 
+**Proposed array work.** Publish conformance, costs and the S/I/A/R
+scope of shipped operations. Use the existing bounded buffer client
+if selected under D028 §6. Exclude experimental workers, foreign code
+and floating-point algebra from sequential proof claims.
+
 ## After 0.9, toward 1.0
 
 - Collect public feedback; make remaining breaking changes.
@@ -152,4 +197,7 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - Objective-C header import; Andlang compute kernels (SPIR-V/MSL/PTX,
   [hw.kernels]); shader binding generator.
 - C++ import if demand is proven.
+- **Proposed array work.** Before 1.0 settle the stable API for proven
+  sequential operations. Assess restricted integer pipelines under
+  [hw.kernels] separately. Automatic differentiation remains research.
 - **1.0:** language frozen; later changes only through editions.

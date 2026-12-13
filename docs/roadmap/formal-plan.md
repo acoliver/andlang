@@ -332,3 +332,22 @@ first search-based discharge exists; until then replay time is published
 per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
+
+## Proposed array evidence
+
+[The proposal for #128](../design/array-pipelines.md) applies this plan
+without adding a judgment or changing §6. Keep the lexer pilot and
+the first #103 unit first.
+
+| When | What must be distinguished |
+|---|---|
+| v0.2 review | Existing indexed exclusion and single-child restoration versus a proposed atomic sibling group. No new theorem claimed. |
+| Before mutable exposure | Replay S preservation and progress for the scoped split, visitor transfer and retirement. Check source correspondence for the admitted form. Reject forged parent, overlapping children, premature restore and stale capabilities. |
+| v0.3 interfaces | Diff a changed strict-zip outcome against the merge base. Recheck a private body edit without invalidating unchanged client summary proofs. Include observer dependencies and named assumptions. |
+| v0.4–0.5 | Compare the reference loop and candidate lowering, retaining panic sites and callback order. Distinguish differential runs and bounded checks from E, V and L replay. |
+| v0.6–0.8 | Keep worker claims under C and foreign premises under F. A sequential proof discharges neither. |
+| By 0.9 if selected | Replay I, A and R for the byte client. Include a weak result witness, a lost mismatch case and a wrong-body failure. Publish assumptions, scope and replay cost. |
+
+Only issue proof statuses for exact supported goals. In particular a
+passing invocation log is a test, and a replayed pointer-free interval
+lemma covers only its mathematical statement.

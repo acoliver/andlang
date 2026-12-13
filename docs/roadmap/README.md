@@ -31,6 +31,20 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 | [`formal-plan.md`](formal-plan.md) | The formal plan (D028): three judgments, evidence rules, protected intent, and the coverage matrix for #11 from v0.2 to 1.0 |
 | [`post-0.1.md`](post-0.1.md) | Milestones to the first public release (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
 
+## Proposed array work across milestones
+
+[Design and rationale](../design/array-pipelines.md) ·
+[Milestone acceptance criteria](post-0.1.md) ·
+[Proof obligations](formal-plan.md#proposed-array-evidence).
+
+Prioritize stable Rust slice operations and sequential iteration before
+parallel packages and kernel research. Review the ownership extension
+during v0.2. Target the first library operations in v0.3, measure
+one-pass execution in v0.4 and carry checked length facts into SIMD in
+v0.5. From v0.6, parallelism and multidimensional views are experiments.
+Only promote features with conformance and evidence for their claimed
+scope. Keep the approved v0.2 gates and D023 assurance boundary intact.
+
 ## Rules for every milestone
 
 1. A milestone is done only when its exit criteria pass in CI on macOS

@@ -151,3 +151,18 @@ model checking and proofs.
 from the compiled program) and `proof` (proof blocks for a static verifier)
 are reserved keywords now so that tier 3 can be added without breaking
 code. Their design is not specified.
+
+## 19.9 Array operation checks [contract.array_ops] [full]
+
+Proposed for [std.array_ops]. Domain branches that return false or None
+and specified panics are executable semantics in every [contract.check]
+mode. A safe split must validate its cut before constructing children.
+Never rely on an optional precondition for safety. Express recoverable
+failure as an outcome over the entire input domain. Do not exclude it
+with a precondition. A check can disappear only when its outcome and
+observable behavior are preserved.
+
+A normal postcondition cannot establish callback count from a return
+flag alone. Account for visitor arguments, order, effects, exits and
+outstanding duties separately. [The comparison example](../../design/array-pipelines.md)
+separates implementation, adequacy and client requirements.
