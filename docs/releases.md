@@ -9,7 +9,8 @@ requires a separate decision. GitHub prereleases are public.
 
 When enabled with `ANDLANG_RELEASES_ENABLED=true`, the
 [nightly index](https://github.com/acoliver/andlang/releases/tag/nightly)
-links to the last verified nightly. Replaying an older run preserves
+links to the last verified nightly. When both commits are unchanged,
+the schedule verifies packages again and skips publication. Replaying an older run preserves
 its UTC creation time and cannot replace a newer index entry. Before
 advancing the index the publisher verifies the resolved tag, release
 state, exact set of assets and their downloaded bytes.

@@ -26,6 +26,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: acoliver/andlang-build/.github/workflows/release.yml@92a7cd562254cb6372f5cd7e08fa549ec94980f3
+    uses: acoliver/andlang-build/.github/workflows/release.yml@2e019837cf3c07404222282276fdc471a5e96f48
     with:
-      tools_commit: 92a7cd562254cb6372f5cd7e08fa549ec94980f3
+      tools_commit: 2e019837cf3c07404222282276fdc471a5e96f48
