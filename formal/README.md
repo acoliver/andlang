@@ -1250,6 +1250,29 @@ parameter, a missing function table, wrong final facts and a wrong
 result shape are each rejected by computation. Calls, regions and borrows, cleanup and early exits,
 indexing, private names and callbacks remain to be added.
 
+[GraphCall](theories/GraphCall.v) adds calls whose arguments lend the
+caller's own locals or pass owned literals and moved locals.
+`validated2_certified` replaces the first theorem for this larger
+fragment. `reserve_shift` shows that the symbolic plan, computed with
+places relative to the frame, is the actual reservation in every caller
+context satisfying `inputs_ok`. `sym_inputs_sound` derives the callee's
+`inputs_ok` from a decidable check that each lend is initialized, has
+the formal's mode and shape, and is compatible with every other lend.
+Owned arguments are checked while the planned lends are pending. One
+invariant covers the reservation, each argument, the callee activation
+and the resumed caller. Lending a borrowed parameter onward, nested
+calls as arguments and view results are not yet accepted.
+
+In the controls, the entry body lends a local exclusively with a literal
+argument, and the callee moves that argument through its parameter. The
+run finishes with the result shape and initialization facts the table
+declares. Moving a lent local, lending an uninitialized local, lending
+one local exclusively twice and a callee writing through a shared
+parameter are each rejected. With identical tables, lending two
+distinct locals exclusively is accepted while lending one local twice
+is not, and moving another local during the call is accepted while
+moving the lent one is not.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
