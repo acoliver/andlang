@@ -1020,6 +1020,23 @@ unit literal gets the same plan but fails operand typing for every output
 frame. This does not replace callback visibility checks, prove the target
 body safe or establish source lowering.
 
+[CallbackBridge](theories/CallbackBridge.v) connects this typing rule to
+`ApplyCallback`. After successful passage and both descriptor lookups,
+`passed_invocation` considers a listed invocation with a matching saved
+`Carry` destination and an aligned frame. It recovers the argument and
+destination checks and the exact generated call. The plan that protects
+the explicit operands also determines the decoded `Reserve` effect.
+On a matching store, reservation enters `Gather` with the store and trace
+unchanged. Listing a PC does not by itself make that PC reachable.
+
+The two-capture control starts with one enclosing grant and reaches the
+invocation and `Gather` for any literal. On that same graph, the generated
+call types exactly for an integer-shaped literal with unchanged local
+facts. Removing the saved edge blocks dispatch. Adding a conflicting
+pending loan instead blocks reservation after dispatch. These last two
+controls compare states, not paths from the sender. The general result
+does not prove argument execution, target-body safety or source lowering.
+
 The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.

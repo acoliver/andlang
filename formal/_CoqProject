@@ -166,3 +166,5 @@ theories/CaptureTyped.v
 theories/CaptureTypedAssumptions.v
 theories/CaptureSuffix.v
 theories/CaptureSuffixAssumptions.v
+theories/CallbackBridge.v
+theories/CallbackBridgeAssumptions.v
