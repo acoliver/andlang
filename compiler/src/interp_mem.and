@@ -13,6 +13,8 @@
 // allocation add one, `and_free` of one removes it. A call's slots are
 // not counted.
 
+import self.types.{Ty}
+import self.interp_foreign.{unsupported}
 import self.ast.{BinOp}
 import self.const_ops.{compare_values}
 import self.core.{Input, Step}
@@ -23,7 +25,11 @@ import self.interp_observe.{Observation, Sample}
 
 /// What an allocation is: memory the program allocated, the slots of a
 /// running call, a static, or none of them any more.
-pub copy enum AllocKind { Freed, Memory, Frame, Static }
+pub copy enum AllocKind {
+    Freed, Memory, Frame, Static, Snapshot,
+    /// Byte capacity, established cell type and width for libc storage.
+    Foreign(u64, Ty?, u64),
+}
 
 /// The allocations of a run, never renumbered; allocation 0 is the null
 /// pointer's, which holds nothing.
@@ -38,6 +44,8 @@ pub struct Heap {
     pub probe: bool?
     /// A named test worker distinguishes guest exit 3 from a refusal.
     pub test_case: bool
+    /// Also covers helpers called by a guest qsort comparator.
+    pub comparing: bool
 }
 
 /// The memory a run starts with: each static of the program is an
@@ -53,7 +61,7 @@ pub fn new_heap(statics: [Value]) -> Heap {
         allocs.push(take cell)
         kinds.push(AllocKind.Static)
     }
-    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false }
+    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false, comparing: false }
 }
 
 /// The address of static `k` of the program: allocation 0 is the null
@@ -156,6 +164,14 @@ pub fn offset(heap: ref Heap, take at: Value, n: i64) -> Value {
             var parts = path
             match parts.pop() {
                 Some(.Elem(i)) => parts.push(Part.Elem(i + n)),
+                Some(.Bytes) => {
+                    if heap.kinds[a as usize] is .Foreign(_, Some(_), _) {
+                        unsupported("byte arithmetic on typed C storage")
+                    }
+                    parts.push(Part.Bytes)
+                    return Value.Ptr(a, k + n, take parts)
+                },
+                Some(.Erased(..)) => unsupported("byte arithmetic on an opaque pointer"),
                 Some(.Field(_)) => undefined("arithmetic on a pointer to a field"),
                 None if heap.kinds[a as usize] is .Frame => undefined("arithmetic on a pointer to a local"),
                 None => return Value.Ptr(a, k + n, take parts),
@@ -175,6 +191,9 @@ fn target(heap: ref Heap, at: Value) -> (usize, usize) {
     if heap.kinds[a] is .Freed {
         undefined(if a == 0 { "an access through a null pointer" } else { "an access to freed memory" })
     }
+    if heap.kinds[a] is .Foreign(_, Some(_), _) && at is .Ptr(_, _, path) && !path.is_empty() && path[0] is .Bytes {
+        unsupported("byte access to typed C storage")
+    }
     if k < 0 || k as! usize >= heap.allocs[a].len() {
         undefined("an access outside its allocation")
     }
@@ -183,6 +202,7 @@ fn target(heap: ref Heap, at: Value) -> (usize, usize) {
 
 fn path_of(at: Value) -> [Part] {
     match at {
+        .Ptr(_, _, path) if !path.is_empty() && path[0] is .Bytes => path[1..],
         .Ptr(_, _, path) => path[..],
         _ => undefined("a pointer that is not one"),
     }
@@ -191,23 +211,35 @@ fn path_of(at: Value) -> [Part] {
 /// A copy of the value at address `at`.
 pub fn load(heap: ref Heap, at: Value) -> Value {
     const (a, k) = target(heap, at)
-    part_of(heap.allocs[a][k], path_of(at))
+    const path = path_of(at)
+    if !path.is_empty() && path[path.len() - 1] is .Erased(..) {
+        unsupported("a read through an opaque pointer")
+    }
+    if heap.kinds[a] is .Foreign(..) && heap.allocs[a][k] is .Unit {
+        undefined("a read of uninitialized C storage")
+    }
+    part_of(heap.allocs[a][k], path)
 }
 
 /// Sets the value at address `at`.
 pub fn store(mut heap: Heap, at: Value, take x: Value) {
     const (a, k) = target(heap, at)
     // A static is immutable, and the compiled program's is a C `const`.
-    if heap.kinds[a] is .Static {
+    if heap.kinds[a] is .Static || heap.kinds[a] is .Snapshot {
         undefined("a write to a static")
     }
-    put(mut heap.allocs[a][k], path_of(at), take x)
+    const path = path_of(at)
+    if !path.is_empty() && path[path.len() - 1] is .Erased(..) {
+        unsupported("a write through an opaque pointer")
+    }
+    put(mut heap.allocs[a][k], path, take x)
 }
 
 /// Where a step of a pointer's path goes among `n` parts.
 fn position(part: Part, n: usize) -> usize {
     match part {
         // A pointer into the payload of a variant the value no longer is.
+        .Bytes | .Erased(..) => unsupported("access through an erased pointer"),
         .Field(i) if i as usize >= n => undefined("an access to a part of a value that is no longer there"),
         .Field(i) => i as usize,
         .Elem(i) => {
@@ -269,29 +301,49 @@ fn set_cell(mut heap: Heap, v: Value, off: i64, take x: Value) {
 }
 
 /// Whether two pointers are the same address.
-fn same(take l: Value, take r: Value) -> bool {
+fn same(heap: ref Heap, take l: Value, take r: Value) -> bool {
     match (l, r) {
         (.Ptr(a, i, p), .Ptr(b, j, q)) => {
-            if a != b || i != j || p.len() != q.len() {
-                return false
+            if a != b && heap.kinds[a as usize] is .Snapshot && heap.kinds[b as usize] is .Snapshot {
+                unsupported("pointer identity across C string snapshots")
             }
-            for (n, x) in p.enumerate() {
-                if !same_part(x, q[n]) {
-                    return false
-                }
+            if a == b && i != 0 && j != 0 && p.len() == 1 && q.len() == 1 && (p[0] is .Bytes) != (q[0] is .Bytes) {
+                unsupported("comparing byte and typed offsets into C storage")
             }
-            true
+            if a != b || i != j { return false }
+            same_address_path(p[..], q[..])
         },
         _ => undefined("a comparison of pointers that are not pointers"),
     }
 }
 
-fn same_part(l: Part, r: Part) -> bool {
-    match (l, r) {
-        (.Field(a), .Field(b)) => a == b,
-        (.Elem(a), .Elem(b)) => a == b,
-        _ => false,
+// Erasure records how to restore a pointer, not an address displacement.
+// An array and its first element start at the same address, including
+// inside another array or field. Keep the original paths for access.
+fn address_depth(path: [Part]) -> usize {
+    var n = path.len()
+    if n > 0 && (path[n - 1] is .Erased(..) || path[n - 1] is .Bytes) { n -= 1 }
+    while n > 0 && path[n - 1] is .Elem(0) { n -= 1 }
+    n
+}
+
+fn same_address_path(p: [Part], q: [Part]) -> bool {
+    const left = address_depth(p)
+    const right = address_depth(q)
+    var k: usize = 0
+    while k < left && k < right {
+        match (p[k], q[k]) {
+            (.Field(a), .Field(b)) => if a != b { return false },
+            (.Elem(a), .Elem(b)) => if a != b { return false },
+            _ => unsupported("comparing pointers with incompatible paths"),
+        }
+        k += 1
     }
+    if left == right { return true }
+    // A nonzero index is displaced. A field may start at offset zero.
+    const next = if k < left { p[k] } else { q[k] }
+    if next is .Elem(i) && i != 0 { return false }
+    unsupported("pointer identity across an object and a subobject")
 }
 
 fn arg(inputs: [Input], vals: [Value], k: usize) -> Value {
@@ -330,7 +382,7 @@ pub fn raw(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
         },
         "MemForget" => Value.Unit,
         "PtrIsNull" => Value.Bool(arg(inputs, vals, 0) is .Ptr(0, _, _)),
-        "PtrEq" => Value.Bool(same(arg(inputs, vals, 0), arg(inputs, vals, 1))),
+        "PtrEq" => Value.Bool(same(heap, arg(inputs, vals, 0), arg(inputs, vals, 1))),
         "PtrAdd" | "PtrOffset" => offset(heap, arg(inputs, vals, 0), signed(int_of(arg(inputs, vals, 1)))),
         "PtrRead" => load(heap, arg(inputs, vals, 0)),
         "PtrWrite" => {

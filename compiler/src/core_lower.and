@@ -10,6 +10,7 @@
 // `loop`, `while`, `for` over a range, `break`, `continue`, `return`,
 // formatted output, `panic` and `exit`.
 
+import self.core_model.{Model, known_libraries}
 import self.ast.{Span, BinOp, UnOp}
 import self.types.{Ty, IntTy}
 import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place, ClauseCheck}
@@ -58,6 +59,7 @@ pub enum Pending {
 
 pub struct Lower {
     pub observing: bool
+    pub models: List[Model]
     /// The functions lowered or waiting, in core order.
     pub pending: List[Pending]
     pub lits: List[Lit]
@@ -101,8 +103,11 @@ pub struct Lower {
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
-pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32, observing: bool) -> CoreProgram {
-    var cx = Lower { observing, pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
+pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32, observing: bool, models: [Model]) -> CoreProgram {
+    var cx = Lower { observing, models: List.new(), pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
+    if !observing && !models.is_empty() && known_libraries(g, src) {
+        for m in models { cx.models.push(m) }
+    }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0

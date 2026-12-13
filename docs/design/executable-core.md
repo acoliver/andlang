@@ -2,11 +2,12 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 561 of the 567 applicable run fixtures** give the
-same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 6 are refused, and none
-of the others differs. The count includes the six `andlang test`
-fixtures, compared with `test --interp`. Implemented so far:
+in slices. **561 of 567 applicable run fixtures match by default.**
+That includes all six `andlang test` fixtures. The remaining six refuse
+an unmodeled C function by name. With the specific models selected,
+all six match in a separate conditional comparison. The Rust harness
+checks status, stdout and stderr against both the compiled programs
+and the fixture expectations. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `char`, `str`, `String`, and tuples, arrays, views and structs of them
@@ -116,9 +117,9 @@ undefined ([ub.alias]) and used to print differently.
 comparisons, since no run fixture can pin an address the language leaves
 open. Two things are still held differently: a box is its contents
 (which is exact, since it is their only owner), and the text of a
-`String` or a `str` is a value, not bytes at an address. A pointer
-reaches only memory the program allocated, its statics and the slots of
-calls still running: what would be undefined behavior in C (a null,
+`String` or a `str` is a value, not bytes at an address. The interpreter copies
+the supported C string views into read-only buffers. Other addresses
+reach guest allocations, statics and live call slots only: what would be undefined behavior in C (a null,
 freed or out-of-range access, a pointer to a local of a call that has
 returned, a write to a static) stops the interpreter with an error of
 its own instead of running on. It also stops, more strictly than the
@@ -126,7 +127,8 @@ language requires, at arithmetic on a pointer to a local or a field,
 which have no neighbours it knows: one past such an object may be
 computed and compared ([ub.bounds]), and the compiled program does so. A
 pointer has no numeric value: only `==` and `!=` compare two, and a cast
-that changes what is pointed at is refused. Where the C program keeps a
+that changes what is pointed at is refused except for the checked
+C storage and opaque pointer conversions below. Where the C program keeps a
 drop flag for an owned local or a moved part, the interpreter leaves
 `()` in the slot or part, which a destruction skips (no type that needs
 destroying is `()`). A `String`'s buffer is not counted as an
@@ -144,12 +146,11 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: all 6 refusals name a C library function
-that a fixture declares itself and that has no model yet (`abs` twice,
-`strlen`, `ldexp`, `div`, `qsort`). An `extern "C" fn` with an Andlang body can be held and called
-as a Core function with no environment. This does not call native code:
-a reference to a foreign declaration is refused by symbol name. A field moved out of a
-temporary whose type implements `Drop` is also refused: the specification
+the form it stopped at. An `extern "C" fn` with an Andlang body can be
+held and called as a Core function with no environment. Direct calls
+to modeled C declarations run as described below. Taking a foreign
+declaration as a function value is still refused by symbol name.
+A field moved out of a temporary whose type implements `Drop` is also refused: the specification
 makes it E0532, which the checker does not yet report for a temporary
 ([#98](https://github.com/acoliver/andlang/issues/98)), and the compiled
 program then skips that `Drop`. The schema in the code
@@ -183,10 +184,9 @@ are copied into an allocation of the program's, counted like any other,
 and the runtime's buffer is freed at once. `and_rt_cstr_len` is the one
 binding done in the interpreter's own memory, since its argument is a
 pointer into it. The process id is the interpreter's own, which is the
-process the program runs in. Any other foreign function, including a
-program's own declaration of a runtime symbol, has no model, and a
-function that calls one is refused by its name; a test pins that. An
-error a binding reports carries the operating system's code and message,
+process the program runs in. Outside these bindings and the
+explicit models below, a foreign call is refused by name. This includes
+a program's own declaration of a runtime symbol. An error a binding reports carries the operating system's code and message,
 so that path is compared with the compiled program in a test and is not
 a fixture. `and_rt_stream_flush` is bound and has no mutant: through a
 pipe that is flushed at exit, nothing a test can see depends on it.
@@ -253,6 +253,53 @@ derived from the argument count to both operands, compares the widened
 results for constant and dynamic inputs and checks both compilers and
 the interpreter in debug and release. Different targets may still use
 different math libraries.
+
+### Explicit C library models
+
+Without `--model`, user-declared C calls remain unsupported. For example,
+`andlang interp --model=libc.abs.i32 tests/run/cfg/cfg_items.and` selects
+one premise. Repeat the flag for additional declarations. The same flags
+work for `core` and `test --interp`, including the isolated workers.
+Unknown or repeated selections are usage errors. The file commands
+`fmt`, `lex` and `parse` reject a model option before opening any file.
+After `--`, the interpreter passes the remaining arguments to the guest.
+
+Core names the selected premise, for example `model.libc.abs.i32`.
+Selection requires a unique foreign declaration of the right type,
+including pointer mutability, C layout for `div` and the comparator
+signature for `qsort`. A competing export, a second declaration or a
+mismatched link disqualifies the call. A link to a library other than
+`c` or `m` disables models for the entire program, even when the
+declaration is unused. The actual linked provider remains an assumption.
+Conditional results are counted separately from default comparisons.
+Model selection also enables pointer casts and snapshots without a
+foreign call. Until evidence can record those
+premises, `--model` cannot be combined with `--observe` or `--alternative`.
+The driver rejects the combination before execution or file creation.
+The 23 runtime bindings are independent of these options.
+
+- `libc.abs.i32` and `libc.div.i32` use signed 32-bit integers.
+  `libm.ldexp.f64`, `libm.hypot.f64` and `libm.cbrt.f64` pass copied
+  scalar values to the target math library.
+- `libc.strlen` reads guest bytes. `libc.puts` and `libc.strcmp` pass
+  private NUL-terminated UTF-8 copies to the host library and return
+  its result. `libc.getenv` copies the result or returns null. Literal
+  and library string views use read-only snapshots. Comparing pointers
+  from distinct snapshots is refused because they may share an origin.
+- `libc.malloc` and `libc.realloc` model successful allocations from
+  1 byte through 1 MiB. A resize invalidates the old pointer.
+  `libc.free` accepts null or a live allocation base. Opaque pointers
+  retain the original type for restoration. The allocation address is
+  preserved on a round trip. An array and element zero share the same
+  address. If a field offset is unknown, a comparison with its enclosing
+  object is refused. Typed cells cannot be read as individual bytes.
+- `libc.qsort` checks width and count against a typed array. It accepts
+  only read-only comparisons over guest values. The interpreter checks
+  every block and direct callee before the first comparison, and refuses
+  unsupported effects, indirect calls and ties. A comparator or its helpers
+  may recover an existing element type but cannot establish the first cell
+  type of fresh C storage through a loaded pointer. Provider-specific callback
+  traces and equal-key order cannot be inferred from the sorted result.
 
 ## 1. Boundary and decision
 

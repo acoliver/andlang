@@ -331,8 +331,43 @@ impl Lower {
         match ty {
             .Ptr(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
             .Ref(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
+            .Ptr(r) if self.storage_model() => self.opaque_cast(g, src, b, span, x, pointee, g.tables.refs[r as usize].0),
             _ => Err(self.refuse(span, "a pointer cast that changes what is pointed at")),
         }
+    }
+
+    fn storage_model(self) -> bool {
+        for m in self.models {
+            if m is .Malloc || m is .Realloc || m is .Free || m is .Qsort { return true }
+        }
+        false
+    }
+
+    fn string_model(self) -> bool {
+        for m in self.models {
+            if m is .Strlen || m is .Strcmp || m is .Getenv || m is .Puts { return true }
+        }
+        false
+    }
+
+    /// An erased pointer stays opaque until restored to its original type.
+    fn opaque_cast(mut self, g: Globals, src: Sources, b: Body, span: Span, x: Id[Expr], from: Ty, to: Ty) -> Result[Out, Unsupported] {
+        const erase = to is .Int(.U8)
+        if !erase && !(from is .Int(.U8)) {
+            return Err(self.refuse(span, "a pointer cast that changes what is pointed at"))
+        }
+        const (elem, count) = match from {
+            .Array(i) if erase => (g.tables.arrays[i as usize].0, Some(g.tables.arrays[i as usize].1)),
+            _ => (if erase { from } else { to }, None),
+        }
+        if !g.ffi_safe(src, elem) || !g.ir_is_copy(src, elem) || g.needs_drop(elem) {
+            return Err(self.refuse(span, "an opaque pointer to a non-copy or non-C element"))
+        }
+        const Some((size, _)) = c_layout(g, elem) else { return Err(self.refuse(span, "an unknown C element size")) }
+        if size == 0 { return Err(self.refuse(span, "a zero-width C element")) }
+        const prim = if erase { Prim.Erase(elem, size, count) } else { Prim.Restore(elem, size) }
+        const Some(v) = self.operand(g, src, b, x)? else { return Ok(Out.Never) }
+        Ok(Out.Value(self.compute(prim, [v][..], span, Rule.Intrinsic)))
     }
 
     /// The address of the part at `steps` of `slot`.
@@ -436,11 +471,17 @@ impl Lower {
     }
 
     /// `as_ptr()` or `as_mut_ptr()` of an array or a view: the pointer to
-    /// its first element (emit_intrinsic.and `em_as_ptr`). The text of a
-    /// `str` or a `String` is held as a value, not as bytes at an
-    /// address, so a pointer to it is refused.
+    /// its first element (emit_intrinsic.and `em_as_ptr`). Borrowed text
+    /// has no address except at the C string boundary.
     pub fn as_ptr(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[Out, Unsupported] {
         if args[0] is .Borrow(e) && (b.exprs.get(e).ty is .Str || b.exprs.get(e).ty is .String) {
+            // A literal and std's C string adapters can expose a read-only
+            // buffer. Do not generalize this to arbitrary borrowed text.
+            ref text = b.exprs.get(e)
+            if self.string_model() && (text.kind is .Str(_) || g.is_std(b.file)) {
+                const Some(v) = self.operand(g, src, b, e)? else { return Ok(Out.Never) }
+                return Ok(Out.Value(self.compute(Prim.TextBytes, [v][..], span, Rule.Intrinsic)))
+            }
             return Err(self.refuse(span, "a pointer to the bytes of text"))
         }
         Ok(match self.view_operands(g, src, b, span, args)? {

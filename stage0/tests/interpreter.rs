@@ -512,11 +512,8 @@ fn main() {
     );
 }
 
-/// A foreign function that is not a runtime function declared by `std`
-/// has no model, and a function that calls one is refused by the foreign
-/// function's name: in these programs `main`, so before anything runs. A
-/// program's own declaration of a runtime symbol is not `std`'s, so it is
-/// refused too.
+/// Without a model selection, even a familiar foreign name is refused.
+/// User declarations of runtime symbols cannot grant host bindings.
 #[test]
 fn a_foreign_function_without_a_model_is_refused() {
     const ABS: &str = r#"extern "C" {
@@ -998,3 +995,6 @@ mod test_command;
 
 #[path = "interpreter/powf.rs"]
 mod powf;
+
+#[path = "interpreter/models.rs"]
+mod models;

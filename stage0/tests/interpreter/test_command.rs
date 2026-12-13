@@ -72,3 +72,17 @@ fn listing_failure_preserves_check_diagnostics() {
     assert_eq!(guest.stderr, native.stderr);
     assert!(guest.stdout.is_empty());
 }
+
+#[test]
+fn a_model_is_opt_in_and_reaches_test_workers() {
+    let text = r#"extern "C" { fn abs(x: i32) -> i32 }
+@test
+fn modeled() { assert(unsafe { abs(-2) } == 2) }
+"#;
+    let default = run("abs", text, &[], true);
+    assert!(refused(&default), "{default:?}");
+    assert!(String::from_utf8_lossy(&default.stderr).contains("`abs`, which has no model"));
+    let selected = run("abs", text, &["--model=libc.abs.i32"], true);
+    assert!(selected.status.success(), "{selected:?}");
+    assert!(String::from_utf8_lossy(&selected.stdout).contains("test modeled ... ok"));
+}

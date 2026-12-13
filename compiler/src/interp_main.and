@@ -38,6 +38,7 @@ fn test_prefix(o: Options) -> List[String] {
     var prefix = List[String].new()
     prefix.push("interp".to_string())
     prefix.push("--test".to_string())
+    for m in o.models { prefix.push("--model={m.id()}") }
     if o.release {
         prefix.push("--release".to_string())
     }
@@ -79,7 +80,7 @@ pub fn interp_command(o: Options) -> i32 {
     if !test_case && warned_unported(g, src) {
         return 3
     }
-    var p = lower_program(g, src, bodies[..], main, o.observe is Some(_))
+    var p = lower_program(g, src, bodies[..], main, o.observe is Some(_), o.models[..])
     const problems = validate(p)
     if !problems.is_empty() {
         for m in problems {
