@@ -1,0 +1,11 @@
+// An explicit copy belongs to the caller. Cleanup must precede the print.
+fn promoted() -> String {
+    var local = Arena[String].new()
+    const id = local.add("temporary".to_string())
+    defer println("leaving")
+    local[id].as_str().to_string()
+}
+
+fn main() {
+    println(promoted())
+}

@@ -102,3 +102,10 @@ other structures with many cross-links. The self-hosted compiler uses them.
 `std.mem` provides `size_of[T]()`, `align_of[T]()`, `replace`, `swap`,
 `take_out` (replace with default), `forget`, and in `unsafe` code
 `MaybeUninit[T]`, `alloc`, `dealloc`, `copy_nonoverlapping`.
+
+## Proposal for review
+
+[Scoped regions](../../design/scoped-regions.md) explores explicit
+temporary allocation across types, subject to the ownership proof and
+cost tests in #170. No change to `Arena`, `Id` or default allocation is
+in effect.
