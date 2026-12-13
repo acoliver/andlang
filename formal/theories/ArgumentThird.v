@@ -1,22 +1,8 @@
 From Stdlib Require Import List Arith ZArith Lia.
 From Core0 Require Import Syntax Memory Typing Core2 Core2Typing Core2Soundness Core2Examples
-  ArgumentLoan NestedTake.
+  ArgumentLoan ArgumentArity NestedTake.
 From Core0 Require Core1 Core1Typing Core1Soundness.
 Import ListNotations Core1 Core2 Core2Typing Core2Examples.
-
-(* Membership rather than a particular position: intervening arguments
-   may change facts, but they cannot change the enclosing protection. *)
-Lemma owned_operand_typed T I C P F ps args G e :
-  arguments_type T I C P F ps args G -> In (TakeExpr e) args ->
-  exists U t V, expr_type2 T I C P U e t V.
-Proof.
-  intros Args. induction Args; simpl.
-  - contradiction.
-  - intros [Bad|Later]; [discriminate|auto].
-  - intros [Eq|Later]; [|auto]. subst a.
-    match goal with H : owned_argument _ = Some _ |- _ =>
-      inversion H; subst end. eauto.
-Qed.
 
 (* Every directly nested call taking a mutable first parameter must
    resolve its operand to a place disjoint from every planned lend.
@@ -30,18 +16,11 @@ Theorem nested_change_disjoint T I C P F ps args G L gs g f a rest d t more :
     overlaps p (target g) = false.
 Proof.
   intros Plan Grant Args Member Lookup Params.
-  destruct (owned_operand_typed _ _ _ _ _ _ _ _ _ Args Member) as [U [u [V CallTy]]].
-  inversion CallTy; subst.
-  match goal with N : nth_error T f = Some ?inner,
-                  H : call_plan _ _ _ _ ?inner _ _ _ |- _ =>
-    rewrite Lookup in N; inversion N; subst; inversion H; subst end.
-  match goal with R : reserve _ _ _ _ (parameters _) _ = Some _ |- _ =>
-    rewrite Params in R;
-    destruct (reserve_receiver _ _ _ _ _ _ _ _ R) as [p [via [later [tail [A _]]]]]
-  end.
-  exists p,via. split.
-  - exact (proj1 (authorize_parts _ _ _ _ _ _ A)).
-  - exact (proj1 (argument_protected _ _ _ _ _ _ _ Plan Grant) _ _ _ A).
+  assert (Mut : In ((ByMut,t),Lend a) (combine (parameters d) (Lend a::rest))).
+  { rewrite Params. now left. }
+  destruct (nested_mut_disjoint _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+              Plan Grant Args Member Lookup Mut) as [p [via [Auth Apart]]].
+  exists p,via. split; [exact (proj1 (authorize_parts _ _ _ _ _ _ Auth))|exact Apart].
 Qed.
 
 (* The third argument owns a pair independently of either caller root.

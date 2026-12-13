@@ -23,6 +23,8 @@ theories/Core2Examples.v
 theories/Core2Assumptions.v
 theories/ArgumentLoan.v
 theories/ArgumentLoanAssumptions.v
+theories/ArgumentArity.v
+theories/ArgumentArityAssumptions.v
 theories/NestedTake.v
 theories/NestedTakeAssumptions.v
 theories/ArgumentThird.v
