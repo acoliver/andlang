@@ -987,6 +987,26 @@ borrows it, the control requires its initialization bit to remain set.
 These are comparisons of fact vectors, not a claim that a move from a
 borrowed slot is reachable or that argument evaluation is well typed.
 
+[OperandFrame](theories/OperandFrame.v) proves a stronger result for
+**typed Core2 operands**. Their derivation preserves the number of local
+slots. When the layout base equals the length of the caller prefix, it
+also preserves the initialization facts at every pending place. Nested
+calls add protections without losing the enclosing ones. A move can
+clear a sibling field, but not the protected field itself.
+
+`activation_inputs` derives the final `inputs_ok` from that alignment,
+a successful `call_plan` (including the initial input check) and operand
+typing under the plan's protections. `typed_owned_call` uses this proof
+to discharge the existing rule's final premise. Neither the rule nor the
+checker changes. This preserves static facts, not runtime values.
+
+[CaptureTyped](theories/CaptureTyped.v) checks the generated `forward 1`
+operands with an owned move and a shared lend. Only the move can clear
+the explicit slot. In a separate nested-call pair, the outer reservation
+succeeds in both cases. Moving the sibling field typechecks; moving the
+reserved field fails operand typing for every output frame. These are
+expression and operand judgments, not proofs of the descriptor bodies.
+
 The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.

@@ -160,3 +160,7 @@ theories/CaptureGrants.v
 theories/CaptureGrantsAssumptions.v
 theories/CaptureReady.v
 theories/CaptureReadyAssumptions.v
+theories/OperandFrame.v
+theories/OperandFrameAssumptions.v
+theories/CaptureTyped.v
+theories/CaptureTypedAssumptions.v
