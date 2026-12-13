@@ -341,6 +341,31 @@ This models the ownership choices in the [three-argument case](cases/ownership/R
 It does not translate `String` operations, infer the lend or prove the
 compiler selects this plan.
 
+### Nested calls and validator evidence
+
+[NestedLoans.v](theories/NestedLoans.v) checks the same conflict in
+[GraphNested.validate4](theories/GraphNested.v). For an expression
+accepted under pending loans, `descendant_compatible` proves that
+each grant planned for a call anywhere inside its expression arguments
+is compatible with every original pending loan. The proof follows
+argument evaluation through any number of nested calls. It does not
+descend into function bodies.
+
+In `ThreeSlots`, the graph evaluates `read(&x, e, 9)` with two initialized
+integer slots. If `e` contains `change(mut x)` anywhere along that path,
+`no_table` rules out acceptance for every choice of function tables,
+entry rows, result shape and final facts. This includes wrapping the
+writer in any number of identity calls, even zero. Changing the target
+to `y` admits the same fixed tables at every wrapper depth and yields
+a graph certificate. With one wrapper, replay from any `(a,b)` returns
+`a` and leaves `(a,8)`.
+
+The graph, entry point and initial facts are fixed independently of
+the evidence. This checks symbolic loans in the validator. It assumes
+the frontend supplied the right calls and passing modes. The integer
+literal stands for an unrelated owned operand, with no string conversion
+or source-checker claim.
+
 ## Indexed loans ([#38](https://github.com/acoliver/andlang/issues/38))
 
 [Core for indexing](theories/Index.v) separates the address used to load

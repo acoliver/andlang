@@ -176,3 +176,5 @@ theories/GraphForward.v
 theories/GraphForwardAssumptions.v
 theories/GraphNested.v
 theories/GraphNestedAssumptions.v
+theories/NestedLoans.v
+theories/NestedLoansAssumptions.v
