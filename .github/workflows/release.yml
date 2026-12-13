@@ -1,0 +1,31 @@
+name: Release
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - andlang.toml
+      - andlang.lock
+      - compiler/**
+      - stage0/std/**
+      - stage0/runtime/**
+      - bootstrap/**
+  workflow_dispatch:
+  schedule:
+    - cron: '13 4 * * *'
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  # Keep the workflow and source pinned to the same reviewed tooling commit.
+  # GitHub validates the maximum permissions even for skipped nested jobs.
+  # Only the tag / schedule publish job uses write access.
+  release:
+    permissions:
+      contents: write
+      actions: read
+    uses: acoliver/andlang-build/.github/workflows/release.yml@2e019837cf3c07404222282276fdc471a5e96f48
+    with:
+      tools_commit: 2e019837cf3c07404222282276fdc471a5e96f48
