@@ -7,7 +7,7 @@ release candidates are public development prereleases, excluded from Latest.
 
 The [release workflow](../.github/workflows/release.yml) pins the build
 driver and reusable workflow to one reviewed andlang-build commit.
-Change all four references together. The source of the compiler, seed,
+Change both references together. The source of the compiler, seed,
 runtime and standard library is the exact event commit. The seed builds
 the Andlang compiler, which builds the tools. The installed tools then
 rebuild the locked compiler workspace, driver and dispatcher twice

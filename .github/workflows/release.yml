@@ -16,13 +16,9 @@ permissions:
 
 jobs:
   # Keep the workflow and source pinned to the same reviewed tooling commit.
-  test:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    uses: acoliver/andlang-build/.github/workflows/release.yml@2d2934dc0b92c089c8c79a0ea1c2d19569c17ac1
-    with:
-      tools_commit: 2d2934dc0b92c089c8c79a0ea1c2d19569c17ac1
+  # GitHub validates the maximum permissions even for skipped nested jobs.
+  # Only the tag / schedule publish job uses write access.
   release:
-    if: github.event_name == 'schedule' || github.event_name == 'push'
     permissions:
       contents: write
     uses: acoliver/andlang-build/.github/workflows/release.yml@2d2934dc0b92c089c8c79a0ea1c2d19569c17ac1
