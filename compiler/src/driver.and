@@ -13,6 +13,7 @@ import self.emit_names.{sanitize}
 /// The command line, as stage0 reads it.
 pub struct Options {
     pub command: String
+    pub model: Model?
     pub file: String
     pub out: String?
     pub observe: String?
@@ -43,6 +44,9 @@ pub struct Options {
     pub test_interp: bool
 }
 
+/// An explicit provider assumption, not a proof, used by the interpreter.
+pub copy enum Model { LibcAbsI32 }
+
 /// What `--lib` builds: an archive for the linker (`--lib` or
 /// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
 pub copy enum LibKind { Static, Shared }
@@ -51,7 +55,7 @@ const COMMANDS: [str; 12] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -62,11 +66,7 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         } else if a.starts_with("--contracts=") {
             contracts_option(mut o, a)?
         } else if a == "-o" {
-            if k >= args.len() {
-                return Err("`-o` needs a path".to_string())
-            }
-            o.out = Some(args[k].clone())
-            k += 1
+            output_option(mut o, args, mut k)?
         } else if a == "--observe" || a == "--alternative" {
             observation_option(mut o, a, args, mut k)?
         } else if a == "--at" || a == "--source" {
@@ -83,6 +83,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.units = true
         } else if a == "--test" {
             o.test = true
+        } else if a == "--model" || a.starts_with("--model=") {
+            model_option(mut o, a)?
         } else if format_option(a) is Some(f) {
             o.format = f
         } else if a == "--" {
@@ -108,6 +110,31 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         Some(msg) => Err(msg),
         None => Ok(o),
     }
+}
+
+fn output_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() {
+        return Err("`-o` needs a path".to_string())
+    }
+    o.out = Some(args[k].clone())
+    k += 1
+    Ok(())
+}
+
+/// An explicit premise, never inferred from a guest declaration.
+fn model_option(mut o: Options, option: str) -> Result[(), String] {
+    if o.model is Some(_) {
+        return Err("duplicate `--model`".to_string())
+    }
+    if option == "--model" || option == "--model=" {
+        return Err("`--model` needs a value as `--model=NAME`".to_string())
+    }
+    const name = option[8..option.len()]
+    o.model = Some(match name {
+        "libc.abs.i32" => Model.LibcAbsI32,
+        _ => return Err("unknown model `{name}`"),
+    })
+    Ok(())
 }
 
 /// The format an `--error-format` option names (`--format=json` is
@@ -168,6 +195,19 @@ fn facts_option(mut o: Options, option: str, args: [String], mut k: usize) -> Re
     Ok(())
 }
 
+/// Whether the named assumption is valid with the command and other options.
+fn model_usage_problem(o: Options, command: str) -> String? {
+    if o.model is None { return None }
+    if command != "interp" && command != "core" {
+        return Some("`--model=libc.abs.i32` applies only to interp and core".to_string())
+    }
+    if o.test { return Some("`--model=libc.abs.i32` cannot be combined with `--test`".to_string()) }
+    if o.observe is Some(_) || o.alternative is Some(_) {
+        return Some("`--model=libc.abs.i32` cannot be combined with observation".to_string())
+    }
+    None
+}
+
 /// What is wrong with the options as a whole, if anything.
 fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.command.is_empty() {
@@ -180,6 +220,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("no source file given".to_string())
     }
     const c = o.command.as_str()
+    if model_usage_problem(o, c) is Some(msg) {
+        return Some(msg)
+    }
     if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
         return Some("`--at` and `--source` apply only to facts".to_string())
     }

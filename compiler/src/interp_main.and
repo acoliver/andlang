@@ -9,6 +9,7 @@ import self.globals.{new_globals}
 import self.body.{Body}
 import self.check_main.{program_sources, owned, warned_unported}
 import self.core.{dump_core}
+import self.core_host.{libc_abs_target}
 import self.core_lower.{lower_program}
 import self.core_check.{validate}
 import self.interp.{run_core, INVALID_CORE}
@@ -79,7 +80,11 @@ pub fn interp_command(o: Options) -> i32 {
     if !test_case && warned_unported(g, src) {
         return 3
     }
-    var p = lower_program(g, src, bodies[..], main, o.observe is Some(_))
+    const libc_abs = match o.model {
+        Some(.LibcAbsI32) => libc_abs_target(g, src),
+        None => None,
+    }
+    var p = lower_program(g, src, bodies[..], main, o.observe is Some(_), libc_abs)
     const problems = validate(p)
     if !problems.is_empty() {
         for m in problems {

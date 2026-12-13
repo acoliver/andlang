@@ -45,7 +45,7 @@ enum Interpreted {
     /// Same output and status as the compiled program and the fixture.
     Same,
     /// Refused as not yet ported (`refused`).
-    Pending,
+    Pending(PathBuf),
     /// Still running at `INTERP_LIMIT` and stopped: no result to compare.
     TimedOut(String),
     Differs(String),
@@ -64,6 +64,10 @@ fn refused(out: &std::process::Output) -> bool {
 /// engines must give the fixture's output and status unless refused,
 /// and exactly the same bytes as each other ([sem.diff]).
 fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
+    interpret_with_model(p, cache, None)
+}
+
+fn interpret_with_model(p: &Path, cache: &Path, model: Option<&str>) -> Option<Interpreted> {
     let h = fixtures::headers(p).unwrap_or_else(|e| panic!("{}: {e}", fixtures::rel(p)));
     if !fixtures::applies_at(&h, fixtures::SELF_HOSTED) {
         return None;
@@ -74,6 +78,10 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
         c
     };
     let mut interpreted = command();
+    if let Some(option) = model {
+        assert!(!h.test_command, "model assumptions do not apply to tests");
+        interpreted.arg(option).env("CC", "/nonexistent/andlang-no-cc");
+    }
     let (guest, native) = if h.test_command {
         interpreted.arg("--interp").env("CC", "/nonexistent/andlang-no-cc");
         ("test", "test")
@@ -86,7 +94,7 @@ fn interpret_fixture(p: &Path, cache: &Path) -> Option<Interpreted> {
         Err(e) => return Some(Interpreted::Differs(format!("{}: {e}", fixtures::rel(p)))),
     };
     if refused(&interp) {
-        return Some(Interpreted::Pending);
+        return Some(Interpreted::Pending(p.to_path_buf()));
     }
     let rel = fixtures::rel(p);
     if let Err(e) = fixtures::check_output(&interp, &h) {
@@ -132,7 +140,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     let mut results = par_map(&programs, |p| interpret_fixture(p, &cache));
     let rerun = watchdog::rerun_alone(&mut results, &cache);
     let same = results.iter().filter(|r| matches!(r, Interpreted::Same)).count();
-    let pending = results.iter().filter(|r| matches!(r, Interpreted::Pending)).count();
+    let pending = results.iter().filter(|r| matches!(r, Interpreted::Pending(_))).count();
     let differ: Vec<&String> =
         results.iter().filter_map(|r| if let Interpreted::Differs(d) = r { Some(d) } else { None }).collect();
     let mut slow: Vec<&str> = results
@@ -149,6 +157,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
     assert_eq!(same + pending + slow.len(), 567, "applicable run fixtures");
     assert_eq!(same, 560, "run fixtures identical when interpreted");
+    models::compare_refusals(&results, &cache);
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -510,64 +519,6 @@ fn main() {
         (interp.status.code(), fixtures::show(&interp.stdout), fixtures::show(&interp.stderr)),
         "compiled, interpreted"
     );
-}
-
-/// A foreign function that is not a runtime function declared by `std`
-/// has no model, and a function that calls one is refused by the foreign
-/// function's name: in these programs `main`, so before anything runs. A
-/// program's own declaration of a runtime symbol is not `std`'s, so it is
-/// refused too.
-#[test]
-fn a_foreign_function_without_a_model_is_refused() {
-    const ABS: &str = r#"extern "C" {
-    fn abs(x: i32) -> i32
-}
-
-fn main() {
-    println("{unsafe { abs(-3) }}")
-}
-"#;
-    const FOREIGN_VALUE: &str = r#"extern "C" {
-    fn unmodeled_probe() -> i32
-}
-
-fn main() {
-    const callback = unmodeled_probe
-    println("{callback()}")
-}
-"#;
-    const RUNTIME_SYMBOL: &str = r#"// A program's own declaration of a runtime symbol is not `std`'s.
-extern "C" {
-    fn and_rt_stream_flush(fd: i32) -> i32
-}
-
-fn main() {
-    println("{unsafe { and_rt_stream_flush(1) }}")
-}
-"#;
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-foreign");
-    std::fs::create_dir_all(&dir).unwrap();
-    for (name, text, symbol) in [
-        ("foreign_abs", ABS, "abs"),
-        ("foreign_value", FOREIGN_VALUE, "unmodeled_probe"),
-        ("foreign_runtime_symbol", RUNTIME_SYMBOL, "and_rt_stream_flush"),
-    ] {
-        let program = dir.join(format!("{name}.and"));
-        std::fs::write(&program, text).unwrap();
-        let out = Command::new(compiler())
-            .current_dir(fixtures::root())
-            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
-            .args(["interp", "--error-format=short"])
-            .arg(&program)
-            .output()
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(3), "{name}: {stderr}");
-        assert!(out.stdout.is_empty(), "{name}: {}", fixtures::show(&out.stdout));
-        let expected =
-            format!("not yet ported: interpreting the foreign function `{symbol}`, which has no model");
-        assert!(stderr.starts_with(&expected), "{name}: {stderr}");
-    }
 }
 
 const REFUSAL_REACHED: &str = r#"fn one() -> i32 { 1 }
@@ -995,3 +946,6 @@ mod watchdog;
 
 #[path = "interpreter/test_command.rs"]
 mod test_command;
+
+#[path = "interpreter/models.rs"]
+mod models;

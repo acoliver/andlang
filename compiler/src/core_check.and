@@ -124,6 +124,9 @@ fn validate_prim(p: CoreProgram, at: str, prim: Prim, inputs: usize, mut problem
         .Host(h) if inputs != h.arity() => {
             problems.push("{at}: {h.symbol()} with {inputs} arguments")
         },
+        .LibcAbsI32 if inputs != 1 => {
+            problems.push("{at}: model.libc.abs.i32 with {inputs} arguments")
+        },
         .StaticAddr(k) if k as usize >= p.statics.len() => {
             problems.push("{at}: static {k} of {p.statics.len()} statics")
         },

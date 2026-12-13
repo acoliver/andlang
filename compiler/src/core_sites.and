@@ -51,6 +51,8 @@ pub fn prim_check(prim: ref Prim) -> CheckKind? {
         .Range(..) | .TextRange(..) => Some(CheckKind.Range),
         .Text(name) => if name == "ByteAt" || name == "ToDigit" || name == "StringTruncate" { Some(CheckKind.Text) } else { None },
         .Raw(name) => if name == "MemAlloc" || name == "MemRealloc" { Some(CheckKind.Alloc) } else { None },
+        // `abs(INT_MIN)` is undefined behavior, not a guest panic site.
+        .LibcAbsI32 => None,
         .Print | .Println | .Eprint | .Eprintln | .Compare(_) | .Not | .Format | .Build | .Variant(_) | .IsVariant(_) | .Repeat(_) | .Field(_) | .Element | .Count | .Split | .Bytes | .FloatArith(..) | .FloatNeg | .Spec(..) | .Debug(_) | .ContractsOn(_) | .Chars | .CharStarts | .Lines | .Convert(..) | .StaticAddr(_) | .Host(_) | .FnValue(_) | .ConvertFloat(_) | .FloatMethod(..) | .VariantIndex | .FromTag => None,
     }
 }

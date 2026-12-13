@@ -234,8 +234,21 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
     status
 }
 
+fn has_model_option(args: [String]) -> bool {
+    for a in args {
+        if a.as_str() == "--model" || a.as_str().starts_with("--model=") {
+            return true
+        }
+    }
+    false
+}
+
 fn main() {
     const args = env.args()
+    if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") && has_model_option(args[2..args.len()]) {
+        eprintln("andlang: `--model=libc.abs.i32` applies only to interp and core\n\n{USAGE}")
+        process.exit(2)
+    }
     if args.len() >= 2 && args[1].as_str() == "fmt" {
         process.exit(fmt.fmt_command(args[2..args.len()]))
     }

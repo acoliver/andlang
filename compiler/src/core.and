@@ -188,6 +188,8 @@ pub copy enum Prim {
     /// an allocation also takes the element's size in bytes, which only
     /// decides when a capacity overflows ([mem.manual]).
     Raw(ref(static) str),
+    /// A call of ISO C `abs` under the explicit 32-bit-`int` model.
+    LibcAbsI32,
     /// A call of a function of the runtime (`HostFn`), with its arguments
     /// as the foreign declaration has them; text passed as a pointer and
     /// a length is the text and the length.
@@ -248,6 +250,7 @@ impl Prim {
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
             .StaticAddr(k) => "static_addr.{k}",
             .Raw(n) => "raw.{n}",
+            .LibcAbsI32 => "model.libc.abs.i32".to_string(),
             .Host(h) => "host.{h.symbol()}",
             .FnValue(f) => "fn_value.f{f}",
             .ConvertFloat(t) => match t {

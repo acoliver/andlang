@@ -79,6 +79,14 @@ and `--contracts` apply to the test program. An unsupported operation
 stops the run with status 3 and names the test and the refusal, rather
 than counting it as a test failure or an expected panic.
 
+The self-hosted `andlang interp --model=libc.abs.i32 FILE` assumes that
+eligible direct calls resolve to ISO C `abs` with a 32-bit `int`.
+`andlang core --model=libc.abs.i32 FILE` shows the named operation.
+This [conditional model](executable-core.md) does not invoke the host
+symbol. Omit the option to retain the default named refusal. Unknown or
+duplicate models, other commands, `--test` and observation options are
+usage errors (status 2) when selecting a model.
+
 `andlang check FILE` runs the same front end as `emit-c`, including flow
 and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
 A library package ([pkg.manifest]) is checked from `src/lib.and` and needs

@@ -3,9 +3,10 @@
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
 in slices. **Progress: 560 of the 567 applicable run fixtures** give the
-same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 7 are refused, and none
-of the others differs. The count includes the six `andlang test`
+same output, status and panic text interpreted as compiled by default;
+7 are refused and none differs. One more matches under the explicit
+`libc.abs.i32` premise. `stage0/tests/interpreter.rs` and its `models`
+module pin the default and conditional counts separately. The count includes the six `andlang test`
 fixtures, compared with `test --interp`. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
@@ -144,8 +145,8 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: of the 7 refused, 6 name a C library function
-that a fixture declares itself and that has no model yet (`abs` twice,
+the form it stopped at: of the 7 refused by default, 6 name a C library
+function the fixture declares without an active model (`abs` twice,
 `strlen`, `ldexp`, `div`, `qsort`); the other is `powf` of an `f32`
 (below). An `extern "C" fn` with an Andlang body can be held and called
 as a Core function with no environment. This does not call native code:
@@ -184,13 +185,30 @@ are copied into an allocation of the program's, counted like any other,
 and the runtime's buffer is freed at once. `and_rt_cstr_len` is the one
 binding done in the interpreter's own memory, since its argument is a
 pointer into it. The process id is the interpreter's own, which is the
-process the program runs in. Any other foreign function, including a
-program's own declaration of a runtime symbol, has no model, and a
-function that calls one is refused by its name; a test pins that. An
+process the program runs in. By default, any other foreign function,
+including a program's own declaration of a runtime symbol, is refused
+by name; a test pins that. An
 error a binding reports carries the operating system's code and message,
 so that path is compared with the compiled program in a test and is not
 a fixture. `and_rt_stream_flush` is bound and has no mutant: through a
 pipe that is flushed at exit, nothing a test can see depends on it.
+
+The self-hosted `interp` and `core` commands accept `--model=libc.abs.i32`.
+The caller assumes the linked provider is ISO C `abs(int)` with a 32-bit
+two's-complement `int` and no interposition. This is **tested, not proved**.
+The option selects a unique checked user declaration of `abs` in an
+`extern "C"` block with one ordinary `i32` parameter and an `i32` result.
+A user `@link`, an `@export("abs")` or competing declarations disable the
+model. Neither `@safe` nor the symbol name enables it. Only direct calls
+are eligible; taking a foreign function value still refuses.
+
+Core names the operation `model.libc.abs.i32`, not a host binding. The
+interpreter takes the magnitude without calling C. An unrepresentable
+result (`abs(INT_MIN)`) stops as undefined behavior. No model is accepted
+for tests or observations: the evidence format cannot yet carry a foreign
+premise. The differential harness retries the default refusals separately
+under this premise. `cfg_items.and` then matches; `pointers.and` still
+requires `strlen` and allocator support. No fixture gets a different rule.
 
 A refusal is by function. A function with a form the interpreter does
 not run yet is lowered to a function with the same parameters and one
