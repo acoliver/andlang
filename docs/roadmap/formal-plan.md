@@ -302,6 +302,8 @@ reason.
 
 ## 6. The v0.9 specification subset
 
+> **Proposed for 0.9** · [Sparquic #147](sparquic-frames.md). Use a QUIC byte codec for the proposed cross-package buffer preservation test.
+
 Decided 2026-12-11 on [#102](https://github.com/acoliver/andlang/issues/102).
 None of it starts ahead of v0.2's gates 1 to 3.
 
