@@ -38,3 +38,16 @@ check: all
 
 check-pilot:
 	@$(MAKE) check SOURCES="$(filter pilot/%,$(SOURCES))" MODULES="$(filter ContractPilot.%,$(MODULES))"
+
+# Opt-in measurements only. Do not add these to 'check' or ordinary builds.
+.PHONY: pilot-census pilot-cost
+pilot-census:
+	@test -n "$(ANDC)" || { echo 'supply ANDC=/path/to/self-hosted-compiler' >&2; exit 2; }
+	@cd .. && python3 formal/pilot/report.py "$(abspath $(ANDC))" --check formal/pilot/report.json --check-rocq formal/pilot/ReportAssumptions.v
+	@cd .. && "$(abspath $(ANDC))" run --error-format=short formal/pilot/census.and
+
+# Bash provides time -p even on hosts without a separate time executable.
+# Print sizes only after a successful forced replay. Exclude stale modules.
+pilot-cost:
+	@bash -c 'time -p "$$@"' _ "$(MAKE)" check-pilot
+	@wc -c $(patsubst %.v,%.vo,$(filter pilot/%,$(SOURCES)))
