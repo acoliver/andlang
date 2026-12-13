@@ -37,6 +37,7 @@ Its proof obligations are proposals, separate from the adopted ledger.
 | What are we trying to prove? | Theorem ledger, `formal-verification.md` §1.3; coverage matrix, `formal-plan.md` §3 |
 | What can be proved, and when? | The First evidence / Stable columns of the coverage matrix; the claims ruled out for 1.0 in `formal-plan.md` §3 |
 | What is proved today? | `formal/README.md` (per theory, with exact theorems); `formal/pilot/Report.md` (the lexer pilot's rows) |
+| How could the compiler represent ownership tables? | [Andlang evidence prototype](ownership-evidence.md) |
 | What is the evidence rule? | D028 §2.3 in `formal-plan.md`: proved only by independent replay; refuted/weak only by a run witness |
 | What is the report vocabulary? | D028 §2.7 in `formal-plan.md`; the pilot fixes its machine-readable spelling in `formal/pilot/Report.md` |
 | What precedes exist for each property? | [`contract-research.md`](contract-research.md), and the survey table below |
