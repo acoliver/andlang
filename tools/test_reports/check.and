@@ -1,0 +1,62 @@
+// Run from the repository root with a self-hosted compiler as argv[1].
+import std.env
+import std.process.{Command, Output}
+
+fn run(compiler: str, interp: bool, format: str, file: str, filter: str, code: i32) -> Output {
+    var cmd = Command.new(compiler).arg("test").arg("--error-format=short")
+    if interp { cmd = cmd.arg("--interp") }
+    if !format.is_empty() { cmd = cmd.arg(format) }
+    cmd = cmd.arg(file)
+    if !filter.is_empty() { cmd = cmd.arg("--").arg(filter) }
+    const out = cmd.output().unwrap()
+    assert(out.status.code() == Some(code))
+    out
+}
+
+const JSON: str = "--test-format=json"
+const XML: str = "--test-format=junit"
+const MIXED: str = "tests/run/test/test_functions.and"
+const ONE: str = "tests/run/test/single_test.and"
+const ESCAPE: str = "tools/test_reports/escaping.and"
+
+fn completed(compiler: str, interp: bool) {
+    const text = run(compiler, interp, "", ONE, "", 0)
+    assert_eq(text.stdout.as_str(), "running 1 test\ntest only ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out\n")
+    const json = run(compiler, interp, JSON, MIXED, "", 1)
+    assert(json.stdout.as_str().contains("\"name\":\"overflow_panics\",\"passed\":true"))
+    assert(json.stdout.as_str().contains("\"name\":\"does_not_panic\",\"passed\":false"))
+    assert(json.stdout.as_str().ends_with("\"passed\":4,\"failed\":3,\"filtered_out\":0\}\n"))
+    const xml = run(compiler, interp, XML, MIXED, "", 1)
+    assert(xml.stdout.as_str().contains("tests=\"7\" failures=\"3\""))
+    assert(xml.stdout.as_str().contains("<failure message=\"expected panic"))
+    assert(xml.stdout.as_str().ends_with("</testsuite>\n"))
+    const some = run(compiler, interp, JSON, "tests/run/test/filter.and", "square", 0)
+    assert(some.stdout.as_str().ends_with("\"passed\":2,\"failed\":0,\"filtered_out\":1\}\n"))
+    const empty = run(compiler, interp, XML, "tests/run/hello.and", "", 0)
+    assert(empty.stdout.as_str().contains("tests=\"0\" failures=\"0\""))
+    const j = run(compiler, interp, JSON, ESCAPE, "", 1)
+    assert(j.stdout.as_str().contains("<&>\\\"\\t\\\\\\u0001\\n"))
+    const x = run(compiler, interp, XML, ESCAPE, "", 1)
+    assert(x.stdout.as_str().contains("&lt;&amp;&gt;&quot;\t\\�"))
+}
+
+fn main() {
+    const args = env.args()
+    assert_eq(args.len(), 2)
+    const compiler = args[1].as_str()
+    completed(compiler, false)
+    completed(compiler, true)
+    for format in [JSON, XML] {
+        const miss = run(compiler, false, format, ONE, "missing", 1)
+        assert(miss.stdout.is_empty() && miss.stderr.as_str().contains("no test matches"))
+        const refusal = run(compiler, true, format, "tools/test_reports/refusal.and", "", 3)
+        assert(refusal.stdout.is_empty() && refusal.stderr.as_str().contains("while interpreting test"))
+        const wrong = Command.new(compiler).arg("check").arg(format).arg(ONE).output().unwrap()
+        assert(wrong.status.code() == Some(2))
+        const twice = Command.new(compiler).arg("test").arg(JSON).arg(format).arg(ONE).output().unwrap()
+        assert(twice.status.code() == Some(2))
+    }
+    const invalid = run(compiler, false, "--test-format=bad", ONE, "", 2)
+    assert(invalid.stdout.is_empty())
+    println("test report controls passed")
+}

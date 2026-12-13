@@ -79,6 +79,26 @@ and `--contracts` apply to the test program. An unsupported operation
 stops the run with status 3 and names the test and the refusal, rather
 than counting it as a test failure or an expected panic.
 
+The self-hosted `test` command also accepts `--test-format=json` or
+`--test-format=junit` with either runner. The existing `--format=json`
+alias for `--error-format=json` continues to select diagnostics on stderr.
+With no report option the transcript is unchanged.
+
+- JSON emits one object per line with `version` 1. A `test` record has
+  `name` and boolean `passed`. Failures include `reason`, `stdout` and
+  `stderr`. The final `summary` record has integer `passed`, `failed` and
+  `filtered_out`. The discriminator is `type`.
+- JUnit emits one XML `testsuite` with counts for selected cases only.
+  Each failing `testcase` includes a `failure` with its reason and captured
+  output. XML 1.0 forbidden characters become U+FFFD.
+
+A machine report is written to stdout only after all selected tests
+finish. A failed test still produces a report and exit 1. A filter miss
+or interpreter refusal has no machine report and keeps its usual status.
+Run `./andlang3 run tools/test_reports/check.and -- ./andlang3` to exercise
+both runners. Inspired by [Albite's test reporting](https://github.com/albite-lang/albite/blob/01d1024/CHANGELOG.md)
+from Spinning Cat Studios.
+
 The self-hosted `andlang interp --model=libc.abs.i32 FILE` assumes that
 eligible direct calls resolve to ISO C `abs` with a 32-bit `int`.
 `andlang core --model=libc.abs.i32 FILE` shows the named operation.

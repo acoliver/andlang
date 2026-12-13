@@ -159,7 +159,7 @@ pub fn exec_command(o: Options) -> i32 {
     }
     if o.command.as_str() == "test" {
         const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
-        return match run_tests(exe.as_str(), [][..], filter) {
+        return match run_tests(exe.as_str(), [][..], filter, o.test_format) {
             Ok(status) => status,
             Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe.as_str()),
         }
