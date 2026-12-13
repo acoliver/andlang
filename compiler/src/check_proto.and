@@ -4,8 +4,7 @@
 //
 //     { var it = coll.iter(); loop { match it.next() { Some(x) => body, _ => break } } }
 //
-// An iterator is iterated directly; `mut` uses `iter_mut`. E0401 and
-// E0703 for a type that cannot be iterated are not ported.
+// An iterator is iterated directly; `mut` uses `iter_mut`.
 
 import self.ast.{Expr as AstExpr, Pat as AstPat, Block as AstBlock, Ident, Span, ParamMode, BinOp}
 import self.types.{Ty, IntTy}
@@ -15,7 +14,22 @@ import self.check_user_calls.{Recv}
 import self.const_expr.{cexpr}
 import self.value.{wide}
 
+fn iteration_method(mode: ParamMode) -> (str, str) {
+    match mode {
+        .Borrow => ("iter", "iterable"),
+        .Mut => ("iter_mut", "iterable_mut"),
+        .Take => ("into_iter", "into_iterator"),
+    }
+}
+
 impl Globals {
+    fn iteration_trait(self, src: Sources, role: str) -> String {
+        match self.lang.get(role.to_string()) {
+            Some(.Trait(id)) => self.trait_decl_name(src, id),
+            _ => role.to_string(),
+        }
+    }
+
     /// Method `name` of `t` if it is the method of the library trait with
     /// role `role`.
     fn std_trait_method(mut self, src: Sources, t: Ty, name: str, role: str) -> (u32, List[(u32, Ty)])? {
@@ -55,7 +69,11 @@ impl Globals {
         const next = match self.std_trait_method(src, it_ty, "next", "iterator") {
             Some((nf, nknown)) => self.call_known(src, nf, nknown[..], Some(Recv.Place(local_place(it), it_ty)), sspan, [][..], sspan),
             None => {
-                self.unported("E0703 for a `for` iterator")
+                const (method, role) = iteration_method(mode)
+                const tr = self.iteration_trait(src, role)
+                const msg = "`{self.show_ty(src, it_ty)}` does not implement `Iterator`"
+                const help = "the `{method}` of an `{tr}` implementation must be an iterator"
+                self.error_help("E0703", self.body.file, sspan, take msg, help.as_str())
                 return self.error_expr(span)
             },
         }
@@ -131,11 +149,7 @@ impl Globals {
     /// The loop's iterator: `iter()` or `iter_mut()` by `mode`, or the
     /// iterator itself.
     fn protocol_iter(mut self, src: Sources, take recv: Recv, rt: Ty, mode: ParamMode, span: Span) -> Id[Expr]? {
-        const (method, role) = match mode {
-            .Borrow => ("iter", "iterable"),
-            .Mut => ("iter_mut", "iterable_mut"),
-            .Take => ("into_iter", "into_iterator"),
-        }
+        const (method, role) = iteration_method(mode)
         const is_iterator = !(mode is .Mut) && self.std_trait_method(src, rt, "next", "iterator") is Some(_)
         var r = recv
         if self.std_trait_method(src, rt, method, role) is Some((f, known)) {
@@ -143,11 +157,7 @@ impl Globals {
         }
         if !is_iterator {
             const msg = "cannot iterate over `{self.show_ty(src, rt)}` with `for`"
-            // The trait is named as the library declares it.
-            const tr = match self.lang.get(role.to_string()) {
-                Some(.Trait(id)) => self.trait_decl_name(src, id),
-                _ => role.to_string(),
-            }
+            const tr = self.iteration_trait(src, role)
             const help = match mode {
                 .Borrow => "implement `Iterable` (or `Iterator`) for the type".to_string(),
                 .Mut => "`for ... in mut` needs an implementation of `{tr}`",

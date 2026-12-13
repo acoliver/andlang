@@ -55,6 +55,15 @@ impl Globals {
         }
     }
 
+    fn not_a_pointer(mut self, src: Sources, t: Ty, span: Span) {
+        if self.resolve(t) is .Error {
+            return
+        }
+        const msg = "`*` dereferences raw pointers, not `{self.show_ty(src, t)}`"
+        const help = "boxes and borrows are dereferenced automatically: use `b.field`, `b.method()` or `b.get()`"
+        self.error_help("E0401", self.body.file, span, take msg, help)
+    }
+
     /// `*operand` as a value.
     pub fn deref_expr(mut self, src: Sources, operand: Id[AstExpr], span: Span) -> Id[Expr] {
         if self.is_place_expr(src, operand) {
@@ -71,7 +80,8 @@ impl Globals {
                 self.add_expr(ExprKind.Deref(v), inner, span)
             },
             None => {
-                self.unported("`*` of a value that is not a raw pointer")
+                const t = self.ty_of(v)
+                self.not_a_pointer(src, t, span)
                 self.error_expr(span)
             },
         }
@@ -87,7 +97,7 @@ impl Globals {
                 Some((p, inner))
             },
             None => {
-                self.unported("`*` of a place that is not a raw pointer")
+                self.not_a_pointer(src, t, span)
                 None
             },
         }

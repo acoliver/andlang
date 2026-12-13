@@ -277,8 +277,14 @@ impl Globals {
             self.fns[i].generics.push(h)
         }
         for b in decl.outer_bounds {
-            const msg = "`{b.name.name}` is not a generic parameter of this item"
-            self.error("E0305", d.file, b.name.span, take msg)
+            if self.env_lookup(b.name.name.as_str()) is Some(.Param(_)) {
+                const msg = "a `where` bound on the impl's parameter `{b.name.name}` for one method is not yet supported by stage0"
+                const help = "put the method in its own impl block: `impl[{b.name.name}: ...] ...`"
+                self.error_help("E0200", d.file, b.name.span, take msg, help.as_str())
+            } else {
+                const msg = "`{b.name.name}` is not a generic parameter of this item"
+                self.error("E0305", d.file, b.name.span, take msg)
+            }
         }
         self.pop_env(mark)
     }

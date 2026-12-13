@@ -202,30 +202,41 @@ fn float_fn(m: str) -> FloatFn? {
 
 impl Globals {
     /// A float method that is not a library or trait method (stage0's
-    /// `float_call`). E0403, E0404, E0402 and E0430 are not ported.
+    /// `float_call`).
     pub fn float_call(mut self, src: Sources, recv: Id[Expr], name: Ident, args: [Arg], span: Span) -> Id[Expr] {
-        const f = match float_fn(name.name.as_str()) {
+        const rt = self.ty_of(recv)
+        const m = name.name.as_str()
+        const f = match float_fn(m) {
             Some(f) => f,
             None => {
-                self.unported("E0403 for a float method")
+                const msg = "the type `{self.show_ty(src, rt)}` has no method `{m}`"
+                if m == "powi" || m == "powf" || m == "to_string" || m == "parse" {
+                    self.error_help("E0403", self.body.file, name.span, take msg, "`{m}` is not yet supported by stage0".as_str())
+                } else {
+                    self.error("E0403", self.body.file, name.span, take msg)
+                }
+                self.skip_args(src, Some(args))
                 return self.error_expr(span)
             },
         }
-        const rt = self.ty_of(recv)
         if !(self.resolve(rt) is .Float(_)) {
-            self.unported("E0404 for a float method of a literal")
+            const at = self.body.exprs.get(recv).span
+            const msg = "the float type of this value must be known to call a method"
+            self.error_help("E0404", self.body.file, at, msg.to_string(), "add a suffix such as `2.0f64`, or give the value a type")
             return self.error_expr(span)
         }
         if args.len() != f.arity {
-            self.unported("E0402 for a float method")
+            self.skip_args(src, Some(args))
+            const s = if f.arity == 1 { "" } else { "s" }
+            const w = if args.len() == 1 { "was" } else { "were" }
+            self.error("E0402", self.body.file, span, "`{m}` takes {f.arity} argument{s} but {args.len()} {w} given")
             return self.error_expr(span)
         }
         var vals = List[Id[Expr]].new()
         vals.push(recv)
         for a in args {
-            if a.label is Some(_) {
-                self.unported("E0430 for a float method")
-                return self.error_expr(span)
+            if a.label is Some(l) {
+                self.error("E0430", self.body.file, l.span, "argument label `{l.name}` does not match a parameter")
             }
             const v = self.expr(src, a.value)
             const _ = self.coerce(src, self.ty_of(v), rt, cexpr(src, self.body.file, a.value).span)

@@ -1,0 +1,18 @@
+// spec: unsafe.ptr, types.conv
+// since: v0.09
+// expect-error: E0401 at 13:15
+// expect-error: E0401 at 14:15
+// expect-error: E0305 at 15:16
+// expect-error: E0401 at 16:15
+// expect-error: E0401 at 17:15
+// no-other-diagnostics
+// An unresolved operand already has an error. Check both places and values.
+fn main() {
+    const n = 1i32
+    const p = std.ptr.addr_of(n)
+    const _ = *n
+    const _ = *(n + 1)
+    const _ = *missing
+    const _ = p as f64
+    const _ = p as! usize
+}

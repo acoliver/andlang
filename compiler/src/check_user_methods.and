@@ -91,7 +91,9 @@ impl Globals {
         const is_expect = name.name.as_str() == "expect" && prelude
         if !is_float && !is_expect {
             if self.resolve(r) is .Str {
-                self.unported("methods of `str` called here")
+                self.skip_args(src, Some(args))
+                const help = "stage0 supports `len`, `is_empty` and `byte_at`; the rest arrive in v0.06"
+                self.error_help("E0403", self.body.file, name.span, "`str` has no method `{name.name}`", help)
             } else if prelude {
                 self.missing_prelude_method(src, r, name, args)
             } else {

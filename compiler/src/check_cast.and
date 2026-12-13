@@ -50,7 +50,7 @@ impl Globals {
         var v = self.expr(src, inner)
         const tt = self.resolve_type(src, self.body.file, target, self.body.self_ty)
         if self.resolve(self.ty_of(v)) is .Ptr(_) || tt is .Ptr(_) {
-            return self.pointer_cast(v, tt, kind, span)
+            return self.pointer_cast(src, v, tt, kind, span)
         }
         while self.resolve(self.ty_of(v)) is .Ref(_) {
             v = self.deref_value(v)
@@ -189,9 +189,9 @@ impl Globals {
 
     /// `as` between pointers, from a borrow to a pointer, and (unsafe)
     /// between pointers and `usize`/`isize`.
-    fn pointer_cast(mut self, v: Id[Expr], tt: Ty, kind: CastKind, span: Span) -> Id[Expr] {
+    fn pointer_cast(mut self, src: Sources, v: Id[Expr], tt: Ty, kind: CastKind, span: Span) -> Id[Expr] {
         if !(kind is .Lossless) {
-            self.unported("E0401 for a pointer cast")
+            self.error("E0401", self.body.file, span, "pointers are converted with `as`".to_string())
             return self.error_expr(span)
         }
         const s = self.resolve(self.ty_of(v))
@@ -219,7 +219,9 @@ impl Globals {
             _ => false,
         }
         if !ok {
-            self.unported("E0401 for a pointer cast")
+            const msg = "cannot convert `{self.show_ty(src, self.ty_of(v))}` to `{self.show_ty(src, tt)}` with `as`"
+            const help = "`as` converts between pointer types, from a borrow to a pointer, and (unsafe) between pointers and `usize`"
+            self.error_help("E0401", self.body.file, span, take msg, help)
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.PtrCast(v), tt, span)
