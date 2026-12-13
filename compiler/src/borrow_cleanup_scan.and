@@ -5,9 +5,9 @@
 // `crosses_registered_defer`, `scan_crossed_loop_defers`; cfg.rs
 // `register_result_place`, `cleanup_use`).
 
-import self.ir.{Expr, Block, Stmt, copy_place}
+import self.ir.{Place, Expr, Block, Stmt, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_types.{ReachingView, LiveUse, live_add, live_remove}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, JumpArm, CleanupPath, parts_have_exits}
 import self.borrow_evidence.{InputUse}
 
@@ -143,6 +143,7 @@ impl Globals {
         for d in self.scope_defers(s) {
             self.bw.enclosing_defers.push(d)
         }
+        const reaching_depth = self.bw.reaching.len()
         var stmts = self.take_stmts(s.block)
         var k = s.end
         while k > s.start && !self.bw.reported {
@@ -162,12 +163,92 @@ impl Globals {
                 // What follows is not certain to be reached from here.
                 self.bw.pending_view_uses.truncate(use_depth)
             }
+            self.reaching_views(src, stmts[..k], stmts[k], live[..], reaching_depth)
             self.scan_live_stmt(src, stmts[k], mut live)
             self.record_prefix_uses(mut uses)
         }
+        self.bw.reaching.truncate(reaching_depth)
         self.put_stmts(s.block, take stmts)
         self.bw.enclosing_defers.truncate(base)
         self.bw.pending_view_uses.truncate(use_depth)
+    }
+
+    /// A whole assignment replaces the descriptor, including its
+    /// origins. Use the nearest definition on a straight-line path.
+    /// At an unknown write or a control-flow join keep the union instead.
+    fn reaching_views(mut self, src: Sources, before: [Stmt], current: Stmt, live: [LiveUse], base: usize) {
+        var i = self.bw.reaching.len()
+        while i > base {
+            i -= 1
+            if self.bw.reaching[i].start >= before.len() {
+                const _ = self.bw.reaching.remove(i)
+            }
+        }
+        for u in live {
+            if u is .Local(id) && self.mutable_descriptor(id) && !self.has_reaching_view(id) && self.preserves_view(current, id) {
+                var k = before.len()
+                while k > 0 {
+                    k -= 1
+                    const def = match before[k] {
+                        .Let(i, e) if i == id => e,
+                        .Assign(p, v) if p.root is .Local(i) && i == id && p.path.is_empty() => Some(v),
+                        _ => None,
+                    }
+                    if def is Some(e) {
+                        const origins = self.bw_value(src, e)
+                        var places = List[Place].new()
+                        self.collect_initializer_places(src, e, mut places)
+                        self.bw.reaching.push(ReachingView { local: id, start: k, origins, places })
+                        break
+                    }
+                    if !self.preserves_view(before[k], id) {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    fn has_reaching_view(self, id: u32) -> bool {
+        for view in self.bw.reaching {
+            if view.local == id {
+                return true
+            }
+        }
+        false
+    }
+
+    fn preserves_view(self, s: Stmt, id: u32) -> bool {
+        match s {
+            .Let(_, Some(e)) | .Expr(e) => self.preserves_view_expr(e, id),
+            .Let(_, None) | .Defer(_) => true,
+            .Assign(p, e) => p.path.is_empty() && !self.view_root(p, id) && self.preserves_view_expr(e, id),
+            _ => false,
+        }
+    }
+
+    fn view_root(self, p: Place, id: u32) -> bool {
+        p.root is .Local(i) && (i == id || self.bw.alias_storage[i as usize] == Some(id))
+    }
+
+    fn preserves_view_expr(self, e: Id[Expr], id: u32) -> bool {
+        ref x = self.body.exprs.get(e)
+        if !self.linear_kind(e) || x.kind is .CallValue(_, _) {
+            return false
+        }
+        if self.call_args_of(e) is Some(args) {
+            for arg in args {
+                if arg is .Mut(p, _) && self.view_root(p, id) {
+                    return false
+                }
+            }
+        }
+        for child in self.expr_kids(e) {
+            if !self.preserves_view_expr(child, id) {
+                return false
+            }
+        }
+        true
     }
 
     pub fn scan_tail_with_registered_defers(mut self, src: Sources, b: Id[Block], tail: Id[Expr], mut live: List[LiveUse]) {

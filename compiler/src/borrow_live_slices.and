@@ -180,7 +180,7 @@ impl Globals {
         const usage = LiveUse.StringSlice(self.bw.capture_slots, d.0, self.espan(view), self.consumer_witness(view))
         const slot = self.reserve_slice_capture(src, d.0, d.1)
         live_add(mut live, usage)
-        self.scan_direct_borrow(src, usage, d.1, Some(view), mut live)
+        self.scan_direct_borrow(src, usage, d.1, view, mut live)
         self.release_slice_capture(slot)
     }
 

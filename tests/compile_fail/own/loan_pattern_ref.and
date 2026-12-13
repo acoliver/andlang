@@ -1,0 +1,17 @@
+// spec: own.excl, expr.match
+// since: v0.2
+// expect-error: E0601 at 13:13
+// no-other-diagnostics
+// A reborrow keeps the same field projection after the last use of a.
+struct Pair { a: String, b: String }
+
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    match p {
+        Pair { a, .. } => {
+            ref v = a
+            p.a.clear()
+            println(v)
+        },
+    }
+}

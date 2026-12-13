@@ -3,13 +3,10 @@
 //!
 //! `ownership` is the acceptance list of the v0.2 checker
 //! (`docs/roadmap/v0.2-plan.md`, (a)7): pairs of an illegal program and
-//! its nearest legal neighbour. Its runner's baseline mode tolerates the
-//! named illegal programs the compilers still accept; this test pins that
-//! baseline exactly, for both compilers. The checker goes into the
-//! self-hosted compiler only, so when it closes a gap the two stop
-//! agreeing and the expectations here change with it. `adequacy` replays
-//! an observed weak contract (`docs/design/contract-pilot.md`, decision
-//! 5).
+//! its nearest legal neighbour. Only stage0 may use the historical
+//! baseline. The self-hosted compiler must reject every negative at its
+//! marked conflict. `adequacy` replays an observed weak contract
+//! (`docs/design/contract-pilot.md`, decision 5).
 //!
 //! The runners are Python, as the tools of CONTRIBUTING are: they are the
 //! one definition of what passing means, and are not repeated in Rust.
@@ -47,25 +44,26 @@ fn runner(script: &str, compiler: &Path, args: &[&str]) -> (Option<i32>, String)
     (out.status.code(), text)
 }
 
-/// Each legal program is accepted and gives its output, compiled by both
-/// compilers and interpreted. Of the 22 illegal ones, 7 are rejected at
-/// the marked line and 15 are the named gaps: the same ones for stage0
-/// and the self-hosted compiler.
+/// Stage0 is only the bootstrap path. Keep its baseline explicit.
 #[test]
-fn ownership_pairs_hold_at_the_baseline() {
-    let pairs = |compiler: &Path, engine: &str| {
-        let (code, text) = runner("ownership/check.py", compiler, &["--positive", engine, "--baseline"]);
+fn ownership_stage0_baseline() {
+    let (code, text) = runner("ownership/check.py", stage0(), &["--positive", "run", "--baseline"]);
+    let baseline = "22 pairs, 15 known gaps, 0 failures";
+    assert_eq!((code, text.lines().last()), (Some(0), Some(baseline)), "{text}");
+}
+
+/// Check the marked rejection and the legal neighbour's exact output.
+/// Never pass --baseline here, even for the historical stage0 gaps.
+#[test]
+fn ownership_pairs_self_hosted() {
+    for engine in ["run", "interp"] {
+        let (code, text) = runner("ownership/check.py", self_hosted(), &["--positive", engine]);
         assert_eq!(
             (code, text.lines().last()),
-            (Some(0), Some("22 pairs, 15 known gaps, 0 failures")),
-            "{} with {engine}:\n{text}",
-            compiler.display()
+            (Some(0), Some("22 pairs, 0 known gaps, 0 failures")),
+            "self-hosted with {engine}:\n{text}"
         );
-        text
-    };
-    let by_stage0 = pairs(stage0(), "run");
-    assert_eq!(pairs(self_hosted(), "run"), by_stage0, "self-hosted, compiled");
-    assert_eq!(pairs(self_hosted(), "interp"), by_stage0, "self-hosted, interpreted");
+    }
 }
 
 /// One weak clause admits both 68 and 70 on the same call, and the exact

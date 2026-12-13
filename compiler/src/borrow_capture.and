@@ -25,6 +25,14 @@ impl Globals {
         if !self.bw.report || !(self.bw_local_kind(id) is .Const) {
             return
         }
+        ref closure = self.body.exprs.get(value)
+        if closure.kind is .Closure(_, _, caps, _, _) {
+            for c in caps {
+                if c.1 {
+                    self.bw.exclusive_captures.push((id, c.0))
+                }
+            }
+        }
         self.bw.binding_captures[id as usize] = self.initializer_capture(src, value)
         var places = List[Place].new()
         self.collect_initializer_places(src, value, mut places)

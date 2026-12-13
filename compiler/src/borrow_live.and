@@ -135,6 +135,11 @@ impl Globals {
 
     pub fn scan_live_store(mut self, src: Sources, p: Place, span: Span, mut live: List[LiveUse]) {
         self.check_live_store(src, p, span, live[..])
+        // A replacement ends the old value's live range. A write to
+        // just one element cannot retire all loans of the container.
+        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_kind(id) is .Var {
+            const _ = live_remove(mut live, LiveUse.Local(id))
+        }
         // A store through a borrow still needs the referent.
         self.add_local(mut live, self.reborrow_local(src, p))
     }
@@ -153,6 +158,17 @@ impl Globals {
     }
 
     pub fn scan_live_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
+        // Creating a closure does not execute its body or break the
+        // surrounding control flow. Captured views are read at creation.
+        ref closure = self.body.exprs.get(e)
+        if closure.kind is .Closure(_, _, caps, _, _) {
+            for c in caps {
+                if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
+                    live_add(mut live, LiveUse.Local(c.0))
+                }
+            }
+            return
+        }
         self.check_live_place_read(src, e, live[..])
         const ty = self.ety(e)
         match self.live_shape(e) {
