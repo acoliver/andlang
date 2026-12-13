@@ -66,6 +66,8 @@ replay and lowering checks. Test stale child rejection and parent reuse.
 
 ## v0.4: LLVM backend for development and release
 
+> **Proposed for 0.9** · [Sparquic #144](sparquic-runtime.md). Use the first LLVM target to demonstrate an Andlang-only application dependency graph.
+
 - LLVM IR generated directly through the LLVM C API (D022), emitting
   native objects: cheap code generation for dev and CI builds, the
   optimizing pipeline for `--release`. C output is no longer on the
