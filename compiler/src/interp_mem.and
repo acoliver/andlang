@@ -32,7 +32,7 @@ pub struct Heap {
     pub kinds: List[AllocKind]
     pub live: i64
     /// Fresh arena identities belong to the guest, independent of host allocations.
-    pub last_arena: u32
+    pub last_arena: u64
     pub observation: Observation?
     pub samples: List[Sample]
     pub observed_texts: List[String]

@@ -176,3 +176,7 @@ theories/GraphForward.v
 theories/GraphForwardAssumptions.v
 theories/GraphNested.v
 theories/GraphNestedAssumptions.v
+theories/GraphScope.v
+theories/GraphScopeAssumptions.v
+theories/GraphRegion.v
+theories/GraphRegionAssumptions.v

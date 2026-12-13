@@ -1199,11 +1199,11 @@ static AND_UNUSED void and_rt_args_init(int argc, char **argv) {
  * arena, so never reuse a number. Zero is the exhaustion sentinel.
  * A host may enter a library on several threads. Only uniqueness is
  * needed here, not synchronization of the arenas themselves. */
-uint32_t and_rt_arena_generation(void) {
-    static uint32_t last;
-    uint32_t seen = __atomic_load_n(&last, __ATOMIC_RELAXED);
-    while (seen != UINT32_MAX) {
-        uint32_t next = seen + 1;
+uint64_t and_rt_arena_generation(void) {
+    static uint64_t last;
+    uint64_t seen = __atomic_load_n(&last, __ATOMIC_RELAXED);
+    while (seen != UINT64_MAX) {
+        uint64_t next = seen + 1;
         if (__atomic_compare_exchange_n(&last, &seen, next, false,
                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED))
             return next;

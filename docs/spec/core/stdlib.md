@@ -189,7 +189,7 @@ method access go through the box automatically.
 ## `Arena[T]` and `Id[T]` (`std.arena`)
 
 ```andlang-api
-copy struct Id[T] { ... }                       // index + generation
+copy struct Id[T] { ... }                       // usize position + u64 generation
 fn new() -> Arena[T]
 fn add(mut self, take v: T) -> Id[T]
 fn get(self, id: Id[T]) -> ref T                // also arena[id]

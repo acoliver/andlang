@@ -36,6 +36,10 @@ fn other_id() -> Id[i64] {
 }
 
 fn identity() {
+    // A tag must not cost another pointer on current 64-bit targets.
+    if std.mem.size_of[usize]() == 8 {
+        assert(std.mem.size_of[Id[Node]]() == 16)
+    }
     const stale = other_id()
     var a = Arena[i64].new()
     var b = Arena[i64].new()
@@ -44,7 +48,7 @@ fn identity() {
     assert(i.index() == j.index())
     assert(i != j && i != stale && j != stale)
     for k in 0..128 {
-        a.add(k as i64)
+        a.add(k as i64);
     }
     var moved = take a
     moved.get_mut(i) = 12

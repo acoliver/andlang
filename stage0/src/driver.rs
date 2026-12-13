@@ -60,7 +60,7 @@ prelude!(
     "std/tuple_clone_fmt_hash.and",
     "std/list.and",
     "std/map.and",
-    "std/arena.and",
+    "std/arena_id.and",
     "std/ffi.and",
 );
 

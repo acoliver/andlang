@@ -1309,6 +1309,31 @@ value into `x`. With identical tables, `get(&x)` is rejected, because
 `x` is pending as exclusive. The slice-2b validator rejects the same
 graph. View results are still not accepted.
 
+[GraphScope](theories/GraphScope.v) and
+[GraphRegion](theories/GraphRegion.v) add lexical regions and borrows
+inside a function: `Open` of a block, `Borrow`, `EndChild` and `FallTo`.
+A table row now also lists the open regions, innermost first: a plain
+region, a live child borrow, or a child that was ended early. Each child
+records its resolved source, a caller local or a borrowed parameter, and
+the chain of children it was borrowed through. `sauth_sound` shows that
+when the decidable symbolic authorization over that list succeeds, the
+machine's `authorize` on the realized scope succeeds with the same place
+and delegation chain: names resolve through the regions, and each live
+child's footprint is checked except along the chain. The
+atom, write, reservation and argument checks of the earlier slices are
+restated over it, so calls, nested calls and stores work inside regions
+and can lend a live child onward. `validated5_certified` states that an
+accepted table implies `certified`.
+
+In the controls, main borrows `x` mutably inside a block, passes the
+child to a call that stores through it, ends the child and leaves both
+regions; the run returns the stored value. With identical tables,
+lending `x` through its owner while the child is live is rejected. A
+table that drops the child at the call, or keeps it after `EndChild`,
+is rejected. The slice-2c validator rejects the same graph. `Iter`
+regions, `Continue`, `Leave` (break), deferred jobs and view results are
+still not accepted.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.

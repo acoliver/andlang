@@ -23,7 +23,19 @@ impl[K: Hash + Eq, V] Map[K, V] {
 ```
 
 - Bounds are written inline (`T: Ord + Clone`) or in a `where` clause.
-- Generic parameters must be used (E0701).
+- Generic parameters must be used (E0701), except that a struct or enum
+  may intentionally omit a parameter from its stored fields when its
+  name starts with an underscore. For example, in
+  `struct Ticket[_Tag] { slot: usize }` the parameter is phantom.
+  `Ticket[Node]` and `Ticket[Edge]` are distinct types with the same
+  single field. No value, pointer, allocation or destructor is added for
+  the tag. The marker contributes zero bytes to its enclosing value.
+- This exception concerns only unused parameters. An underscore does
+  not erase a field that actually uses the parameter. Normal bounds,
+  type identity, scope propagation ([own.scoped.types]) and impl rules
+  still apply. Provide the argument explicitly or through the expected
+  type if it cannot be inferred from fields. A phantom tag alone gives
+  no authority to borrow or access a particular object.
 - Generic code is type-checked **once**, against its bounds, not per
   instantiation. Using an operation not provided by the bounds is an error at
   the definition (E0702), never at instantiation. This is what makes

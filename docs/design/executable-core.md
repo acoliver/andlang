@@ -172,7 +172,7 @@ crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
 the program's memory before the call and written back after it. All 24
 runtime functions are bound. For `and_rt_arena_generation` each guest
-starts with a fresh counter at zero. Issue the next positive u32 or
+starts with a fresh counter at zero. Issue the next positive u64 or
 return zero permanently on exhaustion, as the native runtime does.
 Host compiler arenas cannot consume guest identities. The agreement of
 these counters is a runtime premise tested by examples, outside the
