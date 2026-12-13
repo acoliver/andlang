@@ -132,6 +132,8 @@ writes and missing Send or Sync. Report concurrency claims separately.
 
 ## v0.7: beachheads
 
+> **Proposed for 0.9** · [Sparquic #151](sparquic-tls.md). Exercise checked authentication policy across an Andlang TLS stack and its clients.
+
 - Python extension modules (build backend, abi3 wheels).
 - JS/TS: Node-API addons, WASM + JS glue + `.d.ts`, `bun:ffi` libraries.
 - WASM Component Model.
