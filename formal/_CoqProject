@@ -108,6 +108,8 @@ theories/ExclusiveLastAssumptions.v
 theories/Callbacks.v
 theories/CallbackLink.v
 theories/CallbackLinkAssumptions.v
+theories/CallbackCopy.v
+theories/CallbackCopyAssumptions.v
 pilot/Fragment.v
 pilot/ByteIsCore.v
 pilot/ByteIsProof.v
