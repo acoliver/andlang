@@ -1381,6 +1381,23 @@ for the `Fst` selection, which this callee never makes, is rejected, as
 is a callee that selects the whole pair. The slice-3a validator rejects
 the same graph.
 
+[ReturnedOrigin](theories/ReturnedOrigin.v) tests the shared result case
+with `validate7`. Both callees select the first integer of the same pair.
+One receives the pair and the other receives only its first field.
+Before the caller reads the returned view, it tries to store 7 through
+the owner. For the whole argument, `no_table` rules out either field
+write for **every** function table, caller table, result shape and final
+facts. For the projected argument it rules out the first-field write.
+The second-field write has a table, a certificate and a replay returning
+the original first integer for arbitrary initial integers. Both writes
+validate after reading the whole-argument view and leaving its region.
+
+The [source cases](cases/ownership/README.md#check-a-candidate-against-the-remaining-failures)
+also exercise reassignment. The graph starts at the call with initialized
+fields and binds the result directly. It abstracts away string storage,
+reassignment, last-use inference and source lowering. Rejection by this
+validator alone does not prove absence of every semantic certificate.
+
 [GraphJobs](theories/GraphJobs.v) and [GraphLoop](theories/GraphLoop.v)
 add deferred jobs and loops. Each table level now also lists the jobs
 pending in its region: `Defer` prepends ordinary jobs, `Declare` adds the

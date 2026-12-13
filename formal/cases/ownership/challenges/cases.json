@@ -32,7 +32,23 @@
     ]
   },
   "assigned_field": {
-    "why": "16. The reassigned view still borrows p.a. Its sibling p.b remains writable.",
+    "why": "16. Passing p keeps the whole argument borrowed through the last use, including the selected field.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  },
+  "assigned_sibling": {
+    "why": "16. Passing p also protects p.b even though the body selects p.a.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  },
+  "assigned_projection": {
+    "why": "16. Passing only p.a protects that field and permits writing p.b.",
     "codes": [
       "E0601",
       "E0602",
