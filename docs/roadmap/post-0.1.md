@@ -103,6 +103,8 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 
 ## v0.8: ecosystem reach and stable ABI
 
+> **Proposed for 0.9** · [Sparquic #146](sparquic-udp.md). Stage verified datagrams before async and require observable equivalence for batched I/O.
+
 - **`@stable` tier-2 ABI** ([abi.stable]) with `andlang abi-check`.
 - Rust crate bridge (cached single staticlib).
 - Build integrations: Cargo helper crate, CMake, Bazel, npm.
