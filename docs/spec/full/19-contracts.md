@@ -147,12 +147,12 @@ model checking and proofs.
 
 ## 19.8 Ghost code and proofs [contract.ghost] [reserved]
 
-`ghost` (code and state that exist only for verification and are erased
-from the compiled program) and `proof` (proof blocks for a static verifier)
-are reserved keywords now so that tier 3 can be added without breaking
-code. Their design is not specified.
-
 The [proposed proof grammar](02-grammar.md) and [erasure and replay
 rules](../../design/albite.md) are under review for #170. Until activation,
 keep `proof` and `ghost` reserved. A proof step can never stand in for
 an executable safety check in an ordinary build.
+
+`ghost` (code and state that exist only for verification and are erased
+from the compiled program) and `proof` (proof blocks for a static verifier)
+are reserved keywords now so that tier 3 can be added without breaking
+code. Their design is not specified.
