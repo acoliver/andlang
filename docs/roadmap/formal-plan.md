@@ -208,6 +208,8 @@ evidence about the toolchain's test suite and is labelled so.
 
 ## 3. Coverage matrix for #11
 
+> **Proposed for 0.9** · [Sparquic #152](sparquic-secrets.md). Review a 0.9 exception for secret-dependent leakage and erasure in the application.
+
 One row per requirement Andrew added. "First evidence" is the earliest
 milestone at which a real artifact, not an example query, shows the
 capability; "Stable" is where it is part of the shipped `verify`.
