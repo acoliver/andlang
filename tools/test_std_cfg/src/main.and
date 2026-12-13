@@ -184,7 +184,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
     
     // Append probe functions.
     // Both cases use prefix "env." for qualified access.
-    const prefix = "env."
+    const prefix = if name == "env" { "env." } else { "" }
     const probe_code = build_probe_code(name, host)
     
     // Concatenate original + probe_code.
