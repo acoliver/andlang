@@ -183,10 +183,6 @@ New decisions are appended. Superseded decisions are marked, not deleted.
   the language is usable but not mature. Domains and package names are
   registered shortly before 0.9. 1.0 (language freeze, editions) comes after
   public feedback.
-- **Development downloads.** Before 0.9 the compiler and build tools
-  may publish test builds as GitHub prereleases, including nightlies.
-  These public downloads carry no stability promise and stay off Latest.
-  The 0.9 milestone and the 1.0 language freeze are unchanged.
 - Performance and compile-speed targets previously keyed to 1.0 are now
   keyed to 0.9.
 

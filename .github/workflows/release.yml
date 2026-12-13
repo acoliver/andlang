@@ -5,6 +5,10 @@ on:
       - .github/workflows/release.yml
       - andlang.toml
       - andlang.lock
+      - compiler/**
+      - stage0/std/**
+      - stage0/runtime/**
+      - bootstrap/**
   workflow_dispatch:
   schedule:
     - cron: '13 4 * * *'
@@ -21,6 +25,7 @@ jobs:
   release:
     permissions:
       contents: write
-    uses: acoliver/andlang-build/.github/workflows/release.yml@2d2934dc0b92c089c8c79a0ea1c2d19569c17ac1
+      actions: read
+    uses: acoliver/andlang-build/.github/workflows/release.yml@92a7cd562254cb6372f5cd7e08fa549ec94980f3
     with:
-      tools_commit: 2d2934dc0b92c089c8c79a0ea1c2d19569c17ac1
+      tools_commit: 92a7cd562254cb6372f5cd7e08fa549ec94980f3

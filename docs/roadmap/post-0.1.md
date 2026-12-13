@@ -1,10 +1,8 @@
 # After v0.1: toward the first public release (0.9)
 
-The first public milestone is **0.9** (decision D016). Earlier development
-continues privately except for the [nightlies and tagged development
-builds](../releases.md) of the compiler and build tools. These downloads
-are public prereleases. Order is indicative. Each milestone gets a
-detailed plan when it starts.
+The first public release is **0.9** (decision D016). Everything before it is
+developed locally and shared privately. Order is indicative; each milestone
+gets a detailed plan when it starts.
 
 ## v0.2: safety complete and tooling basics
 
