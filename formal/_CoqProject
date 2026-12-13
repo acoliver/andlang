@@ -196,3 +196,7 @@ theories/GraphPrivate.v
 theories/GraphPrivateAssumptions.v
 theories/GraphSelect.v
 theories/GraphSelectAssumptions.v
+theories/GraphClosure.v
+theories/GraphClosureAssumptions.v
+theories/GraphCapture.v
+theories/GraphCaptureAssumptions.v
