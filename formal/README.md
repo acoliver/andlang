@@ -899,6 +899,26 @@ Modular domains can constrain the incoming target and capture count. Each call s
 
 This covers a restricted nonescaping callback protocol. It does not implement sorting, arbitrary receiver instructions, forwarded closures, stored closures or source conversion. Capture compatibility is checked at passage. Explicit operands are checked at reachable invocations. A full source checker must also type unused bodies. The modular example fixes the callback target and has no captures. General interface abstraction across interchangeable targets remains open.
 
+[CallbackCopy](theories/CallbackCopy.v) checks the closure call `g(d)` in
+[the copy-argument fixture](../tests/run/own/borrowed_copy_argument.and)
+using one integer for the observed field. The receiver reserves the
+exclusive capture, copies that same place into an owned argument, then
+moves its copy into the callback. The callback writes the capture before
+reading the copy.
+
+- `snapshot_certified` checks the graph through both returns.
+- `snapshot_result` pins the value and store separately. For any initial
+  and replacement integers, the result is the initial value and the
+  caller keeps the replacement. With the fixture’s inputs, the model
+  returns 7 and leaves 5. The fixture prints the return value but does
+  not read the captured field again.
+- `move_rejected` changes only the initial copy to a move of the original.
+  The pending capture blocks the move during argument evaluation for
+  every choice of entry facts and postcondition.
+
+This assumes the copy decision and the graph. It leaves source lowering,
+aggregate representation and the calling convention open.
+
 [CaptureOrder](theories/CaptureOrder.v) checks two exclusive captures of
 the same type through two invocations with an explicit owned argument.
 Both orders certify. The first capture receives the argument and the
