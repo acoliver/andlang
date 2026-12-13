@@ -158,3 +158,5 @@ theories/CapturePrefix.v
 theories/CapturePrefixAssumptions.v
 theories/CaptureGrants.v
 theories/CaptureGrantsAssumptions.v
+theories/CaptureReady.v
+theories/CaptureReadyAssumptions.v

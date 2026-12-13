@@ -972,6 +972,21 @@ namespace and signatures unchanged but blocks the exclusive reservation.
 This is a result about successful plans, not about inferring grants or
 proving that every compatible signature leads to a successful call.
 
+[CaptureReady](theories/CaptureReady.v) adds the receiver's checked input
+facts to those reservation and namespace hypotheses. `forwarded_ready`
+shows that each capture target is initialized with the required shape in
+any extension of the same caller facts. The receiver's local facts can
+change without changing that prefix.
+
+`recheck_inputs` assumes the callback inputs passed their initial check.
+With the same grants, scope and caller facts, replacing the receiver's
+local facts by a list of the same length preserves `inputs_ok` exactly
+when every borrowed explicit argument still has a ready target. Moving
+an owned slot needs no such check for that slot. If instead the callback
+borrows it, the control requires its initialization bit to remain set.
+These are comparisons of fact vectors, not a claim that a move from a
+borrowed slot is reachable or that argument evaluation is well typed.
+
 The caller supplies a finite list of receiver PCs. The graph checks membership, both branch successors, argument visibility and allowed destinations. The receiver can invoke repeatedly, branch on a result, return it or return a literal. It cannot directly name the private capture prefix. The lifted body can use the grants. The list is proof evidence checked by the model. No runtime check in Andlang is proposed.
 
 Modular domains can constrain the incoming target and capture count. Each call site proves that precondition. Earlier domains ignore the added argument. CallbackLink links separate proofs for a receiver and a two-argument truth-value comparator. It also proves the concrete comparison result for all integer inputs interpreted as booleans. Callbacks certifies repeated mutation of a borrowed capture in a whole graph, checks two possible targets and rejects conflicting loans, capture upgrades and forged continuations.
