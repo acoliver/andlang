@@ -26,7 +26,7 @@ import self.interp_observe.{Observation, Sample}
 /// What an allocation is: memory the program allocated, the slots of a
 /// running call, a static, or none of them any more.
 pub copy enum AllocKind {
-    Freed, Memory, Frame, Static,
+    Freed, Memory, Frame, Static, Snapshot,
     /// Byte capacity, established cell type and width for libc storage.
     Foreign(u64, Ty?, u64),
 }
@@ -223,7 +223,7 @@ pub fn load(heap: ref Heap, at: Value) -> Value {
 pub fn store(mut heap: Heap, at: Value, take x: Value) {
     const (a, k) = target(heap, at)
     // A static is immutable, and the compiled program's is a C `const`.
-    if heap.kinds[a] is .Static {
+    if heap.kinds[a] is .Static || heap.kinds[a] is .Snapshot {
         undefined("a write to a static")
     }
     const path = path_of(at)
@@ -299,9 +299,12 @@ fn set_cell(mut heap: Heap, v: Value, off: i64, take x: Value) {
 }
 
 /// Whether two pointers are the same address.
-fn same(take l: Value, take r: Value) -> bool {
+fn same(heap: ref Heap, take l: Value, take r: Value) -> bool {
     match (l, r) {
         (.Ptr(a, i, p), .Ptr(b, j, q)) => {
+            if a != b && heap.kinds[a as usize] is .Snapshot && heap.kinds[b as usize] is .Snapshot {
+                unsupported("pointer identity across C string snapshots")
+            }
             if a == b && i != 0 && j != 0 && p.len() == 1 && q.len() == 1 && (p[0] is .Bytes) != (q[0] is .Bytes) {
                 unsupported("comparing byte and typed offsets into C storage")
             }
@@ -365,7 +368,7 @@ pub fn raw(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
         },
         "MemForget" => Value.Unit,
         "PtrIsNull" => Value.Bool(arg(inputs, vals, 0) is .Ptr(0, _, _)),
-        "PtrEq" => Value.Bool(same(arg(inputs, vals, 0), arg(inputs, vals, 1))),
+        "PtrEq" => Value.Bool(same(heap, arg(inputs, vals, 0), arg(inputs, vals, 1))),
         "PtrAdd" | "PtrOffset" => offset(heap, arg(inputs, vals, 0), signed(int_of(arg(inputs, vals, 1)))),
         "PtrRead" => load(heap, arg(inputs, vals, 0)),
         "PtrWrite" => {

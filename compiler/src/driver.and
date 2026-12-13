@@ -2,6 +2,7 @@
 // building an executable from the C (`build`, `run`), cached by a hash of
 // the C, the C compiler and its flags.
 
+import self.core_model.{Model, select_model}
 import self.diag.{Format}
 import std.env
 import std.path
@@ -41,6 +42,7 @@ pub struct Options {
     pub test: bool
     /// `test --interp`: run the generated test harness in the interpreter.
     pub test_interp: bool
+    pub models: List[Model]
 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
@@ -51,7 +53,7 @@ const COMMANDS: [str; 12] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false }
+    var o = Options { command: String.new(), file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false, models: List.new() }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -59,6 +61,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         k += 1
         if a == "--release" {
             o.release = true
+        } else if a.starts_with("--model=") {
+            select_model(mut o.models, a)?
         } else if a.starts_with("--contracts=") {
             contracts_option(mut o, a)?
         } else if a == "-o" {
@@ -104,10 +108,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.run_args.push(a.to_string())
         }
     }
-    match usage_problem(o, have_file) {
-        Some(msg) => Err(msg),
-        None => Ok(o),
-    }
+    if usage_problem(o, have_file) is Some(msg) { return Err(msg) }
+    Ok(o)
 }
 
 /// The format an `--error-format` option names (`--format=json` is
@@ -180,6 +182,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("no source file given".to_string())
     }
     const c = o.command.as_str()
+    if !o.models.is_empty() && c != "interp" && c != "core" && !(c == "test" && o.test_interp) {
+        return Some("`--model` requires interp, core or test --interp".to_string())
+    }
     if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
         return Some("`--at` and `--source` apply only to facts".to_string())
     }

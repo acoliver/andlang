@@ -97,6 +97,6 @@ pub fn text_bytes(mut heap: Heap, s: str, terminate: bool) -> Value {
     if terminate { cells.push(Value.Int(wide(false, 0))) }
     const a = heap.allocs.len()
     heap.allocs.push(take cells)
-    heap.kinds.push(AllocKind.Static)
+    heap.kinds.push(AllocKind.Snapshot)
     Value.Ptr(a as! u32, 0, List.new())
 }

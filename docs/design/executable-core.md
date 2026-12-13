@@ -2,10 +2,12 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **All 567 applicable run fixtures** give the
-same output, status and panic text interpreted as compiled.
-`stage0/tests/interpreter.rs` asserts the exact count. The count includes the six `andlang test`
-fixtures, compared with `test --interp`. Implemented so far:
+in slices. **561 of 567 applicable run fixtures match by default.**
+That includes all six `andlang test` fixtures. The remaining six refuse
+an unmodeled C function by name. With the specific models selected,
+all six match in a separate conditional comparison. The Rust harness
+checks status, stdout and stderr against both the compiled programs
+and the fixture expectations. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `char`, `str`, `String`, and tuples, arrays, views and structs of them
@@ -148,8 +150,7 @@ the form it stopped at. An `extern "C" fn` with an Andlang body can be
 held and called as a Core function with no environment. Direct calls
 to modeled C declarations run as described below. Taking a foreign
 declaration as a function value is still refused by symbol name.
-A field moved out of a
-temporary whose type implements `Drop` is also refused: the specification
+A field moved out of a temporary whose type implements `Drop` is also refused: the specification
 makes it E0532, which the checker does not yet report for a temporary
 ([#98](https://github.com/acoliver/andlang/issues/98)), and the compiled
 program then skips that `Drop`. The schema in the code
@@ -244,40 +245,51 @@ removed: the compiled fixture takes 0.06 seconds and the interpreted one
 a sequence did cost its length squared, from a copy of the sequence per
 element; with that removed, a `for`, an `iter()` and an indexed `while`
 over 8000 elements went from 4.73 seconds to 0.06, and a test runs
-50000.)
+50000.) The D029 pair `0.730121374f32` and `1.50217581f32` previously
+gave neighboring results when a C compiler folded a power and the
+library computed it at runtime. Both emitters route `f32.powf` through
+a volatile function pointer to the target library. A test adds a zero
+derived from the argument count to both operands, compares the widened
+results for constant and dynamic inputs and checks both compilers and
+the interpreter in debug and release. Different targets may still use
+different math libraries.
 
-### C library models and single-precision powers
+### Explicit C library models
 
-Core records a direct modeled call as `model.c.<symbol>`. The declaration
-must match the signature, including pointer mutability, C layout for
-`div` and the comparator type for `qsort`. An explicit link must name the
-expected library. The standard C library behavior is an assumption.
-Observation and replay stop at a modeled call until they can record
-that premise. These models are separate from the 23 runtime bindings.
+Without `--model`, user-declared C calls remain unsupported. For example,
+`andlang interp --model=libc.abs.i32 tests/run/cfg/cfg_items.and` selects
+one premise. Repeat the flag for additional declarations. The same flags
+work for `core` and `test --interp`, including the isolated workers.
+Unknown or repeated selections are usage errors.
 
-- `abs` and `div` use signed 32-bit C integers. `ldexp`, `hypot` and
-  `cbrt` pass copied scalar values to the target math library.
-- `strlen` and `strcmp` read guest bytes. Only the sign of the first
-  differing byte subtraction is portable. `puts` assumes successful
-  UTF-8 output and returns zero. `getenv` copies the result or returns
-  null. Literal and library string views use read-only snapshots.
-- `malloc` and `realloc` model successful allocations from 1 byte
-  through 1 MiB. A resize invalidates the old pointer. `free` accepts
-  null or a live allocation base. Typed storage retains the cell type.
-  Opaque byte pointers retain the original type for restoration.
-  The original allocation pointer still compares equal to a typed
-  pointer cast back to bytes. Byte access after a typed cast is refused
-  because the interpreter has no byte representation of that cell.
-- `qsort` checks the width and count against the typed array and calls
-  the interpreted comparator on guest elements. Comparison order and
-  the order of equal elements are implementation choices.
+Core names the selected premise, for example `model.libc.abs.i32`.
+Selection requires a unique foreign declaration of the right type,
+including pointer mutability, C layout for `div` and the comparator
+signature for `qsort`. A competing export, a second declaration or an
+incompatible link disqualifies the call. The actual linked provider
+remains an assumption. These conditional results are counted separately
+from the default comparisons. Observation and replay stop at modeled
+calls until they can carry the premises. The 23 runtime bindings are
+independent of these options.
 
-The C compiler could fold `0.730121374f32.powf(1.50217581)` differently
-from the runtime library by one rounding step. Both emitters now call
-the same runtime helper through a volatile function pointer for `f32`.
-The interpreter uses the same single-precision operation. A differential
-test compares constant and dynamic operands in debug and release on
-the same target. Results can still vary across math libraries.
+- `libc.abs.i32` and `libc.div.i32` use signed 32-bit integers.
+  `libm.ldexp.f64`, `libm.hypot.f64` and `libm.cbrt.f64` pass copied
+  scalar values to the target math library.
+- `libc.strlen` reads guest bytes. `libc.puts` and `libc.strcmp` pass
+  private NUL-terminated UTF-8 copies to the host library and return
+  its result. `libc.getenv` copies the result or returns null. Literal
+  and library string views use read-only snapshots. Comparing pointers
+  from distinct snapshots is refused because they may share an origin.
+- `libc.malloc` and `libc.realloc` model successful allocations from
+  1 byte through 1 MiB. A resize invalidates the old pointer.
+  `libc.free` accepts null or a live allocation base. Opaque pointers
+  retain the original type for restoration. The allocation address is
+  preserved on a round trip. Byte access to typed cells is refused.
+- `libc.qsort` checks width and count against a typed array. It accepts
+  only read-only comparisons over guest values. The interpreter checks
+  every block and direct callee before the first comparison, and refuses
+  unsupported effects, indirect calls and ties. Provider-specific callback
+  traces and equal-key order cannot be inferred from the sorted result.
 
 ## 1. Boundary and decision
 

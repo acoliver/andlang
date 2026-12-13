@@ -22,7 +22,7 @@ impl Lower {
         const file = g.fns[f].decl.file
         const library = g.module_label(src, file).as_str().starts_with("std:")
         const generated = file >= src.users && file < src.std_first
-        const declared = if file < src.users { model(g, src, f, symbol) } else { None }
+        const declared = if file < src.users { model(self.models[..], g, src, f, symbol) } else { None }
         const prim = match (host_fn(symbol), declared) {
             (Some(h), _) if library => Prim.Host(h),
             (Some(h), _) if generated && (h is .ArgCount || h is .Arg) => Prim.Host(h),

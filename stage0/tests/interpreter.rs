@@ -148,7 +148,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
     assert_eq!(same + pending + slow.len(), 567, "applicable run fixtures");
-    assert_eq!(same, 567, "run fixtures identical when interpreted");
+    assert_eq!(same, 561, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -512,12 +512,12 @@ fn main() {
     );
 }
 
-/// Reject an incorrect C signature even for a known name. Foreign
-/// function values and redeclared runtime symbols remain unsupported.
+/// Without a model selection, even a familiar foreign name is refused.
+/// User declarations of runtime symbols cannot grant host bindings.
 #[test]
 fn a_foreign_function_without_a_model_is_refused() {
     const ABS: &str = r#"extern "C" {
-    fn abs(x: i64) -> i64
+    fn abs(x: i32) -> i32
 }
 
 fn main() {
@@ -992,6 +992,9 @@ mod watchdog;
 
 #[path = "interpreter/test_command.rs"]
 mod test_command;
+
+#[path = "interpreter/powf.rs"]
+mod powf;
 
 #[path = "interpreter/models.rs"]
 mod models;

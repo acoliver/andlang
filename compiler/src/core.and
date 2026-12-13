@@ -256,7 +256,7 @@ impl Prim {
             .StaticAddr(k) => "static_addr.{k}",
             .Raw(n) => "raw.{n}",
             .Host(h) => "host.{h.symbol()}",
-            .Model(m) => "model.c.{m.symbol()}",
+            .Model(m) => "model.{m.id()}",
             .Erase(t, size, _) => "erase.{t.name()}.{size}",
             .Restore(t, size) => "restore.{t.name()}.{size}",
             .TextBytes => "text_bytes".to_string(),

@@ -331,9 +331,23 @@ impl Lower {
         match ty {
             .Ptr(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
             .Ref(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
-            .Ptr(r) => self.opaque_cast(g, src, b, span, x, pointee, g.tables.refs[r as usize].0),
+            .Ptr(r) if self.storage_model() => self.opaque_cast(g, src, b, span, x, pointee, g.tables.refs[r as usize].0),
             _ => Err(self.refuse(span, "a pointer cast that changes what is pointed at")),
         }
+    }
+
+    fn storage_model(self) -> bool {
+        for m in self.models {
+            if m is .Malloc || m is .Realloc || m is .Free || m is .Qsort { return true }
+        }
+        false
+    }
+
+    fn string_model(self) -> bool {
+        for m in self.models {
+            if m is .Strlen || m is .Strcmp || m is .Getenv || m is .Puts { return true }
+        }
+        false
     }
 
     /// An erased pointer stays opaque until restored to its original type.
@@ -464,7 +478,7 @@ impl Lower {
             // A literal and std's C string adapters can expose a read-only
             // buffer. Do not generalize this to arbitrary borrowed text.
             ref text = b.exprs.get(e)
-            if text.kind is .Str(_) || g.is_std(b.file) {
+            if self.string_model() && (text.kind is .Str(_) || g.is_std(b.file)) {
                 const Some(v) = self.operand(g, src, b, e)? else { return Ok(Out.Never) }
                 return Ok(Out.Value(self.compute(Prim.TextBytes, [v][..], span, Rule.Intrinsic)))
             }

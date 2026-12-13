@@ -16,6 +16,8 @@ extern "C" {
 }
 
 extern "C" {
+    fn puts(s: *u8) -> i32
+    fn strcmp(a: *u8, b: *u8) -> i32
     fn and_rt_utf8_string(bytes: *u8, length: usize, out: *mut String) -> bool
 }
 
@@ -54,21 +56,17 @@ fn c_text(heap: ref Heap, ptr: Value) -> String {
     out
 }
 
-fn strcmp(heap: ref Heap, a: Value, b: Value) -> Value {
-    var n: i64 = 0
-    loop {
-        const x = byte_at(heap, a, n)
-        const y = byte_at(heap, b, n)
-        if x != y || x == 0 { return Value.Int(small(x as i64 - y as i64)) }
-        n += 1
-    }
+// Only a private, NUL-terminated copy crosses the boundary. The exact
+// nonnegative result of puts and nonzero result of strcmp are observable.
+fn copied(heap: ref Heap, ptr: Value) -> CString {
+    CString.new(c_text(heap, ptr).as_str()).unwrap()
 }
 
 pub fn model_call(p: ref CoreProgram, m: Model, args: [Value], spot: Spot, mut heap: Heap) -> Value {
     // Until evidence records named premises, do not issue an unconditional
     // observation or replay for a run that depends on any of these models.
     if heap.observation is Some(_) || heap.probe is Some(_) {
-        unsupported("evidence conditional on model.c.{m.symbol()}".as_str())
+        unsupported("evidence conditional on model.{m.id()}".as_str())
     }
     match m {
         .Abs => {
@@ -86,10 +84,14 @@ pub fn model_call(p: ref CoreProgram, m: Model, args: [Value], spot: Spot, mut h
             while byte_at(heap, args[0], len) != 0 { len += 1 }
             Value.Int(small(len))
         },
-        .Strcmp => strcmp(heap, args[0], args[1]),
+        .Strcmp => {
+            const a = copied(heap, args[0])
+            const b = copied(heap, args[1])
+            Value.Int(small(unsafe { strcmp(a.as_ptr(), b.as_ptr()) } as i64))
+        },
         .Puts => {
-            println(c_text(heap, args[0]).as_str())
-            Value.Int(small(0))
+            const s = copied(heap, args[0])
+            Value.Int(small(unsafe { puts(s.as_ptr()) } as i64))
         },
         .Getenv => match env.get(c_text(heap, args[0]).as_str()) {
             Some(s) => text_bytes(mut heap, s.as_str(), true),
@@ -97,6 +99,34 @@ pub fn model_call(p: ref CoreProgram, m: Model, args: [Value], spot: Spot, mut h
         },
         .Qsort => sort(p, args, spot, mut heap),
     }
+}
+
+// The guest sort is free to choose its comparisons only when no program
+// can observe the trace. Check all blocks including transitive callees,
+// before the first callback. Unknown operations and indirect calls fail.
+fn read_only(p: ref CoreProgram, cmp: usize) -> bool {
+    var pending = List[usize].new()
+    var seen = Set[usize].new()
+    pending.push(cmp)
+    while pending.pop() is Some(i) {
+        if !seen.insert(i) { continue }
+        for b in p.fns[i].blocks {
+            if !(b.term is .Ret(_) || b.term is .Goto(_) || b.term is .Branch(..)) { return false }
+            for op in b.ops {
+                match op {
+                    .Const(..) | .Load(..) | .Store(..) => {},
+                    .Get(_, _, path) => {
+                        for step in path { if !(step is .Field(_)) { return false } }
+                    },
+                    .Compute(_, .Raw("PtrRead"), _) => {},
+                    .Compute(_, .Restore(..), _) | .Compute(_, .Compare(_), _) => {},
+                    .Call(_, next, _) => pending.push(next as usize),
+                    _ => return false,
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Adjacent exchanges keep the array in guest storage throughout each
@@ -114,6 +144,7 @@ fn sort(p: ref CoreProgram, args: [Value], spot: Spot, mut heap: Heap) -> Value 
         unsupported("qsort without a typed array base")
     }
     if width != size || n > bound { undefined("qsort element width or count outside its array") }
+    if !read_only(p, cmp) { unsupported("qsort needs a read-only comparator with no observable effects") }
     path.push(Part.Elem(0))
     const base = Value.Ptr(a, k, take path)
     for i in 1..n {
@@ -125,7 +156,9 @@ fn sort(p: ref CoreProgram, args: [Value], spot: Spot, mut heap: Heap) -> Value 
             pair.push(erase(left.clone(), t, size, None))
             pair.push(erase(right.clone(), t, size, None))
             const order = call(p, cmp, take pair, Some(spot), mut heap)
-            if signed(int_of(order)) <= 0 { break }
+            const result = signed(int_of(order))
+            if result == 0 { unsupported("qsort ordering for equal keys") }
+            if result < 0 { break }
             const x = load(heap, left)
             const y = load(heap, right)
             store(mut heap, left, take y)
