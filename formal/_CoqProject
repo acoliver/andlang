@@ -144,6 +144,8 @@ theories/ChildBranch.v
 theories/ChildBranchAssumptions.v
 theories/ChildLoop.v
 theories/ChildLoopAssumptions.v
+theories/ChildCleanup.v
+theories/ChildCleanupAssumptions.v
 theories/CaptureOrder.v
 theories/CaptureOrderAssumptions.v
 theories/ArgumentClosure.v

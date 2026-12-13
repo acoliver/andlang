@@ -1093,8 +1093,23 @@ and empty trace after any positive number of trips. No child names or
 regions accumulate. The proof fixes one initialized caller integer and
 one receiver grant; it does not require termination.
 
-This does not infer lifetimes over general control flow, release through
-queued jobs, translate dynamic receiver indexing, or establish frontend
+[ChildCleanup](theories/ChildCleanup.v) checks a different way to resume
+the receiver: leave the child block with `FallTo`. Its deferred jobs
+write through the child and then run hooks 7 and 8. `release_boundary`
+shows that even when hook 8 has left the queue to execute, the child
+still has the write grant and the parent is blocked. Only after both
+hooks succeed does unwind restore the saved receiver frame. `Via 0`
+then names the parent again, which writes and returns its own value.
+
+For any initial integer, both writes and any hook failure policy,
+`child_cleanup_outcomes` gives the final store and event trace. A failing
+hook ends execution with the child write and callee slot still present.
+Hook 7 failing skips hook 8. Replacing `FallTo` with `EndChild` fails at
+the release instruction itself, before any queued job. No postcondition
+can certify that graph for the initialized integer entry facts.
+
+These examples do not infer lifetimes across general control flow or
+cleanup, translate dynamic receiver indexing, or establish frontend
 behavior for `FnBuilder.here`. The record examples are graph observations.
 
 ## Not modeled yet
