@@ -20,6 +20,18 @@ Asgard: the refuge that survives Ragnarök.
 > raw pointers, `extern "C"`, `@export`, `@link` and C strings, the `fs`,
 > `env`, `path`, `io` and `process` standard modules, and contracts).
 
+With the [Andlang toolchain](https://github.com/acoliver/andlang-build)
+installed, build the self-hosted compiler from the repository root.
+The [bootstrap guide](bootstrap/README.md) covers a first build with only
+a C compiler and explains how to select the checkout’s standard library.
+
+```sh
+andlang build --locked --release
+compiler/target/andl/release/andlang run tests/run/hello.and
+```
+
+For the Rust bootstrap compiler and conformance suite, use Cargo.
+
 ```sh
 cargo build
 ./target/debug/andlang run tests/run/hello.and   # Hello, world!

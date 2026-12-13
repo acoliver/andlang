@@ -1,5 +1,6 @@
 # Build output
 /target/
+/compiler/target/
 /build/
 /out/
 *.o

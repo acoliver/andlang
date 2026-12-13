@@ -26,6 +26,37 @@ which machine it was compiled for (`std.env.target_os` and the like),
 and the runtime answers through the C preprocessor, so one file serves
 macOS and Linux on aarch64 and x86_64.
 
+## Build with the Andlang toolchain
+
+The root [workspace](../andlang.toml) selects the existing
+[compiler package](../compiler/andlang.toml). Test fixtures and tools
+remain independent packages. The checked-in `andlang.lock` records the
+workspace graph.
+
+With [andlang-build](https://github.com/acoliver/andlang-build) installed
+and its dispatcher on `PATH`, run these commands from the repository root
+to include local changes to the standard library and runtime.
+
+```sh
+export ANDLANG_STD_DIR="$PWD/stage0/std"
+export ANDLANG_RUNTIME_DIR="$PWD/stage0/runtime"
+andlang build --locked --release
+compiler/target/andl/release/andlang run tests/run/hello.and
+```
+
+Omit the package path so the dispatcher uses the build driver. To use
+the compiler built from the C seed above in place of the installed
+compiler, also set `ANDLANG_COMPILER="$PWD/andlang"` in the environment.
+The driver keeps the executable under `compiler/target/andl/release/`
+and shares cached actions between builds.
+
+The [bootstrap job](../.github/workflows/stage0.yml) first checks the
+standalone C bootstrap. It then compiles a pinned revision of the build
+driver with stage2, builds the locked workspace and compares the resulting
+compiler’s C output for `compiler/` byte for byte with stage3. The
+driver checkout needs no submodules. The standalone bootstrap remains
+usable offline without the build driver.
+
 ## Keeping it current
 
 The file is regenerated with `andlang emit-c compiler -o
