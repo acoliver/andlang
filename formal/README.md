@@ -1292,6 +1292,23 @@ writes. With identical tables, lending one exclusive parameter twice is
 rejected while lending it twice as shared is accepted, and a shared
 parameter can be lent onward as shared but not exclusively.
 
+[GraphNested](theories/GraphNested.v) also accepts calls as owned
+arguments of other calls, nested to any depth. `validated4_certified`
+covers this fragment. While a call's arguments run, its own lends are
+pending. A lend in the first argument slot is pending as shared, and
+every other lend at its own mode. The validator checks
+each nested call's lends, and the owned arguments it evaluates, against
+every pending layer. The proof keeps the layers apart, so each nested
+frame is exactly the protected frame of the call around it.
+`reserve_protect` and `inputs_protect` show that pending loans can only
+deny a reservation or an input authorization, never change their
+results.
+
+In the controls, `put(mut y, mut x, get(&y))` runs and stores `y`'s
+value into `x`. With identical tables, `get(&x)` is rejected, because
+`x` is pending as exclusive. The slice-2b validator rejects the same
+graph. View results are still not accepted.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
