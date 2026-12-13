@@ -1195,6 +1195,22 @@ static AND_UNUSED void and_rt_args_init(int argc, char **argv) {
 }
 
 #ifndef AND_SECONDARY_UNIT
+/* One sequence across the program's C units. A handle can outlive the
+ * arena, so never reuse a number. Zero is the exhaustion sentinel.
+ * A host may enter a library on several threads. Only uniqueness is
+ * needed here, not synchronization of the arenas themselves. */
+uint64_t and_rt_arena_generation(void) {
+    static uint64_t last;
+    uint64_t seen = __atomic_load_n(&last, __ATOMIC_RELAXED);
+    while (seen != UINT64_MAX) {
+        uint64_t next = seen + 1;
+        if (__atomic_compare_exchange_n(&last, &seen, next, false,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return next;
+    }
+    return 0;
+}
+
 int32_t and_rt_arg_count(void) { return (int32_t)and_argc; }
 
 /* Replaces *out with argument i (0 <= i < and_rt_arg_count()). */

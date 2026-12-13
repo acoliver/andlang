@@ -1,0 +1,10 @@
+/// A typed handle to an arena element ([mem.arena]). The phantom
+/// parameter participates in type identity but adds no field ([gen.decl]).
+pub copy struct Id[_T] {
+    index: usize
+    generation: u64
+}
+
+fn arena_id[T](index: usize, generation: u64) -> Id[T] {
+    Id { index, generation }
+}

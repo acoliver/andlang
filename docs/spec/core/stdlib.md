@@ -189,7 +189,7 @@ method access go through the box automatically.
 ## `Arena[T]` and `Id[T]` (`std.arena`)
 
 ```andlang-api
-copy struct Id[T] { ... }                       // index + generation
+copy struct Id[T] { ... }                       // usize position + u64 generation
 fn new() -> Arena[T]
 fn add(mut self, take v: T) -> Id[T]
 fn get(self, id: Id[T]) -> ref T                // also arena[id]
@@ -197,6 +197,10 @@ fn get_mut(mut self, id: Id[T]) -> mut ref T
 fn len(self) -> usize
 fn iter(self) -> ArenaIter[T]                   // (Id[T], ref T)
 ```
+
+IDs belong to the issuing arena. Its moves and growth preserve them.
+Read and write access through a foreign or retired ID panics even at
+an in-range position. See [mem.arena] for identity and exhaustion.
 
 ## `std.fmt`
 

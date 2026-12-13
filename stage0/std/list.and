@@ -570,3 +570,140 @@ impl[T] Iterator for Enumerate[ListIter[T]] {
         Some((self.count - 1, x))
     }
 }
+
+// ------------------------------------------------------------- Arena
+
+extern "C" {
+    fn and_rt_arena_generation() -> u64
+}
+
+impl[T] Id[T] {
+    /// The position of the value in its arena, in insertion order.
+    pub fn index(self) -> usize {
+        self.index
+    }
+}
+
+impl[T] PartialEq for Id[T] {
+    fn eq(self, other: Id[T]) -> bool {
+        self.index == other.index && self.generation == other.generation
+    }
+}
+
+impl[T] Eq for Id[T] {}
+
+impl[T] Clone for Id[T] {
+    fn clone(self) -> Id[T] {
+        arena_id[T](self.index, self.generation)
+    }
+}
+
+impl[T] Hash for Id[T] {
+    fn hash(self, mut h: Hasher) {
+        h.write_u64(self.generation)
+        h.write_u64(self.index as u64)
+    }
+}
+
+impl[T] Debug for Id[T] {
+    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {
+        f.write_str("Id({self.index})")
+    }
+}
+
+/// Values of type `T` freed together when the arena is destroyed. Values
+/// are never removed. A generation names one arena in this runtime and
+/// follows it through moves and buffer growth. No arena reuses a generation
+/// even after destruction, since a copy of a handle might still exist.
+pub struct Arena[T] {
+    items: List[T]
+    generation: u64
+}
+
+impl[T] Arena[T] {
+    pub fn new() -> Arena[T] {
+        // No pointers cross this call. Zero reports permanent exhaustion.
+        const generation = unsafe { and_rt_arena_generation() }
+        if generation == 0 {
+            panic("arena identity exhausted")
+        }
+        Arena { items: List.new(), generation }
+    }
+
+    pub fn add(mut self, take v: T) -> Id[T] {
+        const index = self.items.len()
+        self.items.push(take v)
+        arena_id[T](index, self.generation)
+    }
+
+    fn check(self, id: Id[T]) -> usize {
+        if id.generation != self.generation || id.index >= self.items.len() {
+            panic("stale arena handle: index {id.index} in an arena of {self.items.len()}")
+        }
+        id.index
+    }
+
+    pub pure fn get(self, id: Id[T]) -> ref T {
+        self.items[self.check(id)]
+    }
+
+    pub fn get_mut(mut self, id: Id[T]) -> mut ref T {
+        const i = self.check(id)
+        self.items[i]
+    }
+
+    pub pure fn len(self) -> usize {
+        self.items.len()
+    }
+
+    pub pure fn is_empty(self) -> bool {
+        self.items.len() == 0
+    }
+
+    pub fn iter(self) -> ArenaIter[T] {
+        ArenaIter { items: self.items[..], pos: 0, generation: self.generation }
+    }
+}
+
+impl[T] Iterable for Arena[T] {
+    type Item = (Id[T], ref T)
+    type Iter = ArenaIter[T]
+    fn iter(self) -> ArenaIter[T] {
+        ArenaIter { items: self.items[..], pos: 0, generation: self.generation }
+    }
+}
+
+/// The (handle, value) pairs of an arena, in insertion order.
+pub scoped struct ArenaIter[T] {
+    items: [T]
+    pos: usize
+    generation: u64
+}
+
+impl[T] Iterator for ArenaIter[T] {
+    type Item = (Id[T], ref T)
+    fn next(mut self) -> (Id[T], ref T)? {
+        if self.pos >= self.items.len() {
+            return None
+        }
+        self.pos += 1
+        const id = arena_id[T](self.pos - 1, self.generation)
+        Some((id, self.items[self.pos - 1]))
+    }
+}
+
+/// `arena[id]` ([expr.index]).
+impl[T] Index[Id[T]] for Arena[T] {
+    type Output = T
+    fn index(self, id: Id[T]) -> ref T {
+        self.items[self.check(id)]
+    }
+}
+
+impl[T] IndexMut[Id[T]] for Arena[T] {
+    type Output = T
+    fn index_mut(mut self, id: Id[T]) -> mut ref T {
+        const i = self.check(id)
+        self.items[i]
+    }
+}

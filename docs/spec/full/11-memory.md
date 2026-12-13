@@ -53,6 +53,38 @@ const b = nodes.add(Node { value: 2, next: Some(a) })
 nodes[b].value += 10           // index by handle; panics if stale
 ```
 
+An ID identifies one element of one arena. Equality compares the issuing
+arena and position. Moving the arena or growing its buffer preserves
+IDs, without extending any outstanding reference. Iteration yields the
+same IDs as insertion. The position returned by `index()` alone conveys
+no identity. A lookup through `get`, `get_mut` or indexing with a foreign
+or retired ID panics before element access, in every contract mode.
+
+The position uses `usize`, the same width as a collection length. There
+is no extra 32-bit cutoff on a 64-bit target. Checked capacity arithmetic,
+the address space and available storage still limit the backing list.
+The generation names the issuing arena across its entire lifetime.
+It uses at least 64 bits even with narrower pointers, because the
+number of arenas created over time is independent of live memory.
+
+| Target pointer width | Position | Generation |
+|---|---|---|
+| 32 | usize (32) | u64 |
+| 64 | usize (64) | u64 |
+| Wider than 64 (future) | usize | unsigned integer of that width |
+
+The last row is a porting requirement. [types.int] and the current
+conversion rules support pointer widths through 64 bits. A wider port
+must first extend the integer, hash, allocation, interpreter and runtime
+counter implementations. Having u128 arithmetic alone does not qualify.
+
+Generations are distinct and nonzero within one runtime. They survive
+moves and cannot be recycled after destruction because IDs may outlive
+the arena. Exhaustion panics on construction. Neither field wraps.
+IDs have no portable serialized or cross-library identity. The element
+tag is a phantom parameter ([gen.decl]) and occupies no handle storage.
+On current 64-bit targets this leaves two 64-bit words per ID.
+
 Arenas plus handles are the idiomatic representation for graphs, ASTs and
 other structures with many cross-links. The self-hosted compiler uses them.
 

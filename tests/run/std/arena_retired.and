@@ -1,0 +1,16 @@
+// spec: mem.arena
+// since: v0.09
+// exit: 101
+// stderr-contains: stale arena handle
+// Destroying the issuer must not release its identity for reuse.
+fn retired() -> Id[i64] {
+    var old = Arena[i64].new()
+    old.add(1)
+}
+
+fn main() {
+    const stale = retired()
+    var fresh = Arena[i64].new()
+    fresh.add(2)
+    println("{fresh.get(stale)}")
+}

@@ -60,7 +60,7 @@ fn test_problems(format: Format, paths: [String], texts: [String], files: [Ast],
 /// The standard library sources, in the order stage0 bundles them.
 const STD_FILES: [str; 8] = [
     "prelude.and", "primitives.and", "tuple_cmp.and", "tuple_clone_fmt_hash.and", "list.and", "map.and",
-    "arena.and", "ffi.and",
+    "arena_id.and", "ffi.and",
 ]
 
 /// Edits refer to the exact text parsed, after stripping a leading BOM.
