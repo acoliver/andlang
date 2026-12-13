@@ -4,6 +4,13 @@ The first public release is **0.9** (decision D016). Everything before it is
 developed locally and shared privately. Order is indicative; each milestone
 gets a detailed plan when it starts.
 
+
+**Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
+The [Albite comparison and milestone deltas](../design/albite.md) keep
+0.2 limited to independent tooling and region design. They leave the
+approved gates and ordering intact. Earlier constant evaluation and
+const parameters are experiments pending cost measurements.
+
 ## v0.2: safety complete and tooling basics
 
 The detailed plan, with acceptance evidence and the decisions that come

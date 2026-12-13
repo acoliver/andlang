@@ -10,6 +10,13 @@ adopts, with the amendments in section 2, the designs merged from #36:
 [protocols and refinement](../design/protocols.md) and their
 [research corpus](../design/contract-research.md).
 
+
+**Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
+The [Albite comparison and milestone deltas](../design/albite.md) keep
+0.2 limited to independent tooling and region design. They leave the
+approved gates and ordering intact. Earlier constant evaluation and
+const parameters are experiments pending cost measurements.
+
 ## Why this matters more with agents
 
 An agent can produce a body, its tests and its contract in one patch. If
