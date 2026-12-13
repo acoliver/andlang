@@ -172,3 +172,5 @@ theories/GraphCheck.v
 theories/GraphCheckAssumptions.v
 theories/GraphCall.v
 theories/GraphCallAssumptions.v
+theories/GraphForward.v
+theories/GraphForwardAssumptions.v

@@ -1273,6 +1273,25 @@ distinct locals exclusively is accepted while lending one local twice
 is not, and moving another local during the call is accepted while
 moving the lent one is not.
 
+[GraphForward](theories/GraphForward.v) also accepts lending a borrowed
+parameter, or a field of it, onward. `validated3_certified` covers this
+fragment. Its functions are certified under the added assumption that
+their incoming grants are pairwise compatible. `reserve_disjoint` shows
+that every successful reservation establishes this, so each call
+discharges it for its callee. With that assumption, two lends of
+different parameters cannot conflict, and two lends of one parameter
+conflict exactly when their paths overlap and at least one is exclusive. A forwarded lend cannot ask for
+more than its parameter holds, so a shared parameter cannot be lent
+exclusively. `reserve_real` shows that the symbolic plan equals the
+actual reservation in every valid caller context. Nested calls as
+arguments and view results are still not accepted.
+
+In the controls, a function lends its two exclusive parameters to a
+second function that writes through both; the run ends with those
+writes. With identical tables, lending one exclusive parameter twice is
+rejected while lending it twice as shared is accepted, and a shared
+parameter can be lent onward as shared but not exclusively.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
