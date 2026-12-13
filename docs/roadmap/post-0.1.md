@@ -43,6 +43,8 @@ ordinary indices. No new parser or checker feature in this milestone.
 
 ## v0.3: build model and tier-1 shared libraries
 
+> **Proposed for 0.9** · [Sparquic #148](sparquic-allocation.md). Reserve an allocation-effect projection for checking transitive `@no_alloc` across packages.
+
 Decision D022, [`../design/build-architecture.md`](../design/build-architecture.md).
 
 - Package interfaces (`.andi`) with separately hashed semantic, ABI,
