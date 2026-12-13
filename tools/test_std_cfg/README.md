@@ -46,6 +46,6 @@ does not need regex; it builds strings with `push_str` and compares with
   assumes the caller has set up the environment correctly. In production, this
   would be improved with a shell wrapper or by adjusting paths.
 - The temporary directory is not cleaned up automatically (Andlang's std has no
-  `remove_dir_all`). The tool prints the directory path at the end.
+  `remove_dir_all`).
 - Integer-to-string conversion is manual (only handles 1 and 2). In production,
   this would use a proper formatting function.

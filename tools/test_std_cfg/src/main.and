@@ -172,7 +172,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
     source.push_str("/stage0/std/")
     source.push_str(name)
     source.push_str(".and")
-    
+
     // Read the original content.
     const original = match fs.read_to_string(source.as_str()) {
         .Ok(s) => s,
@@ -181,17 +181,17 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
             return 1
         }
     }
-    
+
     // Append probe functions.
-    // Both cases use prefix "env." for qualified access.
+    // Only the env case qualifies probes; the list case uses unqualified names.
     const prefix = if name == "env" { "env." } else { "" }
     const probe_code = build_probe_code(name, host)
-    
+
     // Concatenate original + probe_code.
     var new_content = String.new()
     new_content.push_str(original.as_str())
     new_content.push_str(probe_code.as_str())
-    
+
     match fs.write_file(source.as_str(), new_content.as_str()) {
         .Ok(_) => {}
         .Err(e) => {
@@ -199,14 +199,14 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
             return 1
         }
     }
-    
+
     // Build with cargo in a fresh working directory.
     // Note: We need to run cargo in the work directory.
     // Since process.Command doesn't have cwd, we'll use a shell wrapper.
     var build_args = List[String].new()
     build_args.push("build".to_string())
     build_args.push("--locked".to_string())
-    
+
     const (build_code, build_out, build_err) = run_cmd(
         "cargo",
         build_args,
@@ -216,17 +216,17 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
         println("cargo build failed:\n{build_out}{build_err}")
         return 1
     }
-    
+
     // Write app.and and test in debug and release modes.
     var app = String.new()
     app.push_str(work)
     app.push_str("/app.and")
     var failed = false
-    
+
     // Build the mode/value/flags as separate lists to avoid ref binding issues.
     const modes = ["debug", "release"]
     const values = [1, 2]
-    
+
     for i in 0..2 {
         const mode = modes[i]
         const value = values[i]
@@ -234,9 +234,9 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
         if value == 2 {
             flags.push("--release".to_string())
         }
-        
+
         const app_code = build_app_code(name, prefix, value)
-        
+
         match fs.write_file(app.as_str(), app_code.as_str()) {
             .Ok(_) => {}
             .Err(e) => {
@@ -245,12 +245,12 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
                 continue
             }
         }
-        
+
         // Test with both compilers.
         var debug_compiler = String.new()
         debug_compiler.push_str(work)
         debug_compiler.push_str("/target/debug/andlang")
-        
+
         for compiler in [debug_compiler.as_str(), self_hosted] {
             for command in ["check", "test"] {
                 var args = List[String].new()
@@ -260,7 +260,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
                     args.push(flag.clone())
                 }
                 args.push(app.as_str().to_string())
-                
+
                 const (code, out, err) = run_cmd(compiler, args, work)
                 // Use compiler basenames, not absolute paths.
                 const compiler_name = basename(compiler)
@@ -274,7 +274,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
                 case.push_str(" (")
                 case.push_str(mode)
                 case.push_str(")")
-                
+
                 if code != 0 {
                     println("{case}: exit {code}\n{out}{err}")
                     failed = true
@@ -287,7 +287,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
             }
         }
     }
-    
+
     // Restore the original std file.
     match fs.write_file(source.as_str(), original.as_str()) {
         .Ok(_) => {}
@@ -296,7 +296,7 @@ fn probe(work: str, name: str, self_hosted: str, host: str) -> i32 {
             failed = true
         }
     }
-    
+
     if failed { 1 } else { 0 }
 }
 
@@ -306,16 +306,16 @@ fn main() {
         println("Usage: test_std_cfg <self_hosted_compiler>")
         exit(1)
     }
-    
+
     const self_hosted = args[1].clone()
     const host = host_os()
-    
+
     // Create a temporary directory.
     // Note: We don't have env.vars()["PID"] in Andlang, so use a fixed name.
     // In production, this would be improved with a proper temp dir mechanism.
     const tmp_base = "/tmp/andlang_test_std_cfg"
     const _ = fs.create_dir_all(tmp_base)
-    
+
     // Copy the necessary directories and files.
     const root = "."
     for dir in ["stage0/src", "stage0/std", "stage0/runtime", "docs/spec"] {
@@ -323,36 +323,36 @@ fn main() {
         src.push_str(root)
         src.push_str("/")
         src.push_str(dir)
-        
+
         var dst = String.new()
         dst.push_str(tmp_base)
         dst.push_str("/")
         dst.push_str(dir)
-        
+
         if copy_dir(src.as_str(), dst.as_str()) != 0 {
             println("Error copying {dir}")
             exit(1)
         }
     }
-    
+
     // Copy Cargo files.
     for file in ["Cargo.toml", "Cargo.lock", "stage0/Cargo.toml"] {
         var src = String.new()
         src.push_str(root)
         src.push_str("/")
         src.push_str(file)
-        
+
         var dst = String.new()
         dst.push_str(tmp_base)
         dst.push_str("/")
         dst.push_str(file)
-        
+
         if copy_file(src.as_str(), dst.as_str()) != 0 {
             println("Error copying {file}")
             exit(1)
         }
     }
-    
+
     // Probe each std module.
     var failed = false
     for name in ["env", "list"] {
@@ -360,12 +360,12 @@ fn main() {
             failed = true
         }
     }
-    
+
     // Clean up.
     // Note: Andlang's std has no remove_dir_all, so we leave the temp dir.
     // In production, this would be improved.
     // (Removed the temporary directory line per review feedback.)
-    
+
     if failed {
         exit(1)
     }
