@@ -1,0 +1,42 @@
+{
+  "implicit_direct": {
+    "why": "99. The first loan lasts through the nested write.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  },
+  "implicit_trailing_take": {
+    "why": "99. The first loan lasts through the nested write even before an unrelated owned argument.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  },
+  "ref_direct": {
+    "why": "99. The first loan lasts through the nested write.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  },
+  "ref_trailing_take": {
+    "why": "99. The first loan lasts through the nested write even before an unrelated owned argument.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  },
+  "assigned_field": {
+    "why": "16. The reassigned view still borrows p.a. Its sibling p.b remains writable.",
+    "codes": [
+      "E0601",
+      "E0602",
+      "E0603"
+    ]
+  }
+}

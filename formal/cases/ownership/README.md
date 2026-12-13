@@ -93,3 +93,28 @@ Two known gaps remain outside the pairs. **Check only; do not run.**
 
 Passing these tests does not establish the replacement checker's
 correspondence to the ownership model or discharge its proof obligations.
+
+### Check a candidate against the remaining failures
+
+From the repository root, pass the executable built with the checker you
+want to test. Run the ordinary gate above as well.
+
+```sh
+python3 formal/cases/ownership/check.py ./andlang --challenges
+```
+
+The [extra pairs](challenges/cases.json) are strict and check-only.
+This mode refuses both `--baseline` and `--positive`. Any accepted
+negative, rejected neighbor or misplaced error makes it exit nonzero.
+The original 22 pairs and their CI expectations stay unchanged.
+
+For each of the implicit and explicit borrows, compare the direct call
+with the same call plus a trailing owned temporary. Each legal neighbor
+moves the mutation ahead of the call. In the assigned-view pair the only
+change is which field gets cleared. Rejecting every field write fails too.
+
+At `80bbc5fd` the self-hosted compiler passes both direct controls and
+accepts all five legal neighbors. It misses both trailing-argument
+conflicts and the write to the borrowed field. These are failures, with
+no allowance for them in the runner. When fixed, promote the pairs to
+the regular regression suite.

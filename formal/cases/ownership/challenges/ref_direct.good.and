@@ -1,0 +1,14 @@
+struct Named { name: String }
+
+fn read(x: ref Named, n: usize) -> usize { x.name.len() + n }
+
+fn change(mut a: Named) -> usize {
+    a.name = "new".to_string()
+    1
+}
+
+fn main() {
+    var a = Named { name: "abc".to_string() }
+    const n = change(mut a)
+    const _ = read(a, n)
+}
