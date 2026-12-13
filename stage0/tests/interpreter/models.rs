@@ -44,9 +44,37 @@ fn main() {
 }
 "#;
 
+const STORAGE: &str = r#"extern "C" {
+    fn malloc(n: usize) -> *mut u8
+    fn free(p: *mut u8)
+}
+fn main() {
+    unsafe {
+        const b = malloc(2)
+        std.ptr.write(b.add(1), 42)
+        println("{*b.add(1)}")
+        free(b)
+        const p = malloc(8)
+        const q = p as *mut i64
+        std.ptr.write(q, 257)
+        assert(p == (q as *mut u8))
+        println("{*q}")
+        free(p)
+    }
+}
+"#;
+
+#[test]
+fn a_byte_alias_cannot_read_an_entire_typed_cell() {
+    let mixed = STORAGE.replace("{*q}", "{*p}");
+    let guest = run("mixed", &mixed, "interp", false);
+    assert!(refused(&guest), "{guest:?}");
+    assert!(String::from_utf8_lossy(&guest.stderr).contains("byte access to typed C storage"));
+}
+
 #[test]
 fn models_and_f32_power_match_the_native_target() {
-    for (name, source) in [("pow", POW), ("library", LIBRARY)] {
+    for (name, source) in [("pow", POW), ("library", LIBRARY), ("storage", STORAGE)] {
         for release in [false, true] {
             let native = run(name, source, "run", release);
             let guest = run(name, source, "interp", release);

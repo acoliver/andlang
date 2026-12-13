@@ -115,9 +115,9 @@ undefined ([ub.alias]) and used to print differently.
 comparisons, since no run fixture can pin an address the language leaves
 open. Two things are still held differently: a box is its contents
 (which is exact, since it is their only owner), and the text of a
-`String` or a `str` is a value, not bytes at an address. A pointer
-reaches only memory the program allocated, its statics and the slots of
-calls still running: what would be undefined behavior in C (a null,
+`String` or a `str` is a value, not bytes at an address. The interpreter copies
+the supported C string views into read-only buffers. Other addresses
+reach guest allocations, statics and live call slots only: what would be undefined behavior in C (a null,
 freed or out-of-range access, a pointer to a local of a call that has
 returned, a write to a static) stops the interpreter with an error of
 its own instead of running on. It also stops, more strictly than the
@@ -265,6 +265,9 @@ that premise. These models are separate from the 23 runtime bindings.
   through 1 MiB. A resize invalidates the old pointer. `free` accepts
   null or a live allocation base. Typed storage retains the cell type.
   Opaque byte pointers retain the original type for restoration.
+  The original allocation pointer still compares equal to a typed
+  pointer cast back to bytes. Byte access after a typed cast is refused
+  because the interpreter has no byte representation of that cell.
 - `qsort` checks the width and count against the typed array and calls
   the interpreted comparator on guest elements. Comparison order and
   the order of equal elements are implementation choices.

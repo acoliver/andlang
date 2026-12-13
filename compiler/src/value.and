@@ -168,6 +168,8 @@ pub enum Value {
 pub copy enum Part {
     Field(u32),
     Elem(i64),
+    /// Original byte view from malloc or realloc, even after a typed cast.
+    Bytes,
     /// Opaque C address. The original element type, size and array bound
     /// are needed to validate restoration and callback access.
     Erased(Ty, u64, u64?),

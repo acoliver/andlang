@@ -28,7 +28,7 @@ pub fn restore(mut heap: Heap, take ptr: Value, ty: Ty, size: u64) -> Value {
         .Ptr(a, k, path) => {
             var parts = path
             if a == 0 { return Value.Ptr(a, k, take parts) }
-            const base = k == 0 && parts.is_empty()
+            const base = k == 0 && parts.len() == 1 && parts[0] is .Bytes
             if parts.pop() is Some(Part.Erased(t, width, count)) {
                 if t != ty || width != size { unsupported("a mismatched opaque pointer cast") }
                 if count is Some(_) { parts.push(Part.Elem(0)) }
@@ -58,7 +58,7 @@ fn resize(mut cells: List[Value], n: u64) {
 fn release(mut heap: Heap, ptr: Value) -> (List[Value], Ty?, u64) {
     if ptr is .Ptr(0, 0, _) { return (List.new(), None, 1) }
     if ptr is .Ptr(a, 0, path) && heap.kinds[a as usize] is .Foreign(_, ty, width) {
-        if path.is_empty() || (path.len() == 1 && path[0] is .Erased(_, _, None)) {
+        if path.len() == 1 && (path[0] is .Bytes || path[0] is .Erased(_, _, None)) {
             heap.kinds[a as usize] = AllocKind.Freed
             heap.live -= 1
             return (std.mem.replace(mut heap.allocs[a as usize], List.new()), ty, width)
@@ -84,7 +84,9 @@ pub fn storage(m: Model, args: [Value], mut heap: Heap) -> Value {
     heap.allocs.push(take cells)
     heap.kinds.push(AllocKind.Foreign(bytes, ty, width))
     heap.live += 1
-    Value.Ptr(a as! u32, 0, List.new())
+    var path = List[Part].new()
+    path.push(Part.Bytes)
+    Value.Ptr(a as! u32, 0, take path)
 }
 
 /// A read-only guest buffer for static literals, C string views and

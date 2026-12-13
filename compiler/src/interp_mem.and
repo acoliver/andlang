@@ -14,6 +14,7 @@
 // not counted.
 
 import self.types.{Ty}
+import self.interp_foreign.{unsupported}
 import self.ast.{BinOp}
 import self.const_ops.{compare_values}
 import self.core.{Input, Step}
@@ -161,7 +162,14 @@ pub fn offset(heap: ref Heap, take at: Value, n: i64) -> Value {
             var parts = path
             match parts.pop() {
                 Some(.Elem(i)) => parts.push(Part.Elem(i + n)),
-                Some(.Erased(..)) => undefined("arithmetic on an erased pointer"),
+                Some(.Bytes) => {
+                    if heap.kinds[a as usize] is .Foreign(_, Some(_), _) {
+                        unsupported("byte arithmetic on typed C storage")
+                    }
+                    parts.push(Part.Bytes)
+                    return Value.Ptr(a, k + n, take parts)
+                },
+                Some(.Erased(..)) => unsupported("byte arithmetic on an opaque pointer"),
                 Some(.Field(_)) => undefined("arithmetic on a pointer to a field"),
                 None if heap.kinds[a as usize] is .Frame => undefined("arithmetic on a pointer to a local"),
                 None => return Value.Ptr(a, k + n, take parts),
@@ -181,6 +189,9 @@ fn target(heap: ref Heap, at: Value) -> (usize, usize) {
     if heap.kinds[a] is .Freed {
         undefined(if a == 0 { "an access through a null pointer" } else { "an access to freed memory" })
     }
+    if heap.kinds[a] is .Foreign(_, Some(_), _) && at is .Ptr(_, _, path) && !path.is_empty() && path[0] is .Bytes {
+        unsupported("byte access to typed C storage")
+    }
     if k < 0 || k as! usize >= heap.allocs[a].len() {
         undefined("an access outside its allocation")
     }
@@ -189,6 +200,7 @@ fn target(heap: ref Heap, at: Value) -> (usize, usize) {
 
 fn path_of(at: Value) -> [Part] {
     match at {
+        .Ptr(_, _, path) if !path.is_empty() && path[0] is .Bytes => path[1..],
         .Ptr(_, _, path) => path[..],
         _ => undefined("a pointer that is not one"),
     }
@@ -199,7 +211,7 @@ pub fn load(heap: ref Heap, at: Value) -> Value {
     const (a, k) = target(heap, at)
     const path = path_of(at)
     if !path.is_empty() && path[path.len() - 1] is .Erased(..) {
-        undefined("a read through an opaque pointer")
+        unsupported("a read through an opaque pointer")
     }
     if heap.kinds[a] is .Foreign(..) && heap.allocs[a][k] is .Unit {
         undefined("a read of uninitialized C storage")
@@ -216,7 +228,7 @@ pub fn store(mut heap: Heap, at: Value, take x: Value) {
     }
     const path = path_of(at)
     if !path.is_empty() && path[path.len() - 1] is .Erased(..) {
-        undefined("a write through an opaque pointer")
+        unsupported("a write through an opaque pointer")
     }
     put(mut heap.allocs[a][k], path, take x)
 }
@@ -225,7 +237,7 @@ pub fn store(mut heap: Heap, at: Value, take x: Value) {
 fn position(part: Part, n: usize) -> usize {
     match part {
         // A pointer into the payload of a variant the value no longer is.
-        .Erased(..) => undefined("access through an erased pointer"),
+        .Bytes | .Erased(..) => unsupported("access through an erased pointer"),
         .Field(i) if i as usize >= n => undefined("an access to a part of a value that is no longer there"),
         .Field(i) => i as usize,
         .Elem(i) => {
@@ -290,6 +302,9 @@ fn set_cell(mut heap: Heap, v: Value, off: i64, take x: Value) {
 fn same(take l: Value, take r: Value) -> bool {
     match (l, r) {
         (.Ptr(a, i, p), .Ptr(b, j, q)) => {
+            if a == b && i != 0 && j != 0 && p.len() == 1 && q.len() == 1 && (p[0] is .Bytes) != (q[0] is .Bytes) {
+                unsupported("comparing byte and typed offsets into C storage")
+            }
             if a != b || i != j || p.len() != q.len() {
                 return false
             }
@@ -308,6 +323,7 @@ fn same_part(l: Part, r: Part) -> bool {
     match (l, r) {
         (.Field(a), .Field(b)) => a == b,
         (.Elem(a), .Elem(b)) => a == b,
+        (.Bytes, .Bytes) | (.Erased(..), .Bytes) | (.Bytes, .Erased(..)) => true,
         (.Erased(a, _, _), .Erased(b, _, _)) => a == b,
         _ => false,
     }
