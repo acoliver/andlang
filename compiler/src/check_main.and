@@ -19,7 +19,7 @@ import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
-import self.driver.{Options, exit_code, build_executable, build_units, build_library, unit_name, unit_text, cc_flags, link_flags}
+import self.driver.{Options, exit_code, build_executable, build_units, build_library, executable_name, unit_name, unit_text, cc_flags, link_flags}
 import self.emit_split.{CUnits, split_build}
 import std.process.{Command}
 import std.process
@@ -150,7 +150,7 @@ pub fn exec_command(o: Options) -> i32 {
     if o.command.as_str() == "build" {
         const out = match o.out {
             Some(p) => p.clone(),
-            None => unit_name(source.as_str()),
+            None => executable_name(unit_name(source.as_str()).as_str()),
         }
         return match fs.copy_file(exe.as_str(), out.as_str()) {
             Ok(_) => 0,

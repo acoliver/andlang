@@ -68,3 +68,20 @@ compiles the compiler to the same C as stage0. CI also builds from the
 file on Linux and macOS with only a C compiler on the path. Regenerate
 it when that test fails, which happens when the source uses something an
 older compiler cannot compile.
+
+## Windows x64
+
+Use a 64-bit MinGW-w64 GCC on PATH, with PowerShell in the repository
+root. The small wrapper supplies the Windows runtime functions missing
+from the checked-in seed. The compiler itself comes from `compiler/src`.
+
+```powershell
+$env:CC = 'gcc -Wl,--stack,33554432'
+gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -ffp-contract=off '-Wa,-mbig-obj' '-Wl,--stack,33554432' bootstrap/windows.c -o seed.exe
+./seed.exe build --release --error-format=short compiler -o andlang.exe
+./andlang.exe run tests/run/hello.and
+```
+
+Use forward slashes in package paths. This host port targets local drives,
+pure Andlang programs and the C backend. MSVC, cross compilation, UNC paths
+and Windows stack overflow diagnostics remain outside this check.
