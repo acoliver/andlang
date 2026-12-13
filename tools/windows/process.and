@@ -1,0 +1,36 @@
+// Native parent/child checks for the Windows runtime. The workflow puts
+// a decoy executable beside the parent and this child on PATH.
+import std.env
+import std.fs
+import std.process
+import std.process.{Command}
+
+fn main() {
+    const args = env.args()
+    if args.len() > 1 {
+        println("{args[1]}")
+        eprintln("child stderr")
+        process.exit(37)
+    }
+    const name = "andlang-path-probe"
+    const log = "redirected stderr.txt"
+    fs.write_file(log, "preserve").unwrap()
+    assert(Command.new(name).arg("bad\0arg").stderr_to(log).spawn().is_err())
+    assert(Command.new("bad\0name").stderr_to(log).spawn().is_err())
+    assert(fs.read_to_string(log).unwrap().as_str() == "preserve")
+
+    const result = Command.new(name).arg("niño 東京 🐈").output().unwrap()
+    assert(result.status.code().unwrap() == 37)
+    assert(result.stdout.as_str() == "niño 東京 🐈\n")
+    assert(result.stderr.as_str() == "child stderr\n")
+    const child = Command.new(name).arg("spawn").stderr_to(log).spawn().unwrap()
+    assert(child.wait().unwrap().code().unwrap() == 37)
+    assert(fs.read_to_string(log).unwrap().as_str() == "child stderr\n")
+
+    assert(fs.exists("linked-file").unwrap())
+    fs.remove_file("link-target").unwrap()
+    assert(!fs.exists("linked-file").unwrap())
+    assert(fs.exists("linked-dir").unwrap())
+    assert(fs.exists("invalid\0name").is_err())
+    println("Windows process and link checks passed")
+}

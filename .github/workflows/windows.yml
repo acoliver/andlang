@@ -37,3 +37,17 @@ jobs:
           ./stage3.exe check --error-format=short tests/compile_fail/bad_escape.and
           if ($LASTEXITCODE -ne 1) { throw 'expected a source diagnostic' }
           exit 0
+      - name: Check native process arguments, PATH selection, redirects and links
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          chcp.com 1252
+          ./stage3.exe build --error-format=short tools/windows/process.and -o parent.exe
+          New-Item -Type Directory 'selected child'
+          Copy-Item parent.exe 'selected child/andlang-path-probe.exe'
+          Copy-Item 'hello world.exe' andlang-path-probe.exe
+          Set-Content link-target 'exists'
+          New-Item -ItemType SymbolicLink -Path linked-file -Target "$pwd/link-target"
+          New-Item -ItemType SymbolicLink -Path linked-dir -Target "$pwd/selected child"
+          $env:PATH = "$pwd/selected child;$env:PATH"
+          ./parent.exe

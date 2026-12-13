@@ -1178,9 +1178,20 @@ bool and_rt_utf8_string(uint8_t *bytes, size_t length, and_string *out) {
 AND_SHARED int and_argc;
 AND_SHARED char **and_argv;
 
+#if defined(_WIN32) && !defined(AND_SECONDARY_UNIT)
+#define AND_WINDOWS_WIDE_ARGS
+static void and_win_args(void);
+#endif
+
 static AND_UNUSED void and_rt_args_init(int argc, char **argv) {
+#ifdef AND_WINDOWS_WIDE_ARGS
+    (void)argc;
+    (void)argv;
+    and_win_args();
+#else
     and_argc = argc;
     and_argv = argv;
+#endif
 }
 
 #ifndef AND_SECONDARY_UNIT
@@ -1960,6 +1971,7 @@ static AND_UNUSED void and_runtime_init(void) {}
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shellapi.h>
 #include <direct.h>
 #include <io.h>
 #include <fcntl.h>
@@ -1972,6 +1984,33 @@ static void __attribute__((constructor)) and_win_streams(void) {
     _setmode(1, _O_BINARY);
     _setmode(2, _O_BINARY);
 }
+
+#ifdef AND_WINDOWS_WIDE_ARGS
+/* The CRT created narrow argv before we could set the locale. Read the
+ * original command line instead. This storage lives until process exit
+ * and is independent of the guest allocation counter, like CRT argv. */
+static void and_win_free_args(void) { free(and_argv); }
+
+static void and_win_args(void) {
+    wchar_t **args = CommandLineToArgvW(GetCommandLineW(), &and_argc);
+    if (!args) abort();
+    size_t bytes = 0;
+    for (int i = 0; i < and_argc; ++i)
+        bytes += WideCharToMultiByte(CP_UTF8, 0, args[i], -1, NULL, 0, NULL, NULL);
+    and_argv = malloc((and_argc + 1) * sizeof *and_argv + bytes);
+    if (!and_argv || atexit(and_win_free_args)) abort();
+    char *next = (char *)(and_argv + and_argc + 1);
+    for (int i = 0; i < and_argc; ++i) {
+        and_argv[i] = next;
+        int n = WideCharToMultiByte(CP_UTF8, 0, args[i], -1, next, (int)bytes, NULL, NULL);
+        if (!n) abort();
+        next += n;
+        bytes -= n;
+    }
+    and_argv[and_argc] = NULL;
+    LocalFree(args);
+}
+#endif
 
 static int and_win_error(DWORD e) {
     switch (e) {
@@ -2055,8 +2094,13 @@ int32_t and_rt_fs_op(int32_t op, uint8_t *p, size_t n, uint8_t *q, size_t m) {
 int32_t and_rt_fs_exists(uint8_t *p, size_t n, bool *exists) {
     wchar_t *a = and_win_wide(p, n);
     if (!a) return EINVAL;
-    *exists = GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES;
+    /* Attributes alone describe a symlink even when its target is absent.
+     * Open for metadata, following reparse points including directories. */
+    HANDLE h = CreateFileW(a, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    *exists = h != INVALID_HANDLE_VALUE;
     int err = *exists ? 0 : and_win_error(GetLastError());
+    if (*exists) CloseHandle(h);
     and_free(a);
     return err == ENOENT || err == ENOTDIR ? 0 : err;
 }
@@ -2141,8 +2185,50 @@ static void and_win_arg(and_string *line, const uint8_t *p, size_t n) {
     and_string_push_str(line, quote);
 }
 
+/* Avoid the application-directory and current-directory search performed
+ * by CreateProcessW with a null application name. Only PATH selects a
+ * bare name. Explicit paths may omit the executable suffix. */
+static int and_win_program(uint8_t *p, size_t n, wchar_t **out) {
+    wchar_t *name = and_win_wide(p, n);
+    if (!name) return EINVAL;
+    if (wcspbrk(name, L"\\/:")) {
+        wchar_t *base = name;
+        for (wchar_t *c = name; *c; ++c)
+            if (*c == '/' || *c == '\\' || *c == ':') base = c + 1;
+        if (!wcschr(base, '.')) {
+            wchar_t *exe = and_alloc((wcslen(name) + 5) * sizeof *exe);
+            wcscat(wcscpy(exe, name), L".exe");
+            and_free(name);
+            name = exe;
+        }
+        *out = name;
+        return 0;
+    }
+    DWORD size = GetEnvironmentVariableW(L"PATH", NULL, 0);
+    int err = ENOENT;
+    if (size > 1) {
+        wchar_t *path = and_alloc(size * sizeof *path);
+        DWORD len = GetEnvironmentVariableW(L"PATH", path, size);
+        if (len && len < size) {
+            wchar_t *exe = and_alloc(32768 * sizeof *exe);
+            DWORD found = SearchPathW(path, name, L".exe", 32768, exe, NULL);
+            if (found && found < 32768) {
+                *out = exe;
+                err = 0;
+            } else {
+                err = found ? ENAMETOOLONG : and_win_error(GetLastError());
+                and_free(exe);
+            }
+        }
+        and_free(path);
+    }
+    and_free(name);
+    return err;
+}
+
 static int and_win_start(uint8_t *p, size_t n, and_string *args, size_t count,
-                         FILE *out, FILE *err, int64_t *pid) {
+                         FILE *out, FILE *err, uint8_t *err_path, size_t err_len,
+                         int64_t *pid) {
     if (!n || memchr(p, 0, n)) return EINVAL;
     and_string line = and_string_new();
     and_win_arg(&line, p, n);
@@ -2153,6 +2239,18 @@ static int and_win_start(uint8_t *p, size_t n, and_string *args, size_t count,
     wchar_t *cmd = and_win_wide(line.ptr, line.len);
     and_string_drop(&line);
     if (!cmd) return EINVAL;
+    wchar_t *exe = NULL;
+    int rc = and_win_program(p, n, &exe);
+    if (rc) { and_free(cmd); return rc; }
+    /* Validate all arguments and resolve the program before truncating. */
+    if (err_len) {
+        wchar_t *name = and_win_wide(err_path, err_len);
+        if (!name) { and_free(exe); and_free(cmd); return EINVAL; }
+        err = _wfopen(name, L"wb");
+        int code = errno;
+        and_free(name);
+        if (!err) { and_free(exe); and_free(cmd); return code; }
+    }
     STARTUPINFOW si = {0};
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -2163,8 +2261,10 @@ static int and_win_start(uint8_t *p, size_t n, and_string *args, size_t count,
     if (err) SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     PROCESS_INFORMATION pi;
     fflush(NULL);
-    BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
-    int rc = ok ? 0 : and_win_error(GetLastError());
+    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    rc = ok ? 0 : and_win_error(GetLastError());
+    if (err_len) fclose(err);
+    and_free(exe);
     and_free(cmd);
     if (ok) { CloseHandle(pi.hThread); *pid = (int64_t)(intptr_t)pi.hProcess; }
     return rc;
@@ -2182,18 +2282,7 @@ int32_t and_rt_command_wait(int64_t pid, int32_t *status) {
 
 int32_t and_rt_command_spawn(uint8_t *p, size_t n, and_string *args, size_t count,
                              uint8_t *err_path, size_t err_len, int64_t *pid) {
-    FILE *f = NULL;
-    if (err_len) {
-        wchar_t *name = and_win_wide(err_path, err_len);
-        if (!name) return EINVAL;
-        f = _wfopen(name, L"wb");
-        int err = errno;
-        and_free(name);
-        if (!f) return err;
-    }
-    int rc = and_win_start(p, n, args, count, NULL, f, pid);
-    if (f) fclose(f);
-    return rc;
+    return and_win_start(p, n, args, count, NULL, NULL, err_path, err_len, pid);
 }
 
 static int and_win_capture(FILE *f, and_string *dest) {
@@ -2232,7 +2321,7 @@ int32_t and_rt_command_run(uint8_t *p, size_t n, and_string *args, size_t count,
         }
     }
     int64_t pid;
-    int rc = and_win_start(p, n, args, count, a, b, &pid);
+    int rc = and_win_start(p, n, args, count, a, b, NULL, 0, &pid);
     if (!rc) rc = and_rt_command_wait(pid, status);
     if (capture) {
         if (!rc) rc = and_win_capture(a, out);
