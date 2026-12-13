@@ -211,7 +211,7 @@ capability; "Stable" is where it is part of the shipped `verify`.
 | # | Requirement | Mechanism | First evidence | Stable | Today |
 |---|---|---|---|---|---|
 | 1 | Diagnose inadequate proofs and specifications | Judgments I, A, R (2.1); statuses (2.7) | v0.2: lexer pilot, one function, I and A | v0.7 | lexer pilot emits conditional I and A rows and an observed weak row; no general static diagnostic |
-| 2 | Domains and outcomes checked directly | Case coverage, feasibility and uniqueness goals over the outcome algebra (2.4) | v0.6 | v0.7 | outcomes exist in the core |
+| 2 | Domains and outcomes checked directly | Case coverage, feasibility and uniqueness goals over the outcome algebra (2.4) | v0.6 | v0.7 | [finite Rocq reference cases](../../formal/cases/adequacy/README.md#when-must-two-permitted-results-agree) check domain, feasibility, law and optional agreement under an observer; no general verifier |
 | 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | pilot ledger accounts for in-scope Core sites and clauses, with joint function-level evidence; no general proof coverage is claimed |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |

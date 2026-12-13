@@ -87,6 +87,35 @@ a different proof may use different helpers. These tests exercise proof
 types. Protecting the approved goal itself and invalidating stale evidence
 across packages remain separate compiler and review obligations.
 
+## When must two permitted results agree?
+
+[Determination.v](../../theories/Determination.v) adds a separate check
+for deterministic observations. `Bounded.search` returns the first listed
+input and pair of results for which the input is required, admitted and
+covered, both results satisfy the clauses, and their observations differ.
+`search_sound` proves those facts for every returned witness.
+`no_witness_iff_universal` proves that no pair is found exactly when all
+such results agree under the supplied natural-number observer. The search
+uses neither the implementation nor the independent law to filter results.
+
+`strict_acceptance` requires `Finite.meaning` in both modes. Requesting
+agreement adds the universal condition. An intentionally free choice of
+replica passes without that request. Finding no pair cannot rescue an empty
+required domain, excluded input, missing case, impossible outcome or
+violation of the law.
+
+The debit controls keep the input `(100, 30, 2)` and the two listed results
+`Paid 68` and `Paid 70` fixed. The weak clause permits both. Observing the
+balance reveals the pair; observing only success hides it. The success law
+then passes, but the fee law still fails. A clause permitting only 70 also
+fails the fee law despite determining the balance. The exact clause passes
+both checks. `weakb_spec` and `exact_money_spec` relate the executable tests
+to `Debit.weak` and `Debit.requirement` for all natural-number inputs.
+
+The search covers only the supplied lists and observer. It does not prove
+that a real call returns both results, that the lists are exhaustive for
+Andlang, or that a revision preserves the observer.
+
 ## Calls, duties and histories
 
 | Case | Expected finding and limit |
