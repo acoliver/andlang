@@ -182,3 +182,7 @@ theories/GraphRegion.v
 theories/GraphRegionAssumptions.v
 theories/GraphView.v
 theories/GraphViewAssumptions.v
+theories/GraphJobs.v
+theories/GraphJobsAssumptions.v
+theories/GraphLoop.v
+theories/GraphLoopAssumptions.v

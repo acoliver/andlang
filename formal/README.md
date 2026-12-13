@@ -1356,6 +1356,30 @@ for the `Fst` selection, which this callee never makes, is rejected, as
 is a callee that selects the whole pair. The slice-3a validator rejects
 the same graph.
 
+[GraphJobs](theories/GraphJobs.v) and [GraphLoop](theories/GraphLoop.v)
+add deferred jobs and loops. Each table level now also lists the jobs
+pending in its region: `Defer` prepends ordinary jobs, `Declare` adds the
+retirement of a local, and `Perform` runs one job at once. Leaving a
+region by any route (`FallTo`, `Continue`, a returned value, a `Leave`
+break or a view result) runs its pending jobs, until one of them panics,
+and is checked level by level. `Iter` regions are accepted: `Continue` goes back to the loop
+header and a `Leave` break writes its value through the loop's break
+receiver before continuing. Jobs follow the same borrow rules as other
+reads and writes. While a view result is unwinding, under the origin
+locks, only jobs that touch no memory (hooks, assertions and panics) are
+accepted. A retired local's facts are cleared, so reads of it are
+rejected until it is written again. `validated7_certified` states that an accepted table implies
+`certified`.
+
+The controls include a two-iteration loop with a deferred hook,
+`Continue` and a `Leave` break whose value 9 is received into `y`; it
+runs to 9 with both hooks emitted in order. The table must list the
+deferred job, and the slice-3b validator rejects the graph. With
+identical tables, reading a local after its declaring block retires it
+is rejected while reading another local is accepted, and an assignment
+job performed while `x` is lent exclusively is accepted through the loan
+and rejected through the owner.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
