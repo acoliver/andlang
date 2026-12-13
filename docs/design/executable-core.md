@@ -296,7 +296,9 @@ The 23 runtime bindings are independent of these options.
 - `libc.qsort` checks width and count against a typed array. It accepts
   only read-only comparisons over guest values. The interpreter checks
   every block and direct callee before the first comparison, and refuses
-  unsupported effects, indirect calls and ties. Provider-specific callback
+  unsupported effects, indirect calls and ties. A comparator or its helpers
+  may recover an existing element type but cannot establish the first cell
+  type of fresh C storage through a loaded pointer. Provider-specific callback
   traces and equal-key order cannot be inferred from the sorted result.
 
 ## 1. Boundary and decision

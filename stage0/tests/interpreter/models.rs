@@ -342,3 +342,51 @@ fn main() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"--model=unrecognized\n");
 }
+
+// An erased qsort argument is safe to restore. The pointer stored inside
+// the element still names fresh bytes when the comparator's helper sees it.
+const FRESH_IN_COMPARATOR: &str = r#"extern "C" {
+    fn malloc(n: usize) -> *mut u8
+    fn free(p: *mut u8)
+    fn qsort(p: *mut u8, n: usize, size: usize, cmp: extern "C" fn(*u8, *u8) -> i32)
+}
+@repr(C)
+copy struct Item { storage: *mut u8, key: i32 }
+
+fn inspect(p: *mut u8, x: i32, y: i32) -> i32 {
+    const _ = p as *mut i32
+    if x < y { -1 } else if x > y { 1 } else { 0 }
+}
+extern "C" fn cmp(a: *u8, b: *u8) -> i32 {
+    const x = unsafe { std.ptr.read(a as *Item) }
+    const y = unsafe { std.ptr.read(b as *Item) }
+    inspect(x.storage, x.key, y.key)
+}
+fn main() {
+    unsafe {
+        const p = malloc(8)
+        const q = malloc(8)
+        var xs: [Item; 2] = [Item { storage: p, key: 2 }, Item { storage: q, key: 1 }]
+        qsort(std.ptr.addr_of_mut(mut xs) as *mut u8, 2, std.mem.size_of[Item](), cmp)
+        const extra = malloc(8)
+        const _ = extra as *mut i32
+        free(extra)
+        free(p)
+        free(q)
+    }
+}
+"#;
+
+#[test]
+fn a_comparator_cannot_establish_a_cell_type_through_a_loaded_pointer() {
+    let setup = "const _ = p as *mut i32\n        const _ = q as *mut i32\n        var xs:";
+    let typed = FRESH_IN_COMPARATOR.replace("var xs:", setup);
+    for release in [false, true] {
+        let out = run("fresh", FRESH_IN_COMPARATOR, "interp", release);
+        assert!(refused(&out) && out.stdout.is_empty(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("typing fresh C storage in a qsort comparator"), "{err}");
+        let control = run("typed", &typed, "interp", release);
+        assert!(control.status.success() && control.stdout.is_empty(), "{control:?}");
+    }
+}

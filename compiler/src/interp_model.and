@@ -155,7 +155,10 @@ fn sort(p: ref CoreProgram, args: [Value], spot: Spot, mut heap: Heap) -> Value 
             var pair = List[Value].new()
             pair.push(erase(left.clone(), t, size, None))
             pair.push(erase(right.clone(), t, size, None))
+            const outer = heap.comparing
+            heap.comparing = true
             const order = call(p, cmp, take pair, Some(spot), mut heap)
+            heap.comparing = outer
             const result = signed(int_of(order))
             if result == 0 { unsupported("qsort ordering for equal keys") }
             if result < 0 { break }

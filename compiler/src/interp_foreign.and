@@ -35,6 +35,9 @@ pub fn restore(mut heap: Heap, take ptr: Value, ty: Ty, size: u64) -> Value {
             } else if base && heap.kinds[a as usize] is .Foreign(bytes, cell, _) {
                 if cell is Some(t) && t != ty { unsupported("reinterpreting C storage as a different type") }
                 if cell is None {
+                    // Restoring an erased element is read-only. Giving fresh
+                    // storage its first cell type changes the allocation.
+                    if heap.comparing { unsupported("typing fresh C storage in a qsort comparator") }
                     for v in heap.allocs[a as usize] {
                         if !(v is .Unit) { unsupported("reinterpreting initialized C bytes") }
                     }
