@@ -337,3 +337,26 @@ first search-based discharge exists; until then replay time is published
 per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
+
+## 7. Evidence to collect beyond the lexer
+
+These experiments track [#97](https://github.com/acoliver/andlang/issues/97),
+gaps 3 and 4. They do not change the release gates.
+
+- **v0.4: first non-lexer proof.** For a function in `compiler/src` outside
+  the lexer, record the time spent writing the proof separately from
+  machine time to produce evidence and independently replay it. Identify
+  the function, revision, tool versions and host. Publish cold and warm
+  p50 and p95 for production and replay with sample counts, following
+  [formal verification §6.3](../design/formal-verification.md#63-incrementality-operating-cost-and-coverage).
+  If a step is manual or unavailable, say so rather than reporting zero.
+  The lexer pilot did not record proof authoring time.
+- **v0.7: first protocol.** For the two-package, single-threaded
+  [reusable slot](../design/protocols.md#example-one-reusable-slot),
+  export a ledger of well-definedness, initialization, guard coverage,
+  feasibility, invariant preservation, simulation and convergence goals.
+  Check the ledger against compiler identities and freshly generated
+  goals. Replay the evidence independently. Change a transition or
+  provider in a test copy and require the old evidence to fail the
+  freshness check. Report costs as above. The illustrative SMT queries
+  are not evidence about an Andlang implementation.
