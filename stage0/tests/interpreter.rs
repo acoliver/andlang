@@ -148,7 +148,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
     assert_eq!(same + pending + slow.len(), 567, "applicable run fixtures");
-    assert_eq!(same, 560, "run fixtures identical when interpreted");
+    assert_eq!(same, 561, "run fixtures identical when interpreted");
 }
 
 /// Contracts are checked at the level the program is built with (2 all,
@@ -995,3 +995,6 @@ mod watchdog;
 
 #[path = "interpreter/test_command.rs"]
 mod test_command;
+
+#[path = "interpreter/powf.rs"]
+mod powf;

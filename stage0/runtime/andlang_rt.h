@@ -1883,6 +1883,13 @@ AND_F2I(usize, size_t, 0, (int)(sizeof(size_t) * 8))
 AND_MINMAX(f32, float)
 AND_MINMAX(f64, double)
 
+/* Keep constant and dynamic f32 powers on the same host libm path.
+ * Folding via double pow and narrowing can change the last bit. */
+static AND_UNUSED float and_pow_f32(float x, float y) {
+    float (*volatile power)(float, float) = powf;
+    return power(x, y);
+}
+
 /* `x.powi(n)`: square-and-multiply in the float's own precision, then the
  * reciprocal for a negative exponent. This is compiler-rt's __powidf2, so
  * results match C compilers' __builtin_powi and Rust's powi. */

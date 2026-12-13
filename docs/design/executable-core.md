@@ -2,9 +2,9 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 560 of the 567 applicable run fixtures** give the
+in slices. **Progress: 561 of the 567 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); 7 are refused, and none
+(`stage0/tests/interpreter.rs` asserts the exact count); 6 are refused, and none
 of the others differs. The count includes the six `andlang test`
 fixtures, compared with `test --interp`. Implemented so far:
 functions of the program over integers, floats (each `f32` operation
@@ -91,7 +91,7 @@ returned borrow is of the caller's value and the parameter has the
 address it has when compiled. Also conversions between integers, `char`
 and floats, as the constant evaluator converts; the tag of a C-like enum
 and `from_tag`; the float methods (`powi` as the runtime multiplies;
-`powf` for `f64` only); the wrapping operators of `@unchecked` code;
+`powf` for both widths); the wrapping operators of `@unchecked` code;
 `trim` and its relatives; the `str` and `char` methods that only read
 their arguments (`starts_with`, `find`, `strip_prefix`, `to_upper`,
 `is_alphabetic`, `char.from_u32` and the rest), each done by the method
@@ -144,10 +144,9 @@ traits have no clauses) each changed what the interpreter does with a
 run fixture or, where no fixture can show the rule (an address the
 language leaves open, a stop at undefined behavior, a refusal), with a
 program in `stage0/tests/interpreter.rs`. A refusal names the type or
-the form it stopped at: of the 7 refused, 6 name a C library function
+the form it stopped at: all 6 refusals name a C library function
 that a fixture declares itself and that has no model yet (`abs` twice,
-`strlen`, `ldexp`, `div`, `qsort`); the other is `powf` of an `f32`
-(below). An `extern "C" fn` with an Andlang body can be held and called
+`strlen`, `ldexp`, `div`, `qsort`). An `extern "C" fn` with an Andlang body can be held and called
 as a Core function with no environment. This does not call native code:
 a reference to a foreign declaration is refused by symbol name. A field moved out of a
 temporary whose type implements `Drop` is also refused: the specification
@@ -246,13 +245,14 @@ removed: the compiled fixture takes 0.06 seconds and the interpreted one
 a sequence did cost its length squared, from a copy of the sequence per
 element; with that removed, a `for`, an `iter()` and an indexed `while`
 over 8000 elements went from 4.73 seconds to 0.06, and a test runs
-50000.) One refusal is deliberate: `powf` of an `f32` is refused because
-the compiled program has no single answer: with constant arguments the C
-compiler computes `pow` rounded to `f32`, and at run time the C
-library's `powf` can give the neighbouring value (0.730121374 to the
-power 1.50217581, read as an `f64`, printed 0.6234410405158997 from the
-first and 0.6234409809112549 from the second, from both compilers, in
-debug and release builds).
+50000.) The D029 pair `0.730121374f32` and `1.50217581f32` previously
+gave neighboring results when a C compiler folded a power and the
+library computed it at runtime. Both emitters route `f32.powf` through
+a volatile function pointer to the target library. A test adds a zero
+derived from the argument count to both operands, compares the widened
+results for constant and dynamic inputs and checks both compilers and
+the interpreter in debug and release. Different targets may still use
+different math libraries.
 
 ## 1. Boundary and decision
 
