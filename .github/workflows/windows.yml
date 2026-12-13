@@ -1,0 +1,37 @@
+name: Windows compiler
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the C seed and compile the Andlang compiler twice
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:CC = 'gcc -Wl,--stack,33554432'
+          gcc -dumpmachine
+          gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -ffp-contract=off '-Wa,-mbig-obj' '-Wl,--stack,33554432' bootstrap/windows.c -o seed.exe
+          ./seed.exe build --release --error-format=short compiler -o stage2.exe
+          ./stage2.exe build --release --error-format=short compiler -o stage3.exe
+          ./stage2.exe emit-c compiler -o stage2.c
+          ./stage3.exe emit-c compiler -o stage3.c
+          if ((Get-FileHash stage2.c).Hash -ne (Get-FileHash stage3.c).Hash) { throw 'bootstrap mismatch' }
+      - name: Run the compiler from a path with spaces and check a rejection
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:ANDLANG_CACHE_DIR = "$pwd/cache with spaces"
+          ./stage3.exe build tests/run/hello.and -o 'hello world.exe'
+          if ((& './hello world.exe') -ne 'Hello, world!') { throw 'wrong program output' }
+          if ((./stage3.exe run tests/run/hello.and) -ne 'Hello, world!') { throw 'run failed' }
+          $PSNativeCommandUseErrorActionPreference = $false
+          ./stage3.exe check tests/compile_fail/bad_escape.and
+          if ($LASTEXITCODE -ne 1) { throw 'expected a source diagnostic' }
+          exit 0

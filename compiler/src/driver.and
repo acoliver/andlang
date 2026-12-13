@@ -255,7 +255,7 @@ fn cc_command() -> List[String] {
         }
     }
     if cc.is_empty() {
-        cc.push("cc".to_string())
+        cc.push(if env.target_os().as_str() == "windows" { "gcc".to_string() } else { "cc".to_string() })
     }
     cc
 }
@@ -311,6 +311,9 @@ fn link_args(libraries: [String]) -> List[String] {
 /// `emit-c --units` writes it as `ldflags`.
 pub fn link_flags(libraries: [String]) -> List[String] {
     var flags = link_args(libraries)
+    if env.target_os().as_str() == "windows" {
+        flags.push("-Wl,--stack,33554432".to_string())
+    }
     flags.push("-lm".to_string())
     flags
 }
@@ -349,6 +352,11 @@ pub fn unit_name(source: str) -> String {
     }
 }
 
+/// Windows process creation expects an executable suffix.
+pub fn executable_name(name: str) -> String {
+    if env.target_os().as_str() == "windows" { "{name}.exe" } else { name.to_string() }
+}
+
 /// The build cache: `ANDLANG_CACHE_DIR`, or `.andlang-cache` beside the
 /// source.
 fn cache_root(source: str) -> String {
@@ -374,7 +382,7 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
     const key = fnv1a([c, cc_line.as_str(), flags.join(sp).as_str(), links.join(sp).as_str()][..])
     const name = sanitize(unit_name(source).as_str())
     const dir = path.join(cache_root(source).as_str(), "{name}-{key:016x}")
-    const exe = path.join(dir.as_str(), name.as_str())
+    const exe = path.join(dir.as_str(), executable_name(name.as_str()).as_str())
     if fs.exists(exe.as_str()).unwrap_or(false) {
         return Ok(exe)
     }
@@ -469,7 +477,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
     const name = sanitize(unit_name(source).as_str())
     const root = cache_root(source)
     const dir = path.join(root.as_str(), "{name}-{key:016x}")
-    const exe = path.join(dir.as_str(), name.as_str())
+    const exe = path.join(dir.as_str(), executable_name(name.as_str()).as_str())
     if fs.exists(exe.as_str()).unwrap_or(false) {
         return Ok(exe)
     }

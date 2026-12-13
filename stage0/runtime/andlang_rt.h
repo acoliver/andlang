@@ -1952,3 +1952,283 @@ static AND_UNUSED void and_runtime_init(void) {}
 #undef AND_LOC
 
 #endif /* ANDLANG_RT_H */
+
+/* Windows x64 host ABI. Also usable after the older generated C seed.
+ * Only the primary translation unit defines the external symbols. */
+#if defined(_WIN32) && !defined(AND_SECONDARY_UNIT) && !defined(AND_WINDOWS_RT)
+#define AND_WINDOWS_RT
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <direct.h>
+#include <io.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <locale.h>
+
+static void __attribute__((constructor)) and_win_streams(void) {
+    setlocale(LC_CTYPE, ".UTF8");
+    _setmode(0, _O_BINARY);
+    _setmode(1, _O_BINARY);
+    _setmode(2, _O_BINARY);
+}
+
+static int and_win_error(DWORD e) {
+    switch (e) {
+        case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: return ENOENT;
+        case ERROR_ALREADY_EXISTS: case ERROR_FILE_EXISTS: return EEXIST;
+        case ERROR_ACCESS_DENIED: case ERROR_SHARING_VIOLATION: return EACCES;
+        case ERROR_DISK_FULL: return ENOSPC;
+        case ERROR_DIRECTORY: return ENOTDIR;
+        case ERROR_DIR_NOT_EMPTY: return ENOTEMPTY;
+        case ERROR_NOT_SAME_DEVICE: return EXDEV;
+        case ERROR_INVALID_NAME: return EINVAL;
+        default: return EIO;
+    }
+}
+
+static wchar_t *and_win_wide(const uint8_t *p, size_t n) {
+    if (!n || n > INT_MAX || memchr(p, 0, n)) return NULL;
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)p, (int)n, NULL, 0);
+    if (!count) return NULL;
+    wchar_t *v = and_alloc(((size_t)count + 1) * sizeof *v);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)p, (int)n, v, count);
+    v[count] = 0;
+    return v;
+}
+
+static int and_win_pair(int op, uint8_t *p, size_t n, uint8_t *q, size_t m) {
+    wchar_t *a = and_win_wide(p, n), *b = and_win_wide(q, m);
+    int err = EINVAL;
+    if (a && b) {
+        BOOL ok = op == 3 ? MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING) : CopyFileW(a, b, FALSE);
+        err = ok ? 0 : and_win_error(GetLastError());
+    }
+    if (a) and_free(a);
+    if (b) and_free(b);
+    return err;
+}
+
+int32_t and_rt_fs_copy(uint8_t *p, size_t n, uint8_t *q, size_t m) {
+    return and_win_pair(4, p, n, q, m);
+}
+
+int32_t and_rt_fs_write(uint8_t *p, size_t n, const uint8_t *data, size_t len) {
+    wchar_t *path = and_win_wide(p, n);
+    if (!path) return EINVAL;
+    FILE *f = _wfopen(path, L"wb");
+    int err = f ? 0 : errno;
+    and_free(path);
+    if (f) {
+        if (len && fwrite(data, 1, len, f) != len) err = EIO;
+        if (fclose(f)) err = EIO;
+    }
+    return err;
+}
+
+int32_t and_rt_fs_op(int32_t op, uint8_t *p, size_t n, uint8_t *q, size_t m) {
+    if (op == 3) return and_win_pair(op, p, n, q, m);
+    wchar_t *a = and_win_wide(p, n);
+    if (!a) return EINVAL;
+    int err = 0;
+    if (op == 0 || op == 1) {
+        if (!(op == 0 ? DeleteFileW(a) : RemoveDirectoryW(a))) err = and_win_error(GetLastError());
+    } else {
+        for (size_t i = 1; ; ++i) {
+            wchar_t ch = a[i];
+            if (ch && ch != '/' && ch != '\\') continue;
+            if (ch && i == 2 && a[1] == ':') continue;
+            a[i] = 0;
+            if (!CreateDirectoryW(a, NULL)) {
+                DWORD e = GetLastError(), attr = GetFileAttributesW(a);
+                if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY))
+                    err = and_win_error(e);
+            }
+            a[i] = ch;
+            if (err || !ch) break;
+        }
+    }
+    and_free(a);
+    return err;
+}
+
+int32_t and_rt_fs_exists(uint8_t *p, size_t n, bool *exists) {
+    wchar_t *a = and_win_wide(p, n);
+    if (!a) return EINVAL;
+    *exists = GetFileAttributesW(a) != INVALID_FILE_ATTRIBUTES;
+    int err = *exists ? 0 : and_win_error(GetLastError());
+    and_free(a);
+    return err == ENOENT || err == ENOTDIR ? 0 : err;
+}
+
+int32_t and_rt_fs_read_dir(uint8_t *p, size_t n, and_string *out) {
+    wchar_t *a = and_win_wide(p, n);
+    if (!a) return EINVAL;
+    wchar_t *pattern = and_alloc((wcslen(a) + 3) * sizeof *a);
+    wcscat(wcscpy(pattern, a), L"/*");
+    and_free(a);
+    WIN32_FIND_DATAW entry;
+    HANDLE h = FindFirstFileW(pattern, &entry);
+    DWORD e = GetLastError();
+    and_free(pattern);
+    and_string names = and_string_new();
+    int err = 0;
+    if (h == INVALID_HANDLE_VALUE) {
+        if (e != ERROR_FILE_NOT_FOUND) err = and_win_error(e);
+    } else {
+        do {
+            if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
+            uint8_t name[4 * MAX_PATH];
+            int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry.cFileName,
+                                          -1, (char *)name, sizeof name, NULL, NULL);
+            if (!len) { err = EILSEQ; break; }
+            and_string_push_str(&names, (and_str){name, (size_t)len});
+        } while (FindNextFileW(h, &entry));
+        if (!err && GetLastError() != ERROR_NO_MORE_FILES) err = and_win_error(GetLastError());
+        FindClose(h);
+    }
+    if (err) and_string_drop(&names);
+    else { and_string_drop(out); *out = names; }
+    return err;
+}
+
+/* Foreign calls in compiler/packages.and and interp_evidence.and. */
+char *realpath(const char *path, char *buf) {
+    HANDLE f = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (f == INVALID_HANDLE_VALUE) { errno = and_win_error(GetLastError()); return NULL; }
+    char tmp[4096];
+    DWORD n = GetFinalPathNameByHandleA(f, tmp, sizeof tmp, FILE_NAME_NORMALIZED);
+    CloseHandle(f);
+    if (!n || n >= sizeof tmp) { errno = EINVAL; return NULL; }
+    char *s = !strncmp(tmp, "\\\\?\\", 4) && tmp[5] == ':' ? tmp + 4 : tmp;
+    for (char *p = s; *p; ++p) if (*p == '\\') *p = '/';
+    return buf ? strcpy(buf, s) : _strdup(s);
+}
+int link(const char *src, const char *dst) {
+    if (CreateHardLinkA(dst, src, NULL)) return 0;
+    errno = and_win_error(GetLastError());
+    return -1;
+}
+char *mkdtemp(char *s) {
+    if (_mktemp_s(s, strlen(s) + 1) || _mkdir(s)) return NULL;
+    return s;
+}
+
+size_t and_rt_cpu_count(void) {
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    return info.dwNumberOfProcessors;
+}
+uint32_t and_rt_process_id(void) { return GetCurrentProcessId(); }
+
+/* Quote a single argument for the Microsoft C startup parser. A run of
+ * backslashes is doubled just before a quote, including the closing one. */
+static void and_win_arg(and_string *line, const uint8_t *p, size_t n) {
+    const and_str slash = {(const uint8_t *)"\\", 1}, quote = {(const uint8_t *)"\"", 1};
+    and_string_push_str(line, quote);
+    for (size_t i = 0; i < n; ) {
+        size_t start = i;
+        while (i < n && p[i] == '\\') ++i;
+        size_t count = i - start;
+        if (i == n || p[i] == '"') count *= 2;
+        while (count--) and_string_push_str(line, slash);
+        if (i == n) break;
+        if (p[i] == '"') and_string_push_str(line, slash);
+        and_string_push_str(line, (and_str){p + i, 1});
+        i++;
+    }
+    and_string_push_str(line, quote);
+}
+
+static int and_win_start(uint8_t *p, size_t n, and_string *args, size_t count,
+                         FILE *out, FILE *err, int64_t *pid) {
+    if (!n || memchr(p, 0, n)) return EINVAL;
+    and_string line = and_string_new();
+    and_win_arg(&line, p, n);
+    for (size_t i = 0; i < count; ++i) {
+        and_string_push_str(&line, (and_str){(const uint8_t *)" ", 1});
+        and_win_arg(&line, args[i].ptr, args[i].len);
+    }
+    wchar_t *cmd = and_win_wide(line.ptr, line.len);
+    and_string_drop(&line);
+    if (!cmd) return EINVAL;
+    STARTUPINFOW si = {0};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = out ? (HANDLE)_get_osfhandle(_fileno(out)) : GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = err ? (HANDLE)_get_osfhandle(_fileno(err)) : GetStdHandle(STD_ERROR_HANDLE);
+    if (out) SetHandleInformation(si.hStdOutput, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    if (err) SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    PROCESS_INFORMATION pi;
+    fflush(NULL);
+    BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    int rc = ok ? 0 : and_win_error(GetLastError());
+    and_free(cmd);
+    if (ok) { CloseHandle(pi.hThread); *pid = (int64_t)(intptr_t)pi.hProcess; }
+    return rc;
+}
+
+int32_t and_rt_command_wait(int64_t pid, int32_t *status) {
+    HANDLE h = (HANDLE)(intptr_t)pid;
+    DWORD code;
+    BOOL ok = WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(h, &code);
+    CloseHandle(h);
+    if (!ok) return EIO;
+    *status = (int32_t)code;
+    return 0;
+}
+
+int32_t and_rt_command_spawn(uint8_t *p, size_t n, and_string *args, size_t count,
+                             uint8_t *err_path, size_t err_len, int64_t *pid) {
+    FILE *f = NULL;
+    if (err_len) {
+        wchar_t *name = and_win_wide(err_path, err_len);
+        if (!name) return EINVAL;
+        f = _wfopen(name, L"wb");
+        int err = errno;
+        and_free(name);
+        if (!f) return err;
+    }
+    int rc = and_win_start(p, n, args, count, NULL, f, pid);
+    if (f) fclose(f);
+    return rc;
+}
+
+static int and_win_capture(FILE *f, and_string *dest) {
+    uint8_t buf[8192];
+    size_t start = dest->len, invalid, n;
+    if (fseek(f, 0, SEEK_SET)) return EIO;
+    while ((n = fread(buf, 1, sizeof buf, f)))
+        and_string_push_str(dest, (and_str){buf, n});
+    if (ferror(f)) return EIO;
+    if (start != dest->len && !and_fs_valid_utf8(dest->ptr + start, dest->len - start, &invalid))
+        return EILSEQ;
+    return 0;
+}
+
+int32_t and_rt_command_run(uint8_t *p, size_t n, and_string *args, size_t count,
+                           bool capture, and_string *out, and_string *err, int32_t *status) {
+    FILE *a = NULL, *b = NULL;
+    if (capture) {
+        a = tmpfile();
+        b = tmpfile();
+        if (!a || !b) {
+            if (a) fclose(a);
+            if (b) fclose(b);
+            return EIO;
+        }
+    }
+    int64_t pid;
+    int rc = and_win_start(p, n, args, count, a, b, &pid);
+    if (!rc) rc = and_rt_command_wait(pid, status);
+    if (capture) {
+        if (!rc) rc = and_win_capture(a, out);
+        if (!rc) rc = and_win_capture(b, err);
+        fclose(a);
+        fclose(b);
+    }
+    return rc;
+}
+#endif /* AND_WINDOWS_RT */
