@@ -78,7 +78,7 @@ Proof.
   - apply int_ready_get, ready_at_append. exact (ready_subplace _ _ _ [Fst] int_ty R eq_refl).
 Qed.
 
-Lemma writer_typed : function_type defs writer.
+Lemma writer_typed {T : table} : function_type T writer.
 Proof.
   split; [exact Logic.I|]. intros P C gs [_ [_ Inp]].
   destruct (Inp 0 ByMut pair_ty Exclusive eq_refl eq_refl) as [g [via [_ [_ [A R]]]]].

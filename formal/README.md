@@ -293,6 +293,31 @@ expression syntax. This checks the modeled ownership choices only.
 Translation of the Andlang fixtures, general argument timing and closure
 capture remain separate obligations.
 
+### An unrelated third operand cannot hide a conflicting writer
+
+[ArgumentThird.v](theories/ArgumentThird.v) proves `nested_change_disjoint`
+for arbitrary argument lists. Given a successful Core2 reservation and
+argument typing under its protections, a directly nested owned call with
+a mutable first parameter must target a place disjoint from every planned
+lend. The proof finds the operand by membership, not by its index. Other
+operands can change initialization facts, not the pending protections.
+
+The example borrows a pair, takes the result of a nested writer and takes
+an independent pair literal. The outer reservation succeeds for either
+writer target. `third_same_root_rejected` excludes a whole-program typing
+for any initial facts when the writer targets the borrowed pair. Two legal
+programs have complete typings and exact final stores, starting with
+`(a,b)` and `(u,v)` and passing `(c,d)` as the third argument:
+
+- Writing the second root leaves `(a,0)` if `a` is zero or `(a,c)` otherwise,
+  and `(10,11)` at the second root.
+- Writing the first root **before** the call and saving the writer's result
+  in the second root's first field leaves `(10,c)` and `(0,v)`.
+
+This models the ownership choices in the [three-argument case](cases/ownership/README.md#coverage-beyond-the-22-pairs).
+It does not translate `String` operations, infer the lend or prove the
+compiler selects this plan.
+
 ## Indexed loans ([#38](https://github.com/acoliver/andlang/issues/38))
 
 [Core for indexing](theories/Index.v) separates the address used to load

@@ -20,20 +20,20 @@ Definition nested_arg p := TakeExpr (Call 1 [TakeMove p]).
 Definition example p := Program functions2
   (Assign1 (Owner (0,[Snd])) (Call 0 [Lend name_xs;nested_arg p])).
 
-Lemma read_typed I C P F a p via :
+Lemma read_typed {T : table} I C P F a p via :
   authorize I C Read a = Some (p,via) -> get (P++F) p = Some (Int true) ->
-  expr_type2 functions2 I C P F (read_int a) int_ty F.
+  expr_type2 T I C P F (read_int a) int_ty F.
 Proof.
   intros A Get. apply OwnMove_atom. split.
   - unfold atom_allowed, copy_allowed. now rewrite A.
   - eapply Core1Typing.OwnCopy_read; [exact (proj1 (authorize_parts _ _ _ _ _ _ A))|exact Get].
 Qed.
 
-Lemma read_slot P C gs d p :
+Lemma read_slot {T : table} P C gs d p :
   inputs_ok P C d gs ->
   local_usable (callee_layout (length P) d) Read p = true ->
   get (entry_facts d) p = Some (Int true) ->
-  expr_type2 functions2 (callee_layout (length P) d) (callee_scope C gs)
+  expr_type2 T (callee_layout (length P) d) (callee_scope C gs)
     P (entry_facts d) (read_int (Owner p)) int_ty (entry_facts d).
 Proof.
   intros [Bound [Mask _]] Usable Get.

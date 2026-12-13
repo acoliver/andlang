@@ -76,11 +76,20 @@ indirect calls, a generic `take` of a nested call result and a temporary
 used by `println`. It also checks that a read of an array conflicts with
 a live exclusive loan, but not after its last use.
 
-The ordered scan still depends on the shapes of the arguments. A separate
-known gap remains outside this corpus: if `view(p: Pair) -> str` returns
-`p.a.as_str()`, assigning `view(p)` to a mutable view can lose the field
-path. The checker can miss a write to `p.a` before the view's last use.
-Check that case only.
+Two known gaps remain outside the pairs. **Check only; do not run.**
+
+- In the [three-argument case](https://github.com/acoliver/andlang/issues/99#issuecomment-7670635062),
+  adding an unrelated `take other: String` parameter and passing
+  `"extra".to_string()` as the last argument can hide the conflict in
+  `read(a, change(mut a), "extra".to_string())`. At `6c7fa828` both
+  checkers accept it for `x: Named` and `x: ref Named`. The self-hosted
+  checker rejects both two-argument forms with E0601. Evaluating
+  `const n = change(mut a)` before `read(a, n, "extra".to_string())` is
+  legal. [ArgumentThird.v](../../theories/ArgumentThird.v) covers the
+  modeled conflict, not the source checker.
+- If `view(p: Pair) -> str` returns `p.a.as_str()`, assigning `view(p)`
+  to a mutable view can lose the field path. The checker can miss a
+  write to `p.a` before the view's last use.
 
 Passing these tests does not establish the replacement checker's
 correspondence to the ownership model or discharge its proof obligations.
