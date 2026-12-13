@@ -168,3 +168,5 @@ theories/CaptureSuffix.v
 theories/CaptureSuffixAssumptions.v
 theories/CallbackBridge.v
 theories/CallbackBridgeAssumptions.v
+theories/GraphCheck.v
+theories/GraphCheckAssumptions.v

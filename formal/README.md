@@ -1222,6 +1222,34 @@ These examples do not infer lifetimes across general control flow or
 cleanup, translate dynamic receiver indexing, or establish frontend
 behavior for `FnBuilder.here`. The record examples are graph observations.
 
+## Evidence-table validator
+
+[GraphCheck](theories/GraphCheck.v) is a decidable checker for evidence
+tables over `CallGraph`. `validated_certified` proves that acceptance
+implies `certified`. With `graph_safety`, a run from a store matching the
+entry facts never reaches `Wrong`; no termination is claimed. Gate 1's remaining proof is this theorem for the whole
+graph language. This module covers its first slice only.
+
+Each table row is a PC paired with the facts for the function's own
+locals and parameters. The caller prefix, scope and grants are never
+named. `sym_atom_sound` and `sym_write_sound` show that the symbolic
+checks imply Core2 typing in every caller context satisfying
+`inputs_ok`. `validated_function` then gives `function_ok` for any
+domain, and `Modular.link` composes the functions with a separate entry
+table whose `Give` must match a declared result shape and final facts.
+
+The slice accepts only `Eval` of atoms (literals, integer copies through
+locals or borrowed parameters at any declared field path, moves of
+locals) with `Ignore`, `Store`, `Test` and `Give` destinations. A row
+whose node is outside this slice is rejected, never accepted. Code that
+no row lists is not scanned. In the controls, the entry body stores,
+tests and moves a local and runs to its declared result. The table for
+an uncalled function that writes through its exclusive parameter is
+checked too. Reading before initialization, writing through a shared
+parameter, a missing function table, wrong final facts and a wrong
+result shape are each rejected by computation. Calls, regions and borrows, cleanup and early exits,
+indexing, private names and callbacks remain to be added.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
