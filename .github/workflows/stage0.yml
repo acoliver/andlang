@@ -87,3 +87,22 @@ jobs:
           cmp stage2.c stage3.c
       - name: Hello world
         run: ./andlang3 run --error-format=short tests/run/hello.and
+      # Keep the independent C-seed check above. Build just the driver
+      # from pinned sources with this checkout's compiler, std and runtime.
+      - name: Check out andlang-build without its compiler submodule
+        uses: actions/checkout@v5
+        with:
+          repository: acoliver/andlang-build
+          ref: 1b7e615c0e703fceda4a91bef6341bafc48bce54
+          path: .scratch/andlang-build
+          persist-credentials: false
+      - name: Build the locked compiler workspace and compare with stage3
+        run: |
+          export ANDLANG_COMPILER="$PWD/andlang2"
+          export ANDLANG_STD_DIR="$PWD/stage0/std"
+          export ANDLANG_RUNTIME_DIR="$PWD/stage0/runtime"
+          ./andlang2 build --release --error-format=short .scratch/andlang-build/cmd/andlang-build -o .scratch/driver
+          .scratch/driver build --locked --release
+          compiler/target/andl/release/andlang emit-c compiler -o .scratch/workspace.c
+          cmp stage3.c .scratch/workspace.c
+          compiler/target/andl/release/andlang run --error-format=short tests/run/hello.and
