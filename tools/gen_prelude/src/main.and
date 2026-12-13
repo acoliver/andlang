@@ -416,7 +416,8 @@ fn tuple_other_impls(n: i32) -> String {
     out.push_str("] Debug for ")
     out.push_str(ty_str)
     out.push_str(" {{\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{\n        f.write_str(")
-    out.push((34 as! u8) as char)  // quote character
+    out.push((34 as! u8) as char)  // opening quote
+    out.push_str("(")
     for i in 0..n {
         if i > 0 {
             out.push_str(", ")
@@ -424,9 +425,10 @@ fn tuple_other_impls(n: i32) -> String {
         out.push_str("{{self.")
         out.push_str(int_to_str(i).as_str())
         out.push_str(":?}}")
-        out.push_str(":?}}")
     }
     out.push_str(")")
+    out.push((34 as! u8) as char)  // closing quote
+    out.push_str(")\n    }}\n}}\n")
     out.push((34 as! u8) as char)  // quote character
     out.push_str(")\n    }}\n}}\n")
     
