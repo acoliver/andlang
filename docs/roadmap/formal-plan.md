@@ -100,6 +100,8 @@ correct answer, a different result is not.
 
 ### 2.4 Outcomes, identities and duties are in the core
 
+> **Proposed for 0.9** · [Sparquic #149](sparquic-bounds.md). Tie resource duties to finite pool capacity, stack and per-event work bounds.
+
 Three things are fixed in the executable core before the `.andi`
 formats freeze in v0.3, because proofs, coverage and interfaces all
 refer to them:
