@@ -80,6 +80,8 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 
 ## v0.6: full-profile language and graphics
 
+> **Proposed for 0.9** · [Sparquic #154](sparquic-workers.md). Exercise disjoint worker state, shared decisions and proof-preserving atomic lowering.
+
 - `take` closures, `Fn` traits, `dyn Trait`, `impl Trait`, explicit
   origins ([own.origin]).
 - `Rc`, `Arc`, `Weak`, `Cell`, `RefCell`; operator overloading.
