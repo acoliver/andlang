@@ -1038,6 +1038,21 @@ outcomes within 80 steps. Source completion is equivalent to existence of
 a graph certificate. A separate projected-field pair exercises overlapping
 writes. The retirement pair checks the writer mask during declared cleanup.
 
+[ChildBranch](theories/ChildBranch.v) tests the initial integer through
+an exclusive child of a mutable receiver. Each arm writes through that
+child and either ends it or takes a no-op edge. Both arms join at a
+single write through the parent. `join_write` proves the selected child
+value is still in the store there and the parent has write permission
+exactly when the taken edge ended the child. Thus the final write cannot
+hide a wrong child value, nor can a later read explain the conflict.
+
+`certificate_iff_both` proves that a graph certificate exists for the
+initialized integer entry facts exactly when **both** edges release the
+child. Zero and one witness the two paths. With both releases, the graph
+and the lexical Core2 program leave the same final store for arbitrary
+initial and written integers. This compares concrete executions of one
+family, not a translation theorem.
+
 This does not infer lifetimes over general control flow, release through
 queued jobs, translate dynamic receiver indexing, or establish frontend
 behavior for `FnBuilder.here`. The record examples are graph observations.

@@ -138,6 +138,8 @@ theories/FlagTransfer.v
 theories/FlagTransferAssumptions.v
 theories/ChildLast.v
 theories/ChildLastAssumptions.v
+theories/ChildBranch.v
+theories/ChildBranchAssumptions.v
 theories/CaptureOrder.v
 theories/CaptureOrderAssumptions.v
 theories/ArgumentClosure.v
