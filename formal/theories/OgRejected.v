@@ -21,7 +21,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
-  OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad.
+  OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
+  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -315,4 +316,20 @@ Proof. vm_compute. reflexivity. Qed.
 (* A `match` with alternatives reads `a` while the closure `set` holds it. *)
 Example or_copy :
   only_at OgOrCopyBad.g OgOrCopyBad.own OgOrCopyBad.ph OgOrCopyBad.evidence 0 6 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A guard lends `t` `mut` while the arm's binding `w` views it. *)
+Example guard :
+  only_at OgGuardBad.g OgGuardBad.own OgGuardBad.ph OgGuardBad.evidence 1 22 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A scrutinee block replaces `q` while a later guard reads the binding `c`. *)
+Example guard_live :
+  only_at OgGuardLiveBad.g OgGuardLiveBad.own OgGuardLiveBad.ph OgGuardLiveBad.evidence 1 26 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A guard replaces the list its match still tests an element of. *)
+Example guard_index :
+  only_at OgGuardIndexBad.g OgGuardIndexBad.own OgGuardIndexBad.ph OgGuardIndexBad.evidence 1 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A guard moves the value its match still tests. *)
+Example guard_move :
+  only_at OgGuardMoveBad.g OgGuardMoveBad.own OgGuardMoveBad.ph OgGuardMoveBad.evidence 1 13 = true.
 Proof. vm_compute. reflexivity. Qed.

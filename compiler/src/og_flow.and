@@ -19,6 +19,7 @@ import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
 import self.og_logic.{effectful_logic, logic, logic_temp}
 import self.og_chain.{bound_chain, chain_if, bound_value, chain_value}
+import self.og_let.{moving_match}
 import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place, binds}
 
 /// Where a value goes: nowhere, a place (fresh: a new local), or a name.
@@ -207,11 +208,16 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
 /// `match s { arms }` over an integer, `bool` or enum place: each
 /// literal or variant arm tests `s` in turn, a wildcard arm runs
 /// unconditionally. The last arm runs when every earlier test failed, as
-/// the checked match is exhaustive. Guards and other patterns are refused.
+/// the checked match is exhaustive. A guarded arm tests its guard after
+/// binding (`guarded`); a guard on the last arm and other patterns are
+/// refused.
 fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[Expr], arms: List[Arm], take d: Dest, mut code: List[Node]) -> Result[(), String] {
     var keep = List[u32].new()
     for arm in arms {
         expr_uses(b, arm.body, mut keep)
+        if arm.guard is Some(c) {
+            expr_uses(b, c, mut keep)
+        }
     }
     // A moving `match` of a place that is not copy consumes the whole
     // value, as the source does, into a temporary its arms bind from.
@@ -220,11 +226,24 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
     const scrut = scrutinee(g, src, mut f, b, s, keep[..], consumed, mut code)?
     var ends = List[usize].new()
     for k in 0..arms.len() {
-        if arms[k].guard is Some(_) {
-            return Err("a match guard".to_string())
-        }
         const kind = arm_kind(arms[k].pat)?
         const bind = if kind is .Variant && (arms[k].pat is .Variant(_, _, _) || binds(arms[k].pat)) { Binding.Arm(m, k) } else { Binding.Plain }
+        if arms[k].guard is Some(c) {
+            if k + 1 == arms.len() {
+                return Err("a match guard on the last arm".to_string())
+            }
+            // The source tests a guard before it moves the bound parts.
+            if mx.kind is .Match(_, _, moves) {
+                if moving_match(b, s, moves) && binds(arms[k].pat) {
+                    return Err("a match guard on an arm that moves".to_string())
+                }
+            }
+            const first = k == 0
+            if guarded_arm(g, src, mut f, b, s, first, c, arms[k].body, kind, bind, clone_access(scrut), clone_dest(d), mut code)? is Some(e) {
+                ends.push(e)
+            }
+            continue
+        }
         if kind is .Always || k + 1 == arms.len() {
             if k == 0 && !(b.exprs.get(s).ty is .Int(_) || b.exprs.get(s).ty is .Bool) {
                 // No test reads the enum: read it here.
@@ -242,15 +261,7 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
         if branch(g, src, mut f, b, arms[k].body, clone_dest(d), bind, mut code)? is Some(e) {
             ends.push(e)
         }
-        const test = match kind {
-            .Literal(v) => {
-                var args = List[Argument].new()
-                args.push(Argument.Lend(clone_access(scrut)))
-                args.push(Argument.TakeLiteral(clone_value(v)))
-                Expression.Call(int_op(mut f, Passing.ByTake), args)
-            },
-            _ => read_place(g, src, mut f, b, s, clone_access(scrut))?,
-        }
+        const test = arm_test(g, src, mut f, b, s, kind, clone_access(scrut))?
         code[at] = Node.Eval(test, Sink.Test(at + 1, code.len()))
     }
     const join = code.len()
@@ -258,6 +269,112 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
         code[e] = Node.FallTo(join)
     }
     Ok(())
+}
+
+/// The test whether arm `kind` of a match of `s` at `scrut` matches.
+fn arm_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], kind: ArmKind, take scrut: Access) -> Result[Expression, String] {
+    match kind {
+        .Literal(v) => {
+            var args = List[Argument].new()
+            args.push(Argument.Lend(take scrut))
+            args.push(Argument.TakeLiteral(clone_value(v)))
+            Ok(Expression.Call(int_op(mut f, Passing.ByTake), args))
+        },
+        _ => read_place(g, src, mut f, b, s, take scrut),
+    }
+}
+
+/// A guarded arm of a match of `s` at `scrut` (`first` if no test came
+/// before it): its test, unless it always matches, then its guarded body
+/// (`guarded`), whose failure goes on to the next arm. The PC of its final
+/// `FallTo`, if any path reaches it.
+fn guarded_arm(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], first: bool, c: Id[Expr], body: Id[Expr], kind: ArmKind, bind: Binding, take scrut: Access, take d: Dest, mut code: List[Node]) -> Result[usize?, String] {
+    if kind is .Always && first && !(b.exprs.get(s).ty is .Int(_) || b.exprs.get(s).ty is .Bool) {
+        // No test reads the enum: read it here.
+        const read = read_place(g, src, mut f, b, s, clone_access(scrut))?
+        const next = code.len() + 1
+        code.push(Node.Eval(read, Sink.Ignore(next)))
+    }
+    const at = code.len()
+    if !(kind is .Always) {
+        code.push(Node.Continue)
+    }
+    const (end, fail) = guarded(g, src, mut f, b, c, body, take d, bind, clone_access(scrut), mut code)?
+    const next_arm = code.len()
+    code[fail] = Node.FallTo(next_arm)
+    if !(kind is .Always) {
+        const test = arm_test(g, src, mut f, b, s, kind, take scrut)?
+        code[at] = Node.Eval(test, Sink.Test(at + 1, next_arm))
+    }
+    Ok(end)
+}
+
+/// A `match` arm with guard `c`: a region holding the arm's bindings, then
+/// the guard's test. If it holds, the body runs in a region of its own;
+/// if not, the bindings' names end and the region is left for the next
+/// arm, through the `FallTo` at the second PC returned, which the caller
+/// points there. The first is the arm's final `FallTo`, if any path
+/// reaches it. The names the body uses stay live through the guard.
+/// The guard may not change the scrutinee `scrut`: later arms test the
+/// same place, which the source does not look up again (an index is not
+/// checked again) and whose state the graph does not keep. A shared name
+/// watches it until the guard's outcome; a shared parameter needs none.
+fn guarded(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Expr], take d: Dest, bind: Binding, take scrut: Access, mut code: List[Node]) -> Result[(usize?, usize), String] {
+    if effectful_logic(b, c) {
+        return Err("a match guard with effects in `&&` or `||`".to_string())
+    }
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    bind_pattern(g, src, mut f, b, bind, mut code)?
+    const guard_name: usize? = match take scrut {
+        .Owner(q) => {
+            const n = f.next_name
+            f.next_name += 1
+            const next = code.len() + 1
+            code.push(Node.Perform(Job.Watch(n, q, List.new()), next))
+            Some(n)
+        },
+        .Via(k, _) => {
+            if !(g.sigs[f.i].params[k].mode is .Borrow) {
+                return Err("a match guard on a place of a `mut` parameter".to_string())
+            }
+            None
+        },
+    }
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    expr_uses(b, body, mut f.live)
+    const test = expr(g, src, mut f, b, c, true)?
+    bare(mut f, mut code)?
+    f.live = outer
+    const at = code.len()
+    code.push(Node.Continue)
+    end_guard(guard_name, mut code)
+    var end: usize? = None
+    if branch(g, src, mut f, b, body, take d, Binding.Plain, mut code)? is Some(e) {
+        const after = code.len()
+        code[e] = Node.FallTo(after)
+        end_pattern(g, b, f, bind, mut code)
+        const at_end = code.len()
+        end = Some(at_end)
+        code.push(Node.FallTo(at_end + 1))
+    }
+    const fail = code.len()
+    code[at] = Node.Eval(test, Sink.Test(at + 1, fail))
+    end_guard(guard_name, mut code)
+    end_pattern(g, b, f, bind, mut code)
+    const out = code.len()
+    code.push(Node.FallTo(out + 1))
+    Ok((end, out))
+}
+
+fn end_guard(n: usize?, mut code: List[Node]) {
+    if n is Some(k) {
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Last(k), next))
+    }
 }
 
 /// A scrutinee that is not a place, stored to a fresh temporary of its

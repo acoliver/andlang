@@ -127,6 +127,11 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_branch_live_bad", "OgBranchLiveBad", "false"),
     ("oracle/og_or_copy", "OgOrCopy", "true"),
     ("oracle/og_or_copy_bad", "OgOrCopyBad", "false"),
+    ("oracle/og_guard", "OgGuard", "true"),
+    ("oracle/og_guard_bad", "OgGuardBad", "false"),
+    ("oracle/og_guard_live_bad", "OgGuardLiveBad", "false"),
+    ("oracle/og_guard_index_bad", "OgGuardIndexBad", "false"),
+    ("oracle/og_guard_move_bad", "OgGuardMoveBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -532,6 +537,19 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "or_view_binding",
             "enum Arg { Borrow(String), Take(String), Empty }\n\nfn name(a: Arg) -> i64 {\n    match a {\n        .Borrow(s) | .Take(s) => {\n            var n = 0\n            n += s.len() as! i64\n            n\n        },\n        .Empty => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(\"x\".to_string())\n    println(\"{name(a)}\")\n}\n",
             "an alternative pattern other than variants binding nothing",
+        ),
+        (
+            // The source tests a guard before it moves the bound parts.
+            "guard_moves",
+            "enum Tok { Word(String), End }\n\nfn size(take t: Tok, k: i64) -> i64 {\n    match take t {\n        .Word(w) if k > 0 => w.len() as! i64,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const t = Tok.Word(\"ab\".to_string())\n    println(\"{size(take t, 1)}\")\n}\n",
+            "a match guard on an arm that moves",
+        ),
+        (
+            // A guard on a place of a `mut` parameter could change it, and no
+            // name can watch a parameter's place.
+            "guard_mut_param",
+            "fn bump(mut n: i64) -> bool {\n    n += 1\n    false\n}\n\nfn classify(mut n: i64) -> i64 {\n    match n {\n        _ if bump(mut n) => 0,\n        1 => 1,\n        _ => 2,\n    }\n}\n\nfn main() {\n    var n = 1\n    println(\"{classify(mut n)}\")\n}\n",
+            "a match guard on a place of a `mut` parameter",
         ),
         (
             // Another part would be computed after the graph ends the view.

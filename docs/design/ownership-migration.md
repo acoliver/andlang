@@ -325,7 +325,18 @@ These choices fix the shape of the candidate.
   (`og_shift`), and a node whose grant names cannot be renumbered is
   refused. `match`
   on integers and `bool`s tests each literal arm in turn, and its last
-  arm stands on the checked match's exhaustiveness. A tuple is shaped
+  arm stands on the checked match's exhaustiveness. An arm with a guard
+  binds in a region of its own, then tests the guard (keeping the names
+  the body uses live, and the names any guard uses live through the
+  scrutinee's computation); if it fails, its names end and the region is
+  left for the next arm. A guard may not change the scrutinee: later arms
+  test the same place, which the source does not look up again (an index
+  is not checked again) and whose contents the graph does not keep, so a
+  shared name watches the scrutinee's place until the guard's outcome.
+  A guard on a place of a `mut` parameter, which no name can watch, on
+  the last arm, with effects inside `&&` or `||`, or on an arm that
+  moves its bound parts (which the source moves only once the guard
+  holds) is refused. A tuple is shaped
   like a struct. An enum is its tag together with every variant's
   payload: a sum kept as a product, so writing the whole value meets a
   loan of any payload. A variant pattern of a place is tested by a

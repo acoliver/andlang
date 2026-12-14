@@ -351,6 +351,11 @@ theories/OgBranchPartBad.v
 theories/OgBranchLiveBad.v
 theories/OgOrCopy.v
 theories/OgOrCopyBad.v
+theories/OgGuard.v
+theories/OgGuardBad.v
+theories/OgGuardLiveBad.v
+theories/OgGuardIndexBad.v
+theories/OgGuardMoveBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
