@@ -49,7 +49,7 @@ import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, un
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_foreach.{foreach_stmt}
-import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg}
+import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, format_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -543,6 +543,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
             }
             is_test(g, src, mut f, b, s, pat)
         },
+        .Format(parts) => format_value(g, src, mut f, b, parts),
         _ => Err("this kind of expression".to_string()),
     }
 }

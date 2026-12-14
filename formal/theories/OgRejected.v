@@ -14,7 +14,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
   OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad
-  OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved.
+  OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
+  OgFormatValueBad OgFormatCallBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -188,4 +189,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* The built value moves `name` while `w` views it. *)
 Example built_take_moved :
   only_at OgBuiltTakeMoved.g OgBuiltTakeMoved.own OgBuiltTakeMoved.ph OgBuiltTakeMoved.evidence 0 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `name` is replaced while `w`, which a later format string reads, views it. *)
+Example format_value :
+  only_at OgFormatValueBad.g OgFormatValueBad.own OgFormatValueBad.ph OgFormatValueBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A format string calls `bump(mut name)` while `w` views `name`. *)
+Example format_call :
+  only_at OgFormatCallBad.g OgFormatCallBad.own OgFormatCallBad.ph OgFormatCallBad.evidence 1 12 = true.
 Proof. vm_compute. reflexivity. Qed.

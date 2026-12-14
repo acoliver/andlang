@@ -74,6 +74,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_built_take_bad", "OgBuiltTakeBad", "false"),
     ("oracle/og_built_take_method_bad", "OgBuiltTakeMethodBad", "false"),
     ("oracle/og_built_take_moved", "OgBuiltTakeMoved", "false"),
+    ("oracle/og_format_value", "OgFormatValue", "true"),
+    ("oracle/og_format_value_bad", "OgFormatValueBad", "false"),
+    ("oracle/og_format_call_bad", "OgFormatCallBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -339,6 +342,36 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "built_pair_moves_index",
             "struct Item { n: usize }\n\nfn consume(take a: Item, take b: Item) {}\n\nfn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    consume(Item { n: take i }, Item { n: xs[i] })\n}\n",
             "a built argument among arguments that move or lend `mut` a local another reads",
+        ),
+        (
+            // A format string passed in a nested call: its reads would run first.
+            "format_nested",
+            "fn width(s: String) -> i64 {\n    s.len() as! i64\n}\n\nfn same(take s: String) -> String {\n    s\n}\n\nfn main() {\n    const k = 3\n    const n = width(same(\"{k}\"))\n    println(\"{n}\")\n}\n",
+            "a built value passed inside an expression or after a nested call",
+        ),
+        (
+            // One part moves `i`, which another part's index reads.
+            "format_part_moves_index",
+            "fn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    const msg = \"{take i} {xs[i]}\"\n    println(msg)\n}\n",
+            "a format string with a part that moves a local another part reads",
+        ),
+        (
+            // The same in a printed format string.
+            "print_part_moves_index",
+            "fn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    println(\"{take i} {xs[i]}\")\n}\n",
+            "a format string with a part that moves a local another part reads",
+        ),
+        (
+            // A lent format string moves `i`, which the next argument's index reads.
+            "moved_index_borrowed_format",
+            "fn show(s: String, n: usize) {}\n\nfn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    show(\"{take i}\", xs[i])\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // One part moves `i` and reads it as an index.
+            "moved_index_one_part",
+            "fn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    const msg = \"{(take i) + xs[i]}\"\n    println(msg)\n}\n",
+            "a place indexed by a computed value",
         ),
         (
             // Another part would be computed after the graph ends the view.

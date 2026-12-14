@@ -14,7 +14,7 @@ import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
-import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, crossed}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, default_value, put}
@@ -165,6 +165,7 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
     // A `String` part is read when the statement prints, after every part
     // is evaluated; an Inspect checks it at its position only, so a later
     // computed part could change it unseen.
+    uncrossed(b, parts[..])?
     var text = false
     for part in parts {
         const e = match part {
@@ -215,13 +216,78 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
     Ok(())
 }
 
+/// Refuses format parts where one moves with `take` a local another
+/// reads.
+fn uncrossed(b: Body, parts: [FmtPart]) -> Result[(), String] {
+    var each = List[CallArg].new()
+    for part in parts {
+        if part is .Value(e) {
+            each.push(CallArg.Borrow(e))
+        }
+    }
+    crossed(b, each[..], "a format string with a part that moves a local another part reads")
+}
+
+/// A format string's value, a new `String`: the reads `print_parts`
+/// would perform, as work done just before the node that uses the value
+/// (each computed integer or `bool` part into a temporary of its own),
+/// then a literal standing for the new string. Refused inside a nested
+/// call, whose evaluation the graph orders after that work.
+pub fn format_value(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[FmtPart]) -> Result[Expression, String] {
+    if f.nest > 1 {
+        return Err("a format string inside a nested call".to_string())
+    }
+    uncrossed(b, parts[..])?
+    var text = false
+    for part in parts {
+        const e = match part {
+            .Text(_) => continue,
+            .Value(e) => e,
+            _ => return Err("a formatted value with a format specification".to_string()),
+        }
+        ref x = b.exprs.get(e)
+        if x.kind is .Str(_) {
+            continue
+        }
+        match place_reads(g, src, f, b, e, mut text)? {
+            Some(jobs) => {
+                var rest = jobs
+                while !rest.is_empty() {
+                    f.pre.push(Pre.Job(rest.remove(0)))
+                }
+            },
+            None => {
+                if !(x.ty is .Int(_) || x.ty is .Bool) || x.kind is .CallValue(_, _) {
+                    return Err("a formatted value computed as `{g.ty_name(src, x.ty)}`".to_string())
+                }
+                if text {
+                    return Err("a formatted value computed after a `String` place".to_string())
+                }
+                const value = expr(g, src, mut f, b, e, false)?
+                const slot = fresh(mut f, Tree.Int(()))
+                f.pre.push(Pre.Compute(slot, value))
+            },
+        }
+    }
+    Ok(Expression.Atom(Atom.Lit(Tree.Int(0))))
+}
+
 /// The reads printing the place `e` performs: through a pattern binding's
 /// names, through a `str` name, or of an integer, `bool` or `String`
 /// place (setting `text` for a `String`). None if `e` is not a place.
 pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut text: bool) -> Result[List[Job]?, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
-        None => return Ok(None),
+        None => {
+            // `println(s)` of a `String` place `s` prints `s.as_str()`.
+            ref x = b.exprs.get(e)
+            if x.kind is .Intrinsic(name, args) && name == "StringAsStr" && args.len() == 1 {
+                if args[0] is .Borrow(y) && place_in(b, y) is Some(_) {
+                    return place_reads(g, src, f, b, y, mut text)
+                }
+            }
+            return Ok(None)
+        },
     }
     if view_reads(g, b, f, p)? is Some(jobs) {
         return Ok(Some(jobs))
@@ -428,11 +494,12 @@ pub fn computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Re
 }
 
 /// Whether `e` builds a struct, tuple or variant from values that are not
-/// all literals (a literal one is a literal argument).
+/// all literals (a literal one is a literal argument), or is a format
+/// string: values whose work runs just before the call.
 pub fn built_value(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     const kind = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
-    kind && !literal_only(b, e)
+    x.kind is .Format(_) || kind && !literal_only(b, e)
 }
 
 /// Whether built value `e` may be computed before the call even though
@@ -596,6 +663,15 @@ pub fn built_arg(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args
     const two_phase = after_mut && apart(g, b, e, args[0])
     if pending && !plain_built(b, e, args) && !two_phase {
         return Err("a built value that computes, passed after a lent or owned argument".to_string())
+    }
+    ref x = b.exprs.get(e)
+    if x.kind is .Format(_) {
+        // Its reads are work done before the node; the value is new.
+        const value = expr(g, src, mut f, b, e, true)?
+        return match take value {
+            .Atom(.Lit(v)) => Ok(Argument.TakeLiteral(v)),
+            _ => Err("a format string".to_string()),
+        }
     }
     built(g, src, mut f, b, e)
 }

@@ -263,13 +263,21 @@ fn path_reads(b: Body, p: Place, mut reads: List[u32]) {
 /// including in an index, which the graph does not see. An argument with
 /// a block in it is refused when there are other arguments.
 pub fn built_siblings(b: Body, args: [CallArg]) -> Result[(), String] {
+    crossed(b, args, "a built argument among arguments that move or lend `mut` a local another reads")
+}
+
+/// Refuses evaluations `args` (arguments, or a format string's parts as
+/// borrows) where one moves with `take` or lends `mut` a local another
+/// reads or moves anywhere, index included, with `why`; and any of
+/// several with a block in it.
+pub fn crossed(b: Body, args: [CallArg], why: str) -> Result[(), String] {
     var reads = List[List[u32]].new()
     var moved = List[List[u32]].new()
     for a in args {
         var r = List[u32].new()
         var m = List[u32].new()
         if !arg_effects(b, a, mut r, mut m) && args.len() > 1 {
-            return Err("a built argument among arguments with a block".to_string())
+            return Err("{why}, or with a block".to_string())
         }
         reads.push(take r)
         moved.push(take m)
@@ -281,7 +289,7 @@ pub fn built_siblings(b: Body, args: [CallArg]) -> Result[(), String] {
             }
             for u in moved[j] {
                 if has(reads[l][..], u) || has(moved[l][..], u) {
-                    return Err("a built argument among arguments that move or lend `mut` a local another reads".to_string())
+                    return Err(why.to_string())
                 }
             }
         }
@@ -374,13 +382,29 @@ fn root_local(p: Place) -> u32? {
     }
 }
 
+/// Whether the body moves local `u` with `take` anywhere.
+fn moved_anywhere(b: Body, u: u32) -> bool {
+    for (_, x) in b.exprs {
+        if x.kind is .Take(p) {
+            if root_local(p) is Some(v) {
+                if v == u {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn inert(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(_) => true,
-        // Not a `ref` binding, a name the graph would need to touch.
+        // Not a `ref` binding, a name the graph would need to touch. The
+        // graph does not see the index's read, so the local must never be
+        // moved, which is the only way the graph could find it unready.
         .Local(u) => {
-            if !(b.locals[u as usize].ty is .Int(_)) || b.locals[u as usize].kind is .Ref(_) {
+            if !(b.locals[u as usize].ty is .Int(_)) || b.locals[u as usize].kind is .Ref(_) || moved_anywhere(b, u) {
                 return false
             }
             for l in b.locals {

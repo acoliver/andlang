@@ -296,6 +296,9 @@ theories/OgBuiltTakeMethod.v
 theories/OgBuiltTakeBad.v
 theories/OgBuiltTakeMethodBad.v
 theories/OgBuiltTakeMoved.v
+theories/OgFormatValue.v
+theories/OgFormatValueBad.v
+theories/OgFormatCallBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

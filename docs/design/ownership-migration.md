@@ -174,6 +174,13 @@ These choices fix the shape of the candidate.
   built argument is also refused if any argument moves with `take` or
   lends `mut` a local another argument reads or moves anywhere in it,
   index included, as the graph does not see index reads.
+- A format string as a value (a new `String`): the reads `println` would
+  perform, as work just before the node that uses the value, with each
+  computed integer or `bool` part in a temporary of its own, then a
+  literal for the new string. It is refused inside a nested call, and,
+  passed to a `take` parameter, it follows the rules for built values
+  above. A format string, printed or as a value, is refused if one part
+  moves with `take` a local another part reads.
 - An `if` condition that chains conjuncts by `&&`, some of them `is`
   tests that bind (`og_chain`): each conjunct is tested in turn, only if
   the earlier ones held. After a binding test a region of its own opens
@@ -205,7 +212,8 @@ These choices fix the shape of the candidate.
   shared parameter's list, array or box, one slot per parameter and
   element type, whatever the index, as long as each index of such a
   place is inert: an integer literal, an integer local that is not a
-  `ref` binding in a function with no closure, or arithmetic and
+  `ref` binding and that the function never moves with `take`, in a
+  function with no closure, or arithmetic and
   integer conversions (`as`, `as!`) of them, since the graph does not
   evaluate it. A program callee's result view is
   bound and ended at once; a library callee stands in returning nothing.
