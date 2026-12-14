@@ -240,6 +240,8 @@ theories/OgPairDeferOrder.v
 theories/OgPairDeferOrderBad.v
 theories/OgClosureLoop.v
 theories/OgClosureLoopBad.v
+theories/CleanupRuns.v
+theories/CleanupRunsAssumptions.v
 theories/OgClosureField.v
 theories/OgPairClosureGap.v
 theories/OgPairClosureGapBad.v
