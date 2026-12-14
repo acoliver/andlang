@@ -1,0 +1,124 @@
+// Finite reference semantics for one tracked place on one edge (#177).
+// Domain and subject IDs come from the caller. A mask names at most 64
+// alternatives here. Do not truncate a larger enum to fit this model.
+pub copy struct Domain {
+    pub tags: u64
+    pub origins: u64
+    pub open: bool
+}
+
+pub copy struct Subject {
+    pub place: u32
+    pub version: u32
+    pub backing: u32
+}
+
+pub copy struct State {
+    domain: Domain
+    subject: Subject
+    tags: u64
+    origins: u64
+    unknown_tag: bool
+    minimum: usize
+    live: bool
+}
+
+// Proof-only observations never become permission to omit a check.
+pub enum Evidence { Checked, Claim }
+
+pub fn initial(d: Domain, s: Subject) -> State {
+    State { domain: d, subject: s, tags: d.tags, origins: d.origins,
+        unknown_tag: d.open, minimum: 0, live: true }
+}
+
+fn same(a: Subject, b: Subject) -> bool {
+    a.place == b.place && a.version == b.version && a.backing == b.backing
+}
+
+impl State {
+    pub fn reachable(self) -> bool { self.live }
+    pub fn possible(self) -> u64 { self.tags }
+    pub fn owners(self) -> u64 { self.origins }
+    pub fn exhaustive(self, covered: u64) -> bool {
+        !self.live || (!self.unknown_tag && (self.tags & covered) == self.tags)
+    }
+
+    pub fn exit(self) -> State {
+        var out = self
+        out.live = false
+        out
+    }
+
+    // The yes edge of a guarded arm still implies the tag. Failure of
+    // the guard or of a nested pattern cannot exclude the outer tag.
+    pub fn branch(self, s: Subject, tested: u64, yes: bool, whole: bool) -> State {
+        if !self.live || !same(s, self.subject) { return self }
+        var out = self
+        if yes {
+            out.tags &= tested
+            out.unknown_tag = false
+        } else if whole {
+            out.tags &= (tested ^ u64.MAX)
+        }
+        out.live = out.tags != 0 || out.unknown_tag
+        out
+    }
+
+    // Only a checked origin relation can restrict the candidates. A
+    // missing relation retains all candidates, never an empty loan.
+    pub fn restrict_origins(self, s: Subject, allowed: u64, evidence: Evidence) -> State {
+        var out = self
+        if self.live && same(s, self.subject) && evidence is .Checked {
+            const candidates = self.origins & allowed
+            if candidates != 0 { out.origins = candidates }
+        }
+        out
+    }
+
+    pub fn at_least(self, s: Subject, n: usize, evidence: Evidence) -> State {
+        var out = self
+        if self.live && same(s, self.subject) && evidence is .Checked && n > self.minimum {
+            out.minimum = n
+        }
+        out
+    }
+
+    pub fn position(self, s: Subject, i: usize) -> bool {
+        self.live && same(s, self.subject) && i < self.minimum
+    }
+
+    pub fn endpoint(self, s: Subject, i: usize) -> bool {
+        self.live && same(s, self.subject) && i <= self.minimum
+    }
+
+    // Use on replacement, relocation, or possible interference. The
+    // consumer provides the fresh subject, including the new version.
+    pub fn invalidate(self, fresh: Subject) -> State {
+        var out = initial(self.domain, fresh)
+        out.live = self.live
+        out
+    }
+}
+
+// The destination domain is declared independently of either path.
+// Incompatible inputs widen, and an exiting predecessor contributes nothing.
+fn incoming(d: Domain, s: Subject, x: State) -> State {
+    if !x.live { return x }
+    if !same(x.subject, s) || x.domain.tags != d.tags ||
+        x.domain.origins != d.origins || x.domain.open != d.open {
+        return initial(d, s)
+    }
+    x
+}
+
+pub fn join(d: Domain, s: Subject, left: State, right: State) -> State {
+    var a = incoming(d, s, left)
+    const b = incoming(d, s, right)
+    if !a.live { return b }
+    if !b.live { return a }
+    a.tags |= b.tags
+    a.origins |= b.origins
+    a.unknown_tag = a.unknown_tag || b.unknown_tag
+    if b.minimum < a.minimum { a.minimum = b.minimum }
+    a
+}
