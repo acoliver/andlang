@@ -19,7 +19,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
-  OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad.
+  OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
+  OgRefWatchBad OgRefWideBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -281,4 +282,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* The path past a never-returning call lends `s` `mut` while `n` views it. *)
 Example never_call :
   only_at OgNeverBad.g OgNeverBad.own OgNeverBad.ph OgNeverBad.evidence 1 17 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `s.head` is written while `it`, a `ref` local viewing it, is still read. *)
+Example ref_watch :
+  only_at OgRefWatchBad.g OgRefWatchBad.own OgRefWatchBad.ph OgRefWatchBad.evidence 1 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `it` borrows the whole argument `bag`; `bag.n` is written while it is read later. *)
+Example ref_wide :
+  only_at OgRefWideBad.g OgRefWideBad.own OgRefWideBad.ph OgRefWideBad.evidence 1 10 = true.
 Proof. vm_compute. reflexivity. Qed.

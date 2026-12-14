@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgRefWideBad.v: `it`
+// borrows from the argument `bag` as a whole (07-ownership.md, 7.6.2: the
+// result keeps the derived-from arguments borrowed while it is used), so
+// writing `bag.n` before `it.a` is read conflicts. stage0 and the
+// self-hosted compiler accept it (#217); the candidate and Rocq's
+// validate10 reject the write.
+struct Item { a: i64, b: i64 }
+
+struct Bag { head: Item, n: i64 }
+
+fn first(bag: Bag) -> ref Item {
+    bag.head
+}
+
+fn bump(mut bag: Bag) -> i64 {
+    const it = first(bag)
+    bag.n = 3
+    it.a
+}
+
+fn main() {
+    var bag = Bag { head: Item { a: 5, b: 6 }, n: 0 }
+    println("{bump(mut bag)}")
+}

@@ -20,10 +20,12 @@ pub fn is_name(b: Body, u: u32) -> bool {
     b.locals[u as usize].ty is .Str && !(b.locals[u as usize].kind is .Param(_))
 }
 
-/// Whether liveness follows local `u`: a `str` name, or a pattern
-/// binding, which may be a set of names (og_match).
+/// Whether liveness follows local `u`: a `str` name, a pattern binding,
+/// which may be a set of names (og_match), or a local holding a borrow,
+/// which may keep a watched local's loans (og_refs).
 fn tracked(b: Body, u: u32) -> bool {
-    holder(b, u) || b.locals[u as usize].pattern || b.locals[u as usize].kind is .Ref(_)
+    ref l = b.locals[u as usize]
+    holder(b, u) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || l.ty is .Slice(_)
 }
 
 /// Whether a declared local may hold names: a `str`, a closure, or a
@@ -129,7 +131,7 @@ pub fn block_decls(b: Body, blk: Id[Block], mut set: List[u32]) {
     for st in bl.stmts {
         match st {
             .Let(id, init) => {
-                if holder(b, id) {
+                if tracked(b, id) {
                     add(mut set, id)
                 }
                 if init is Some(x) {

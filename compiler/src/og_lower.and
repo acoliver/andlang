@@ -49,6 +49,7 @@ import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, un
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_never.{never_call, never_returns}
+import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
 import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value, apart}
@@ -112,6 +113,9 @@ pub struct Fn {
     /// Scrutinees that are not places, each with the temporary holding
     /// its value (og_flow.temp_scrutinee).
     pub scruts: List[(Id[Expr], usize)]
+    /// The block being lowered; watched locals' loans (og_refs).
+    pub block: Id[Block]?
+    pub refs: List[RefRegion]
 }
 
 /// A loop being lowered (og_loop): a `loop` with its id and the
@@ -184,7 +188,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(), scruts: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(), scruts: List.new(), block: None, refs: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -292,6 +296,8 @@ fn lower_fn(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) 
     f.live = List.new()
     const start = code.len()
     lower_block(g, src, mut f, b, root, mut code)?
+    // Every path returns, leaving loans of watched `ref` locals (og_refs).
+    end_block(mut f, root, false, mut code)?
     if g.sigs[f.i].ret is .Never {
         never_returns(code[start..])?
     }
@@ -329,14 +335,17 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
             block_uses(b, d, mut deferred)
             continue
         }
+        f.block = Some(blk)
         if lower_stmt(g, src, mut f, b, bl.stmts[i], mut code)? {
             f.live = later
+            end_block(mut f, blk, false, mut code)?
             return Ok(true)
         }
         var here = List[u32].new()
         stmt_uses(b, bl.stmts[i], mut here)
         stmt_binds(b, bl.stmts[i], mut here)
         end_names(f, b, here[..], after[..], mut code)
+        end_dead(g, src, mut f, b, blk, after[..], mut code)?
     }
     // The tail still runs before the defers: their names stay live.
     f.live = later
@@ -456,7 +465,7 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
 fn let_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, init: Id[Expr]?, mut code: List[Node]) -> Result[bool, String] {
     if slot_of(f.frozen, id) is Some(_) {
         return match init {
-            Some(e) => frozen_let(g, src, mut f, b, e, mut code),
+            Some(e) => frozen_let(g, src, mut f, b, id, e, mut code),
             None => Err("a frozen `ref` local without a value".to_string()),
         }
     }

@@ -57,6 +57,11 @@ pub fn view_print(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut
     if lends_params(g, f) {
         return Err("a view call in a function with borrowed parameters".to_string())
     }
+    // Its `Via 0` names the grant `BindView` adds: renumbering under a
+    // watched local's loans (og_refs) would make it name another.
+    if !f.refs.is_empty() {
+        return Err("a printed view under a watched `ref` local's loans".to_string())
+    }
     ref x = b.exprs.get(e)
     match x.kind {
         .Call(callee, _) => if f.index[callee as usize] is None {

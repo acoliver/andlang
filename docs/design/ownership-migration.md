@@ -273,11 +273,26 @@ These choices fix the shape of the candidate.
   integer conversions (`as`, `as!`) of them, since the graph does not
   evaluate it. A program callee's result view is
   bound and ended at once; a library callee stands in returning nothing.
-  Any write, `mut` lend or move through a frozen local is refused, as is
-  a `ref` local borrowing anything else. A view returned of a list
-  element is refused unless the element is an integer leaf.
-  Liveness only decides where each name ends. A misplaced end can reject
-  a program but never admit one. A literal lent to a borrowed parameter,
+  Any write, `mut` lend or move through a frozen local is refused. A
+  `const` of type `ref T` returned by a call whose origin arguments are
+  other places (a `mut` parameter's parts, owned locals) is watched
+  (`og_refs`): it reads its own slot as a frozen local does, and its
+  declaration holds a shared loan (`Borrow`) of each origin argument,
+  as a whole, as the borrow keeps it (7.6.2), until the end of the first
+  statement of its block after which neither it nor any pattern, `ref`
+  or scoped local declared in that block is live; the rest end after the
+  block's value, and a returning path leaves them as it unwinds. A block
+  with a `defer` is refused, as the defer runs after the loans end, as
+  is a printed view under the loans (its `BindView` grant would be
+  renumbered) and a `str` name as an origin; no frozen local may be
+  rooted at a watched one. Unlike a name's `Last`, ending these loans
+  too early could admit a program: the slot still reads after them, so
+  every local that may hold a view of it must be counted live (a
+  premise of the lowering, not checked by the graph). Other `ref`
+  locals are refused. A view returned of a list element is refused unless the
+  element is an integer leaf.
+  For names, liveness only decides where each name ends. A misplaced
+  end can reject a program but never admit one. A literal lent to a borrowed parameter,
   or a struct, tuple or variant built only from literals, gets a
   temporary slot stored before the node, also after a `mut` or moved
   argument and inside an expression (a lend after a nested call stays

@@ -22,7 +22,8 @@ import self.og_match.{extend}
 import self.og_values.{default_value}
 import self.og_views.{bare}
 import self.og_lower.{Fn, expr}
-import self.og_live.{has}
+import self.og_refs.{open_ref}
+import self.og_live.{has, is_name}
 import self.finish_body.{children}
 
 /// A frozen local: its slot and the type its places start from.
@@ -30,6 +31,9 @@ pub struct Frozen {
     pub local: u32
     pub slot: usize
     pub ty: Ty
+    /// A watched local (og_refs): its origins are places that may change,
+    /// so its declaration holds a shared loan of each while it is needed.
+    pub watch: bool
 }
 
 /// The frozen locals of `b` and their slots' shapes, numbered from `base`.
@@ -64,7 +68,11 @@ fn scan_block(g: Globals, src: Sources, i: usize, b: Body, blk: Id[Block], base:
         if found is Some((u, t)) {
             if slot_of(out, u) is None {
                 if shape(g, src, t) is Ok(s) {
-                    out.push(Frozen { local: u, slot: base + shapes.len(), ty: t })
+                    const watch = match st {
+                        .Let(_, Some(e)) => !frozen_call(g, i, b, out, e),
+                        _ => false,
+                    }
+                    out.push(Frozen { local: u, slot: base + shapes.len(), ty: t, watch })
                     shapes.push(take s)
                     changed = true
                 }
@@ -84,7 +92,7 @@ fn scan_elements(g: Globals, src: Sources, b: Body, base: usize, mut out: List[F
             const plain = !(t is .Str || t is .Ref(_) || t is .Fn(_) || t is .Slice(_))
             if plain && slot_of(out, v) is None {
                 if shape(g, src, t) is Ok(s) {
-                    out.push(Frozen { local: v, slot: base + shapes.len(), ty: t })
+                    out.push(Frozen { local: v, slot: base + shapes.len(), ty: t, watch: false })
                     shapes.push(take s)
                     changed = true
                 }
@@ -94,8 +102,9 @@ fn scan_elements(g: Globals, src: Sources, b: Body, base: usize, mut out: List[F
     changed
 }
 
-/// `const u = e` for a `ref` local: a frozen place, or a call whose
-/// every origin argument is one. With the type its places start from.
+/// `const u = e` for a `ref` local: a call whose origin arguments are
+/// places, frozen ones or (watched) any. With the type its places start
+/// from.
 fn frozen_init(g: Globals, i: usize, b: Body, out: List[Frozen], u: u32, e: Id[Expr]) -> (u32, Ty)? {
     ref l = b.locals[u as usize]
     const target = match l.ty {
@@ -110,14 +119,29 @@ fn frozen_init(g: Globals, i: usize, b: Body, out: List[Frozen], u: u32, e: Id[E
     }
     ref x = b.exprs.get(e)
     match x.kind {
-        .Call(callee, args) => if origins_frozen(g, i, b, out, callee, args) { Some((u, target)) } else { None },
+        .Call(callee, args) => if origins_placed(g, i, b, out, callee, args, false) { Some((u, target)) } else { None },
         _ => None,
+    }
+}
+
+/// Whether `e`, a call, has only frozen origin arguments.
+fn frozen_call(g: Globals, i: usize, b: Body, out: List[Frozen], e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, args) => origins_frozen(g, i, b, out, callee, args),
+        _ => false,
     }
 }
 
 /// Whether every argument a view returned by `callee` may derive from
 /// is a frozen place: `self` for a method, else every borrowed one.
 pub fn origins_frozen(g: Globals, i: usize, b: Body, out: List[Frozen], callee: u32, args: List[CallArg]) -> bool {
+    origins_placed(g, i, b, out, callee, args, true)
+}
+
+/// Whether every origin argument of the call is a place, and (`frozen`)
+/// a frozen one.
+fn origins_placed(g: Globals, i: usize, b: Body, out: List[Frozen], callee: u32, args: List[CallArg], frozen: bool) -> bool {
     ref ps = g.sigs[callee as usize].params
     const method = !ps.is_empty() && ps[0].name.as_str() == "self"
     for k in 0..args.len() {
@@ -126,7 +150,7 @@ pub fn origins_frozen(g: Globals, i: usize, b: Body, out: List[Frozen], callee: 
         }
         match args[k] {
             .Borrow(a) => match place_in(b, a) {
-                Some(p) => if !frozen_place_in(g, i, b, out, p) { return false },
+                Some(p) => if frozen && !frozen_place_in(g, i, b, out, p) { return false },
                 None => return false,
             },
             _ => return false,
@@ -145,7 +169,17 @@ pub fn frozen_place_in(g: Globals, i: usize, b: Body, out: List[Frozen], p: Plac
     }
     ref params = g.sigs[i].params
     const shared = (id as usize) < params.len() && params[id as usize].mode is .Borrow
-    shared || slot_of(out, id) is Some(_)
+    if shared {
+        return true
+    }
+    // A watched local's slot only stands for its origins while its loans
+    // are held, which a frozen local rooted at it would outlive.
+    for z in out {
+        if z.local == id {
+            return !z.watch
+        }
+    }
+    false
 }
 
 pub fn slot_of(out: List[Frozen], u: u32) -> usize? {
@@ -560,7 +594,7 @@ pub fn frozen_elems(g: Globals, src: Sources, i: usize, b: Body, base: usize, mu
             if elem_key(g, i, b, q) is Some((u, t, _)) {
                 if elem_slot(out, u, t) is None {
                     if shape(g, src, t) is Ok(sh) {
-                        out.push(Frozen { local: u, slot: base + shapes.len(), ty: t })
+                        out.push(Frozen { local: u, slot: base + shapes.len(), ty: t, watch: false })
                         shapes.push(take sh)
                     }
                 }
@@ -624,11 +658,17 @@ pub fn unfrozen(f: Fn, p: Place) -> Result[(), String] {
 /// The declaration of frozen local: its call runs, lending its
 /// arguments; the view it returns is ended at once, since the local
 /// reads its own slot. A library function stands in returning nothing.
-pub fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+pub fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
     ref x = b.exprs.get(e)
     const program = match x.kind {
         .Call(callee, _) => f.index[callee as usize] is Some(_),
         _ => return Err("a frozen `ref` local from this kind of expression".to_string()),
+    }
+    var origins = List[Access].new()
+    if watched(f, u) {
+        if x.kind is .Call(callee, args) {
+            origin_accesses(g, src, f, b, callee, args, mut origins)?
+        }
     }
     f.view_call = !program
     const lowered = expr(g, src, mut f, b, e, false)
@@ -643,7 +683,44 @@ pub fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut
     } else {
         code.push(Node.Eval(value, Sink.Ignore(at + 1)))
     }
+    if watched(f, u) {
+        open_ref(mut f, b, u, take origins, mut code)?
+    }
     Ok(false)
+}
+
+fn watched(f: Fn, u: u32) -> bool {
+    for z in f.frozen {
+        if z.local == u {
+            return z.watch
+        }
+    }
+    false
+}
+
+/// How the function reaches each origin argument of the call.
+fn origin_accesses(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, args: List[CallArg], mut out: List[Access]) -> Result[(), String] {
+    ref ps = g.sigs[callee as usize].params
+    const method = !ps.is_empty() && ps[0].name.as_str() == "self"
+    for k in 0..args.len() {
+        if k >= ps.len() || ps[k].mode is .Take || (method && k > 0) {
+            continue
+        }
+        const p = match args[k] {
+            .Borrow(a) => match place_in(b, a) {
+                Some(p) => p,
+                None => return Err("a watched `ref` local of a temporary".to_string()),
+            },
+            _ => return Err("a watched `ref` local of a `mut` argument".to_string()),
+        }
+        // A `str` name is lent as the place it views (og_views.str_lend).
+        if p.root is .Local(u) && is_name(b, u) {
+            return Err("a watched `ref` local of a `str` name".to_string())
+        }
+        var (acc, _) = faccess(g, src, f, b, p)?
+        out.push(take acc)
+    }
+    Ok(())
 }
 
 /// A frozen slot holds a default value from the function's start.

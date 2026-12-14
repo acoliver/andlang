@@ -112,6 +112,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_literal_temp_bad", "OgLiteralTempBad", "false"),
     ("oracle/og_never", "OgNever", "true"),
     ("oracle/og_never_bad", "OgNeverBad", "false"),
+    ("oracle/og_ref_watch", "OgRefWatch", "true"),
+    ("oracle/og_ref_watch_bad", "OgRefWatchBad", "false"),
+    ("oracle/og_ref_wide_bad", "OgRefWideBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -273,12 +276,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "str_list_escapes_block",
             "fn shout(s: str) -> usize {\n    s.len()\n}\n\nfn main() {\n    var vs = List[str].new()\n    vs.push(\"old\")\n    if true {\n        const inner = \"abc\".to_string()\n        const v = inner.as_str()\n        vs[0] = v\n        println(\"{shout(v)}\")\n        println(vs[0])\n    }\n}\n",
             "a `str` name assigned a view of a local that may not outlive it",
-        ),
-        (
-            // `it` borrows from a `mut` parameter, which the function changes.
-            "frozen_needs_shared",
-            "struct Item { a: i64, b: i64 }\n\nstruct Bag { head: Item, n: i64 }\n\nfn first(bag: Bag) -> ref Item {\n    bag.head\n}\n\nfn bump(mut bag: Bag) -> i64 {\n    const it = first(bag)\n    bag.n = 3\n    it.a\n}\n\nfn main() {\n    var bag = Bag { head: Item { a: 5, b: 6 }, n: 0 }\n    println(\"{bump(mut bag)}\")\n}\n",
-            "a `ref` local whose borrow is not of shared parameters",
         ),
         (
             // The index calls `zap`, which the frozen element would not show.
@@ -473,6 +470,27 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "never_wrapped_mismatch",
             "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn stop(t: Token) -> Never {\n    t.halt()\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    stop(t)\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
             "a `Never` value from a call whose callee may return",
+        ),
+        (
+            // A `defer` runs as its block ends, after a watched `ref` local's
+            // loans.
+            "watched_ref_defer",
+            "struct Item { kind: i64, name: String }\n\nstruct Store { head: Item, count: i64 }\n\nfn item(s: Store, k: usize) -> ref Item {\n    s.head\n}\n\nfn bump(mut s: Store) -> i64 {\n    const z: usize = 0\n    var n = 0\n    {\n        const it = item(s, z)\n        defer { s.count = it.kind }\n        n = it.kind\n    }\n    n\n}\n\nfn main() {\n    var s = Store { head: Item { kind: 5, name: \"hd\".to_string() }, count: 0 }\n    println(\"{bump(mut s)}\")\n}\n",
+            "a watched `ref` local in a block with a `defer`",
+        ),
+        (
+            // A view of a watched `ref` local's part would outlive its block,
+            // and so its loans.
+            "watched_ref_escape",
+            "struct Item { kind: i64, name: String }\n\nstruct Store { head: Item, count: i64 }\n\nfn item(s: Store, k: usize) -> ref Item {\n    s.head\n}\n\nfn names(mut s: Store) -> i64 {\n    const z: usize = 0\n    var out = List[str].new()\n    {\n        const it = item(s, z)\n        out.push(it.name.as_str())\n    }\n    s.head = Item { kind: 1, name: \"replaced\".to_string() }\n    out.len() as! i64\n}\n\nfn main() {\n    var s = Store { head: Item { kind: 5, name: \"hd\".to_string() }, count: 0 }\n    println(\"{names(mut s)}\")\n}\n",
+            "a `str` name assigned a view of a local that may not outlive it",
+        ),
+        (
+            // The printed view's `Via 0` is the grant its `BindView` adds; under
+            // `it`'s loans renumbering would make it name the loan instead.
+            "watched_ref_print",
+            "struct Item { kind: i64 }\nstruct Store { head: Item }\n\nfn item(s: Store) -> ref Item {\n    s.head\n}\n\nfn number(a: Item) -> ref i64 {\n    a.kind\n}\n\nfn main() {\n    var s = Store { head: Item { kind: 5 } }\n    const other = Item { kind: 9 }\n    const it = item(s)\n    println(\"{number(other)}\")\n    println(\"{it.kind}\")\n}\n",
+            "a printed view under a watched `ref` local's loans",
         ),
         (
             // Another part would be computed after the graph ends the view.

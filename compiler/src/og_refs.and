@@ -1,0 +1,117 @@
+// Watched `ref` locals in the ownership graph lowering (og_lower). A
+// `const x = call(..)` of type `ref T` whose origin arguments are places
+// that may change (a `mut` parameter's parts, owned locals) reads its own
+// frozen slot (og_frozen), as a frozen local does, and its declaration
+// holds a shared loan (`Borrow`) of each origin place, so nothing writes,
+// lends `mut` or moves them while the loans are held. The loans end, with
+// their region (`EndChild`, `FallTo`), after the first statement of the
+// declaring block past which neither `x` nor any local declared in that
+// block (or a block inside it) that may hold a view is live: such a local
+// (a pattern binding, a `str`, `ref` or other scoped local) may view
+// `x`'s slot, which stands for the origins only while the loans are held.
+// A view of `x` cannot be assigned to a local declared outside the block
+// (og_views.outlives). Loans of the innermost region end first; a region
+// that cannot end yet keeps the ones outside it. The block's value may
+// still need them, so the rest end after it (og_flow.block_body), and a
+// path that returns leaves them as it unwinds. Nodes under the loans are
+// renumbered past them (og_shift), and refused if they cannot be. A
+// block with a `defer` is refused: its jobs run after the loans end.
+import self.ir.{Block}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Node, Mode}
+import self.og_shift.{shift_node}
+import self.og_lower.{Fn}
+import self.og_scopes.{encloses}
+
+/// A watched local's loans: the local, the block declaring it, the PC
+/// after its `Borrow` nodes, and how many there are.
+pub struct RefRegion {
+    pub local: u32
+    pub block: Id[Block]
+    pub start: usize
+    pub count: usize
+}
+
+/// Holds a shared loan of each origin of watched local `u`, declared in
+/// the block being lowered.
+pub fn open_ref(mut f: Fn, b: Body, u: u32, take origins: List[Access], mut code: List[Node]) -> Result[(), String] {
+    const blk = match f.block {
+        Some(k) => k,
+        None => return Err("a watched `ref` local outside a block".to_string()),
+    }
+    // The block's defers run as it ends, after the loans (inner_block).
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if st is .Defer(_) {
+            return Err("a watched `ref` local in a block with a `defer`".to_string())
+        }
+    }
+    var rest = origins
+    var count = 0
+    while !rest.is_empty() {
+        const at = code.len()
+        // Each loan is taken under the ones before it.
+        match shift_node(Node.Borrow(Mode.Shared, rest.remove(0), at + 1), count) {
+            Some(n) => code.push(take n),
+            None => return Err("a watched `ref` local's loan".to_string()),
+        }
+        count += 1
+    }
+    f.refs.push(RefRegion { local: u, block: blk, start: code.len(), count })
+    Ok(())
+}
+
+/// Ends the innermost regions of `blk` that nothing in `live` keeps.
+pub fn end_dead(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], live: [u32], mut code: List[Node]) -> Result[(), String] {
+    while !f.refs.is_empty() {
+        const k = f.refs.len() - 1
+        if f.refs[k].block != blk {
+            return Ok(())
+        }
+        const x = f.refs[k].local
+        for u in live {
+            if u == x || (may_view(g, src, b, u) && encloses(f.scopes, x, u)) {
+                return Ok(())
+            }
+        }
+        end_ref(mut f, true, mut code)?
+    }
+    Ok(())
+}
+
+/// Whether local `u` may view another's slot: a pattern binding, a `ref`
+/// local, or a local of a scoped type (a `str`, slice, closure or view).
+fn may_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.pattern || l.kind is .Ref(_) || g.is_scoped_in(src, l.ty)
+}
+
+/// Ends every region of `blk`: with `EndChild` and `FallTo` if `emit`, or
+/// (a path that returned, which leaves them as it unwinds) only
+/// renumbering the nodes under them.
+pub fn end_block(mut f: Fn, blk: Id[Block], emit: bool, mut code: List[Node]) -> Result[(), String] {
+    while !f.refs.is_empty() && f.refs[f.refs.len() - 1].block == blk {
+        end_ref(mut f, emit, mut code)?
+    }
+    Ok(())
+}
+
+fn end_ref(mut f: Fn, emit: bool, mut code: List[Node]) -> Result[(), String] {
+    const r = f.refs.remove(f.refs.len() - 1)
+    for p in r.start..code.len() {
+        const n = std.mem.replace(mut code[p], Node.Continue)
+        code[p] = match shift_node(take n, r.count) {
+            Some(x) => x,
+            None => return Err("a node under a watched `ref` local's loans whose grant names cannot be renumbered".to_string()),
+        }
+    }
+    if emit {
+        for _ in 0..r.count {
+            const at = code.len()
+            code.push(Node.EndChild(at + 1))
+            code.push(Node.FallTo(at + 2))
+        }
+    }
+    Ok(())
+}

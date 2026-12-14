@@ -12,6 +12,7 @@ import self.og_types.{shape, access}
 import self.og_facts.{clone_access, clone_value}
 import self.og_live.{has, add, expr_uses, block_uses, block_decls}
 import self.og_frozen.{faccess}
+import self.og_refs.{end_block}
 import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
 import self.og_views.{store_into, name_bind, bare, fresh, outlives}
 import self.og_closure.{call_closure}
@@ -112,6 +113,7 @@ fn block_body(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take
     ref bl = b.blocks.get(blk)
     if bl.tail is Some(e) {
         if deliver(g, src, mut f, b, take d, e, mut code)? {
+            end_block(mut f, blk, false, mut code)?
             return Ok(true)
         }
         var here = List[u32].new()
@@ -120,6 +122,8 @@ fn block_body(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take
     } else if !(d is .Drop) {
         return Err("a branch without a value".to_string())
     }
+    // Loans of watched `ref` locals the block's value needed (og_refs).
+    end_block(mut f, blk, true, mut code)?
     Ok(false)
 }
 

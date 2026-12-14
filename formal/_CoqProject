@@ -336,6 +336,9 @@ theories/OgLiteralTemp.v
 theories/OgLiteralTempBad.v
 theories/OgNever.v
 theories/OgNeverBad.v
+theories/OgRefWatch.v
+theories/OgRefWatchBad.v
+theories/OgRefWideBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
