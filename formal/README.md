@@ -1525,6 +1525,18 @@ indices](#use-one-bounds-panic-for-unsigned-indices)), so accepting a
 computed index needs a nonnegativity fact that the tables cannot yet
 state.
 
+[GraphJoin](theories/GraphJoin.v) gives the [gate 3 worklist](../docs/design/ownership-migration.md)
+a case where keeping one row per program point loses a cleanup. Two
+branches defer different hooks and meet at PC 4. `both_required` proves
+that every table accepted by `validate10` for this graph contains the
+row for each branch, even with arbitrary callback evidence. The rows
+differ only in their pending jobs. Either row order works. Dropping
+one, duplicating the other in its place or combining the hooks into one
+list fails. The two runs each execute just their own hook. When both
+branches defer the same hook, one row suffices. These results concern
+the Rocq graph and validator. They do not establish that the compiler
+lowers a source branch correctly or that the Andlang port agrees.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
