@@ -260,6 +260,14 @@ label `name`; otherwise `name` is the value being broken out with.
 be compatible (E0450). `?` is not allowed in `main` unless `main` returns
 `Result`.
 
+For identical error types propagation passes the error through unchanged.
+Otherwise the compiler resolves one direct implementation of the prelude
+`From[E]` for the destination error type under [trait.impl]. Only the
+failure arm calls its consuming `from` method, exactly once. There is no
+conversion search through intermediate types. A missing conversion is
+E0450. The current checker supports resolvable implementations under its
+existing coherence rules. Use an explicit match for unresolved bounds.
+
 ## 5.17 Optional chaining [expr.optchain] [full]
 
 `a?.b` and `a?.m()` on `T?`: `None` if `a` is `None`, else `Some(a.b)`.

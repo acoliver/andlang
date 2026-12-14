@@ -42,3 +42,9 @@ fn main() {
     const w = opt().unwrap(1)            // E0402 arguments
     const u = opt().frobnicate()         // E0403 no method
 }
+
+// This namesake must not satisfy the prelude conversion in wrong_err.
+trait From[T] { fn from(take value: T) -> Self }
+impl From[i64] for str {
+    fn from(take value: i64) -> str { "shadow" }
+}
