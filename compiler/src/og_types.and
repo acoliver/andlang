@@ -224,7 +224,7 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     for k in sig.params.len()..b.locals.len() {
         // A `str` local, a borrowing pattern binding or a closure is a
         // name or a set of names, never stored; its slot stays empty.
-        if b.locals[k].ty is .Str || b.locals[k].ty is .Fn(_) || is_view(g, src, b, k as! u32) {
+        if b.locals[k].ty is .Str || b.locals[k].ty is .Fn(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
             locals.push(Tree.Unit(()))
         } else {
             locals.push(shape(g, src, b.locals[k].ty)?)
@@ -246,6 +246,9 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
     }
     if b.locals[id as usize].ty is .Fn(_) {
         return Err("a closure used other than by calling it".to_string())
+    }
+    if held(g, b.locals[id as usize].ty) {
+        return Err("a list of views used other than by adding views and reading them".to_string())
     }
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()
@@ -323,4 +326,9 @@ fn all_std(g: Globals, ts: [Ty]) -> bool {
         }
     }
     true
+}
+
+/// A list of `str` views, held as names (og_viewlist), never stored.
+fn held(g: Globals, t: Ty) -> bool {
+    if g.list_elem(t) is Some(e) { e is .Str } else { false }
 }

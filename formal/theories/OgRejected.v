@@ -12,7 +12,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
-  OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad.
+  OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
+  OgViewListAlias OgViewListSort OgPairStoredBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -111,4 +112,13 @@ Example pair_saved :
 Proof. vm_compute. reflexivity. Qed.
 Example pair_break_value :
   only_at OgPairBreakValueBad.g OgPairBreakValueBad.own OgPairBreakValueBad.ph OgPairBreakValueBad.evidence 0 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example view_list_alias :
+  only_at OgViewListAlias.g OgViewListAlias.own OgViewListAlias.ph OgViewListAlias.evidence 0 9 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_stored :
+  only_at OgPairStoredBad.g OgPairStoredBad.own OgPairStoredBad.ph OgPairStoredBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example view_list_sort :
+  only_at OgViewListSort.g OgViewListSort.own OgViewListSort.ph OgViewListSort.evidence 0 11 = true.
 Proof. vm_compute. reflexivity. Qed.

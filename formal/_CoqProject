@@ -256,5 +256,9 @@ theories/OgPairSaved.v
 theories/OgPairSavedBad.v
 theories/OgPairBreakValue.v
 theories/OgPairBreakValueBad.v
+theories/OgViewListAlias.v
+theories/OgViewListSort.v
+theories/OgPairStored.v
+theories/OgPairStoredBad.v
 theories/OgRuns.v
 theories/OgRejected.v

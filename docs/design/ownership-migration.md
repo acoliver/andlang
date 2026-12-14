@@ -159,7 +159,15 @@ These choices fix the shape of the candidate.
   shared capture is not read through its name, so its end placement
   must not come early (og_live keeps a closure live to its last call).
   A `ref` binding is a view, one name anchored at its place, read only
-  by printing. A `loop` is an iteration region. A `break` delivers its
+  by printing. A list of `str` views is never stored: its local holds a
+  name for each view added to it (by a library call that changes it, or
+  by assigning an element at a literal index), and reading it, or a
+  library call changing it, touches them all. Nothing
+  removes a name before the list's last use, which is stricter than the
+  source. A name stands for one addition, so adding to a list inside a
+  loop it outlives is refused, and a defer reading the list touches the
+  names it holds when the defer is registered (later views are kept
+  live by the defer, not touched). Any other use of the list is refused. A `loop` is an iteration region. A `break` delivers its
   value, then leaves, which runs the defers of the regions it unwinds.
   A `break` that would cross a `while` or `for`, and `continue` in a
   `loop`, are refused.

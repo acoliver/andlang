@@ -41,6 +41,8 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_closure_loop_bad", "OgClosureLoopBad", "false"),
         ("oracle/og_closure_field", "OgClosureField", "false"),
         ("oracle/og_loop_break", "OgLoopBreak", "true"),
+        ("oracle/og_view_list_alias", "OgViewListAlias", "false"),
+        ("oracle/og_view_list_sort", "OgViewListSort", "false"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -81,6 +83,8 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/saved.bad", "OgPairSavedBad", "false"),
         ("cases/ownership/break_value.good", "OgPairBreakValue", "true"),
         ("cases/ownership/break_value.bad", "OgPairBreakValueBad", "false"),
+        ("cases/ownership/stored.good", "OgPairStored", "true"),
+        ("cases/ownership/stored.bad", "OgPairStoredBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -177,6 +181,23 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "library_drop",
             "impl[K, V] Drop for MapIter[K, V] {\n    fn drop(mut self) {\n        println(\"x\")\n    }\n}\nfn main() {\n    const m = Map[i64, i64].new()\n    const n = m.clone()\n}\n",
             "a program giving a library type a destructor",
+        ),
+        (
+            // The index would be evaluated at the read and is not lowered.
+            "view_list_index",
+            "fn zap(mut s: String) -> usize {\n    s.clear()\n    0\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var vs = List[str].new()\n    vs.push(\"old\")\n    vs[0] = s.as_str()\n    println(vs[zap(mut s)])\n}\n",
+            "a list of views indexed by a computed value",
+        ),
+        (
+            "view_list_store_index",
+            "fn zap(mut s: String) -> usize {\n    s.clear()\n    0\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    var vs = List[str].new()\n    vs.push(\"old\")\n    vs[zap(mut s)] = \"new\"\n    println(v)\n}\n",
+            "a list of views indexed by a computed value",
+        ),
+        (
+            // One name per push site: a second iteration would rebind it.
+            "view_list_loop",
+            "fn main() {\n    var s = \"abc\".to_string()\n    var vs = List[str].new()\n    var t = s.as_str()\n    for i in 0..2 {\n        vs.push(t)\n        t = \"x\"\n        println(vs[0])\n    }\n}\n",
+            "a view added to a list of views in a loop the list outlives",
         ),
         (
             "defer_call",

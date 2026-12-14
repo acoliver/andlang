@@ -1,0 +1,214 @@
+// Lists of `str` views in the ownership graph lowering (og_lower). Such a
+// list is never stored: its local holds a set of private names, one per
+// view added to it, bound like a `str` local's (og_views.name_bind).
+// Nothing removes a name, so each lasts until the list's last use,
+// whatever was replaced or removed meanwhile, which is stricter than the
+// source. Reading the list touches every name. Since the list cannot be
+// borrowed, moved or viewed other than by these forms (og_types.access
+// refuses it), changing it affects nothing the graph tracks. A library
+// call on the list is trusted to move views only between its arguments.
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, CallArg, Place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Node, Job}
+import self.og_lower.{Fn, View, library_ok}
+import self.og_views.{name_bind}
+
+/// Whether `t` is a library list of `str`.
+pub fn is_view_list(g: Globals, t: Ty) -> bool {
+    if g.list_elem(t) is Some(e) { e is .Str } else { false }
+}
+
+/// The jobs reading list `u` at place `p`: every name is touched. The
+/// place must be the list or one element of it at a literal index, since
+/// a computed index would be evaluated here and is not lowered.
+pub fn list_read(b: Body, f: Fn, u: u32, p: Place) -> Result[List[Job], String] {
+    element(b, p)?
+    var jobs = List[Job].new()
+    for n in names_of(f, u) {
+        jobs.push(Job.Touch(n))
+    }
+    Ok(jobs)
+}
+
+/// `p` is the list itself or an element at a literal index.
+fn element(b: Body, p: Place) -> Result[(), String] {
+    if p.path.len() > 1 {
+        return Err("a part of an element of a list of views".to_string())
+    }
+    for pr in p.path {
+        match pr {
+            .Index(i, _) => {
+                ref ix = b.exprs.get(i)
+                if !(ix.kind is .Int(_)) {
+                    return Err("a list of views indexed by a computed value".to_string())
+                }
+            },
+            _ => return Err("a projection of a list of views".to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// The view list a place is, or lies in: its local.
+pub fn list_local(g: Globals, b: Body, p: Place) -> u32? {
+    match p.root {
+        .Local(u) => if is_view_list(g, b.locals[u as usize].ty) { Some(u) } else { None },
+        .Static(_) => None,
+    }
+}
+
+/// `let u = init`: a library call whose views become the list's names.
+pub fn list_let(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, init: Id[Expr]?, mut code: List[Node]) -> Result[(), String] {
+    f.views.push(View { local: u, leaves: List.new() })
+    f.lists.push((u, f.loops.len()))
+    const e = match init {
+        Some(e) => e,
+        None => return Ok(()),
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, args) => {
+            if !library_ok(g, callee) {
+                return Err("a list of views from a function outside the graph".to_string())
+            }
+            for a in args {
+                match a {
+                    .Borrow(v) | .Take(v) => add_value(g, src, mut f, b, u, v, mut code)?,
+                    _ => return Err("a list of views from a call with this kind of argument".to_string()),
+                }
+            }
+            Ok(())
+        },
+        _ => Err("a list of views from this kind of expression".to_string()),
+    }
+}
+
+/// `p = e` into an element of a view list.
+pub fn list_assign(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    if p.path.is_empty() {
+        return Err("a list of views assigned as a whole".to_string())
+    }
+    element(b, p)?
+    add_value(g, src, mut f, b, u, e, mut code)
+}
+
+/// A library call changing a view list (`.Mut` of the local itself): it
+/// may read the views the list holds, so each is touched, and the views
+/// among the other arguments are added to it. Ok(false) if no argument
+/// is a view list taken `mut`.
+pub fn list_call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[CallArg], mut code: List[Node]) -> Result[bool, String] {
+    var target: u32? = None
+    for a in args {
+        if a is .Mut(p, _) {
+            if list_local(g, b, p) is Some(u) {
+                if target is Some(_) || !p.path.is_empty() {
+                    return Err("a call changing two lists of views, or part of one".to_string())
+                }
+                target = Some(u)
+            }
+        }
+    }
+    const u = match target {
+        Some(u) => u,
+        None => return Ok(false),
+    }
+    if !library_ok(g, callee) {
+        return Err("a list of views changed by a function outside the graph".to_string())
+    }
+    for n in names_of(f, u) {
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Touch(n), next))
+    }
+    var seen = false
+    for a in args {
+        match a {
+            .Mut(_, _) => {
+                // Only the list itself: a call changing another place
+                // would need that change lowered too.
+                if seen {
+                    return Err("a call changing a list of views and another place".to_string())
+                }
+                seen = true
+            },
+            .Borrow(v) | .Take(v) => add_value(g, src, mut f, b, u, v, mut code)?,
+            .MutView(_, _, _) => return Err("a mutable view argument".to_string()),
+        }
+    }
+    Ok(true)
+}
+
+/// Add the views of argument `e` to list `u`: a `str` binds a fresh name,
+/// another view list's names are aliased, a literal integer carries none.
+fn add_value(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Int(_) || x.kind is .Bool(_) {
+        return Ok(())
+    }
+    // A name stands for one addition: run again by a loop the list
+    // outlives, the same name would be rebound and lose the earlier view.
+    if in_loop(f, u) {
+        return Err("a view added to a list of views in a loop the list outlives".to_string())
+    }
+    if x.ty is .Str {
+        const n = f.next_name
+        f.next_name += 1
+        name_bind(g, src, mut f, b, n as! u32, e, mut code)?
+        add_name(mut f, u, n)
+        return Ok(())
+    }
+    if x.kind is .Local(w) {
+        if is_view_list(g, x.ty) {
+            for m in names_of(f, w) {
+                const n = f.next_name
+                f.next_name += 1
+                const next = code.len() + 1
+                code.push(Node.Perform(Job.Alias(n, m), next))
+                add_name(mut f, u, n)
+            }
+            return Ok(())
+        }
+    }
+    Err("a value added to a list of views that is neither a view nor a literal".to_string())
+}
+
+/// Whether list `u` was declared outside a loop the code being lowered
+/// is in.
+fn in_loop(f: Fn, u: u32) -> bool {
+    var i = f.lists.len()
+    while i > 0 {
+        i -= 1
+        if f.lists[i].0 == u {
+            return f.lists[i].1 < f.loops.len()
+        }
+    }
+    true
+}
+
+/// The names list `u` holds.
+pub fn names_of(f: Fn, u: u32) -> List[usize] {
+    var out = List[usize].new()
+    var i = f.views.len()
+    while i > 0 {
+        i -= 1
+        if f.views[i].local == u {
+            for lv in f.views[i].leaves {
+                out.push(lv.1)
+            }
+            return out
+        }
+    }
+    out
+}
+
+fn add_name(mut f: Fn, u: u32, n: usize) {
+    var i = f.views.len()
+    while i > 0 {
+        i -= 1
+        if f.views[i].local == u {
+            f.views[i].leaves.push((List.new(), n))
+            return
+        }
+    }
+}

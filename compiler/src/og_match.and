@@ -18,6 +18,7 @@ import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access
 import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
 import self.og_facts.{clone_access}
 import self.og_lower.{Fn, View, stand_in}
+import self.og_viewlist.{list_local, list_read}
 
 /// Which pattern a branch binds: none, an `is` test's, or a match arm's.
 pub copy enum Binding {
@@ -178,6 +179,9 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
     const u = match p.root {
         .Local(u) => u,
         _ => return Ok(None),
+    }
+    if list_local(g, b, p) is Some(_) {
+        return Ok(Some(list_read(b, f, u, p)?))
     }
     // The latest binding, as in view_names.
     var k = f.views.len()

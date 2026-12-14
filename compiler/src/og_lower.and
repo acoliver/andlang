@@ -42,6 +42,7 @@ import self.og_values.{literal_value, default_value}
 import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt}
+import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -76,6 +77,8 @@ pub struct Fn {
     pub pending: List[Expression]
     /// The loops the code being lowered is in, innermost last.
     pub loops: List[Brk]
+    /// Each list of views and how many loops its declaration is in.
+    pub lists: List[(u32, usize)]
     /// Each `loop`'s region head, the temporary its breaks write and the
     /// PC after it (`CallGraph.receive`).
     pub receive: List[(usize, Access, usize)]
@@ -140,7 +143,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -178,7 +181,7 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
     var d = descriptor(g, src, f.i, b)?
     f.lit = None
     for k in 0..b.locals.len() {
-        if is_name(b, k as! u32) && f.lit is None {
+        if (is_name(b, k as! u32) || is_view_list(g, b.locals[k].ty)) && f.lit is None {
             f.lit = Some(b.locals.len())
             d.locals.push(Tree.Int(()))
         }
@@ -188,6 +191,7 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
     // Names of pattern bindings come after the locals' own.
     f.views = List.new()
     f.closures = List.new()
+    f.lists = List.new()
     f.next_name = b.locals.len()
     const entry = code.len()
     lower_fn(g, src, mut f, b, mut code)?
@@ -328,6 +332,9 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
         .Print(_, parts) => print_parts(g, src, mut f, b, parts, mut code)?,
         .CallValue(_, _) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
         _ => {
+            if list_effect(g, src, mut f, b, e, mut code)? {
+                return Ok(false)
+            }
             if !g.ir_is_copy(src, x.ty) && !(x.ty is .Unit) {
                 return Err("a discarded value that is not copy, which needs destroying".to_string())
             }
@@ -352,32 +359,45 @@ pub fn returned(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Re
 }
 
 /// Lowers one statement; true if it returned, so the rest is unreachable.
+/// `let id = init`, by the kind of local declared.
+fn let_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, init: Id[Expr]?, mut code: List[Node]) -> Result[bool, String] {
+    if is_view_list(g, b.locals[id as usize].ty) {
+        list_let(g, src, mut f, b, id, init, mut code)?
+        return Ok(false)
+    }
+    if b.locals[id as usize].ty is .Fn(_) {
+        return match init {
+            Some(e) => {
+                closure_def(g, src, mut f, b, id, e, mut code)?
+                Ok(false)
+            },
+            None => Err("a closure local without a value".to_string()),
+        }
+    }
+    if is_name(b, id) {
+        if init is Some(e) {
+            return deliver(g, src, mut f, b, Dest.Name(id, true), e, mut code)
+        }
+        return Ok(false)
+    }
+    const next = code.len() + 1
+    code.push(Node.Declare(id as usize, next))
+    if init is Some(e) {
+        const slot = GPlace { slot: id as usize, path: List.new() }
+        return deliver(g, src, mut f, b, Dest.Store(Access.Owner(slot), true), e, mut code)
+    }
+    Ok(false)
+}
+
 fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: List[Node]) -> Result[bool, String] {
     const next = code.len() + 1
     match st {
-        .Let(id, init) => {
-            if b.locals[id as usize].ty is .Fn(_) {
-                return match init {
-                    Some(e) => {
-                        closure_def(g, src, mut f, b, id, e, mut code)?
-                        Ok(false)
-                    },
-                    None => Err("a closure local without a value".to_string()),
-                }
-            }
-            if is_name(b, id) {
-                if init is Some(e) {
-                    return deliver(g, src, mut f, b, Dest.Name(id, true), e, mut code)
-                }
+        .Let(id, init) => return let_stmt(g, src, mut f, b, id, init, mut code),
+        .Assign(p, e) => {
+            if list_local(g, b, p) is Some(u) {
+                list_assign(g, src, mut f, b, u, p, e, mut code)?
                 return Ok(false)
             }
-            code.push(Node.Declare(id as usize, next))
-            if init is Some(e) {
-                const slot = GPlace { slot: id as usize, path: List.new() }
-                return deliver(g, src, mut f, b, Dest.Store(Access.Owner(slot), true), e, mut code)
-            }
-        },
-        .Assign(p, e) => {
             if p.root is .Local(l) {
                 if p.path.is_empty() && is_name(b, l) {
                     return deliver(g, src, mut f, b, Dest.Name(l, false), e, mut code)
@@ -631,6 +651,16 @@ pub fn library_ok(g: Globals, callee: u32) -> bool {
             true
         },
         None => false,
+    }
+}
+
+/// A statement calling a library function that changes a list of views
+/// (og_viewlist): Ok(true) when lowered.
+fn list_effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, args) => list_call(g, src, mut f, b, callee, args, mut code),
+        _ => Ok(false),
     }
 }
 

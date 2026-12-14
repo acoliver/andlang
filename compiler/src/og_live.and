@@ -6,7 +6,7 @@
 // only reject a program, never admit one. A closure's body reads its
 // captures directly, not through their names, so its names must not end
 // before its last call; a closure local is followed like a name.
-import self.ir.{Expr, Stmt, Block}
+import self.ir.{Expr, Stmt, Block, CallArg, Place}
 import self.body.{Body}
 import self.finish_body.{children}
 
@@ -16,8 +16,15 @@ pub fn is_name(b: Body, u: u32) -> bool { b.locals[u as usize].ty is .Str }
 /// Whether liveness follows local `u`: a `str` name, or a pattern
 /// binding, which may be a set of names (og_match).
 fn tracked(b: Body, u: u32) -> bool {
+    holder(b, u) || b.locals[u as usize].pattern || b.locals[u as usize].kind is .Ref(_)
+}
+
+/// Whether a declared local may hold names: a `str`, a closure, or a
+/// struct, which may be a list of views (og_viewlist). Following more
+/// locals than hold names changes nothing.
+fn holder(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    is_name(b, u) || l.pattern || l.kind is .Ref(_) || l.ty is .Fn(_)
+    is_name(b, u) || l.ty is .Fn(_) || l.ty is .Struct(_)
 }
 
 pub fn has(set: [u32], u: u32) -> bool {
@@ -43,6 +50,14 @@ pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
             add(mut set, u)
         }
     }
+    // A place lent `mut` or moved is a use of its local too, though it
+    // is not an expression of its own (a library call may read a list of
+    // views it changes).
+    match x.kind {
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => arg_places(b, args, mut set),
+        .Take(p) => place_use(b, p, mut set),
+        _ => {},
+    }
     var kids = List[Id[Expr]].new()
     var blocks = List[Id[Block]].new()
     children(x.kind, mut kids, mut blocks)
@@ -57,9 +72,34 @@ pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
 pub fn stmt_uses(b: Body, st: Stmt, mut set: List[u32]) {
     match st {
         .Let(_, init) => if init is Some(x) { expr_uses(b, x, mut set) },
-        .Assign(_, x) | .CompoundAssign(_, _, x, _) | .Expr(x) => expr_uses(b, x, mut set),
+        .Assign(p, x) | .CompoundAssign(p, _, x, _) => {
+            // Assigning a whole `str` binds it (stmt_binds); a part of a
+            // place, such as an element of a list of views, uses it.
+            if !p.path.is_empty() {
+                place_use(b, p, mut set)
+            }
+            expr_uses(b, x, mut set)
+        },
+        .Expr(x) => expr_uses(b, x, mut set),
         .Defer(d) => block_uses(b, d, mut set),
-        .LetRef(_, _) => {},
+        .LetRef(_, p) => place_use(b, p, mut set),
+    }
+}
+
+fn arg_places(b: Body, args: List[CallArg], mut set: List[u32]) {
+    for a in args {
+        match a {
+            .Mut(p, _) | .MutView(_, p, _) => place_use(b, p, mut set),
+            _ => {},
+        }
+    }
+}
+
+fn place_use(b: Body, p: Place, mut set: List[u32]) {
+    if p.root is .Local(u) {
+        if tracked(b, u) {
+            add(mut set, u)
+        }
     }
 }
 
@@ -81,7 +121,7 @@ pub fn block_decls(b: Body, blk: Id[Block], mut set: List[u32]) {
     for st in bl.stmts {
         match st {
             .Let(id, init) => {
-                if is_name(b, id) || b.locals[id as usize].ty is .Fn(_) {
+                if holder(b, id) {
                     add(mut set, id)
                 }
                 if init is Some(x) {
@@ -117,7 +157,7 @@ fn expr_decls(b: Body, e: Id[Expr], mut set: List[u32]) {
 /// or a closure declared.
 pub fn stmt_binds(b: Body, st: Stmt, mut set: List[u32]) {
     match st {
-        .Let(id, _) => if is_name(b, id) || b.locals[id as usize].ty is .Fn(_) { add(mut set, id) },
+        .Let(id, _) => if holder(b, id) { add(mut set, id) },
         .LetRef(id, _) => add(mut set, id),
         .Assign(p, _) => {
             if p.root is .Local(l) {
