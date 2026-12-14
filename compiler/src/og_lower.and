@@ -50,7 +50,7 @@ import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_c
 import self.og_return.{give_value, end_all}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, format_value, copied_value}
+import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, format_value, copied_value, apart}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -76,6 +76,8 @@ pub struct Fn {
     pub temps: List[Tree[()]]
     pub pre: List[Pre]
     pub held: usize
+    /// Where each open child loan's `Borrow` node is (og_views.close).
+    pub hold_at: List[usize]
     pub nest: usize
     pub views: List[View]
     pub next_name: usize
@@ -176,7 +178,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var functions = List[(Descriptor, usize)].new()
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
-        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
+        slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
         loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(), scruts: List.new(),
     }
     for i in order {
@@ -413,7 +415,7 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
             flush(mut f, mut code)
             const next = code.len() + 1
             code.push(Node.Eval(value, Sink.Ignore(next)))
-            close(mut f, mut code)
+            close(mut f, mut code)?
         },
     }
     Ok(false)
@@ -497,7 +499,7 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
             flush(mut f, mut code)
             const at = code.len() + 1
             code.push(Node.Eval(value, Sink.Store(a, at)))
-            close(mut f, mut code)
+            close(mut f, mut code)?
         },
         _ => return Err("this kind of statement".to_string()),
     }
@@ -616,11 +618,12 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a
                 // temporary under them, and lend it (og_views.flush).
-                if f.nest != 1 || held_back || nested {
+                // After a lone `mut` first argument the value may still be
+                // computed first, if nothing it runs could reach that
+                // argument (og_views.apart), as a built argument may.
+                const two_phase = out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _) && apart(g, src, f, b, e, args[0])
+                if f.nest != 1 || (held_back && !two_phase) || nested {
                     return Err("a computed value lent inside an expression or after a `mut` or owned argument".to_string())
-                }
-                if !lends.is_empty() && lends_params(g, f) {
-                    return Err("a computed value lent after other loans in a function with borrowed parameters".to_string())
                 }
                 for acc in lends {
                     f.pre.push(Pre.Hold(clone_access(acc)))
@@ -809,9 +812,6 @@ pub fn operator(g: Globals, src: Sources, mut f: Fn, b: Body, operands: List[Id[
             var a = lowered.remove(0)
             match take a {
                 .TakeExpr(value) => {
-                    if !lends.is_empty() && lends_params(g, f) {
-                        return Err("a call after a lent operand in a function with borrowed parameters".to_string())
-                    }
                     for acc in lends {
                         f.pre.push(Pre.Hold(clone_access(acc)))
                     }

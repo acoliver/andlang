@@ -17,7 +17,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
-  OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad.
+  OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
+  OgHeldViaBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -243,4 +244,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* Elements of `out` are pushed to `out` while the loop's name watches it. *)
 Example frozen_push :
   only_at OgFrozenPushBad.g OgFrozenPushBad.own OgFrozenPushBad.ph OgFrozenPushBad.evidence 0 15 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `c` is lent `mut` to `bump` while its shared lend to `pair` is held. *)
+Example hold_params :
+  only_at OgHoldParamsBad.g OgHoldParamsBad.own OgHoldParamsBad.ph OgHoldParamsBad.evidence 2 12 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `rename(mut a)` under the held lend of `a`, renumbered past the child loan. *)
+Example held_via :
+  only_at OgHeldViaBad.g OgHeldViaBad.own OgHeldViaBad.ph OgHeldViaBad.evidence 2 13 = true.
 Proof. vm_compute. reflexivity. Qed.

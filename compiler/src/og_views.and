@@ -1,5 +1,6 @@
 // The parts of the ownership graph lowering (og_lower) that concern
 // values: stores, `str` names, `println`, built-ins and temporaries.
+import self.og_shift.{shift_node}
 import self.ir.{Expr, Block, CallArg, Place, FmtPart}
 import self.finish_body.{children}
 import self.body.{Body}
@@ -9,7 +10,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field,
     Mode, Place as GPlace}
 import self.ast.{ParamMode}
-import self.og_types.{shape, access, field_path, index_path, variant_path, param_shape}
+import self.og_types.{shape, access, field_path, index_path, variant_path, param_shape, is_view}
 import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
@@ -34,7 +35,7 @@ pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
         const (from, _) = faccess(g, src, f, b, p)?
         flush(mut f, mut code)
         copy_into(mut f, t, take from, take a, mut code)
-        close(mut f, mut code)
+        close(mut f, mut code)?
         return Ok(())
     }
     const built = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
@@ -47,7 +48,7 @@ pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
     flush(mut f, mut code)
     const next = code.len() + 1
     code.push(Node.Eval(value, Sink.Store(take a, next)))
-    close(mut f, mut code)
+    close(mut f, mut code)?
     Ok(())
 }
 
@@ -206,7 +207,7 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
                 flush(mut f, mut code)
                 const next = code.len() + 1
                 code.push(Node.Eval(value, Sink.Ignore(next)))
-                close(mut f, mut code)
+                close(mut f, mut code)?
             },
         }
     }
@@ -449,6 +450,7 @@ pub fn flush(mut f: Fn, mut code: List[Node]) {
         const next = code.len() + 1
         match take p {
             .Hold(acc) => {
+                f.hold_at.push(code.len())
                 code.push(Node.Borrow(Mode.Shared, acc, next))
                 f.held += 1
             },
@@ -465,14 +467,33 @@ pub fn flush(mut f: Fn, mut code: List[Node]) {
     }
 }
 
-/// Ends the child loans `flush` opened, each with its region.
-pub fn close(mut f: Fn, mut code: List[Node]) {
+/// Ends the child loans `flush` opened, each with its region, after
+/// renumbering the grant names of every node emitted under them
+/// (og_shift).
+pub fn close(mut f: Fn, mut code: List[Node]) -> Result[(), String] {
+    if !f.hold_at.is_empty() {
+        var k = 0
+        for p in f.hold_at[0]..code.len() {
+            while k < f.hold_at.len() && f.hold_at[k] < p {
+                k += 1
+            }
+            if k > 0 {
+                const n = std.mem.replace(mut code[p], Node.Continue)
+                code[p] = match shift_node(take n, k) {
+                    Some(x) => x,
+                    None => return Err("a node under child loans whose grant names cannot be renumbered".to_string()),
+                }
+            }
+        }
+        f.hold_at = List.new()
+    }
     for _ in 0..f.held {
         const at = code.len()
         code.push(Node.EndChild(at + 1))
         code.push(Node.FallTo(at + 2))
     }
     f.held = 0
+    Ok(())
 }
 
 /// `flush` before a node that leaves by a test or a return, which cannot
@@ -558,7 +579,7 @@ pub fn plain_built(b: Body, e: Id[Expr], args: [CallArg]) -> bool {
 /// closure or pattern binding through which it could reach that place,
 /// and it contains no block. The `mut` lend protects that place alone,
 /// so computing the value before it or after it is the same.
-pub fn apart(g: Globals, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
+pub fn apart(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
     var ls = List[u32].new()
     if !reach(b, e, mut ls) {
         return false
@@ -582,7 +603,9 @@ pub fn apart(g: Globals, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
         if slot_of(f.frozen, u) is Some(_) {
             continue
         }
-        if l.pattern || l.kind is .Ref(_) || l.ty is .Fn(_) || (viewing && !param) || is_view_list(g, l.ty) {
+        // A pattern binding that owns its value (a copy, or one moved
+        // into its own slot) is a local like any other (og_types.is_view).
+        if (l.pattern && is_view(g, src, b, u)) || l.kind is .Ref(_) || l.ty is .Fn(_) || (viewing && !param) || is_view_list(g, l.ty) {
             return false
         }
     }
@@ -672,7 +695,7 @@ pub fn built_arg(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args
     if f.nest != 1 || nested {
         return Err("a built value passed inside an expression or after a nested call".to_string())
     }
-    const two_phase = after_mut && apart(g, f, b, e, args[0])
+    const two_phase = after_mut && apart(g, src, f, b, e, args[0])
     if pending && !plain_built(b, e, args) && !two_phase {
         return Err("a built value that computes, passed after a lent or owned argument".to_string())
     }

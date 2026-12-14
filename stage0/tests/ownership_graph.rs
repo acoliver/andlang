@@ -96,6 +96,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_question_twice_bad", "OgQuestionTwiceBad", "false"),
     ("oracle/og_frozen_push", "OgFrozenPush", "true"),
     ("oracle/og_frozen_push_bad", "OgFrozenPushBad", "false"),
+    ("oracle/og_hold_params", "OgHoldParams", "true"),
+    ("oracle/og_hold_params_bad", "OgHoldParamsBad", "false"),
+    ("oracle/og_held_via_bad", "OgHeldViaBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -163,13 +166,6 @@ fn checked_in_oracles_are_fresh() {
 
 /// Programs the lowering refuses, with the reason it names.
 const REFUSALS: &[(&str, &str, &str)] = &[
-        (
-            // A child loan would shift `Via 1`, so `rename(mut a)` would
-            // reach `other`: refused where parameters are borrowed.
-            "held_via",
-            "struct Named { name: String, id: i64 }\nfn name_len(x: Named, n: usize) -> usize { x.name.len() + n }\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\nfn probe(mut other: Named, mut a: Named) {\n    println(\"{name_len(a, rename(mut a))}\")\n}\nfn main() {\n    var other = Named { name: \"other\".to_string(), id: 1 }\n    var a = Named { name: \"abc\".to_string(), id: 2 }\n    probe(mut other, mut a)\n}\n",
-            "in a function with borrowed parameters",
-        ),
         (
             // println reads `s` after every part is evaluated.
             "print_text",

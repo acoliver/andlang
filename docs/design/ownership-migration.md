@@ -170,7 +170,7 @@ These choices fix the shape of the candidate.
   owned argument, unless it only reads or moves plain owned locals no
   other argument names, or the only earlier argument is a `mut` one and
   nothing it runs names that argument's local or any view, name,
-  reference, closure or pattern binding, or holds a block. Two kinds of
+  reference, closure or borrowing pattern binding, or holds a block. Two kinds of
   view are exempt: a shared parameter's view is of the caller's place,
   disjoint from every local and from any exclusive parameter grant, and a
   frozen local (`og_frozen`, the element of a `for`) stands for a value
@@ -275,9 +275,13 @@ These choices fix the shape of the candidate.
   shared lends are held as child loans (`Borrow`). The value is computed
   into a temporary under them, and the loans end after the node. This is
   done only at a node's top, after no `mut`, moved or computed owned
-  argument (literals are allowed). Child loans are opened only where no
-  parameter is borrowed, because a child loan would shift a borrowed
-  parameter's index. `match`
+  argument (literals are allowed), except after a lone `mut` first
+  argument that nothing the value runs could reach (as for built
+  values). A child loan comes first among the grant names, shifting
+  each earlier grant's index by one (`CallGraph` `extend`): every node
+  emitted under child loans is renumbered by the loans opened before it
+  (`og_shift`), and a node whose grant names cannot be renumbered is
+  refused. `match`
   on integers and `bool`s tests each literal arm in turn, and its last
   arm stands on the checked match's exhaustiveness. A tuple is shaped
   like a struct. An enum is its tag together with every variant's
