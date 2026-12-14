@@ -205,6 +205,6 @@ theories/GraphCaptureAssumptions.v
 theories/GraphCallback.v
 theories/GraphCallbackAssumptions.v
 theories/GraphApply.v
-theories/GraphApplyAssumptions.v
 theories/GraphJoin.v
 theories/GraphJoinAssumptions.v
+theories/GraphApplyAssumptions.v
