@@ -161,6 +161,8 @@ pub enum Value {
     /// null pointer), an element of it, and the path from that element
     /// to the part pointed at.
     Ptr(u32, i64, List[Part]),
+    /// Only in allocated interpreter storage. Unit is a valid written value.
+    Unwritten,
 }
 
 /// One step of a pointer's path: a field of a struct, tuple or variant
@@ -176,6 +178,7 @@ impl Clone for Value {
             .Str(s) => Value.Str(s.clone()),
             .ObservedText(k) => Value.ObservedText(k),
             .Unit => Value.Unit,
+            .Unwritten => Value.Unwritten,
             .Agg(vs) => Value.Agg(clone_values(vs[..])),
             .Variant(i, vs) => Value.Variant(i, clone_values(vs[..])),
             .Ptr(a, k, path) => {
@@ -206,6 +209,7 @@ pub fn show_value(v: Value) -> String {
         .Str(s) => quoted(s.as_str()),
         .ObservedText(k) => "observed text {k}",
         .Unit => "()".to_string(),
+        .Unwritten => "<unwritten>".to_string(),
         .Agg(vs) => "[{show_values(vs[..])}]",
         .Variant(i, vs) => "variant {i}[{show_values(vs[..])}]",
         .Ptr(a, k, _) => "ptr {a}+{k}",
