@@ -302,6 +302,10 @@ theories/OgFormatValue.v
 theories/OgFormatValueBad.v
 theories/OgFormatCallBad.v
 theories/OgParamAlias.v
+theories/OgBindingLend.v
+theories/OgBindingStoreBad.v
+theories/OgBindingLendBad.v
+theories/OgBindingLoopBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

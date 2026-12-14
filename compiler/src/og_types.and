@@ -314,7 +314,7 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
         .Static(_) => return Err("a static".to_string()),
     }
     if is_view(g, src, b, id) {
-        return Err("a pattern binding that borrows, used other than by printing".to_string())
+        return Err("a returned view of a pattern or `ref` binding".to_string())
     }
     if b.locals[id as usize].ty is .Fn(_) {
         return Err("a closure used other than by calling it".to_string())

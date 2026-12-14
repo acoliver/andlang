@@ -6,8 +6,11 @@
 // type, all anchored at the bound part, so a write of the matched place
 // while one is live is refused. A read of a field of the binding reads
 // through the names of the leaves below it. The names end at the end of
-// the arm, or earlier after their last use (og_live); a misplaced end can
-// only reject a program, never admit one.
+// the arm, or earlier after their last use (og_live). A shared lend or
+// copy of a binding of an owned local's part uses the part through its
+// owner (owner_alias), so its names must not end before a later use that
+// another operation could precede (a scalar returned at once may follow
+// them).
 import self.ir.{Expr, Pat, Place, LocalKind}
 import self.body.{Body}
 import self.types.{Ty}
@@ -164,8 +167,8 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
     if part is .Via(_, _) {
         return alias_view(g, src, mut f, u, take part)
     }
-    const anchor = match take part {
-        .Owner(gp) => gp,
+    const anchor = match part {
+        .Owner(gp) => GPlace { slot: gp.slot, path: clone_path(gp.path[..]) },
         .Via(_, _) => return Err("a pattern binding".to_string()),
     }
     var ls = List[List[Field]].new()
@@ -178,7 +181,7 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
         code.push(Node.Perform(Job.Watch(n, GPlace { slot: anchor.slot, path: clone_path(anchor.path[..]) }, clone_path(lp[..])), next))
         named.push((clone_path(lp[..]), n))
     }
-    f.views.push(View { local: u, leaves: named, alias: None })
+    f.views.push(View { local: u, leaves: named, alias: owner_alias(g, src, take part, l.ty)? })
     Ok(())
 }
 
@@ -276,13 +279,23 @@ fn subtree(t: Tree[()], path: [Field]) -> Tree[()] {
     at
 }
 
-/// `ref u = p`: one shared name anchored at the place, read only by
-/// printing (a `ref` binding is a view, og_types.is_view).
+/// The alias of a binding of `part` of an owned place, of type `ty`: its
+/// names protect the part while the binding lives, and a shared use of
+/// the binding is a use of the part. The part may be a temporary's, whose
+/// storage the source ends with the arm or statement, sooner than the
+/// graph's slot, so no view of it may be stored (og_views.viewed).
+fn owner_alias(g: Globals, src: Sources, take part: Access, ty: Ty) -> Result[(Access, Tree[()])?, String] {
+    Ok(Some((part, shape(g, src, ty)?)))
+}
+
+/// `ref u = p`: one shared name anchored at the place; a shared use of
+/// `u` is a use of the place (owner_alias), never a write, `mut` lend or
+/// move (og_frozen.unfrozen).
 pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, mut code: List[Node]) -> Result[(), String] {
     if b.locals[u as usize].kind is .Ref(true) {
         return Err("a `mut ref` binding".to_string())
     }
-    var (acc, _) = faccess(g, src, f, b, p)?
+    var (acc, ty) = faccess(g, src, f, b, p)?
     if acc is .Via(_, _) {
         return alias_view(g, src, mut f, u, take acc)
     }
@@ -293,10 +306,11 @@ pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, 
     const n = f.next_name
     f.next_name += 1
     const next = code.len() + 1
+    const part = Access.Owner(GPlace { slot: anchor.slot, path: clone_path(anchor.path[..]) })
     code.push(Node.Perform(Job.Watch(n, anchor, List.new()), next))
     var named = List[(List[Field], usize)].new()
     named.push((List.new(), n))
-    f.views.push(View { local: u, leaves: named, alias: None })
+    f.views.push(View { local: u, leaves: named, alias: owner_alias(g, src, take part, ty)? })
     Ok(())
 }
 

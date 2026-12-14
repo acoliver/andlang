@@ -129,9 +129,9 @@ pub struct Clo {
 pub struct View {
     pub local: u32
     pub leaves: List[(List[Field], usize)]
-    /// A binding of a part of a shared parameter, which nothing changes
-    /// during the call: it stands for that part, with its shape, and has
-    /// no names (og_frozen.alias_access).
+    /// The part a pattern or `ref` binding stands for, with its shape: of
+    /// a shared parameter, which nothing changes during the call (no
+    /// names), or of an owned place its names protect (og_match).
     pub alias: (Access, Tree[()])?
 }
 

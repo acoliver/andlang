@@ -15,7 +15,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
   OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad
   OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
-  OgFormatValueBad OgFormatCallBad.
+  OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
+  OgBindingLoopBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -197,4 +198,16 @@ Proof. vm_compute. reflexivity. Qed.
 (* A format string calls `bump(mut name)` while `w` views `name`. *)
 Example format_call :
   only_at OgFormatCallBad.g OgFormatCallBad.own OgFormatCallBad.ph OgFormatCallBad.evidence 1 12 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `it.kind` is replaced while `s`, bound to its payload, is still used. *)
+Example binding_store :
+  only_at OgBindingStoreBad.g OgBindingStoreBad.own OgBindingStoreBad.ph OgBindingStoreBad.evidence 1 12 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `x` is lent `mut` while `s`, bound to its payload, is still used. *)
+Example binding_lend :
+  only_at OgBindingLendBad.g OgBindingLendBad.own OgBindingLendBad.ph OgBindingLendBad.evidence 2 17 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `x` is replaced while `r`, a `ref` of the binding of its payload, is still to be iterated. *)
+Example binding_loop :
+  only_at OgBindingLoopBad.g OgBindingLoopBad.own OgBindingLoopBad.ph OgBindingLoopBad.evidence 0 12 = true.
 Proof. vm_compute. reflexivity. Qed.

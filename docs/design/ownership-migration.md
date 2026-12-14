@@ -150,8 +150,8 @@ These choices fix the shape of the candidate.
   first, which the tests read and the bindings borrow; names the arms or
   branches use stay live while it is computed. The source moves
   a plain binding out of such a temporary ([pat.bind]); borrowing it
-  instead is stricter, as the binding may then only be printed and no
-  view of it may outlive its arm. A scrutinee that is a view returned by
+  instead is stricter, as the binding is then only read and no `str`
+  view of it may be stored. A scrutinee that is a view returned by
   a call is refused.
 - `a && b` and `a || b` whose operands have effects, as an `if`
   condition or a value sent to a local, a `const` or a return
@@ -181,6 +181,14 @@ These choices fix the shape of the candidate.
   passed to a `take` parameter, it follows the rules for built values
   above. A format string, printed or as a value, is refused if one part
   moves with `take` a local another part reads.
+- A pattern or `ref` binding of a part of an owned local keeps its
+  names, which protect the part until the binding's last use, counted
+  over every use of the binding including iterating it. A shared use
+  of the binding (a shared lend, a copy, a read) is a use of that part
+  through its owner. A write, `mut` lend or move through the binding is
+  refused, and so is a stored `str` view of a binding of a temporary's
+  part, whose storage the source ends with the arm or statement, sooner
+  than the graph's slot.
 - A pattern or `ref` binding of a part of a shared (borrowed, not `mut`)
   parameter: nothing changes that part while the function runs, so the
   binding stands for it, with no names, and every use of the binding
@@ -277,8 +285,9 @@ These choices fix the shape of the candidate.
   the released writers rely on the separate move checker for moves. A
   shared capture is not read through its name, so its end placement
   must not come early (og_live keeps a closure live to its last call).
-  A `ref` binding is a view, one name anchored at its place, read only
-  by printing. A list of `str` views is never stored: its local holds a
+  A `ref` binding is a view, one name anchored at its place, and is
+  only read (below). A closure capturing it gets its own name, anchored
+  at the same place, until the closure's last call. A list of `str` views is never stored: its local holds a
   name for each view added to it (by a library call that changes it, or
   by assigning an element at a literal index), and reading it, or a
   library call changing it, touches them all. Nothing

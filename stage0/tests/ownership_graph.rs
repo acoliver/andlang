@@ -78,6 +78,10 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_format_value_bad", "OgFormatValueBad", "false"),
     ("oracle/og_format_call_bad", "OgFormatCallBad", "false"),
     ("oracle/og_param_alias", "OgParamAlias", "true"),
+    ("oracle/og_binding_lend", "OgBindingLend", "true"),
+    ("oracle/og_binding_store_bad", "OgBindingStoreBad", "false"),
+    ("oracle/og_binding_lend_bad", "OgBindingLendBad", "false"),
+    ("oracle/og_binding_loop_bad", "OgBindingLoopBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -157,11 +161,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "print_text",
             "fn replace_text(mut s: String) -> i64 {\n    s = \"replacement\".to_string()\n    1\n}\nfn main() {\n    var s = \"abc\".to_string()\n    println(\"{s} {replace_text(mut s)}\")\n}\n",
             "computed after a `String` place",
-        ),
-        (
-            "view_argument",
-            "fn size(x: (u32, String)) -> u32 { x.0 }\nfn main() {\n    const out: (u32, String)? = Some((5, \"abc\".to_string()))\n    if out is Some(x) {\n        println(\"{size(x)}\")\n    }\n}\n",
-            "a pattern binding that borrows",
         ),
         (
             // The block's value would be delivered before its defers run.
@@ -385,6 +384,24 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "mut_param_ref",
             "struct Item { label: String, n: i64 }\n\nfn width(s: String) -> i64 {\n    s.len() as! i64\n}\n\nfn grow(mut it: Item) -> i64 {\n    ref l = it.label\n    it.n += 1\n    width(l)\n}\n\nfn main() {\n    var it = Item { label: \"ab\".to_string(), n: 0 }\n    println(\"{grow(mut it)}\")\n}\n",
             "a pattern or `ref` binding that borrows from a `mut` parameter",
+        ),
+        (
+            // A view of a binding of a temporary's payload, stored past the arm.
+            "temp_binding_view",
+            "fn main() {\n    const x: String? = Some(\"abc\".to_string())\n    const v = match take x {\n        Some(s) => s.as_str(),\n        None => \"\",\n    }\n    println(v)\n}\n",
+            "a `str` view of a temporary's part",
+        ),
+        (
+            // A `ref` binding returned, a move out of what it borrows.
+            "ref_binding_return",
+            "fn bad() -> String {\n    const x = \"abc\".to_string()\n    ref r = x\n    r\n}\n\nfn main() {\n    const s = bad()\n    println(s)\n}\n",
+            "a write, `mut` lend or move through a pattern or `ref` binding",
+        ),
+        (
+            // A pattern binding passed to a `take` parameter.
+            "binding_move",
+            "fn keep(take s: String) -> i64 {\n    s.len() as! i64\n}\n\nfn main() {\n    var x: String? = Some(\"ab\".to_string())\n    if x is Some(s) {\n        println(\"{keep(take s)}\")\n    }\n}\n",
+            "a write, `mut` lend or move through a pattern or `ref` binding",
         ),
         (
             // Another part would be computed after the graph ends the view.

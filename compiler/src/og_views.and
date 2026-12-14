@@ -18,7 +18,7 @@ import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, c
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, default_value, put}
-import self.og_match.{view_reads, copy_into}
+import self.og_match.{view_reads, copy_into, view_names}
 import self.og_closure.{call_closure}
 import self.og_viewret.{view_print}
 import self.og_flow.{Dest}
@@ -153,7 +153,10 @@ fn viewed(g: Globals, src: Sources, f: Fn, b: Body, a: CallArg) -> Result[GPlace
     }
     var (acc, _) = faccess(g, src, f, b, p)?
     match take acc {
-        .Owner(gp) => Ok(gp),
+        // A temporary's part, reached through a binding: the source ends
+        // the temporary with the arm or statement, and the view could
+        // outlive it (it may be stored in an enclosing local).
+        .Owner(gp) => if gp.slot < b.locals.len() { Ok(gp) } else { Err("a `str` view of a temporary's part".to_string()) },
         .Via(_, _) => Err("a `str` view of a borrowed parameter".to_string()),
     }
 }
@@ -291,7 +294,7 @@ pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut te
     }
     // A binding standing for a part of a shared parameter is read there.
     const aliased = match p.root {
-        .Local(u) => alias_of(f, u) is Some(_),
+        .Local(u) => alias_of(f, u) is Some(_) && view_names(f, u) is Some(ns) && ns.is_empty(),
         _ => false,
     }
     if !aliased && view_reads(g, b, f, p)? is Some(jobs) {

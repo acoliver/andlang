@@ -2,8 +2,11 @@
 // a statement reads or binds, so a `Last` can follow a name's last use.
 // This only decides where names end. The validator still checks every
 // read through a name: a `Last` too early makes a later read fail, one
-// too late keeps a protection longer, so for a view a misplaced end can
-// only reject a program, never admit one. A closure's body reads its
+// too late keeps a protection longer. A shared lend or copy of a
+// pattern or `ref` binding of an owned local reads the part through its
+// owner instead (og_match.owner_alias), so for those every use of the
+// binding must be counted here, including places that are not
+// expressions of their own (moved, addressed or iterated). A closure's body reads its
 // captures directly, not through their names, so its names must not end
 // before its last call; a closure local is followed like a name.
 import self.ir.{Expr, Stmt, Block, CallArg, Place}
@@ -59,7 +62,8 @@ pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
     // views it changes).
     match x.kind {
         .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => arg_places(b, args, mut set),
-        .Take(p) => place_use(b, p, mut set),
+        .Take(p) | .Move(p) | .AddrOf(p, _) => place_use(b, p, mut set),
+        .ForEach(_, _, _, src, _) => if src is .Elems(p, _, _) { place_use(b, p, mut set) },
         _ => {},
     }
     var kids = List[Id[Expr]].new()

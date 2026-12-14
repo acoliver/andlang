@@ -191,8 +191,8 @@ pub fn faccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
     access(g, src, f.i, b, p)
 }
 
-/// The part of a shared parameter local `u` stands for, if it is such a
-/// binding (og_match.alias_view), with that part's shape.
+/// The part a pattern or `ref` binding `u` stands for, if it is one
+/// (og_match.alias_view, owner_alias), with that part's shape.
 pub fn alias_of(f: Fn, u: u32) -> (Access, Tree[()])? {
     var i = f.views.len()
     while i > 0 {
@@ -613,6 +613,10 @@ fn elem_slot(out: List[Frozen], u: u32, t: Ty) -> usize? {
 pub fn unfrozen(f: Fn, p: Place) -> Result[(), String] {
     if is_frozen(f, p) {
         return Err("a write, `mut` lend or move through a frozen view".to_string())
+    }
+    // A binding standing for a part (og_match) is only ever read.
+    if p.root is .Local(u) && alias_of(f, u) is Some(_) {
+        return Err("a write, `mut` lend or move through a pattern or `ref` binding".to_string())
     }
     Ok(())
 }
