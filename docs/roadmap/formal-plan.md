@@ -315,6 +315,15 @@ This plan is reviewed when v0.2's gates close and before each later
 milestone starts; a row that slips is moved in the open, with its
 reason.
 
+## Proposed check elimination evidence (#213)
+
+The [lexer experiment](../design/lexer-checks.md) uses the same site
+and caller identities as D030. In 0.3 record premise dependencies.
+In 0.4 compare checked lowering with any independently justified rewrite.
+Report proof status and residual checks separately. Extend to a second
+component in 0.5 if the source and artifact correspondence is established.
+This leaves D023 and the approved pilot gates unchanged.
+
 ## Proposed array evidence
 
 [The proposal for #128](../design/array-pipelines.md) applies this plan
