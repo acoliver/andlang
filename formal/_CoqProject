@@ -309,6 +309,10 @@ theories/OgBindingLoopBad.v
 theories/OgCopyTake.v
 theories/OgCopyTakeBad.v
 theories/OgCopyUnitBad.v
+theories/OgBindingValue.v
+theories/OgBindingValueBad.v
+theories/OgDestructure.v
+theories/OgDestructureBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

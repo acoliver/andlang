@@ -1,0 +1,162 @@
+// A destructuring `const (a, b) = e` or `const S { x, y } = e` in the
+// ownership graph lowering (og_lower), which the IR keeps as a moving
+// `is` statement whose pattern cannot fail. The value is a place, or a
+// fresh temporary holding it (og_flow.temp_scrutinee). Each binding is a
+// local of its own, its part moved into it, or copied for a copy value
+// (og_match.copy_into). A discarded `is` test that does not move is not
+// a destructuring statement: it reads the whole value and is refused.
+import self.ir.{Expr, Pat}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Expression, Sink, Node, Access, Atom, Field, Place as GPlace}
+import self.og_types.{shape, project}
+import self.og_frozen.{faccess, unfrozen}
+import self.og_lower.{Fn}
+import self.og_flow.{temp_scrutinee}
+import self.og_match.{copy_into, extend}
+
+/// Whether `p` is a tuple or struct pattern that cannot fail: of
+/// bindings without subpatterns, wildcards and such patterns.
+pub fn destructuring(p: Pat) -> bool {
+    match p {
+        .Tuple(_) | .Struct(_, _) => whole(p),
+        _ => false,
+    }
+}
+
+fn whole(p: Pat) -> bool {
+    match p {
+        .Wild => true,
+        .Bind(_, sub) => sub is None,
+        .Tuple(ps) => {
+            for x in ps {
+                if !whole(x) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) => {
+            for x in fs {
+                if !whole(x.1) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Whether pattern local `u` owns its value: a binding of a moving
+/// destructuring statement, which `destructure` moves (or copies) into
+/// its own slot, rather than a view of its part (og_types.is_view).
+pub fn moved_binding(b: Body, u: u32) -> bool {
+    for (_, x) in b.exprs {
+        if x.kind is .Is(_, pat, true) {
+            if destructuring(pat) && binds_local(pat, u) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn binds_local(p: Pat, u: u32) -> bool {
+    match p {
+        .Bind(v, _) => v == u,
+        .Tuple(ps) => {
+            for x in ps {
+                if binds_local(x, u) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) => {
+            for x in fs {
+                if binds_local(x.1, u) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Lowers `s is pat` for a destructuring pattern (`destructuring`).
+pub fn destructure(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: Pat, mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(s)
+    const acc = match place_in(b, s) {
+        Some(p) => {
+            unfrozen(f, p)?
+            for pr in p.path {
+                if pr is .Index(_, _) || pr is .Deref {
+                    return Err("a move out of a list element or a box".to_string())
+                }
+            }
+            const (a, _) = faccess(g, src, f, b, p)?
+            a
+        },
+        None => temp_scrutinee(g, src, mut f, b, s, List[u32].new()[..], mut code)?,
+    }
+    parts(g, src, mut f, b, acc, x.ty, pat, List.new(), mut code)
+}
+
+fn parts(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
+    match pat {
+        .Wild => Ok(()),
+        .Bind(u, _) => bind_part(g, src, mut f, b, acc, u, path, mut code),
+        .Tuple(ps) => {
+            for i in 0..ps.len() {
+                var p = clone_fields(path)
+                const t = project(g, ty, i as! u32, mut p)?
+                parts(g, src, mut f, b, acc, t, ps[i], take p, mut code)?
+            }
+            Ok(())
+        },
+        .Struct(_, fs) => {
+            for fp in fs {
+                var p = clone_fields(path)
+                const t = project(g, ty, fp.0, mut p)?
+                parts(g, src, mut f, b, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        _ => Err("this kind of pattern".to_string()),
+    }
+}
+
+fn bind_part(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32, path: List[Field], mut code: List[Node]) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    if l.kind is .Ref(_) || l.kind is .Param(_) {
+        return Err("a `ref` binding in a destructuring statement".to_string())
+    }
+    const part = extend(acc, path[..])
+    const at = code.len()
+    code.push(Node.Declare(u as usize, at + 1))
+    const own = Access.Owner(GPlace { slot: u as usize, path: List.new() })
+    if g.ir_is_copy(src, l.ty) {
+        copy_into(mut f, shape(g, src, l.ty)?, take part, take own, mut code)
+        return Ok(())
+    }
+    match take part {
+        .Owner(gp) => {
+            const next = code.len() + 1
+            code.push(Node.Eval(Expression.Atom(Atom.Move(gp)), Sink.Store(take own, next)))
+            Ok(())
+        },
+        .Via(_, _) => Err("a move out of a borrowed parameter".to_string()),
+    }
+}
+
+fn clone_fields(p: List[Field]) -> List[Field] {
+    var out = List[Field].new()
+    for x in p {
+        out.push(x)
+    }
+    out
+}

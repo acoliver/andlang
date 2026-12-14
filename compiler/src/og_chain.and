@@ -10,7 +10,7 @@ import self.ir.{Expr, Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
-import self.og_graph.{Atom, Expression, Sink, Node, Access, Boundary, Place as GPlace}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Boundary, Place as GPlace}
 import self.og_lower.{Fn, expr}
 import self.og_live.{expr_uses, block_uses}
 import self.og_flow.{Dest, inner_block, temp_scrutinee, clone_dest}
@@ -54,14 +54,67 @@ fn conjuncts(b: Body, e: Id[Expr], mut out: List[Id[Expr]]) {
     }
 }
 
+/// Where a chain goes when it holds or fails: a block, or (for a chain
+/// used as a `bool` value) a literal.
+pub enum Outcome {
+    Run(Id[Block]),
+    Value(bool),
+}
+
+/// Whether `e`, used as a value, binds: an `is` test that binds, or a
+/// chain with one (bound_chain).
+pub fn bound_value(b: Body, e: Id[Expr]) -> bool {
+    binding_is(b, e) || bound_chain(b, e)
+}
+
+/// A binding test or chain `c` used as a `bool` value sent to `d`, as
+/// `if c { true } else { false }`.
+pub fn chain_value(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    var keep = List[u32].new()
+    expr_uses(b, c, mut keep)
+    chain(g, src, mut f, b, c, Outcome.Value(true), Some(Outcome.Value(false)), keep, take d, mut code)
+}
+
 /// Lowers `if c { t } else { els }` for a chain `c` (bound_chain).
 pub fn chain_if(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    const keep = chain_uses(b, c, t, els)
+    const no = match els {
+        Some(e) => Some(Outcome.Run(e)),
+        None => None,
+    }
+    chain(g, src, mut f, b, c, Outcome.Run(t), no, keep, take d, mut code)
+}
+
+/// Sends outcome `o`, then falls on: the PC of its final `FallTo`, or
+/// None if every path returned.
+fn outcome(g: Globals, src: Sources, mut f: Fn, b: Body, o: Outcome, take d: Dest, mut code: List[Node]) -> Result[usize?, String] {
+    match o {
+        .Run(blk) => inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code),
+        .Value(v) => {
+            // A region of its own, as a block's, for the `FallTo` to leave.
+            const first = code.len() + 1
+            code.push(Node.Open(Boundary.Block, first))
+            match take d {
+                .Drop => {},
+                .Store(a, _) => {
+                    const next = code.len() + 1
+                    code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Int(if v { 1 } else { 0 }))), Sink.Store(take a, next)))
+                },
+                .Name(_, _) => return Err("a `bool` bound to a `str` name".to_string()),
+            }
+            const at = code.len()
+            code.push(Node.FallTo(at + 1))
+            Ok(Some(at))
+        },
+    }
+}
+
+fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, els: Outcome?, keep: List[u32], take d: Dest, mut code: List[Node]) -> Result[(), String] {
     if els is None && !(d is .Drop) {
         return Err("an `if` value without `else`".to_string())
     }
     var cs = List[Id[Expr]].new()
     conjuncts(b, c, mut cs)
-    const keep = chain_uses(b, c, t, els)
     var opened = List[Id[Expr]].new()
     var tests = List[(usize, usize, Expression)].new()
     for k in cs {
@@ -82,7 +135,7 @@ pub fn chain_if(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id
             opened.push(k)
         }
     }
-    const then_end = inner_block(g, src, mut f, b, t, clone_dest(d), Binding.Plain, mut code)?
+    const then_end = outcome(g, src, mut f, b, t, clone_dest(d), mut code)?
     if then_end is Some(e) {
         code[e] = Node.FallTo(code.len())
     }
@@ -99,7 +152,7 @@ pub fn chain_if(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id
     }
     const no = code.len()
     if els is Some(e) {
-        const _ = inner_block(g, src, mut f, b, e, take d, Binding.Plain, mut code)?
+        const _ = outcome(g, src, mut f, b, e, take d, mut code)?
     }
     const join = code.len()
     if last is Some(k) {

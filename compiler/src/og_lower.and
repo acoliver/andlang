@@ -49,6 +49,7 @@ import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, un
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_foreach.{foreach_stmt}
+import self.og_let.{destructuring, destructure}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, format_value, copied_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -400,6 +401,7 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
         },
         .Print(_, parts) => print_parts(g, src, mut f, b, parts, mut code)?,
         .CallValue(_, _) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
+        .Is(s, pat, true) if destructuring(pat) => destructure(g, src, mut f, b, s, pat, mut code)?,
         _ => {
             if list_effect(g, src, mut f, b, e, mut code)? {
                 return Ok(false)

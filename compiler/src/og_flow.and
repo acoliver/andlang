@@ -17,7 +17,7 @@ import self.og_views.{store_into, name_bind, bare, fresh, outlives}
 import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
 import self.og_logic.{effectful_logic, logic, logic_temp}
-import self.og_chain.{bound_chain, chain_if}
+import self.og_chain.{bound_chain, chain_if, bound_value, chain_value}
 import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place}
 
 /// Where a value goes: nowhere, a place (fresh: a new local), or a name.
@@ -51,6 +51,7 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
         .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code)? is None),
         .CallValue(c, args) => call_closure(g, src, mut f, b, c, args, take d, mut code)?,
         .Loop(id, body) => loop_expr(g, src, mut f, b, id, body, take d, mut code)?,
+        .Is(_, _, _) | .Binary(.And, _, _) if bound_value(b, e) => chain_value(g, src, mut f, b, e, take d, mut code)?,
         .Binary(_, _, _) if effectful_logic(b, e) => return logic(g, src, mut f, b, take d, e, mut code),
         _ => match take d {
             .Drop => return effect(g, src, mut f, b, e, mut code),

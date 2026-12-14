@@ -85,6 +85,10 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_copy_take", "OgCopyTake", "true"),
     ("oracle/og_copy_take_bad", "OgCopyTakeBad", "false"),
     ("oracle/og_copy_unit_bad", "OgCopyUnitBad", "false"),
+    ("oracle/og_binding_value", "OgBindingValue", "true"),
+    ("oracle/og_binding_value_bad", "OgBindingValueBad", "false"),
+    ("oracle/og_destructure", "OgDestructure", "true"),
+    ("oracle/og_destructure_bad", "OgDestructureBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -405,6 +409,12 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "binding_move",
             "fn keep(take s: String) -> i64 {\n    s.len() as! i64\n}\n\nfn main() {\n    var x: String? = Some(\"ab\".to_string())\n    if x is Some(s) {\n        println(\"{keep(take s)}\")\n    }\n}\n",
             "a write, `mut` lend or move through a pattern or `ref` binding",
+        ),
+        (
+            // A discarded `is` test that does not move reads the whole value.
+            "discarded_is_test",
+            "fn main() {\n    var p = (1, 2)\n    var f = () => { p = (3, 4) }\n    const _ = p is (_, _)\n    f()\n}\n",
+            "an `is` test of this kind of pattern",
         ),
         (
             // Another part would be computed after the graph ends the view.

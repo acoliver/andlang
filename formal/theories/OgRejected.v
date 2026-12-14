@@ -16,7 +16,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad
   OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
-  OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad.
+  OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -218,4 +218,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* `m`, of an empty copy struct, is copied while the closure `change` holds it `mut`. *)
 Example copy_unit :
   only_at OgCopyUnitBad.g OgCopyUnitBad.own OgCopyUnitBad.ph OgCopyUnitBad.evidence 1 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `it` is lent `mut` in a later conjunct while `s`, bound by the first, is still to be read. *)
+Example binding_value :
+  only_at OgBindingValueBad.g OgBindingValueBad.own OgBindingValueBad.ph OgBindingValueBad.evidence 1 12 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `pair` is moved into a destructuring statement while `v` still views its first part. *)
+Example destructure :
+  only_at OgDestructureBad.g OgDestructureBad.own OgDestructureBad.ph OgDestructureBad.evidence 0 9 = true.
 Proof. vm_compute. reflexivity. Qed.

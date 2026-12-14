@@ -214,7 +214,16 @@ These choices fix the shape of the candidate.
   and leaves each region before the `else` block, as the end of the
   block does before the join. Every name the condition or either block
   uses stays live until the chain is decided. A conjunct that never
-  completes (every path returns or breaks) is refused.
+  completes (every path returns or breaks) is refused. A binding `is`
+  test or such a chain used as a `bool` value is lowered as `if c
+  { true } else { false }`, each outcome a region of its own storing the
+  literal to the destination.
+- A destructuring statement (`const (a, b) = e`, `const S { x, y } =
+  e`), which the IR keeps as a moving `is` statement whose tuple or
+  struct pattern cannot fail (`og_let`): the value is a place or a fresh
+  temporary; each binding is a local of its own, its part moved into it
+  or, for a copy value, copied. A discarded `is` test that does not move
+  reads the whole value and is refused.
 - `for x in xs` over the shared elements of a list, array or slice
   place (`og_foreach`): `x` is frozen (below), a slot of its own. If
   `xs` is reached through a shared parameter or a frozen local it cannot

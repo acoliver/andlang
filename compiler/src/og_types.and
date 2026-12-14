@@ -15,6 +15,7 @@
 // A struct or enum with a destructor of its own is refused,
 // since the graph runs no destructors; so is any other type, so no form
 // is shaped approximately.
+import self.og_let.{moved_binding}
 import self.types.{Ty}
 import self.ast.{ParamMode}
 import self.ir.{Place, Proj, Root}
@@ -221,7 +222,7 @@ pub fn leaves(t: Tree[()], at: [Field], mut out: List[List[Field]]) {
 /// a slot of its own.
 pub fn is_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    (l.pattern && !g.ir_is_copy(src, l.ty)) || l.kind is .Ref(_)
+    (l.pattern && !g.ir_is_copy(src, l.ty) && !moved_binding(b, u)) || l.kind is .Ref(_)
 }
 
 /// The shape of a field or payload of a struct or enum that is not
