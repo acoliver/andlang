@@ -1,7 +1,7 @@
 // Patterns in the ownership graph lowering (og_flow): the test of an
 // enum's variant, and the bindings of its payload. Following [pat.bind],
 // a plain binding of a place copies a copy value and otherwise borrows
-// the part. A copied integer or `bool` gets its own slot. A borrowing
+// the part. A copied value gets its own slot (copy_into). A borrowing
 // binding is a set of shared names (GraphNames), one per leaf of its
 // type, all anchored at the bound part, so a write of the matched place
 // while one is live is refused. A read of a field of the binding reads
@@ -16,7 +16,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field, Atom,
     Place as GPlace}
 import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
-import self.og_facts.{clone_access}
+import self.og_facts.{clone_access, clone_ty}
 import self.og_frozen.{faccess}
 import self.og_lower.{Fn, View, stand_in}
 import self.og_viewlist.{list_local, list_read}
@@ -153,12 +153,9 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
     }
     const part = extend(acc, path[..])
     if g.ir_is_copy(src, l.ty) {
-        if !(l.ty is .Int(_) || l.ty is .Bool) {
-            return Err("a copied pattern binding that is not an integer".to_string())
-        }
         const at = code.len()
         code.push(Node.Declare(u as usize, at + 1))
-        code.push(Node.Eval(Expression.Atom(Atom.CopyInt(take part)), Sink.Store(Access.Owner(GPlace { slot: u as usize, path: List.new() }), at + 2)))
+        copy_into(mut f, shape(g, src, l.ty)?, take part, Access.Owner(GPlace { slot: u as usize, path: List.new() }), mut code)
         return Ok(())
     }
     if l.kind is .Var {
@@ -314,7 +311,25 @@ fn clone_path(p: [Field]) -> List[Field] {
     out
 }
 
-fn extend(acc: Access, fs: [Field]) -> Access {
+/// Copies the copy value at `from`, of shape `t`, to `to`: a single leaf
+/// by a read, a value with parts by lending the whole of it to a stand-in
+/// that returns a copy, so the copy reads every part, including parts
+/// with no integer in them, before anything is stored.
+pub fn copy_into(mut f: Fn, t: Tree[()], take from: Access, take to: Access, mut code: List[Node]) {
+    const next = code.len() + 1
+    if t is .Int(_) {
+        code.push(Node.Eval(Expression.Atom(Atom.CopyInt(from)), Sink.Store(to, next)))
+        return
+    }
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, clone_ty(t)))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(clone_ty(t)), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.Lend(from))
+    code.push(Node.Eval(Expression.Call(k, args), Sink.Store(to, next)))
+}
+
+pub fn extend(acc: Access, fs: [Field]) -> Access {
     match acc {
         .Owner(gp) => {
             var path = clone_path(gp.path[..])

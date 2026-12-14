@@ -16,7 +16,7 @@ import self.og_live.{is_name}
 import self.og_frozen.{faccess, waccess, sibling_index}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_values.{literal_only, default_value, put}
-import self.og_match.{view_reads}
+import self.og_match.{view_reads, copy_into}
 import self.og_closure.{call_closure}
 import self.og_viewret.{view_print}
 import self.og_flow.{Dest}
@@ -25,6 +25,16 @@ import self.og_flow.{Dest}
 /// or variant part by part, so its parts may be computed.
 pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], fresh: bool, mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    // A copy of a place of a struct, enum or tuple type (og_match.copy_into).
+    const scalar = x.ty is .Int(_) || x.ty is .Bool || x.ty is .Float(_) || x.ty is .Char || x.ty is .Array(_) || x.ty is .Str
+    if !scalar && g.ir_is_copy(src, x.ty) && place_in(b, e) is Some(p) {
+        const t = shape(g, src, x.ty)?
+        const (from, _) = faccess(g, src, f, b, p)?
+        flush(mut f, mut code)
+        copy_into(mut f, t, take from, take a, mut code)
+        close(mut f, mut code)
+        return Ok(())
+    }
     const built = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
     if fresh && built && !literal_only(b, e) {
         if a is .Owner(gp) {

@@ -205,8 +205,12 @@ These choices fix the shape of the candidate.
   like a struct. An enum is its tag together with every variant's
   payload: a sum kept as a product, so writing the whole value meets a
   loan of any payload. A variant pattern of a place is tested by a
-  stand-in that reads the place. A plain binding copies an integer or
-  `bool` into a slot of its own ([pat.bind]). Otherwise it borrows: one
+  stand-in that reads the place. A plain binding of a copy value copies
+  it into a slot of its own ([pat.bind]), as does a `const`, `var` or
+  assignment from a copy place: a single leaf by a read, a value with
+  parts by lending the whole of it to a stand-in that returns a copy, so
+  every part, including parts with no integer, is read and must be ready
+  before anything is stored. Otherwise a binding borrows: one
   shared name per leaf of the bound part, read by printing its fields,
   and ended after its last use or at the end of the arm. A `defer` block
   becomes the jobs of a Defer node, run when its region ends, later

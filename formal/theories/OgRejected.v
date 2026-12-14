@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -159,4 +159,16 @@ Proof. vm_compute. reflexivity. Qed.
 (* `names.clear()` while `w` views an element at a computed index. *)
 Example computed_index :
   only_at OgComputedIndexBad.g OgComputedIndexBad.own OgComputedIndexBad.ph OgComputedIndexBad.evidence 0 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Copying `r` while the closure `bump` holds it exclusively. *)
+Example copy_parts :
+  only_at OgCopyPartsBad.g OgCopyPartsBad.own OgCopyPartsBad.ph OgCopyPartsBad.evidence 0 6 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Copying `r`, which has no integer part, while `reset` holds it exclusively. *)
+Example copy_units :
+  only_at OgCopyUnits.g OgCopyUnits.own OgCopyUnits.ph OgCopyUnits.evidence 0 6 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `r = r` before `r` is assigned. *)
+Example copy_self :
+  only_at OgCopySelf.g OgCopySelf.own OgCopySelf.ph OgCopySelf.evidence 0 3 = true.
 Proof. vm_compute. reflexivity. Qed.

@@ -285,6 +285,10 @@ theories/OgTempScrutineeBad.v
 theories/OgTempScrutineeCapture.v
 theories/OgComputedIndex.v
 theories/OgComputedIndexBad.v
+theories/OgCopyParts.v
+theories/OgCopyPartsBad.v
+theories/OgCopyUnits.v
+theories/OgCopySelf.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
