@@ -342,6 +342,8 @@ theories/OgRefWideBad.v
 theories/OgApartView.v
 theories/OgApartViewBad.v
 theories/OgFrozenSlots.v
+theories/OgBuiltinTemp.v
+theories/OgBuiltinTempBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

@@ -29,7 +29,7 @@ pub fn default_value(t: Tree[()]) -> Tree[i64] {
 pub fn literal_only(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Unit => true,
+        .Int(_) | .Bool(_) | .Unit | .Char(_) => true,
         .Struct(_, fields) | .Variant(_, _, fields) => {
             for fe in fields {
                 if !literal_only(b, fe.1) {
@@ -64,6 +64,7 @@ pub fn literal_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[T
             return Ok(Some(Tree.Int(w.to_bits() as! i64)))
         },
         .Bool(v) => return Ok(Some(Tree.Int(if v { 1 } else { 0 }))),
+        .Char(c) => return Ok(Some(Tree.Int(c as i64))),
         .Unit => return Ok(Some(Tree.Unit(0))),
         _ => {},
     }

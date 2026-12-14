@@ -312,7 +312,11 @@ These choices fix the shape of the candidate.
   values): a pattern binding or `str` name the value reads must view a
   part of another local, of a temporary or of another parameter (an
   exclusive parameter grant is disjoint from every other parameter),
-  never of the `mut` argument's local or of a frozen slot. A child loan comes first among the grant names, shifting
+  never of the `mut` argument's local or of a frozen slot. A value that
+  is not a place lent to a built-in (`out.push_str(f().as_str())`, where
+  `f()`'s `String` is computed, or a `char` or other literal) follows
+  the same rules, unless the built-in's result borrows. A child loan
+  comes first among the grant names, shifting
   each earlier grant's index by one (`CallGraph` `extend`): every node
   emitted under child loans is renumbered by the loans opened before it
   (`og_shift`), and a node whose grant names cannot be renumbered is

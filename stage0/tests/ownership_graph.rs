@@ -118,6 +118,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_apart_view", "OgApartView", "true"),
     ("oracle/og_apart_view_bad", "OgApartViewBad", "false"),
     ("oracle/og_frozen_slots", "OgFrozenSlots", "true"),
+    ("oracle/og_builtin_temp", "OgBuiltinTemp", "true"),
+    ("oracle/og_builtin_temp_bad", "OgBuiltinTempBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -501,6 +503,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "apart_same_root",
             "enum Out { Text(String), Empty }\n\nstruct Sink { count: i64, out: Out }\n\nfn line(mut o: Sink, s: str) {\n    o.count += s.len() as! i64\n    o.out = Out.Empty\n}\n\nfn main() {\n    var t = \"v\".to_string()\n    t.push_str(\"1\")\n    var o = Sink { count: 0, out: Out.Text(t) }\n    match o.out {\n        .Text(c) => line(mut o, \"text {c};\".as_str()),\n        .Empty => {},\n    }\n    println(\"{o.count}\")\n}\n",
             "a computed value lent inside an expression or after a `mut` or owned argument",
+        ),
+        (
+            // A value computed for a built-in inside another call's argument
+            // would run before that call's earlier arguments.
+            "builtin_temp_nested",
+            "fn tag(n: i64) -> String {\n    var t = \"a\".to_string()\n    if n > 0 {\n        t.push_str(\"b\")\n    }\n    t\n}\n\nfn show(b: bool) -> i64 {\n    if b { 1 } else { 0 }\n}\n\nfn main() {\n    const s = \"ab\".to_string()\n    const n = show(s.starts_with(tag(1).as_str()))\n    println(\"{n}\")\n}\n",
+            "a borrowed temporary inside an expression or after a `mut` or owned argument",
         ),
         (
             // Another part would be computed after the graph ends the view.

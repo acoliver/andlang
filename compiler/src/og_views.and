@@ -202,8 +202,11 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
     var out = List[Argument].new()
     var params = List[(Passing, Tree[()])].new()
     var nested = false
+    var held = 0
+    var pos = 0
     f.nest += 1
     for a in args {
+        pos += 1
         const lent: (Access, Ty)? = match a {
             .Borrow(e) => {
                 ref y = b.exprs.get(e)
@@ -212,7 +215,7 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
                 } else {
                     match lent_place(b, e) {
                         Some(p) => Some(faccess(g, src, f, b, p)?),
-                        None => return Err("a borrowed temporary".to_string()),
+                        None => Some(lent_temporary(g, src, mut f, b, ty, e, args[..], pos - 1, out[..], mut held)?),
                     }
                 }
             },
@@ -245,6 +248,77 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
     f.nest -= 1
     const ret = shape(g, src, ty)?
     Ok(Expression.Call(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }), out))
+}
+
+/// A temporary lent to a built-in's borrowed parameter, returning `ty`,
+/// after `before` arguments (passed as `out`, of which `held` are held):
+/// a literal stored before the node, or a computed value (for a view
+/// `x.as_str()` of a computed `String`, the `String`) computed into a
+/// fresh slot before it, as for a program call (og_lower.call): only at
+/// a node's top, after shared lends only, held as child loans, or after
+/// a lone `mut` first argument that nothing it runs could reach. The
+/// source destroys the temporary at the end of the statement, the graph
+/// at the end of the block, so the result must not borrow from it.
+fn lent_temporary(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, e: Id[Expr], args: [CallArg], before: usize, out: [Argument], mut held: usize) -> Result[(Access, Ty), String] {
+    if g.is_scoped_in(src, ty) {
+        return Err("a temporary lent to a call whose result borrows".to_string())
+    }
+    if literal_only(b, e) {
+        return match temporary(g, src, mut f, b, e)? {
+            .Lend(acc) => Ok((acc, b.exprs.get(e).ty)),
+            _ => Err("a borrowed temporary".to_string()),
+        }
+    }
+    const value = text_value(b, e)
+    const vt = b.exprs.get(value).ty
+    if g.is_scoped_in(src, vt) {
+        return Err("a borrowed temporary of a scoped type".to_string())
+    }
+    const shared = shared_before(args, before)
+    const two_phase = before == 1 && out.len() == 1 && args[0] is .Mut(_, _) && apart(g, src, f, b, value, args[0])
+    if f.nest != 1 || (before > 0 && !two_phase && !shared) {
+        return Err("a borrowed temporary inside an expression or after a `mut` or owned argument".to_string())
+    }
+    // Source order: the earlier shared lends not yet held are live while
+    // the value is computed, so they are held as child loans around it.
+    if shared {
+        for k in held..out.len() {
+            if out[k] is .Lend(acc) {
+                f.pre.push(Pre.Hold(clone_access(acc)))
+            }
+        }
+        held = out.len()
+    }
+    match computed(g, src, mut f, b, value)? {
+        .Lend(acc) => Ok((acc, vt)),
+        _ => Err("a borrowed temporary".to_string()),
+    }
+}
+
+/// Whether the first `n` arguments are all shared lends of places or
+/// `str` literals, which a value computed after them may hold.
+fn shared_before(args: [CallArg], n: usize) -> bool {
+    for k in 0..n {
+        if !(args[k] is .Borrow(_)) {
+            return false
+        }
+    }
+    true
+}
+
+/// For `y.as_str()` of a `String` `y` that is not a place, `y`; else `e`.
+fn text_value(b: Body, e: Id[Expr]) -> Id[Expr] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Intrinsic(name, xs) {
+        if name == "StringAsStr" && xs.len() == 1 {
+            if xs[0] is .Borrow(y) {
+                if lent_place(b, y) is None {
+                    return y
+                }
+            }
+        }
+    }
+    e
 }
 
 /// A literal lent to a borrowed parameter, or a struct, tuple or variant
