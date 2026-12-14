@@ -49,7 +49,7 @@ import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, un
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_foreach.{foreach_stmt}
-import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend}
+import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -138,6 +138,8 @@ pub enum Pre {
     Lit(usize, Tree[i64]),
     Hold(Access),
     Compute(usize, Expression),
+    /// A value stored to a part of a slot a `Lit` declared (og_views.built).
+    Part(usize, List[Field], Expression),
     /// A job performed before the node, in order with the others.
     Job(Job),
 }
@@ -603,6 +605,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     for a in args {
         var arg = match a {
             .Borrow(e) if b.exprs.get(e).ty is .Str => str_lend(g, src, mut f, b, e)?,
+            .Take(e) if built_value(b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _), nested)?,
             .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a

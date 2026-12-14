@@ -13,7 +13,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad
+  OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -175,4 +176,16 @@ Proof. vm_compute. reflexivity. Qed.
 (* `wipe(mut it)` in a conjunct after `s` binds a part of `it`, printed in the block. *)
 Example is_chain :
   only_at OgIsChainBad.g OgIsChainBad.own OgIsChainBad.ph OgIsChainBad.evidence 1 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Building a `take` argument calls `wipe(mut s)` while `w` views `s`. *)
+Example built_take :
+  only_at OgBuiltTakeBad.g OgBuiltTakeBad.own OgBuiltTakeBad.ph OgBuiltTakeBad.evidence 2 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The value after the `mut` receiver calls `wipe(mut name)` while `w` views `name`. *)
+Example built_take_method :
+  only_at OgBuiltTakeMethodBad.g OgBuiltTakeMethodBad.own OgBuiltTakeMethodBad.ph OgBuiltTakeMethodBad.evidence 1 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The built value moves `name` while `w` views it. *)
+Example built_take_moved :
+  only_at OgBuiltTakeMoved.g OgBuiltTakeMoved.own OgBuiltTakeMoved.ph OgBuiltTakeMoved.evidence 0 11 = true.
 Proof. vm_compute. reflexivity. Qed.

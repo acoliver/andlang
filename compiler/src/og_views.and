@@ -1,6 +1,7 @@
 // The parts of the ownership graph lowering (og_lower) that concern
 // values: stores, `str` names, `println`, built-ins and temporaries.
-import self.ir.{Expr, CallArg, Place, FmtPart}
+import self.ir.{Expr, Block, CallArg, Place, FmtPart}
+import self.finish_body.{children}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -9,12 +10,13 @@ import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, 
     Mode, Place as GPlace}
 import self.ast.{ParamMode}
 import self.og_types.{shape, access, field_path, index_path, variant_path, param_shape}
-import self.og_facts.{clone_access, clone_value, clone_place}
+import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
-import self.og_frozen.{faccess, waccess, sibling_index}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
+import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, default_value, put}
 import self.og_match.{view_reads, copy_into}
 import self.og_closure.{call_closure}
@@ -307,7 +309,11 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
             },
             .Mut(p, _) => Some(waccess(g, src, f, b, p)?),
             .Take(e) => {
-                var arg = take_argument(g, src, mut f, b, e)?
+                var arg = if built_value(b, e) {
+                    built_arg(g, src, mut f, b, e, args[..], !out.is_empty(), false, nested)?
+                } else {
+                    take_argument(g, src, mut f, b, e)?
+                }
                 nested = nested || arg is .TakeExpr(_)
                 params.push((Passing.ByTake, shape(g, src, b.exprs.get(e).ty)?))
                 out.push(take arg)
@@ -367,7 +373,7 @@ pub fn flush(mut f: Fn, mut code: List[Node]) {
                 const at = code.len()
                 code.push(Node.Declare(slot, at + 1))
             },
-            .Hold(_) | .Job(_) => {},
+            .Hold(_) | .Job(_) | .Part(_, _, _) => {},
         }
     }
     while !f.pre.is_empty() {
@@ -381,6 +387,9 @@ pub fn flush(mut f: Fn, mut code: List[Node]) {
             .Compute(slot, value) => {
                 const place = GPlace { slot, path: List.new() }
                 code.push(Node.Eval(value, Sink.Store(Access.Owner(place), next)))
+            },
+            .Part(slot, path, value) => {
+                code.push(Node.Eval(value, Sink.Store(Access.Owner(GPlace { slot, path }), next)))
             },
             .Job(j) => code.push(Node.Perform(j, next)),
             .Lit(_, _) => {},
@@ -416,6 +425,229 @@ pub fn computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Re
     const slot = fresh(mut f, take t)
     f.pre.push(Pre.Compute(slot, value))
     Ok(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+}
+
+/// Whether `e` builds a struct, tuple or variant from values that are not
+/// all literals (a literal one is a literal argument).
+pub fn built_value(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    const kind = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
+    kind && !literal_only(b, e)
+}
+
+/// Whether built value `e` may be computed before the call even though
+/// an argument before it is lent: it only reads or moves plain owned
+/// locals that no other argument of the call (`args`) names, through
+/// literals, fields, inert indices, operators and conversions. Such reads
+/// touch nothing a lend of another argument protects, so their order with
+/// the lends does not matter.
+pub fn plain_built(b: Body, e: Id[Expr], args: [CallArg]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Unit | .Str(_) | .Float(_) | .Char(_) => true,
+        .Local(u) => plain_local(b, u, args),
+        .Field(y, _) | .Convert(_, y) | .Unary(_, y) => plain_built(b, y, args),
+        .Binary(_, l, r) => plain_built(b, l, args) && plain_built(b, r, args),
+        .Index(y, i) => inert(b, i) && plain_built(b, y, args),
+        .Take(p) => {
+            for pr in p.path {
+                if pr is .Index(i, _) && !inert(b, i) {
+                    return false
+                }
+                if pr is .Deref {
+                    return false
+                }
+            }
+            match p.root {
+                .Local(u) => plain_local(b, u, args),
+                _ => false,
+            }
+        },
+        .Struct(_, fields) | .Variant(_, _, fields) => {
+            for fe in fields {
+                if !plain_built(b, fe.1, args) {
+                    return false
+                }
+            }
+            true
+        },
+        .Tuple(xs) => {
+            for y in xs {
+                if !plain_built(b, y, args) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Whether built value `e` may be computed before the call although the
+/// call's only earlier argument, `first`, lends a place `mut`: whatever it
+/// runs names no local `first` lends, and no view, name, reference,
+/// closure or pattern binding through which it could reach that place,
+/// and it contains no block. The `mut` lend protects that place alone,
+/// so computing the value before it or after it is the same.
+pub fn apart(g: Globals, b: Body, e: Id[Expr], first: CallArg) -> bool {
+    var ls = List[u32].new()
+    if !reach(b, e, mut ls) {
+        return false
+    }
+    const root = arg_root(b, first)
+    for u in ls {
+        if root is Some(r) {
+            if r == u {
+                return false
+            }
+        }
+        ref l = b.locals[u as usize]
+        const viewing = l.ty is .Str || l.ty is .Fn(_) || l.ty is .Ref(_) || l.ty is .Slice(_)
+        if l.pattern || l.kind is .Ref(_) || viewing || is_view_list(g, l.ty) {
+            return false
+        }
+    }
+    true
+}
+
+/// Collects the locals `e` names, as values, moved places or places lent
+/// `mut` to calls in it; false if it holds a block or a closure call.
+fn reach(b: Body, e: Id[Expr], mut ls: List[u32]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => ls.push(u),
+        .Take(p) | .Move(p) | .AddrOf(p, _) => if place_root(p) is Some(u) {
+            ls.push(u)
+        },
+        .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => {
+            for a in args {
+                if arg_root(b, a) is Some(u) {
+                    ls.push(u)
+                }
+            }
+        },
+        .CallValue(_, _) => return false,
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    if !blocks.is_empty() {
+        return false
+    }
+    for k in kids {
+        if !reach(b, k, mut ls) {
+            return false
+        }
+    }
+    true
+}
+
+/// An owned local that is no view, name, closure or reference, and that
+/// no argument in `args` lends or moves.
+fn plain_local(b: Body, u: u32, args: [CallArg]) -> bool {
+    ref l = b.locals[u as usize]
+    if l.pattern || l.kind is .Ref(_) || l.kind is .Param(_) || l.ty is .Str || l.ty is .Fn(_) || l.ty is .Ref(_) || l.ty is .Slice(_) {
+        return false
+    }
+    for a in args {
+        if arg_root(b, a) is Some(r) {
+            if r == u {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// The local whose place argument `a` lends or moves, if it is one.
+fn arg_root(b: Body, a: CallArg) -> u32? {
+    match a {
+        .Mut(p, _) | .MutView(_, p, _) => place_root(p),
+        .Borrow(e) | .Take(e) => {
+            ref y = b.exprs.get(e)
+            if y.kind is .Take(q) {
+                place_root(q)
+            } else if place_in(b, e) is Some(q) {
+                place_root(q)
+            } else {
+                None
+            }
+        },
+    }
+}
+
+fn place_root(p: Place) -> u32? {
+    match p.root {
+        .Local(l) => Some(l),
+        _ => None,
+    }
+}
+
+/// A built value as an argument of a call with arguments `args`: it is
+/// computed just before the call, so it must not run anything a lend of
+/// an earlier argument (`pending`) would protect. `after_mut`: the only
+/// earlier argument is a `mut` one.
+pub fn built_arg(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], pending: bool, after_mut: bool, nested: bool) -> Result[Argument, String] {
+    built_siblings(b, args)?
+    if f.nest != 1 || nested {
+        return Err("a built value passed inside an expression or after a nested call".to_string())
+    }
+    const two_phase = after_mut && apart(g, b, e, args[0])
+    if pending && !plain_built(b, e, args) && !two_phase {
+        return Err("a built value that computes, passed after a lent or owned argument".to_string())
+    }
+    built(g, src, mut f, b, e)
+}
+
+/// A built value passed to a `take` parameter: a fresh temporary, declared
+/// with each variant's tag and every other part a default, then each
+/// field's value stored in source order by `flush` just before the node,
+/// and moved into the call.
+pub fn built(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    const t = shape(g, src, b.exprs.get(e).ty)?
+    const slot = fresh(mut f, clone_ty(t))
+    // Pre-work a field pushes stays in order with the parts; `flush`
+    // declares and stores every `Lit` first, wherever it is.
+    const v = build(g, src, mut f, b, slot, List[Field].new()[..], e, default_value(t))?
+    f.pre.push(Pre.Lit(slot, v))
+    Ok(Argument.TakeMove(GPlace { slot, path: List.new() }))
+}
+
+fn build(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], e: Id[Expr], take v: Tree[i64]) -> Result[Tree[i64], String] {
+    ref x = b.exprs.get(e)
+    var out = v
+    match x.kind {
+        .Struct(s, fields) => {
+            for fe in fields {
+                var at = copy_path(path)
+                field_path(g, s, fe.0, mut at)
+                out = build(g, src, mut f, b, slot, at[..], fe.1, take out)?
+            }
+        },
+        .Tuple(xs) => {
+            for i in 0..xs.len() {
+                var at = copy_path(path)
+                index_path(i, xs.len(), mut at)
+                out = build(g, src, mut f, b, slot, at[..], xs[i], take out)?
+            }
+        },
+        .Variant(en, vi, fields) => {
+            var tag = copy_path(path)
+            tag.push(Field.Fst)
+            out = put(take out, tag[..], Tree.Int(g.enums[en as usize].variants[vi as usize].tag))
+            for fe in fields {
+                var at = copy_path(path)
+                variant_path(g, en, vi, fe.0, mut at)
+                out = build(g, src, mut f, b, slot, at[..], fe.1, take out)?
+            }
+        },
+        _ => {
+            const value = expr(g, src, mut f, b, e, true)?
+            f.pre.push(Pre.Part(slot, copy_path(path), value))
+        },
+    }
+    Ok(out)
 }
 
 /// A `str` operation (`v.len()`, ...) with an integer or `bool` result, as

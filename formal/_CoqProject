@@ -291,6 +291,11 @@ theories/OgCopyUnits.v
 theories/OgCopySelf.v
 theories/OgIsChain.v
 theories/OgIsChainBad.v
+theories/OgBuiltTake.v
+theories/OgBuiltTakeMethod.v
+theories/OgBuiltTakeBad.v
+theories/OgBuiltTakeMethodBad.v
+theories/OgBuiltTakeMoved.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

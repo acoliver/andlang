@@ -69,6 +69,11 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_copy_self", "OgCopySelf", "false"),
     ("oracle/og_is_chain", "OgIsChain", "true"),
     ("oracle/og_is_chain_bad", "OgIsChainBad", "false"),
+    ("oracle/og_built_take", "OgBuiltTake", "true"),
+    ("oracle/og_built_take_method", "OgBuiltTakeMethod", "true"),
+    ("oracle/og_built_take_bad", "OgBuiltTakeBad", "false"),
+    ("oracle/og_built_take_method_bad", "OgBuiltTakeMethodBad", "false"),
+    ("oracle/og_built_take_moved", "OgBuiltTakeMoved", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -310,6 +315,30 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "chain_never_completes",
             "enum Item { Text(String), Gone }\n\nfn wipe(mut it: Item) -> bool {\n    it = Item.Gone\n    true\n}\n\nfn main() {\n    var it = Item.Text(\"abc\".to_string())\n    while true {\n        if it is .Text(s) && wipe(mut it) && ({\n            println(\"{s}\")\n            return\n        } || false) {}\n    }\n}\n",
             "an `if` condition chain with a conjunct that never completes",
+        ),
+        (
+            // The built value calls `wipe` after `s` is lent to `keep`.
+            "built_after_lend",
+            "enum Tok { Ident(String, i64), End }\n\nfn wipe(mut s: String) -> i64 {\n    s.clear()\n    0\n}\n\nfn keep(s: String, take t: Tok) -> i64 {\n    0\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    const n = keep(s, Tok.Ident(\"x\".to_string(), wipe(mut s)))\n    println(\"{n}\")\n}\n",
+            "a built value that computes, passed after a lent or owned argument",
+        ),
+        (
+            // The built value's index reads `i`, which the first argument moves.
+            "built_reads_moved",
+            "struct Item { value: i64 }\n\nfn consume(take n: usize, take item: Item) {}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(42)\n    var i: usize = 0\n    consume(take i, Item { value: xs[i] })\n}\n",
+            "a built argument among arguments that move or lend `mut` a local another reads",
+        ),
+        (
+            // The built value moves `i`, which the second argument's index reads.
+            "built_moves_index",
+            "struct Item { n: usize }\n\nfn consume(take item: Item, v: i64) {}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(42)\n    var i: usize = 0\n    consume(Item { n: take i }, xs[i])\n}\n",
+            "a built argument among arguments that move or lend `mut` a local another reads",
+        ),
+        (
+            // One built value moves `i`, the other's index reads it.
+            "built_pair_moves_index",
+            "struct Item { n: usize }\n\nfn consume(take a: Item, take b: Item) {}\n\nfn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    consume(Item { n: take i }, Item { n: xs[i] })\n}\n",
+            "a built argument among arguments that move or lend `mut` a local another reads",
         ),
         (
             // Another part would be computed after the graph ends the view.

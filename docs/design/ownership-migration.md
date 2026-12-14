@@ -161,6 +161,19 @@ These choices fix the shape of the candidate.
   paths join. A name `a` uses last ends before `b` runs; one used by `b`
   or by the `if`'s blocks stays. Inside other expressions, and as a
   `while` condition, such an operator is still refused.
+- A struct, tuple or variant built from values that are not all
+  literals and passed to a `take` parameter: a fresh temporary, declared
+  with each variant's tag and every other part a default, then each
+  field's value stored in source order just before the call, and moved
+  into it. Since it is computed before the call's lends, it is refused
+  inside another expression, after a nested call, and after a lent or
+  owned argument, unless it only reads or moves plain owned locals no
+  other argument names, or the only earlier argument is a `mut` one and
+  nothing it runs names that argument's local or any view, name,
+  reference, closure or pattern binding, or holds a block. A call with a
+  built argument is also refused if any argument moves with `take` or
+  lends `mut` a local another argument reads or moves anywhere in it,
+  index included, as the graph does not see index reads.
 - An `if` condition that chains conjuncts by `&&`, some of them `is`
   tests that bind (`og_chain`): each conjunct is tested in turn, only if
   the earlier ones held. After a binding test a region of its own opens

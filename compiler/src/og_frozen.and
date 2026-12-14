@@ -257,6 +257,86 @@ fn path_reads(b: Body, p: Place, mut reads: List[u32]) {
     }
 }
 
+/// Refuses a call with a built argument (og_views.built), which the
+/// graph computes before the call, if one argument moves with `take` or
+/// lends `mut` a local another argument reads or moves anywhere in it,
+/// including in an index, which the graph does not see. An argument with
+/// a block in it is refused when there are other arguments.
+pub fn built_siblings(b: Body, args: [CallArg]) -> Result[(), String] {
+    var reads = List[List[u32]].new()
+    var moved = List[List[u32]].new()
+    for a in args {
+        var r = List[u32].new()
+        var m = List[u32].new()
+        if !arg_effects(b, a, mut r, mut m) && args.len() > 1 {
+            return Err("a built argument among arguments with a block".to_string())
+        }
+        reads.push(take r)
+        moved.push(take m)
+    }
+    for j in 0..args.len() {
+        for l in 0..args.len() {
+            if j == l {
+                continue
+            }
+            for u in moved[j] {
+                if has(reads[l][..], u) || has(moved[l][..], u) {
+                    return Err("a built argument among arguments that move or lend `mut` a local another reads".to_string())
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The locals argument `a` reads (at any depth, including indices) and
+/// those it moves with `take` or lends `mut`; false if it holds a block.
+fn arg_effects(b: Body, a: CallArg, mut reads: List[u32], mut moved: List[u32]) -> bool {
+    match a {
+        .Mut(q, _) | .MutView(_, q, _) => {
+            if root_local(q) is Some(u) {
+                moved.push(u)
+            }
+            for pr in q.path {
+                if pr is .Index(e, _) {
+                    locals_in(b, e, mut reads)
+                    if !moves_in(b, e, mut moved) {
+                        return false
+                    }
+                }
+            }
+            true
+        },
+        .Borrow(e) | .Take(e) => {
+            locals_in(b, e, mut reads)
+            moves_in(b, e, mut moved)
+        },
+    }
+}
+
+/// The roots of the places `e` moves with `take`, at any depth; false if
+/// it holds a block, whose moves are not followed.
+fn moves_in(b: Body, e: Id[Expr], mut out: List[u32]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Take(p) {
+        if root_local(p) is Some(u) {
+            out.push(u)
+        }
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    if !blocks.is_empty() {
+        return false
+    }
+    for k in kids {
+        if !moves_in(b, k, mut out) {
+            return false
+        }
+    }
+    true
+}
+
 /// Every local expression `e` reads, at any depth.
 fn locals_in(b: Body, e: Id[Expr], mut out: List[u32]) {
     ref x = b.exprs.get(e)
