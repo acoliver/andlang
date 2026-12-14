@@ -1464,6 +1464,38 @@ while writing name 1 is rejected and goes wrong, so the capture order is
 observable. The slice-4a validator rejects the closure. Callbacks (`PassCallback` and
 `ApplyCallback`) and computed indices remain.
 
+[GraphCallback](theories/GraphCallback.v) and
+[GraphApply](theories/GraphApply.v) add callbacks. The evidence adds an
+interface for each receiver entry: the capture count and the target's
+parameters and owned result. The link domain `D10` requires that a
+receiver is entered only with an incoming target of that interface which
+is not itself a receiver, so `ApplyCallback` never runs without a
+callback. The rows are checked against an instantiated graph in which
+`PassCallback` is an ordinary call of the receiver and each
+`ApplyCallback` is an ordinary call of a stand-in function, named by the
+evidence, with the target's signature. The unchanged slice-4b function
+and row checks validate the original functions and main against this
+instantiated graph; appended stand-ins need no body evidence, since only
+their signatures are used. Separate per-row checks keep the machine's
+`PassCallback` guards, require the declared interface at both ends and
+reject an ordinary call of a receiver. A simulation (`lift`) transfers
+local checking obligations from the instantiated graph to the real one.
+Related states have the same current activation, caller stack and facts;
+pending calls may differ in their callee descriptors and entry PCs, and
+the real receiver's return carries a `Carry` wrapper. At a push, the
+proof uses the real callee's entry and the shared signature. It is not an
+execution equivalence: a stand-in's body need not behave like the target.
+`validated10_certified` states that an accepted
+table implies `certified` for the real graph, whatever interface and
+stand-ins the evidence names.
+
+The controls pass `x` exclusively to a receiver that applies the callback
+with an owned 7. The target writes 7 through the capture and returns 9;
+the graph is certified, returns 9 and leaves `x` at 7. With the same
+table, passing the receiver as its own target, or entering the receiver
+by an ordinary call, is rejected, and both graphs go wrong. The slice-4b
+validator rejects the callback graph. Computed indices remain.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.

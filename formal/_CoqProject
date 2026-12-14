@@ -200,3 +200,7 @@ theories/GraphClosure.v
 theories/GraphClosureAssumptions.v
 theories/GraphCapture.v
 theories/GraphCaptureAssumptions.v
+theories/GraphCallback.v
+theories/GraphCallbackAssumptions.v
+theories/GraphApply.v
+theories/GraphApplyAssumptions.v
