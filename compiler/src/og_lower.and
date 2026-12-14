@@ -91,7 +91,14 @@ fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && f.generics.is_empty() && f.inst is None
 }
 
-pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
+fn new_fn(take index: List[usize?], base: usize) -> Fn {
+    Fn {
+        i: 0, index, extra: List.new(), base, live: List.new(), lit: None,
+        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0,
+    }
+}
+
+fn numbering(g: Globals, bodies: List[Body?]) -> (List[usize?], List[usize]) {
     var index = List[usize?].new()
     var order = List[usize].new()
     for i in 0..g.fns.len() {
@@ -102,6 +109,61 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
             index.push(None)
         }
     }
+    (take index, take order)
+}
+
+/// Probe bodies independently. Keep the production call indices, but
+/// discard partial code, loans, names and stand-ins even on failure.
+/// A successful probe says nothing about validation or admission.
+pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
+    var (index, order) = numbering(g, bodies)
+    var counts = List[(String, usize)].new()
+    for i in 0..bodies.len() {
+        ref info = g.fns[i]
+        const file = info.decl.file
+        const group = if g.module_label(src, file).as_str().starts_with("std:") { "std" } else { "user" }
+        const status = if bodies[i] is Some(b) {
+            if info.inst is Some(_) {
+                "instance".to_string()
+            } else if !info.generics.is_empty() {
+                "template".to_string()
+            } else {
+                var f = new_fn(take index, order.len())
+                f.i = i
+                var code = List[Node].new()
+                const probe = lower_one(g, src, mut f, b, mut code)
+                index = std.mem.replace(mut f.index, List.new())
+                match probe {
+                    Ok(_) => "lowered".to_string(),
+                    Err(why) => "blocked: {why}",
+                }
+            }
+        } else {
+            "no body".to_string()
+        }
+        const mode = if included(g, bodies, i) { "graph" } else { "outside" }
+        println("body\t{group}\t{mode}\t{i}\t{src.paths[file as usize]}\t{g.fn_ir_name(src, i)}\t{status}")
+        record(mut counts, "{group}\t{mode}\t{status}")
+    }
+    counts.sort_by((a, b) => b.1.cmp(a.1))
+    for item in counts {
+        println("count\t{item.1}\t{item.0}")
+    }
+    println("total\t{bodies.len()}")
+}
+
+fn record(mut counts: List[(String, usize)], take key: String) {
+    for i in 0..counts.len() {
+        if counts[i].0 == key {
+            counts[i].1 += 1
+            return
+        }
+    }
+    counts.push((take key, 1))
+}
+
+pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
+    var (index, order) = numbering(g, bodies)
     const entry = match index[main as usize] {
         Some(k) => k,
         None => return Err("a `main` outside the graph".to_string()),
@@ -109,10 +171,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     var functions = List[(Descriptor, usize)].new()
-    var f = Fn {
-        i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
-        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0,
-    }
+    var f = new_fn(take index, order.len())
     for i in order {
         if bodies[i] is Some(b) {
             f.i = i
@@ -387,7 +446,6 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
         _ => Err("this kind of expression".to_string()),
     }
 }
-
 
 /// A read of the place `e` names.
 fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
@@ -680,7 +738,6 @@ fn same_descriptor(a: Descriptor, b: Descriptor) -> bool {
 }
 
 /// A value of shape `t`: zero integers and units.
-
 
 /// Whether function `f.i` has a parameter it borrows: such a parameter
 /// is reached by its index among the lexical grants (`Via`), which a

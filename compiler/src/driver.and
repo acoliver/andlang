@@ -51,7 +51,7 @@ pub copy enum Model { LibcAbsI32 }
 /// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
 pub copy enum LibKind { Static, Shared }
 
-const COMMANDS: [str; 13] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og"]
+const COMMANDS: [str; 14] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
@@ -245,7 +245,7 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
-    if o.test && c != "emit-c" && c != "check" && c != "interp" {
+    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "og-census" {
         return Some("`--test` applies to emit-c and check, not `{c}`")
     }
     if o.test_interp && c != "test" {

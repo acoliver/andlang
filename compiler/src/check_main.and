@@ -25,7 +25,7 @@ import std.process.{Command}
 import std.process
 import std.path
 import std.fs
-import self.og_lower.{lower_program}
+import self.og_lower.{lower_program, census}
 import self.og_graph.{Request}
 import self.og_evidence.{evidence, validate10}
 import self.og_rocq
@@ -432,6 +432,10 @@ pub fn og_command(o: Options) -> i32 {
     const main = match elaborated(mut g, src, mut bodies, mut fns) {
         Ok(m) => m,
         Err(status) => return status,
+    }
+    if o.command.as_str() == "og-census" {
+        census(g, src, bodies)
+        return 0
     }
     match lower_program(g, src, bodies, main) {
         Ok(l) => {

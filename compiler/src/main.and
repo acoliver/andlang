@@ -287,7 +287,7 @@ fn main() {
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
-        "og" => og_command(o),
+        "og" | "og-census" => og_command(o),
         "check" => check_command(o),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),

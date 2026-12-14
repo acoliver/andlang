@@ -177,3 +177,27 @@ Report the claim at the level actually supported. With tested
 correspondence alone the [roadmap](../roadmap/v0.2-plan.md) calls it
 “rules proved, checker tested.” The [graph theorem](../../formal/theories/CallGraph.v)
 alone does not verify the compiler.
+
+## Find the first lowering blocker in every body
+
+Run the diagnostic command from the repository root on a self-hosted build.
+
+```sh
+./andlang og-census --error-format=short compiler > /tmp/og.tsv
+./andlang og-census --error-format=short --test compiler > /tmp/og-test.tsv
+```
+
+Read the tab-separated `count` rows in descending frequency. Each gives
+the count, source group (user or std), graph membership and status. Find
+examples in the `body` rows by group, membership, function index, file,
+IR name and status. Require exit zero and a final `total` row. If
+elaboration fails the census cannot run.
+
+Each concrete body gets a fresh lowering context with the program's call
+indices. Only the first refusal per body is visible. A nested field type
+can dominate many unrelated functions. Rerun after each change. A
+`lowered` body still needs linking, evidence and validation. No graph is
+admitted by this command. `outside` includes prelude bodies probed in
+isolation. Templates, instances and declarations without bodies are
+counted separately and never credited as lowered. Library coverage is
+limited to the prelude and modules loaded by the input.
