@@ -19,7 +19,7 @@ import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
 import self.og_logic.{effectful_logic, logic, logic_temp}
 import self.og_chain.{bound_chain, chain_if, bound_value, chain_value}
-import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place}
+import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place, binds}
 
 /// Where a value goes: nowhere, a place (fresh: a new local), or a name.
 pub enum Dest {
@@ -224,7 +224,7 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
             return Err("a match guard".to_string())
         }
         const kind = arm_kind(arms[k].pat)?
-        const bind = if kind is .Variant && arms[k].pat is .Variant(_, _, _) { Binding.Arm(m, k) } else { Binding.Plain }
+        const bind = if kind is .Variant && (arms[k].pat is .Variant(_, _, _) || binds(arms[k].pat)) { Binding.Arm(m, k) } else { Binding.Plain }
         if kind is .Always || k + 1 == arms.len() {
             if k == 0 && !(b.exprs.get(s).ty is .Int(_) || b.exprs.get(s).ty is .Bool) {
                 // No test reads the enum: read it here.

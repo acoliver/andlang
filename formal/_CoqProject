@@ -349,6 +349,8 @@ theories/OgAssignBuiltBad.v
 theories/OgBranchPart.v
 theories/OgBranchPartBad.v
 theories/OgBranchLiveBad.v
+theories/OgOrCopy.v
+theories/OgOrCopyBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

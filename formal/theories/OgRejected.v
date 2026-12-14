@@ -21,7 +21,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
-  OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad.
+  OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -311,4 +311,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A block part replaces `q` while a later part still reads the binding `c`. *)
 Example branch_live :
   only_at OgBranchLiveBad.g OgBranchLiveBad.own OgBranchLiveBad.ph OgBranchLiveBad.evidence 1 24 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A `match` with alternatives reads `a` while the closure `set` holds it. *)
+Example or_copy :
+  only_at OgOrCopyBad.g OgOrCopyBad.own OgOrCopyBad.ph OgOrCopyBad.evidence 0 6 = true.
 Proof. vm_compute. reflexivity. Qed.

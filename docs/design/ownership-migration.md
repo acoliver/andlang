@@ -330,7 +330,14 @@ These choices fix the shape of the candidate.
   payload: a sum kept as a product, so writing the whole value meets a
   loan of any payload. A variant pattern of a place is tested by a
   stand-in that reads the place, as are alternatives of variants that
-  bind nothing, in a `match` arm or an `is` test. A plain binding of a copy value copies
+  bind nothing, in a `match` arm or an `is` test. Alternatives that bind
+  copies (no view, no `ref`) are decided the same way; as the graph keeps
+  no tags, each bound local is declared once and given a copy from every
+  alternative in turn, reading every part any alternative binds, which
+  asks more than the source (the value left is the last alternative's,
+  which matters to nothing as the graph checks both outcomes of every
+  test); other bindings in alternatives are refused.
+  A plain binding of a copy value copies
   it into a slot of its own ([pat.bind]), as does a `const`, `var` or
   assignment from a copy place: a single leaf by a read, a value with
   parts by lending the whole of it to a stand-in that returns a copy, so

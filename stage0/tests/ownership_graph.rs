@@ -125,6 +125,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_branch_part", "OgBranchPart", "true"),
     ("oracle/og_branch_part_bad", "OgBranchPartBad", "false"),
     ("oracle/og_branch_live_bad", "OgBranchLiveBad", "false"),
+    ("oracle/og_or_copy", "OgOrCopy", "true"),
+    ("oracle/og_or_copy_bad", "OgOrCopyBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -523,6 +525,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "scoped_copy",
             "copy scoped struct Span { text: str, at: i64 }\n\nfn first(s: Span) -> Span {\n    s\n}\n\nfn main() {\n    const t = \"abc\".to_string()\n    const s = Span { text: t.as_str(), at: 1 }\n    const u = first(s)\n    println(\"{u.text} {u.at}\")\n}\n",
             "a value of `Span`, which is scoped",
+        ),
+        (
+            // Alternatives binding a `String` would have to view a different
+            // payload on each path; only copies are bound.
+            "or_view_binding",
+            "enum Arg { Borrow(String), Take(String), Empty }\n\nfn name(a: Arg) -> i64 {\n    match a {\n        .Borrow(s) | .Take(s) => {\n            var n = 0\n            n += s.len() as! i64\n            n\n        },\n        .Empty => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(\"x\".to_string())\n    println(\"{name(a)}\")\n}\n",
+            "an alternative pattern other than variants binding nothing",
         ),
         (
             // Another part would be computed after the graph ends the view.
