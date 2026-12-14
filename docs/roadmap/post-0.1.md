@@ -9,6 +9,23 @@ The **proposed array work** below belongs to
 named feature. An unproved extension stays unavailable without moving
 the already approved gates. Experiments do not gate a release.
 
+## Proposed refinement work across milestones
+
+[Shared rules and acceptance cases](../design/refinements.md) for
+[#177](https://github.com/acoliver/andlang/issues/177). Each row belongs
+to the existing milestone owner and depends on evidence for the named
+feature. A failed prototype does not delay ownership soundness.
+
+| Earliest | Work to review |
+|---|---|
+| v0.2 | Exercise finite transfer rules independently. Reconcile existing optional layout (#178) and error propagation (#179) promises. Trial a scoped nonempty view (#181). |
+| v0.3 | Remaining variants on stable locals (#180), checked nonempty library API and declared interface dependencies before D022 freezes. |
+| v0.4 | Check representation, drops and residual bounds sites in LLVM lowering. Preserve fallback behavior. |
+| v0.5 | Use validated minimum lengths and equal lengths in #128 and #135. Compare to explicit checks, including stale descriptors. |
+| v0.6 | Evaluate tuple-shaped callback signatures with Fn, including parameter modes and return origins. Review variance at D025 boundaries. Reuse §13 reflection for derives. |
+| v0.7 | Review restricted predicates with #170 and outcome-sensitive facts with D028. Keep proof search optional. |
+| v0.8–0.9 | Validate cross-package claims, foreign reentry, non-exhaustive enums, same-layout generic sharing and private edit cost before promotion. |
+
 ## v0.2: safety complete and tooling basics
 
 The detailed plan, with acceptance evidence and the decisions that come
