@@ -238,3 +238,5 @@ theories/OgPairPattern.v
 theories/OgPairPatternBad.v
 theories/OgRuns.v
 theories/OgRejected.v
+theories/OgViewConflict.v
+theories/OgViewConflictAssumptions.v
