@@ -53,6 +53,29 @@ below are proposals, not results.
   artifact for each. Containment, unsafe and foreign interfaces get explicit effects and trust
   boundaries, not implied coverage.
 
+### Runtime cost of verification
+
+Run verification during an explicitly requested build or offline against
+saved artifacts bound to the exact build. Keep proof search, replay,
+certificates and ghost state outside the shipped program. A missing proof
+leaves the claim open or fails a build that requires it. Never substitute
+runtime monitoring for an unresolved obligation.
+
+Reuse type information and tests the program already performs only at
+zero incremental runtime cost. For example, an existing successful
+nonempty test establishes a length bound. Verification must introduce
+no second test, saved length, witness field, allocation or extra copy.
+Even a single extra comparison costs something.
+
+Select executable assertions and [contract modes][spec-contract] independently.
+Ordinary bounds checks and validation of external inputs retain their own
+semantics. Requesting verification never enables additional checks.
+For a fixed target, profile and contract mode, compare emitted code and
+data layouts with verification off and on. Require identical executable
+output after removing build identifiers and debug information, unless a
+separately validated optimization removes work. Offline replay leaves
+the submitted artifact unchanged.
+
 ## 1. Baseline and semantics
 
 ### 1.1 What exists today
