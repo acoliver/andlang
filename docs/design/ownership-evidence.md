@@ -5,7 +5,9 @@ Proposal for [v0.2 decision (a)6](../roadmap/v0.2-plan.md). The
 in-memory arguments of [GraphForward.validate3](../../formal/theories/GraphForward.v).
 It has no dependency on the compiler, no file format and no authority to
 admit a program. Keep it local to an analysis of one immutable graph.
-Revisit the types as the proved validator grows.
+Revisit the types as the proved validator grows. The candidate's layout
+follows `validate10` instead; see the
+[migration decisions](ownership-migration.md#decisions-for-the-candidate-2026-12-14).
 
 ## Who supplies what
 
