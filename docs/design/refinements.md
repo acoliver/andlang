@@ -59,6 +59,10 @@ builds. The existing facts command remains a tooling projection.
    an unchecked read or elision of a check. A future certified transform
    must bind independent replay to the exact input, target and lowering.
    Every contract mode must remain safe without that transform.
+6. Apply the [zero runtime cost rule](formal-verification.md#runtime-cost-of-verification).
+   Keep masks, versions and origin sets in the compiler or offline evidence.
+   A successful branch can supply a fact for free. Never add a branch,
+   tag or runtime history solely to establish that fact for verification.
 
 ## Where these rules belong
 
