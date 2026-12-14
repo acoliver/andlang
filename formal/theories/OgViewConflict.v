@@ -36,40 +36,42 @@ Qed.
 Lemma required_left (a b : bool) : (if a then b else false) = true -> a = true.
 Proof. destruct a; auto. Qed.
 
-Local Ltac conflict_at final_pc :=
+Local Ltac follow_view Nodes H :=
+  apply present8_in in H;
+  apply Nodes in H;
+  cbv -[present8] in H;
+  repeat lazymatch type of H with
+  | (if ?a then ?b else false) = true => apply (required_left a b) in H
+  end.
+
+Local Ltac conflict_path pcs :=
+  let V := fresh "V" in let H := fresh "H" in let Nodes := fresh "Nodes" in
   eapply first_frame; [reflexivity|];
   intros own ph rows; apply not_true_is_false; intro V;
-  apply andb_true_iff in V as [Entry Nodes];
+  apply andb_true_iff in V as [H Nodes];
   rewrite forallb_forall in Nodes;
-  cbv -[present8] in Entry;
-  let rec step pc :=
-    lazymatch type of Entry with
-    | present8 _ pc _ _ _ = true =>
-      apply present8_in in Entry;
-      apply Nodes in Entry;
-      cbv -[present8] in Entry;
-      lazymatch pc with
-      | final_pc => change (false = true) in Entry; discriminate Entry
-      | _ =>
-        repeat lazymatch type of Entry with
-        | (if ?a then ?b else false) = true => apply (required_left a b) in Entry
-        end;
-        let next := eval compute in (S pc) in step next
+  cbv -[present8] in H;
+  let rec walk path :=
+    lazymatch path with
+    | [] => change (false = true) in H; discriminate H
+    | ?pc :: ?rest =>
+      lazymatch type of H with
+      | present8 _ pc _ _ _ = true => follow_view Nodes H; walk rest
       end
-    end in step 1.
+    end in walk pcs.
 
 (* Rebinding, retaining an alias after rebinding, and a field view. *)
 Theorem reassign_write : impossible OgPairReassignBad.g.
-Proof. conflict_at 8. Qed.
+Proof. conflict_path [1;2;3;4;5;6;7;8]. Qed.
 Theorem alias_write : impossible OgPairAliasBad.g.
-Proof. conflict_at 10. Qed.
+Proof. conflict_path [1;2;3;4;5;6;7;8;9;10]. Qed.
 Theorem field_write : impossible OgPairFieldsBad.g.
-Proof. conflict_at 8. Qed.
+Proof. conflict_path [1;2;3;4;5;6;7;8]. Qed.
 
 (* The selected arm watches a payload before replacing the whole enum. *)
 Theorem payload_write : impossible OgPairCopyPayloadBad.g.
-Proof. conflict_at 8. Qed.
+Proof. conflict_path [1;2;3;4;5;6;7;8]. Qed.
 Theorem arm_write : impossible OgPairMatchArmBad.g.
-Proof. conflict_at 10. Qed.
+Proof. conflict_path [1;2;3;4;5;6;7;8;9;10]. Qed.
 Theorem pattern_write : impossible OgPairPatternBad.g.
-Proof. conflict_at 10. Qed.
+Proof. conflict_path [1;2;3;4;5;6;7;8;9;10]. Qed.
