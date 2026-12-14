@@ -19,7 +19,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
-  OgFormatTempBad OgFormatHoldBad.
+  OgFormatTempBad OgFormatHoldBad OgLiteralTempBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -273,4 +273,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A format part lends `s` `mut` while an earlier argument's lend is held. *)
 Example format_hold :
   only_at OgFormatHoldBad.g OgFormatHoldBad.own OgFormatHoldBad.ph OgFormatHoldBad.evidence 2 17 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `out` is lent `mut`, with a literal temporary, while `first` views it. *)
+Example literal_temp :
+  only_at OgLiteralTempBad.g OgLiteralTempBad.own OgLiteralTempBad.ph OgLiteralTempBad.evidence 1 14 = true.
 Proof. vm_compute. reflexivity. Qed.

@@ -38,7 +38,7 @@ import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
 import self.og_match.{is_test, view_names, binds, ref_bind}
-import self.og_values.{literal_value, default_value}
+import self.og_values.{literal_value, literal_only, default_value}
 import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt, continue_stmt}
@@ -638,10 +638,9 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
             .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a
-                // temporary under them, and lend it (og_views.flush).
-                // After a lone `mut` first argument the value may still be
-                // computed first, if nothing it runs could reach that
-                // argument (og_views.apart), as a built argument may.
+                // temporary under them, and lend it (og_views.flush). After
+                // a lone `mut` first argument the value may be computed
+                // first if nothing it runs reaches it (og_views.apart).
                 const two_phase = out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _) && apart(g, src, f, b, e, args[0])
                 if f.nest != 1 || (held_back && !two_phase) || nested {
                     return Err("a computed value lent inside an expression or after a `mut` or owned argument".to_string())
@@ -652,6 +651,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                 lends = List.new()
                 computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?)?
             },
+            .Borrow(e) if literal(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
             _ => argument(g, src, mut f, b, a)?,
         }
         // The machine reserves every lent argument before it evaluates
@@ -680,9 +680,20 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     Ok(Expression.Call(k, out))
 }
 
+/// A literal temporary lent to `callee`. The source destroys it at the end
+/// of the statement, the graph at the end of the block: the call's result
+/// must not borrow from it.
+fn literal_arg(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, e: Id[Expr]) -> Result[Argument, String] {
+    if g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+        return Err("a temporary lent to a call whose result borrows".to_string())
+    }
+    temporary(g, src, mut f, b, e)
+}
+
+/// A literal, or a value built only from literals (og_values), lent as a
+/// temporary stored before the node (og_views.temporary).
 fn literal(b: Body, e: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Unit
+    literal_only(b, e)
 }
 
 fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[Argument, String] {
@@ -690,7 +701,8 @@ fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[
         .Borrow(e) if b.exprs.get(e).ty is .Str => str_lend(g, src, mut f, b, e),
         .Borrow(e) => match lent_place(b, e) {
             Some(p) => lend(g, src, mut f, b, p),
-            None => temporary(g, src, mut f, b, e),
+            // A temporary goes through `literal_arg`, which knows the callee.
+            None => Err("a borrowed temporary".to_string()),
         },
         .Mut(p, _) => {
             unfrozen(f, p)?

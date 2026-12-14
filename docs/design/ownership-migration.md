@@ -277,8 +277,15 @@ These choices fix the shape of the candidate.
   a `ref` local borrowing anything else. A view returned of a list
   element is refused unless the element is an integer leaf.
   Liveness only decides where each name ends. A misplaced end can reject
-  a program but never admit one. A literal lent to a borrowed parameter
-  gets a temporary slot. A computed value lent to a borrowed parameter,
+  a program but never admit one. A literal lent to a borrowed parameter,
+  or a struct, tuple or variant built only from literals, gets a
+  temporary slot stored before the node, also after a `mut` or moved
+  argument and inside an expression (a lend after a nested call stays
+  refused): it reads nothing, so storing it early changes no ownership
+  fact. The
+  source destroys it at the end of the statement and the graph at the
+  end of the block, so it is refused when the call's result borrows. A
+  computed value lent to a borrowed parameter,
   or a call followed by a lent operand, keeps source order. Its earlier
   shared lends are held as child loans (`Borrow`). The value is computed
   into a temporary under them, and the loans end after the node. This is

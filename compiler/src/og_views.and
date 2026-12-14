@@ -18,7 +18,7 @@ import self.og_live.{is_name}
 import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
-import self.og_values.{literal_only, default_value, put}
+import self.og_values.{literal_only, literal_value, default_value, put}
 import self.og_match.{copy_into, extend}
 
 /// Stores the value of `e` to `a`. A fresh local takes a struct, tuple
@@ -247,17 +247,15 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
     Ok(Expression.Call(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }), out))
 }
 
-/// A literal lent to a borrowed parameter: a fresh slot, stored just
-/// before the node that lends it. A literal reads nothing, so storing it
-/// early changes no ownership fact; other temporaries are refused.
+/// A literal lent to a borrowed parameter, or a struct, tuple or variant
+/// built only from literals: a fresh slot, stored just before the node
+/// that lends it. A literal reads nothing, so storing it early changes no
+/// ownership fact; other temporaries are refused.
 pub fn temporary(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
     ref x = b.exprs.get(e)
-    if !(x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Unit) {
-        return Err("a borrowed temporary that is not a literal".to_string())
-    }
-    const v = match expr(g, src, mut f, b, e, true)? {
-        .Atom(.Lit(v)) => v,
-        _ => return Err("a literal".to_string()),
+    const v = match literal_value(g, src, b, e)? {
+        Some(v) => v,
+        None => return Err("a borrowed temporary that is not a literal".to_string()),
     }
     var t = shape(g, src, x.ty)?
     const slot = fresh(mut f, take t)

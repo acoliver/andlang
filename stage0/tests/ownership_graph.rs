@@ -108,6 +108,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_format_temp", "OgFormatTemp", "true"),
     ("oracle/og_format_temp_bad", "OgFormatTempBad", "false"),
     ("oracle/og_format_hold_bad", "OgFormatHoldBad", "false"),
+    ("oracle/og_literal_temp", "OgLiteralTemp", "true"),
+    ("oracle/og_literal_temp_bad", "OgLiteralTempBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -441,6 +443,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "format_temp_list",
             "fn main() {\n    const n = 3\n    var xs = List[str].new()\n    xs.push(\"{n}\".as_str())\n    println(\"{xs.len()}\")\n}\n",
             "a `str` view of a temporary",
+        ),
+        (
+            // The source destroys a lent temporary at the end of the
+            // statement, the graph at the end of the block.
+            "literal_temp_view",
+            "struct Pair { a: i64, b: i64 }\n\nfn first(p: Pair) -> ref i64 {\n    p.a\n}\n\nfn main() {\n    println(\"{first(Pair { a: 3, b: 4 })}\")\n}\n",
+            "a temporary lent to a call whose result borrows",
         ),
         (
             // Another part would be computed after the graph ends the view.
