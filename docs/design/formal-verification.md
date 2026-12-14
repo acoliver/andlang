@@ -720,6 +720,42 @@ real loop invariant; if the `for` elaboration is not proved, bind to explicit co
 source gap. The pilot ends with Rocq replay of goals generated from that core, not a solver
 assertion, a hand-written Rust clone, or an executable theorem.
 
+### Proposed v0.3 experiment for #201 — check the model against the capture
+
+A fresh export can still put the wrong operand in a theorem. Try a second
+decoder on the [existing byte_is pilot](../../formal/pilot/README.md),
+following [Zean’s correspondence check](https://github.com/okcontract/zean/blob/786dc6bf87afe55f49877adf85d7b6c834c107a0/docs/architecture.md).
+Keep the approved ledger below unchanged. This experiment tests one link
+in the evidence chain before expanding the set of supported operations.
+
+1. Retain the original Core capture and identify the parent, linked
+   predicate, clause, check sites and selected target. Record which ABI
+   and receiver facts the dump omits. Keep them as explicit premises.
+2. Give Rocq the captured records before the exporter resolves operands
+   or translates instructions. Decode the two bodies independently of
+   the exporter. If a reader first lifts bytes to records, identify that
+   reader in the trusted base. Do not feed the generated block terms
+   back into the second decoder as its input.
+3. Check that decoding yields exactly the parent and helper used in the
+   theorem, including branch polarity, call arguments and failure edges.
+   Check the clause and site mapping separately where the executable terms
+   omit it. Reject missing, extra, duplicate or unsupported records in the
+   selected bodies. Retain the original freshness and assumption audits.
+4. Hold the capture fixed. In separate exports, swap branch successors,
+   change a byte index, omit a guard and redirect the predicate call.
+   Recompute file digests. Each mismatch must fail correspondence even
+   when the altered output is well formed. Also reject a changed capture
+   paired with the old model. Record which check caught each change.
+
+Report capture identity, correspondence and the contract theorem as
+separate results. For each audited theorem include its transitive
+assumptions and imported proof identities in the replay report. A changed
+import must invalidate that report. Unknown or disallowed assumptions
+cannot support a closed claim. Success here leaves source elaboration
+(`E`), ownership (`S`) and backend preservation (`L`) to their own
+checks. In particular, a defect shared by the capture and the exporter
+can still survive this experiment.
+
 ### 6.2 Milestone ledger (each row has a required theorem and evidence)
 
 | Gate | Deliverable and exact proof obligation | Acceptance, dependencies and failure signal |
