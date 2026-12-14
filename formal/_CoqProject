@@ -356,6 +356,8 @@ theories/OgGuardBad.v
 theories/OgGuardLiveBad.v
 theories/OgGuardIndexBad.v
 theories/OgGuardMoveBad.v
+theories/OgTempIs.v
+theories/OgTempIsBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

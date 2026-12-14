@@ -132,6 +132,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_guard_live_bad", "OgGuardLiveBad", "false"),
     ("oracle/og_guard_index_bad", "OgGuardIndexBad", "false"),
     ("oracle/og_guard_move_bad", "OgGuardMoveBad", "false"),
+    ("oracle/og_temp_is", "OgTempIs", "true"),
+    ("oracle/og_temp_is_bad", "OgTempIsBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

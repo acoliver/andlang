@@ -155,8 +155,14 @@ These choices fix the shape of the candidate.
   while it is computed. The source moves a plain binding out of such a
   temporary ([pat.bind]): a `match` arm does so (below), while an `is`
   binding borrows the part instead, which is stricter, as the binding is
-  then only read and no `str` view of it may be stored. A scrutinee that
-  is a view returned by a call is refused.
+  then only read and no `str` view of it may be stored. An `is` test
+  that binds nothing and whose value is used inside an expression
+  (`find(xs, k) is Some(_)` returned or under `&&`) takes the call's
+  value into a stand-in. The source keeps the temporary to the end of its
+  statement; as nothing reads it and its shape excludes views and user
+  destructors, consuming it at the test changes no ownership fact. A
+  value with views is refused by its shape. A scrutinee
+  that is a view returned by a call is refused.
 - `a && b` and `a || b` whose operands have effects, as an `if`
   condition or a value sent to a local, a `const` or a return
   (`og_logic`): `b` runs only when `a` does not decide the result, so the

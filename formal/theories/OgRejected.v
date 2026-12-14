@@ -22,7 +22,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
   OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
-  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad.
+  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -332,4 +332,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A guard moves the value its match still tests. *)
 Example guard_move :
   only_at OgGuardMoveBad.g OgGuardMoveBad.own OgGuardMoveBad.ph OgGuardMoveBad.evidence 1 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A tested call lends `xs` `mut` while `v` views its element. *)
+Example temp_is :
+  only_at OgTempIsBad.g OgTempIsBad.own OgTempIsBad.ph OgTempIsBad.evidence 1 13 = true.
 Proof. vm_compute. reflexivity. Qed.

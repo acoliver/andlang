@@ -21,7 +21,7 @@ import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access
 import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
 import self.og_facts.{clone_access, clone_ty}
 import self.og_frozen.{faccess}
-import self.og_lower.{Fn, View, stand_in}
+import self.og_lower.{Fn, View, stand_in, expr}
 import self.og_let.{move_parts, moving_place, moving_match}
 import self.og_viewlist.{list_local, list_read}
 
@@ -39,8 +39,42 @@ pub fn is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: P
     if !(pat is .Variant(_, _, _)) && !(arm_kind(pat) is Ok(.Variant)) {
         return Err("an `is` test of this kind of pattern".to_string())
     }
+    if place_in(b, s) is None && !stored_scrutinee(f, s) {
+        return temp_is_test(g, src, mut f, b, s)
+    }
     const acc = scrutinee_place(g, src, f, b, s)?
     Ok(read_place(g, src, mut f, b, s, take acc)?)
+}
+
+/// The test of `s is pat` (a variant pattern) of the value of a call
+/// that no binding reads, as callers that bind store the scrutinee first
+/// (`temp_scrutinee`): a stand-in that takes the value. The source keeps
+/// the temporary to the end of its statement; as nothing reads it and its
+/// shape excludes views and user destructors, consuming it at the test
+/// changes no ownership fact. A value with views is refused by its shape.
+fn temp_is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr]) -> Result[Expression, String] {
+    ref x = b.exprs.get(s)
+    if !(x.kind is .Call(_, _) || x.kind is .Intrinsic(_, _)) || x.ty is .Ref(_) {
+        return Err("a pattern on a temporary".to_string())
+    }
+    const t = shape(g, src, x.ty)?
+    const value = expr(g, src, mut f, b, s, true)?
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByTake, t))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.TakeExpr(value))
+    Ok(Expression.Call(k, args))
+}
+
+/// Whether the scrutinee `s` was stored to a temporary (`temp_scrutinee`).
+fn stored_scrutinee(f: Fn, s: Id[Expr]) -> bool {
+    for x in f.scruts {
+        if x.0 == s {
+            return true
+        }
+    }
+    false
 }
 
 /// The place a pattern matches: a place expression, or the temporary a
