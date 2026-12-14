@@ -42,6 +42,7 @@ import self.og_values.{literal_value, default_value}
 import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt}
+import self.og_viewret.{return_view}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
@@ -294,6 +295,9 @@ fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut
     ref bl = b.blocks.get(blk)
     var value = Expression.Atom(Atom.Lit(Tree.Unit(0)))
     if bl.tail is Some(e) {
+        if b.exprs.get(e).ty is .Ref(_) {
+            return return_view(g, src, mut f, b, e, mut code)
+        }
         if b.exprs.get(e).ty is .Unit {
             if effect(g, src, mut f, b, e, mut code)? {
                 return Ok(())

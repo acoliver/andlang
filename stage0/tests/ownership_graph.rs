@@ -43,6 +43,8 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_loop_break", "OgLoopBreak", "true"),
         ("oracle/og_view_list_alias", "OgViewListAlias", "false"),
         ("oracle/og_view_list_sort", "OgViewListSort", "false"),
+        ("oracle/og_view_field", "OgViewField", "true"),
+        ("oracle/og_method_view", "OgMethodView", "false"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -85,6 +87,8 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/break_value.bad", "OgPairBreakValueBad", "false"),
         ("cases/ownership/stored.good", "OgPairStored", "true"),
         ("cases/ownership/stored.bad", "OgPairStoredBad", "false"),
+        ("cases/ownership/returned.good", "OgPairReturned", "true"),
+        ("cases/ownership/returned.bad", "OgPairReturnedBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -198,6 +202,22 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "view_list_loop",
             "fn main() {\n    var s = \"abc\".to_string()\n    var vs = List[str].new()\n    var t = s.as_str()\n    for i in 0..2 {\n        vs.push(t)\n        t = \"x\"\n        println(vs[0])\n    }\n}\n",
             "a view added to a list of views in a loop the list outlives",
+        ),
+        (
+            // Another part would be computed after the graph ends the view.
+            "view_then_call",
+            "fn first(mut v: List[String]) -> ref String {\n    v[0]\n}\nfn bump(mut v: List[String]) -> i64 {\n    v.clear()\n    1\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"abc\".to_string())\n    println(\"{first(mut v)} {bump(mut v)}\")\n}\n",
+            "a formatted value computed after a `String` place",
+        ),
+        (
+            "view_returned_call",
+            "fn first(mut v: List[String]) -> ref String {\n    v[0]\n}\nfn twice(mut v: List[String]) -> ref String {\n    first(mut v)\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"abc\".to_string())\n    println(\"{twice(mut v)}\")\n}\n",
+            "a view returned from this kind of expression",
+        ),
+        (
+            "view_kept",
+            "fn first(mut v: List[String]) -> ref String {\n    v[0]\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"abc\".to_string())\n    ref r = first(mut v)\n    println(\"{r}\")\n}\n",
+            "a value of type `ref String`",
         ),
         (
             "defer_call",

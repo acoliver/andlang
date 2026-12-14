@@ -167,7 +167,16 @@ These choices fix the shape of the candidate.
   source. A name stands for one addition, so adding to a list inside a
   loop it outlives is refused, and a defer reading the list touches the
   names it holds when the defer is registered (later views are kept
-  live by the defer, not touched). Any other use of the list is refused. A `loop` is an iteration region. A `break` delivers its
+  live by the defer, not touched). Any other use of the list is refused.
+  A function returning `ref T` has a shared view result whose origins
+  are `self` for a method and otherwise all its borrowed parameters (at
+  least as strict as the declared ones). Its tail, a place under a borrowed parameter, becomes
+  `ReturnView`, so the frame unwinds with the origins frozen: a defer,
+  or a local's retirement, that touches a value is rejected (the second
+  is stricter than the source). A caller may only print such a call: it
+  binds the view, reads it through the new child grant and ends it at
+  once, in a function without borrowed parameters, with no part
+  computed after it. Any other use of a view result is refused. A `loop` is an iteration region. A `break` delivers its
   value, then leaves, which runs the defers of the regions it unwinds.
   A `break` that would cross a `while` or `for`, and `continue` in a
   `loop`, are refused.

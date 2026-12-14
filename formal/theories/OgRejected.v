@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -121,4 +121,10 @@ Example pair_stored :
 Proof. vm_compute. reflexivity. Qed.
 Example view_list_sort :
   only_at OgViewListSort.g OgViewListSort.own OgViewListSort.ph OgViewListSort.evidence 0 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_returned :
+  only_at OgPairReturnedBad.g OgPairReturnedBad.own OgPairReturnedBad.ph OgPairReturnedBad.evidence 0 3 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example method_view :
+  only_at OgMethodView.g OgMethodView.own OgMethodView.ph OgMethodView.evidence 1 12 = true.
 Proof. vm_compute. reflexivity. Qed.

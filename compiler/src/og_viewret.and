@@ -1,0 +1,70 @@
+// View results in the ownership graph lowering (og_lower): a function
+// returning `ref T` and a caller printing such a call. The callee's tail
+// `&p` of a borrowed parameter's part becomes `ReturnView`; the machine
+// freezes the view's origins while the frame unwinds, so a defer that
+// touches a value is rejected. The caller binds the view (`BindView`),
+// reads it through the new child grant, and ends it at once. The grant
+// is `Via 0` only where no parameter is borrowed, so the call is refused
+// elsewhere. The source prints after every part is evaluated, so no
+// part computed later may run while the graph has already ended the view
+// (og_views.print_parts refuses one).
+import self.ir.{Expr, ExprKind, Place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Job, Field}
+import self.og_types.{access}
+import self.og_lower.{Fn, expr, lends_params}
+import self.og_views.{bare}
+
+/// The tail `e` of a function returning a view.
+pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .AddrOf(p, false) => view_of(g, src, mut f, b, p, mut code),
+        _ => Err("a view returned from this kind of expression".to_string()),
+    }
+}
+
+fn view_of(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place, mut code: List[Node]) -> Result[(), String] {
+    var (a, _) = access(g, src, f.i, b, p)?
+    const (n, fs) = match take a {
+        .Via(n, fs) => (n, fs),
+        .Owner(_) => return Err("a view returned from a place that is not a borrowed parameter".to_string()),
+    }
+    bare(mut f, mut code)?
+    code.push(Node.ReturnView(n, fs))
+    Ok(())
+}
+
+/// A printed call `e` returning a view of a value that has an integer
+/// leaf (an integer, `bool` or `String`).
+pub fn view_print(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    if lends_params(g, f) {
+        return Err("a view call in a function with borrowed parameters".to_string())
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, _) => if f.index[callee as usize] is None {
+            return Err("a view from a function outside the graph".to_string())
+        },
+        _ => return Err("a view from this kind of expression".to_string()),
+    }
+    const leaf = match x.ty {
+        .Ref(r) => {
+            const t = g.tables.refs[r as usize].0
+            t is .Int(_) || t is .Bool || t is .String
+        },
+        _ => false,
+    }
+    if !leaf {
+        return Err("a printed view that is not of an integer leaf".to_string())
+    }
+    const value = expr(g, src, mut f, b, e, false)?
+    bare(mut f, mut code)?
+    const at = code.len()
+    code.push(Node.Eval(value, Sink.BindView(at + 1)))
+    code.push(Node.Perform(Job.Inspect(Atom.CopyInt(Access.Via(0, List[Field].new()))), at + 2))
+    code.push(Node.EndChild(at + 3))
+    code.push(Node.FallTo(at + 4))
+    Ok(())
+}

@@ -20,7 +20,7 @@ import self.ast.{ParamMode}
 import self.ir.{Place, Proj, Root}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Place as GPlace}
+import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
 import self.ir_types.{decode_variant_field}
 
 /// The shape of a value of type `t`.
@@ -212,8 +212,8 @@ pub fn passing(m: ParamMode) -> Passing {
     }
 }
 
-/// The descriptor of function `i` with body `b`: its parameters, owned
-/// result and the shapes of the locals after the parameters.
+/// The descriptor of function `i` with body `b`: its parameters, result
+/// and the shapes of the locals after the parameters.
 pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
@@ -230,7 +230,8 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
             locals.push(shape(g, src, b.locals[k].ty)?)
         }
     }
-    Ok(Descriptor { params, returns: Returns.Owned(shape(g, src, sig.ret)?), locals })
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    Ok(Descriptor { params, returns: result(g, src, sig.ret, method)?, locals })
 }
 
 /// How code in function `i` reaches place `p`: a borrowed parameter
@@ -331,4 +332,21 @@ fn all_std(g: Globals, ts: [Ty]) -> bool {
 /// A list of `str` views, held as names (og_viewlist), never stored.
 fn held(g: Globals, t: Ty) -> bool {
     if g.list_elem(t) is Some(e) { e is .Str } else { false }
+}
+
+/// A function's result: owned, or a shared view (`-> ref T`). A method's
+/// view comes from `self`, as the source requires; a function's may come
+/// from any borrowed parameter, which makes callers protect them all and
+/// is at least as strict as the origins the source declares.
+fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
+    match t {
+        .Ref(r) => {
+            const (inner, mutable) = g.tables.refs[r as usize]
+            if mutable {
+                return Err("a function returning `mut ref`".to_string())
+            }
+            Ok(Returns.View(Mode.Shared, shape(g, src, inner)?, Origins.Default(method)))
+        },
+        _ => Ok(Returns.Owned(shape(g, src, t)?)),
+    }
 }

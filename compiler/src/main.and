@@ -192,6 +192,8 @@ import self.og_defer
 import self.og_closure
 import self.og_loop
 import self.og_viewlist
+import self.og_views_ok
+import self.og_viewret
 import self.og_values
 import self.og_check
 import self.og_evidence

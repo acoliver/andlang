@@ -14,6 +14,7 @@ import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_values.{literal_only, default_value, put}
 import self.og_match.{view_reads}
 import self.og_closure.{call_closure}
+import self.og_viewret.{view_print}
 import self.og_flow.{Dest}
 
 /// Stores the value of `e` to `a`. A fresh local takes a struct, tuple
@@ -167,6 +168,15 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
                 }
             },
             None => {
+                if viewed_call(b, e) is Some(c) {
+                    // The view ends here; the source still reads it when it prints.
+                    if text {
+                        return Err("a formatted view after a `String` place or another view".to_string())
+                    }
+                    view_print(g, src, mut f, b, c, mut code)?
+                    text = true
+                    continue
+                }
                 if !(x.ty is .Int(_) || x.ty is .Bool) {
                     return Err("a formatted value computed as `{g.ty_name(src, x.ty)}`".to_string())
                 }
@@ -406,4 +416,13 @@ pub fn str_call(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: List
         first.push(Argument.Lend(clone_access(acc)))
     }
     operator(g, src, mut f, b, rest, take first)
+}
+
+/// The call returning a view that a printed part `e` reads (`*call`).
+fn viewed_call(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Deref(c) => if b.exprs.get(c).ty is .Ref(_) { Some(c) } else { None },
+        _ => None,
+    }
 }
