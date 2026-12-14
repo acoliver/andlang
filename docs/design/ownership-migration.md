@@ -142,6 +142,14 @@ These choices fix the shape of the candidate.
   computed by then, and nothing after reads a name. Otherwise a name used only on a branch not taken
   would still watch a local the return retires. A name a `defer` uses,
   and an exclusive closure name, are left to end as before.
+- `a && b` and `a || b` whose operands have effects, as an `if`
+  condition or a value sent to a local, a `const` or a return
+  (`og_logic`): `b` runs only when `a` does not decide the result, so the
+  operator is a branch. `a` is stored to a fresh temporary, a test of it
+  skips or runs `b` in a region of its own storing over it, and the
+  paths join. A name `a` uses last ends before `b` runs; one used by `b`
+  or by the `if`'s blocks stays. Inside other expressions, and as a
+  `while` condition, such an operator is still refused.
 - `for x in xs` over the shared elements of a list, array or slice
   place (`og_foreach`): `x` is frozen (below), a slot of its own. If
   `xs` is reached through a shared parameter or a frozen local it cannot

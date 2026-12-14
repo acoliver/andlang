@@ -16,6 +16,7 @@ import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
 import self.og_views.{store_into, name_bind, bare, fresh, outlives}
 import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
+import self.og_logic.{effectful_logic, logic, logic_temp}
 import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place}
 
 /// Where a value goes: nowhere, a place (fresh: a new local), or a name.
@@ -49,6 +50,7 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
         .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code)? is None),
         .CallValue(c, args) => call_closure(g, src, mut f, b, c, args, take d, mut code)?,
         .Loop(id, body) => loop_expr(g, src, mut f, b, id, body, take d, mut code)?,
+        .Binary(_, _, _) if effectful_logic(b, e) => return logic(g, src, mut f, b, take d, e, mut code),
         _ => match take d {
             .Drop => return effect(g, src, mut f, b, e, mut code),
             .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,
@@ -122,7 +124,7 @@ fn block_body(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take
 }
 
 /// A `match` arm's body in a region of its own, like a block's.
-fn branch(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
+pub fn branch(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
     ref x = b.exprs.get(e)
     if x.kind is .Block(blk) {
         return inner_block(g, src, mut f, b, blk, take d, bind, mut code)
@@ -155,7 +157,19 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
             bind = Binding.Is(c)
             is_test(g, src, mut f, b, s, pat)?
         },
-        _ => expr(g, src, mut f, b, c, true)?,
+        _ => if effectful_logic(b, c) {
+            var keep = List[u32].new()
+            block_uses(b, t, mut keep)
+            if els is Some(x) {
+                block_uses(b, x, mut keep)
+            }
+            match logic_temp(g, src, mut f, b, c, keep[..], mut code)? {
+                Some(t) => Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() }))),
+                None => return Ok(()),
+            }
+        } else {
+            expr(g, src, mut f, b, c, true)?
+        },
     }
     bare(mut f, mut code)?
     const at = code.len()

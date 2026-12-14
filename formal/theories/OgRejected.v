@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -143,4 +143,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `wipe(mut ds)` inside loops over `ds`. *)
 Example for_each_mut :
   only_at OgForEachMut.g OgForEachMut.own OgForEachMut.ph OgForEachMut.evidence 1 27 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `wipe(mut s)` in an `&&` while the `if` block still prints `w`. *)
+Example logic :
+  only_at OgLogicBad.g OgLogicBad.own OgLogicBad.ph OgLogicBad.evidence 2 19 = true.
 Proof. vm_compute. reflexivity. Qed.

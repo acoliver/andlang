@@ -277,6 +277,9 @@ theories/OgReturnAfter.v
 theories/OgForEach.v
 theories/OgForEachMut.v
 theories/OgForEachShared.v
+theories/OgLogic.v
+theories/OgLogicBad.v
+theories/OgLogicCalls.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

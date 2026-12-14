@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgLogicCalls.v: `&&` and
+// `||` of calls, as a returned value, a `const` and an `if` condition.
+// The candidate and Rocq's validate10 accept it.
+fn big(n: i64) -> bool {
+    n > 3
+}
+
+fn odd(n: i64) -> bool {
+    n % 2 == 1
+}
+
+fn both(n: i64) -> bool {
+    big(n) && odd(n)
+}
+
+fn main() {
+    const k = 5
+    const either = big(k) || odd(k)
+    var c = 0
+    if big(k) && odd(k) || k == 2 {
+        c = 1
+    }
+    if !either {
+        c = 2
+    }
+    println("{c} {both(k)}")
+}

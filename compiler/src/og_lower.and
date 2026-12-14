@@ -512,7 +512,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
         .StrCall(_, args) => str_call(g, src, mut f, b, x.ty, args),
         .Binary(op, l, r) => {
             if (op is .And || op is .Or) && !(pure(b, l) && pure(b, r)) {
-                return Err("a `&&` or `||` with an operand that has effects".to_string())
+                return Err("a `&&` or `||` with an operand that has effects, inside an expression".to_string())
             }
             var both = List[Id[Expr]].new()
             both.push(l)

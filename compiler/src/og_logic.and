@@ -1,0 +1,109 @@
+// `a && b` and `a || b` whose operands have effects, in the ownership
+// graph lowering (og_lower): `b` runs only when `a` does not decide the
+// result, so the operator is lowered as a branch. The result goes to a
+// fresh temporary: `a` is stored there, a test of it either skips `b`
+// or runs `b` in a region of its own, storing its value over it, and
+// both paths join after. The value is then sent on from the temporary.
+import self.ir.{Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Place as GPlace}
+import self.og_lower.{Fn, end_names}
+import self.og_live.{add, expr_uses}
+import self.og_flow.{Dest, deliver, branch}
+import self.og_match.{Binding}
+import self.og_views.{bare, fresh}
+
+/// Whether `e` is `&&` or `||` with an operand that has effects, which
+/// the operator call of a plain expression would run unconditionally.
+pub fn effectful_logic(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(op, l, r) => (op is .And || op is .Or) && !(plain(b, l) && plain(b, r)),
+        _ => false,
+    }
+}
+
+fn plain(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Local(_) | .Field(_, _) | .Index(_, _) => true,
+        .Unary(op, y) => !(op is .Deref) && plain(b, y),
+        .Binary(_, l, r) => plain(b, l) && plain(b, r),
+        _ => false,
+    }
+}
+
+/// Lowers `e`, an effectful `&&` or `||`, into a fresh temporary: its
+/// slot, or None if every path returned. The names `keep` are used later
+/// in the statement (an `if`'s blocks); a name `a` uses last ends after
+/// it, before `b` runs, and one `b` uses last ends at the end of `b`.
+pub fn logic_temp(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[usize?, String] {
+    ref x = b.exprs.get(e)
+    const (and, l, r) = match x.kind {
+        .Binary(op, l, r) => (op is .And, l, r),
+        _ => return Err("a logical operator expected".to_string()),
+    }
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    for u in keep {
+        add(mut f.live, u)
+    }
+    var then = List[u32].new()
+    for u in f.live {
+        then.push(u)
+    }
+    var later = List[u32].new()
+    expr_uses(b, r, mut later)
+    for u in later {
+        add(mut f.live, u)
+    }
+    const t = fresh(mut f, Tree.Int(()))
+    const at0 = code.len()
+    code.push(Node.Declare(t, at0 + 1))
+    if deliver(g, src, mut f, b, Dest.Store(owner(t), true), l, mut code)? {
+        f.live = outer
+        return Ok(None)
+    }
+    bare(mut f, mut code)?
+    var here = List[u32].new()
+    expr_uses(b, l, mut here)
+    end_names(f, b, here[..], f.live[..], mut code)
+    f.live = then
+    const at = code.len()
+    code.push(Node.Continue)
+    const end = branch(g, src, mut f, b, r, Dest.Store(owner(t), false), Binding.Plain, mut code)
+    f.live = outer
+    const end = end?
+    const join = code.len()
+    const sink = if and { Sink.Test(at + 1, join) } else { Sink.Test(join, at + 1) }
+    code[at] = Node.Eval(Expression.Atom(Atom.CopyInt(owner(t))), sink)
+    if end is Some(k) {
+        code[k] = Node.FallTo(join)
+    }
+    Ok(Some(t))
+}
+
+/// `e`, an effectful `&&` or `||`, with its value sent to `d`; true if
+/// every path returned.
+pub fn logic(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    const t = match logic_temp(g, src, mut f, b, e, List[u32].new()[..], mut code)? {
+        Some(t) => t,
+        None => return Ok(true),
+    }
+    match take d {
+        .Drop => {},
+        .Store(a, _) => {
+            const next = code.len() + 1
+            code.push(Node.Eval(Expression.Atom(Atom.CopyInt(owner(t))), Sink.Store(take a, next)))
+        },
+        .Name(_, _) => return Err("a `str` name from a logical operator".to_string()),
+    }
+    Ok(false)
+}
+
+fn owner(t: usize) -> Access {
+    Access.Owner(GPlace { slot: t, path: List.new() })
+}
