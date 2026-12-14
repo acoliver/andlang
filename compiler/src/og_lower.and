@@ -99,11 +99,11 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
         Some(k) => k,
         None => return Err("a `main` outside the graph".to_string()),
     }
-    var f = new_fn(take index, order)
+    var f = new_fn(g, bodies, take index, order)
     finish(g, src, bodies, main, order, mut f, entry)
 }
 
-fn new_fn(take index: List[usize?], order: List[usize]) -> Fn {
+fn new_fn(g: Globals, bodies: List[Body?], take index: List[usize?], order: List[usize]) -> Fn {
     Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0,
@@ -168,8 +168,12 @@ pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
                 "instance".to_string()
             } else if !info.generics.is_empty() {
                 "template".to_string()
+            } else if descriptor(g, src, i, b) is Err(why) {
+                // The first step of lower_one can refuse the signature
+                // or locals before we pay for a fresh program context.
+                "blocked: {why}"
             } else {
-                var f = new_fn(take index, order)
+                var f = new_fn(g, bodies, take index, order)
                 f.i = i
                 var code = List[Node].new()
                 const probe = lower_one(g, src, mut f, b, mut code)
