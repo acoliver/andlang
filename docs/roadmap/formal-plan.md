@@ -374,6 +374,22 @@ per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
 
+## Trust is temporary
+
+Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
+"Trusted" names a premise that has not yet been retired. It is not an
+exemption, and it applies to `std` and to the compiler as much as to
+foreign code (2.5). Each release states which of these rows are still
+premises. No report presents an unretired row as proved.
+
+| Trusted at 0.2 | Retired by | Target |
+|---|---|---|
+| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins) | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
+| `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
+| The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
+| The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |
+| Runtime host bindings (`and_rt_*`) | The trusted base of 2.5, with declared models where results depend on them | named premise at 0.9, minimised before 1.0 |
+
 ## 7. Evidence to collect beyond the lexer
 
 > **Proposed for 0.9** · [Sparquic #153](sparquic-protocols.md). Extend the two-package protocol exercise to independently specified application outcomes.
