@@ -236,5 +236,7 @@ theories/OgPairMatchArm.v
 theories/OgPairMatchArmBad.v
 theories/OgPairPattern.v
 theories/OgPairPatternBad.v
+theories/OgPairDeferOrder.v
+theories/OgPairDeferOrderBad.v
 theories/OgRuns.v
 theories/OgRejected.v

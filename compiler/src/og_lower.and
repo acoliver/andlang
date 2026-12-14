@@ -35,10 +35,11 @@ import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Des
     Passing, Returns, Job, Field, Place as GPlace}
 import self.og_types.{shape, descriptor, access, passing, field_path}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
-import self.og_live.{is_name, has, stmt_uses, stmt_binds, expr_uses, live_after}
+import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
 import self.og_match.{is_test, view_names, binds}
 import self.og_values.{literal_value, default_value}
+import self.og_defer.{defer_stmt, defer_ends}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -188,12 +189,23 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
     for u in f.live {
         later.push(u)
     }
+    // Names a defer of this block reads stay live to the block's end.
+    var deferred = List[u32].new()
     ref bl = b.blocks.get(blk)
     for i in 0..bl.stmts.len() {
-        const after = live_after(b, blk, i, later[..])
+        var after = live_after(b, blk, i, later[..])
+        for u in deferred {
+            add(mut after, u)
+        }
         f.live = List.new()
         for u in after {
             f.live.push(u)
+        }
+        if bl.stmts[i] is .Defer(d) {
+            const ends = defer_ends(b, f, d, deferred[..], later[..])
+            defer_stmt(g, src, f, b, d, ends[..], mut code)?
+            block_uses(b, d, mut deferred)
+            continue
         }
         if lower_stmt(g, src, mut f, b, bl.stmts[i], mut code)? {
             f.live = later
@@ -204,7 +216,11 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
         stmt_binds(b, bl.stmts[i], mut here)
         end_names(f, b, here[..], after[..], mut code)
     }
+    // The tail still runs before the defers: their names stay live.
     f.live = later
+    for u in deferred {
+        add(mut f.live, u)
+    }
     Ok(false)
 }
 

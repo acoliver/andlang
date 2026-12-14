@@ -56,16 +56,44 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
 /// sent to `d`, then on to the next node. The PC of its final `FallTo`,
 /// or None if every path through it returned.
 fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
+    ref bl = b.blocks.get(blk)
+    // The source delivers a block's value after its defers run; delivery
+    // here comes first, so a valued block with defers is refused.
+    if !(d is .Drop) {
+        for st in bl.stmts {
+            if st is .Defer(_) {
+                return Err("a `defer` in a block whose value is used".to_string())
+            }
+        }
+    }
     const first = code.len() + 1
     code.push(Node.Open(Boundary.Block, first))
     bind_pattern(g, src, mut f, b, bind, mut code)?
-    if statements(g, src, mut f, b, blk, mut code)? {
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    const done = block_body(g, src, mut f, b, blk, take d, mut code)?
+    f.live = outer
+    if done {
         return Ok(None)
+    }
+    end_pattern(g, b, f, bind, mut code)
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    Ok(Some(at))
+}
+
+/// The statements and tail of block `blk`, the tail delivered to `d`.
+/// Whether the block always returns.
+fn block_body(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    if statements(g, src, mut f, b, blk, mut code)? {
+        return Ok(true)
     }
     ref bl = b.blocks.get(blk)
     if bl.tail is Some(e) {
         if deliver(g, src, mut f, b, take d, e, mut code)? {
-            return Ok(None)
+            return Ok(true)
         }
         var here = List[u32].new()
         expr_uses(b, e, mut here)
@@ -73,10 +101,7 @@ fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], tak
     } else if !(d is .Drop) {
         return Err("a branch without a value".to_string())
     }
-    end_pattern(g, b, f, bind, mut code)
-    const at = code.len()
-    code.push(Node.FallTo(at + 1))
-    Ok(Some(at))
+    Ok(false)
 }
 
 /// A `match` arm's body in a region of its own, like a block's.

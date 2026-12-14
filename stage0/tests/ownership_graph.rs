@@ -61,6 +61,8 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/match_arm.bad", "OgPairMatchArmBad", "false"),
         ("cases/ownership/pattern.good", "OgPairPattern", "true"),
         ("cases/ownership/pattern.bad", "OgPairPatternBad", "false"),
+        ("cases/ownership/defer_order.good", "OgPairDeferOrder", "true"),
+        ("cases/ownership/defer_order.bad", "OgPairDeferOrderBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -103,9 +105,15 @@ fn unported_forms_are_refused() {
             "a pattern on a temporary",
         ),
         (
-            "defer",
-            "fn main() {\n    var x = 1\n    defer {\n        x = 2\n    }\n}\n",
-            "this kind of statement",
+            // The block's value would be delivered before its defers run.
+            "valued_defer",
+            "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = {\n        defer { println(v) }\n        defer { s.clear() }\n        \"literal\"\n    }\n    println(v)\n}\n",
+            "a `defer` in a block whose value is used",
+        ),
+        (
+            "defer_call",
+            "fn g() {}\nfn main() {\n    defer { g() }\n}\n",
+            "a deferred expression of this kind",
         ),
         // The graph runs no destructors.
         (

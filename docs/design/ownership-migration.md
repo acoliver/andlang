@@ -124,7 +124,17 @@ These choices fix the shape of the candidate.
   stand-in that reads the place. A plain binding copies an integer or
   `bool` into a slot of its own ([pat.bind]). Otherwise it borrows: one
   shared name per leaf of the bound part, read by printing its fields,
-  and ended after its last use or at the end of the arm. `for` over a range
+  and ended after its last use or at the end of the arm. A `defer` block
+  becomes the jobs of a Defer node, run when its region ends, later
+  defers first. Its body may print places and names, assign a literal,
+  or call a built-in with a unit result on one integer, `bool` or
+  `String` place (a `mut` place is read, then written).
+  A name a defer reads stays live to the end of the region. Unless it is
+  live after the region, it ends after the whole body of the earliest
+  such defer, which runs last. A block whose value is used may not
+  defer, since its value would be delivered before its defers run.
+  Comparing tables needs equality
+  on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range
   keeps its bound in a temporary. Unsupported forms exit 3 with their
   name.
 

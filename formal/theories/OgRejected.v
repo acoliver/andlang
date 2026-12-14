@@ -11,7 +11,7 @@ From Core0 Require Import CallGraph GraphIndex GraphForward GraphClosure GraphCa
 From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
-  OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad.
+  OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -75,4 +75,10 @@ Example pair_match_arm :
 Proof. vm_compute. reflexivity. Qed.
 Example pair_pattern :
   only_at OgPairPatternBad.g OgPairPatternBad.own OgPairPatternBad.ph OgPairPatternBad.evidence 0 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A deferred write that runs before a deferred read of a view of the
+   same String: the conflict shows where the region ends and the defers
+   run, at the function's return. *)
+Example pair_defer_order :
+  only_at OgPairDeferOrderBad.g OgPairDeferOrderBad.own OgPairDeferOrderBad.ph OgPairDeferOrderBad.evidence 0 9 = true.
 Proof. vm_compute. reflexivity. Qed.

@@ -84,11 +84,22 @@ Definition job_eqb (a b : job) :=
   | Raise, Raise => true
   | Assert x, Assert y => Bool.eqb x y
   | Hook n, Hook n' => Nat.eqb n n'
+  (* Shared-name jobs, which deferred reads of `str` views leave pending. *)
+  | Watch n q fs, Watch n' q' fs' =>
+      Nat.eqb n n' && Nat.eqb (fst q) (fst q') && path_eqb (snd q) (snd q') && path_eqb fs fs'
+  | Alias d s, Alias d' s' => Nat.eqb d d' && Nat.eqb s s'
+  | Last n, Last n' => Nat.eqb n n'
+  | Touch n, Touch n' => Nat.eqb n n'
   | _, _ => false
   end.
 Lemma job_eqb_spec a b : job_eqb a b = true -> a = b.
 Proof.
   destruct a, b; cbn; try discriminate; intro H; try reflexivity.
+  - rewrite !andb_true_iff in H. destruct H as [[[N Q] P] F].
+    apply Nat.eqb_eq in N, Q. apply path_eqb_spec in P, F. destruct anchor, anchor0. cbn in *. now subst.
+  - apply andb_true_iff in H as [D S]. apply Nat.eqb_eq in D, S. now subst.
+  - apply Nat.eqb_eq in H. now subst.
+  - apply Nat.eqb_eq in H. now subst.
   - now rewrite (expr_eqb_spec _ _ H).
   - apply andb_true_iff in H as [A E]. now rewrite (access_eqb_spec _ _ A), (expr_eqb_spec _ _ E).
   - apply Nat.eqb_eq in H. now subst.

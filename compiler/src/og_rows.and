@@ -134,6 +134,15 @@ fn job_eqb(a: Job, b: Job) -> bool {
         .Raise => b is .Raise,
         .Assert(x) => b is .Assert(y) && x == y,
         .Hook(n) => b is .Hook(m) && n == m,
+        // Shared-name jobs, which deferred reads of `str` views leave
+        // pending (GraphJobs.job_eqb).
+        .Watch(n, q, fs) => match b {
+            .Watch(n2, q2, fs2) => n == n2 && q.slot == q2.slot && path_eqb(q.path, q2.path) && path_eqb(fs, fs2),
+            _ => false,
+        },
+        .Alias(d, s2) => b is .Alias(d2, t2) && d == d2 && s2 == t2,
+        .Last(n) => b is .Last(m) && n == m,
+        .Touch(n) => b is .Touch(m) && n == m,
         _ => false,
     }
 }

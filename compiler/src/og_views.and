@@ -185,7 +185,7 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
 /// The reads printing the place `e` performs: through a pattern binding's
 /// names, through a `str` name, or of an integer, `bool` or `String`
 /// place (setting `text` for a `String`). None if `e` is not a place.
-fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut text: bool) -> Result[List[Job]?, String] {
+pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut text: bool) -> Result[List[Job]?, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
         None => return Ok(None),
