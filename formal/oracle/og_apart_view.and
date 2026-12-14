@@ -1,0 +1,47 @@
+// `andlang og` lowers this into formal/theories/OgApartView.v: a value
+// formatted from a pattern binding is lent after `mut o`. The binding
+// views a part of the owned local `q`, of a temporary scrutinee, or of
+// the shared parameter `h`, each apart from `o`, so the value
+// is computed before `o` is lent (og_views.apart). The candidate and
+// Rocq's validate10 accept it.
+enum Out { Text(String), Empty }
+
+struct Sink { count: i64 }
+
+struct Holder { out: Out }
+
+fn render(n: i64) -> Out {
+    if n > 0 {
+        var t = "v".to_string()
+        t.push_str("1")
+        return Out.Text(t)
+    }
+    Out.Empty
+}
+
+fn line(mut o: Sink, s: str) {
+    o.count += s.len() as! i64
+}
+
+fn emit(mut o: Sink, h: Holder, n: i64) {
+    var q = render(n)
+    match q {
+        .Text(c) => line(mut o, "text {c};".as_str()),
+        .Empty => line(mut o, "empty"),
+    }
+    if render(n) is .Text(c) {
+        line(mut o, "temp {c}".as_str())
+    }
+    match h.out {
+        .Text(c) => line(mut o, "held {c}".as_str()),
+        .Empty => {},
+    }
+}
+
+fn main() {
+    var o = Sink { count: 0 }
+    const h = Holder { out: render(1) }
+    emit(mut o, h, 3)
+    emit(mut o, h, 0)
+    println("{o.count}")
+}

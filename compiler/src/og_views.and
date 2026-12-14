@@ -15,7 +15,7 @@ import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
-import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, literal_value, default_value, put}
@@ -444,10 +444,46 @@ pub fn apart(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], first: CallA
         // A pattern binding that owns its value (a copy, or one moved
         // into its own slot) is a local like any other (og_types.is_view).
         if (l.pattern && is_view(g, src, b, u)) || l.kind is .Ref(_) || l.ty is .Fn(_) || (viewing && !param) || is_view_list(g, l.ty) {
-            return false
+            if !(root is Some(r) && views_apart(f, b, u, r)) || l.ty is .Fn(_) || is_view_list(g, l.ty) {
+                return false
+            }
         }
     }
     true
+}
+
+/// Whether the binding or `str` name `u` views a place disjoint from
+/// local `r`'s: a part of another owned local or of a temporary, or of a
+/// parameter other than `r` (an exclusive parameter grant is disjoint
+/// from every other parameter). Not a frozen slot, which stands for what
+/// it views.
+fn views_apart(f: Fn, b: Body, u: u32, r: u32) -> bool {
+    var anchor: Access? = None
+    if alias_of(f, u) is Some((a, _)) {
+        anchor = Some(a)
+    } else if is_name(b, u) {
+        anchor = name_source(f, u)
+    }
+    match anchor {
+        Some(.Owner(gp)) => {
+            if gp.slot == r as usize {
+                return false
+            }
+            for z in f.frozen {
+                if z.slot == gp.slot {
+                    return false
+                }
+            }
+            for z in f.elems {
+                if z.slot == gp.slot {
+                    return false
+                }
+            }
+            true
+        },
+        Some(.Via(n, _)) => n != r as usize,
+        None => false,
+    }
 }
 
 /// Collects the locals `e` names, as values, moved places or places lent

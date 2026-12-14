@@ -20,7 +20,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
-  OgRefWatchBad OgRefWideBad.
+  OgRefWatchBad OgRefWideBad OgApartViewBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -290,4 +290,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `it` borrows the whole argument `bag`; `bag.n` is written while it is read later. *)
 Example ref_wide :
   only_at OgRefWideBad.g OgRefWideBad.own OgRefWideBad.ph OgRefWideBad.evidence 1 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `q` is written while the binding `c`, read by a later argument, views it. *)
+Example apart_view :
+  only_at OgApartViewBad.g OgApartViewBad.own OgApartViewBad.ph OgApartViewBad.evidence 2 23 = true.
 Proof. vm_compute. reflexivity. Qed.

@@ -339,6 +339,9 @@ theories/OgNeverBad.v
 theories/OgRefWatch.v
 theories/OgRefWatchBad.v
 theories/OgRefWideBad.v
+theories/OgApartView.v
+theories/OgApartViewBad.v
+theories/OgFrozenSlots.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

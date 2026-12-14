@@ -174,8 +174,10 @@ These choices fix the shape of the candidate.
   owned argument, unless it only reads or moves plain owned locals no
   other argument names, or the only earlier argument is a `mut` one and
   nothing it runs names that argument's local or any view, name,
-  reference, closure or borrowing pattern binding, or holds a block. Two kinds of
-  view are exempt: a shared parameter's view is of the caller's place,
+  reference, closure or borrowing pattern binding, or holds a block. Three kinds of
+  view are exempt: a borrowing pattern binding or `str` name whose
+  recorded place is a part of another local, of a temporary or of another
+  parameter (disjoint from the `mut` argument's exclusive grant); a shared parameter's view is of the caller's place,
   disjoint from every local and from any exclusive parameter grant, and a
   frozen local (`og_frozen`, the element of a `for`) stands for a value
   that cannot change during the call or that its loop's name protects
@@ -307,7 +309,10 @@ These choices fix the shape of the candidate.
   done only at a node's top, after no `mut`, moved or computed owned
   argument (literals are allowed), except after a lone `mut` first
   argument that nothing the value runs could reach (as for built
-  values). A child loan comes first among the grant names, shifting
+  values): a pattern binding or `str` name the value reads must view a
+  part of another local, of a temporary or of another parameter (an
+  exclusive parameter grant is disjoint from every other parameter),
+  never of the `mut` argument's local or of a frozen slot. A child loan comes first among the grant names, shifting
   each earlier grant's index by one (`CallGraph` `extend`): every node
   emitted under child loans is renumbered by the loans opened before it
   (`og_shift`), and a node whose grant names cannot be renumbered is

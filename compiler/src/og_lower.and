@@ -253,9 +253,9 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
         d.locals.push(Tree.Int(()))
     }
     var shapes = List[Tree[()]].new()
+    // Both number their slots from the shapes already collected.
     f.frozen = frozen_locals(g, src, f.i, b, d.params.len() + d.locals.len(), mut shapes)
-    const at = d.params.len() + d.locals.len() + shapes.len()
-    f.elems = frozen_elems(g, src, f.i, b, at, mut shapes)
+    f.elems = frozen_elems(g, src, f.i, b, d.params.len() + d.locals.len(), mut shapes)
     for s in shapes {
         d.locals.push(clone_ty(s))
     }

@@ -115,6 +115,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_ref_watch", "OgRefWatch", "true"),
     ("oracle/og_ref_watch_bad", "OgRefWatchBad", "false"),
     ("oracle/og_ref_wide_bad", "OgRefWideBad", "false"),
+    ("oracle/og_apart_view", "OgApartView", "true"),
+    ("oracle/og_apart_view_bad", "OgApartViewBad", "false"),
+    ("oracle/og_frozen_slots", "OgFrozenSlots", "true"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -491,6 +494,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "watched_ref_print",
             "struct Item { kind: i64 }\nstruct Store { head: Item }\n\nfn item(s: Store) -> ref Item {\n    s.head\n}\n\nfn number(a: Item) -> ref i64 {\n    a.kind\n}\n\nfn main() {\n    var s = Store { head: Item { kind: 5 } }\n    const other = Item { kind: 9 }\n    const it = item(s)\n    println(\"{number(other)}\")\n    println(\"{it.kind}\")\n}\n",
             "a printed view under a watched `ref` local's loans",
+        ),
+        (
+            // `c` views a part of `o`, lent `mut` first: the formatted value
+            // cannot be computed before `o` is lent.
+            "apart_same_root",
+            "enum Out { Text(String), Empty }\n\nstruct Sink { count: i64, out: Out }\n\nfn line(mut o: Sink, s: str) {\n    o.count += s.len() as! i64\n    o.out = Out.Empty\n}\n\nfn main() {\n    var t = \"v\".to_string()\n    t.push_str(\"1\")\n    var o = Sink { count: 0, out: Out.Text(t) }\n    match o.out {\n        .Text(c) => line(mut o, \"text {c};\".as_str()),\n        .Empty => {},\n    }\n    println(\"{o.count}\")\n}\n",
+            "a computed value lent inside an expression or after a `mut` or owned argument",
         ),
         (
             // Another part would be computed after the graph ends the view.
