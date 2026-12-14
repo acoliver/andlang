@@ -247,8 +247,8 @@ These choices fix the shape of the candidate.
   write, `mut` lend or move of it in the body is a conflict. Each head
   lends `xs` to a stand-in deciding whether there is another element; an
   enumerated index is a counter. Loops over a `mut` parameter, `mut`
-  elements, temporaries, text and other iterators are refused, as are
-  `break` and `continue` in them, and a `defer` inside a loop over a
+  elements, temporaries, text and other iterators are refused, as is
+  `break` in them, and a `defer` inside a loop over a
   list of the function's own (a return would end the loop's name before
   the deferred jobs run).
 - Frozen views (`og_frozen`). A shared parameter cannot change during
@@ -341,8 +341,15 @@ These choices fix the shape of the candidate.
   once, in a function without borrowed parameters, with no part
   computed after it. Any other use of a view result is refused. A `loop` is an iteration region. A `break` delivers its
   value, then leaves, which runs the defers of the regions it unwinds.
-  A `break` that would cross a `while` or `for`, and `continue` in a
-  `loop`, are refused.
+  A `break` that would cross a `while` or `for` is refused. `continue`
+  to the innermost loop steps its counter, for a range or an enumerated
+  `for`, and leaves to the loop's head, unwinding the regions inside
+  it; `continue` to an outer loop is refused. The step comes before the
+  regions' defers, where the source steps after them: it only writes an
+  integer counter earlier, so a defer reading it may be rejected, never
+  admitted. Unwinding keeps the private names, so a view held at a
+  `continue` still protects its place at the next iteration. `panic` reads its message
+  and raises (`Raise`), so its path ends there.
   Comparing tables needs equality
   on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range
   keeps its bound in a temporary. Unsupported forms exit 3 with their

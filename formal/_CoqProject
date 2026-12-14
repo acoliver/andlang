@@ -323,6 +323,8 @@ theories/OgFrozenPushBad.v
 theories/OgHoldParams.v
 theories/OgHoldParamsBad.v
 theories/OgHeldViaBad.v
+theories/OgContinue.v
+theories/OgContinueBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

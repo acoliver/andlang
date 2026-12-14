@@ -7,13 +7,14 @@
 // (`receive`) and goes on after the loop. Delivering before the defers
 // run only starts the fresh local's protection earlier, and the defers
 // cannot reach it. A `break` must leave the innermost loop, so one out of
-// a `while` or `for` inside it is refused, as is `continue` in a `loop`.
+// a `while` or `for` inside it is refused. `continue` (`continue_stmt`)
+// goes back to the innermost loop's head.
 import self.ir.{Expr, Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Boundary, Place as GPlace}
 import self.og_lower.{Fn, Brk}
-import self.og_flow.{Dest, deliver, inner_block, loop_names, clone_dest}
+import self.og_flow.{Dest, deliver, inner_block, loop_names, clone_dest, step_counter}
 import self.og_match.{Binding}
 import self.og_views.{fresh, bare}
 
@@ -27,7 +28,7 @@ pub fn loop_expr(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, body: Id
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
     const later = loop_names(mut f, b, None, body)
-    f.loops.push(Brk { id: Some(id), dest: take d })
+    f.loops.push(Brk { id: Some(id), dest: take d, cont: Some(id), step: None })
     const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
     const _ = f.loops.pop()
     f.live = later
@@ -35,6 +36,24 @@ pub fn loop_expr(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, body: Id
         code.push(Node.Continue)
     }
     f.receive.push((head, Access.Owner(GPlace { slot, path: List.new() }), code.len()))
+    Ok(())
+}
+
+/// `continue` to the innermost loop: its counter's step, if it has one,
+/// then back to its head, leaving every region inside it. The step comes
+/// before the regions' defers, unlike the source, which only writes the
+/// counter earlier: a defer reading it may be rejected, never admitted.
+pub fn continue_stmt(mut f: Fn, id: u32, mut code: List[Node]) -> Result[(), String] {
+    const n = f.loops.len()
+    if n == 0 || !(f.loops[n - 1].cont == Some(id)) {
+        return Err("a `continue` to a loop other than the innermost".to_string())
+    }
+    bare(mut f, mut code)?
+    const step = f.loops[n - 1].step
+    if step is Some(k) {
+        step_counter(mut f, k, mut code)
+    }
+    code.push(Node.Continue)
     Ok(())
 }
 

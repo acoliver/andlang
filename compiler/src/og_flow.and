@@ -48,6 +48,8 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
         .Loop(id, body) => loop_expr(g, src, mut f, b, id, body, take d, mut code)?,
         .Is(_, _, _) | .Binary(.And, _, _) if bound_value(b, e) => chain_value(g, src, mut f, b, e, take d, mut code)?,
         .Binary(_, _, _) if effectful_logic(b, e) => return logic(g, src, mut f, b, take d, e, mut code),
+        // These never produce a value.
+        .Panic(_) | .Continue(_) | .Break(_, _) => return effect(g, src, mut f, b, e, mut code),
         _ => match take d {
             .Drop => return effect(g, src, mut f, b, e, mut code),
             .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,
@@ -308,6 +310,15 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u
     Ok(Access.Owner(GPlace { slot, path: List.new() }))
 }
 
+/// Adds one to the integer in `slot`, a loop's counter.
+pub fn step_counter(mut f: Fn, slot: usize, mut code: List[Node]) {
+    var step = List[Argument].new()
+    step.push(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+    step.push(Argument.TakeLiteral(Tree.Int(1)))
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Call(int_op(mut f, Passing.ByTake), step), Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next)))
+}
+
 /// The stand-in for an integer operation of a lent integer and one passed
 /// as `second`: equality, order, or an increment.
 pub fn int_op(mut f: Fn, second: Passing) -> usize {
@@ -349,7 +360,7 @@ pub fn loop_names(mut f: Fn, b: Body, c: Id[Expr]?, body: Id[Block]) -> List[u32
 
 /// `while c { body }`: an iteration region whose head tests `c`, runs the
 /// body and continues, or leaves the region.
-pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
     var test = expr(g, src, mut f, b, c, true)?
@@ -357,7 +368,7 @@ pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], bod
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, Some(c), body)
-    f.loops.push(Brk { id: None, dest: Dest.Drop })
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: None })
     const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
     const _ = f.loops.pop()
     const _ = r?
@@ -373,7 +384,7 @@ pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], bod
 /// fresh slot; an iteration region tests `v` against it, runs the body,
 /// steps `v` and continues. The bound's kind only changes how many
 /// iterations run, which the graph does not decide.
-pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, v: u32, lo: Id[Expr], hi: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, v: u32, lo: Id[Expr], hi: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
     if !(shape(g, src, b.locals[v as usize].ty)? is .Int(_)) {
         return Err("a `for` over a range that is not of integers".to_string())
     }
@@ -390,16 +401,12 @@ pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, v: u32, lo: Id[Exp
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, None, body)
-    f.loops.push(Brk { id: None, dest: Dest.Drop })
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: Some(v as usize) })
     const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
     const _ = f.loops.pop()
     const _ = r?
     f.live = later
-    var step = List[Argument].new()
-    step.push(Argument.Lend(Access.Owner(GPlace { slot: v as usize, path: List.new() })))
-    step.push(Argument.TakeLiteral(Tree.Int(1)))
-    const next = code.len() + 1
-    code.push(Node.Eval(Expression.Call(int_op(mut f, Passing.ByTake), step), Sink.Store(Access.Owner(counter), next)))
+    step_counter(mut f, counter.slot, mut code)
     code.push(Node.Continue)
     const exit = code.len()
     code.push(Node.FallTo(exit + 1))

@@ -18,7 +18,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
-  OgHeldViaBad.
+  OgHeldViaBad OgContinueBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -252,4 +252,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `rename(mut a)` under the held lend of `a`, renumbered past the child loan. *)
 Example held_via :
   only_at OgHeldViaBad.g OgHeldViaBad.own OgHeldViaBad.ph OgHeldViaBad.evidence 2 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A view kept across a `continue` meets the next iteration's write. *)
+Example continue_view :
+  only_at OgContinueBad.g OgContinueBad.own OgContinueBad.ph OgContinueBad.evidence 0 15 = true.
 Proof. vm_compute. reflexivity. Qed.
