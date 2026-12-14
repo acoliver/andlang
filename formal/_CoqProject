@@ -308,3 +308,5 @@ theories/OgRuns.v
 theories/OgNoTable.v
 theories/OgNoTableAssumptions.v
 theories/OgRejected.v
+theories/OgViewConflict.v
+theories/OgViewConflictAssumptions.v
