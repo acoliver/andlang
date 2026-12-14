@@ -25,6 +25,8 @@ import std.process.{Command}
 import std.process
 import std.path
 import std.fs
+import self.og_lower.{lower_program}
+import self.og_rocq
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
 /// An unsupported declaration (E0200) among the modules stops it there.
@@ -355,7 +357,7 @@ fn apply_file_fixes(format: Format, disk: str, shown: str, text: str, mut fixes:
 }
 
 /// The checker, move checking and the borrow check, as every command but
-/// `ir` and `flow` runs them (stage0's `check_ownership`): the main
+/// `ir`, `flow` and `og` runs them (stage0's `check_ownership`): the main
 /// function, or the exit status after reporting errors.
 pub fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[u32, i32] {
     var fns = String.new()
@@ -409,24 +411,41 @@ pub fn flow_command(o: Options) -> i32 {
     0
 }
 
+/// Runs `andlang og FILE`: the program's ownership graph, lowered from
+/// the checked bodies before move checking (og_lower), as the Rocq term
+/// of `formal/theories/CallGraph.v`. Exit status 3 names the first form
+/// the lowering does not handle yet.
+pub fn og_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    var fns = String.new()
+    const main = match elaborated(mut g, src, mut bodies, mut fns) {
+        Ok(m) => m,
+        Err(status) => return status,
+    }
+    match lower_program(g, src, bodies, main) {
+        Ok(l) => {
+            var out = String.new()
+            og_rocq.program(l.program, mut out)
+            println(out)
+            0
+        },
+        Err(why) => {
+            eprintln("not yet ported: {why}")
+            3
+        },
+    }
+}
+
 /// Checks the program and runs move checking on every body, keeping the
 /// bodies, and with `dump` adds each function's IR to `fns`. Returns
 /// `main`, or the exit status after reporting why not.
 fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut fns: String) -> Result[u32, i32] {
-    g = check_types(src)
-    if g.stopped || g.has_code("X0001") {
-        return Err(report(g, src))
-    }
-    const main = check_decls(mut g, src)
-    if g.has_code("X0001") {
-        return Err(report(g, src))
-    }
-    if check_bodies(mut g, src, true, mut bodies, mut fns) is Some(status) {
-        return Err(status)
-    }
-    if main is None || g.has_errors() {
-        return Err(report(g, src))
-    }
+    const main = elaborated(mut g, src, mut bodies, mut fns)?
     // As in stage0, after every body is checked: the drops of the
     // instances bodies add are known.
     for i in 0..bodies.len() {
@@ -444,6 +463,27 @@ fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut
         }
     }
     if g.has_errors() {
+        return Err(report(g, src))
+    }
+    Ok(main)
+}
+
+/// Checks the program and keeps every finished body, before move
+/// checking annotates them; `fns` receives what `check_bodies` adds.
+/// Returns `main`, or the exit status after reporting why not.
+fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: String) -> Result[u32, i32] {
+    g = check_types(src)
+    if g.stopped || g.has_code("X0001") {
+        return Err(report(g, src))
+    }
+    const main = check_decls(mut g, src)
+    if g.has_code("X0001") {
+        return Err(report(g, src))
+    }
+    if check_bodies(mut g, src, true, mut bodies, mut fns) is Some(status) {
+        return Err(status)
+    }
+    if main is None || g.has_errors() {
         return Err(report(g, src))
     }
     Ok(main.unwrap())

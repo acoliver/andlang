@@ -1,0 +1,109 @@
+// Types, places and signatures of the checked program as the ownership
+// graph shapes them (og_graph). An integer or `bool` is an integer leaf;
+// `()` is a unit leaf; `String` is an opaque owned unit leaf, which models
+// who owns the text and not its contents or destructor; a struct is the
+// right-nested binary record of its fields in declaration order, a
+// one-field struct is its field and an empty one is unit. A struct with a
+// destructor of its own is refused, since the graph runs no destructors;
+// so is any other type, so no form is shaped approximately.
+import self.types.{Ty}
+import self.ast.{ParamMode}
+import self.ir.{Place, Proj, Root}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Place as GPlace}
+
+/// The shape of a value of type `t`.
+pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    match t {
+        .Int(_) | .Bool => Ok(Tree.Int(())),
+        .Unit | .String => Ok(Tree.Unit(())),
+        .Struct(s) => {
+            if g.structs[s as usize].drop_fn is Some(_) {
+                return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+            }
+            fields_shape(g, src, s, 0)
+        },
+        _ => Err("a value of type `{g.ty_name(src, t)}`".to_string()),
+    }
+}
+
+/// The shape of the fields of struct `s` from field `from` on.
+fn fields_shape(g: Globals, src: Sources, s: u32, from: usize) -> Result[Tree[()], String] {
+    const n = g.structs[s as usize].fields.len()
+    if n == 0 {
+        return Ok(Tree.Unit(()))
+    }
+    var here = shape(g, src, g.structs[s as usize].fields[from].ty)?
+    if from + 1 == n {
+        return Ok(here)
+    }
+    var rest = fields_shape(g, src, s, from + 1)?
+    Ok(Tree.Record(Box.new(take here), Box.new(take rest)))
+}
+
+/// Appends the path of field `i` of struct `s` to `path`: `i` steps
+/// right, then left unless it is the last field.
+pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
+    const n = g.structs[s as usize].fields.len()
+    for _ in 0..i {
+        path.push(Field.Snd)
+    }
+    if (i as usize) + 1 < n {
+        path.push(Field.Fst)
+    }
+}
+
+pub fn passing(m: ParamMode) -> Passing {
+    match m {
+        .Borrow => Passing.ByBorrow,
+        .Mut => Passing.ByMut,
+        .Take => Passing.ByTake,
+    }
+}
+
+/// The descriptor of function `i` with body `b`: its parameters, owned
+/// result and the shapes of the locals after the parameters.
+pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
+    ref sig = g.sigs[i]
+    var params = List[(Passing, Tree[()])].new()
+    for p in sig.params {
+        params.push((passing(p.mode), shape(g, src, p.ty)?))
+    }
+    var locals = List[Tree[()]].new()
+    for k in sig.params.len()..b.locals.len() {
+        locals.push(shape(g, src, b.locals[k].ty)?)
+    }
+    Ok(Descriptor { params, returns: Returns.Owned(shape(g, src, sig.ret)?), locals })
+}
+
+/// How code in function `i` reaches place `p`: a borrowed parameter
+/// through its grant (`Via`, named by parameter position), anything else
+/// through its owner. With the place's type.
+pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(Access, Ty), String] {
+    const id = match p.root {
+        .Local(l) => l,
+        .Static(_) => return Err("a static".to_string()),
+    }
+    var ty = b.locals[id as usize].ty
+    var path = List[Field].new()
+    for pr in p.path {
+        match pr {
+            .Field(f) => {
+                const s = match ty {
+                    .Struct(s) => s,
+                    _ => return Err("a field of a non-struct".to_string()),
+                }
+                field_path(g, s, f, mut path)
+                ty = g.structs[s as usize].fields[f as usize].ty
+            },
+            .Index(_, _) => return Err("an indexed place".to_string()),
+            .Deref => return Err("a dereferenced place".to_string()),
+        }
+    }
+    ref params = g.sigs[i].params
+    if (id as usize) < params.len() && !(params[id as usize].mode is .Take) {
+        return Ok((Access.Via(id as usize, path), ty))
+    }
+    Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
+}

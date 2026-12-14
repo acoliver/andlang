@@ -143,7 +143,7 @@ import self.emit_match
 import self.emit_for
 import self.emit_closure
 import self.emit_unit
-import self.check_main.{types_command, decls_command, ir_command, flow_command, check_command, emit_c_command, exec_command}
+import self.check_main.{types_command, decls_command, ir_command, flow_command, og_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
 import self.emit_split
 import self.core
@@ -176,9 +176,11 @@ import self.suggest
 import self.interp_main.{interp_command, interp_test_command}
 import self.facts.{facts_command}
 import self.og_graph
+import self.og_types
+import self.og_lower
 import self.og_rocq
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -273,6 +275,7 @@ fn main() {
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
+        "og" => og_command(o),
         "check" => check_command(o),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),

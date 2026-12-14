@@ -1,0 +1,33 @@
+// Lowered by `andlang og` into formal/theories/OgSample1.v, which Rocq
+// runs on the graph machine (docs/design/ownership-migration.md).
+struct Pair { a: i64, b: i64 }
+
+struct Trio { x: i64, y: i64, z: i64 }
+
+fn bump(mut p: Pair, take n: i64) -> i64 {
+    p.b = n
+    return 3
+}
+
+fn first(p: Pair) -> i64 { p.a }
+
+fn seven() -> i64 { 7 }
+
+fn last(s: Trio, t: Trio) -> i64 { t.z }
+
+fn eat(take q: Pair) -> i64 { q.b }
+
+fn main() {
+    var p = Pair { a: 1, b: 2 }
+    const r = bump(mut p, seven())
+    p.a = r
+    const k = bump(mut p, 9)
+    p.b = k
+    const s = first(p)
+    p.a = s
+    const u = Trio { x: 4, y: 5, z: 6 }
+    const v = Trio { x: 7, y: 8, z: 9 }
+    p.b = last(u, v)
+    const moved = p
+    const t = eat(take moved)
+}
