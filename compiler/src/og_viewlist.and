@@ -13,7 +13,8 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Node, Job}
 import self.og_lower.{Fn, View, library_ok}
-import self.og_views.{name_bind}
+import self.og_views.{name_bind, outlives}
+import self.og_scopes.{encloses}
 
 /// Whether `t` is a library list of `str`.
 pub fn is_view_list(g: Globals, t: Ty) -> bool {
@@ -151,7 +152,9 @@ fn add_value(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, e: Id[Expr], 
     if in_loop(f, u) {
         return Err("a view added to a list of views in a loop the list outlives".to_string())
     }
+    // The list keeps the view as long as the list lives (E0614).
     if x.ty is .Str {
+        outlives(f, b, u, e)?
         const n = f.next_name
         f.next_name += 1
         name_bind(g, src, mut f, b, n as! u32, e, mut code)?
@@ -160,6 +163,9 @@ fn add_value(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, e: Id[Expr], 
     }
     if x.kind is .Local(w) {
         if is_view_list(g, x.ty) {
+            if !encloses(f.scopes, w, u) {
+                return Err("a list of views given the views of a list that may not outlive it".to_string())
+            }
             for m in names_of(f, w) {
                 const n = f.next_name
                 f.next_name += 1

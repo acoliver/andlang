@@ -11,7 +11,11 @@ import self.body.{Body}
 import self.finish_body.{children}
 
 /// Whether local `u` holds a `str`, which the graph keeps as a name.
-pub fn is_name(b: Body, u: u32) -> bool { b.locals[u as usize].ty is .Str }
+/// A `str` local other than a parameter: a name, never stored. A `str`
+/// parameter is a borrowed parameter like any other.
+pub fn is_name(b: Body, u: u32) -> bool {
+    b.locals[u as usize].ty is .Str && !(b.locals[u as usize].kind is .Param(_))
+}
 
 /// Whether liveness follows local `u`: a `str` name, or a pattern
 /// binding, which may be a set of names (og_match).

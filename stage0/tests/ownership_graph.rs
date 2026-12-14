@@ -47,6 +47,9 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_method_view", "OgMethodView", "false"),
         ("oracle/og_box_field", "OgBoxField", "false"),
         ("oracle/og_recursive_list", "OgRecursiveList", "true"),
+        ("oracle/og_str_param", "OgStrParam", "true"),
+        ("oracle/og_str_result", "OgStrResult", "true"),
+        ("oracle/og_str_name", "OgStrName", "false"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -200,6 +203,24 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "view_list_loop",
             "fn main() {\n    var s = \"abc\".to_string()\n    var vs = List[str].new()\n    var t = s.as_str()\n    for i in 0..2 {\n        vs.push(t)\n        t = \"x\"\n        println(vs[0])\n    }\n}\n",
             "a view added to a list of views in a loop the list outlives",
+        ),
+        (
+            // The name's view is of `x` on one path and of a literal on the other.
+            "str_name_two_sources",
+            "fn shout(s: str) -> usize {\n    s.len()\n}\n\nfn main() {\n    const c = true\n    var x = \"abc\".to_string()\n    const v = if c { x.as_str() } else { \"z\" }\n    println(\"{shout(v)}\")\n}\n",
+            "a `str` name whose view may be of more than one place",
+        ),
+        (
+            // E0614: `outer` would keep a view of `inner` past its block.
+            "str_name_escapes_block",
+            "fn shout(s: str) -> usize {\n    s.len()\n}\n\nfn main() {\n    var outer = \"\"\n    if true {\n        const inner = \"abc\".to_string()\n        const v = inner.as_str()\n        outer = v\n        println(\"{shout(v)} {outer}\")\n    }\n}\n",
+            "a `str` name assigned a view of a local that may not outlive it",
+        ),
+        (
+            // E0614: the list `vs` would keep a view of `inner` past its block.
+            "str_list_escapes_block",
+            "fn shout(s: str) -> usize {\n    s.len()\n}\n\nfn main() {\n    var vs = List[str].new()\n    vs.push(\"old\")\n    if true {\n        const inner = \"abc\".to_string()\n        const v = inner.as_str()\n        vs[0] = v\n        println(\"{shout(v)}\")\n        println(vs[0])\n    }\n}\n",
+            "a `str` name assigned a view of a local that may not outlive it",
         ),
         (
             // Another part would be computed after the graph ends the view.

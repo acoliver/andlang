@@ -73,25 +73,35 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             for v in g.enums[e as usize].variants {
                 var fs = List[Tree[()]].new()
                 for x in v.fields {
-                    fs.push(shape_in(g, src, x.ty, mut seen)?)
+                    fs.push(part_shape(g, src, x.ty, mut seen)?)
                 }
                 payloads.push(nest(take fs))
             }
             Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
         },
         .Boxed(x) => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
+        // A fixed array is an opaque leaf like a list.
+        .Array(a) => {
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            owning(g, src, t, g.tables.arrays[a as usize].0, mut seen)
+        },
         _ => Err("a value of type `{g.ty_name(src, t)}`".to_string()),
     }
 }
 
-/// The type of a list element at a literal index, or of the value a box
-/// owns: both collapse to the list or box.
+/// The type of a list or array element at a literal index, or of the
+/// value a box owns: each collapses to the list, array or box.
 fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
     match pr {
         .Index(i, _) => {
             ref ix = b.exprs.get(i)
             if !(ix.kind is .Int(_)) {
                 return Err("a place indexed by a computed value".to_string())
+            }
+            if ty is .Array(a) {
+                return Ok(g.tables.arrays[a as usize].0)
             }
             match g.list_elem(ty) {
                 Some(e) => Ok(e),
@@ -208,13 +218,23 @@ pub fn is_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
     (l.pattern && !g.ir_is_copy(src, l.ty)) || l.kind is .Ref(_)
 }
 
+/// The shape of a field or payload of a struct or enum that is not
+/// scoped: a `str` there is a `ref(static) str`, a view of text that is
+/// never freed, so an opaque leaf like any copied scalar.
+fn part_shape(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    if t is .Str {
+        return Ok(Tree.Int(()))
+    }
+    shape_in(g, src, t, mut seen)
+}
+
 /// The shape of the fields of struct `s` from field `from` on.
 fn fields_shape(g: Globals, src: Sources, s: u32, from: usize, mut seen: List[Ty]) -> Result[Tree[()], String] {
     const n = g.structs[s as usize].fields.len()
     if n == 0 {
         return Ok(Tree.Unit(()))
     }
-    var here = shape_in(g, src, g.structs[s as usize].fields[from].ty, mut seen)?
+    var here = part_shape(g, src, g.structs[s as usize].fields[from].ty, mut seen)?
     if from + 1 == n {
         return Ok(here)
     }
@@ -234,6 +254,18 @@ pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
     }
 }
 
+/// A parameter's passing and shape. A `str` parameter borrows the text
+/// it views, an opaque leaf; the caller lends the place the view is of.
+pub fn param_shape(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
+    if t is .Str {
+        if !(m is .Borrow) {
+            return Err("a `mut` or `take` `str` parameter".to_string())
+        }
+        return Ok((Passing.ByBorrow, Tree.Int(())))
+    }
+    Ok((passing(m), shape(g, src, t)?))
+}
+
 pub fn passing(m: ParamMode) -> Passing {
     match m {
         .Borrow => Passing.ByBorrow,
@@ -248,7 +280,7 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
     for p in sig.params {
-        params.push((passing(p.mode), shape(g, src, p.ty)?))
+        params.push(param_shape(g, src, p.mode, p.ty)?)
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {
@@ -324,6 +356,7 @@ fn held(g: Globals, t: Ty) -> bool {
 /// is at least as strict as the origins the source declares.
 fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
     match t {
+        .Str => Ok(Returns.View(Mode.Shared, Tree.Int(()), Origins.Default(method))),
         .Ref(r) => {
             const (inner, mutable) = g.tables.refs[r as usize]
             if mutable {

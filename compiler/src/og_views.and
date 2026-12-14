@@ -8,7 +8,9 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field,
     Mode, Place as GPlace}
 import self.og_types.{shape, access, field_path, index_path, variant_path}
-import self.og_facts.{clone_access, clone_value}
+import self.og_facts.{clone_access, clone_value, clone_place}
+import self.og_rows.{access_eqb}
+import self.og_scopes.{encloses}
 import self.og_live.{is_name}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_values.{literal_only, default_value, put}
@@ -119,6 +121,7 @@ pub fn name_bind(g: Globals, src: Sources, mut f: Fn, b: Body, v: u32, e: Id[Exp
         },
         _ => return Err("a `str` from this kind of expression".to_string()),
     }
+    record_source(mut f, b, v, job)
     const next = code.len() + 1
     code.push(Node.Perform(job, next))
     Ok(())
@@ -218,10 +221,11 @@ pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut te
         }
     }
     const (a, ty) = access(g, src, f.i, b, p)?
-    if !(ty is .Int(_) || ty is .Bool || ty is .String) {
+    // A `str` here is a parameter: a borrowed leaf.
+    if !(ty is .Int(_) || ty is .Bool || ty is .String || (ty is .Str && a is .Via(_, _))) {
         return Err("a formatted value of type `{g.ty_name(src, ty)}`".to_string())
     }
-    text = text || ty is .String
+    text = text || ty is .String || ty is .Str
     jobs.push(Job.Inspect(Atom.CopyInt(a)))
     Ok(Some(jobs))
 }
@@ -333,7 +337,7 @@ pub fn flush(mut f: Fn, mut code: List[Node]) {
                 const at = code.len()
                 code.push(Node.Declare(slot, at + 1))
             },
-            .Hold(_) => {},
+            .Hold(_) | .Job(_) => {},
         }
     }
     while !f.pre.is_empty() {
@@ -348,6 +352,7 @@ pub fn flush(mut f: Fn, mut code: List[Node]) {
                 const place = GPlace { slot, path: List.new() }
                 code.push(Node.Eval(value, Sink.Store(Access.Owner(place), next)))
             },
+            .Job(j) => code.push(Node.Perform(j, next)),
             .Lit(_, _) => {},
         }
     }
@@ -405,15 +410,7 @@ pub fn str_call(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: List
         if y.kind is .Str(_) {
             continue
         }
-        const p = match lent_place(b, a) {
-            Some(p) => p,
-            None => return Err("a `str` operand that is not a view of a place".to_string()),
-        }
-        const (acc, t) = access(g, src, f.i, b, p)?
-        if t is .Str {
-            return Err("a `str` operand read through a name".to_string())
-        }
-        first.push(Argument.Lend(clone_access(acc)))
+        first.push(str_lend(g, src, mut f, b, a)?)
     }
     operator(g, src, mut f, b, rest, take first)
 }
@@ -423,6 +420,114 @@ fn viewed_call(b: Body, e: Id[Expr]) -> Id[Expr]? {
     ref x = b.exprs.get(e)
     match x.kind {
         .Deref(c) => if b.exprs.get(c).ty is .Ref(_) { Some(c) } else { None },
+        .Call(_, _) => if x.ty is .Str { Some(e) } else { None },
         _ => None,
+    }
+}
+
+/// Records the place name `v` views after binding it with `job`. Only a
+/// `const` local keeps one: its bindings all come before its uses, so
+/// one place for all of them is the place at every use.
+fn record_source(mut f: Fn, b: Body, v: u32, job: Job) {
+    var source: Access? = match job {
+        .Watch(_, q, _) => Some(Access.Owner(clone_place(q))),
+        .Alias(_, u) => name_source(f, u as! u32),
+        _ => None,
+    }
+    if (v as usize) >= b.locals.len() || !(b.locals[v as usize].kind is .Const) || b.locals[v as usize].pattern {
+        source = None
+    }
+    for i in 0..f.sources.len() {
+        if f.sources[i].0 == v {
+            var same = false
+            if f.sources[i].1 is Some(a) {
+                if source is Some(c) {
+                    same = access_eqb(a, c)
+                }
+            }
+            if !same {
+                f.sources[i].1 = None
+            }
+            return
+        }
+    }
+    f.sources.push((v, source))
+}
+
+fn name_source(f: Fn, u: u32) -> Access? {
+    for s in f.sources {
+        if s.0 == u {
+            return match s.1 {
+                Some(a) => Some(clone_access(a)),
+                None => None,
+            }
+        }
+    }
+    None
+}
+
+/// A `str` value `e` lent to a borrowed parameter: the place its view is
+/// of. A literal is a view of the literal slot, `s.as_str()` of `s`, a
+/// `str` parameter of itself, and a name of its source, which the name
+/// must still be able to read (a touch, performed before the call).
+pub fn str_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Str(_) {
+        return match f.lit {
+            Some(l) => Ok(Argument.Lend(Access.Owner(GPlace { slot: l, path: List.new() }))),
+            None => Err("a `str` literal without its slot".to_string()),
+        }
+    }
+    const p = match lent_place(b, e) {
+        Some(p) => p,
+        None => return Err("a `str` argument computed by an expression".to_string()),
+    }
+    if p.root is .Local(u) {
+        if p.path.is_empty() && is_name(b, u) {
+            const acc = match name_source(f, u) {
+                Some(a) => a,
+                None => return Err("a `str` name whose view may be of more than one place".to_string()),
+            }
+            f.pre.push(Pre.Job(Job.Touch(u as usize)))
+            return Ok(Argument.Lend(acc))
+        }
+    }
+    // Otherwise a `str` place is a parameter or a field, whose type is
+    // `ref(static) str`: lending the field is stricter than its text needs.
+    const (acc, t) = access(g, src, f.i, b, p)?
+    if t is .Str && p.path.is_empty() && !(acc is .Via(_, _)) {
+        return Err("a `str` place that is not a parameter".to_string())
+    }
+    Ok(Argument.Lend(acc))
+}
+
+/// Refuses assigning to name `v` the view `e` unless what it views is
+/// declared in a block enclosing `v`'s (E0614): a local viewed by
+/// `s.as_str()` or another name. A literal or a parameter outlives it.
+pub fn outlives(f: Fn, b: Body, v: u32, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    var root: u32? = None
+    match x.kind {
+        .Local(u) => {
+            root = Some(u)
+        },
+        .Intrinsic(_, args) => {
+            if args.len() == 1 {
+                if args[0] is .Borrow(y) {
+                    if place_in(b, y) is Some(p) {
+                        if p.root is .Local(u) {
+                            root = Some(u)
+                        }
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    match root {
+        Some(u) => if (v as usize) < f.scopes.len() && encloses(f.scopes, u, v) { Ok(()) } else {
+            Err("a `str` name assigned a view of a local that may not outlive it".to_string())
+        },
+        None => Ok(()),
     }
 }

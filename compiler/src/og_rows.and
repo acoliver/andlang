@@ -89,7 +89,7 @@ pub fn clone_row(r: Row) -> Row {
     Row { pc: r.pc, facts: clone_facts(r.facts), levels: clone_levels(r.levels), names: clone_names(r.names) }
 }
 
-fn access_eqb(a: Access, b: Access) -> bool {
+pub fn access_eqb(a: Access, b: Access) -> bool {
     match a {
         .Owner(p) => match b {
             .Owner(q) => place_eqb(p, q),

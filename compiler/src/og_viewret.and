@@ -1,5 +1,5 @@
 // View results in the ownership graph lowering (og_lower): a function
-// returning `ref T` and a caller printing such a call. The callee's tail
+// returning `ref T` or `str` and a caller printing such a call. The callee's tail
 // `&p` of a borrowed parameter's part becomes `ReturnView`; the machine
 // freezes the view's origins while the frame unwinds, so a defer that
 // touches a value is rejected. The caller binds the view (`BindView`),
@@ -14,13 +14,18 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Job, Field}
 import self.og_types.{access}
 import self.og_lower.{Fn, expr, lends_params}
-import self.og_views.{bare}
+import self.og_views.{bare, lent_place}
 
 /// The tail `e` of a function returning a view.
 pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     match x.kind {
         .AddrOf(p, false) => view_of(g, src, mut f, b, p, mut code),
+        // A `str` view: a `str` parameter, or `s.as_str()` of a part of one.
+        _ if x.ty is .Str => match lent_place(b, e) {
+            Some(p) => view_of(g, src, mut f, b, p, mut code),
+            None => Err("a view returned from this kind of expression".to_string()),
+        },
         _ => Err("a view returned from this kind of expression".to_string()),
     }
 }
@@ -50,6 +55,7 @@ pub fn view_print(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut
         _ => return Err("a view from this kind of expression".to_string()),
     }
     const leaf = match x.ty {
+        .Str => true,
         .Ref(r) => {
             const t = g.tables.refs[r as usize].0
             t is .Int(_) || t is .Bool || t is .String

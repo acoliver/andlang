@@ -264,6 +264,9 @@ theories/OgViewField.v
 theories/OgMethodView.v
 theories/OgBoxField.v
 theories/OgRecursiveList.v
+theories/OgStrParam.v
+theories/OgStrResult.v
+theories/OgStrName.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

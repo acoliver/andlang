@@ -33,7 +33,7 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary,
     Passing, Returns, Job, Field, Place as GPlace}
-import self.og_types.{shape, descriptor, access, passing, field_path}
+import self.og_types.{shape, descriptor, access, passing, field_path, param_shape}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
@@ -44,8 +44,9 @@ import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns}
+import self.og_scopes.{decl_scopes}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
-import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
+import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -83,6 +84,11 @@ pub struct Fn {
     pub lists: List[(u32, usize)]
     /// Which functions a stand-in may be used for (og_trust).
     pub trusted: List[bool]
+    /// The place each `str` name views, when every binding of it views
+    /// the same one (og_views.name_bind); None when they differ.
+    pub sources: List[(u32, Access?)]
+    /// The blocks enclosing each local's declaration (og_scopes).
+    pub scopes: List[List[u32]?]
     /// Each `loop`'s region head, the temporary its breaks write and the
     /// PC after it (`CallGraph.receive`).
     pub receive: List[(usize, Access, usize)]
@@ -117,6 +123,8 @@ pub enum Pre {
     Lit(usize, Tree[i64]),
     Hold(Access),
     Compute(usize, Expression),
+    /// A job performed before the node, in order with the others.
+    Job(Job),
 }
 
 /// Whether function `i` is lowered: a concrete user function with a body.
@@ -147,7 +155,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -184,11 +192,26 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
 fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(Descriptor, usize), String] {
     var d = descriptor(g, src, f.i, b)?
     f.lit = None
+    f.sources = List.new()
+    f.scopes = decl_scopes(b)
+    var text = false
     for k in 0..b.locals.len() {
-        if (is_name(b, k as! u32) || is_view_list(g, b.locals[k].ty)) && f.lit is None {
-            f.lit = Some(b.locals.len())
-            d.locals.push(Tree.Int(()))
+        text = text || is_name(b, k as! u32) || is_view_list(g, b.locals[k].ty)
+    }
+    // A `str` literal lent to a call is a view of the literal slot too.
+    for (_, x) in b.exprs {
+        if x.kind is .Call(_, args) {
+            for a in args {
+                if a is .Borrow(y) {
+                    ref lit = b.exprs.get(y)
+                    text = text || lit.kind is .Str(_)
+                }
+            }
         }
+    }
+    if text {
+        f.lit = Some(b.locals.len())
+        d.locals.push(Tree.Int(()))
     }
     f.slots = d.params.len() + d.locals.len()
     f.temps = List.new()
@@ -298,7 +321,7 @@ fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut
     ref bl = b.blocks.get(blk)
     var value = Expression.Atom(Atom.Lit(Tree.Unit(0)))
     if bl.tail is Some(e) {
-        if b.exprs.get(e).ty is .Ref(_) {
+        if b.exprs.get(e).ty is .Ref(_) || b.exprs.get(e).ty is .Str {
             return return_view(g, src, mut f, b, e, mut code)
         }
         if b.exprs.get(e).ty is .Unit {
@@ -495,7 +518,7 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
     }
     var (a, ty) = access(g, src, f.i, b, p)?
     if g.ir_is_copy(src, ty) {
-        if ty is .Int(_) || ty is .Bool || ty is .Float(_) || ty is .Char {
+        if ty is .Int(_) || ty is .Bool || ty is .Float(_) || ty is .Char || ty is .Array(_) {
             return Ok(Expression.Atom(Atom.CopyInt(a)))
         }
         return Err("a copy of a value that is not a scalar".to_string())
@@ -540,6 +563,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     var held_back = false
     for a in args {
         var arg = match a {
+            .Borrow(e) if b.exprs.get(e).ty is .Str => str_lend(g, src, mut f, b, e)?,
             .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a
@@ -591,6 +615,7 @@ fn literal(b: Body, e: Id[Expr]) -> bool {
 
 fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[Argument, String] {
     match a {
+        .Borrow(e) if b.exprs.get(e).ty is .Str => str_lend(g, src, mut f, b, e),
         .Borrow(e) => match lent_place(b, e) {
             Some(p) => lend(g, src, mut f, b, p),
             None => temporary(g, src, mut f, b, e),
@@ -699,7 +724,7 @@ fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, St
     }
     var params = List[(Passing, Tree[()])].new()
     for p in g.sigs[callee as usize].params {
-        params.push((passing(p.mode), shape(g, src, p.ty)?))
+        params.push(param_shape(g, src, p.mode, p.ty)?)
     }
     const ret = shape(g, src, g.sigs[callee as usize].ret)?
     Ok(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }))

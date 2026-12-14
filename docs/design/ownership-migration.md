@@ -119,6 +119,20 @@ These choices fix the shape of the candidate.
   elements contain it is accepted. A `str` local
   is a private name: `s.as_str()` watches `s`, a literal watches a slot
   of its own that is never written, a copy aliases, and a read touches.
+  A `str` parameter is a borrowed parameter of an opaque leaf. A caller
+  lends the place the argument views: the literal slot, `s` for
+  `s.as_str()`, a `str` parameter itself, a field (whose type is
+  `ref(static) str`, so lending it is stricter than needed), or the
+  place a `const` name views when all its bindings view the same one;
+  the name is touched first. Since a name ends at its last use, the
+  graph does not see that a stored borrow may not outlive what it
+  borrows (E0614), so assigning to a name, or adding to a list of
+  views, a view of a local, name or list not declared in an enclosing
+  block is refused (`og_scopes`). A function
+  returning `str` returns a view
+  of a parameter, like `ref T`. A `str` field or payload of a type that
+  is not scoped is a `ref(static) str`, an opaque leaf. A fixed array is
+  an opaque leaf like a list.
   Liveness only decides where each name ends. A misplaced end can reject
   a program but never admit one. A literal lent to a borrowed parameter
   gets a temporary slot. A computed value lent to a borrowed parameter,

@@ -12,7 +12,7 @@ import self.og_types.{shape, access}
 import self.og_facts.{clone_access, clone_value}
 import self.og_live.{has, add, expr_uses, block_uses, block_decls}
 import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
-import self.og_views.{store_into, name_bind, bare, fresh}
+import self.og_views.{store_into, name_bind, bare, fresh, outlives}
 import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
 import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place}
@@ -51,7 +51,12 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
         _ => match take d {
             .Drop => return effect(g, src, mut f, b, e, mut code),
             .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,
-            .Name(v, _) => name_bind(g, src, mut f, b, v, e, mut code)?,
+            .Name(v, fresh) => {
+                if !fresh {
+                    outlives(f, b, v, e)?
+                }
+                name_bind(g, src, mut f, b, v, e, mut code)?
+            },
         },
     }
     Ok(false)
