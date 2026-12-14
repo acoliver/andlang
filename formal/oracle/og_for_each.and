@@ -1,0 +1,29 @@
+// `andlang og` lowers this into formal/theories/OgForEach.v: each `for`
+// element is a frozen slot, and a shared name watches `ds` from before
+// each loop until it ends, so the `return` from the inner loop and the
+// later `wipe(mut ds)` are fine. The candidate and Rocq's validate10
+// accept it.
+struct Diag { code: i64, msg: String }
+
+fn wipe(mut ds: List[Diag]) {
+    ds.clear()
+}
+
+fn find(k: i64) -> i64 {
+    var ds = List[Diag].new()
+    const d1 = Diag { code: 1, msg: "a".to_string() }
+    ds.push(take d1)
+    for d in ds {
+        for e in ds {
+            if d.code == k {
+                return e.code
+            }
+        }
+    }
+    wipe(mut ds)
+    0
+}
+
+fn main() {
+    println("{find(1)}")
+}

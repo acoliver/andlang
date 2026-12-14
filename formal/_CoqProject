@@ -274,6 +274,9 @@ theories/OgBranchValueBad.v
 theories/OgReturnNames.v
 theories/OgReturnLive.v
 theories/OgReturnAfter.v
+theories/OgForEach.v
+theories/OgForEachMut.v
+theories/OgForEachShared.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

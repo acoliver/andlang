@@ -250,7 +250,7 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], mut code
 
 /// The stand-in for an integer operation of a lent integer and one passed
 /// as `second`: equality, order, or an increment.
-fn int_op(mut f: Fn, second: Passing) -> usize {
+pub fn int_op(mut f: Fn, second: Passing) -> usize {
     var params = List[(Passing, Tree[()])].new()
     params.push((Passing.ByBorrow, Tree.Int(())))
     params.push((second, Tree.Int(())))
@@ -258,7 +258,7 @@ fn int_op(mut f: Fn, second: Passing) -> usize {
 }
 
 /// Declares `slot` in the current region and stores `value` there.
-fn store_fresh(slot: usize, take value: Expression, mut code: List[Node]) {
+pub fn store_fresh(slot: usize, take value: Expression, mut code: List[Node]) {
     const at = code.len()
     code.push(Node.Declare(slot, at + 1))
     code.push(Node.Eval(take value, Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), at + 2)))

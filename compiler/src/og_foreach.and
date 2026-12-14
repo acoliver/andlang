@@ -1,0 +1,102 @@
+// `for x in xs` over the elements of a list, array or slice place, in
+// the ownership graph lowering (og_lower). The element `x` is a frozen
+// local (og_frozen): a slot of its own, never written, standing for the
+// element it views. That is faithful because nothing may change `xs`
+// during the loop: a list through a shared parameter or a frozen local
+// cannot change at all, and a list of the function's own is watched by
+// a shared name from before the loop until it ends, touched at the head
+// of every iteration, so any write, `mut` lend or move of it in the body
+// is a conflict. Each head lends the list to a stand-in that decides
+// whether there is another element.
+import self.ir.{Block, IterSrc, Place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.ast.{ParamMode}
+import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Boundary, Passing, Returns, Job, Place as GPlace}
+import self.og_types.{param_shape}
+import self.og_facts.{clone_access, clone_place}
+import self.og_frozen.{faccess, slot_of, frozen_place_in}
+import self.og_lower.{Fn, Brk, stand_in}
+import self.og_flow.{Dest, inner_block, loop_names, int_op, store_fresh}
+import self.og_match.{Binding}
+
+/// `for v in it { body }`, with the index local `idx` if enumerated.
+pub fn foreach_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, idx: u32?, v: u32, it: IterSrc, body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    match it {
+        .Elems(p, false, Some(_)) => over_place(g, src, mut f, b, idx, v, p, body, mut code),
+        _ => Err("a `for` over other than the shared elements of a place".to_string()),
+    }
+}
+
+fn over_place(g: Globals, src: Sources, mut f: Fn, b: Body, idx: u32?, v: u32, p: Place, body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    if slot_of(f.frozen, v) is None {
+        return Err("a `for` element of this type".to_string())
+    }
+    const (acc, lt) = faccess(g, src, f, b, p)?
+    const lent = stand_in(mut f, Descriptor { params: one(param_shape(g, src, ParamMode.Borrow, lt)?), returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var name: usize? = None
+    if !frozen_place_in(g, f.i, b, f.frozen, p) {
+        const anchor = match acc {
+            .Owner(gp) => clone_place(gp),
+            .Via(_, _) => return Err("a `for` over a `mut` parameter's elements".to_string()),
+        }
+        const n = f.next_name
+        f.next_name += 1
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Watch(n, anchor, List.new()), next))
+        name = Some(n)
+    }
+    if idx is Some(k) {
+        store_fresh(k as usize, Expression.Atom(Atom.Lit(Tree.Int(0))), mut code)
+    }
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    if name is Some(n) {
+        code.push(Node.Perform(Job.Touch(n), head + 2))
+    }
+    const at = code.len()
+    code.push(Node.Continue)
+    iteration(g, src, mut f, b, idx, name, body, mut code)?
+    const exit = code.len()
+    if name is Some(n) {
+        code.push(Node.Perform(Job.Last(n), exit + 1))
+    }
+    const after = code.len()
+    code.push(Node.FallTo(after + 1))
+    var test = List[Argument].new()
+    test.push(Argument.Lend(clone_access(acc)))
+    code[at] = Node.Eval(Expression.Call(lent, test), Sink.Test(at + 1, exit))
+    Ok(())
+}
+
+/// The body, the index's step and the jump back to the head.
+fn iteration(g: Globals, src: Sources, mut f: Fn, b: Body, idx: u32?, name: usize?, body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    const later = loop_names(mut f, b, None, body)
+    f.loops.push(Brk { id: None, dest: Dest.Drop })
+    if name is Some(n) {
+        f.iters.push(n)
+    }
+    const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
+    if name is Some(_) {
+        const _ = f.iters.pop()
+    }
+    const _ = f.loops.pop()
+    const _ = r?
+    f.live = later
+    if idx is Some(k) {
+        const counter = GPlace { slot: k as usize, path: List.new() }
+        var step = List[Argument].new()
+        step.push(Argument.Lend(Access.Owner(GPlace { slot: k as usize, path: List.new() })))
+        step.push(Argument.TakeLiteral(Tree.Int(1)))
+        const next = code.len() + 1
+        code.push(Node.Eval(Expression.Call(int_op(mut f, Passing.ByTake), step), Sink.Store(Access.Owner(counter), next)))
+    }
+    code.push(Node.Continue)
+    Ok(())
+}
+
+fn one(take x: (Passing, Tree[()])) -> List[(Passing, Tree[()])] {
+    var l = List[(Passing, Tree[()])].new()
+    l.push(take x)
+    l
+}

@@ -48,6 +48,7 @@ import self.og_scopes.{decl_scopes}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
+import self.og_foreach.{foreach_stmt}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -101,6 +102,8 @@ pub struct Fn {
     /// Each `loop`'s region head, the temporary its breaks write and the
     /// PC after it (`CallGraph.receive`).
     pub receive: List[(usize, Access, usize)]
+    /// The names watching the lists of the `for` loops being lowered.
+    pub iters: List[usize]
 }
 
 /// A loop being lowered (og_loop): a `loop` with its id and the
@@ -164,7 +167,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false,
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -288,6 +291,11 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
             f.live.push(u)
         }
         if bl.stmts[i] is .Defer(d) {
+            // A return would end the loop's name before the deferred
+            // jobs run at unwind (og_foreach).
+            if !f.iters.is_empty() {
+                return Err("a `defer` in a `for` over a list of the function's own".to_string())
+            }
             const ends = defer_ends(b, f, d, deferred[..], later[..])
             defer_stmt(g, src, f, b, d, ends[..], mut code)?
             block_uses(b, d, mut deferred)
@@ -375,6 +383,7 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
         .If(_, _, _) | .Match(_, _, _) | .Block(_) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
         .While(_, c, body) => while_stmt(g, src, mut f, b, c, body, mut code)?,
         .For(_, v, lo, hi, _, body) => for_stmt(g, src, mut f, b, v, lo, hi, body, mut code)?,
+        .ForEach(_, idx, v, it, body) => foreach_stmt(g, src, mut f, b, idx, v, it, body, mut code)?,
         .Loop(_, _) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
         .Break(id, v) => {
             break_stmt(g, src, mut f, b, id, v, mut code)?

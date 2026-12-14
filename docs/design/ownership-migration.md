@@ -142,6 +142,19 @@ These choices fix the shape of the candidate.
   computed by then, and nothing after reads a name. Otherwise a name used only on a branch not taken
   would still watch a local the return retires. A name a `defer` uses,
   and an exclusive closure name, are left to end as before.
+- `for x in xs` over the shared elements of a list, array or slice
+  place (`og_foreach`): `x` is frozen (below), a slot of its own. If
+  `xs` is reached through a shared parameter or a frozen local it cannot
+  change at all; otherwise it must be a place of the function's own,
+  watched by a shared name from before the loop, touched at each head
+  and ended when the loop ends (or before a return inside it), so any
+  write, `mut` lend or move of it in the body is a conflict. Each head
+  lends `xs` to a stand-in deciding whether there is another element; an
+  enumerated index is a counter. Loops over a `mut` parameter, `mut`
+  elements, temporaries, text and other iterators are refused, as are
+  `break` and `continue` in them, and a `defer` inside a loop over a
+  list of the function's own (a return would end the loop's name before
+  the deferred jobs run).
 - Frozen views (`og_frozen`). A shared parameter cannot change during
   its call, so a `const` of type `ref T` returned by a call whose
   origin arguments are all shared parameters or frozen locals, and a

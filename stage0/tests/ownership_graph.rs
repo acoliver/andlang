@@ -52,6 +52,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_return_names", "OgReturnNames", "true"),
     ("oracle/og_return_live", "OgReturnLive", "false"),
     ("oracle/og_return_after", "OgReturnAfter", "true"),
+    ("oracle/og_for_each", "OgForEach", "true"),
+    ("oracle/og_for_each_mut", "OgForEachMut", "false"),
+    ("oracle/og_for_each_shared", "OgForEachShared", "true"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -254,6 +257,19 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "frozen_ref_index",
             "struct Item { a: i64, b: i64 }\n\nfn total(xs: [Item]) -> i64 {\n    var n: usize = 0\n    ref i = n\n    n = 1\n    ref it = xs[i]\n    it.a\n}\n\nfn main() {\n    var items = List[Item].new()\n    const item = Item { a: 1, b: 2 }\n    items.push(take item)\n    println(\"{total(items[..])}\")\n}\n",
             "a place indexed by a computed value",
+        ),
+        (
+            // A `mut` parameter cannot be watched by a name.
+            "for_each_mut_param",
+            "fn wipe(mut ds: List[i64]) -> i64 {\n    var t = 0\n    for x in ds {\n        t += x\n    }\n    ds.clear()\n    t\n}\n\nfn main() {\n    var ds = List[i64].new()\n    ds.push(1)\n    println(\"{wipe(mut ds)}\")\n}\n",
+            "a `for` over a `mut` parameter's elements",
+        ),
+        (
+            // The return would end the loop's name before `ds.clear()` and
+            // the read of `d` run at unwind.
+            "for_each_defer",
+            "struct Diag { code: i64, msg: String }\n\nfn find() -> i64 {\n    var ds = List[Diag].new()\n    const d1 = Diag { code: 1, msg: \"a\".to_string() }\n    ds.push(take d1)\n    for d in ds {\n        defer { println(\"{d.msg}\") }\n        defer { ds.clear() }\n        return d.code\n    }\n    0\n}\n\nfn main() {\n    println(\"{find()}\")\n}\n",
+            "a `defer` in a `for` over a list of the function's own",
         ),
         (
             // Another part would be computed after the graph ends the view.

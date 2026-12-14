@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -139,4 +139,8 @@ Example branch_value :
 Proof. vm_compute. reflexivity. Qed.
 Example return_live :
   only_at OgReturnLive.g OgReturnLive.own OgReturnLive.ph OgReturnLive.evidence 2 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `wipe(mut ds)` inside loops over `ds`. *)
+Example for_each_mut :
+  only_at OgForEachMut.g OgForEachMut.own OgForEachMut.ph OgForEachMut.evidence 1 27 = true.
 Proof. vm_compute. reflexivity. Qed.

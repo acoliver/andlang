@@ -1,0 +1,23 @@
+// `andlang og` lowers this into formal/theories/OgForEachShared.v: a `for`
+// over a shared slice parameter needs no name, as the slice cannot change
+// during the call. The candidate and Rocq's validate10 accept it.
+struct Diag { code: i64, msg: String }
+
+fn total(ds: [Diag]) -> i64 {
+    var t = 0
+    for d in ds {
+        t += d.code + d.msg.len() as! i64
+    }
+    t
+}
+
+fn main() {
+    var ds = List[Diag].new()
+    const d1 = Diag { code: 1, msg: "a".to_string() }
+    ds.push(take d1)
+    var n = 0
+    for d in ds {
+        n += d.code
+    }
+    println("{n} {total(ds[..])}")
+}

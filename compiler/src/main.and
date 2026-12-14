@@ -198,6 +198,7 @@ import self.og_trust
 import self.og_scopes
 import self.og_frozen
 import self.og_return
+import self.og_foreach
 import self.og_values
 import self.og_check
 import self.og_evidence

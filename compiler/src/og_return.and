@@ -87,6 +87,9 @@ pub fn end_all(f: Fn, b: Body, mut code: List[Node]) {
             }
         }
     }
+    for n in f.iters {
+        ns.push(n)
+    }
     for n in ns {
         const next = code.len() + 1
         code.push(Node.Perform(Job.Last(n), next))

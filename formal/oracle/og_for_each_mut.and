@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgForEachMut.v: the body
+// lends `ds` `mut` to `wipe` while the loops still iterate over it. The
+// candidate and Rocq's validate10 reject the call.
+struct Diag { code: i64, msg: String }
+
+fn wipe(mut ds: List[Diag]) {
+    ds.clear()
+}
+
+fn find(k: i64) -> i64 {
+    var ds = List[Diag].new()
+    const d1 = Diag { code: 1, msg: "a".to_string() }
+    ds.push(take d1)
+    for d in ds {
+        for e in ds {
+            if d.code == k {
+                wipe(mut ds)
+            }
+        }
+    }
+    wipe(mut ds)
+    0
+}
+
+fn main() {
+    println("{find(1)}")
+}
