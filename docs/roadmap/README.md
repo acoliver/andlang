@@ -30,6 +30,7 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 | [`v0.2-plan.md`](v0.2-plan.md) | The v0.2 plan (approved): decisions before the ownership checker, release gates, order |
 | [`formal-plan.md`](formal-plan.md) | The formal plan (D028): three judgments, evidence rules, protected intent, and the coverage matrix for #11 from v0.2 to 1.0 |
 | [`post-0.1.md`](post-0.1.md) | Milestones to the first public release (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
+| [Build conformance and results](https://github.com/acoliver/andlang-build/blob/main/docs/results/README.md) | andlang-build's checked index of measured workloads and pass/fail suites, with a status per platform and workload, and its [Cargo-equivalence table](https://github.com/acoliver/andlang-build/blob/main/docs/design/cargo-matrix.md); release rows stay "not run" until pinned reference runs (#24) |
 | [Sparquic 0.9 proposal](sparquic-target.md) | C-free application proof target and twelve component decisions for review (#143) |
 
 ## Proposed array work across milestones
