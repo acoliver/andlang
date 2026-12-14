@@ -176,7 +176,7 @@ import self.suggest
 import self.interp_main.{interp_command, interp_test_command}
 import self.facts.{facts_command}
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--test-format=json|junit] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -234,18 +234,21 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
     status
 }
 
+fn usage_error(message: str) -> Never {
+    eprintln("andlang: {message}\n\n{USAGE}\nTest report options: --test-format=json|junit")
+    process.exit(2)
+}
+
 // These commands bypass parse_options. Validate the whole list before
 // opening any file, including when the option follows a writable path.
 fn check_file_options(args: [String]) {
     for arg in args {
         const a = arg.as_str()
         if a == "--model" || a.starts_with("--model=") {
-            eprintln("andlang: `--model=libc.abs.i32` applies only to interp and core\n\n{USAGE}")
-            process.exit(2)
+            usage_error("`--model=libc.abs.i32` applies only to interp and core")
         }
         if a == "--test-format" || a.starts_with("--test-format=") {
-            eprintln("andlang: --test-format applies only to test\n\n{USAGE}")
-            process.exit(2)
+            usage_error("--test-format applies only to test")
         }
     }
 }
@@ -267,10 +270,7 @@ fn main() {
     }
     const o = match parse_options(args[1..args.len()]) {
         Ok(o) => o,
-        Err(e) => {
-            eprintln("andlang: {e}\n\n{USAGE}")
-            process.exit(2)
-        },
+        Err(e) => usage_error(e.as_str()),
     }
     process.exit(match o.command.as_str() {
         "types" => types_command(o),
