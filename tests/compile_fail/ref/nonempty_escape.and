@@ -1,0 +1,11 @@
+// spec: std.modules, own.ref.return
+// since: v0.08
+// expect-error: E0613 at 9:5
+// no-other-diagnostics
+import std.slice
+import std.slice.{NonEmpty}
+fn escape() -> NonEmpty[i32]? {
+    const xs: [i32; 1] = [1]
+    slice.nonempty(xs[..])
+}
+fn main() { const _ = escape() }

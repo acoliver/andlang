@@ -118,6 +118,16 @@ fn clone(self) -> String
 All `str` methods are available on `String` through `as_str()` and are
 callable directly on `String` values.
 
+## Checked nonempty views
+
+Import `std.slice` and call `slice.nonempty(xs)` on a shared slice.
+An empty slice returns `None`. Otherwise the result is `Some(view)`,
+where `view` is a scoped `slice.NonEmpty[T]` borrowing the original
+storage. Its field is private. The methods `first()` and `last()` each
+return `ref T`, and `as_slice()` returns the original shared slice.
+An absent element in a nonempty slice of options remains an element.
+No allocation, element copy or unchecked indexing is required.
+
 ## `List[T]`
 
 ```andlang

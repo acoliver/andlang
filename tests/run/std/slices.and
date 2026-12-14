@@ -5,7 +5,10 @@
 // `iter`, `enumerate`, `map`, `fold`, `any`, `all`, `binary_search`,
 // `to_list`, and `sort`/`sort_by` through a `mut` view), `enumerate()` as
 // a value, `std.mem.take_out` and `Option.take_out`.
+import std.slice
+
 fn main() {
+    check_nonempty()
     var xs = List[i64].new()
     for i in 0..10 {
         xs.push(i * 3 % 7)
@@ -61,4 +64,17 @@ fn main() {
     const p = o.take_out()
     const q = o.take_out()
     println("[{t}] {taken} {count} {n} {o.is_none()} {p.unwrap()} {q.is_none()}")
+}
+
+fn check_nonempty() {
+    const a: [i32; 3] = [7, 8, 9]
+    assert(slice.nonempty(a[..0]) is None)
+    const Some(one) = slice.nonempty(a[..1]) else { panic("empty") }
+    assert(one.first() == 7 && one.last() == 7)
+    const Some(all) = slice.nonempty(a[..]) else { panic("empty") }
+    assert(all.first() == 7 && all.last() == 9)
+    assert(all.as_slice().len() == 3)
+    const xs: [i32?; 1] = [None]
+    const Some(full) = slice.nonempty(xs[..]) else { panic("lost a None element") }
+    assert(full.first() is None)
 }

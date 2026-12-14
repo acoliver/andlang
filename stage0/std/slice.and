@@ -1,0 +1,19 @@
+// Shared, checked views. The descriptor is private so callers cannot
+// construct an empty view. Keep ordinary checked indexing and borrowing.
+pub scoped struct NonEmpty[T] {
+    items: [T]
+}
+
+/// The returned view borrows the same storage as the argument.
+pub pure fn nonempty[T](xs: [T]) -> NonEmpty[T]? {
+    if xs.is_empty() { return None }
+    Some(NonEmpty { items: xs })
+}
+
+impl[T] NonEmpty[T] {
+    pub pure fn first(self) -> ref T { self.items[0] }
+
+    pub pure fn last(self) -> ref T { self.items[self.items.len() - 1] }
+
+    pub pure fn as_slice(self) -> [T] { self.items }
+}

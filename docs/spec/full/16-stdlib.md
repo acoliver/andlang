@@ -23,6 +23,7 @@ otherwise, and flushed at normal exit.
 
 | Module | Contents | Profile |
 |---|---|---|
+| `std.slice` | `nonempty` validates a shared slice and returns an optional scoped `NonEmpty[T]` with `first`, `last` and `as_slice` | core |
 | `std.string` | `String`, `str` methods, `chars`, `bytes`, `split`, `trim`, `find`, `starts_with`, `parse` | core |
 | `std.collections` | `List`, `Map` (hash map, insertion-order iteration), `Set`, `Deque`, `SortedMap` | core: `List`, `Map`, `Set`; full: rest |
 | `std.fmt` | `Display`, `Debug`, `Formatter`, format specs | core |

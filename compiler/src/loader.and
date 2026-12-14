@@ -271,7 +271,7 @@ struct Modules {
 /// `package/bundled.rs`).
 fn is_bundled(name: str) -> bool {
     match name {
-        "env" | "fs" | "io" | "path" | "process" => true,
+        "env" | "fs" | "io" | "path" | "process" | "slice" => true,
         _ => false,
     }
 }
