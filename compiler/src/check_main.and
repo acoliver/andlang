@@ -26,6 +26,8 @@ import std.process
 import std.path
 import std.fs
 import self.og_lower.{lower_program}
+import self.og_graph.{Request}
+import self.og_evidence.{evidence, validate10}
 import self.og_rocq
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
@@ -412,9 +414,11 @@ pub fn flow_command(o: Options) -> i32 {
 }
 
 /// Runs `andlang og FILE`: the program's ownership graph, lowered from
-/// the checked bodies before move checking (og_lower), as the Rocq term
-/// of `formal/theories/CallGraph.v`. Exit status 3 names the first form
-/// the lowering does not handle yet.
+/// the checked bodies before move checking (og_lower), with the evidence
+/// tables the ported validator builds and its verdict, as a Rocq file
+/// asserting that `GraphApply.validate10` gives the same verdict
+/// (og_evidence, og_rocq). Exit status 3 names the first form the
+/// lowering does not handle yet.
 pub fn og_command(o: Options) -> i32 {
     const src = match program_sources(o) {
         Ok(s) => s,
@@ -429,9 +433,14 @@ pub fn og_command(o: Options) -> i32 {
     }
     match lower_program(g, src, bodies, main) {
         Ok(l) => {
-            var out = String.new()
-            og_rocq.program(l.program, mut out)
-            println(out)
+            const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
+            // The oracle records the admitting check's own answer on the
+            // printed tables; why a table did not build is only reported.
+            const (ev, why) = evidence(l.program, req, 5000)
+            if why is Some(w) {
+                eprintln("ownership: {w}")
+            }
+            print(og_rocq.oracle_file(l.program, req, ev, validate10(l.program, ev, req)))
             0
         },
         Err(why) => {

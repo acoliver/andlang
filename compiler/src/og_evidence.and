@@ -1,0 +1,183 @@
+// Evidence tables for the ownership graph: built by a worklist over the
+// ported transfer (og_check.node8), and admitted only by the ported
+// `GraphApply.validate10`, which reruns the same transfer on every row.
+// Callback evidence is not ported yet: a graph with callback nodes or a
+// non-empty callback table is rejected.
+import self.og_graph.{Tree, Passing, Returns, Descriptor, Expression, Argument, Node, Program, Row, Request, Evidence,
+    no_names, no_callbacks}
+import self.og_facts.{clone_ty, clone_facts, mark, facts_eqb}
+import self.og_atoms.{Facts}
+import self.og_scope.{Levels}
+import self.og_rows.{present, clone_row}
+import self.og_check.{Give, node8}
+
+/// `Core2Typing.entry_facts`: `take` parameters ready, lent parameters'
+/// slots and the locals empty.
+pub fn entry_facts(d: Descriptor) -> Facts {
+    var out = Facts.new()
+    for p in d.params {
+        out.push(mark(p.0 is .ByTake, clone_ty(p.1)))
+    }
+    for t in d.locals {
+        out.push(mark(false, clone_ty(t)))
+    }
+    out
+}
+
+fn give_of(d: Descriptor) -> Give {
+    match d.returns {
+        .Owned(t) => Give.Fn(Some(clone_ty(t))),
+        _ => Give.Fn(None),
+    }
+}
+
+/// The descriptor of the frame `validate10` checks main's rows in
+/// (`GraphCheck.main_d`): no parameters, no locals, result `t0`.
+pub fn main_d(t0: Tree[()]) -> Descriptor {
+    Descriptor { params: List.new(), returns: Returns.Owned(clone_ty(t0)), locals: List.new() }
+}
+
+fn start(pc: usize, take g: Facts) -> Row { Row { pc, facts: g, levels: Levels.new(), names: no_names() } }
+
+/// How building a frame's table ended: every row's node held, a row's
+/// node was rejected (its PC), or the table outgrew the budget. Only
+/// `validate10` admits; this only reports why a table may not pass.
+pub enum Built {
+    Done,
+    Rejected(usize),
+    Budget,
+}
+
+/// The rows a frame reaches from `first`, adding what each row requires.
+/// On a rejected node the table stops at that row; past `budget` rows it
+/// stops unprocessed.
+pub fn generate(p: Program, d: Descriptor, give: Give, take first: Row, budget: usize) -> (List[Row], Built) {
+    var rows = List[Row].new()
+    rows.push(take first)
+    var i = 0
+    while i < rows.len() {
+        if rows.len() > budget {
+            return (rows, Built.Budget)
+        }
+        var needs = List[Row].new()
+        if !node8(p, d, give, rows[i], mut needs) {
+            const pc = rows[i].pc
+            var upto = List[Row].new()
+            for k in 0..i + 1 {
+                upto.push(clone_row(rows[k]))
+            }
+            return (upto, Built.Rejected(pc))
+        }
+        for r in needs {
+            if !present(rows[..], r) {
+                rows.push(clone_row(r))
+            }
+        }
+        i += 1
+    }
+    (rows, Built.Done)
+}
+
+/// `GraphCallback.plain_e` with no callback receivers: every called
+/// function exists.
+fn plain_e(p: Program, e: Expression) -> bool {
+    match e {
+        .Atom(_) => true,
+        .Call(f, args) => {
+            if f >= p.functions.len() {
+                return false
+            }
+            for a in args {
+                if a is .TakeExpr(inner) && !plain_e(p, inner) {
+                    return false
+                }
+            }
+            true
+        },
+    }
+}
+
+/// `GraphCallback.cbrow` with no callback interfaces.
+fn cbrow(p: Program, pc: usize) -> bool {
+    if pc >= p.code.len() {
+        return true
+    }
+    match p.code[pc] {
+        .PassCallback(_, _, _, _, _, _) | .ApplyCallback(_, _) => false,
+        .Eval(e, _) => plain_e(p, e),
+        _ => true,
+    }
+}
+
+/// `validate9_fn` and `rows_cb` of one frame: its entry row is present and
+/// every row's node holds with all it requires present.
+fn frame_ok(p: Program, d: Descriptor, give: Give, first: Row, rows: [Row]) -> bool {
+    if !present(rows, first) {
+        return false
+    }
+    for r in rows {
+        var needs = List[Row].new()
+        if !cbrow(p, r.pc) || !node8(p, d, give, r, mut needs) {
+            return false
+        }
+        for n in needs {
+            if !present(rows, n) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// `GraphApply.validate10` for graphs without callbacks: the only
+/// admission. Acceptance implies `certified` by `validated10_certified`.
+pub fn validate10(p: Program, ev: Evidence, req: Request) -> bool {
+    if !ev.callbacks.ifc.is_empty() || !ev.callbacks.own.is_empty() || !ev.callbacks.ph.is_empty() {
+        return false
+    }
+    if ev.functions.len() != p.functions.len() {
+        return false
+    }
+    for i in 0..p.functions.len() {
+        ref d = p.functions[i].0
+        const first = start(p.functions[i].1, entry_facts(d))
+        if !frame_ok(p, d, give_of(d), first, ev.functions[i][..]) {
+            return false
+        }
+    }
+    const md = main_d(req.result)
+    const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
+    frame_ok(p, md, give, start(req.pc, clone_facts(req.start)), ev.main_rows[..])
+}
+
+fn note(b: Built, frame: str, mut why: String?) {
+    if why is None {
+        match b {
+            .Done => {},
+            .Rejected(pc) => {
+                why = Some("rejected at PC {pc} ({frame})")
+            },
+            .Budget => {
+                why = Some("the table outgrew its budget ({frame})")
+            },
+        }
+    }
+}
+
+/// The candidate's evidence for `p` with the request: a table per
+/// function and for main, and the first reason a table did not build.
+pub fn evidence(p: Program, req: Request, budget: usize) -> (Evidence, String?) {
+    var tables = List[List[Row]].new()
+    var why: String? = None
+    for i in 0..p.functions.len() {
+        ref d = p.functions[i].0
+        var (rows, built) = generate(p, d, give_of(d), start(p.functions[i].1, entry_facts(d)), budget)
+        note(built, "function {i}", mut why)
+        tables.push(take rows)
+    }
+    const md = main_d(req.result)
+    const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
+    var (main_rows, built) = generate(p, md, give, start(req.pc, clone_facts(req.start)), budget)
+    note(built, "main", mut why)
+    (Evidence { functions: tables, main_rows, callbacks: no_callbacks() }, why)
+}

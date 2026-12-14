@@ -179,6 +179,12 @@ import self.og_graph
 import self.og_types
 import self.og_lower
 import self.og_rocq
+import self.og_facts
+import self.og_scope
+import self.og_atoms
+import self.og_rows
+import self.og_check
+import self.og_evidence
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
 

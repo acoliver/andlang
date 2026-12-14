@@ -1,5 +1,6 @@
-// Lowered by `andlang og` into formal/theories/OgSample1.v, which Rocq
-// runs on the graph machine (docs/design/ownership-migration.md).
+// `andlang og` lowers this into formal/theories/OgSample1.v with the
+// evidence the candidate checker builds; Rocq confirms validate10 accepts
+// it, and OgRuns.v runs the graph (docs/design/ownership-migration.md).
 struct Pair { a: i64, b: i64 }
 
 struct Trio { x: i64, y: i64, z: i64 }

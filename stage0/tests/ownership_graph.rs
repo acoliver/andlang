@@ -23,22 +23,23 @@ fn og(file: &Path) -> Output {
         .unwrap()
 }
 
-/// formal/theories/OgSample1.v holds the lowered graph of its sample between
-/// the definition of `g` and the closing period; formal.yml runs it.
+/// Each generated Rocq file is exactly what `andlang og` prints for its
+/// source today, and states the verdict expected of it; formal.yml checks
+/// in Rocq that `validate10` gives that verdict on the printed evidence.
 #[test]
-fn checked_in_graph_is_fresh() {
+fn checked_in_oracles_are_fresh() {
     let root = fixtures::root();
-    let out = og(&root.join("formal/oracle/og_sample1.and"));
-    assert!(out.status.success(), "og failed: {}", String::from_utf8_lossy(&out.stderr));
-    let theory = std::fs::read_to_string(root.join("formal/theories/OgSample1.v")).unwrap();
-    let start = "Definition g : CallGraph.program :=\n";
-    let body = &theory[theory.find(start).expect("no definition of g") + start.len()..];
-    let body = &body[..body.find("\n.\n").expect("no end of g") + 1];
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        body,
-        "regenerate formal/theories/OgSample1.v from `andlang og formal/oracle/og_sample1.and`"
-    );
+    for (source, theory, verdict) in [("og_sample1", "OgSample1", "true"), ("og_moved", "OgMoved", "false")] {
+        let out = og(&root.join(format!("formal/oracle/{source}.and")));
+        assert!(out.status.success(), "{source}: {}", String::from_utf8_lossy(&out.stderr));
+        let printed = String::from_utf8_lossy(&out.stdout);
+        let file = std::fs::read_to_string(root.join(format!("formal/theories/{theory}.v"))).unwrap();
+        assert_eq!(
+            printed, file,
+            "regenerate formal/theories/{theory}.v from `andlang og formal/oracle/{source}.and`"
+        );
+        assert!(printed.contains(&format!("main_rows result after = {verdict}.")), "{source}: verdict");
+    }
 }
 
 /// Each program is refused with status 3 and the reason named, never lowered.
