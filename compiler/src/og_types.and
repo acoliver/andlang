@@ -1,7 +1,7 @@
 // Types, places and signatures of the checked program as the ownership
 // graph shapes them (og_graph). An integer or `bool` is an integer leaf;
-// `()` is a unit leaf; `String` is an opaque owned unit leaf, which models
-// who owns the text and not its contents or destructor; a struct is the
+// `()` is a unit leaf; `String` is an opaque owned integer leaf, which
+// models who owns the text and not its contents or destructor; a struct is the
 // right-nested binary record of its fields in declaration order, a
 // one-field struct is its field and an empty one is unit. A struct with a
 // destructor of its own is refused, since the graph runs no destructors;
@@ -17,7 +17,9 @@ import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Place a
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
     match t {
         .Int(_) | .Bool => Ok(Tree.Int(())),
-        .Unit | .String => Ok(Tree.Unit(())),
+        .Unit => Ok(Tree.Unit(())),
+        // Text is opaque: an integer leaf, so a name can read it.
+        .String => Ok(Tree.Int(())),
         .Struct(s) => {
             // A scoped struct is a borrow in the source; the graph would
             // treat it as an owned value free to escape.
@@ -77,7 +79,12 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {
-        locals.push(shape(g, src, b.locals[k].ty)?)
+        // A `str` local is a name, never stored; its slot stays empty.
+        if b.locals[k].ty is .Str {
+            locals.push(Tree.Unit(()))
+        } else {
+            locals.push(shape(g, src, b.locals[k].ty)?)
+        }
     }
     Ok(Descriptor { params, returns: Returns.Owned(shape(g, src, sig.ret)?), locals })
 }

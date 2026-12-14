@@ -30,20 +30,28 @@ fn og(file: &Path) -> Output {
 fn checked_in_oracles_are_fresh() {
     let root = fixtures::root();
     let oracles = [
-        ("og_sample1", "OgSample1", "true"),
-        ("og_moved", "OgMoved", "false"),
-        ("og_flow", "OgFlow", "true"),
-        ("og_branch_moved", "OgBranchMoved", "false"),
-        ("og_loop_moved", "OgLoopMoved", "false"),
+        ("oracle/og_sample1", "OgSample1", "true"),
+        ("oracle/og_moved", "OgMoved", "false"),
+        ("oracle/og_flow", "OgFlow", "true"),
+        ("oracle/og_branch_moved", "OgBranchMoved", "false"),
+        ("oracle/og_loop_moved", "OgLoopMoved", "false"),
+        ("cases/ownership/reassign.good", "OgPairReassign", "true"),
+        ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
+        ("cases/ownership/alias.good", "OgPairAlias", "true"),
+        ("cases/ownership/alias.bad", "OgPairAliasBad", "false"),
+        ("cases/ownership/fields.good", "OgPairFields", "true"),
+        ("cases/ownership/fields.bad", "OgPairFieldsBad", "false"),
+        ("cases/ownership/branch_gap.good", "OgPairBranchGap", "true"),
+        ("cases/ownership/branch_gap.bad", "OgPairBranchGapBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
-        let out = og(&root.join(format!("formal/oracle/{source}.and")));
+        let out = og(&root.join(format!("formal/{source}.and")));
         assert!(out.status.success(), "{source}: {}", String::from_utf8_lossy(&out.stderr));
         let printed = String::from_utf8_lossy(&out.stdout);
         let file = std::fs::read_to_string(root.join(format!("formal/theories/{theory}.v"))).unwrap();
         assert_eq!(
             printed, file,
-            "regenerate formal/theories/{theory}.v from `andlang og formal/oracle/{source}.and`"
+            "regenerate formal/theories/{theory}.v from `andlang og formal/{source}.and`"
         );
         assert!(printed.contains(&format!("main_rows result after = {verdict}.")), "{source}: verdict");
     }

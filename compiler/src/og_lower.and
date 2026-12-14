@@ -3,8 +3,13 @@
 // (docs/design/ownership-migration.md). The fragment so far: locals,
 // literals, reads of integer and `bool` places, moves of owned places,
 // assignments, calls with lent, moved, literal or nested-call arguments,
-// `return`, nested blocks, `if` statements and `while` loops. Any other
+// `return`, nested blocks, `if` and `while`, and `println`. Any other
 // form is refused with its name, never lowered approximately.
+//
+// A `str` local is a name (GraphNames): a shared view watching the place
+// it was taken from (`s.as_str()`), or, for a literal, a slot of its own
+// that is never written. Copying a `str` aliases the name, reading it
+// touches the watched place, and og_live places each name's end.
 //
 // An operator, and a call of a concrete library function, becomes a call
 // of a stand-in function with the operation's signature whose body only
@@ -20,15 +25,16 @@
 // stay with the move checker.
 // Moves are decided by the language rule, not by the move checker's
 // annotations: an explicit `take`, or a consuming use of a non-copy place.
-import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Block}
+import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Block, FmtPart}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary,
-    Passing, Returns, Place as GPlace}
-import self.og_types.{shape, descriptor, access, passing}
-import self.og_facts.{shape_eqb}
+    Passing, Returns, Job, Field, Place as GPlace}
+import self.og_types.{shape, descriptor, access, passing, field_path}
+import self.og_facts.{shape_eqb, clone_access, clone_ty, clone_value}
+import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, block_decls, live_after}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -37,13 +43,21 @@ pub struct Lowered {
 }
 
 /// One function being lowered: its index, the descriptor index of each
-/// function (None if outside the graph), and the stand-ins added so far,
-/// which are numbered from `base`.
+/// function (None if outside the graph), the stand-ins added so far,
+/// which are numbered from `base`, the names live after the statement
+/// being lowered, the slot backing `str` literals, and the temporaries:
+/// the next free slot, their shapes, and the literals waiting to be
+/// stored before the node that lends them.
 struct Fn {
     i: usize
     index: List[usize?]
     extra: List[Descriptor]
     base: usize
+    live: List[u32]
+    lit: usize?
+    slots: usize
+    temps: List[Tree[()]]
+    pre: List[(usize, Tree[i64])]
 }
 
 /// Whether function `i` is lowered: a concrete user function with a body.
@@ -70,16 +84,16 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     var functions = List[(Descriptor, usize)].new()
-    var f = Fn { i: 0, index, extra: List.new(), base: order.len() }
+    var f = Fn {
+        i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
+        slots: 0, temps: List.new(), pre: List.new(),
+    }
     for i in order {
         if bodies[i] is Some(b) {
             f.i = i
-            match descriptor(g, src, i, b) {
-                Ok(d) => functions.push((d, code.len())),
+            match lower_one(g, src, mut f, b, mut code) {
+                Ok(d) => functions.push(take d),
                 Err(why) => return Err("{why} (in function {i})"),
-            }
-            if lower_fn(g, src, mut f, b, mut code) is Err(why) {
-                return Err("{why} (in function {i})")
             }
         }
     }
@@ -100,6 +114,27 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     Ok(Lowered { program: Program { functions, code, receive }, result })
 }
 
+/// Function `f.i`'s descriptor, with the literal slot and temporaries
+/// after its locals, and its entry PC.
+fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(Descriptor, usize), String] {
+    var d = descriptor(g, src, f.i, b)?
+    f.lit = None
+    for k in 0..b.locals.len() {
+        if is_name(b, k as! u32) && f.lit is None {
+            f.lit = Some(b.locals.len())
+            d.locals.push(Tree.Int(()))
+        }
+    }
+    f.slots = d.params.len() + d.locals.len()
+    f.temps = List.new()
+    const entry = code.len()
+    lower_fn(g, src, mut f, b, mut code)?
+    for t in f.temps {
+        d.locals.push(clone_ty(t))
+    }
+    Ok((d, entry))
+}
+
 fn lower_fn(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(), String] {
     const root = match b.root {
         Some(r) => r,
@@ -107,63 +142,126 @@ fn lower_fn(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) 
     }
     const first = code.len() + 1
     code.push(Node.Open(Boundary.Block, first))
+    if f.lit is Some(l) {
+        const at = code.len()
+        code.push(Node.Declare(l, at + 1))
+        const slot = GPlace { slot: l, path: List.new() }
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Int(0))), Sink.Store(Access.Owner(slot), at + 2)))
+    }
+    f.live = List.new()
     lower_block(g, src, mut f, b, root, mut code)
+}
+
+/// The statements of `blk`, each followed by the end of the names it
+/// read or bound that nothing after it needs (`f.live` after the block);
+/// true if one returned.
+fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut code: List[Node]) -> Result[bool, String] {
+    var later = List[u32].new()
+    for u in f.live {
+        later.push(u)
+    }
+    ref bl = b.blocks.get(blk)
+    for i in 0..bl.stmts.len() {
+        const after = live_after(b, blk, i, later[..])
+        f.live = List.new()
+        for u in after {
+            f.live.push(u)
+        }
+        if lower_stmt(g, src, mut f, b, bl.stmts[i], mut code)? {
+            f.live = later
+            return Ok(true)
+        }
+        var here = List[u32].new()
+        stmt_uses(b, bl.stmts[i], mut here)
+        stmt_binds(b, bl.stmts[i], mut here)
+        end_names(here[..], after[..], mut code)
+    }
+    f.live = later
+    Ok(false)
+}
+
+/// A `Last` for each of `here` not in `live`.
+fn end_names(here: [u32], live: [u32], mut code: List[Node]) {
+    for u in here {
+        if !has(live, u) {
+            const next = code.len() + 1
+            code.push(Node.Perform(Job.Last(u as usize), next))
+        }
+    }
 }
 
 /// The statements of a function's body block, then its value returned.
 fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut code: List[Node]) -> Result[(), String] {
-    ref bl = b.blocks.get(blk)
-    for st in bl.stmts {
-        if lower_stmt(g, src, mut f, b, st, mut code)? {
-            return Ok(())
-        }
+    if statements(g, src, mut f, b, blk, mut code)? {
+        return Ok(())
     }
+    ref bl = b.blocks.get(blk)
     var value = Expression.Atom(Atom.Lit(Tree.Unit(0)))
     if bl.tail is Some(e) {
         if b.exprs.get(e).ty is .Unit {
             if effect(g, src, mut f, b, e, mut code)? {
                 return Ok(())
             }
+            var here = List[u32].new()
+            expr_uses(b, e, mut here)
+            end_names(here[..], f.live[..], mut code)
         } else {
             value = returned(g, src, mut f, b, e)?
         }
     }
+    flush(mut f, mut code)
     code.push(Node.Eval(value, Sink.Give))
     Ok(())
 }
 
 /// A block inside a function: its own region, its statements, its value
-/// discarded, then on to the next node. The PC of its final `FallTo`, or
-/// None if every path through it returned.
-fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut code: List[Node]) -> Result[usize?, String] {
+/// stored to `into` or discarded, then on to the next node. The PC of its
+/// final `FallTo`, or None if every path through it returned.
+fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], into: Access?, mut code: List[Node]) -> Result[usize?, String] {
     const first = code.len() + 1
     code.push(Node.Open(Boundary.Block, first))
-    ref bl = b.blocks.get(blk)
-    for st in bl.stmts {
-        if lower_stmt(g, src, mut f, b, st, mut code)? {
-            return Ok(None)
-        }
+    if statements(g, src, mut f, b, blk, mut code)? {
+        return Ok(None)
     }
+    ref bl = b.blocks.get(blk)
     if bl.tail is Some(e) {
-        if effect(g, src, mut f, b, e, mut code)? {
-            return Ok(None)
+        match into {
+            Some(a) => {
+                const value = expr(g, src, mut f, b, e, true)?
+                flush(mut f, mut code)
+                const next = code.len() + 1
+                code.push(Node.Eval(value, Sink.Store(clone_access(a), next)))
+            },
+            None => if effect(g, src, mut f, b, e, mut code)? { return Ok(None) },
         }
+        var here = List[u32].new()
+        expr_uses(b, e, mut here)
+        end_names(here[..], f.live[..], mut code)
+    } else if into is Some(_) {
+        return Err("a branch without a value".to_string())
     }
     const at = code.len()
     code.push(Node.FallTo(at + 1))
     Ok(Some(at))
 }
 
-/// `if c { t } else { e }` as a statement: a test of `c` into either
-/// block, both falling to the node after the statement.
-fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, mut code: List[Node]) -> Result[(), String] {
+/// `if c { t } else { e }`: a test of `c` into either block, both falling
+/// to the node after it; with `into`, each stores its value there.
+fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, into: Access?, mut code: List[Node]) -> Result[(), String] {
     var test = expr(g, src, mut f, b, c, true)?
+    flush(mut f, mut code)
     const at = code.len()
     code.push(Node.Continue)
-    const then_end = inner_block(g, src, mut f, b, t, mut code)?
+    const first: Access? = match into {
+        Some(a) => Some(clone_access(a)),
+        None => None,
+    }
+    const then_end = inner_block(g, src, mut f, b, t, first, mut code)?
     const no = code.len()
     if els is Some(e) {
-        const _ = inner_block(g, src, mut f, b, e, mut code)?
+        const _ = inner_block(g, src, mut f, b, e, into, mut code)?
+    } else if into is Some(_) {
+        return Err("an `if` value without `else`".to_string())
     }
     const join = code.len()
     code[at] = Node.Eval(take test, Sink.Test(at + 1, no))
@@ -179,9 +277,27 @@ fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: I
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
     var test = expr(g, src, mut f, b, c, true)?
+    flush(mut f, mut code)
     const at = code.len()
     code.push(Node.Continue)
-    const _ = inner_block(g, src, mut f, b, body, mut code)?
+    // Every name from outside the loop that it reads stays live through
+    // each iteration; names declared in the body are fresh each time.
+    var later = List[u32].new()
+    for u in f.live {
+        later.push(u)
+    }
+    var reads = List[u32].new()
+    expr_uses(b, c, mut reads)
+    block_uses(b, body, mut reads)
+    var fresh = List[u32].new()
+    block_decls(b, body, mut fresh)
+    for u in reads {
+        if !has(fresh[..], u) {
+            add(mut f.live, u)
+        }
+    }
+    const _ = inner_block(g, src, mut f, b, body, None, mut code)?
+    f.live = later
     code.push(Node.Continue)
     const exit = code.len()
     code.push(Node.FallTo(exit + 1))
@@ -195,18 +311,30 @@ fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: L
     ref x = b.exprs.get(e)
     match x.kind {
         .Return(_) => {
-            code.push(Node.Eval(returned(g, src, mut f, b, e)?, Sink.Give))
+            const value = returned(g, src, mut f, b, e)?
+            flush(mut f, mut code)
+            code.push(Node.Eval(value, Sink.Give))
             return Ok(true)
         },
-        .If(c, t, els) => if_stmt(g, src, mut f, b, c, t, els, mut code)?,
+        .If(c, t, els) => if_stmt(g, src, mut f, b, c, t, els, None, mut code)?,
         .While(_, c, body) => while_stmt(g, src, mut f, b, c, body, mut code)?,
-        .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, mut code)? is None),
+        .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, None, mut code)? is None),
+        .Print(_, parts) => {
+            for part in parts {
+                if print_job(g, src, f, b, part)? is Some(j) {
+                    const next = code.len() + 1
+                    code.push(Node.Perform(j, next))
+                }
+            }
+        },
         _ => {
             if !g.ir_is_copy(src, x.ty) && !(x.ty is .Unit) {
                 return Err("a discarded value that is not copy, which needs destroying".to_string())
             }
+            const value = expr(g, src, mut f, b, e, false)?
+            flush(mut f, mut code)
             const next = code.len() + 1
-            code.push(Node.Eval(expr(g, src, mut f, b, e, false)?, Sink.Ignore(next)))
+            code.push(Node.Eval(value, Sink.Ignore(next)))
         },
     }
     Ok(false)
@@ -227,16 +355,27 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
     const next = code.len() + 1
     match st {
         .Let(id, init) => {
+            if is_name(b, id) {
+                if init is Some(e) {
+                    name_bind(g, src, mut f, b, id, e, mut code)?
+                }
+                return Ok(false)
+            }
             code.push(Node.Declare(id as usize, next))
             if init is Some(e) {
-                const value = expr(g, src, mut f, b, e, true)?
                 const slot = GPlace { slot: id as usize, path: List.new() }
-                code.push(Node.Eval(value, Sink.Store(Access.Owner(slot), next + 1)))
+                store_into(g, src, mut f, b, Access.Owner(slot), e, true, mut code)?
             }
         },
         .Assign(p, e) => {
+            if p.root is .Local(l) {
+                if p.path.is_empty() && is_name(b, l) {
+                    name_bind(g, src, mut f, b, l, e, mut code)?
+                    return Ok(false)
+                }
+            }
             const (a, _) = access(g, src, f.i, b, p)?
-            code.push(Node.Eval(expr(g, src, mut f, b, e, true)?, Sink.Store(a, next)))
+            store_into(g, src, mut f, b, take a, e, false, mut code)?
         },
         .Expr(e) => return effect(g, src, mut f, b, e, mut code),
         // The target is lent before the right side runs, though the source
@@ -251,7 +390,9 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
             var rhs = List[Id[Expr]].new()
             rhs.push(e)
             const value = operator(g, src, mut f, b, rhs, take args)?
-            code.push(Node.Eval(value, Sink.Store(a, next)))
+            flush(mut f, mut code)
+            const at = code.len() + 1
+            code.push(Node.Eval(value, Sink.Store(a, at)))
         },
         _ => return Err("this kind of statement".to_string()),
     }
@@ -273,6 +414,7 @@ fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
         .Unit => Ok(Expression.Atom(Atom.Lit(Tree.Unit(0)))),
         .Take(p) => Ok(Expression.Atom(Atom.Move(owned(g, src, mut f, b, p)?))),
         .Call(callee, args) => call(g, src, mut f, b, callee, args),
+        .Intrinsic(_, args) => intrinsic(g, src, mut f, b, x.ty, args),
         .Binary(op, l, r) => {
             if (op is .And || op is .Or) && !(pure(b, l) && pure(b, r)) {
                 return Err("a `&&` or `||` with an operand that has effects".to_string())
@@ -381,7 +523,7 @@ fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[
     match a {
         .Borrow(e) => match place_in(b, e) {
             Some(p) => lend(g, src, mut f, b, p),
-            None => Err("a borrowed temporary".to_string()),
+            None => temporary(g, src, mut f, b, e),
         },
         .Mut(p, _) => lend(g, src, mut f, b, p),
         .Take(e) => take_argument(g, src, mut f, b, e),
@@ -539,4 +681,206 @@ fn default_value(t: Tree[()]) -> Tree[i64] {
             Tree.Record(Box.new(take a), Box.new(take c))
         },
     }
+}
+
+/// Stores the value of `e` to `a`. A fresh local takes a struct literal
+/// field by field, so its fields may be computed; an `if` stores from
+/// each branch.
+fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], fresh: bool, mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(c, t, els) => return if_stmt(g, src, mut f, b, c, t, els, Some(take a), mut code),
+        .Struct(s, fields) => {
+            if fresh && literal_struct(g, src, mut f, b, s, fields, 0)? is None {
+                if a is .Owner(gp) {
+                    return fieldwise(g, src, mut f, b, gp.slot, gp.path[..], s, fields, mut code)
+                }
+            }
+        },
+        _ => {},
+    }
+    const value = expr(g, src, mut f, b, e, true)?
+    flush(mut f, mut code)
+    const next = code.len() + 1
+    code.push(Node.Eval(value, Sink.Store(take a, next)))
+    Ok(())
+}
+
+/// The struct literal `s { fields }` stored into the fields of the place
+/// `slot` at `path`, one field at a time in source order.
+fn fieldwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], s: u32, fields: List[(u32, Id[Expr])], mut code: List[Node]) -> Result[(), String] {
+    const _ = shape(g, src, Ty.Struct(s))?
+    if g.structs[s as usize].fields.is_empty() {
+        const next = code.len() + 1
+        const unit = Expression.Atom(Atom.Lit(Tree.Unit(0)))
+        var at = List[Field].new()
+        for x in path {
+            at.push(x)
+        }
+        code.push(Node.Eval(unit, Sink.Store(Access.Owner(GPlace { slot, path: at }), next)))
+        return Ok(())
+    }
+    for fe in fields {
+        var at = List[Field].new()
+        for x in path {
+            at.push(x)
+        }
+        field_path(g, s, fe.0, mut at)
+        ref y = b.exprs.get(fe.1)
+        if y.kind is .Struct(s2, inner) {
+            fieldwise(g, src, mut f, b, slot, at[..], s2, inner, mut code)?
+        } else {
+            const value = expr(g, src, mut f, b, fe.1, true)?
+            flush(mut f, mut code)
+            const next = code.len() + 1
+            code.push(Node.Eval(value, Sink.Store(Access.Owner(GPlace { slot, path: at }), next)))
+        }
+    }
+    Ok(())
+}
+
+/// Binds name `v` to the `str` value of `e`: a literal watches the
+/// literal slot, `s.as_str()` watches `s`, a name is aliased.
+fn name_bind(g: Globals, src: Sources, mut f: Fn, b: Body, v: u32, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    const n = v as usize
+    const job = match x.kind {
+        .Str(_) => match f.lit {
+            Some(l) => Job.Watch(n, GPlace { slot: l, path: List.new() }, List.new()),
+            None => return Err("a `str` literal without its slot".to_string()),
+        },
+        .Local(u) => {
+            if !is_name(b, u) {
+                return Err("a `str` from a non-`str` local".to_string())
+            }
+            Job.Alias(n, u as usize)
+        },
+        .Intrinsic(name, args) => {
+            if name != "StringAsStr" || args.len() != 1 {
+                return Err("a `str` from this kind of call".to_string())
+            }
+            Job.Watch(n, viewed(g, src, f, b, args[0])?, List.new())
+        },
+        _ => return Err("a `str` from this kind of expression".to_string()),
+    }
+    const next = code.len() + 1
+    code.push(Node.Perform(job, next))
+    Ok(())
+}
+
+/// The owned place `s.as_str()` views.
+fn viewed(g: Globals, src: Sources, f: Fn, b: Body, a: CallArg) -> Result[GPlace, String] {
+    const e = match a {
+        .Borrow(e) => e,
+        _ => return Err("a `str` view of a non-place".to_string()),
+    }
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return Err("a `str` view of a temporary".to_string()),
+    }
+    var (acc, _) = access(g, src, f.i, b, p)?
+    match take acc {
+        .Owner(gp) => Ok(gp),
+        .Via(_, _) => Err("a `str` view of a borrowed parameter".to_string()),
+    }
+}
+
+/// The read a formatted value performs: through a name, or of an integer
+/// or `String` place; nothing for text and `str` literals.
+fn print_job(g: Globals, src: Sources, f: Fn, b: Body, part: FmtPart) -> Result[Job?, String] {
+    const e = match part {
+        .Text(_) => return Ok(None),
+        .Value(e) => e,
+        _ => return Err("a formatted value with a format specification".to_string()),
+    }
+    ref x = b.exprs.get(e)
+    if x.kind is .Str(_) {
+        return Ok(None)
+    }
+    if x.kind is .Local(u) {
+        if is_name(b, u) {
+            return Ok(Some(Job.Touch(u as usize)))
+        }
+    }
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return Err("a formatted value that is not a place".to_string()),
+    }
+    const (a, ty) = access(g, src, f.i, b, p)?
+    if !(ty is .Int(_) || ty is .Bool || ty is .String) {
+        return Err("a formatted value of type `{g.ty_name(src, ty)}`".to_string())
+    }
+    Ok(Some(Job.Inspect(Atom.CopyInt(a))))
+}
+
+/// A built-in function or method as a stand-in with its signature: each
+/// place argument lent as written, each `take` argument owned. A `str`
+/// literal argument has no owner and is left out.
+fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: List[CallArg]) -> Result[Expression, String] {
+    var out = List[Argument].new()
+    var params = List[(Passing, Tree[()])].new()
+    var nested = false
+    for a in args {
+        const lent: (Access, Ty)? = match a {
+            .Borrow(e) => {
+                ref y = b.exprs.get(e)
+                if y.kind is .Str(_) {
+                    None
+                } else {
+                    match place_in(b, e) {
+                        Some(p) => Some(access(g, src, f.i, b, p)?),
+                        None => return Err("a borrowed temporary".to_string()),
+                    }
+                }
+            },
+            .Mut(p, _) => Some(access(g, src, f.i, b, p)?),
+            .Take(e) => {
+                var arg = take_argument(g, src, mut f, b, e)?
+                nested = nested || arg is .TakeExpr(_)
+                params.push((Passing.ByTake, shape(g, src, b.exprs.get(e).ty)?))
+                out.push(take arg)
+                None
+            },
+            .MutView(_, _, _) => return Err("a mutable view argument".to_string()),
+        }
+        if lent is Some((acc, t)) {
+            if nested || t is .Str {
+                return Err("a lent argument after a nested call, or a lent `str`".to_string())
+            }
+            params.push((if a is .Mut(_, _) { Passing.ByMut } else { Passing.ByBorrow }, shape(g, src, t)?))
+            out.push(Argument.Lend(clone_access(acc)))
+        }
+    }
+    const ret = shape(g, src, ty)?
+    Ok(Expression.Call(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }), out))
+}
+
+/// A literal lent to a borrowed parameter: a fresh slot, stored just
+/// before the node that lends it. A literal reads nothing, so storing it
+/// early changes no ownership fact; other temporaries are refused.
+fn temporary(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    if !(x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Unit) {
+        return Err("a borrowed temporary that is not a literal".to_string())
+    }
+    const v = match expr(g, src, mut f, b, e, true)? {
+        .Atom(.Lit(v)) => v,
+        _ => return Err("a literal".to_string()),
+    }
+    const slot = f.slots
+    f.slots += 1
+    f.temps.push(shape(g, src, x.ty)?)
+    f.pre.push((slot, v))
+    Ok(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+}
+
+/// Declares and stores the waiting temporaries.
+fn flush(mut f: Fn, mut code: List[Node]) {
+    for t in f.pre {
+        const at = code.len()
+        code.push(Node.Declare(t.0, at + 1))
+        const slot = GPlace { slot: t.0, path: List.new() }
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(clone_value(t.1))), Sink.Store(Access.Owner(slot), at + 2)))
+    }
+    f.pre = List.new()
 }

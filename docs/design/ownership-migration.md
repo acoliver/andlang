@@ -98,6 +98,17 @@ These choices fix the shape of the candidate.
   interface, the application-site map and the stand-in descriptors
   (`ifc`, `own`, `ph`). [ownership-evidence.md](ownership-evidence.md)
   still describes the `validate3` prototype and is superseded on layout.
+- **Lowering abstractions.** `andlang og` gives the graph's verdict only.
+  Move checking still runs separately, and parent initialisation (E0505,
+  E0510) stays there. An operator, a built-in, or a call of a concrete
+  library function becomes a stand-in with the operation's signature.
+  This trusts the library to keep its signatures, and the library is
+  checked separately. `String` is an opaque integer leaf. A `str` local
+  is a private name: `s.as_str()` watches `s`, a literal watches a slot
+  of its own that is never written, a copy aliases, and a read touches.
+  Liveness only decides where each name ends. A misplaced end can reject
+  a program but never admit one. A literal lent to a borrowed parameter
+  gets a temporary slot. Unsupported forms exit 3 with their name.
 
 ## Compare without granting permission
 

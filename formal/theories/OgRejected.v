@@ -1,12 +1,15 @@
 (* Where each generated negative oracle is rejected. OgMoved.v,
-   OgBranchMoved.v and OgLoopMoved.v assert that validate10 rejects the
-   candidate's tables. Here, in the rejected frame, every row passes the
-   validator's node check (its successors present) except at the program
-   point of the offending move, where some row fails it. So the rejection
-   is located at that node, not at a table left incomplete elsewhere. *)
+   OgBranchMoved.v, OgLoopMoved.v and the OgPair*Bad.v files (the
+   negative ownership pairs of formal/cases/ownership) assert that
+   validate10 rejects the candidate's tables. Here, in the rejected frame,
+   every row passes the validator's node check (its successors present)
+   except at the program point of the offending operation, where some row
+   fails it. So the rejection is located at that node, not at a table
+   left incomplete elsewhere. *)
 From Stdlib Require Import List Arith Bool.
 From Core0 Require Import CallGraph GraphIndex GraphForward GraphClosure GraphCallback.
-From Core0 Require OgMoved OgBranchMoved OgLoopMoved.
+From Core0 Require OgMoved OgBranchMoved OgLoopMoved
+  OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -28,4 +31,19 @@ Proof. vm_compute. reflexivity. Qed.
 (* `eat(take p)` in the loop body, at PC 11, once p is moved. *)
 Example loop_moved :
   only_at OgLoopMoved.g OgLoopMoved.own OgLoopMoved.ph OgLoopMoved.evidence 1 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Each pair's marked conflict: the `s.clear()` (or `p.a.clear()`) call
+   while a view of the cleared place may still be read. *)
+Example pair_reassign :
+  only_at OgPairReassignBad.g OgPairReassignBad.own OgPairReassignBad.ph OgPairReassignBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_alias :
+  only_at OgPairAliasBad.g OgPairAliasBad.own OgPairAliasBad.ph OgPairAliasBad.evidence 0 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_fields :
+  only_at OgPairFieldsBad.g OgPairFieldsBad.own OgPairFieldsBad.ph OgPairFieldsBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_branch_gap :
+  only_at OgPairBranchGapBad.g OgPairBranchGapBad.own OgPairBranchGapBad.ph OgPairBranchGapBad.evidence 0 7 = true.
 Proof. vm_compute. reflexivity. Qed.

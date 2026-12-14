@@ -1,0 +1,138 @@
+// A frame's private names (formal/theories GraphNames.snm), ported: the
+// origin each named shared view watches, its path suffix, and the
+// exclusive writers. `sbind`, `schange` and `snamed` follow
+// GraphNames.v; `Origins.bind` keeps the environment in ascending name
+// order, as Origins.v does, so equal states compare equal row for row.
+import self.og_graph.{Tree, Place, Field, Atom, Access, Names, Origin}
+import self.og_facts.{clone_place, clone_path, get, ready_treeb}
+import self.og_rows.{clone_names}
+
+fn clone_origin(o: Origin) -> Origin {
+    match o {
+        .Scalar => Origin.Scalar,
+        .Loan(q) => Origin.Loan(clone_place(q)),
+    }
+}
+
+/// `Origins.lookup`.
+fn lookup(nm: Names, n: usize) -> Origin? {
+    for e in nm.env {
+        if e.0 == n {
+            return Some(clone_origin(e.1))
+        }
+    }
+    None
+}
+
+/// `Origins.bind`: `insert n o (forget n env)`.
+fn bind(env: [(usize, Origin)], n: usize, o: Origin) -> List[(usize, Origin)] {
+    var out = List[(usize, Origin)].new()
+    var placed = false
+    for e in env {
+        if e.0 != n {
+            if n < e.0 && !placed {
+                out.push((n, clone_origin(o)))
+                placed = true
+            }
+            out.push((e.0, clone_origin(e.1)))
+        }
+    }
+    if !placed {
+        out.push((n, clone_origin(o)))
+    }
+    out
+}
+
+/// `Origins.forget`.
+fn forget(env: [(usize, Origin)], n: usize) -> List[(usize, Origin)] {
+    var out = List[(usize, Origin)].new()
+    for e in env {
+        if e.0 != n {
+            out.push((e.0, clone_origin(e.1)))
+        }
+    }
+    out
+}
+
+/// `sfx`: the suffix recorded for `k`, or the empty path.
+fn sfx(sx: [(usize, List[Field])], k: usize) -> List[Field] {
+    for e in sx {
+        if e.0 == k {
+            return clone_path(e.1)
+        }
+    }
+    List.new()
+}
+
+/// `sdel`.
+fn sdel(sx: [(usize, List[Field])], n: usize) -> List[(usize, List[Field])] {
+    var out = List[(usize, List[Field])].new()
+    for e in sx {
+        if e.0 != n {
+            out.push((e.0, clone_path(e.1)))
+        }
+    }
+    out
+}
+
+/// `sput`: `(n, fs)` first, then the rest without `n`.
+fn sput(sx: [(usize, List[Field])], n: usize, take fs: List[Field]) -> List[(usize, List[Field])] {
+    var out = List[(usize, List[Field])].new()
+    out.push((n, take fs))
+    for e in sdel(sx, n) {
+        out.push((e.0, clone_path(e.1)))
+    }
+    out
+}
+
+/// `sbind`: name `n` watches `q` with suffix `fs`.
+pub fn sbind(nm: Names, n: usize, q: Place, fs: [Field]) -> Names {
+    var out = clone_names(nm)
+    out.env = bind(nm.env[..], n, Origin.Loan(clone_place(q)))
+    var path = List[Field].new()
+    for x in fs {
+        path.push(x)
+    }
+    out.suffix = sput(nm.suffix[..], n, take path)
+    out
+}
+
+/// `schange` with `AssignView dst src`: `dst` watches what `src` does;
+/// None if `src` is not bound.
+pub fn salias(nm: Names, dst: usize, src: usize) -> Names? {
+    const o = lookup(nm, src)?
+    var out = clone_names(nm)
+    out.env = bind(nm.env[..], dst, o)
+    out.suffix = sput(nm.suffix[..], dst, sfx(nm.suffix[..], src))
+    Some(out)
+}
+
+/// `schange` with `Last n`: the name ends.
+pub fn slast(nm: Names, n: usize) -> Names {
+    var out = clone_names(nm)
+    out.env = forget(nm.env[..], n)
+    out.suffix = sdel(nm.suffix[..], n)
+    out
+}
+
+/// `snamed`: the atom a read through name `n` performs.
+pub fn snamed(nm: Names, n: usize) -> Atom? {
+    match lookup(nm, n)? {
+        .Loan(q) => {
+            var path = clone_path(q.path)
+            for x in sfx(nm.suffix[..], n) {
+                path.push(x)
+            }
+            Some(Atom.CopyInt(Access.Owner(Place { slot: q.slot, path })))
+        },
+        .Scalar => None,
+    }
+}
+
+/// `place_readyb`.
+pub fn place_readyb(g: List[Tree[bool]], q: Place) -> bool {
+    match get(g, q) {
+        Some(x) => ready_treeb(x),
+        None => false,
+    }
+}

@@ -1,0 +1,137 @@
+// Where the ownership graph ends each name (og_lower): the `str` locals
+// a statement reads or binds, so a `Last` can follow a name's last use.
+// This only decides where names end. The validator still checks every
+// read through a name: a `Last` too early makes a later read fail, one
+// too late keeps a protection longer, so a misplaced end can only reject
+// a program, never admit one.
+import self.ir.{Expr, Stmt, Block}
+import self.body.{Body}
+import self.finish_body.{children}
+
+/// Whether local `u` holds a `str`, which the graph keeps as a name.
+pub fn is_name(b: Body, u: u32) -> bool { b.locals[u as usize].ty is .Str }
+
+pub fn has(set: [u32], u: u32) -> bool {
+    for x in set {
+        if x == u {
+            return true
+        }
+    }
+    false
+}
+
+pub fn add(mut set: List[u32], u: u32) {
+    if !has(set[..], u) {
+        set.push(u)
+    }
+}
+
+/// The names `e` may read, including in nested blocks.
+pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) {
+        if is_name(b, u) {
+            add(mut set, u)
+        }
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        expr_uses(b, k, mut set)
+    }
+    for bl in blocks {
+        block_uses(b, bl, mut set)
+    }
+}
+
+pub fn stmt_uses(b: Body, st: Stmt, mut set: List[u32]) {
+    match st {
+        .Let(_, init) => if init is Some(x) { expr_uses(b, x, mut set) },
+        .Assign(_, x) | .CompoundAssign(_, _, x, _) | .Expr(x) => expr_uses(b, x, mut set),
+        .Defer(d) => block_uses(b, d, mut set),
+        .LetRef(_, _) => {},
+    }
+}
+
+pub fn block_uses(b: Body, blk: Id[Block], mut set: List[u32]) {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        stmt_uses(b, st, mut set)
+    }
+    if bl.tail is Some(t) {
+        expr_uses(b, t, mut set)
+    }
+}
+
+/// The names declared anywhere in `blk`, nested blocks included: fresh
+/// on each iteration of a loop whose body this is.
+pub fn block_decls(b: Body, blk: Id[Block], mut set: List[u32]) {
+    ref bl = b.blocks.get(blk)
+    var exprs = List[Id[Expr]].new()
+    for st in bl.stmts {
+        match st {
+            .Let(id, init) => {
+                if is_name(b, id) {
+                    add(mut set, id)
+                }
+                if init is Some(x) {
+                    exprs.push(x)
+                }
+            },
+            .Assign(_, x) | .CompoundAssign(_, _, x, _) | .Expr(x) => exprs.push(x),
+            .Defer(d) => block_decls(b, d, mut set),
+            .LetRef(_, _) => {},
+        }
+    }
+    if bl.tail is Some(t) {
+        exprs.push(t)
+    }
+    for x in exprs {
+        expr_decls(b, x, mut set)
+    }
+}
+
+fn expr_decls(b: Body, e: Id[Expr], mut set: List[u32]) {
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(b.exprs.get(e).kind, mut kids, mut blocks)
+    for k in kids {
+        expr_decls(b, k, mut set)
+    }
+    for bl in blocks {
+        block_decls(b, bl, mut set)
+    }
+}
+
+/// The names `st` binds: a `str` local declared, or assigned as a whole.
+pub fn stmt_binds(b: Body, st: Stmt, mut set: List[u32]) {
+    match st {
+        .Let(id, _) => if is_name(b, id) { add(mut set, id) },
+        .Assign(p, _) => {
+            if p.root is .Local(l) {
+                if p.path.is_empty() && is_name(b, l) {
+                    add(mut set, l)
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// The names live after statement `i` of `blk`: those read by the
+/// statements after it or the block's value, and the `later` ones.
+pub fn live_after(b: Body, blk: Id[Block], i: usize, later: [u32]) -> List[u32] {
+    var out = List[u32].new()
+    for u in later {
+        out.push(u)
+    }
+    ref bl = b.blocks.get(blk)
+    for k in i + 1..bl.stmts.len() {
+        stmt_uses(b, bl.stmts[k], mut out)
+    }
+    if bl.tail is Some(t) {
+        expr_uses(b, t, mut out)
+    }
+    out
+}

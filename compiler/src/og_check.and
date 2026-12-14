@@ -8,14 +8,15 @@
 // (docs/design/ownership-migration.md, "One transfer, two uses").
 //
 // Ported so far: the nodes of straight-line code, child borrows, defers,
-// `perform` and the jobs they hold. A form not ported yet is rejected,
+// `perform` and the jobs they hold, including shared names. A form not ported yet is rejected,
 // which keeps the port no more permissive than the Rocq validator.
 import self.og_graph.{Tree, Place, Mode, Access, Atom, Expression, Argument, Passing, Returns, Descriptor, Src,
-    Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row}
+    Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row, Field}
 import self.og_facts.{clone_value, clone_ty, clone_facts, clone_place, clone_access, shape_eqb, facts_eqb, clear_facts}
 import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, sauth, src_ready, wflb}
 import self.og_atoms.{Facts, Layers, Plan, atom_in5, nclear, top_atom, top_write, sym_reserve3, ready5}
 import self.og_rows.{clone_boundary, clone_level, clone_levels, clone_names, clone_jobs, clone_job, declare}
+import self.og_names.{sbind, salias, slast, snamed, place_readyb}
 
 /// What a normal return must give: an owned value of a function's result
 /// shape (`give3_fn`), or main's shape with its exact final facts
@@ -67,16 +68,19 @@ fn need(pc: usize, g: Facts, ls: [(Level, List[Job])], nm: Names, mut needs: Lis
 /// The result of `GraphNames.jobs8`: its continuation's arguments, or
 /// the answer it gives without running it.
 enum JobsOut {
-    Go(Facts),
+    Go(Names, Facts),
     Accept,
     Reject,
 }
 
-/// `GraphNames.jobs8`. The jobs that change names are not ported.
+/// `jobs8`: Go with the names and facts the continuation receives, Accept
+/// where Rocq succeeds without it, Reject where it fails. The name jobs
+/// that write through a name (WatchMut, SetMut, LastMut) are not ported.
 fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Names, g0: Facts) -> JobsOut {
     var g = clone_facts(g0)
-    const n = nl(nm)
+    var names = clone_names(nm)
     for j in js {
+        const n = nl(names)
         match j {
             .Hook(_) => {},
             .Assert(b) => if !b { return JobsOut.Accept },
@@ -105,23 +109,73 @@ fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Nam
             },
             .RetireLocal(slot) => {
                 if free { return JobsOut.Reject }
-                const q = Place { slot, path: List.new() }
-                const cleared = clear_facts(g, q)
-                if sauth(d, ls, Mode.Exclusive, Access.Owner(clone_place(q))) is None || cleared is None {
-                    return JobsOut.Reject
+                match retire(d, ls, n[..], g, slot) {
+                    Some(g2) => {
+                        g = g2
+                    },
+                    None => return JobsOut.Reject,
                 }
-                if !nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n[..]) {
-                    return JobsOut.Reject
-                }
-                g = cleared.unwrap()
+            },
+            .Watch(_, _, _) | .Alias(_, _) | .Last(_) | .Touch(_) => match name_job(d, ls, n[..], free, j, names, g) {
+                Some((n2, g2)) => {
+                    names = n2
+                    g = g2
+                },
+                None => return JobsOut.Reject,
             },
             _ => return JobsOut.Reject,
         }
     }
-    JobsOut.Go(g)
+    JobsOut.Go(names, g)
 }
 
-/// `GraphIndex.unw8` from level `i` of `ls` outwards.
+/// The jobs on shared names: `Watch` binds one, `Alias` copies one,
+/// `Last` ends one and `Touch` reads through one.
+fn name_job(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], free: bool, j: Job, names: Names, g: Facts) -> (Names, Facts)? {
+    match j {
+        .Watch(k, q, fs) => {
+            if free || !watch(d, ls, n, g, q, fs[..]) {
+                return None
+            }
+            Some((sbind(names, k, q, fs[..]), clone_facts(g)))
+        },
+        .Alias(dst, src) => Some((salias(names, dst, src)?, clone_facts(g))),
+        .Last(k) => Some((slast(names, k), clone_facts(g))),
+        .Touch(k) => {
+            if free {
+                return None
+            }
+            const (_, g2) = top_atom(d, ls, n, g, snamed(names, k)?)?
+            Some((clone_names(names), g2))
+        },
+        _ => None,
+    }
+}
+
+/// `RetireLocal`: the slot authorized exclusively, clear of the names,
+/// and cleared.
+fn retire(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, slot: usize) -> Facts? {
+    const q = Place { slot, path: List.new() }
+    sauth(d, ls, Mode.Exclusive, Access.Owner(clone_place(q)))?
+    if !nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n) {
+        return None
+    }
+    clear_facts(g, q)
+}
+
+/// `Watch`'s conditions: the anchor authorized for reading, clear of the
+/// names' protections, and both it and the watched place ready.
+fn watch(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, q: Place, fs: [Field]) -> bool {
+    if sauth(d, ls, Mode.Shared, Access.Owner(clone_place(q))) is None {
+        return false
+    }
+    var full = clone_place(q)
+    for x in fs {
+        full.path.push(x)
+    }
+    nclear(Mode.Shared, Src.Loc(clone_place(q)), n) && place_readyb(g, q) && place_readyb(g, full)
+}
+
 fn unw8(p: Program, d: Descriptor, give: Give, ls: Levels, i: usize, nm: Names, g: Facts, w: Why, mut needs: List[Row]) -> bool {
     if i == ls.len() {
         return match w {
@@ -129,8 +183,8 @@ fn unw8(p: Program, d: Descriptor, give: Give, ls: Levels, i: usize, nm: Names, 
             _ => false,
         }
     }
-    const g2 = match jobs8(d, ls[i..], false, ls[i].1[..], nm, g) {
-        .Go(g2) => g2,
+    const (nm2, g2) = match jobs8(d, ls[i..], false, ls[i].1[..], nm, g) {
+        .Go(n2, g2) => (n2, g2),
         .Accept => return true,
         .Reject => return false,
     }
@@ -140,8 +194,8 @@ fn unw8(p: Program, d: Descriptor, give: Give, ls: Levels, i: usize, nm: Names, 
         _ => None,
     }
     match w {
-        .Fall(q) => need(q, g2, rest, nm, mut needs),
-        .Again if iter is Some(_) => need(iter.unwrap().0, g2, rest, nm, mut needs),
+        .Fall(q) => need(q, g2, rest, nm2, mut needs),
+        .Again if iter is Some(_) => need(iter.unwrap().0, g2, rest, nm2, mut needs),
         .Break(t) if iter is Some(_) => {
             const dest = iter.unwrap().1
             if dest >= p.receive.len() {
@@ -151,13 +205,13 @@ fn unw8(p: Program, d: Descriptor, give: Give, ls: Levels, i: usize, nm: Names, 
                 Some(r) => (clone_access(r.0), r.1),
                 None => return false,
             }
-            const n2 = nl(nm)
+            const n2 = nl(nm2)
             match top_write(d, rest, n2[..], g2, a, t) {
-                Some(g3) => need(q, g3, rest, nm, mut needs),
+                Some(g3) => need(q, g3, rest, nm2, mut needs),
                 None => return false,
             }
         },
-        _ => return unw8(p, d, give, ls, i + 1, nm, g2, w, mut needs),
+        _ => return unw8(p, d, give, ls, i + 1, nm2, g2, w, mut needs),
     }
     true
 }
@@ -348,7 +402,7 @@ fn work_node(p: Program, d: Descriptor, give: Give, r: Row, op: Node, mut needs:
             var one = List[Job].new()
             one.push(clone_job(a))
             match jobs8(d, r.levels[..], false, one[..], r.names, r.facts) {
-                .Go(g2) => need(q, g2, r.levels[..], r.names, mut needs),
+                .Go(n2, g2) => need(q, g2, r.levels[..], n2, mut needs),
                 .Accept => {},
                 .Reject => return false,
             }
