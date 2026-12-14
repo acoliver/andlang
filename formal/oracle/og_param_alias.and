@@ -1,0 +1,36 @@
+// `andlang og` lowers this into formal/theories/OgParamAlias.v: `ref` and
+// pattern bindings of parts of a shared parameter, lent, copied and
+// printed through the parameter's grant. The candidate and Rocq's
+// validate10 accept it.
+enum Kind { Num(i64), Name(String, i64), Gone }
+
+struct Item { kind: Kind, tags: List[String], label: String }
+
+fn width(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn score(it: Item, k: usize) -> i64 {
+    ref t = it.tags[k]
+    var total = width(t)
+    match it.kind {
+        .Name(s, n) => {
+            ref r = s
+            const ws = width(r)
+            total += ws + n
+            println(r)
+        },
+        .Num(n) => { total += n },
+        .Gone => {},
+    }
+    ref l = it.label
+    const wl = width(l)
+    total + wl
+}
+
+fn main() {
+    var tags = List[String].new()
+    tags.push("x".to_string())
+    const it = Item { kind: Kind.Name("ab".to_string(), 3), tags, label: "lbl".to_string() }
+    println("{score(it, 0)}")
+}

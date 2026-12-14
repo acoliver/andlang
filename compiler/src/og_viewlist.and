@@ -62,7 +62,7 @@ pub fn list_local(g: Globals, b: Body, p: Place) -> u32? {
 
 /// `let u = init`: a library call whose views become the list's names.
 pub fn list_let(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, init: Id[Expr]?, mut code: List[Node]) -> Result[(), String] {
-    f.views.push(View { local: u, leaves: List.new() })
+    f.views.push(View { local: u, leaves: List.new(), alias: None })
     f.lists.push((u, f.loops.len()))
     const e = match init {
         Some(e) => e,

@@ -97,7 +97,7 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
 /// selects does not matter. The graph does not evaluate the index, so it
 /// must be inert (og_frozen.inert): nothing in it the graph would need
 /// to see.
-fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
+pub fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
     match pr {
         .Index(i, _) => {
             if !inert(b, i) {

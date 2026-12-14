@@ -301,6 +301,7 @@ theories/OgBuiltTakeMoved.v
 theories/OgFormatValue.v
 theories/OgFormatValueBad.v
 theories/OgFormatCallBad.v
+theories/OgParamAlias.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

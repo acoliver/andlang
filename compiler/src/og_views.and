@@ -14,7 +14,7 @@ import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
-import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, crossed}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, crossed, alias_of}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, default_value, put}
@@ -289,12 +289,17 @@ pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut te
             return Ok(None)
         },
     }
-    if view_reads(g, b, f, p)? is Some(jobs) {
+    // A binding standing for a part of a shared parameter is read there.
+    const aliased = match p.root {
+        .Local(u) => alias_of(f, u) is Some(_),
+        _ => false,
+    }
+    if !aliased && view_reads(g, b, f, p)? is Some(jobs) {
         return Ok(Some(jobs))
     }
     var jobs = List[Job].new()
     ref x = b.exprs.get(e)
-    if x.kind is .Local(u) {
+    if x.kind is .Local(u) && !aliased {
         if is_name(b, u) {
             jobs.push(Job.Touch(u as usize))
             return Ok(Some(jobs))

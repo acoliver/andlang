@@ -161,9 +161,12 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
     if l.kind is .Var {
         return Err("a `var` binding of a non-copy part".to_string())
     }
+    if part is .Via(_, _) {
+        return alias_view(g, src, mut f, u, take part)
+    }
     const anchor = match take part {
         .Owner(gp) => gp,
-        .Via(_, _) => return Err("a pattern binding that borrows from a borrowed parameter".to_string()),
+        .Via(_, _) => return Err("a pattern binding".to_string()),
     }
     var ls = List[List[Field]].new()
     leaves(shape(g, src, l.ty)?, List[Field].new()[..], mut ls)
@@ -175,7 +178,7 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
         code.push(Node.Perform(Job.Watch(n, GPlace { slot: anchor.slot, path: clone_path(anchor.path[..]) }, clone_path(lp[..])), next))
         named.push((clone_path(lp[..]), n))
     }
-    f.views.push(View { local: u, leaves: named })
+    f.views.push(View { local: u, leaves: named, alias: None })
     Ok(())
 }
 
@@ -237,6 +240,42 @@ pub fn view_names(f: Fn, u: u32) -> List[usize]? {
     None
 }
 
+/// A pattern or `ref` binding `u` of part `a` of a borrowed parameter.
+/// Of a shared parameter, it stands for that part: nothing changes the
+/// part while the function runs, so no names protect it. Of a `mut`
+/// parameter, which the function itself may change, it is refused.
+fn alias_view(g: Globals, src: Sources, mut f: Fn, u: u32, take a: Access) -> Result[(), String] {
+    const n = match a {
+        .Via(n, _) => n,
+        _ => return Err("a binding of an owned place".to_string()),
+    }
+    ref p = g.sigs[f.i].params[n]
+    if !(p.mode is .Borrow) {
+        return Err("a pattern or `ref` binding that borrows from a `mut` parameter".to_string())
+    }
+    const whole = shape(g, src, p.ty)?
+    var path = List[Field].new()
+    if a is .Via(_, q) {
+        path = clone_path(q[..])
+    }
+    const part = subtree(whole, path[..])
+    f.views.push(View { local: u, leaves: List.new(), alias: Some((a, part)) })
+    Ok(())
+}
+
+/// The part of shape `t` at `path`, or the leaf the path goes into.
+fn subtree(t: Tree[()], path: [Field]) -> Tree[()] {
+    var at = clone_ty(t)
+    for x in path {
+        const next = match at {
+            .Record(l, r) => if x is .Fst { clone_ty(l.get()) } else { clone_ty(r.get()) },
+            _ => return at,
+        }
+        at = next
+    }
+    at
+}
+
 /// `ref u = p`: one shared name anchored at the place, read only by
 /// printing (a `ref` binding is a view, og_types.is_view).
 pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, mut code: List[Node]) -> Result[(), String] {
@@ -244,9 +283,12 @@ pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, 
         return Err("a `mut ref` binding".to_string())
     }
     var (acc, _) = faccess(g, src, f, b, p)?
+    if acc is .Via(_, _) {
+        return alias_view(g, src, mut f, u, take acc)
+    }
     const anchor = match take acc {
         .Owner(gp) => gp,
-        .Via(_, _) => return Err("a `ref` binding of a borrowed parameter".to_string()),
+        .Via(_, _) => return Err("a `ref` binding".to_string()),
     }
     const n = f.next_name
     f.next_name += 1
@@ -254,7 +296,7 @@ pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, 
     code.push(Node.Perform(Job.Watch(n, anchor, List.new()), next))
     var named = List[(List[Field], usize)].new()
     named.push((List.new(), n))
-    f.views.push(View { local: u, leaves: named })
+    f.views.push(View { local: u, leaves: named, alias: None })
     Ok(())
 }
 

@@ -16,7 +16,9 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Field, Access, Atom, Expression, Sink, Node, Place as GPlace}
-import self.og_types.{shape, access, project}
+import self.og_types.{shape, access, project, owned_part}
+import self.og_facts.{clone_access, clone_ty}
+import self.og_match.{extend}
 import self.og_values.{default_value}
 import self.og_views.{bare}
 import self.og_lower.{Fn, expr}
@@ -183,7 +185,72 @@ pub fn faccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
             return walk(g, t, slot, p, next)
         }
     }
+    if alias_of(f, l) is Some((a, t)) {
+        return alias_access(g, b, take a, t, p)
+    }
     access(g, src, f.i, b, p)
+}
+
+/// The part of a shared parameter local `u` stands for, if it is such a
+/// binding (og_match.alias_view), with that part's shape.
+pub fn alias_of(f: Fn, u: u32) -> (Access, Tree[()])? {
+    var i = f.views.len()
+    while i > 0 {
+        i -= 1
+        if f.views[i].local == u {
+            return match f.views[i].alias {
+                Some((a, t)) => Some((clone_access(a), clone_ty(t))),
+                None => None,
+            }
+        }
+    }
+    None
+}
+
+/// Place `p` through alias binding `u`: the aliased part extended by the
+/// fields `p` projects, as far as the part's shape `t` goes (a list, box
+/// or array leaf stands for its elements, as in og_types.access).
+fn alias_access(g: Globals, b: Body, take a: Access, t: Tree[()], p: Place) -> Result[(Access, Ty), String] {
+    const u = match p.root {
+        .Local(l) => l,
+        _ => return Err("a static".to_string()),
+    }
+    var ty = b.locals[u as usize].ty
+    var path = List[Field].new()
+    var collapsed = false
+    for pr in p.path {
+        match pr {
+            .Field(i) => {
+                var fs = List[Field].new()
+                ty = project(g, ty, i, mut fs)?
+                if !collapsed {
+                    for x in fs {
+                        path.push(x)
+                    }
+                }
+            },
+            .Index(_, _) | .Deref => {
+                ty = owned_part(g, b, ty, pr)?
+                collapsed = true
+            },
+        }
+    }
+    Ok((extend(a, within(t, path[..])[..]), ty))
+}
+
+/// The longest prefix of `path` that stays inside shape `t`.
+fn within(t: Tree[()], path: [Field]) -> List[Field] {
+    var out = List[Field].new()
+    var at = clone_ty(t)
+    for x in path {
+        const next = match at {
+            .Record(l, r) => if x is .Fst { clone_ty(l.get()) } else { clone_ty(r.get()) },
+            _ => return out,
+        }
+        out.push(x)
+        at = next
+    }
+    out
 }
 
 /// `faccess` for a place written, lent `mut` or moved: never one that

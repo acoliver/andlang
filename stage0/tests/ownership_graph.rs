@@ -77,6 +77,7 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_format_value", "OgFormatValue", "true"),
     ("oracle/og_format_value_bad", "OgFormatValueBad", "false"),
     ("oracle/og_format_call_bad", "OgFormatCallBad", "false"),
+    ("oracle/og_param_alias", "OgParamAlias", "true"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -372,6 +373,18 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "moved_index_one_part",
             "fn main() {\n    var xs = List[usize].new()\n    xs.push(42)\n    var i: usize = 0\n    const msg = \"{(take i) + xs[i]}\"\n    println(msg)\n}\n",
             "a place indexed by a computed value",
+        ),
+        (
+            // A pattern binding of a `mut` parameter, which the function may change.
+            "mut_param_pattern",
+            "enum Kind { Name(String), Gone }\n\nstruct Item { kind: Kind }\n\nfn wipe(mut it: Item) {\n    it.kind = Kind.Gone\n}\n\nfn show(mut it: Item) {\n    match it.kind {\n        .Name(s) => {\n            wipe(mut it)\n            println(s)\n        },\n        .Gone => {},\n    }\n}\n\nfn main() {\n    var it = Item { kind: Kind.Name(\"ab\".to_string()) }\n    show(mut it)\n}\n",
+            "a pattern or `ref` binding that borrows from a `mut` parameter",
+        ),
+        (
+            // A `ref` binding of a `mut` parameter.
+            "mut_param_ref",
+            "struct Item { label: String, n: i64 }\n\nfn width(s: String) -> i64 {\n    s.len() as! i64\n}\n\nfn grow(mut it: Item) -> i64 {\n    ref l = it.label\n    it.n += 1\n    width(l)\n}\n\nfn main() {\n    var it = Item { label: \"ab\".to_string(), n: 0 }\n    println(\"{grow(mut it)}\")\n}\n",
+            "a pattern or `ref` binding that borrows from a `mut` parameter",
         ),
         (
             // Another part would be computed after the graph ends the view.

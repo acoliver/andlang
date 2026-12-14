@@ -181,6 +181,15 @@ These choices fix the shape of the candidate.
   passed to a `take` parameter, it follows the rules for built values
   above. A format string, printed or as a value, is refused if one part
   moves with `take` a local another part reads.
+- A pattern or `ref` binding of a part of a shared (borrowed, not `mut`)
+  parameter: nothing changes that part while the function runs, so the
+  binding stands for it, with no names, and every use of the binding
+  (reads, lends, copies, printing) is a use of the part through the
+  parameter's grant, which the validator authorises as shared, so no
+  write or `mut` lend through it can be accepted. (A `ref` local of a
+  parameter place written directly is a frozen view, below; this covers
+  pattern bindings and `ref` bindings of them.) A binding of a part of a
+  `mut` parameter, which the function itself may change, is refused.
 - An `if` condition that chains conjuncts by `&&`, some of them `is`
   tests that bind (`og_chain`): each conjunct is tested in turn, only if
   the earlier ones held. After a binding test a region of its own opens
