@@ -40,6 +40,7 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_closure_loop", "OgClosureLoop", "true"),
         ("oracle/og_closure_loop_bad", "OgClosureLoopBad", "false"),
         ("oracle/og_closure_field", "OgClosureField", "false"),
+        ("oracle/og_loop_break", "OgLoopBreak", "true"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -74,6 +75,12 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/capture_view.bad", "OgPairCaptureViewBad", "false"),
         ("cases/ownership/argument_closure.good", "OgPairArgumentClosure", "true"),
         ("cases/ownership/argument_closure.bad", "OgPairArgumentClosureBad", "false"),
+        ("cases/ownership/index.good", "OgPairIndex", "true"),
+        ("cases/ownership/index.bad", "OgPairIndexBad", "false"),
+        ("cases/ownership/saved.good", "OgPairSaved", "true"),
+        ("cases/ownership/saved.bad", "OgPairSavedBad", "false"),
+        ("cases/ownership/break_value.good", "OgPairBreakValue", "true"),
+        ("cases/ownership/break_value.bad", "OgPairBreakValueBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -88,10 +95,8 @@ fn checked_in_oracles_are_fresh() {
     }
 }
 
-/// Each program is refused with status 3 and the reason named, never lowered.
-#[test]
-fn unported_forms_are_refused() {
-    let cases = [
+/// Programs the lowering refuses, with the reason it names.
+const REFUSALS: &[(&str, &str, &str)] = &[
         (
             // A child loan would shift `Via 1`, so `rename(mut a)` would
             // reach `other`: refused where parameters are borrowed.
@@ -134,9 +139,49 @@ fn unported_forms_are_refused() {
             "a closure call whose value is stored to an existing place",
         ),
         (
+            // The inner `while` would end at its own region, not the loop's.
+            "break_through",
+            "fn main() {\n    var n = 0\n    loop {\n        while n < 3 {\n            n += 1\n            break\n        }\n        break\n    }\n    println(\"{n}\")\n}\n",
+            "a `break` out of a loop other than the innermost `loop`",
+        ),
+        (
+            // A labelled break out of the loop through a `while`.
+            "break_label",
+            "fn main() {\n    var n = 0\n    outer: loop {\n        while n < 3 {\n            n += 1\n            break outer\n        }\n        break\n    }\n    println(\"{n}\")\n}\n",
+            "a `break` out of a loop other than the innermost `loop`",
+        ),
+        (
+            // A user generic instance is left out of the graph.
+            "defer_generic",
+            "fn bad[T](x: T) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    s.clear()\n    println(v)\n}\nfn main() {\n    const n: i64 = 1\n    defer { bad(n) }\n}\n",
+            "a deferred call of a function outside the graph",
+        ),
+        (
+            // A library instance at a program type could dispatch to it.
+            "library_user_type",
+            "struct P { x: i64 }\nfn main() {\n    var xs = List[P].new()\n    xs.push(P { x: 1 })\n}\n",
+            "a call of a function outside the graph",
+        ),
+        (
+            "recursive_list",
+            "struct Node { children: List[Node] }\nfn main() {\n    const n = Node { children: List[Node].new() }\n    println(\"{n.children.len()}\")\n}\n",
+            "a list whose elements contain it",
+        ),
+        (
+            // Library code could dispatch to the program's implementation.
+            "library_trait",
+            "trait Measure {\n    fn size(self) -> usize {\n        1\n    }\n}\nimpl Measure for String {}\nfn main() {\n    const s = \"abc\".to_string()\n    println(\"{s.size()}\")\n}\n",
+            "a program implementing a trait for a library type",
+        ),
+        (
+            "library_drop",
+            "impl[K, V] Drop for MapIter[K, V] {\n    fn drop(mut self) {\n        println(\"x\")\n    }\n}\nfn main() {\n    const m = Map[i64, i64].new()\n    const n = m.clone()\n}\n",
+            "a program giving a library type a destructor",
+        ),
+        (
             "defer_call",
             "fn g() {}\nfn main() {\n    defer { g() }\n}\n",
-            "a deferred expression of this kind",
+            "a deferred call of a function of the program",
         ),
         // The graph runs no destructors.
         (
@@ -164,8 +209,12 @@ fn unported_forms_are_refused() {
         ),
         // The graph's integers are mathematical; a u64 above i64 is not reinterpreted.
         ("wide", "fn big() -> u64 { 18446744073709551615u64 }\n\nfn main() {}\n", "above the largest `i64`"),
-    ];
-    for (name, text, reason) in cases {
+];
+
+/// Each program is refused with status 3 and the reason named, never lowered.
+#[test]
+fn unported_forms_are_refused() {
+    for &(name, text, reason) in REFUSALS {
         let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og_{name}.and"));
         std::fs::write(&file, text).unwrap();
         let out = og(&file);

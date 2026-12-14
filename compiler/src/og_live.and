@@ -16,7 +16,8 @@ pub fn is_name(b: Body, u: u32) -> bool { b.locals[u as usize].ty is .Str }
 /// Whether liveness follows local `u`: a `str` name, or a pattern
 /// binding, which may be a set of names (og_match).
 fn tracked(b: Body, u: u32) -> bool {
-    is_name(b, u) || b.locals[u as usize].pattern || b.locals[u as usize].ty is .Fn(_)
+    ref l = b.locals[u as usize]
+    is_name(b, u) || l.pattern || l.kind is .Ref(_) || l.ty is .Fn(_)
 }
 
 pub fn has(set: [u32], u: u32) -> bool {
@@ -89,7 +90,7 @@ pub fn block_decls(b: Body, blk: Id[Block], mut set: List[u32]) {
             },
             .Assign(_, x) | .CompoundAssign(_, _, x, _) | .Expr(x) => exprs.push(x),
             .Defer(d) => block_decls(b, d, mut set),
-            .LetRef(_, _) => {},
+            .LetRef(id, _) => add(mut set, id),
         }
     }
     if bl.tail is Some(t) {
@@ -117,6 +118,7 @@ fn expr_decls(b: Body, e: Id[Expr], mut set: List[u32]) {
 pub fn stmt_binds(b: Body, st: Stmt, mut set: List[u32]) {
     match st {
         .Let(id, _) => if is_name(b, id) || b.locals[id as usize].ty is .Fn(_) { add(mut set, id) },
+        .LetRef(id, _) => add(mut set, id),
         .Assign(p, _) => {
             if p.root is .Local(l) {
                 if p.path.is_empty() && is_name(b, l) {

@@ -12,7 +12,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
-  OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad.
+  OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -102,4 +102,13 @@ Proof. vm_compute. reflexivity. Qed.
 (* Lending a field of a place a closure holds mutably, to its call. *)
 Example closure_field :
   only_at OgClosureField.g OgClosureField.own OgClosureField.ph OgClosureField.evidence 0 6 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_index :
+  only_at OgPairIndexBad.g OgPairIndexBad.own OgPairIndexBad.ph OgPairIndexBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_saved :
+  only_at OgPairSavedBad.g OgPairSavedBad.own OgPairSavedBad.ph OgPairSavedBad.evidence 0 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_break_value :
+  only_at OgPairBreakValueBad.g OgPairBreakValueBad.own OgPairBreakValueBad.ph OgPairBreakValueBad.evidence 0 11 = true.
 Proof. vm_compute. reflexivity. Qed.

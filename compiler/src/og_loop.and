@@ -1,0 +1,61 @@
+// `loop` and `break` in the ownership graph lowering (og_lower). A loop
+// is an iteration region whose body continues. A `break` delivers its
+// value to the loop's destination, which must be a local the statement
+// declares (or none), and then leaves with a unit value: the machine
+// unwinds the regions up to the loop's, running their defers and
+// retirements, writes the unit into a temporary the region names
+// (`receive`) and goes on after the loop. Delivering before the defers
+// run only starts the fresh local's protection earlier, and the defers
+// cannot reach it. A `break` must leave the innermost loop, so one out of
+// a `while` or `for` inside it is refused, as is `continue` in a `loop`.
+import self.ir.{Expr, Block}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Boundary, Place as GPlace}
+import self.og_lower.{Fn, Brk}
+import self.og_flow.{Dest, deliver, inner_block, loop_names, clone_dest}
+import self.og_match.{Binding}
+import self.og_views.{fresh, bare}
+
+/// `loop { body }`, its breaks' values delivered to `d`.
+pub fn loop_expr(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, body: Id[Block], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    match d {
+        .Drop | .Store(_, true) | .Name(_, true) => {},
+        _ => return Err("a `loop` whose value goes to an existing place".to_string()),
+    }
+    const slot = fresh(mut f, Tree.Unit(()))
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    const later = loop_names(mut f, b, None, body)
+    f.loops.push(Brk { id: Some(id), dest: take d })
+    const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
+    const _ = f.loops.pop()
+    f.live = later
+    if r? is Some(_) {
+        code.push(Node.Continue)
+    }
+    f.receive.push((head, Access.Owner(GPlace { slot, path: List.new() }), code.len()))
+    Ok(())
+}
+
+/// `break` out of loop `id` with `value`.
+pub fn break_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, value: Id[Expr]?, mut code: List[Node]) -> Result[(), String] {
+    const n = f.loops.len()
+    if n == 0 || !(f.loops[n - 1].id == Some(id)) {
+        return Err("a `break` out of a loop other than the innermost `loop`".to_string())
+    }
+    var d = clone_dest(f.loops[n - 1].dest)
+    match value {
+        Some(e) => {
+            if deliver(g, src, mut f, b, take d, e, mut code)? {
+                return Ok(())
+            }
+        },
+        None => if !(d is .Drop) {
+            return Err("a `break` without a value from a valued `loop`".to_string())
+        },
+    }
+    bare(mut f, mut code)?
+    code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave))
+    Ok(())
+}

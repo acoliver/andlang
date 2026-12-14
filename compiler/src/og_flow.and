@@ -11,23 +11,25 @@ import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, 
 import self.og_types.{shape, access}
 import self.og_facts.{clone_access, clone_value}
 import self.og_live.{has, add, expr_uses, block_uses, block_decls}
-import self.og_lower.{Fn, statements, end_names, effect, expr, stand_in}
+import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
 import self.og_views.{store_into, name_bind, bare, fresh}
 import self.og_closure.{call_closure}
+import self.og_loop.{loop_expr}
 import self.og_match.{Binding, ArmKind, arm_kind, is_test, bind_pattern, end_pattern, read_place, scrutinee_place}
 
 /// Where a value goes: nowhere, a place (fresh: a new local), or a name.
 pub enum Dest {
     Drop,
     Store(Access, bool),
-    Name(u32),
+    /// A `str` name, and whether it is declared here.
+    Name(u32, bool),
 }
 
-fn clone_dest(d: Dest) -> Dest {
+pub fn clone_dest(d: Dest) -> Dest {
     match d {
         .Drop => Dest.Drop,
         .Store(a, fresh) => Dest.Store(clone_access(a), fresh),
-        .Name(v) => Dest.Name(v),
+        .Name(v, fresh) => Dest.Name(v, fresh),
     }
 }
 
@@ -45,10 +47,11 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
         },
         .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code)? is None),
         .CallValue(c, args) => call_closure(g, src, mut f, b, c, args, take d, mut code)?,
+        .Loop(id, body) => loop_expr(g, src, mut f, b, id, body, take d, mut code)?,
         _ => match take d {
             .Drop => return effect(g, src, mut f, b, e, mut code),
             .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,
-            .Name(v) => name_bind(g, src, mut f, b, v, e, mut code)?,
+            .Name(v, _) => name_bind(g, src, mut f, b, v, e, mut code)?,
         },
     }
     Ok(false)
@@ -57,11 +60,17 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
 /// A block inside a function: its own region, its statements, its value
 /// sent to `d`, then on to the next node. The PC of its final `FallTo`,
 /// or None if every path through it returned.
-fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
+pub fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
     ref bl = b.blocks.get(blk)
     // The source delivers a block's value after its defers run; delivery
-    // here comes first, so a valued block with defers is refused.
-    if !(d is .Drop) {
+    // here comes first. The defers cannot reach a local declared by the
+    // statement itself, whose protection only starts earlier; any other
+    // destination of a block with defers is refused.
+    const fresh = match d {
+        .Drop | .Store(_, true) | .Name(_, true) => true,
+        _ => false,
+    }
+    if !fresh {
         for st in bl.stmts {
             if st is .Defer(_) {
                 return Err("a `defer` in a block whose value is used".to_string())
@@ -252,7 +261,7 @@ fn store_fresh(slot: usize, take value: Expression, mut code: List[Node]) {
 /// Keeps live through every iteration each name from outside the loop
 /// that the loop reads; names declared in the body are fresh each time.
 /// Returns the names live after the loop, to restore.
-fn loop_names(mut f: Fn, b: Body, c: Id[Expr]?, body: Id[Block]) -> List[u32] {
+pub fn loop_names(mut f: Fn, b: Body, c: Id[Expr]?, body: Id[Block]) -> List[u32] {
     var later = List[u32].new()
     for u in f.live {
         later.push(u)
@@ -282,7 +291,10 @@ pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], bod
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, Some(c), body)
-    const _ = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)?
+    f.loops.push(Brk { id: None, dest: Dest.Drop })
+    const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
+    const _ = f.loops.pop()
+    const _ = r?
     f.live = later
     code.push(Node.Continue)
     const exit = code.len()
@@ -312,7 +324,10 @@ pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, v: u32, lo: Id[Exp
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, None, body)
-    const _ = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)?
+    f.loops.push(Brk { id: None, dest: Dest.Drop })
+    const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
+    const _ = f.loops.pop()
+    const _ = r?
     f.live = later
     var step = List[Argument].new()
     step.push(Argument.Lend(Access.Owner(GPlace { slot: v as usize, path: List.new() })))

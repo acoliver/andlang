@@ -249,5 +249,12 @@ theories/OgPairCaptureView.v
 theories/OgPairCaptureViewBad.v
 theories/OgPairArgumentClosure.v
 theories/OgPairArgumentClosureBad.v
+theories/OgLoopBreak.v
+theories/OgPairIndex.v
+theories/OgPairIndexBad.v
+theories/OgPairSaved.v
+theories/OgPairSavedBad.v
+theories/OgPairBreakValue.v
+theories/OgPairBreakValueBad.v
 theories/OgRuns.v
 theories/OgRejected.v

@@ -179,7 +179,11 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
         .Local(u) => u,
         _ => return Ok(None),
     }
-    for v in f.views {
+    // The latest binding, as in view_names.
+    var k = f.views.len()
+    while k > 0 {
+        k -= 1
+        ref v = f.views[k]
         if v.local == u {
             var ty = b.locals[u as usize].ty
             var path = List[Field].new()
@@ -193,7 +197,9 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
             }
             var jobs = List[Job].new()
             for lv in v.leaves {
-                if prefix(path[..], lv.0[..]) {
+                // A leaf under the path, or (a `ref` binding's whole
+                // place) the leaf the path is under.
+                if prefix(path[..], lv.0[..]) || prefix(lv.0[..], path[..]) {
                     jobs.push(Job.Touch(lv.1))
                 }
             }
@@ -206,16 +212,40 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
 /// The names that end local `u`: its leaf names if it is a borrowing
 /// binding.
 pub fn view_names(f: Fn, u: u32) -> List[usize]? {
-    for v in f.views {
-        if v.local == u {
+    // The latest binding: a closure body is lowered at each call.
+    var i = f.views.len()
+    while i > 0 {
+        i -= 1
+        if f.views[i].local == u {
             var out = List[usize].new()
-            for lv in v.leaves {
+            for lv in f.views[i].leaves {
                 out.push(lv.1)
             }
             return Some(out)
         }
     }
     None
+}
+
+/// `ref u = p`: one shared name anchored at the place, read only by
+/// printing (a `ref` binding is a view, og_types.is_view).
+pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, mut code: List[Node]) -> Result[(), String] {
+    if b.locals[u as usize].kind is .Ref(true) {
+        return Err("a `mut ref` binding".to_string())
+    }
+    var (acc, _) = access(g, src, f.i, b, p)?
+    const anchor = match take acc {
+        .Owner(gp) => gp,
+        .Via(_, _) => return Err("a `ref` binding of a borrowed parameter".to_string()),
+    }
+    const n = f.next_name
+    f.next_name += 1
+    const next = code.len() + 1
+    code.push(Node.Perform(Job.Watch(n, anchor, List.new()), next))
+    var named = List[(List[Field], usize)].new()
+    named.push((List.new(), n))
+    f.views.push(View { local: u, leaves: named })
+    Ok(())
 }
 
 /// Ends every name the pattern of `bind` bound.

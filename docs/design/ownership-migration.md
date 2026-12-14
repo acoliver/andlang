@@ -103,7 +103,15 @@ These choices fix the shape of the candidate.
   E0510) stays there. An operator, a built-in, or a call of a concrete
   library function becomes a stand-in with the operation's signature.
   This trusts the library to keep its signatures, and the library is
-  checked separately. `String` is an opaque integer leaf. A `str` local
+  checked separately. A library instance of a generic function is a
+  stand-in only when instantiated at library types, since through trait
+  dispatch it could otherwise run code of the program that the graph
+  leaves out. For the same reason a program that implements a trait,
+  or `Drop`, for a library type is refused. `String` is an opaque integer leaf. A `List` is one too:
+  indexing by a literal collapses to the whole list, so a borrow of an
+  element protects the list and writing an element writes the list.
+  Computed indices, moves out of elements and a list whose elements
+  contain it are refused. A `str` local
   is a private name: `s.as_str()` watches `s`, a literal watches a slot
   of its own that is never written, a copy aliases, and a read touches.
   Liveness only decides where each name ends. A misplaced end can reject
@@ -127,12 +135,15 @@ These choices fix the shape of the candidate.
   and ended after its last use or at the end of the arm. A `defer` block
   becomes the jobs of a Defer node, run when its region ends, later
   defers first. Its body may print places and names, assign a literal,
-  or call a built-in with a unit result on one integer, `bool` or
-  `String` place (a `mut` place is read, then written).
+  or call a built-in or library function (as above) with a unit result
+  on one integer, `bool`, `String` or `List` place (a `mut` place is
+  read, then written).
   A name a defer reads stays live to the end of the region. Unless it is
   live after the region, it ends after the whole body of the earliest
-  such defer, which runs last. A block whose value is used may not
-  defer, since its value would be delivered before its defers run.
+  such defer, which runs last. A block or `loop` delivers its value
+  before its defers run, so one with defers may only deliver to a local
+  the statement declares, which the defers cannot reach and whose
+  protection merely starts earlier.
   A closure borrows its captures from its definition to its last use, so
   each capture is a name anchored at the captured local: shared for a
   read capture, a writer for a `mut` one. A call is lowered inline in
@@ -147,6 +158,11 @@ These choices fix the shape of the candidate.
   the released writers rely on the separate move checker for moves. A
   shared capture is not read through its name, so its end placement
   must not come early (og_live keeps a closure live to its last call).
+  A `ref` binding is a view, one name anchored at its place, read only
+  by printing. A `loop` is an iteration region. A `break` delivers its
+  value, then leaves, which runs the defers of the regions it unwinds.
+  A `break` that would cross a `while` or `for`, and `continue` in a
+  `loop`, are refused.
   Comparing tables needs equality
   on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range
   keeps its bound in a temporary. Unsupported forms exit 3 with their

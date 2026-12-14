@@ -33,14 +33,15 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary,
     Passing, Returns, Job, Field, Place as GPlace}
-import self.og_types.{shape, descriptor, access, passing, field_path}
+import self.og_types.{shape, descriptor, access, passing, field_path, std_only}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
-import self.og_match.{is_test, view_names, binds}
+import self.og_match.{is_test, view_names, binds, ref_bind}
 import self.og_values.{literal_value, default_value}
 import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
+import self.og_loop.{break_stmt}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -73,6 +74,18 @@ pub struct Fn {
     pub closures: List[Clo]
     /// The parameter values of the closure call being lowered.
     pub pending: List[Expression]
+    /// The loops the code being lowered is in, innermost last.
+    pub loops: List[Brk]
+    /// Each `loop`'s region head, the temporary its breaks write and the
+    /// PC after it (`CallGraph.receive`).
+    pub receive: List[(usize, Access, usize)]
+}
+
+/// A loop being lowered (og_loop): a `loop` with its id and the
+/// destination of its breaks' values, or (no id) a `while` or `for`.
+pub struct Brk {
+    pub id: u32?
+    pub dest: Dest
 }
 
 /// A closure defined in this function (og_closure): its local, its
@@ -106,6 +119,7 @@ fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
 }
 
 pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
+    library_closed(g)?
     var index = List[usize?].new()
     var order = List[usize].new()
     for i in 0..g.fns.len() {
@@ -126,6 +140,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
+        loops: List.new(), receive: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -148,6 +163,10 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var receive = List[(Access, usize)?].new()
     for _ in 0..code.len() {
         receive.push(None)
+    }
+    while !f.receive.is_empty() {
+        const (pc, a, q) = f.receive.remove(0)
+        receive[pc] = Some((a, q))
     }
     const result = shape(g, src, g.sigs[main as usize].ret)?
     Ok(Lowered { program: Program { functions, code, receive }, result })
@@ -301,6 +320,11 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
         .If(_, _, _) | .Match(_, _, _) | .Block(_) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
         .While(_, c, body) => while_stmt(g, src, mut f, b, c, body, mut code)?,
         .For(_, v, lo, hi, _, body) => for_stmt(g, src, mut f, b, v, lo, hi, body, mut code)?,
+        .Loop(_, _) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
+        .Break(id, v) => {
+            break_stmt(g, src, mut f, b, id, v, mut code)?
+            return Ok(true)
+        },
         .Print(_, parts) => print_parts(g, src, mut f, b, parts, mut code)?,
         .CallValue(_, _) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
         _ => {
@@ -343,7 +367,7 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
             }
             if is_name(b, id) {
                 if init is Some(e) {
-                    return deliver(g, src, mut f, b, Dest.Name(id), e, mut code)
+                    return deliver(g, src, mut f, b, Dest.Name(id, true), e, mut code)
                 }
                 return Ok(false)
             }
@@ -356,13 +380,14 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
         .Assign(p, e) => {
             if p.root is .Local(l) {
                 if p.path.is_empty() && is_name(b, l) {
-                    return deliver(g, src, mut f, b, Dest.Name(l), e, mut code)
+                    return deliver(g, src, mut f, b, Dest.Name(l, false), e, mut code)
                 }
             }
             const (a, _) = access(g, src, f.i, b, p)?
             return deliver(g, src, mut f, b, Dest.Store(take a, false), e, mut code)
         },
         .Expr(e) => return effect(g, src, mut f, b, e, mut code),
+        .LetRef(u, p) => ref_bind(g, src, mut f, b, u, p, mut code)?,
         // The target is lent before the right side runs, though the source
         // reads it after: stricter, as the lend protects it meanwhile.
         .CompoundAssign(p, _, e, _) => {
@@ -419,7 +444,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
             one.push(x1)
             operator(g, src, mut f, b, one, List.new())
         },
-        .Local(_) | .Field(_, _) => read(g, src, mut f, b, e, consuming),
+        .Local(_) | .Field(_, _) | .Index(_, _) => read(g, src, mut f, b, e, consuming),
         .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => match literal_value(g, src, b, e)? {
             Some(v) => Ok(Expression.Atom(Atom.Lit(v))),
             None => Err("a struct, tuple or variant built from values that are not literals".to_string()),
@@ -451,6 +476,11 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
     if !consuming {
         return Err("a read of a non-copy value that does not consume it".to_string())
     }
+    for pr in p.path {
+        if pr is .Index(_, _) {
+            return Err("a move out of a list element".to_string())
+        }
+    }
     match take a {
         .Owner(gp) => Ok(Expression.Atom(Atom.Move(gp))),
         .Via(_, _) => Err("a move out of a borrowed parameter".to_string()),
@@ -459,6 +489,11 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
 
 /// The owner place of `p`, which a move or `take` needs.
 fn owned(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[GPlace, String] {
+    for pr in p.path {
+        if pr is .Index(_, _) {
+            return Err("a move out of a list element".to_string())
+        }
+    }
     var (a, _) = access(g, src, f.i, b, p)?
     match take a {
         .Owner(gp) => Ok(gp),
@@ -554,7 +589,7 @@ pub fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) 
             _ => Err("a literal".to_string()),
         },
         .Take(p) => Ok(Argument.TakeMove(owned(g, src, mut f, b, p)?)),
-        .Call(_, _) => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
+        .Call(_, _) | .Intrinsic(_, _) => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
         .Local(_) | .Field(_, _) => {
             const gp = match expr(g, src, mut f, b, e, true)? {
                 .Atom(.Move(gp)) => gp,
@@ -573,11 +608,75 @@ pub fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) 
     }
 }
 
+/// Whether `callee` is a concrete library function a stand-in may
+/// replace: one of the library, and, for an instance of a generic one,
+/// instantiated only at library types, so that through trait dispatch it
+/// runs no code of the program the graph leaves out. Its parameters and
+/// result have shapes, so it takes no callback either.
+pub fn library_ok(g: Globals, callee: u32) -> bool {
+    ref info = g.fns[callee as usize]
+    if !g.is_std(info.decl.file) {
+        return false
+    }
+    if info.generics.is_empty() {
+        return true
+    }
+    match info.inst {
+        Some((_, args)) => {
+            for t in args {
+                if !std_only(g, t) {
+                    return false
+                }
+            }
+            true
+        },
+        None => false,
+    }
+}
+
+/// Stand-ins assume library code runs only library code. A program could
+/// break that by implementing a trait (its own, or `Drop`) for a library
+/// type, which library code would then dispatch to while the graph leaves
+/// it out, so such a program is refused.
+fn library_closed(g: Globals) -> Result[(), String] {
+    for imp in g.impls {
+        if !g.is_std(imp.file) && !user_nominal(g, imp.self_ty) {
+            return Err("a program implementing a trait for a library type".to_string())
+        }
+    }
+    for s in g.structs {
+        if s.drop_fn is Some(d) && g.is_std(s.decl.file) && !g.is_std(g.fns[d as usize].decl.file) {
+            return Err("a program giving a library type a destructor".to_string())
+        }
+    }
+    for e in g.enums {
+        const lib = match e.decl {
+            Some(d) => g.is_std(d.file),
+            None => true,
+        }
+        if e.drop_fn is Some(d) && lib && !g.is_std(g.fns[d as usize].decl.file) {
+            return Err("a program giving a library type a destructor".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// Whether `t` is a struct or enum the program declares.
+fn user_nominal(g: Globals, t: Ty) -> bool {
+    match t {
+        .Struct(s) => !g.is_std(g.structs[s as usize].decl.file),
+        .Enum(e) => match g.enums[e as usize].decl {
+            Some(d) => !g.is_std(d.file),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// A stand-in for the concrete library function `callee`, with its
 /// signature. Other functions outside the graph are refused.
 fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, String] {
-    ref info = g.fns[callee as usize]
-    if !g.is_std(info.decl.file) || !info.generics.is_empty() || info.inst is Some(_) {
+    if !library_ok(g, callee) {
         return Err("a call of a function outside the graph".to_string())
     }
     var params = List[(Passing, Tree[()])].new()
@@ -665,7 +764,7 @@ fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[
         return Err("an operator on a value that is not an integer".to_string())
     }
     match x.kind {
-        .Local(_) | .Field(_, _) => match place_in(b, e) {
+        .Local(_) | .Field(_, _) | .Index(_, _) => match place_in(b, e) {
             Some(p) => lend(g, src, mut f, b, p),
             None => Err("a field of a temporary".to_string()),
         },
@@ -684,7 +783,7 @@ fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[
 fn pure(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Local(_) | .Field(_, _) => true,
+        .Int(_) | .Bool(_) | .Local(_) | .Field(_, _) | .Index(_, _) => true,
         .Unary(op, x) => !(op is .Deref) && pure(b, x),
         .Binary(_, l, r) => pure(b, l) && pure(b, r),
         _ => false,

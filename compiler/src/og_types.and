@@ -7,7 +7,12 @@
 // its elements the same way. An enum is a record of its tag and the
 // nested payloads of all its variants, each nested like a struct: a sum
 // kept as a product, so a write of the whole value meets a loan of any
-// payload. A struct or enum with a destructor of its own is refused,
+// payload. A `List` is, like `String`, an opaque owned integer leaf: it
+// models who owns the buffer, not its elements, so any access to an
+// element is an access to the whole list (indexing collapses the path;
+// only literal indices are lowered) and a borrow of an element protects
+// the whole list. Its elements must have a shape themselves.
+// A struct or enum with a destructor of its own is refused,
 // since the graph runs no destructors; so is any other type, so no form
 // is shaped approximately.
 import self.types.{Ty}
@@ -20,6 +25,13 @@ import self.ir_types.{decode_variant_field}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    var seen = List[Ty].new()
+    shape_in(g, src, t, mut seen)
+}
+
+/// `shape`, refusing a list whose element type contains the list itself
+/// (`seen` holds the lists being shaped).
+fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
     match t {
         .Int(_) | .Bool => Ok(Tree.Int(())),
         .Unit => Ok(Tree.Unit(())),
@@ -31,10 +43,22 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
             if g.is_scoped_in(src, t) {
                 return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
             }
+            if g.list_elem(t) is Some(e) {
+                for x in seen {
+                    if x == t {
+                        return Err("a list whose elements contain it".to_string())
+                    }
+                }
+                seen.push(t)
+                const r = shape_in(g, src, e, mut seen)
+                const _ = seen.pop()
+                const _ = r?
+                return Ok(Tree.Int(()))
+            }
             if g.structs[s as usize].drop_fn is Some(_) {
                 return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
             }
-            fields_shape(g, src, s, 0)
+            fields_shape(g, src, s, 0, mut seen)
         },
         .Tuple(id) => {
             if g.is_scoped_in(src, t) {
@@ -42,7 +66,7 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
             }
             var parts = List[Tree[()]].new()
             for e in g.tables.tuples[id as usize] {
-                parts.push(shape(g, src, e)?)
+                parts.push(shape_in(g, src, e, mut seen)?)
             }
             Ok(nest(take parts))
         },
@@ -57,7 +81,7 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
             for v in g.enums[e as usize].variants {
                 var fs = List[Tree[()]].new()
                 for x in v.fields {
-                    fs.push(shape(g, src, x.ty)?)
+                    fs.push(shape_in(g, src, x.ty, mut seen)?)
                 }
                 payloads.push(nest(take fs))
             }
@@ -151,20 +175,20 @@ pub fn leaves(t: Tree[()], at: [Field], mut out: List[List[Field]]) {
 /// a slot of its own.
 pub fn is_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    l.pattern && !g.ir_is_copy(src, l.ty)
+    (l.pattern && !g.ir_is_copy(src, l.ty)) || l.kind is .Ref(_)
 }
 
 /// The shape of the fields of struct `s` from field `from` on.
-fn fields_shape(g: Globals, src: Sources, s: u32, from: usize) -> Result[Tree[()], String] {
+fn fields_shape(g: Globals, src: Sources, s: u32, from: usize, mut seen: List[Ty]) -> Result[Tree[()], String] {
     const n = g.structs[s as usize].fields.len()
     if n == 0 {
         return Ok(Tree.Unit(()))
     }
-    var here = shape(g, src, g.structs[s as usize].fields[from].ty)?
+    var here = shape_in(g, src, g.structs[s as usize].fields[from].ty, mut seen)?
     if from + 1 == n {
         return Ok(here)
     }
-    var rest = fields_shape(g, src, s, from + 1)?
+    var rest = fields_shape(g, src, s, from + 1, mut seen)?
     Ok(Tree.Record(Box.new(take here), Box.new(take rest)))
 }
 
@@ -225,18 +249,78 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
     }
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()
+    // After an index the list leaf stands for its elements: the type
+    // follows the projections, the path stops.
+    var whole = List[Field].new()
+    var collapsed = false
     for pr in p.path {
         match pr {
             .Field(f) => {
                 ty = project(g, ty, f, mut path)?
             },
-            .Index(_, _) => return Err("an indexed place".to_string()),
+            .Index(i, _) => {
+                ref ix = b.exprs.get(i)
+                if !(ix.kind is .Int(_)) {
+                    return Err("a place indexed by a computed value".to_string())
+                }
+                ty = match g.list_elem(ty) {
+                    Some(e) => e,
+                    None => return Err("an indexed place that is not a list element".to_string()),
+                }
+                if !collapsed {
+                    whole = path
+                    path = List.new()
+                    collapsed = true
+                }
+            },
             .Deref => return Err("a dereferenced place".to_string()),
         }
+    }
+    if collapsed {
+        path = whole
     }
     ref params = g.sigs[i].params
     if (id as usize) < params.len() && !(params[id as usize].mode is .Take) {
         return Ok((Access.Via(id as usize, path), ty))
     }
     Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
+}
+
+/// Whether `t` is built only from built-in and library types, so that
+/// library code instantiated at it runs no code of the program.
+pub fn std_only(g: Globals, t: Ty) -> bool {
+    match t {
+        .Int(_) | .Float(_) | .Bool | .Str | .Unit | .Char | .String => true,
+        .Struct(s) => {
+            ref info = g.structs[s as usize]
+            if !g.is_std(info.decl.file) {
+                return false
+            }
+            match info.generic {
+                Some((_, args)) => all_std(g, args[..]),
+                None => true,
+            }
+        },
+        .Enum(e) => {
+            ref info = g.enums[e as usize]
+            if info.decl is Some(d) && !g.is_std(d.file) {
+                return false
+            }
+            match info.generic {
+                Some((_, args)) => all_std(g, args[..]),
+                None => true,
+            }
+        },
+        .Tuple(id) => all_std(g, g.tables.tuples[id as usize][..]),
+        _ => false,
+    }
+}
+
+fn all_std(g: Globals, ts: [Ty]) -> bool {
+    for t in ts {
+        if !std_only(g, t) {
+            return false
+        }
+    }
+    true
 }
