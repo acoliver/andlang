@@ -1252,8 +1252,10 @@ behavior for `FnBuilder.here`. The record examples are graph observations.
 [GraphCheck](theories/GraphCheck.v) is a decidable checker for evidence
 tables over `CallGraph`. `validated_certified` proves that acceptance
 implies `certified`. With `graph_safety`, a run from a store matching the
-entry facts never reaches `Wrong`; no termination is claimed. Gate 1's remaining proof is this theorem for the whole
-graph language. This module covers its first slice only.
+entry facts never reaches `Wrong`; no termination is claimed. Gate 1
+required this theorem for the whole graph language; this module covered
+its first slice, and `validated10_certified` completes it (see the end of
+this section).
 
 Each table row is a PC paired with the facts for the function's own
 locals and parameters. The caller prefix, scope and grants are never
@@ -1511,7 +1513,17 @@ with an owned 7. The target writes 7 through the capture and returns 9;
 the graph is certified, returns 9 and leaves `x` at 7. With the same
 table, passing the receiver as its own target, or entering the receiver
 by an ordinary call, is rejected, and both graphs go wrong. The slice-4b
-validator rejects the callback graph. Computed indices remain.
+validator rejects the callback graph.
+
+With this slice the validator covers every `CallGraph` node constructor, and
+`validated10_certified` closes gate 1 of the v0.2 plan. The validator is
+sound for every graph but not complete. It rejects an index computed at
+run time and accepts only a nonnegative literal index. The facts carry
+no integer values, and a raw negative index is a malformed graph input
+on which the machine is stuck ([unsigned
+indices](#use-one-bounds-panic-for-unsigned-indices)), so accepting a
+computed index needs a nonnegativity fact that the tables cannot yet
+state.
 
 ## Not modeled yet
 
