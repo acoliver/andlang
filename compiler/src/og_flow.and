@@ -50,6 +50,7 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
         .Binary(_, _, _) if effectful_logic(b, e) => return logic(g, src, mut f, b, take d, e, mut code),
         // These never produce a value.
         .Panic(_) | .Continue(_) | .Break(_, _) => return effect(g, src, mut f, b, e, mut code),
+        .Call(_, _) if x.ty is .Never => return effect(g, src, mut f, b, e, mut code),
         _ => match take d {
             .Drop => return effect(g, src, mut f, b, e, mut code),
             .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,

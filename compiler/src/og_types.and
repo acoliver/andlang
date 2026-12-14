@@ -34,12 +34,10 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
 /// `shape`; `seen` holds the lists and boxes already checked (`owning`).
 fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
     match t {
-        // A float or a character is a copy scalar like an integer; the
-        // graph tracks where it is, not what it is.
-        .Int(_) | .Bool | .Float(_) | .Char => Ok(Tree.Int(())),
+        // A float or a character is a copy scalar like an integer, and
+        // text is opaque: the graph tracks where each is, not what it is.
+        .Int(_) | .Bool | .Float(_) | .Char | .String => Ok(Tree.Int(())),
         .Unit => Ok(Tree.Unit(())),
-        // Text is opaque: an integer leaf, so a name can read it.
-        .String => Ok(Tree.Int(())),
         .Struct(s) => {
             // A scoped struct is a borrow in the source; the graph would
             // treat it as an owned value free to escape.
@@ -373,6 +371,9 @@ fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, Stri
             }
             Ok(Returns.View(Mode.Shared, shape(g, src, inner)?, Origins.Default(method)))
         },
+        // A function that never returns is checked as returning a unit;
+        // og_lower.lower_fn refuses its body if any path returns.
+        .Never => Ok(Returns.Owned(Tree.Unit(()))),
         _ => Ok(Returns.Owned(shape(g, src, t)?)),
     }
 }

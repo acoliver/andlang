@@ -110,6 +110,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_format_hold_bad", "OgFormatHoldBad", "false"),
     ("oracle/og_literal_temp", "OgLiteralTemp", "true"),
     ("oracle/og_literal_temp_bad", "OgLiteralTempBad", "false"),
+    ("oracle/og_never", "OgNever", "true"),
+    ("oracle/og_never_bad", "OgNeverBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -450,6 +452,27 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "literal_temp_view",
             "struct Pair { a: i64, b: i64 }\n\nfn first(p: Pair) -> ref i64 {\n    p.a\n}\n\nfn main() {\n    println(\"{first(Pair { a: 3, b: 4 })}\")\n}\n",
             "a temporary lent to a call whose result borrows",
+        ),
+        (
+            // The call has the trait's `Never` type, but the implementation
+            // returns (#219): ending the path there would skip the conflict.
+            "never_trait_mismatch",
+            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    t.halt()\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
+            "a `Never` value from a call whose callee may return",
+        ),
+        (
+            // A `Never` value from a call that returns (#219) passed on to a
+            // function that returns it: no value of type `Never` is lowered.
+            "never_param",
+            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn relay(take x: Never) -> Never {\n    take x\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    relay(t.halt())\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
+            "a value of type `Never`",
+        ),
+        (
+            // A `Never` function whose body ends in a trait call that returns
+            // (#219).
+            "never_wrapped_mismatch",
+            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn stop(t: Token) -> Never {\n    t.halt()\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    stop(t)\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
+            "a `Never` value from a call whose callee may return",
         ),
         (
             // Another part would be computed after the graph ends the view.

@@ -365,7 +365,19 @@ These choices fix the shape of the candidate.
   integer counter earlier, so a defer reading it may be rejected, never
   admitted. Unwinding keeps the private names, so a view held at a
   `continue` still protects its place at the next iteration. `panic` reads its message
-  and raises (`Raise`), so its path ends there.
+  and raises (`Raise`), so its path ends there. So does a call of a
+  function that never returns (type `Never`): the call is checked, then
+  the path raises. The callee's own signature must return `Never`, and
+  the graph itself shows such a function never returns: its descriptor
+  returns a unit, but a path through it that returns is refused. A
+  trait method's call takes its type from the trait, whose
+  implementation may return (#219), so it is refused, as is a stored
+  value of type `Never` (a parameter, a local, a temporary). A
+  `Never`-typed call nested in an owned argument, a condition or a
+  built value is lowered as returning a unit and does not end its path,
+  so what follows it is still checked. No library function lowers to
+  a call that ends a path: `std.process.exit` is not ported, and a
+  library stand-in's result shape refuses `Never`.
   Comparing tables needs equality
   on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range
   keeps its bound in a temporary. Unsupported forms exit 3 with their

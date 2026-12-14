@@ -48,6 +48,7 @@ import self.og_scopes.{decl_scopes}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
+import self.og_never.{never_call, never_returns}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
 import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value, apart}
@@ -289,7 +290,12 @@ fn lower_fn(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) 
         declare_frozen(g, src, z, mut code)?
     }
     f.live = List.new()
-    lower_block(g, src, mut f, b, root, mut code)
+    const start = code.len()
+    lower_block(g, src, mut f, b, root, mut code)?
+    if g.sigs[f.i].ret is .Never {
+        never_returns(code[start..])?
+    }
+    Ok(())
 }
 
 /// The statements of `blk`, each followed by the end of the names it
@@ -376,7 +382,7 @@ fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut
         if b.exprs.get(e).ty is .Ref(_) || b.exprs.get(e).ty is .Str {
             return return_view(g, src, mut f, b, e, mut code)
         }
-        if b.exprs.get(e).ty is .Unit {
+        if b.exprs.get(e).ty is .Unit || b.exprs.get(e).ty is .Never {
             if effect(g, src, mut f, b, e, mut code)? {
                 return Ok(())
             }
@@ -437,6 +443,9 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
             const next = code.len() + 1
             code.push(Node.Eval(value, Sink.Ignore(next)))
             close(mut f, mut code)?
+            if x.ty is .Never {
+                return never_call(g, b, e, mut code)
+            }
         },
     }
     Ok(false)

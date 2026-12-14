@@ -19,7 +19,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
-  OgFormatTempBad OgFormatHoldBad OgLiteralTempBad.
+  OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -277,4 +277,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `out` is lent `mut`, with a literal temporary, while `first` views it. *)
 Example literal_temp :
   only_at OgLiteralTempBad.g OgLiteralTempBad.own OgLiteralTempBad.ph OgLiteralTempBad.evidence 1 14 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The path past a never-returning call lends `s` `mut` while `n` views it. *)
+Example never_call :
+  only_at OgNeverBad.g OgNeverBad.own OgNeverBad.ph OgNeverBad.evidence 1 17 = true.
 Proof. vm_compute. reflexivity. Qed.
