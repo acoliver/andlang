@@ -85,7 +85,7 @@ fn deferred_expr(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut jobs
             if f.index[callee as usize] is Some(_) {
                 return Err("a deferred call of a function of the program".to_string())
             }
-            if !library_ok(g, callee) {
+            if !library_ok(f, callee) {
                 return Err("a deferred call of a function outside the graph".to_string())
             }
             deferred_call(g, src, f, b, x.ty, args, mut jobs)

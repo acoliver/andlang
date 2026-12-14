@@ -103,15 +103,20 @@ These choices fix the shape of the candidate.
   E0510) stays there. An operator, a built-in, or a call of a concrete
   library function becomes a stand-in with the operation's signature.
   This trusts the library to keep its signatures, and the library is
-  checked separately. A library instance of a generic function is a
-  stand-in only when instantiated at library types, since through trait
-  dispatch it could otherwise run code of the program that the graph
-  leaves out. For the same reason a program that implements a trait,
-  or `Drop`, for a library type is refused. `String` is an opaque integer leaf. A `List` is one too:
-  indexing by a literal collapses to the whole list, so a borrow of an
-  element protects the list and writing an element writes the list.
-  Computed indices, moves out of elements and a list whose elements
-  contain it are refused. A `str` local
+  checked separately. A stand-in must run no code of the program, which
+  the graph leaves out (`og_trust`): every function a library body calls
+  is trusted in turn, no value it may destroy has a destructor of the
+  program, and it applies no operator, formatting or indexing to a value
+  that is not built in. An instance's calls are resolved, so a trait
+  method of the program that it reaches is such a call. For the same
+  reason a program that implements a trait, or `Drop`, for a library
+  type is refused. `String` is an opaque integer leaf, and so are
+  floats and characters. A `List` or `Box` is one too: indexing by a
+  literal, or reaching into the box, collapses to the whole value, so a
+  borrow of an element protects the list and writing an element writes
+  the list. Computed indices and moves out of elements or boxes are
+  refused. An element type only has to have a shape, so a list whose
+  elements contain it is accepted. A `str` local
   is a private name: `s.as_str()` watches `s`, a literal watches a slot
   of its own that is never written, a copy aliases, and a read touches.
   Liveness only decides where each name ends. A misplaced end can reject

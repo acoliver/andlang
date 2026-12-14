@@ -45,6 +45,8 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_view_list_sort", "OgViewListSort", "false"),
         ("oracle/og_view_field", "OgViewField", "true"),
         ("oracle/og_method_view", "OgMethodView", "false"),
+        ("oracle/og_box_field", "OgBoxField", "false"),
+        ("oracle/og_recursive_list", "OgRecursiveList", "true"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -166,14 +168,10 @@ const REFUSALS: &[(&str, &str, &str)] = &[
         ),
         (
             // A library instance at a program type could dispatch to it.
-            "library_user_type",
-            "struct P { x: i64 }\nfn main() {\n    var xs = List[P].new()\n    xs.push(P { x: 1 })\n}\n",
+            // List.clone calls the derived P.clone, code of the program.
+            "library_dispatch",
+            "@derive(Clone)\nstruct P { a: i64 }\n\nfn main() {\n    var l = List[P].new()\n    const m = l.clone()\n}\n",
             "a call of a function outside the graph",
-        ),
-        (
-            "recursive_list",
-            "struct Node { children: List[Node] }\nfn main() {\n    const n = Node { children: List[Node].new() }\n    println(\"{n.children.len()}\")\n}\n",
-            "a list whose elements contain it",
         ),
         (
             // Library code could dispatch to the program's implementation.

@@ -1,0 +1,176 @@
+// Which library functions the ownership graph lowering (og_lower) may
+// stand in for. A stand-in assumes the function runs no code of the
+// program; this decides that from the checked bodies. A library function
+// is trusted when it is declared in the library, every function its body
+// calls is trusted (the largest such set, so library recursion is
+// fine), no value it may destroy has a destructor of the program, and its
+// body dispatches nothing on a type of the program: no operator,
+// formatting or indexing of a value that is not built in. Calls in an instance are resolved, so a trait method of
+// the program it reaches is a call of a function of the program.
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, FmtPart}
+import self.body.{Body}
+import self.globals.{Globals}
+
+/// For every function, whether a stand-in may be used for it.
+pub fn trusted_fns(g: Globals, bodies: List[Body?]) -> List[bool] {
+    var ok = List[bool].new()
+    var calls = List[List[u32]].new()
+    for i in 0..g.fns.len() {
+        var cs = List[u32].new()
+        ok.push(direct(g, bodies, i, mut cs))
+        calls.push(take cs)
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for i in 0..ok.len() {
+            if ok[i] {
+                for c in calls[i] {
+                    if !ok[c as usize] {
+                        ok[i] = false
+                        changed = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+    ok
+}
+
+/// Function `i` alone: library, its type arguments free of destructors
+/// of the program, its body dispatching nothing; `calls` gets its callees.
+fn direct(g: Globals, bodies: List[Body?], i: usize, mut calls: List[u32]) -> bool {
+    ref info = g.fns[i]
+    if !g.is_std(info.decl.file) {
+        return false
+    }
+    if !info.generics.is_empty() {
+        match info.inst {
+            Some((_, args)) => {
+                for t in args {
+                    var seen = List[Ty].new()
+                    if !drop_free(g, t, mut seen, mut calls) {
+                        return false
+                    }
+                }
+            },
+            None => return false,
+        }
+    }
+    // Every function has a body here; a foreign one's has no root and
+    // is a boundary of the runtime, which takes no callback of the program.
+    match bodies[i] {
+        Some(b) => body_ok(g, b, mut calls),
+        None => false,
+    }
+}
+
+fn body_ok(g: Globals, b: Body, mut calls: List[u32]) -> bool {
+    for (_, x) in b.exprs {
+        match x.kind {
+            // A function value comes from library code: a closure (whose
+            // calls are in some library body) or a reference to a
+            // function, which counts as a call of it. The program cannot
+            // pass one in, since a stand-in's parameters have shapes and
+            // a function value has none.
+            .Call(c, _) | .FnRef(c) => calls.push(c),
+            .GenericCall(_, _, _) => return false,
+            .Binary(_, l, r) => if !builtin(b.exprs.get(l).ty) || !builtin(b.exprs.get(r).ty) { return false },
+            .Unary(_, v) => if !builtin(b.exprs.get(v).ty) { return false },
+            .Index(l, _) => if !library_value(g, b.exprs.get(l).ty) { return false },
+            .Print(_, parts) | .Format(parts) | .Panic(parts) => if !parts_ok(b, parts, mut calls) { return false },
+            _ => {},
+        }
+    }
+    true
+}
+
+fn parts_ok(b: Body, parts: List[FmtPart], mut calls: List[u32]) -> bool {
+    for p in parts {
+        match p {
+            .Value(v) | .Debug(v) | .Spec(v, _) => if !builtin(b.exprs.get(v).ty) { return false },
+            .User(_, c, _) => calls.push(c),
+            .Text(_) => {},
+        }
+    }
+    true
+}
+
+/// A built-in scalar or text: nothing to dispatch on.
+fn builtin(t: Ty) -> bool {
+    t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Str || t is .String || t is .Unit || t is .Ptr(_)
+}
+
+/// A value whose indexing is the library's: not a type of the program.
+fn library_value(g: Globals, t: Ty) -> bool {
+    match t {
+        .Struct(s) => g.is_std(g.structs[s as usize].decl.file),
+        .Enum(_) | .Param(_) => false,
+        _ => true,
+    }
+}
+
+/// Destroying a value of type `t` runs no destructor of the program; the
+/// library destructors it runs are added to `calls`, so they must be
+/// trusted too.
+fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> bool {
+    for x in seen {
+        if x == t {
+            return true
+        }
+    }
+    seen.push(t)
+    match t {
+        .Struct(s) => {
+            ref info = g.structs[s as usize]
+            if info.drop_fn is Some(d) {
+                if !g.is_std(g.fns[d as usize].decl.file) {
+                    return false
+                }
+                calls.push(d)
+            }
+            if g.list_elem(t) is Some(e) {
+                if !drop_free(g, e, mut seen, mut calls) {
+                    return false
+                }
+            }
+            for f in info.fields {
+                if !drop_free(g, f.ty, mut seen, mut calls) {
+                    return false
+                }
+            }
+            true
+        },
+        .Enum(e) => {
+            ref info = g.enums[e as usize]
+            if info.drop_fn is Some(d) {
+                if !g.is_std(g.fns[d as usize].decl.file) {
+                    return false
+                }
+                calls.push(d)
+            }
+            for v in info.variants {
+                for f in v.fields {
+                    if !drop_free(g, f.ty, mut seen, mut calls) {
+                        return false
+                    }
+                }
+            }
+            true
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if !drop_free(g, e, mut seen, mut calls) {
+                    return false
+                }
+            }
+            true
+        },
+        .Boxed(x) => drop_free(g, g.tables.boxes[x as usize], mut seen, mut calls),
+        .Array(a) => drop_free(g, g.tables.arrays[a as usize].0, mut seen, mut calls),
+        .Param(_) | .Fn(_) => false,
+        _ => true,
+    }
+}

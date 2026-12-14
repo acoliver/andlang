@@ -70,7 +70,7 @@ pub fn list_let(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, init: Id[E
     ref x = b.exprs.get(e)
     match x.kind {
         .Call(callee, args) => {
-            if !library_ok(g, callee) {
+            if !library_ok(f, callee) {
                 return Err("a list of views from a function outside the graph".to_string())
             }
             for a in args {
@@ -114,7 +114,7 @@ pub fn list_call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args
         Some(u) => u,
         None => return Ok(false),
     }
-    if !library_ok(g, callee) {
+    if !library_ok(f, callee) {
         return Err("a list of views changed by a function outside the graph".to_string())
     }
     for n in names_of(f, u) {

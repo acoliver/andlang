@@ -33,7 +33,7 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary,
     Passing, Returns, Job, Field, Place as GPlace}
-import self.og_types.{shape, descriptor, access, passing, field_path, std_only}
+import self.og_types.{shape, descriptor, access, passing, field_path}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
@@ -43,6 +43,7 @@ import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt}
 import self.og_viewret.{return_view}
+import self.og_trust.{trusted_fns}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
@@ -80,6 +81,8 @@ pub struct Fn {
     pub loops: List[Brk]
     /// Each list of views and how many loops its declaration is in.
     pub lists: List[(u32, usize)]
+    /// Which functions a stand-in may be used for (og_trust).
+    pub trusted: List[bool]
     /// Each `loop`'s region head, the temporary its breaks write and the
     /// PC after it (`CallGraph.receive`).
     pub receive: List[(usize, Access, usize)]
@@ -144,7 +147,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -492,17 +495,17 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
     }
     var (a, ty) = access(g, src, f.i, b, p)?
     if g.ir_is_copy(src, ty) {
-        if ty is .Int(_) || ty is .Bool {
+        if ty is .Int(_) || ty is .Bool || ty is .Float(_) || ty is .Char {
             return Ok(Expression.Atom(Atom.CopyInt(a)))
         }
-        return Err("a copy of a value that is not an integer".to_string())
+        return Err("a copy of a value that is not a scalar".to_string())
     }
     if !consuming {
         return Err("a read of a non-copy value that does not consume it".to_string())
     }
     for pr in p.path {
-        if pr is .Index(_, _) {
-            return Err("a move out of a list element".to_string())
+        if pr is .Index(_, _) || pr is .Deref {
+            return Err("a move out of a list element or a box".to_string())
         }
     }
     match take a {
@@ -514,8 +517,8 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
 /// The owner place of `p`, which a move or `take` needs.
 fn owned(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[GPlace, String] {
     for pr in p.path {
-        if pr is .Index(_, _) {
-            return Err("a move out of a list element".to_string())
+        if pr is .Index(_, _) || pr is .Deref {
+            return Err("a move out of a list element or a box".to_string())
         }
     }
     var (a, _) = access(g, src, f.i, b, p)?
@@ -632,30 +635,11 @@ pub fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) 
     }
 }
 
-/// Whether `callee` is a concrete library function a stand-in may
-/// replace: one of the library, and, for an instance of a generic one,
-/// instantiated only at library types, so that through trait dispatch it
-/// runs no code of the program the graph leaves out. Its parameters and
-/// result have shapes, so it takes no callback either.
-pub fn library_ok(g: Globals, callee: u32) -> bool {
-    ref info = g.fns[callee as usize]
-    if !g.is_std(info.decl.file) {
-        return false
-    }
-    if info.generics.is_empty() {
-        return true
-    }
-    match info.inst {
-        Some((_, args)) => {
-            for t in args {
-                if !std_only(g, t) {
-                    return false
-                }
-            }
-            true
-        },
-        None => false,
-    }
+/// Whether `callee` is a library function a stand-in may replace: one
+/// that runs no code of the program the graph leaves out (og_trust). Its
+/// parameters and result have shapes, so it takes no callback either.
+pub fn library_ok(f: Fn, callee: u32) -> bool {
+    f.trusted[callee as usize]
 }
 
 /// A statement calling a library function that changes a list of views
@@ -710,7 +694,7 @@ fn user_nominal(g: Globals, t: Ty) -> bool {
 /// A stand-in for the concrete library function `callee`, with its
 /// signature. Other functions outside the graph are refused.
 fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, String] {
-    if !library_ok(g, callee) {
+    if !library_ok(f, callee) {
         return Err("a call of a function outside the graph".to_string())
     }
     var params = List[(Passing, Tree[()])].new()

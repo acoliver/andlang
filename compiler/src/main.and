@@ -194,6 +194,7 @@ import self.og_loop
 import self.og_viewlist
 import self.og_views_ok
 import self.og_viewret
+import self.og_trust
 import self.og_values
 import self.og_check
 import self.og_evidence

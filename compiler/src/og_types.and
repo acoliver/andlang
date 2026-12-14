@@ -29,11 +29,12 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
     shape_in(g, src, t, mut seen)
 }
 
-/// `shape`, refusing a list whose element type contains the list itself
-/// (`seen` holds the lists being shaped).
+/// `shape`; `seen` holds the lists and boxes already checked (`owning`).
 fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
     match t {
-        .Int(_) | .Bool => Ok(Tree.Int(())),
+        // A float or a character is a copy scalar like an integer; the
+        // graph tracks where it is, not what it is.
+        .Int(_) | .Bool | .Float(_) | .Char => Ok(Tree.Int(())),
         .Unit => Ok(Tree.Unit(())),
         // Text is opaque: an integer leaf, so a name can read it.
         .String => Ok(Tree.Int(())),
@@ -44,16 +45,7 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
                 return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
             }
             if g.list_elem(t) is Some(e) {
-                for x in seen {
-                    if x == t {
-                        return Err("a list whose elements contain it".to_string())
-                    }
-                }
-                seen.push(t)
-                const r = shape_in(g, src, e, mut seen)
-                const _ = seen.pop()
-                const _ = r?
-                return Ok(Tree.Int(()))
+                return owning(g, src, t, e, mut seen)
             }
             if g.structs[s as usize].drop_fn is Some(_) {
                 return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
@@ -87,8 +79,46 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             }
             Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
         },
+        .Boxed(x) => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
         _ => Err("a value of type `{g.ty_name(src, t)}`".to_string()),
     }
+}
+
+/// The type of a list element at a literal index, or of the value a box
+/// owns: both collapse to the list or box.
+fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
+    match pr {
+        .Index(i, _) => {
+            ref ix = b.exprs.get(i)
+            if !(ix.kind is .Int(_)) {
+                return Err("a place indexed by a computed value".to_string())
+            }
+            match g.list_elem(ty) {
+                Some(e) => Ok(e),
+                None => Err("an indexed place that is not a list element".to_string()),
+            }
+        },
+        _ => match ty {
+            .Boxed(x) => Ok(g.tables.boxes[x as usize]),
+            _ => Err("a dereferenced place that is not a box".to_string()),
+        },
+    }
+}
+
+/// A list or box `t` owning values of type `e`: an opaque leaf, as long
+/// as `e` has a shape. Only that is checked, so `seen` keeps every such
+/// type already checked during this shape, and one met again is accepted:
+/// it was checked once, or is being checked further up, where anything
+/// it would refuse is reached anyway.
+fn owning(g: Globals, src: Sources, t: Ty, e: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    for x in seen {
+        if x == t {
+            return Ok(Tree.Int(()))
+        }
+    }
+    seen.push(t)
+    const _ = shape_in(g, src, e, mut seen)?
+    Ok(Tree.Int(()))
 }
 
 /// Shapes nested as a struct's fields: none is unit, one is itself.
@@ -262,22 +292,14 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
             .Field(f) => {
                 ty = project(g, ty, f, mut path)?
             },
-            .Index(i, _) => {
-                ref ix = b.exprs.get(i)
-                if !(ix.kind is .Int(_)) {
-                    return Err("a place indexed by a computed value".to_string())
-                }
-                ty = match g.list_elem(ty) {
-                    Some(e) => e,
-                    None => return Err("an indexed place that is not a list element".to_string()),
-                }
+            .Index(_, _) | .Deref => {
+                ty = owned_part(g, b, ty, pr)?
                 if !collapsed {
                     whole = path
                     path = List.new()
                     collapsed = true
                 }
             },
-            .Deref => return Err("a dereferenced place".to_string()),
         }
     }
     if collapsed {
@@ -290,44 +312,6 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
     Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
 }
 
-/// Whether `t` is built only from built-in and library types, so that
-/// library code instantiated at it runs no code of the program.
-pub fn std_only(g: Globals, t: Ty) -> bool {
-    match t {
-        .Int(_) | .Float(_) | .Bool | .Str | .Unit | .Char | .String => true,
-        .Struct(s) => {
-            ref info = g.structs[s as usize]
-            if !g.is_std(info.decl.file) {
-                return false
-            }
-            match info.generic {
-                Some((_, args)) => all_std(g, args[..]),
-                None => true,
-            }
-        },
-        .Enum(e) => {
-            ref info = g.enums[e as usize]
-            if info.decl is Some(d) && !g.is_std(d.file) {
-                return false
-            }
-            match info.generic {
-                Some((_, args)) => all_std(g, args[..]),
-                None => true,
-            }
-        },
-        .Tuple(id) => all_std(g, g.tables.tuples[id as usize][..]),
-        _ => false,
-    }
-}
-
-fn all_std(g: Globals, ts: [Ty]) -> bool {
-    for t in ts {
-        if !std_only(g, t) {
-            return false
-        }
-    }
-    true
-}
 
 /// A list of `str` views, held as names (og_viewlist), never stored.
 fn held(g: Globals, t: Ty) -> bool {
