@@ -142,6 +142,14 @@ These choices fix the shape of the candidate.
   computed by then, and nothing after reads a name. Otherwise a name used only on a branch not taken
   would still watch a local the return retires. A name a `defer` uses,
   and an exclusive closure name, are left to end as before.
+- A `match` or `is` scrutinee that is not a place (a call's result, a
+  `take`, another `match`) is stored to a fresh temporary of its type
+  first, which the tests read and the bindings borrow; names the arms or
+  branches use stay live while it is computed. The source moves
+  a plain binding out of such a temporary ([pat.bind]); borrowing it
+  instead is stricter, as the binding may then only be printed and no
+  view of it may outlive its arm. A scrutinee that is a view returned by
+  a call is refused.
 - `a && b` and `a || b` whose operands have effects, as an `if`
   condition or a value sent to a local, a `const` or a return
   (`og_logic`): `b` runs only when `a` does not decide the result, so the

@@ -154,6 +154,14 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
             if moves {
                 return Err("an `is` test that moves its scrutinee".to_string())
             }
+            if place_in(b, s) is None {
+                var keep = List[u32].new()
+                block_uses(b, t, mut keep)
+                if els is Some(x) {
+                    block_uses(b, x, mut keep)
+                }
+                const _ = temp_scrutinee(g, src, mut f, b, s, keep[..], mut code)?
+            }
             bind = Binding.Is(c)
             is_test(g, src, mut f, b, s, pat)?
         },
@@ -194,7 +202,11 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
 /// unconditionally. The last arm runs when every earlier test failed, as
 /// the checked match is exhaustive. Guards and other patterns are refused.
 fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[Expr], arms: List[Arm], take d: Dest, mut code: List[Node]) -> Result[(), String] {
-    const scrut = scrutinee(g, src, mut f, b, s, mut code)?
+    var keep = List[u32].new()
+    for arm in arms {
+        expr_uses(b, arm.body, mut keep)
+    }
+    const scrut = scrutinee(g, src, mut f, b, s, keep[..], mut code)?
     var ends = List[usize].new()
     for k in 0..arms.len() {
         if arms[k].guard is Some(_) {
@@ -237,11 +249,42 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
     Ok(())
 }
 
+/// A scrutinee that is not a place, stored to a fresh temporary of its
+/// type (as the source keeps a temporary scrutinee to the end of the
+/// statement), which its tests and bindings then read and borrow. The
+/// names `keep`, which the arms or branches use, stay live through it.
+fn temp_scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Access, String] {
+    ref x = b.exprs.get(s)
+    if x.ty is .Ref(_) {
+        return Err("a pattern on a view returned by a call".to_string())
+    }
+    const t = fresh(mut f, shape(g, src, x.ty)?)
+    const at = code.len()
+    code.push(Node.Declare(t, at + 1))
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    for u in keep {
+        add(mut f.live, u)
+    }
+    const r = deliver(g, src, mut f, b, Dest.Store(Access.Owner(GPlace { slot: t, path: List.new() }), true), s, mut code)
+    f.live = outer
+    if r? {
+        return Err("a scrutinee that returns".to_string())
+    }
+    f.scruts.push((s, t))
+    Ok(Access.Owner(GPlace { slot: t, path: List.new() }))
+}
+
 /// The place a `match` tests: its scrutinee's, or a fresh slot holding
 /// its value.
-fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], mut code: List[Node]) -> Result[Access, String] {
+fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Access, String] {
     ref x = b.exprs.get(s)
     if x.ty is .Enum(_) {
+        if place_in(b, s) is None {
+            return temp_scrutinee(g, src, mut f, b, s, keep, mut code)
+        }
         return scrutinee_place(g, src, f, b, s)
     }
     if !(x.ty is .Int(_) || x.ty is .Bool) {

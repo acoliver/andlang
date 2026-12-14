@@ -58,6 +58,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_logic", "OgLogic", "true"),
     ("oracle/og_logic_bad", "OgLogicBad", "false"),
     ("oracle/og_logic_calls", "OgLogicCalls", "true"),
+    ("oracle/og_temp_scrutinee", "OgTempScrutinee", "true"),
+    ("oracle/og_temp_scrutinee_bad", "OgTempScrutineeBad", "false"),
+    ("oracle/og_temp_scrutinee_capture", "OgTempScrutineeCapture", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -142,11 +145,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "view_argument",
             "fn size(x: (u32, String)) -> u32 { x.0 }\nfn main() {\n    const out: (u32, String)? = Some((5, \"abc\".to_string()))\n    if out is Some(x) {\n        println(\"{size(x)}\")\n    }\n}\n",
             "a pattern binding that borrows",
-        ),
-        (
-            "pattern_temporary",
-            "fn make() -> i64? { Some(1) }\nfn main() {\n    if make() is Some(v) {\n        println(\"{v}\")\n    }\n}\n",
-            "a pattern on a temporary",
         ),
         (
             // The block's value would be delivered before its defers run.
@@ -273,6 +271,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "for_each_defer",
             "struct Diag { code: i64, msg: String }\n\nfn find() -> i64 {\n    var ds = List[Diag].new()\n    const d1 = Diag { code: 1, msg: \"a\".to_string() }\n    ds.push(take d1)\n    for d in ds {\n        defer { println(\"{d.msg}\") }\n        defer { ds.clear() }\n        return d.code\n    }\n    0\n}\n\nfn main() {\n    println(\"{find()}\")\n}\n",
             "a `defer` in a `for` over a list of the function's own",
+        ),
+        (
+            // #197: `n` is moved out of the temporary and destroyed at the end
+            // of the `if` block, while `w` still views it.
+            "temp_scrutinee_view_escapes",
+            "enum Shape { Dot, Named(String) }\n\nfn make(k: i64) -> Shape {\n    if k > 2 {\n        return Shape.Named(\"big\".to_string())\n    }\n    Shape.Dot\n}\n\nfn main() {\n    var w = \"x\"\n    if make(3) is .Named(n) {\n        w = n.as_str()\n    }\n    println(w)\n}\n",
+            "a `str` name assigned a view of a local that may not outlive it",
         ),
         (
             // Another part would be computed after the graph ends the view.

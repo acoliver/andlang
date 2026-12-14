@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -147,4 +147,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* `wipe(mut s)` in an `&&` while the `if` block still prints `w`. *)
 Example logic :
   only_at OgLogicBad.g OgLogicBad.own OgLogicBad.ph OgLogicBad.evidence 2 19 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The scrutinee `wipe(mut s)` while an arm still uses `w`. *)
+Example temp_scrutinee :
+  only_at OgTempScrutineeBad.g OgTempScrutineeBad.own OgTempScrutineeBad.ph OgTempScrutineeBad.evidence 2 17 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `s.clear()` in the arm while the closure `f`, called again after, shares `s`. *)
+Example temp_scrutinee_capture :
+  only_at OgTempScrutineeCapture.g OgTempScrutineeCapture.own OgTempScrutineeCapture.ph OgTempScrutineeCapture.evidence 0 14 = true.
 Proof. vm_compute. reflexivity. Qed.

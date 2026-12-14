@@ -280,6 +280,9 @@ theories/OgForEachShared.v
 theories/OgLogic.v
 theories/OgLogicBad.v
 theories/OgLogicCalls.v
+theories/OgTempScrutinee.v
+theories/OgTempScrutineeBad.v
+theories/OgTempScrutineeCapture.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

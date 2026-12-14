@@ -39,8 +39,16 @@ pub fn is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: P
     Ok(read_place(g, src, mut f, b, s, take acc)?)
 }
 
-/// The place a pattern matches: a place expression, not a temporary.
+/// The place a pattern matches: a place expression, or the temporary a
+/// scrutinee that is not one was stored to (og_flow.temp_scrutinee).
 pub fn scrutinee_place(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> Result[Access, String] {
+    var k = f.scruts.len()
+    while k > 0 {
+        k -= 1
+        if f.scruts[k].0 == s {
+            return Ok(Access.Owner(GPlace { slot: f.scruts[k].1, path: List.new() }))
+        }
+    }
     match place_in(b, s) {
         Some(p) => {
             const (acc, _) = faccess(g, src, f, b, p)?

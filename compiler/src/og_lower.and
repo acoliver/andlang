@@ -104,6 +104,9 @@ pub struct Fn {
     pub receive: List[(usize, Access, usize)]
     /// The names watching the lists of the `for` loops being lowered.
     pub iters: List[usize]
+    /// Scrutinees that are not places, each with the temporary holding
+    /// its value (og_flow.temp_scrutinee).
+    pub scruts: List[(Id[Expr], usize)]
 }
 
 /// A loop being lowered (og_loop): a `loop` with its id and the
@@ -167,7 +170,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(), scruts: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
