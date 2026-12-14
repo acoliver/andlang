@@ -49,33 +49,38 @@ pub enum Built {
 }
 
 /// The rows a frame reaches from `first`, adding what each row requires.
-/// On a rejected node the table stops at that row; past `budget` rows it
-/// stops unprocessed.
+/// A rejected row stays, without successors, and the rest of the table
+/// is still built, so it is closed everywhere but at rejected rows and a
+/// verdict on it turns on those rows alone. Past `budget` rows it stops,
+/// still reporting a rejection already found.
 pub fn generate(p: Program, d: Descriptor, give: Give, take first: Row, budget: usize) -> (List[Row], Built) {
     var rows = List[Row].new()
     rows.push(take first)
+    var rejected: usize? = None
     var i = 0
     while i < rows.len() {
         if rows.len() > budget {
-            return (rows, Built.Budget)
+            return match rejected {
+                Some(pc) => (rows, Built.Rejected(pc)),
+                None => (rows, Built.Budget),
+            }
         }
         var needs = List[Row].new()
-        if !node8(p, d, give, rows[i], mut needs) {
-            const pc = rows[i].pc
-            var upto = List[Row].new()
-            for k in 0..i + 1 {
-                upto.push(clone_row(rows[k]))
+        if node8(p, d, give, rows[i], mut needs) {
+            for r in needs {
+                if !present(rows[..], r) {
+                    rows.push(clone_row(r))
+                }
             }
-            return (upto, Built.Rejected(pc))
-        }
-        for r in needs {
-            if !present(rows[..], r) {
-                rows.push(clone_row(r))
-            }
+        } else if rejected is None {
+            rejected = Some(rows[i].pc)
         }
         i += 1
     }
-    (rows, Built.Done)
+    match rejected {
+        Some(pc) => (rows, Built.Rejected(pc)),
+        None => (rows, Built.Done),
+    }
 }
 
 /// `GraphCallback.plain_e` with no callback receivers: every called

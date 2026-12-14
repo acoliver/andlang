@@ -418,7 +418,9 @@ pub fn flow_command(o: Options) -> i32 {
 /// tables the ported validator builds and its verdict, as a Rocq file
 /// asserting that `GraphApply.validate10` gives the same verdict
 /// (og_evidence, og_rocq). Exit status 3 names the first form the
-/// lowering does not handle yet.
+/// lowering does not handle yet. This is the graph's verdict only: the
+/// command does not run move checking, whose rules the graph does not
+/// replace.
 pub fn og_command(o: Options) -> i32 {
     const src = match program_sources(o) {
         Ok(s) => s,

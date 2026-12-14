@@ -1,10 +1,23 @@
 // Lowers the checked program into the ownership graph (og_graph), from
 // the finished bodies before move checking, which it only reads
-// (docs/design/ownership-migration.md). The fragment so far is straight
-// line: locals, literals, reads of integer and `bool` places, moves of
-// owned places, assignments and calls of the program's own functions
-// with lent, moved, literal or nested-call arguments, and `return`. Any
-// other form is refused with its name, never lowered approximately.
+// (docs/design/ownership-migration.md). The fragment so far: locals,
+// literals, reads of integer and `bool` places, moves of owned places,
+// assignments, calls with lent, moved, literal or nested-call arguments,
+// `return`, nested blocks, `if` statements and `while` loops. Any other
+// form is refused with its name, never lowered approximately.
+//
+// An operator, and a call of a concrete library function, becomes a call
+// of a stand-in function with the operation's signature whose body only
+// returns a value of the result's shape: a call's ownership effect is
+// its signature's (formal/theories/Modular.v). This trusts the library to
+// keep its signatures; it is checked on its own, not by this graph. A
+// stand-in returns normally where the operation could panic, so the graph
+// also covers the paths a panic would cut short.
+//
+// The graph replaces the live-borrow check, not move checking: rules
+// that need more than readiness facts, such as assigning a field of a
+// struct that was moved as a whole (E0505) or never initialized (E0510),
+// stay with the move checker.
 // Moves are decided by the language rule, not by the move checker's
 // annotations: an explicit `take`, or a consuming use of a non-copy place.
 import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Block}
@@ -13,8 +26,9 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary,
-    Place as GPlace}
-import self.og_types.{shape, descriptor, access}
+    Passing, Returns, Place as GPlace}
+import self.og_types.{shape, descriptor, access, passing}
+import self.og_facts.{shape_eqb}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -22,11 +36,14 @@ pub struct Lowered {
     pub result: Tree[()]
 }
 
-/// One function being lowered: its index, body, the descriptor index of
-/// each function (None if outside the graph) and the code so far.
+/// One function being lowered: its index, the descriptor index of each
+/// function (None if outside the graph), and the stand-ins added so far,
+/// which are numbered from `base`.
 struct Fn {
     i: usize
     index: List[usize?]
+    extra: List[Descriptor]
+    base: usize
 }
 
 /// Whether function `i` is lowered: a concrete user function with a body.
@@ -53,7 +70,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     var functions = List[(Descriptor, usize)].new()
-    var f = Fn { i: 0, index }
+    var f = Fn { i: 0, index, extra: List.new(), base: order.len() }
     for i in order {
         if bodies[i] is Some(b) {
             f.i = i
@@ -61,10 +78,19 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
                 Ok(d) => functions.push((d, code.len())),
                 Err(why) => return Err("{why} (in function {i})"),
             }
-            if lower_fn(g, src, f, b, mut code) is Err(why) {
+            if lower_fn(g, src, mut f, b, mut code) is Err(why) {
                 return Err("{why} (in function {i})")
             }
         }
+    }
+    while !f.extra.is_empty() {
+        var d = f.extra.remove(0)
+        const value = match d.returns {
+            .Owned(t) => default_value(t),
+            _ => Tree.Unit(0),
+        }
+        functions.push((take d, code.len()))
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
     }
     var receive = List[(Access, usize)?].new()
     for _ in 0..code.len() {
@@ -74,68 +100,158 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     Ok(Lowered { program: Program { functions, code, receive }, result })
 }
 
-fn lower_fn(g: Globals, src: Sources, f: Fn, b: Body, mut code: List[Node]) -> Result[(), String] {
+fn lower_fn(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(), String] {
     const root = match b.root {
         Some(r) => r,
         None => return Err("a function without a body".to_string()),
     }
     const first = code.len() + 1
     code.push(Node.Open(Boundary.Block, first))
-    lower_block(g, src, f, b, root, mut code)
+    lower_block(g, src, mut f, b, root, mut code)
 }
 
-/// The statements of `blk`, then its value returned.
-fn lower_block(g: Globals, src: Sources, f: Fn, b: Body, blk: Id[Block], mut code: List[Node]) -> Result[(), String] {
+/// The statements of a function's body block, then its value returned.
+fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut code: List[Node]) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     for st in bl.stmts {
-        if lower_stmt(g, src, f, b, st, mut code)? {
+        if lower_stmt(g, src, mut f, b, st, mut code)? {
             return Ok(())
         }
     }
-    const value = match bl.tail {
-        Some(e) => returned(g, src, f, b, e)?,
-        None => Expression.Atom(Atom.Lit(Tree.Unit(0))),
+    var value = Expression.Atom(Atom.Lit(Tree.Unit(0)))
+    if bl.tail is Some(e) {
+        if b.exprs.get(e).ty is .Unit {
+            if effect(g, src, mut f, b, e, mut code)? {
+                return Ok(())
+            }
+        } else {
+            value = returned(g, src, mut f, b, e)?
+        }
     }
     code.push(Node.Eval(value, Sink.Give))
     Ok(())
 }
 
-/// The value a function returns from `e`, a block's value or `return`.
-fn returned(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr]) -> Result[Expression, String] {
+/// A block inside a function: its own region, its statements, its value
+/// discarded, then on to the next node. The PC of its final `FallTo`, or
+/// None if every path through it returned.
+fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut code: List[Node]) -> Result[usize?, String] {
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if lower_stmt(g, src, mut f, b, st, mut code)? {
+            return Ok(None)
+        }
+    }
+    if bl.tail is Some(e) {
+        if effect(g, src, mut f, b, e, mut code)? {
+            return Ok(None)
+        }
+    }
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    Ok(Some(at))
+}
+
+/// `if c { t } else { e }` as a statement: a test of `c` into either
+/// block, both falling to the node after the statement.
+fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, mut code: List[Node]) -> Result[(), String] {
+    var test = expr(g, src, mut f, b, c, true)?
+    const at = code.len()
+    code.push(Node.Continue)
+    const then_end = inner_block(g, src, mut f, b, t, mut code)?
+    const no = code.len()
+    if els is Some(e) {
+        const _ = inner_block(g, src, mut f, b, e, mut code)?
+    }
+    const join = code.len()
+    code[at] = Node.Eval(take test, Sink.Test(at + 1, no))
+    if then_end is Some(k) {
+        code[k] = Node.FallTo(join)
+    }
+    Ok(())
+}
+
+/// `while c { body }`: an iteration region whose head tests `c`, runs the
+/// body and continues, or leaves the region.
+fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    var test = expr(g, src, mut f, b, c, true)?
+    const at = code.len()
+    code.push(Node.Continue)
+    const _ = inner_block(g, src, mut f, b, body, mut code)?
+    code.push(Node.Continue)
+    const exit = code.len()
+    code.push(Node.FallTo(exit + 1))
+    code[at] = Node.Eval(take test, Sink.Test(at + 1, exit))
+    Ok(())
+}
+
+/// An expression whose value is discarded; true if it returned, so the
+/// rest of its block is unreachable.
+fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Return(Some(r)) => expr(g, src, f, b, r, true),
+        .Return(_) => {
+            code.push(Node.Eval(returned(g, src, mut f, b, e)?, Sink.Give))
+            return Ok(true)
+        },
+        .If(c, t, els) => if_stmt(g, src, mut f, b, c, t, els, mut code)?,
+        .While(_, c, body) => while_stmt(g, src, mut f, b, c, body, mut code)?,
+        .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, mut code)? is None),
+        _ => {
+            if !g.ir_is_copy(src, x.ty) && !(x.ty is .Unit) {
+                return Err("a discarded value that is not copy, which needs destroying".to_string())
+            }
+            const next = code.len() + 1
+            code.push(Node.Eval(expr(g, src, mut f, b, e, false)?, Sink.Ignore(next)))
+        },
+    }
+    Ok(false)
+}
+
+/// The value a function returns from `e`, a block's value or `return`.
+fn returned(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Expression, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Return(Some(r)) => expr(g, src, mut f, b, r, true),
         .Return(None) => Ok(Expression.Atom(Atom.Lit(Tree.Unit(0)))),
-        _ => expr(g, src, f, b, e, true),
+        _ => expr(g, src, mut f, b, e, true),
     }
 }
 
 /// Lowers one statement; true if it returned, so the rest is unreachable.
-fn lower_stmt(g: Globals, src: Sources, f: Fn, b: Body, st: Stmt, mut code: List[Node]) -> Result[bool, String] {
+fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: List[Node]) -> Result[bool, String] {
     const next = code.len() + 1
     match st {
         .Let(id, init) => {
             code.push(Node.Declare(id as usize, next))
             if init is Some(e) {
-                const value = expr(g, src, f, b, e, true)?
+                const value = expr(g, src, mut f, b, e, true)?
                 const slot = GPlace { slot: id as usize, path: List.new() }
                 code.push(Node.Eval(value, Sink.Store(Access.Owner(slot), next + 1)))
             }
         },
         .Assign(p, e) => {
             const (a, _) = access(g, src, f.i, b, p)?
-            code.push(Node.Eval(expr(g, src, f, b, e, true)?, Sink.Store(a, next)))
+            code.push(Node.Eval(expr(g, src, mut f, b, e, true)?, Sink.Store(a, next)))
         },
-        .Expr(e) => {
-            ref x = b.exprs.get(e)
-            if x.kind is .Return(_) {
-                code.push(Node.Eval(returned(g, src, f, b, e)?, Sink.Give))
-                return Ok(true)
+        .Expr(e) => return effect(g, src, mut f, b, e, mut code),
+        // The target is lent before the right side runs, though the source
+        // reads it after: stricter, as the lend protects it meanwhile.
+        .CompoundAssign(p, _, e, _) => {
+            const (a, ty) = access(g, src, f.i, b, p)?
+            if !(ty is .Int(_)) {
+                return Err("a compound assignment to a value that is not an integer".to_string())
             }
-            if !g.ir_is_copy(src, x.ty) && !(x.ty is .Unit) {
-                return Err("a discarded value that is not copy, which needs destroying".to_string())
-            }
-            code.push(Node.Eval(expr(g, src, f, b, e, false)?, Sink.Ignore(next)))
+            var args = List[Argument].new()
+            args.push(lend(g, src, mut f, b, p)?)
+            var rhs = List[Id[Expr]].new()
+            rhs.push(e)
+            const value = operator(g, src, mut f, b, rhs, take args)?
+            code.push(Node.Eval(value, Sink.Store(a, next)))
         },
         _ => return Err("this kind of statement".to_string()),
     }
@@ -144,7 +260,7 @@ fn lower_stmt(g: Globals, src: Sources, f: Fn, b: Body, st: Stmt, mut code: List
 
 /// The value of `e`. `consuming`: the value is stored, passed or
 /// returned, so a non-copy place is moved; otherwise it may only be read.
-fn expr(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
+fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(w) => {
@@ -155,10 +271,27 @@ fn expr(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], consuming: bool) 
         },
         .Bool(v) => Ok(Expression.Atom(Atom.Lit(Tree.Int(if v { 1 } else { 0 })))),
         .Unit => Ok(Expression.Atom(Atom.Lit(Tree.Unit(0)))),
-        .Take(p) => Ok(Expression.Atom(Atom.Move(owned(g, src, f, b, p)?))),
-        .Call(callee, args) => call(g, src, f, b, callee, args),
-        .Local(_) | .Field(_, _) => read(g, src, f, b, e, consuming),
-        .Struct(s, fields) => match literal_struct(g, src, f, b, s, fields, 0)? {
+        .Take(p) => Ok(Expression.Atom(Atom.Move(owned(g, src, mut f, b, p)?))),
+        .Call(callee, args) => call(g, src, mut f, b, callee, args),
+        .Binary(op, l, r) => {
+            if (op is .And || op is .Or) && !(pure(b, l) && pure(b, r)) {
+                return Err("a `&&` or `||` with an operand that has effects".to_string())
+            }
+            var both = List[Id[Expr]].new()
+            both.push(l)
+            both.push(r)
+            operator(g, src, mut f, b, both, List.new())
+        },
+        .Unary(_, x1) | .Convert(_, x1) if !(x.kind is .Unary(.Deref, _)) => {
+            if !(x.ty is .Int(_) || x.ty is .Bool) {
+                return Err("an operation whose result is not an integer".to_string())
+            }
+            var one = List[Id[Expr]].new()
+            one.push(x1)
+            operator(g, src, mut f, b, one, List.new())
+        },
+        .Local(_) | .Field(_, _) => read(g, src, mut f, b, e, consuming),
+        .Struct(s, fields) => match literal_struct(g, src, mut f, b, s, fields, 0)? {
             Some(v) => Ok(Expression.Atom(Atom.Lit(v))),
             None => Err("a struct built from values that are not literals".to_string()),
         },
@@ -169,7 +302,8 @@ fn expr(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], consuming: bool) 
 /// The value of a struct literal whose fields are literals, from field
 /// `from` on, nested as `og_types.shape` nests the type; None if a field
 /// is not a literal.
-fn literal_struct(g: Globals, src: Sources, f: Fn, b: Body, s: u32, fields: List[(u32, Id[Expr])], from: usize) -> Result[Tree[i64]?, String] {
+fn literal_struct(g: Globals, src: Sources, mut f: Fn, b: Body, s: u32, fields: List[(u32, Id[Expr])], from: usize) -> Result[Tree[i64]?, String] {
+    const _ = shape(g, src, Ty.Struct(s))?
     const n = g.structs[s as usize].fields.len()
     if n == 0 {
         return Ok(Some(Tree.Unit(0)))
@@ -177,7 +311,7 @@ fn literal_struct(g: Globals, src: Sources, f: Fn, b: Body, s: u32, fields: List
     var here: Tree[i64]? = None
     for fe in fields {
         if fe.0 as usize == from {
-            if expr(g, src, f, b, fe.1, true)? is .Atom(.Lit(v)) {
+            if expr(g, src, mut f, b, fe.1, true)? is .Atom(.Lit(v)) {
                 here = Some(v)
             }
         }
@@ -185,14 +319,14 @@ fn literal_struct(g: Globals, src: Sources, f: Fn, b: Body, s: u32, fields: List
     if here is None || from + 1 == n {
         return Ok(here)
     }
-    match literal_struct(g, src, f, b, s, fields, from + 1)? {
+    match literal_struct(g, src, mut f, b, s, fields, from + 1)? {
         Some(rest) => Ok(Some(Tree.Record(Box.new(here.unwrap()), Box.new(take rest)))),
         None => Ok(None),
     }
 }
 
 /// A read of the place `e` names.
-fn read(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
+fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
         None => return Err("a read of a non-place".to_string()),
@@ -214,7 +348,7 @@ fn read(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], consuming: bool) 
 }
 
 /// The owner place of `p`, which a move or `take` needs.
-fn owned(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[GPlace, String] {
+fn owned(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[GPlace, String] {
     var (a, _) = access(g, src, f.i, b, p)?
     match take a {
         .Owner(gp) => Ok(gp),
@@ -222,15 +356,15 @@ fn owned(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[GPlace, S
     }
 }
 
-fn call(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, args: List[CallArg]) -> Result[Expression, String] {
+fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[CallArg]) -> Result[Expression, String] {
     const k = match f.index[callee as usize] {
         Some(k) => k,
-        None => return Err("a call of a function outside the graph".to_string()),
+        None => library(g, src, mut f, callee)?,
     }
     var out = List[Argument].new()
     var nested = false
     for a in args {
-        var arg = argument(g, src, f, b, a)?
+        var arg = argument(g, src, mut f, b, a)?
         // The machine reserves every lent argument before it evaluates
         // any owned one, so a lend after a nested call would be checked
         // before the call runs, against source order.
@@ -243,38 +377,166 @@ fn call(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, args: List[CallAr
     Ok(Expression.Call(k, out))
 }
 
-fn argument(g: Globals, src: Sources, f: Fn, b: Body, a: CallArg) -> Result[Argument, String] {
+fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[Argument, String] {
     match a {
         .Borrow(e) => match place_in(b, e) {
-            Some(p) => lend(g, src, f, b, p),
+            Some(p) => lend(g, src, mut f, b, p),
             None => Err("a borrowed temporary".to_string()),
         },
-        .Mut(p, _) => lend(g, src, f, b, p),
-        .Take(e) => take_argument(g, src, f, b, e),
+        .Mut(p, _) => lend(g, src, mut f, b, p),
+        .Take(e) => take_argument(g, src, mut f, b, e),
         .MutView(_, _, _) => Err("a mutable view argument".to_string()),
     }
 }
 
-fn lend(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[Argument, String] {
+fn lend(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[Argument, String] {
     const (a, _) = access(g, src, f.i, b, p)?
     Ok(Argument.Lend(a))
 }
 
 /// An argument for a `take` parameter: a literal, a moved owned place or
 /// a nested call. A copy read would need a fresh temporary, not yet built.
-fn take_argument(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Unit => match expr(g, src, f, b, e, true)? {
+        .Int(_) | .Bool(_) | .Unit => match expr(g, src, mut f, b, e, true)? {
             .Atom(.Lit(v)) => Ok(Argument.TakeLiteral(v)),
             _ => Err("a literal".to_string()),
         },
-        .Take(p) => Ok(Argument.TakeMove(owned(g, src, f, b, p)?)),
-        .Call(_, _) => Ok(Argument.TakeExpr(expr(g, src, f, b, e, true)?)),
-        .Local(_) | .Field(_, _) => match expr(g, src, f, b, e, true)? {
-            .Atom(.Move(gp)) => Ok(Argument.TakeMove(gp)),
-            _ => Err("a copy passed to a `take` parameter".to_string()),
+        .Take(p) => Ok(Argument.TakeMove(owned(g, src, mut f, b, p)?)),
+        .Call(_, _) => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
+        .Local(_) | .Field(_, _) => {
+            const gp = match expr(g, src, mut f, b, e, true)? {
+                .Atom(.Move(gp)) => gp,
+                _ => return Err("a copy passed to a `take` parameter".to_string()),
+            }
+            // The graph moves the place either way; the source requires
+            // the marker (E0507), which only elaboration recorded.
+            for u in b.unmarked_takes {
+                if u.0.index() == e.index() {
+                    return Err("a move into a `take` parameter without `take`".to_string())
+                }
+            }
+            Ok(Argument.TakeMove(gp))
         },
         _ => Err("this kind of `take` argument".to_string()),
+    }
+}
+
+/// A stand-in for the concrete library function `callee`, with its
+/// signature. Other functions outside the graph are refused.
+fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, String] {
+    ref info = g.fns[callee as usize]
+    if !g.is_std(info.decl.file) || !info.generics.is_empty() || info.inst is Some(_) {
+        return Err("a call of a function outside the graph".to_string())
+    }
+    var params = List[(Passing, Tree[()])].new()
+    for p in g.sigs[callee as usize].params {
+        params.push((passing(p.mode), shape(g, src, p.ty)?))
+    }
+    const ret = shape(g, src, g.sigs[callee as usize].ret)?
+    Ok(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }))
+}
+
+/// A call of a stand-in for an operator on integers: the arguments
+/// `first`, then the operands, a place lent and any other value owned.
+fn operator(g: Globals, src: Sources, mut f: Fn, b: Body, operands: List[Id[Expr]], take first: List[Argument]) -> Result[Expression, String] {
+    var args = take first
+    var params = List[(Passing, Tree[()])].new()
+    for a in args {
+        params.push((if a is .Lend(_) { Passing.ByBorrow } else { Passing.ByTake }, Tree.Int(())))
+    }
+    var nested = false
+    for e in operands {
+        var a = operand(g, src, mut f, b, e)?
+        if a is .Lend(_) && nested {
+            return Err("a lent argument after a nested call".to_string())
+        }
+        nested = nested || a is .TakeExpr(_)
+        params.push((if a is .Lend(_) { Passing.ByBorrow } else { Passing.ByTake }, Tree.Int(())))
+        args.push(take a)
+    }
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    Ok(Expression.Call(k, args))
+}
+
+/// An operand of an integer operator: a place is lent, so a read of an
+/// uninitialized place is caught; a literal or a computed value is owned.
+fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Int(_) || x.ty is .Bool) {
+        return Err("an operator on a value that is not an integer".to_string())
+    }
+    match x.kind {
+        .Local(_) | .Field(_, _) => match place_in(b, e) {
+            Some(p) => lend(g, src, mut f, b, p),
+            None => Err("a field of a temporary".to_string()),
+        },
+        .Int(_) | .Bool(_) => match expr(g, src, mut f, b, e, true)? {
+            .Atom(.Lit(v)) => Ok(Argument.TakeLiteral(v)),
+            _ => Err("a literal".to_string()),
+        },
+        _ => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
+    }
+}
+
+/// Whether `e` is built only from literals, reads and operators, so
+/// evaluating it whether or not `&&` or `||` would leaves the ownership
+/// facts as they were. The graph may then reject a read the source would
+/// skip, never accept more.
+fn pure(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Local(_) | .Field(_, _) => true,
+        .Unary(op, x) => !(op is .Deref) && pure(b, x),
+        .Binary(_, l, r) => pure(b, l) && pure(b, r),
+        _ => false,
+    }
+}
+
+/// The index of the stand-in with descriptor `d`, added on first use.
+fn stand_in(mut f: Fn, take d: Descriptor) -> usize {
+    for k in 0..f.extra.len() {
+        if same_descriptor(f.extra[k], d) {
+            return f.base + k
+        }
+    }
+    f.extra.push(take d)
+    f.base + f.extra.len() - 1
+}
+
+fn same_descriptor(a: Descriptor, b: Descriptor) -> bool {
+    if a.params.len() != b.params.len() || !a.locals.is_empty() || !b.locals.is_empty() {
+        return false
+    }
+    for i in 0..a.params.len() {
+        const same_mode = match a.params[i].0 {
+            .ByBorrow => b.params[i].0 is .ByBorrow,
+            .ByMut => b.params[i].0 is .ByMut,
+            .ByTake => b.params[i].0 is .ByTake,
+        }
+        if !same_mode || !shape_eqb(a.params[i].1, b.params[i].1) {
+            return false
+        }
+    }
+    match a.returns {
+        .Owned(t) => match b.returns {
+            .Owned(u) => shape_eqb(t, u),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A value of shape `t`: zero integers and units.
+fn default_value(t: Tree[()]) -> Tree[i64] {
+    match t {
+        .Int(_) => Tree.Int(0),
+        .Unit(_) => Tree.Unit(0),
+        .Record(l, r) => {
+            var a = default_value(l.get())
+            var c = default_value(r.get())
+            Tree.Record(Box.new(take a), Box.new(take c))
+        },
     }
 }

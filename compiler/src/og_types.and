@@ -19,6 +19,11 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
         .Int(_) | .Bool => Ok(Tree.Int(())),
         .Unit | .String => Ok(Tree.Unit(())),
         .Struct(s) => {
+            // A scoped struct is a borrow in the source; the graph would
+            // treat it as an owned value free to escape.
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
             if g.structs[s as usize].drop_fn is Some(_) {
                 return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
             }
