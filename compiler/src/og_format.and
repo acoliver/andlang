@@ -1,0 +1,233 @@
+// The parts of the ownership graph lowering (og_lower) that concern
+// format strings: what `println` reads, a format string's value, and a
+// format string lent as `str`.
+import self.ir.{Expr, FmtPart, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Job}
+import self.og_live.{is_name}
+import self.og_frozen.{faccess, crossed, alias_of}
+import self.og_lower.{Fn, Pre, expr}
+import self.og_match.{view_reads, view_names}
+import self.og_closure.{call_closure}
+import self.og_viewret.{view_print}
+import self.og_flow.{Dest}
+import self.og_views.{flush, close, fresh}
+
+/// The reads `println` performs: through a name, of an integer, `bool`
+/// or `String` place, or of a computed integer, `bool` or `String`
+/// value; nothing for text and `str` literals.
+pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[FmtPart], mut code: List[Node]) -> Result[(), String] {
+    // A `String` part is read when the statement prints, after every part
+    // is evaluated; an Inspect checks it at its position only, so a later
+    // computed part could change it unseen.
+    uncrossed(b, parts[..])?
+    var text = false
+    for part in parts {
+        const e = match part {
+            .Text(_) => continue,
+            .Value(e) => e,
+            _ => return Err("a formatted value with a format specification".to_string()),
+        }
+        ref x = b.exprs.get(e)
+        if x.kind is .Str(_) {
+            continue
+        }
+        match place_reads(g, src, f, b, e, mut text)? {
+            Some(jobs) => {
+                var rest = jobs
+                while !rest.is_empty() {
+                    const next = code.len() + 1
+                    code.push(Node.Perform(rest.remove(0), next))
+                }
+            },
+            None => {
+                if viewed_call(b, e) is Some(c) {
+                    // The view ends here; the source still reads it when it prints.
+                    if text {
+                        return Err("a formatted view after a `String` place or another view".to_string())
+                    }
+                    view_print(g, src, mut f, b, c, mut code)?
+                    text = true
+                    continue
+                }
+                if !(x.ty is .Int(_) || x.ty is .Bool || x.ty is .String) {
+                    return Err("a formatted value computed as `{g.ty_name(src, x.ty)}`".to_string())
+                }
+                if text {
+                    return Err("a formatted value computed after a `String` place".to_string())
+                }
+                print_computed(g, src, mut f, b, e, mut code)?
+            },
+        }
+    }
+    Ok(())
+}
+
+/// A computed part `e` of a printed format string, evaluated where it
+/// stands. A computed `String` is new and owned: kept in a temporary
+/// until the block ends, where nothing else reaches it.
+fn print_computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .CallValue(c, args) {
+        return call_closure(g, src, mut f, b, c, args, Dest.Drop, mut code)
+    }
+    const value = expr(g, src, mut f, b, e, false)?
+    if x.ty is .String {
+        const slot = fresh(mut f, Tree.Int(()))
+        f.pre.push(Pre.Compute(slot, value))
+        flush(mut f, mut code)
+    } else {
+        flush(mut f, mut code)
+        const next = code.len() + 1
+        code.push(Node.Eval(value, Sink.Ignore(next)))
+    }
+    close(mut f, mut code)
+}
+
+/// Refuses format parts where one moves with `take` a local another
+/// reads.
+fn uncrossed(b: Body, parts: [FmtPart]) -> Result[(), String] {
+    var each = List[CallArg].new()
+    for part in parts {
+        if part is .Value(e) {
+            each.push(CallArg.Borrow(e))
+        }
+    }
+    crossed(b, each[..], "a format string with a part that moves a local another part reads")
+}
+
+/// A format string's value, a new `String`: the reads `print_parts`
+/// would perform, as work done just before the node that uses the value
+/// (each computed integer, `bool` or `String` part into a temporary of
+/// its own),
+/// then a literal standing for the new string. Refused inside a nested
+/// call, whose evaluation the graph orders after that work.
+pub fn format_value(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[FmtPart]) -> Result[Expression, String] {
+    if f.nest > 1 {
+        return Err("a format string inside a nested call".to_string())
+    }
+    uncrossed(b, parts[..])?
+    var text = false
+    for part in parts {
+        const e = match part {
+            .Text(_) => continue,
+            .Value(e) => e,
+            _ => return Err("a formatted value with a format specification".to_string()),
+        }
+        ref x = b.exprs.get(e)
+        if x.kind is .Str(_) {
+            continue
+        }
+        match place_reads(g, src, f, b, e, mut text)? {
+            Some(jobs) => {
+                var rest = jobs
+                while !rest.is_empty() {
+                    f.pre.push(Pre.Job(rest.remove(0)))
+                }
+            },
+            None => {
+                if !(x.ty is .Int(_) || x.ty is .Bool || x.ty is .String) || x.kind is .CallValue(_, _) {
+                    return Err("a formatted value computed as `{g.ty_name(src, x.ty)}`".to_string())
+                }
+                if text {
+                    return Err("a formatted value computed after a `String` place".to_string())
+                }
+                const value = expr(g, src, mut f, b, e, false)?
+                const slot = fresh(mut f, Tree.Int(()))
+                f.pre.push(Pre.Compute(slot, value))
+            },
+        }
+    }
+    Ok(Expression.Atom(Atom.Lit(Tree.Int(0))))
+}
+
+/// The reads printing the place `e` performs: through a pattern binding's
+/// names, through a `str` name, or of an integer, `bool` or `String`
+/// place (setting `text` for a `String`). None if `e` is not a place.
+pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut text: bool) -> Result[List[Job]?, String] {
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => {
+            // `println(s)` of a `String` place `s` prints `s.as_str()`.
+            ref x = b.exprs.get(e)
+            if x.kind is .Intrinsic(name, args) && name == "StringAsStr" && args.len() == 1 {
+                if args[0] is .Borrow(y) && place_in(b, y) is Some(_) {
+                    return place_reads(g, src, f, b, y, mut text)
+                }
+            }
+            return Ok(None)
+        },
+    }
+    // A binding standing for a part of a shared parameter is read there.
+    const aliased = match p.root {
+        .Local(u) => alias_of(f, u) is Some(_) && view_names(f, u) is Some(ns) && ns.is_empty(),
+        _ => false,
+    }
+    if !aliased && view_reads(g, b, f, p)? is Some(jobs) {
+        return Ok(Some(jobs))
+    }
+    var jobs = List[Job].new()
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) && !aliased {
+        if is_name(b, u) {
+            jobs.push(Job.Touch(u as usize))
+            return Ok(Some(jobs))
+        }
+    }
+    const (a, ty) = faccess(g, src, f, b, p)?
+    // A `str` here is a parameter: a borrowed leaf.
+    if !(ty is .Int(_) || ty is .Bool || ty is .String || (ty is .Str && a is .Via(_, _))) {
+        return Err("a formatted value of type `{g.ty_name(src, ty)}`".to_string())
+    }
+    text = text || ty is .String || ty is .Str
+    jobs.push(Job.Inspect(Atom.CopyInt(a)))
+    Ok(Some(jobs))
+}
+
+/// The format string `y` of `y.as_str()`, a `str` view of a temporary.
+pub fn temp_text(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    if x.kind is .Intrinsic(name, args) {
+        if name == "StringAsStr" && args.len() == 1 {
+            if args[0] is .Borrow(y) {
+                ref yx = b.exprs.get(y)
+                if yx.kind is .Format(_) {
+                    return Some(y)
+                }
+            }
+        }
+    }
+    None
+}
+
+/// What a computed borrowed argument `e` of a call of `callee` computes:
+/// for a view of a formatted temporary, the `String` itself, which the
+/// source destroys at the end of the statement. The graph keeps it to the
+/// end of the block, so the call's result must not borrow from it. Nor
+/// may the call store the view elsewhere: that rests on the graph
+/// refusing `mut` parameters of scoped shapes (og_types.param_shape and
+/// shape) and views pushed to view lists of temporaries
+/// (og_viewlist, og_views.viewed).
+pub fn lent_value(g: Globals, src: Sources, b: Body, callee: u32, e: Id[Expr]) -> Result[Id[Expr], String] {
+    match temp_text(b, e) {
+        Some(y) => {
+            if g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+                return Err("a formatted `str` lent to a call whose result borrows".to_string())
+            }
+            Ok(y)
+        },
+        None => Ok(e),
+    }
+}
+
+/// The call returning a view that a printed part `e` reads (`*call`).
+fn viewed_call(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Deref(c) => if b.exprs.get(c).ty is .Ref(_) { Some(c) } else { None },
+        .Call(_, _) => if x.ty is .Str { Some(e) } else { None },
+        _ => None,
+    }
+}

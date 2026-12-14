@@ -50,7 +50,8 @@ import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_c
 import self.og_return.{give_value, end_all}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, format_value, copied_value, apart}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value, apart}
+import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -632,7 +633,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     var held_back = false
     for a in args {
         var arg = match a {
-            .Borrow(e) if b.exprs.get(e).ty is .Str => str_lend(g, src, mut f, b, e)?,
+            .Borrow(e) if b.exprs.get(e).ty is .Str && temp_text(b, e) is None => str_lend(g, src, mut f, b, e)?,
             .Take(e) if built_value(b, e) || copied_value(g, src, b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _), nested)?,
             .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
                 // Source order: the earlier lends are live while the value
@@ -649,7 +650,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                     f.pre.push(Pre.Hold(clone_access(acc)))
                 }
                 lends = List.new()
-                computed(g, src, mut f, b, e)?
+                computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?)?
             },
             _ => argument(g, src, mut f, b, a)?,
         }

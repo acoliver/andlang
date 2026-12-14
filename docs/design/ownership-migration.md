@@ -193,11 +193,15 @@ These choices fix the shape of the candidate.
   (og_match.copy_into).
 - A format string as a value (a new `String`): the reads `println` would
   perform, as work just before the node that uses the value, with each
-  computed integer or `bool` part in a temporary of its own, then a
-  literal for the new string. It is refused inside a nested call, and,
-  passed to a `take` parameter, it follows the rules for built values
-  above. A format string, printed or as a value, is refused if one part
-  moves with `take` a local another part reads.
+  computed integer, `bool` or `String` part in a temporary of its own
+  (a printed `String` part too), then a literal for the new string. It
+  is refused inside a nested call, and, passed to a `take` parameter, it
+  follows the rules for built values above. Lent as `str` with
+  `as_str`, it is a computed lent value: a temporary `String` computed
+  under the earlier lends. The source destroys it at the end of the
+  statement and the graph at the end of the block, so it is refused when
+  the call's result borrows. A format string, printed or as a value, is
+  refused if one part moves with `take` a local another part reads.
 - A pattern or `ref` binding of a part of an owned local keeps its
   names, which protect the part until the binding's last use, counted
   over every use of the binding including iterating it. A shared use

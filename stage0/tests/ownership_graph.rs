@@ -105,6 +105,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_or_pattern_bad", "OgOrPatternBad", "false"),
     ("oracle/og_text_compare", "OgTextCompare", "true"),
     ("oracle/og_text_compare_bad", "OgTextCompareBad", "false"),
+    ("oracle/og_format_temp", "OgFormatTemp", "true"),
+    ("oracle/og_format_temp_bad", "OgFormatTempBad", "false"),
+    ("oracle/og_format_hold_bad", "OgFormatHoldBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -424,6 +427,20 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "moving_at_binding",
             "fn main() {\n    const x: String? = Some(\"abc\".to_string())\n    match take x {\n        Some(a @ b) => println(a),\n        None => {},\n    }\n}\n",
             "this kind of pattern",
+        ),
+        (
+            // The source destroys the formatted temporary at the end of the
+            // statement, the graph at the end of the block.
+            "format_temp_view",
+            "fn first(text: str) -> str {\n    text\n}\n\nfn main() {\n    const n = 3\n    first(\"{n}\".as_str())\n    println(\"{n}\")\n}\n",
+            "a formatted `str` lent to a call whose result borrows",
+        ),
+        (
+            // A view of a formatted temporary pushed to a list outlives it
+            // (stage0 and the self-hosted checker accept this).
+            "format_temp_list",
+            "fn main() {\n    const n = 3\n    var xs = List[str].new()\n    xs.push(\"{n}\".as_str())\n    println(\"{xs.len()}\")\n}\n",
+            "a `str` view of a temporary",
         ),
         (
             // Another part would be computed after the graph ends the view.
