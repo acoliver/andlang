@@ -3,15 +3,20 @@
 // `()` is a unit leaf; `String` is an opaque owned integer leaf, which
 // models who owns the text and not its contents or destructor; a struct is the
 // right-nested binary record of its fields in declaration order, a
-// one-field struct is its field and an empty one is unit. A struct with a
-// destructor of its own is refused, since the graph runs no destructors;
-// so is any other type, so no form is shaped approximately.
+// one-field struct is its field and an empty one is unit; a tuple nests
+// its elements the same way. An enum is a record of its tag and the
+// nested payloads of all its variants, each nested like a struct: a sum
+// kept as a product, so a write of the whole value meets a loan of any
+// payload. A struct or enum with a destructor of its own is refused,
+// since the graph runs no destructors; so is any other type, so no form
+// is shaped approximately.
 import self.types.{Ty}
 import self.ast.{ParamMode}
 import self.ir.{Place, Proj, Root}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Place as GPlace}
+import self.ir_types.{decode_variant_field}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -31,8 +36,122 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
             }
             fields_shape(g, src, s, 0)
         },
+        .Tuple(id) => {
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            var parts = List[Tree[()]].new()
+            for e in g.tables.tuples[id as usize] {
+                parts.push(shape(g, src, e)?)
+            }
+            Ok(nest(take parts))
+        },
+        .Enum(e) => {
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            if g.enums[e as usize].drop_fn is Some(_) {
+                return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+            }
+            var payloads = List[Tree[()]].new()
+            for v in g.enums[e as usize].variants {
+                var fs = List[Tree[()]].new()
+                for x in v.fields {
+                    fs.push(shape(g, src, x.ty)?)
+                }
+                payloads.push(nest(take fs))
+            }
+            Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
+        },
         _ => Err("a value of type `{g.ty_name(src, t)}`".to_string()),
     }
+}
+
+/// Shapes nested as a struct's fields: none is unit, one is itself.
+pub fn nest(take parts: List[Tree[()]]) -> Tree[()] {
+    var rest = take parts
+    if rest.is_empty() {
+        return Tree.Unit(())
+    }
+    var last: Tree[()] = rest.pop().unwrap()
+    while !rest.is_empty() {
+        var here: Tree[()] = rest.pop().unwrap()
+        last = Tree.Record(Box.new(take here), Box.new(take last))
+    }
+    last
+}
+
+/// Appends the path of part `i` of `n` nested parts: `i` steps right,
+/// then left unless it is the last.
+pub fn index_path(i: usize, n: usize, mut path: List[Field]) {
+    for _ in 0..i {
+        path.push(Field.Snd)
+    }
+    if i + 1 < n {
+        path.push(Field.Fst)
+    }
+}
+
+/// Appends the path of field `f` of variant `v` of enum `e`.
+pub fn variant_path(g: Globals, e: u32, v: u32, f: u32, mut path: List[Field]) {
+    ref info = g.enums[e as usize]
+    path.push(Field.Snd)
+    index_path(v as usize, info.variants.len(), mut path)
+    index_path(f as usize, info.variants[v as usize].fields.len(), mut path)
+}
+
+/// The type and path step of projection `i` of type `ty`.
+pub fn project(g: Globals, ty: Ty, i: u32, mut path: List[Field]) -> Result[Ty, String] {
+    match ty {
+        .Struct(s) => {
+            field_path(g, s, i, mut path)
+            Ok(g.structs[s as usize].fields[i as usize].ty)
+        },
+        .Tuple(id) => {
+            ref elems = g.tables.tuples[id as usize]
+            index_path(i as usize, elems.len(), mut path)
+            Ok(elems[i as usize])
+        },
+        .Enum(e) => {
+            const (v, f) = decode_variant_field(i)
+            variant_path(g, e, v, f, mut path)
+            Ok(g.enums[e as usize].variants[v as usize].fields[f as usize].ty)
+        },
+        _ => Err("a field of a type without fields".to_string()),
+    }
+}
+
+/// The paths of the leaves of shape `t`, under `at`.
+pub fn leaves(t: Tree[()], at: [Field], mut out: List[List[Field]]) {
+    match t {
+        .Record(l, r) => {
+            var left = List[Field].new()
+            var right = List[Field].new()
+            for x in at {
+                left.push(x)
+                right.push(x)
+            }
+            left.push(Field.Fst)
+            right.push(Field.Snd)
+            leaves(l.get(), left[..], mut out)
+            leaves(r.get(), right[..], mut out)
+        },
+        _ => {
+            var p = List[Field].new()
+            for x in at {
+                p.push(x)
+            }
+            out.push(take p)
+        },
+    }
+}
+
+/// Whether local `u` is bound by a pattern to a part of a place it
+/// borrows ([pat.bind]): such a binding is a set of shared names, never
+/// a slot of its own.
+pub fn is_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.pattern && !g.ir_is_copy(src, l.ty)
 }
 
 /// The shape of the fields of struct `s` from field `from` on.
@@ -79,8 +198,9 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {
-        // A `str` local is a name, never stored; its slot stays empty.
-        if b.locals[k].ty is .Str {
+        // A `str` local or a borrowing pattern binding is a name, never
+        // stored; its slot stays empty.
+        if b.locals[k].ty is .Str || is_view(g, src, b, k as! u32) {
             locals.push(Tree.Unit(()))
         } else {
             locals.push(shape(g, src, b.locals[k].ty)?)
@@ -97,17 +217,15 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
         .Local(l) => l,
         .Static(_) => return Err("a static".to_string()),
     }
+    if is_view(g, src, b, id) {
+        return Err("a pattern binding that borrows, used other than by printing".to_string())
+    }
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()
     for pr in p.path {
         match pr {
             .Field(f) => {
-                const s = match ty {
-                    .Struct(s) => s,
-                    _ => return Err("a field of a non-struct".to_string()),
-                }
-                field_path(g, s, f, mut path)
-                ty = g.structs[s as usize].fields[f as usize].ty
+                ty = project(g, ty, f, mut path)?
             },
             .Index(_, _) => return Err("an indexed place".to_string()),
             .Deref => return Err("a dereferenced place".to_string()),

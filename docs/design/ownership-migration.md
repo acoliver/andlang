@@ -117,7 +117,14 @@ These choices fix the shape of the candidate.
   parameter is borrowed, because a child loan would shift a borrowed
   parameter's index. `match`
   on integers and `bool`s tests each literal arm in turn, and its last
-  arm stands on the checked match's exhaustiveness. `for` over a range
+  arm stands on the checked match's exhaustiveness. A tuple is shaped
+  like a struct. An enum is its tag together with every variant's
+  payload: a sum kept as a product, so writing the whole value meets a
+  loan of any payload. A variant pattern of a place is tested by a
+  stand-in that reads the place. A plain binding copies an integer or
+  `bool` into a slot of its own ([pat.bind]). Otherwise it borrows: one
+  shared name per leaf of the bound part, read by printing its fields,
+  and ended after its last use or at the end of the arm. `for` over a range
   keeps its bound in a temporary. Unsupported forms exit 3 with their
   name.
 

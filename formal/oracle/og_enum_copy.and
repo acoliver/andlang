@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgEnumCopy.v: an enum kept
+// as its tag and all payloads, matched with copied integer bindings, so
+// reassigning it in the arm is accepted by the candidate and Rocq's
+// validate10 (docs/design/ownership-migration.md).
+enum Shape { Dot, Pair(i64, i64), Named(String) }
+fn main() {
+    var s = Shape.Named("abc".to_string())
+    match s {
+        Shape.Dot => println("dot"),
+        Shape.Pair(a, b) => {
+            s = Shape.Dot
+            println("{a} {b}")
+        },
+        Shape.Named(n) => println("{n}"),
+    }
+}

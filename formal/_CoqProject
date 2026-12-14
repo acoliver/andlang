@@ -228,5 +228,13 @@ theories/OgPairArgumentBad.v
 theories/OgPairArgumentTake.v
 theories/OgPairArgumentTakeBad.v
 theories/OgPairReceiver.v
+theories/OgEnumCopy.v
+theories/OgEnumView.v
+theories/OgPairCopyPayload.v
+theories/OgPairCopyPayloadBad.v
+theories/OgPairMatchArm.v
+theories/OgPairMatchArmBad.v
+theories/OgPairPattern.v
+theories/OgPairPatternBad.v
 theories/OgRuns.v
 theories/OgRejected.v

@@ -35,6 +35,8 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_flow", "OgFlow", "true"),
         ("oracle/og_branch_moved", "OgBranchMoved", "false"),
         ("oracle/og_loop_moved", "OgLoopMoved", "false"),
+        ("oracle/og_enum_copy", "OgEnumCopy", "true"),
+        ("oracle/og_enum_view", "OgEnumView", "false"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -53,6 +55,12 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/argument_take.bad", "OgPairArgumentTakeBad", "false"),
         // receiver.bad is refused by elaboration (E0601) before the graph.
         ("cases/ownership/receiver.good", "OgPairReceiver", "true"),
+        ("cases/ownership/copy_payload.good", "OgPairCopyPayload", "true"),
+        ("cases/ownership/copy_payload.bad", "OgPairCopyPayloadBad", "false"),
+        ("cases/ownership/match_arm.good", "OgPairMatchArm", "true"),
+        ("cases/ownership/match_arm.bad", "OgPairMatchArmBad", "false"),
+        ("cases/ownership/pattern.good", "OgPairPattern", "true"),
+        ("cases/ownership/pattern.bad", "OgPairPatternBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -83,6 +91,16 @@ fn unported_forms_are_refused() {
             "print_text",
             "fn replace_text(mut s: String) -> i64 {\n    s = \"replacement\".to_string()\n    1\n}\nfn main() {\n    var s = \"abc\".to_string()\n    println(\"{s} {replace_text(mut s)}\")\n}\n",
             "computed after a `String` place",
+        ),
+        (
+            "view_argument",
+            "fn size(x: (u32, String)) -> u32 { x.0 }\nfn main() {\n    const out: (u32, String)? = Some((5, \"abc\".to_string()))\n    if out is Some(x) {\n        println(\"{size(x)}\")\n    }\n}\n",
+            "a pattern binding that borrows",
+        ),
+        (
+            "pattern_temporary",
+            "fn make() -> i64? { Some(1) }\nfn main() {\n    if make() is Some(v) {\n        println(\"{v}\")\n    }\n}\n",
+            "a pattern on a temporary",
         ),
         (
             "defer",

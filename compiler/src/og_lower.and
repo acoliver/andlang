@@ -37,6 +37,8 @@ import self.og_types.{shape, descriptor, access, passing, field_path}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, stmt_uses, stmt_binds, expr_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
+import self.og_match.{is_test, view_names, binds}
+import self.og_values.{literal_value, default_value}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -64,6 +66,14 @@ pub struct Fn {
     pub pre: List[Pre]
     pub held: usize
     pub nest: usize
+    pub views: List[View]
+    pub next_name: usize
+}
+
+/// A pattern binding that borrows (og_match): its leaf paths and names.
+pub struct View {
+    pub local: u32
+    pub leaves: List[(List[Field], usize)]
 }
 
 /// Work before a node: a literal stored to a temporary, an earlier lend
@@ -101,7 +111,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var functions = List[(Descriptor, usize)].new()
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
-        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0,
+        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0,
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -142,6 +152,9 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
     }
     f.slots = d.params.len() + d.locals.len()
     f.temps = List.new()
+    // Names of pattern bindings come after the locals' own.
+    f.views = List.new()
+    f.next_name = b.locals.len()
     const entry = code.len()
     lower_fn(g, src, mut f, b, mut code)?
     for t in f.temps {
@@ -189,18 +202,27 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
         var here = List[u32].new()
         stmt_uses(b, bl.stmts[i], mut here)
         stmt_binds(b, bl.stmts[i], mut here)
-        end_names(here[..], after[..], mut code)
+        end_names(f, b, here[..], after[..], mut code)
     }
     f.live = later
     Ok(false)
 }
 
 /// A `Last` for each of `here` not in `live`.
-pub fn end_names(here: [u32], live: [u32], mut code: List[Node]) {
+pub fn end_names(f: Fn, b: Body, here: [u32], live: [u32], mut code: List[Node]) {
     for u in here {
         if !has(live, u) {
-            const next = code.len() + 1
-            code.push(Node.Perform(Job.Last(u as usize), next))
+            var ns = List[usize].new()
+            match view_names(f, u) {
+                Some(vs) => {
+                    ns = vs
+                },
+                None => if is_name(b, u) { ns.push(u as usize) },
+            }
+            for n in ns {
+                const next = code.len() + 1
+                code.push(Node.Perform(Job.Last(n), next))
+            }
         }
     }
 }
@@ -219,7 +241,7 @@ fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut
             }
             var here = List[u32].new()
             expr_uses(b, e, mut here)
-            end_names(here[..], f.live[..], mut code)
+            end_names(f, b, here[..], f.live[..], mut code)
         } else {
             value = returned(g, src, mut f, b, e)?
         }
@@ -352,45 +374,20 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
             operator(g, src, mut f, b, one, List.new())
         },
         .Local(_) | .Field(_, _) => read(g, src, mut f, b, e, consuming),
-        .Struct(s, fields) => match literal_struct(g, src, mut f, b, s, fields, 0)? {
+        .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => match literal_value(g, src, b, e)? {
             Some(v) => Ok(Expression.Atom(Atom.Lit(v))),
-            None => Err("a struct built from values that are not literals".to_string()),
+            None => Err("a struct, tuple or variant built from values that are not literals".to_string()),
+        },
+        .Is(s, pat, moves) => {
+            if binds(pat) || moves {
+                return Err("a pattern binding outside `if`".to_string())
+            }
+            is_test(g, src, mut f, b, s, pat)
         },
         _ => Err("this kind of expression".to_string()),
     }
 }
 
-/// The value of a struct literal whose fields are literals, from field
-/// `from` on, nested as `og_types.shape` nests the type; None if a field
-/// is not a literal.
-pub fn literal_struct(g: Globals, src: Sources, mut f: Fn, b: Body, s: u32, fields: List[(u32, Id[Expr])], from: usize) -> Result[Tree[i64]?, String] {
-    const _ = shape(g, src, Ty.Struct(s))?
-    // Only literals are lowered here, so recognising one leaves no work.
-    for fe in fields {
-        if !literal_only(b, fe.1) {
-            return Ok(None)
-        }
-    }
-    const n = g.structs[s as usize].fields.len()
-    if n == 0 {
-        return Ok(Some(Tree.Unit(0)))
-    }
-    var here: Tree[i64]? = None
-    for fe in fields {
-        if fe.0 as usize == from {
-            if expr(g, src, mut f, b, fe.1, true)? is .Atom(.Lit(v)) {
-                here = Some(v)
-            }
-        }
-    }
-    if here is None || from + 1 == n {
-        return Ok(here)
-    }
-    match literal_struct(g, src, mut f, b, s, fields, from + 1)? {
-        Some(rest) => Ok(Some(Tree.Record(Box.new(here.unwrap()), Box.new(take rest)))),
-        None => Ok(None),
-    }
-}
 
 /// A read of the place `e` names.
 fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
@@ -683,35 +680,7 @@ fn same_descriptor(a: Descriptor, b: Descriptor) -> bool {
 }
 
 /// A value of shape `t`: zero integers and units.
-fn default_value(t: Tree[()]) -> Tree[i64] {
-    match t {
-        .Int(_) => Tree.Int(0),
-        .Unit(_) => Tree.Unit(0),
-        .Record(l, r) => {
-            var a = default_value(l.get())
-            var c = default_value(r.get())
-            Tree.Record(Box.new(take a), Box.new(take c))
-        },
-    }
-}
 
-/// Whether `e` is a literal, or a struct literal of literals: a form
-/// whose lowering adds no node or temporary.
-pub fn literal_only(b: Body, e: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .Int(_) | .Bool(_) | .Unit => true,
-        .Struct(_, fields) => {
-            for fe in fields {
-                if !literal_only(b, fe.1) {
-                    return false
-                }
-            }
-            true
-        },
-        _ => false,
-    }
-}
 
 /// Whether function `f.i` has a parameter it borrows: such a parameter
 /// is reached by its index among the lexical grants (`Via`), which a

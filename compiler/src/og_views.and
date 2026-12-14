@@ -7,24 +7,22 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field,
     Mode, Place as GPlace}
-import self.og_types.{shape, access, field_path}
+import self.og_types.{shape, access, field_path, index_path, variant_path}
 import self.og_facts.{clone_access, clone_value}
 import self.og_live.{is_name}
-import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, literal_struct, operator}
+import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
+import self.og_values.{literal_only, default_value, put}
+import self.og_match.{view_reads}
 
-/// Stores the value of `e` to `a`. A fresh local takes a struct literal
-/// field by field, so its fields may be computed.
+/// Stores the value of `e` to `a`. A fresh local takes a struct, tuple
+/// or variant part by part, so its parts may be computed.
 pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], fresh: bool, mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(e)
-    match x.kind {
-        .Struct(s, fields) => {
-            if fresh && literal_struct(g, src, mut f, b, s, fields, 0)? is None {
-                if a is .Owner(gp) {
-                    return fieldwise(g, src, mut f, b, gp.slot, gp.path[..], s, fields, mut code)
-                }
-            }
-        },
-        _ => {},
+    const built = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
+    if fresh && built && !literal_only(b, e) {
+        if a is .Owner(gp) {
+            return partwise(g, src, mut f, b, gp.slot, gp.path[..], e, mut code)
+        }
     }
     const value = expr(g, src, mut f, b, e, true)?
     flush(mut f, mut code)
@@ -34,38 +32,64 @@ pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
     Ok(())
 }
 
-/// The struct literal `s { fields }` stored into the fields of the place
-/// `slot` at `path`, one field at a time in source order.
-fn fieldwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], s: u32, fields: List[(u32, Id[Expr])], mut code: List[Node]) -> Result[(), String] {
-    const _ = shape(g, src, Ty.Struct(s))?
-    if g.structs[s as usize].fields.is_empty() {
-        const next = code.len() + 1
-        const unit = Expression.Atom(Atom.Lit(Tree.Unit(0)))
-        var at = List[Field].new()
-        for x in path {
-            at.push(x)
-        }
-        code.push(Node.Eval(unit, Sink.Store(Access.Owner(GPlace { slot, path: at }), next)))
-        return Ok(())
-    }
-    for fe in fields {
-        var at = List[Field].new()
-        for x in path {
-            at.push(x)
-        }
-        field_path(g, s, fe.0, mut at)
-        ref y = b.exprs.get(fe.1)
-        if y.kind is .Struct(s2, inner) {
-            fieldwise(g, src, mut f, b, slot, at[..], s2, inner, mut code)?
-        } else {
-            const value = expr(g, src, mut f, b, fe.1, true)?
+/// Stores `e` to part `path` of the fresh local `slot`, in source order:
+/// a struct or tuple part by part, a variant as its tag over default
+/// payloads and then its fields, anything else whole.
+fn partwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Struct(s, fields) => {
+            const _ = shape(g, src, x.ty)?
+            if g.structs[s as usize].fields.is_empty() {
+                store_lit(slot, path, Tree.Unit(0), mut code)
+            }
+            for fe in fields {
+                var at = copy_path(path)
+                field_path(g, s, fe.0, mut at)
+                partwise(g, src, mut f, b, slot, at[..], fe.1, mut code)?
+            }
+        },
+        .Tuple(parts) => {
+            const _ = shape(g, src, x.ty)?
+            for i in 0..parts.len() {
+                var at = copy_path(path)
+                index_path(i, parts.len(), mut at)
+                partwise(g, src, mut f, b, slot, at[..], parts[i], mut code)?
+            }
+        },
+        .Variant(en, v, fields) if !literal_only(b, e) => {
+            var tag = List[Field].new()
+            tag.push(Field.Fst)
+            const head = put(default_value(shape(g, src, x.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
+            store_lit(slot, path, take head, mut code)
+            for fe in fields {
+                var at = copy_path(path)
+                variant_path(g, en, v, fe.0, mut at)
+                partwise(g, src, mut f, b, slot, at[..], fe.1, mut code)?
+            }
+        },
+        _ => {
+            const value = expr(g, src, mut f, b, e, true)?
             flush(mut f, mut code)
             const next = code.len() + 1
-            code.push(Node.Eval(value, Sink.Store(Access.Owner(GPlace { slot, path: at }), next)))
+            code.push(Node.Eval(value, Sink.Store(Access.Owner(GPlace { slot, path: copy_path(path) }), next)))
             close(mut f, mut code)
-        }
+        },
     }
     Ok(())
+}
+
+fn store_lit(slot: usize, path: [Field], take v: Tree[i64], mut code: List[Node]) {
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Atom(Atom.Lit(take v)), Sink.Store(Access.Owner(GPlace { slot, path: copy_path(path) }), next)))
+}
+
+fn copy_path(path: [Field]) -> List[Field] {
+    var at = List[Field].new()
+    for x in path {
+        at.push(x)
+    }
+    at
 }
 
 /// Binds name `v` to the `str` value of `e`: a literal watches the
@@ -132,26 +156,13 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
         if x.kind is .Str(_) {
             continue
         }
-        var job: Job? = None
-        if x.kind is .Local(u) {
-            if is_name(b, u) {
-                job = Some(Job.Touch(u as usize))
-            }
-        }
-        if job is None {
-            if place_in(b, e) is Some(p) {
-                const (a, ty) = access(g, src, f.i, b, p)?
-                if !(ty is .Int(_) || ty is .Bool || ty is .String) {
-                    return Err("a formatted value of type `{g.ty_name(src, ty)}`".to_string())
+        match place_reads(g, src, f, b, e, mut text)? {
+            Some(jobs) => {
+                var rest = jobs
+                while !rest.is_empty() {
+                    const next = code.len() + 1
+                    code.push(Node.Perform(rest.remove(0), next))
                 }
-                text = text || ty is .String
-                job = Some(Job.Inspect(Atom.CopyInt(a)))
-            }
-        }
-        match take job {
-            Some(j) => {
-                const next = code.len() + 1
-                code.push(Node.Perform(take j, next))
             },
             None => {
                 if !(x.ty is .Int(_) || x.ty is .Bool) {
@@ -169,6 +180,34 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
         }
     }
     Ok(())
+}
+
+/// The reads printing the place `e` performs: through a pattern binding's
+/// names, through a `str` name, or of an integer, `bool` or `String`
+/// place (setting `text` for a `String`). None if `e` is not a place.
+fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut text: bool) -> Result[List[Job]?, String] {
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return Ok(None),
+    }
+    if view_reads(g, b, f, p)? is Some(jobs) {
+        return Ok(Some(jobs))
+    }
+    var jobs = List[Job].new()
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) {
+        if is_name(b, u) {
+            jobs.push(Job.Touch(u as usize))
+            return Ok(Some(jobs))
+        }
+    }
+    const (a, ty) = access(g, src, f.i, b, p)?
+    if !(ty is .Int(_) || ty is .Bool || ty is .String) {
+        return Err("a formatted value of type `{g.ty_name(src, ty)}`".to_string())
+    }
+    text = text || ty is .String
+    jobs.push(Job.Inspect(Atom.CopyInt(a)))
+    Ok(Some(jobs))
 }
 
 /// The place a borrowed argument lends: a place, or `s` for `s.as_str()`,

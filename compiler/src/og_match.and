@@ -1,0 +1,321 @@
+// Patterns in the ownership graph lowering (og_flow): the test of an
+// enum's variant, and the bindings of its payload. Following [pat.bind],
+// a plain binding of a place copies a copy value and otherwise borrows
+// the part. A copied integer or `bool` gets its own slot. A borrowing
+// binding is a set of shared names (GraphNames), one per leaf of its
+// type, all anchored at the bound part, so a write of the matched place
+// while one is live is refused. A read of a field of the binding reads
+// through the names of the leaves below it. The names end at the end of
+// the arm, or earlier after their last use (og_live); a misplaced end can
+// only reject a program, never admit one.
+import self.ir.{Expr, Pat, Place, LocalKind}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field, Atom,
+    Place as GPlace}
+import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
+import self.og_facts.{clone_access}
+import self.og_lower.{Fn, View, stand_in}
+
+/// Which pattern a branch binds: none, an `is` test's, or a match arm's.
+pub copy enum Binding {
+    Plain,
+    Is(Id[Expr]),
+    Arm(Id[Expr], usize),
+}
+
+/// The test of `s is pat`, for a variant pattern of a place, as a
+/// stand-in reading the place: the graph keeps no tags, so both outcomes
+/// stay possible.
+pub fn is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: Pat) -> Result[Expression, String] {
+    if !(pat is .Variant(_, _, _)) {
+        return Err("an `is` test of this kind of pattern".to_string())
+    }
+    const acc = scrutinee_place(g, src, f, b, s)?
+    Ok(read_place(g, src, mut f, b, s, take acc)?)
+}
+
+/// The place a pattern matches: a place expression, not a temporary.
+pub fn scrutinee_place(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> Result[Access, String] {
+    match place_in(b, s) {
+        Some(p) => {
+            const (acc, _) = access(g, src, f.i, b, p)?
+            Ok(acc)
+        },
+        None => Err("a pattern on a temporary".to_string()),
+    }
+}
+
+/// A stand-in that reads the place `s` names through `acc`.
+pub fn read_place(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], take acc: Access) -> Result[Expression, String] {
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, shape(g, src, b.exprs.get(s).ty)?))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.Lend(take acc))
+    Ok(Expression.Call(k, args))
+}
+
+/// Emits the bindings of the pattern `bind` names, at the start of its
+/// branch.
+pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding, mut code: List[Node]) -> Result[(), String] {
+    const at = match bind {
+        .Plain => return Ok(()),
+        .Is(c) => c,
+        .Arm(m, _) => m,
+    }
+    ref x = b.exprs.get(at)
+    const s = match x.kind {
+        .Is(s, _, moves) | .Match(s, _, moves) => {
+            if moves {
+                return Err("a pattern that moves out of its scrutinee".to_string())
+            }
+            s
+        },
+        _ => return Ok(()),
+    }
+    const acc = scrutinee_place(g, src, f, b, s)?
+    match x.kind {
+        .Is(_, pat, _) => top(g, src, mut f, b, acc, pat, mut code),
+        .Match(_, arms, _) => match bind {
+            .Arm(_, k) => top(g, src, mut f, b, acc, arms[k].pat, mut code),
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn top(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, pat: Pat, mut code: List[Node]) -> Result[(), String] {
+    match pat {
+        .Variant(e, v, fields) => {
+            for fp in fields {
+                var path = List[Field].new()
+                variant_path(g, e, v, fp.0, mut path)
+                const ty = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                walk(g, src, mut f, b, acc, ty, fp.1, take path, mut code)?
+            }
+            Ok(())
+        },
+        .Wild => Ok(()),
+        _ => Err("this kind of pattern".to_string()),
+    }
+}
+
+/// The bindings of irrefutable pattern `pat` of a part of type `ty` at
+/// `path` below `acc`. A nested refutable pattern is refused: only the
+/// outer variant is tested.
+fn walk(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
+    match pat {
+        .Wild => Ok(()),
+        .Bind(u, sub) => {
+            if sub is Some(_) {
+                return Err("a binding with a subpattern".to_string())
+            }
+            bind_local(g, src, mut f, b, acc, u, take path, mut code)
+        },
+        .Tuple(parts) => {
+            const n = parts.len()
+            for i in 0..n {
+                var p = clone_path(path[..])
+                const t = project(g, ty, i as! u32, mut p)?
+                walk(g, src, mut f, b, acc, t, parts[i], take p, mut code)?
+            }
+            Ok(())
+        },
+        .Struct(_, fields) => {
+            for fp in fields {
+                var p = clone_path(path[..])
+                const t = project(g, ty, fp.0, mut p)?
+                walk(g, src, mut f, b, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        _ => Err("a nested pattern that can fail".to_string()),
+    }
+}
+
+fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    if l.kind is .Ref(true) || l.kind is .Param(_) {
+        return Err("an exclusive pattern binding".to_string())
+    }
+    const part = extend(acc, path[..])
+    if g.ir_is_copy(src, l.ty) {
+        if !(l.ty is .Int(_) || l.ty is .Bool) {
+            return Err("a copied pattern binding that is not an integer".to_string())
+        }
+        const at = code.len()
+        code.push(Node.Declare(u as usize, at + 1))
+        code.push(Node.Eval(Expression.Atom(Atom.CopyInt(take part)), Sink.Store(Access.Owner(GPlace { slot: u as usize, path: List.new() }), at + 2)))
+        return Ok(())
+    }
+    if l.kind is .Var {
+        return Err("a `var` binding of a non-copy part".to_string())
+    }
+    const anchor = match take part {
+        .Owner(gp) => gp,
+        .Via(_, _) => return Err("a pattern binding that borrows from a borrowed parameter".to_string()),
+    }
+    var ls = List[List[Field]].new()
+    leaves(shape(g, src, l.ty)?, List[Field].new()[..], mut ls)
+    var named = List[(List[Field], usize)].new()
+    for lp in ls {
+        const n = f.next_name
+        f.next_name += 1
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Watch(n, GPlace { slot: anchor.slot, path: clone_path(anchor.path[..]) }, clone_path(lp[..])), next))
+        named.push((clone_path(lp[..]), n))
+    }
+    f.views.push(View { local: u, leaves: named })
+    Ok(())
+}
+
+/// The jobs reading field path `p` of borrowing binding `u`: a `Touch`
+/// of each leaf name below it. None if `u` is not such a binding.
+pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, String] {
+    const u = match p.root {
+        .Local(u) => u,
+        _ => return Ok(None),
+    }
+    for v in f.views {
+        if v.local == u {
+            var ty = b.locals[u as usize].ty
+            var path = List[Field].new()
+            for pr in p.path {
+                match pr {
+                    .Field(i) => {
+                        ty = project(g, ty, i, mut path)?
+                    },
+                    _ => return Err("a projection of a pattern binding".to_string()),
+                }
+            }
+            var jobs = List[Job].new()
+            for lv in v.leaves {
+                if prefix(path[..], lv.0[..]) {
+                    jobs.push(Job.Touch(lv.1))
+                }
+            }
+            return Ok(Some(jobs))
+        }
+    }
+    Ok(None)
+}
+
+/// The names that end local `u`: its leaf names if it is a borrowing
+/// binding.
+pub fn view_names(f: Fn, u: u32) -> List[usize]? {
+    for v in f.views {
+        if v.local == u {
+            var out = List[usize].new()
+            for lv in v.leaves {
+                out.push(lv.1)
+            }
+            return Some(out)
+        }
+    }
+    None
+}
+
+/// Ends every name the pattern of `bind` bound.
+pub fn end_pattern(g: Globals, b: Body, f: Fn, bind: Binding, mut code: List[Node]) {
+    var locals = List[u32].new()
+    const at = match bind {
+        .Plain => return,
+        .Is(c) => c,
+        .Arm(m, _) => m,
+    }
+    ref x = b.exprs.get(at)
+    match x.kind {
+        .Is(_, pat, _) => pattern_locals(pat, mut locals),
+        .Match(_, arms, _) => if bind is .Arm(_, k) { pattern_locals(arms[k].pat, mut locals) },
+        _ => {},
+    }
+    for u in locals {
+        if view_names(f, u) is Some(ns) {
+            for n in ns {
+                const next = code.len() + 1
+                code.push(Node.Perform(Job.Last(n), next))
+            }
+        }
+    }
+}
+
+fn pattern_locals(p: Pat, mut out: List[u32]) {
+    match p {
+        .Bind(u, _) => out.push(u),
+        .Tuple(ps) | .Or(ps) => for x in ps { pattern_locals(x, mut out) },
+        .Struct(_, fs) | .Variant(_, _, fs) => for x in fs { pattern_locals(x.1, mut out) },
+        _ => {},
+    }
+}
+
+fn prefix(p: [Field], q: [Field]) -> bool {
+    if p.len() > q.len() {
+        return false
+    }
+    for i in 0..p.len() {
+        if (p[i] is .Fst) != (q[i] is .Fst) {
+            return false
+        }
+    }
+    true
+}
+
+fn clone_path(p: [Field]) -> List[Field] {
+    var out = List[Field].new()
+    for x in p {
+        out.push(x)
+    }
+    out
+}
+
+fn extend(acc: Access, fs: [Field]) -> Access {
+    match acc {
+        .Owner(gp) => {
+            var path = clone_path(gp.path[..])
+            for x in fs {
+                path.push(x)
+            }
+            Access.Owner(GPlace { slot: gp.slot, path })
+        },
+        .Via(n, p) => {
+            var path = clone_path(p[..])
+            for x in fs {
+                path.push(x)
+            }
+            Access.Via(n, path)
+        },
+    }
+}
+
+/// Whether pattern `p` binds a name.
+pub fn binds(p: Pat) -> bool {
+    var locals = List[u32].new()
+    pattern_locals(p, mut locals)
+    !locals.is_empty()
+}
+
+/// How a match arm's pattern decides: always, by a literal, or by a
+/// variant test.
+pub enum ArmKind {
+    Always,
+    Literal(Tree[i64]),
+    Variant,
+}
+
+pub fn arm_kind(p: Pat) -> Result[ArmKind, String] {
+    match p {
+        .Wild => Ok(ArmKind.Always),
+        .Bool(v) => Ok(ArmKind.Literal(Tree.Int(if v { 1 } else { 0 }))),
+        .Int(w) => {
+            if !w.neg && w.mag > 9223372036854775807 {
+                return Err("an integer pattern above the largest `i64`".to_string())
+            }
+            Ok(ArmKind.Literal(Tree.Int(w.to_bits() as! i64)))
+        },
+        .Variant(_, _, _) => Ok(ArmKind.Variant),
+        _ => Err("this kind of pattern".to_string()),
+    }
+}

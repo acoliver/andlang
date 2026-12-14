@@ -11,6 +11,10 @@ import self.finish_body.{children}
 /// Whether local `u` holds a `str`, which the graph keeps as a name.
 pub fn is_name(b: Body, u: u32) -> bool { b.locals[u as usize].ty is .Str }
 
+/// Whether liveness follows local `u`: a `str` name, or a pattern
+/// binding, which may be a set of names (og_match).
+fn tracked(b: Body, u: u32) -> bool { is_name(b, u) || b.locals[u as usize].pattern }
+
 pub fn has(set: [u32], u: u32) -> bool {
     for x in set {
         if x == u {
@@ -30,7 +34,7 @@ pub fn add(mut set: List[u32], u: u32) {
 pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
     ref x = b.exprs.get(e)
     if x.kind is .Local(u) {
-        if is_name(b, u) {
+        if tracked(b, u) {
             add(mut set, u)
         }
     }

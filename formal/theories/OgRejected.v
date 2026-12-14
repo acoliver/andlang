@@ -1,5 +1,5 @@
 (* Where each generated negative oracle is rejected. OgMoved.v,
-   OgBranchMoved.v, OgLoopMoved.v and the OgPair*Bad.v files (the
+   OgBranchMoved.v, OgLoopMoved.v, OgEnumView.v and the OgPair*Bad.v files (the
    negative ownership pairs of formal/cases/ownership) assert that
    validate10 rejects the candidate's tables. Here, in the rejected frame,
    every row passes the validator's node check (its successors present)
@@ -10,7 +10,8 @@ From Stdlib Require Import List Arith Bool.
 From Core0 Require Import CallGraph GraphIndex GraphForward GraphClosure GraphCallback.
 From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad
-  OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad.
+  OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
+  OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -61,4 +62,17 @@ Example pair_argument :
 Proof. vm_compute. reflexivity. Qed.
 Example pair_argument_take :
   only_at OgPairArgumentTakeBad.g OgPairArgumentTakeBad.own OgPairArgumentTakeBad.ph OgPairArgumentTakeBad.evidence 2 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Assigning the matched place while a payload binding views it. *)
+Example enum_view :
+  only_at OgEnumView.g OgEnumView.own OgEnumView.ph OgEnumView.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_copy_payload :
+  only_at OgPairCopyPayloadBad.g OgPairCopyPayloadBad.own OgPairCopyPayloadBad.ph OgPairCopyPayloadBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_match_arm :
+  only_at OgPairMatchArmBad.g OgPairMatchArmBad.own OgPairMatchArmBad.ph OgPairMatchArmBad.evidence 0 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_pattern :
+  only_at OgPairPatternBad.g OgPairPatternBad.own OgPairPatternBad.ph OgPairPatternBad.evidence 0 10 = true.
 Proof. vm_compute. reflexivity. Qed.
