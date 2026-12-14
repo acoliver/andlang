@@ -22,6 +22,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
 import self.ir_types.{decode_variant_field}
+import self.og_frozen.{inert}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -91,13 +92,15 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
     }
 }
 
-/// The type of a list or array element at a literal index, or of the
-/// value a box owns: each collapses to the list, array or box.
+/// The type of a list or array element, or of the value a box owns:
+/// each collapses to the list, array or box, so which element an index
+/// selects does not matter. The graph does not evaluate the index, so it
+/// must be inert (og_frozen.inert): nothing in it the graph would need
+/// to see.
 fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
     match pr {
         .Index(i, _) => {
-            ref ix = b.exprs.get(i)
-            if !(ix.kind is .Int(_)) {
+            if !inert(b, i) {
                 return Err("a place indexed by a computed value".to_string())
             }
             if ty is .Array(a) {

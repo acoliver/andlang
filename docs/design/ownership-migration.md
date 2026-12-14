@@ -111,11 +111,14 @@ These choices fix the shape of the candidate.
   method of the program that it reaches is such a call. For the same
   reason a program that implements a trait, or `Drop`, for a library
   type is refused. `String` is an opaque integer leaf, and so are
-  floats and characters. A `List` or `Box` is one too: indexing by a
-  literal, or reaching into the box, collapses to the whole value, so a
-  borrow of an element protects the list and writing an element writes
-  the list. Computed indices and moves out of elements or boxes are
-  refused. An element type only has to have a shape, so a list whose
+  floats and characters. A `List` or `Box` is one too: indexing, or
+  reaching into the box, collapses to the whole value, so a borrow of an
+  element protects the list and writing an element writes the list,
+  whichever element it is. The graph does not evaluate the index, so it
+  must be inert (below); other computed indices and moves out of
+  elements or boxes are refused, as is a call where an index of one
+  argument reads a local another argument lends `mut` or moves (E0601,
+  which the source checker misses there, #198). An element type only has to have a shape, so a list whose
   elements contain it is accepted. A `str` local
   is a private name: `s.as_str()` watches `s`, a literal watches a slot
   of its own that is never written, a copy aliases, and a read touches.
@@ -180,7 +183,8 @@ These choices fix the shape of the candidate.
   shared parameter's list, array or box, one slot per parameter and
   element type, whatever the index, as long as each index of such a
   place is inert: an integer literal, an integer local that is not a
-  `ref` binding in a function with no closure, or arithmetic on them, since the graph does not
+  `ref` binding in a function with no closure, or arithmetic and
+  integer conversions (`as`, `as!`) of them, since the graph does not
   evaluate it. A program callee's result view is
   bound and ended at once; a library callee stands in returning nothing.
   Any write, `mut` lend or move through a frozen local is refused, as is

@@ -45,7 +45,7 @@ import self.og_loop.{break_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns}
 import self.og_scopes.{decl_scopes}
-import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_foreach.{foreach_stmt}
@@ -597,6 +597,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     f.nest += 1
     var out = List[Argument].new()
     var nested = false
+    sibling_index(b, args)?
     var lends = List[Access].new()
     var held_back = false
     for a in args {

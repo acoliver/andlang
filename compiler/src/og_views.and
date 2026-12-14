@@ -13,7 +13,7 @@ import self.og_facts.{clone_access, clone_value, clone_place}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
-import self.og_frozen.{faccess, waccess}
+import self.og_frozen.{faccess, waccess, sibling_index}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_values.{literal_only, default_value, put}
 import self.og_match.{view_reads}
@@ -277,6 +277,7 @@ pub fn fresh(mut f: Fn, take t: Tree[()]) -> usize {
 /// place argument lent as written, each `take` argument owned. A `str`
 /// literal argument has no owner and is left out.
 pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: List[CallArg]) -> Result[Expression, String] {
+    sibling_index(b, args)?
     var out = List[Argument].new()
     var params = List[(Passing, Tree[()])].new()
     var nested = false

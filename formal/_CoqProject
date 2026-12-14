@@ -283,6 +283,8 @@ theories/OgLogicCalls.v
 theories/OgTempScrutinee.v
 theories/OgTempScrutineeBad.v
 theories/OgTempScrutineeCapture.v
+theories/OgComputedIndex.v
+theories/OgComputedIndexBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

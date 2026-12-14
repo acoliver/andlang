@@ -20,6 +20,8 @@ import self.og_types.{shape, access, project}
 import self.og_values.{default_value}
 import self.og_views.{bare}
 import self.og_lower.{Fn, expr}
+import self.og_live.{has}
+import self.finish_body.{children}
 
 /// A frozen local: its slot and the type its places start from.
 pub struct Frozen {
@@ -197,7 +199,7 @@ pub fn waccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
 /// Refuses a place with an index whose evaluation the graph would need
 /// to see: only integer literals, integer locals that are not `ref`
 /// bindings (in a function with no closure, which could hold one
-/// borrowed) and arithmetic on them.
+/// borrowed), and arithmetic and integer conversions of them.
 pub fn inert_place(b: Body, p: Place) -> Result[(), String] {
     for pr in p.path {
         if pr is .Index(e, _) {
@@ -209,7 +211,90 @@ pub fn inert_place(b: Body, p: Place) -> Result[(), String] {
     Ok(())
 }
 
-fn inert(b: Body, e: Id[Expr]) -> bool {
+/// Refuses a call where one argument's place has a computed index that
+/// reads a local another argument lends `mut` or moves. The source
+/// forbids that read (E0601), but the graph, which does not evaluate the
+/// index, would not see it.
+pub fn sibling_index(b: Body, args: List[CallArg]) -> Result[(), String] {
+    for k in 0..args.len() {
+        var reads = List[u32].new()
+        index_reads(b, args[k], mut reads)
+        for j in 0..args.len() {
+            if j == k || reads.is_empty() {
+                continue
+            }
+            const owner = taken_root(b, args[j])
+            if owner is Some(u) {
+                if has(reads[..], u) {
+                    return Err("an index reading a local another argument lends `mut` or moves".to_string())
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The locals the indices of argument `a`'s place read.
+fn index_reads(b: Body, a: CallArg, mut reads: List[u32]) {
+    match a {
+        .Mut(p, _) | .MutView(_, p, _) => path_reads(b, p, mut reads),
+        .Borrow(e) | .Take(e) => {
+            ref x = b.exprs.get(e)
+            if x.kind is .Take(q) {
+                path_reads(b, q, mut reads)
+            } else if place_in(b, e) is Some(q) {
+                path_reads(b, q, mut reads)
+            }
+        },
+    }
+}
+
+fn path_reads(b: Body, p: Place, mut reads: List[u32]) {
+    for pr in p.path {
+        if pr is .Index(e, _) {
+            locals_in(b, e, mut reads)
+        }
+    }
+}
+
+/// Every local expression `e` reads, at any depth.
+fn locals_in(b: Body, e: Id[Expr], mut out: List[u32]) {
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) {
+        out.push(u)
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        locals_in(b, k, mut out)
+    }
+}
+
+/// The local an argument lends `mut` or moves.
+fn taken_root(b: Body, a: CallArg) -> u32? {
+    match a {
+        .Mut(q, _) => root_local(q),
+        .Take(e) => {
+            ref x = b.exprs.get(e)
+            match x.kind {
+                .Take(q) => root_local(q),
+                .Local(u) => Some(u),
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+fn root_local(p: Place) -> u32? {
+    match p.root {
+        .Local(l) => Some(l),
+        _ => None,
+    }
+}
+
+pub fn inert(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(_) => true,
@@ -229,6 +314,8 @@ fn inert(b: Body, e: Id[Expr]) -> bool {
             const arith = op is .Add || op is .Sub || op is .Mul
             arith && x.ty is .Int(_) && inert(b, l) && inert(b, r)
         },
+        // A numeric conversion (`as`, lossless, or wrapping `as!`).
+        .Convert(_, y) => x.ty is .Int(_) && inert(b, y),
         _ => false,
     }
 }

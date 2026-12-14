@@ -61,6 +61,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_temp_scrutinee", "OgTempScrutinee", "true"),
     ("oracle/og_temp_scrutinee_bad", "OgTempScrutineeBad", "false"),
     ("oracle/og_temp_scrutinee_capture", "OgTempScrutineeCapture", "false"),
+    ("oracle/og_computed_index", "OgComputedIndex", "true"),
+    ("oracle/og_computed_index_bad", "OgComputedIndexBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -278,6 +280,24 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "temp_scrutinee_view_escapes",
             "enum Shape { Dot, Named(String) }\n\nfn make(k: i64) -> Shape {\n    if k > 2 {\n        return Shape.Named(\"big\".to_string())\n    }\n    Shape.Dot\n}\n\nfn main() {\n    var w = \"x\"\n    if make(3) is .Named(n) {\n        w = n.as_str()\n    }\n    println(w)\n}\n",
             "a `str` name assigned a view of a local that may not outlive it",
+        ),
+        (
+            // The index calls `pick`, which the graph would not evaluate.
+            "owned_effectful_index",
+            "fn pick(mut xs: List[i64]) -> usize {\n    xs.clear()\n    0\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var ys = List[i64].new()\n    ys.push(2)\n    const n = ys[pick(mut xs)]\n    println(\"{n}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // #198: the index reads `n` while the first argument lends it `mut`.
+            "sibling_mut_index",
+            "fn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var n: usize = 0\n    update(mut n, mut xs[n])\n    println(\"{xs[0]}\")\n}\n",
+            "an index reading a local another argument lends `mut` or moves",
+        ),
+        (
+            // #198 through a built-in: `swap` lends `n` and indexes by it.
+            "sibling_mut_index_intrinsic",
+            "fn main() {\n    var xs = List[usize].new()\n    xs.push(1)\n    var n: usize = 0\n    std.mem.swap(mut n, mut xs[n])\n    println(\"{n}\")\n}\n",
+            "an index reading a local another argument lends `mut` or moves",
         ),
         (
             // Another part would be computed after the graph ends the view.
