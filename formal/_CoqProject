@@ -305,4 +305,6 @@ theories/OgParamAlias.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
+theories/OgNoTable.v
+theories/OgNoTableAssumptions.v
 theories/OgRejected.v
