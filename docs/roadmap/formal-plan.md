@@ -414,3 +414,47 @@ gaps 3 and 4. They do not change the release gates.
   provider in a test copy and require the old evidence to fail the
   freshness check. Report costs as above. The illustrative SMT queries
   are not evidence about an Andlang implementation.
+
+### Proposal for #202 — reuse proof rules outside the lexer
+
+The experiment below extends [#103](https://github.com/acoliver/andlang/issues/103)
+and the v0.4 measurement above. It uses the existing Core semantics and
+Rocq replay. No syntax, runtime work or v0.2 gate is added.
+
+**v0.3. Start with a guarded write and a client.** Use the
+[logical slice case](https://github.com/acoliver/andlang/issues/200).
+For a view starting at element 1 with length 2 in a four-element buffer,
+index 1 changes only the third element. Index 2 must be rejected even
+though the fourth element exists. Check a zero-length view too. Generalize
+to a valid subview and arbitrary index. Record the premises that establish
+liveness, write permission, extent and representable address arithmetic.
+
+Build small lemmas for the guard, checked offset and preservation of
+elements outside the write. Reuse ownership facts only where the checker
+provides the corresponding evidence. Give the client a helper contract
+and hide the helper body while replaying the caller, following
+[Zean’s call example](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0/examples/calls).
+A helper that always refuses satisfies a weak safety claim. Require success
+for every in-range index and unchanged contents on rejection. Change
+`<` to `<=` and require the in-allocation counterexample above.
+
+**v0.4. Try the same rules on a compiler function outside the lexer.**
+Select a real bounded read, write or helper call. Name the rule reused
+unchanged, any extra premises and each manual proof step. Record generation
+and replay costs under section 7. If the case needs bespoke reasoning,
+report why. Any automation must emit evidence checked against the same
+semantics. A proof on a hand-built model alone cannot cover compiler code.
+
+**Later controls, as the relevant operations enter the model**
+
+| Case | Required observation |
+|---|---|
+| Overlapping move in each direction | Compare against the source before the move. Prove that the surrounding words remain unchanged. |
+| Partially initialized storage | Preserve initialization on raw copies. Reject a typed read of an unwritten element. |
+| Recoverable allocation failure | Inject failure at each acquisition, including the first. Dispose of the acquired prefix exactly once and preserve caller storage. A simulated early return tests cleanup only. |
+| Loop or recursion | Separate safety of finite execution prefixes, the result on return and termination under a stated measure. |
+| v0.6 threads experiment | Follow [Zean’s publication example](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0/examples/atomic_publication). One writer initializes two slots before a release store. A reader observing that store via acquire must see initialized slots. Move publication before the second write or weaken either ordering and demand a counterexample under the stated model. Leave eventual visibility and machine-code preservation open. |
+
+Keep the sequential and concurrent results separate. Where the admitted
+fragment lacks an operation, record the missing rule and keep the
+executable regression. Give proof credit only to the replayed claim.
