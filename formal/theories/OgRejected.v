@@ -16,7 +16,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad
   OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
-  OgBindingLoopBad.
+  OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -210,4 +210,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* `x` is replaced while `r`, a `ref` of the binding of its payload, is still to be iterated. *)
 Example binding_loop :
   only_at OgBindingLoopBad.g OgBindingLoopBad.own OgBindingLoopBad.ph OgBindingLoopBad.evidence 0 12 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `s` is copied into a `take` argument while the closure `grow` holds it `mut`. *)
+Example copy_take :
+  only_at OgCopyTakeBad.g OgCopyTakeBad.own OgCopyTakeBad.ph OgCopyTakeBad.evidence 1 12 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `m`, of an empty copy struct, is copied while the closure `change` holds it `mut`. *)
+Example copy_unit :
+  only_at OgCopyUnitBad.g OgCopyUnitBad.own OgCopyUnitBad.ph OgCopyUnitBad.evidence 1 10 = true.
 Proof. vm_compute. reflexivity. Qed.

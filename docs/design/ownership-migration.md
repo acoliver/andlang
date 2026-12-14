@@ -174,6 +174,14 @@ These choices fix the shape of the candidate.
   built argument is also refused if any argument moves with `take` or
   lends `mut` a local another argument reads or moves anywhere in it,
   index included, as the graph does not see index reads.
+- A place of a copy struct, enum or tuple type passed to a `take`
+  parameter, or a part of a value built partwise, is copied leaf by leaf
+  into a fresh temporary just before the node, under the rules for built
+  values above; a list element or box content reads its list or box, and
+  a value with a part that has no integer leaf (an empty struct) is
+  copied whole by the copy stand-in, which lends every part. A
+  copy stored to a part of a built value uses the copy stand-in
+  (og_match.copy_into).
 - A format string as a value (a new `String`): the reads `println` would
   perform, as work just before the node that uses the value, with each
   computed integer or `bool` part in a temporary of its own, then a

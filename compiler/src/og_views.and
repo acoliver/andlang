@@ -18,7 +18,7 @@ import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, c
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, default_value, put}
-import self.og_match.{view_reads, copy_into, view_names}
+import self.og_match.{view_reads, copy_into, view_names, extend}
 import self.og_closure.{call_closure}
 import self.og_viewret.{view_print}
 import self.og_flow.{Dest}
@@ -87,13 +87,7 @@ fn partwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Fi
                 partwise(g, src, mut f, b, slot, at[..], fe.1, mut code)?
             }
         },
-        _ => {
-            const value = expr(g, src, mut f, b, e, true)?
-            flush(mut f, mut code)
-            const next = code.len() + 1
-            code.push(Node.Eval(value, Sink.Store(Access.Owner(GPlace { slot, path: copy_path(path) }), next)))
-            close(mut f, mut code)
-        },
+        _ => store_into(g, src, mut f, b, Access.Owner(GPlace { slot, path: copy_path(path) }), e, false, mut code)?,
     }
     Ok(())
 }
@@ -383,7 +377,7 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
             },
             .Mut(p, _) => Some(waccess(g, src, f, b, p)?),
             .Take(e) => {
-                var arg = if built_value(b, e) {
+                var arg = if built_value(b, e) || copied_value(g, src, b, e) {
                     built_arg(g, src, mut f, b, e, args[..], !out.is_empty(), false, nested)?
                 } else {
                     take_argument(g, src, mut f, b, e)?
@@ -727,11 +721,87 @@ fn build(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field
             }
         },
         _ => {
-            const value = expr(g, src, mut f, b, e, true)?
-            f.pre.push(Pre.Part(slot, copy_path(path), value))
+            if copied_value(g, src, b, e) {
+                copy_parts(g, src, mut f, b, slot, path, e)?
+            } else {
+                const value = expr(g, src, mut f, b, e, true)?
+                f.pre.push(Pre.Part(slot, copy_path(path), value))
+            }
         },
     }
     Ok(out)
+}
+
+/// Whether `e` is a place of a copy type: passed to a `take` parameter
+/// or built into a value, it is copied (`copy_parts`).
+pub fn copied_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    const place = x.kind is .Local(_) || x.kind is .Field(_, _) || x.kind is .Index(_, _)
+    place && !(x.ty is .Str || x.ty is .Ref(_)) && place_in(b, e) is Some(_) && g.ir_is_copy(src, x.ty)
+}
+
+/// Copies place `e` into `path` of `slot`, before the node: each integer
+/// leaf read in turn. A list element or box content stands for its list
+/// or box, which is read (the copy's leaves keep the literal).
+fn copy_parts(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], e: Id[Expr]) -> Result[(), String] {
+    const p = place_in(b, e).unwrap()
+    var (a, _) = faccess(g, src, f, b, p)?
+    var collapsed = false
+    for pr in p.path {
+        if pr is .Index(_, _) || pr is .Deref {
+            collapsed = true
+        }
+    }
+    const t = shape(g, src, b.exprs.get(e).ty)?
+    if collapsed {
+        f.pre.push(Pre.Job(Job.Inspect(Atom.CopyInt(take a))))
+        return Ok(())
+    }
+    if has_unit(t) {
+        // A unit part has no integer to read: the copy stand-in lends the
+        // whole place, which checks every part (og_match.copy_into).
+        var params = List[(Passing, Tree[()])].new()
+        params.push((Passing.ByBorrow, clone_ty(t)))
+        const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(clone_ty(t)), locals: List.new() })
+        var args = List[Argument].new()
+        args.push(Argument.Lend(take a))
+        f.pre.push(Pre.Part(slot, copy_path(path), Expression.Call(k, args)))
+        return Ok(())
+    }
+    var ls = List[List[Field]].new()
+    int_leaves(t, List[Field].new()[..], mut ls)
+    for lp in ls {
+        var at = copy_path(path)
+        for x in lp {
+            at.push(x)
+        }
+        f.pre.push(Pre.Part(slot, at, Expression.Atom(Atom.CopyInt(extend(clone_access(a), lp[..])))))
+    }
+    Ok(())
+}
+
+fn has_unit(t: Tree[()]) -> bool {
+    match t {
+        .Int(_) => false,
+        .Unit(_) => true,
+        .Record(l, r) => has_unit(l.get()) || has_unit(r.get()),
+    }
+}
+
+/// The paths of the integer leaves of `t`, below `at`.
+fn int_leaves(t: Tree[()], at: [Field], mut out: List[List[Field]]) {
+    match t {
+        .Int(_) => out.push(copy_path(at)),
+        .Unit(_) => {},
+        .Record(l, r) => {
+            var left = copy_path(at)
+            left.push(Field.Fst)
+            int_leaves(l.get(), left[..], mut out)
+            var right = copy_path(at)
+            right.push(Field.Snd)
+            int_leaves(r.get(), right[..], mut out)
+        },
+    }
 }
 
 /// A `str` operation (`v.len()`, ...) with an integer or `bool` result, as
