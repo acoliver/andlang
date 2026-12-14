@@ -148,7 +148,13 @@ fn unported_forms_are_refused() {
 #[test]
 fn census_continues_after_a_refusal_without_admitting_the_program() {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("og_census.and");
-    let source = "fn wide() -> u64 { 18446744073709551615u64 }\nfn small() -> i64 { 42 }\nfn main() {}\n";
+    // Both calls need the same prelude stand-in, even across a failed probe.
+    let source = concat!(
+        "fn before(x: i64) -> i64 { x.clone() }\n",
+        "fn wide() -> u64 { 18446744073709551615u64 }\n",
+        "fn after(x: i64) -> i64 { x.clone() }\n",
+        "fn main() {}\n",
+    );
     std::fs::write(&file, source).unwrap();
     let out = Command::new(compiler())
         .args(["og-census", "--error-format=short"])
@@ -158,9 +164,10 @@ fn census_continues_after_a_refusal_without_admitting_the_program() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let report = String::from_utf8(out.stdout).unwrap();
+    assert!(report.contains("\tbefore\tlowered\n"));
     assert!(report.contains("\twide\tblocked: "));
-    assert!(report.contains("\tsmall\tlowered\n"));
-    assert!(report.contains("count\t2\tuser\tgraph\tlowered\n"));
+    assert!(report.contains("\tafter\tlowered\n"));
+    assert!(report.contains("count\t3\tuser\tgraph\tlowered\n"));
     let bodies = report.lines().filter(|s| s.starts_with("body\t")).count();
     assert!(report.ends_with(&format!("total\t{bodies}\n")));
     assert_eq!(og(&file).status.code(), Some(3));
