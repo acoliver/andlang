@@ -45,8 +45,9 @@ import self.og_loop.{break_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns}
 import self.og_scopes.{decl_scopes}
-import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, is_frozen, faccess}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
+import self.og_return.{give_value, end_all}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -353,10 +354,11 @@ fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut
             expr_uses(b, e, mut here)
             end_names(f, b, here[..], f.live[..], mut code)
         } else {
-            value = returned(g, src, mut f, b, e)?
+            return give_value(g, src, mut f, b, e, mut code)
         }
     }
     bare(mut f, mut code)?
+    end_all(f, b, mut code)
     code.push(Node.Eval(value, Sink.Give))
     Ok(())
 }
@@ -367,9 +369,7 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
     ref x = b.exprs.get(e)
     match x.kind {
         .Return(_) => {
-            const value = returned(g, src, mut f, b, e)?
-            bare(mut f, mut code)?
-            code.push(Node.Eval(value, Sink.Give))
+            give_value(g, src, mut f, b, e, mut code)?
             return Ok(true)
         },
         .If(_, _, _) | .Match(_, _, _) | .Block(_) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
@@ -397,16 +397,6 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
         },
     }
     Ok(false)
-}
-
-/// The value a function returns from `e`, a block's value or `return`.
-pub fn returned(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Expression, String] {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .Return(Some(r)) => expr(g, src, mut f, b, r, true),
-        .Return(None) => Ok(Expression.Atom(Atom.Lit(Tree.Unit(0)))),
-        _ => expr(g, src, mut f, b, e, true),
-    }
 }
 
 /// Lowers one statement; true if it returned, so the rest is unreachable.
@@ -920,47 +910,4 @@ pub fn lends_params(g: Globals, f: Fn) -> bool {
         }
     }
     false
-}
-
-/// Refuses a write, `mut` lend or move through a frozen local.
-pub fn unfrozen(f: Fn, p: Place) -> Result[(), String] {
-    if is_frozen(f, p) {
-        return Err("a write, `mut` lend or move through a frozen view".to_string())
-    }
-    Ok(())
-}
-
-/// The declaration of frozen local: its call runs, lending its
-/// arguments; the view it returns is ended at once, since the local
-/// reads its own slot. A library function stands in returning nothing.
-fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
-    ref x = b.exprs.get(e)
-    const program = match x.kind {
-        .Call(callee, _) => f.index[callee as usize] is Some(_),
-        _ => return Err("a frozen `ref` local from this kind of expression".to_string()),
-    }
-    f.view_call = !program
-    const lowered = expr(g, src, mut f, b, e, false)
-    f.view_call = false
-    const value = lowered?
-    bare(mut f, mut code)?
-    const at = code.len()
-    if program {
-        code.push(Node.Eval(value, Sink.BindView(at + 1)))
-        code.push(Node.EndChild(at + 2))
-        code.push(Node.FallTo(at + 3))
-    } else {
-        code.push(Node.Eval(value, Sink.Ignore(at + 1)))
-    }
-    Ok(false)
-}
-
-/// A frozen slot holds a default value from the function's start.
-fn declare_frozen(g: Globals, src: Sources, z: Frozen, mut code: List[Node]) -> Result[(), String] {
-    const at = code.len()
-    code.push(Node.Declare(z.slot, at + 1))
-    const slot = GPlace { slot: z.slot, path: List.new() }
-    const v = default_value(shape(g, src, z.ty)?)
-    code.push(Node.Eval(Expression.Atom(Atom.Lit(v)), Sink.Store(Access.Owner(slot), at + 2)))
-    Ok(())
 }

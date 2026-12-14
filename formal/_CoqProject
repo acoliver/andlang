@@ -269,6 +269,11 @@ theories/OgStrResult.v
 theories/OgStrName.v
 theories/OgFrozenView.v
 theories/OgSliceParam.v
+theories/OgBranchValue.v
+theories/OgBranchValueBad.v
+theories/OgReturnNames.v
+theories/OgReturnLive.v
+theories/OgReturnAfter.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

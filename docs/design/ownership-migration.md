@@ -135,6 +135,13 @@ These choices fix the shape of the candidate.
   an opaque leaf like a list. A slice parameter is a borrowed parameter
   of an opaque leaf, like `str`; the caller lends the list or array a
   slice with literal bounds is of.
+- A function's value or `return` value that is not a literal or a place
+  is delivered to a temporary of its own (an `if`, `match`, block,
+  `loop` or closure call as a `let` of it would be), then moved out and
+  returned. Before the return every shared name is ended: the value is
+  computed by then, and nothing after reads a name. Otherwise a name used only on a branch not taken
+  would still watch a local the return retires. A name a `defer` uses,
+  and an exclusive closure name, are left to end as before.
 - Frozen views (`og_frozen`). A shared parameter cannot change during
   its call, so a `const` of type `ref T` returned by a call whose
   origin arguments are all shared parameters or frozen locals, and a

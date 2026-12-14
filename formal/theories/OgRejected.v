@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -60,10 +60,10 @@ Proof. vm_compute. reflexivity. Qed.
 (* The argument computed while the earlier argument `a` is held: `rename(mut a)`
    and `eat(take a)`. *)
 Example pair_argument :
-  only_at OgPairArgumentBad.g OgPairArgumentBad.own OgPairArgumentBad.ph OgPairArgumentBad.evidence 2 14 = true.
+  only_at OgPairArgumentBad.g OgPairArgumentBad.own OgPairArgumentBad.ph OgPairArgumentBad.evidence 2 16 = true.
 Proof. vm_compute. reflexivity. Qed.
 Example pair_argument_take :
-  only_at OgPairArgumentTakeBad.g OgPairArgumentTakeBad.own OgPairArgumentTakeBad.ph OgPairArgumentTakeBad.evidence 2 13 = true.
+  only_at OgPairArgumentTakeBad.g OgPairArgumentTakeBad.own OgPairArgumentTakeBad.ph OgPairArgumentTakeBad.evidence 2 17 = true.
 Proof. vm_compute. reflexivity. Qed.
 (* Assigning the matched place while a payload binding views it. *)
 Example enum_view :
@@ -132,5 +132,11 @@ Example box_field :
   only_at OgBoxField.g OgBoxField.own OgBoxField.ph OgBoxField.evidence 1 10 = true.
 Proof. vm_compute. reflexivity. Qed.
 Example str_name :
-  only_at OgStrName.g OgStrName.own OgStrName.ph OgStrName.evidence 1 9 = true.
+  only_at OgStrName.g OgStrName.own OgStrName.ph OgStrName.evidence 1 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example branch_value :
+  only_at OgBranchValueBad.g OgBranchValueBad.own OgBranchValueBad.ph OgBranchValueBad.evidence 1 14 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example return_live :
+  only_at OgReturnLive.g OgReturnLive.own OgReturnLive.ph OgReturnLive.evidence 2 16 = true.
 Proof. vm_compute. reflexivity. Qed.

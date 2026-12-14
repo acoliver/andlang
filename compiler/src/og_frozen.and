@@ -15,9 +15,11 @@ import self.ir.{Expr, Block, Place, Proj, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
-import self.og_graph.{Tree, Field, Access, Place as GPlace}
+import self.og_graph.{Tree, Field, Access, Atom, Expression, Sink, Node, Place as GPlace}
 import self.og_types.{shape, access, project}
-import self.og_lower.{Fn}
+import self.og_values.{default_value}
+import self.og_views.{bare}
+import self.og_lower.{Fn, expr}
 
 /// A frozen local: its slot and the type its places start from.
 pub struct Frozen {
@@ -324,4 +326,47 @@ fn elem_slot(out: List[Frozen], u: u32, t: Ty) -> usize? {
         }
     }
     None
+}
+
+/// Refuses a write, `mut` lend or move through a frozen local.
+pub fn unfrozen(f: Fn, p: Place) -> Result[(), String] {
+    if is_frozen(f, p) {
+        return Err("a write, `mut` lend or move through a frozen view".to_string())
+    }
+    Ok(())
+}
+
+/// The declaration of frozen local: its call runs, lending its
+/// arguments; the view it returns is ended at once, since the local
+/// reads its own slot. A library function stands in returning nothing.
+pub fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    const program = match x.kind {
+        .Call(callee, _) => f.index[callee as usize] is Some(_),
+        _ => return Err("a frozen `ref` local from this kind of expression".to_string()),
+    }
+    f.view_call = !program
+    const lowered = expr(g, src, mut f, b, e, false)
+    f.view_call = false
+    const value = lowered?
+    bare(mut f, mut code)?
+    const at = code.len()
+    if program {
+        code.push(Node.Eval(value, Sink.BindView(at + 1)))
+        code.push(Node.EndChild(at + 2))
+        code.push(Node.FallTo(at + 3))
+    } else {
+        code.push(Node.Eval(value, Sink.Ignore(at + 1)))
+    }
+    Ok(false)
+}
+
+/// A frozen slot holds a default value from the function's start.
+pub fn declare_frozen(g: Globals, src: Sources, z: Frozen, mut code: List[Node]) -> Result[(), String] {
+    const at = code.len()
+    code.push(Node.Declare(z.slot, at + 1))
+    const slot = GPlace { slot: z.slot, path: List.new() }
+    const v = default_value(shape(g, src, z.ty)?)
+    code.push(Node.Eval(Expression.Atom(Atom.Lit(v)), Sink.Store(Access.Owner(slot), at + 2)))
+    Ok(())
 }

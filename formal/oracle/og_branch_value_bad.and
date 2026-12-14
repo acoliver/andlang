@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgBranchValueBad.v: one
+// branch of the returned `if` clears `s` while the name `w` still views
+// it. The candidate and Rocq's validate10 reject the clear.
+fn shout(s: str) -> i64 {
+    s.len() as! i64
+}
+
+fn pick(k: i64) -> i64 {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    if k > 0 {
+        s.clear()
+        shout(w)
+    } else {
+        k
+    }
+}
+
+fn main() {
+    println("{pick(1)}")
+}
