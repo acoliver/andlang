@@ -13,7 +13,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
   OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
   OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad OgPairIndexBad OgPairSavedBad OgPairBreakValueBad
-  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf.
+  OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -171,4 +171,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `r = r` before `r` is assigned. *)
 Example copy_self :
   only_at OgCopySelf.g OgCopySelf.own OgCopySelf.ph OgCopySelf.evidence 0 3 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `wipe(mut it)` in a conjunct after `s` binds a part of `it`, printed in the block. *)
+Example is_chain :
+  only_at OgIsChainBad.g OgIsChainBad.own OgIsChainBad.ph OgIsChainBad.evidence 1 11 = true.
 Proof. vm_compute. reflexivity. Qed.

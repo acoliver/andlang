@@ -161,6 +161,15 @@ These choices fix the shape of the candidate.
   paths join. A name `a` uses last ends before `b` runs; one used by `b`
   or by the `if`'s blocks stays. Inside other expressions, and as a
   `while` condition, such an operator is still refused.
+- An `if` condition that chains conjuncts by `&&`, some of them `is`
+  tests that bind (`og_chain`): each conjunct is tested in turn, only if
+  the earlier ones held. After a binding test a region of its own opens
+  and the pattern binds there, so the binding is in scope in the later
+  conjuncts and the block. A later failing conjunct ends the bindings
+  and leaves each region before the `else` block, as the end of the
+  block does before the join. Every name the condition or either block
+  uses stays live until the chain is decided. A conjunct that never
+  completes (every path returns or breaks) is refused.
 - `for x in xs` over the shared elements of a list, array or slice
   place (`og_foreach`): `x` is frozen (below), a slot of its own. If
   `xs` is reached through a shared parameter or a frozen local it cannot

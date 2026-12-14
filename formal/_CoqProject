@@ -289,6 +289,8 @@ theories/OgCopyParts.v
 theories/OgCopyPartsBad.v
 theories/OgCopyUnits.v
 theories/OgCopySelf.v
+theories/OgIsChain.v
+theories/OgIsChainBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

@@ -67,6 +67,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_copy_parts_bad", "OgCopyPartsBad", "false"),
     ("oracle/og_copy_units", "OgCopyUnits", "false"),
     ("oracle/og_copy_self", "OgCopySelf", "false"),
+    ("oracle/og_is_chain", "OgIsChain", "true"),
+    ("oracle/og_is_chain_bad", "OgIsChainBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -302,6 +304,12 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "sibling_mut_index_intrinsic",
             "fn main() {\n    var xs = List[usize].new()\n    xs.push(1)\n    var n: usize = 0\n    std.mem.swap(mut n, mut xs[n])\n    println(\"{n}\")\n}\n",
             "an index reading a local another argument lends `mut` or moves",
+        ),
+        (
+            // A conjunct that returns would leave the earlier tests unpatched.
+            "chain_never_completes",
+            "enum Item { Text(String), Gone }\n\nfn wipe(mut it: Item) -> bool {\n    it = Item.Gone\n    true\n}\n\nfn main() {\n    var it = Item.Text(\"abc\".to_string())\n    while true {\n        if it is .Text(s) && wipe(mut it) && ({\n            println(\"{s}\")\n            return\n        } || false) {}\n    }\n}\n",
+            "an `if` condition chain with a conjunct that never completes",
         ),
         (
             // Another part would be computed after the graph ends the view.
