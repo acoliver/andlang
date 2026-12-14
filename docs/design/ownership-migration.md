@@ -132,7 +132,24 @@ These choices fix the shape of the candidate.
   returning `str` returns a view
   of a parameter, like `ref T`. A `str` field or payload of a type that
   is not scoped is a `ref(static) str`, an opaque leaf. A fixed array is
-  an opaque leaf like a list.
+  an opaque leaf like a list. A slice parameter is a borrowed parameter
+  of an opaque leaf, like `str`; the caller lends the list or array a
+  slice with literal bounds is of.
+- Frozen views (`og_frozen`). A shared parameter cannot change during
+  its call, so a `const` of type `ref T` returned by a call whose
+  origin arguments are all shared parameters or frozen locals, and a
+  `ref` binding of such a place, are frozen: each reads and lends a slot
+  of its own, declared with a default value at the function's start and
+  never written, standing for what it views. So is an element of a
+  shared parameter's list, array or box, one slot per parameter and
+  element type, whatever the index, as long as each index of such a
+  place is inert: an integer literal, an integer local that is not a
+  `ref` binding in a function with no closure, or arithmetic on them, since the graph does not
+  evaluate it. A program callee's result view is
+  bound and ended at once; a library callee stands in returning nothing.
+  Any write, `mut` lend or move through a frozen local is refused, as is
+  a `ref` local borrowing anything else. A view returned of a list
+  element is refused unless the element is an integer leaf.
   Liveness only decides where each name ends. A misplaced end can reject
   a program but never admit one. A literal lent to a borrowed parameter
   gets a temporary slot. A computed value lent to a borrowed parameter,

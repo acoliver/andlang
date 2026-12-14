@@ -11,6 +11,7 @@ import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, 
 import self.og_types.{shape, access}
 import self.og_facts.{clone_access, clone_value}
 import self.og_live.{has, add, expr_uses, block_uses, block_decls}
+import self.og_frozen.{faccess}
 import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
 import self.og_views.{store_into, name_bind, bare, fresh, outlives}
 import self.og_closure.{call_closure}
@@ -233,7 +234,7 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], mut code
         return Err("a match on a value that is not an integer, `bool` or enum".to_string())
     }
     if place_in(b, s) is Some(p) {
-        const (a, _) = access(g, src, f.i, b, p)?
+        const (a, _) = faccess(g, src, f, b, p)?
         // Read it even if no arm compares it.
         const next = code.len() + 1
         code.push(Node.Perform(Job.Inspect(Atom.CopyInt(clone_access(a))), next))

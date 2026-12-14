@@ -50,6 +50,8 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_str_param", "OgStrParam", "true"),
         ("oracle/og_str_result", "OgStrResult", "true"),
         ("oracle/og_str_name", "OgStrName", "false"),
+        ("oracle/og_frozen_view", "OgFrozenView", "true"),
+        ("oracle/og_slice_param", "OgSliceParam", "true"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -223,6 +225,30 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a `str` name assigned a view of a local that may not outlive it",
         ),
         (
+            // `it` borrows from a `mut` parameter, which the function changes.
+            "frozen_needs_shared",
+            "struct Item { a: i64, b: i64 }\n\nstruct Bag { head: Item, n: i64 }\n\nfn first(bag: Bag) -> ref Item {\n    bag.head\n}\n\nfn bump(mut bag: Bag) -> i64 {\n    const it = first(bag)\n    bag.n = 3\n    it.a\n}\n\nfn main() {\n    var bag = Bag { head: Item { a: 5, b: 6 }, n: 0 }\n    println(\"{bump(mut bag)}\")\n}\n",
+            "a `ref` local whose borrow is not of shared parameters",
+        ),
+        (
+            // The index calls `zap`, which the frozen element would not show.
+            "frozen_element_effectful_index",
+            "struct Item { a: i64, b: i64 }\n\nfn zap(mut s: String) -> usize {\n    s.clear()\n    0\n}\n\nfn total(xs: [Item]) -> i64 {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    const n = xs[zap(mut s)].a\n    println(v)\n    n\n}\n\nfn main() {\n    var items = List[Item].new()\n    const item = Item { a: 1, b: 2 }\n    items.push(take item)\n    println(\"{total(items[..])}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // The same through a `ref` binding of the element.
+            "frozen_ref_effectful_index",
+            "struct Item { a: i64, b: i64 }\n\nfn zap(mut s: String) -> usize {\n    s.clear()\n    0\n}\n\nfn total(xs: [Item]) -> i64 {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    ref it = xs[zap(mut s)]\n    const n = it.a\n    println(v)\n    n\n}\n\nfn main() {\n    var items = List[Item].new()\n    const item = Item { a: 1, b: 2 }\n    items.push(take item)\n    println(\"{total(items[..])}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // The index `i` is a `ref` binding of `n`, assigned while it borrows.
+            "frozen_ref_index",
+            "struct Item { a: i64, b: i64 }\n\nfn total(xs: [Item]) -> i64 {\n    var n: usize = 0\n    ref i = n\n    n = 1\n    ref it = xs[i]\n    it.a\n}\n\nfn main() {\n    var items = List[Item].new()\n    const item = Item { a: 1, b: 2 }\n    items.push(take item)\n    println(\"{total(items[..])}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
             // Another part would be computed after the graph ends the view.
             "view_then_call",
             "fn first(mut v: List[String]) -> ref String {\n    v[0]\n}\nfn bump(mut v: List[String]) -> i64 {\n    v.clear()\n    1\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"abc\".to_string())\n    println(\"{first(mut v)} {bump(mut v)}\")\n}\n",
@@ -236,7 +262,7 @@ const REFUSALS: &[(&str, &str, &str)] = &[
         (
             "view_kept",
             "fn first(mut v: List[String]) -> ref String {\n    v[0]\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"abc\".to_string())\n    ref r = first(mut v)\n    println(\"{r}\")\n}\n",
-            "a value of type `ref String`",
+            "a `ref` local whose borrow is not of shared parameters",
         ),
         (
             "defer_call",

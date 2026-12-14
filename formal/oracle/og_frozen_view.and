@@ -1,0 +1,32 @@
+// `andlang og` lowers this into formal/theories/OgFrozenView.v: in `total`,
+// `it` and `other` borrow only from the shared parameter `bag`, which
+// cannot change during the call, so each reads a slot of its own. The
+// candidate and Rocq's validate10 accept it.
+struct Item { a: i64, b: i64 }
+
+struct Bag { items: List[Item], head: Item, n: i64 }
+
+fn first(bag: Bag) -> ref Item {
+    bag.head
+}
+
+fn sum(x: Item) -> i64 {
+    x.a + x.b
+}
+
+fn total(bag: Bag, k: i64) -> i64 {
+    const it = first(bag)
+    ref other = bag.items[1]
+    const s = sum(it)
+    const t = s + it.a + other.b
+    t + k
+}
+
+fn main() {
+    var bag = Bag { items: List[Item].new(), head: Item { a: 5, b: 6 }, n: 0 }
+    const i1 = Item { a: 1, b: 2 }
+    bag.items.push(take i1)
+    const i2 = Item { a: 3, b: 4 }
+    bag.items.push(take i2)
+    println("{total(bag, 1)}")
+}

@@ -45,6 +45,7 @@ import self.og_loop.{break_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns}
 import self.og_scopes.{decl_scopes}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, is_frozen, faccess}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend}
 
@@ -89,6 +90,13 @@ pub struct Fn {
     pub sources: List[(u32, Access?)]
     /// The blocks enclosing each local's declaration (og_scopes).
     pub scopes: List[List[u32]?]
+    /// The frozen `ref` locals and their slots (og_frozen).
+    pub frozen: List[Frozen]
+    /// The slots of frozen elements of shared parameters (og_frozen).
+    pub elems: List[Frozen]
+    /// Lowering the call of a frozen local's declaration: a library
+    /// function returning a view stands in returning nothing.
+    pub view_call: bool
     /// Each `loop`'s region head, the temporary its breaks write and the
     /// PC after it (`CallGraph.receive`).
     pub receive: List[(usize, Access, usize)]
@@ -155,7 +163,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false,
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -213,6 +221,13 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
         f.lit = Some(b.locals.len())
         d.locals.push(Tree.Int(()))
     }
+    var shapes = List[Tree[()]].new()
+    f.frozen = frozen_locals(g, src, f.i, b, d.params.len() + d.locals.len(), mut shapes)
+    const at = d.params.len() + d.locals.len() + shapes.len()
+    f.elems = frozen_elems(g, src, f.i, b, at, mut shapes)
+    for s in shapes {
+        d.locals.push(clone_ty(s))
+    }
     f.slots = d.params.len() + d.locals.len()
     f.temps = List.new()
     // Names of pattern bindings come after the locals' own.
@@ -240,6 +255,12 @@ fn lower_fn(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) 
         code.push(Node.Declare(l, at + 1))
         const slot = GPlace { slot: l, path: List.new() }
         code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Int(0))), Sink.Store(Access.Owner(slot), at + 2)))
+    }
+    for z in f.frozen {
+        declare_frozen(g, src, z, mut code)?
+    }
+    for z in f.elems {
+        declare_frozen(g, src, z, mut code)?
     }
     f.live = List.new()
     lower_block(g, src, mut f, b, root, mut code)
@@ -391,6 +412,15 @@ pub fn returned(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Re
 /// Lowers one statement; true if it returned, so the rest is unreachable.
 /// `let id = init`, by the kind of local declared.
 fn let_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, init: Id[Expr]?, mut code: List[Node]) -> Result[bool, String] {
+    if slot_of(f.frozen, id) is Some(_) {
+        return match init {
+            Some(e) => frozen_let(g, src, mut f, b, e, mut code),
+            None => Err("a frozen `ref` local without a value".to_string()),
+        }
+    }
+    if b.locals[id as usize].ty is .Ref(_) {
+        return Err("a `ref` local whose borrow is not of shared parameters".to_string())
+    }
     if is_view_list(g, b.locals[id as usize].ty) {
         list_let(g, src, mut f, b, id, init, mut code)?
         return Ok(false)
@@ -433,15 +463,19 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
                     return deliver(g, src, mut f, b, Dest.Name(l, false), e, mut code)
                 }
             }
-            const (a, _) = access(g, src, f.i, b, p)?
+            unfrozen(f, p)?
+            const (a, _) = faccess(g, src, f, b, p)?
             return deliver(g, src, mut f, b, Dest.Store(take a, false), e, mut code)
         },
         .Expr(e) => return effect(g, src, mut f, b, e, mut code),
-        .LetRef(u, p) => ref_bind(g, src, mut f, b, u, p, mut code)?,
+        .LetRef(u, p) => if slot_of(f.frozen, u) is None {
+            ref_bind(g, src, mut f, b, u, p, mut code)?
+        },
         // The target is lent before the right side runs, though the source
         // reads it after: stricter, as the lend protects it meanwhile.
         .CompoundAssign(p, _, e, _) => {
-            const (a, ty) = access(g, src, f.i, b, p)?
+            unfrozen(f, p)?
+            const (a, ty) = faccess(g, src, f, b, p)?
             if !(ty is .Int(_)) {
                 return Err("a compound assignment to a value that is not an integer".to_string())
             }
@@ -516,7 +550,7 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
         Some(p) => p,
         None => return Err("a read of a non-place".to_string()),
     }
-    var (a, ty) = access(g, src, f.i, b, p)?
+    var (a, ty) = faccess(g, src, f, b, p)?
     if g.ir_is_copy(src, ty) {
         if ty is .Int(_) || ty is .Bool || ty is .Float(_) || ty is .Char || ty is .Array(_) {
             return Ok(Expression.Atom(Atom.CopyInt(a)))
@@ -526,6 +560,7 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
     if !consuming {
         return Err("a read of a non-copy value that does not consume it".to_string())
     }
+    unfrozen(f, p)?
     for pr in p.path {
         if pr is .Index(_, _) || pr is .Deref {
             return Err("a move out of a list element or a box".to_string())
@@ -539,12 +574,13 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
 
 /// The owner place of `p`, which a move or `take` needs.
 fn owned(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[GPlace, String] {
+    unfrozen(f, p)?
     for pr in p.path {
         if pr is .Index(_, _) || pr is .Deref {
             return Err("a move out of a list element or a box".to_string())
         }
     }
-    var (a, _) = access(g, src, f.i, b, p)?
+    var (a, _) = faccess(g, src, f, b, p)?
     match take a {
         .Owner(gp) => Ok(gp),
         .Via(_, _) => Err("a move out of a borrowed parameter".to_string()),
@@ -620,14 +656,17 @@ fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[
             Some(p) => lend(g, src, mut f, b, p),
             None => temporary(g, src, mut f, b, e),
         },
-        .Mut(p, _) => lend(g, src, mut f, b, p),
+        .Mut(p, _) => {
+            unfrozen(f, p)?
+            lend(g, src, mut f, b, p)
+        },
         .Take(e) => take_argument(g, src, mut f, b, e),
         .MutView(_, _, _) => Err("a mutable view argument".to_string()),
     }
 }
 
 pub fn lend(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[Argument, String] {
-    const (a, _) = access(g, src, f.i, b, p)?
+    const (a, _) = faccess(g, src, f, b, p)?
     Ok(Argument.Lend(a))
 }
 
@@ -726,7 +765,8 @@ fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, St
     for p in g.sigs[callee as usize].params {
         params.push(param_shape(g, src, p.mode, p.ty)?)
     }
-    const ret = shape(g, src, g.sigs[callee as usize].ret)?
+    const rt = g.sigs[callee as usize].ret
+    const ret = if f.view_call && (rt is .Ref(_) || rt is .Str) { Tree.Unit(()) } else { shape(g, src, rt)? }
     Ok(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }))
 }
 
@@ -880,4 +920,47 @@ pub fn lends_params(g: Globals, f: Fn) -> bool {
         }
     }
     false
+}
+
+/// Refuses a write, `mut` lend or move through a frozen local.
+pub fn unfrozen(f: Fn, p: Place) -> Result[(), String] {
+    if is_frozen(f, p) {
+        return Err("a write, `mut` lend or move through a frozen view".to_string())
+    }
+    Ok(())
+}
+
+/// The declaration of frozen local: its call runs, lending its
+/// arguments; the view it returns is ended at once, since the local
+/// reads its own slot. A library function stands in returning nothing.
+fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    const program = match x.kind {
+        .Call(callee, _) => f.index[callee as usize] is Some(_),
+        _ => return Err("a frozen `ref` local from this kind of expression".to_string()),
+    }
+    f.view_call = !program
+    const lowered = expr(g, src, mut f, b, e, false)
+    f.view_call = false
+    const value = lowered?
+    bare(mut f, mut code)?
+    const at = code.len()
+    if program {
+        code.push(Node.Eval(value, Sink.BindView(at + 1)))
+        code.push(Node.EndChild(at + 2))
+        code.push(Node.FallTo(at + 3))
+    } else {
+        code.push(Node.Eval(value, Sink.Ignore(at + 1)))
+    }
+    Ok(false)
+}
+
+/// A frozen slot holds a default value from the function's start.
+fn declare_frozen(g: Globals, src: Sources, z: Frozen, mut code: List[Node]) -> Result[(), String] {
+    const at = code.len()
+    code.push(Node.Declare(z.slot, at + 1))
+    const slot = GPlace { slot: z.slot, path: List.new() }
+    const v = default_value(shape(g, src, z.ty)?)
+    code.push(Node.Eval(Expression.Atom(Atom.Lit(v)), Sink.Store(Access.Owner(slot), at + 2)))
+    Ok(())
 }

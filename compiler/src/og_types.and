@@ -103,6 +103,9 @@ fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
             if ty is .Array(a) {
                 return Ok(g.tables.arrays[a as usize].0)
             }
+            if ty is .Slice(s) {
+                return Ok(g.tables.slices[s as usize])
+            }
             match g.list_elem(ty) {
                 Some(e) => Ok(e),
                 None => Err("an indexed place that is not a list element".to_string()),
@@ -257,9 +260,10 @@ pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
 /// A parameter's passing and shape. A `str` parameter borrows the text
 /// it views, an opaque leaf; the caller lends the place the view is of.
 pub fn param_shape(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
-    if t is .Str {
+    // A slice parameter borrows the list or array it is of, a leaf.
+    if t is .Str || t is .Slice(_) {
         if !(m is .Borrow) {
-            return Err("a `mut` or `take` `str` parameter".to_string())
+            return Err("a `mut` or `take` `str` or slice parameter".to_string())
         }
         return Ok((Passing.ByBorrow, Tree.Int(())))
     }
@@ -286,7 +290,9 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     for k in sig.params.len()..b.locals.len() {
         // A `str` local, a borrowing pattern binding or a closure is a
         // name or a set of names, never stored; its slot stays empty.
-        if b.locals[k].ty is .Str || b.locals[k].ty is .Fn(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
+        // A `const` of type `ref T` is frozen, with a slot of its own
+        // (og_frozen), or refused.
+        if b.locals[k].ty is .Str || b.locals[k].ty is .Fn(_) || b.locals[k].ty is .Ref(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
             locals.push(Tree.Unit(()))
         } else {
             locals.push(shape(g, src, b.locals[k].ty)?)

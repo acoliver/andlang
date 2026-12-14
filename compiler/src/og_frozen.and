@@ -1,0 +1,327 @@
+// Frozen views in the ownership graph lowering (og_lower). A shared
+// (`ref`-mode) parameter cannot change while its function runs: its
+// caller lent it shared, and nothing in the function may write or move
+// out of it. A `ref` local whose borrow derives only from such
+// parameters (a `ref x = p.f` binding, or `const x = call(..)` whose
+// origins are such places) is frozen too. Each frozen local stands for
+// its own slot of the target's shape, holding a default value from the
+// function's start and never written: reading or lending through the
+// local reads or lends that slot. The slot aliases nothing the graph
+// tracks, which is faithful because nothing it stands for can change
+// or be freed during the call, and every write, `mut` lend or move
+// through a frozen local is refused.
+import self.types.{Ty}
+import self.ir.{Expr, Block, Place, Proj, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Field, Access, Place as GPlace}
+import self.og_types.{shape, access, project}
+import self.og_lower.{Fn}
+
+/// A frozen local: its slot and the type its places start from.
+pub struct Frozen {
+    pub local: u32
+    pub slot: usize
+    pub ty: Ty
+}
+
+/// The frozen locals of `b` and their slots' shapes, numbered from `base`.
+pub fn frozen_locals(g: Globals, src: Sources, i: usize, b: Body, base: usize, mut shapes: List[Tree[()]]) -> List[Frozen] {
+    var out = List[Frozen].new()
+    var changed = true
+    while changed {
+        changed = false
+        for (blk, _) in b.blocks {
+            if scan_block(g, src, i, b, blk, base, mut out, mut shapes) {
+                changed = true
+            }
+        }
+    }
+    out
+}
+
+fn scan_block(g: Globals, src: Sources, i: usize, b: Body, blk: Id[Block], base: usize, mut out: List[Frozen], mut shapes: List[Tree[()]]) -> bool {
+    var changed = false
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        const found: (u32, Ty)? = match st {
+            .LetRef(u, p) => if !(b.locals[u as usize].kind is .Ref(true)) && frozen_place_in(g, i, b, out, p) && inert_place(b, p) is Ok(_) {
+                Some((u, b.locals[u as usize].ty))
+            } else { None },
+            .Let(u, Some(e)) => frozen_init(g, i, b, out, u, e),
+            _ => None,
+        }
+        if found is Some((u, t)) {
+            if slot_of(out, u) is None {
+                if shape(g, src, t) is Ok(s) {
+                    out.push(Frozen { local: u, slot: base + shapes.len(), ty: t })
+                    shapes.push(take s)
+                    changed = true
+                }
+            }
+        }
+    }
+    changed
+}
+
+/// `const u = e` for a `ref` local: a frozen place, or a call whose
+/// every origin argument is one. With the type its places start from.
+fn frozen_init(g: Globals, i: usize, b: Body, out: List[Frozen], u: u32, e: Id[Expr]) -> (u32, Ty)? {
+    ref l = b.locals[u as usize]
+    const target = match l.ty {
+        .Ref(r) => {
+            const (t, mutable) = g.tables.refs[r as usize]
+            if mutable || !(l.kind is .Const) {
+                return None
+            }
+            t
+        },
+        _ => return None,
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, args) => if origins_frozen(g, i, b, out, callee, args) { Some((u, target)) } else { None },
+        _ => None,
+    }
+}
+
+/// Whether every argument a view returned by `callee` may derive from
+/// is a frozen place: `self` for a method, else every borrowed one.
+pub fn origins_frozen(g: Globals, i: usize, b: Body, out: List[Frozen], callee: u32, args: List[CallArg]) -> bool {
+    ref ps = g.sigs[callee as usize].params
+    const method = !ps.is_empty() && ps[0].name.as_str() == "self"
+    for k in 0..args.len() {
+        if k >= ps.len() || ps[k].mode is .Take || (method && k > 0) {
+            continue
+        }
+        match args[k] {
+            .Borrow(a) => match place_in(b, a) {
+                Some(p) => if !frozen_place_in(g, i, b, out, p) { return false },
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether place `p` is reached through a shared parameter or a frozen
+/// local, through fields, literal or computed indices, boxes and the
+/// frozen local's own reference only.
+pub fn frozen_place_in(g: Globals, i: usize, b: Body, out: List[Frozen], p: Place) -> bool {
+    const id = match p.root {
+        .Local(l) => l,
+        _ => return false,
+    }
+    ref params = g.sigs[i].params
+    const shared = (id as usize) < params.len() && params[id as usize].mode is .Borrow
+    shared || slot_of(out, id) is Some(_)
+}
+
+pub fn slot_of(out: List[Frozen], u: u32) -> usize? {
+    for z in out {
+        if z.local == u {
+            return Some(z.slot)
+        }
+    }
+    None
+}
+
+/// Whether place `p` is rooted at a frozen local of `f`.
+pub fn is_frozen(f: Fn, p: Place) -> bool {
+    match p.root {
+        .Local(l) => slot_of(f.frozen, l) is Some(_),
+        _ => false,
+    }
+}
+
+/// `access`, mapping a place rooted at a frozen local, or an element of
+/// a shared parameter, into its slot. The graph does not evaluate the
+/// indices of such a place, so each must be inert (`inert_place`).
+pub fn faccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Access, Ty), String] {
+    const l = match p.root {
+        .Local(l) => l,
+        _ => return access(g, src, f.i, b, p),
+    }
+    for z in f.frozen {
+        if z.local == l {
+            inert_place(b, p)?
+            return frozen_access(g, b, z, p)
+        }
+    }
+    if elem_key(g, f.i, b, p) is Some((u, t, next)) {
+        if elem_slot(f.elems, u, t) is Some(slot) {
+            inert_place(b, p)?
+            return walk(g, t, slot, p, next)
+        }
+    }
+    access(g, src, f.i, b, p)
+}
+
+/// `faccess` for a place written, lent `mut` or moved: never one that
+/// stands for a frozen slot (the source forbids it; this keeps the
+/// slots never written by construction).
+pub fn waccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Access, Ty), String] {
+    if is_frozen(f, p) || elem_key(g, f.i, b, p) is Some(_) {
+        return Err("a write, `mut` lend or move through a frozen view".to_string())
+    }
+    access(g, src, f.i, b, p)
+}
+
+/// Refuses a place with an index whose evaluation the graph would need
+/// to see: only integer literals, integer locals that are not `ref`
+/// bindings (in a function with no closure, which could hold one
+/// borrowed) and arithmetic on them.
+pub fn inert_place(b: Body, p: Place) -> Result[(), String] {
+    for pr in p.path {
+        if pr is .Index(e, _) {
+            if !inert(b, e) {
+                return Err("a place indexed by a computed value".to_string())
+            }
+        }
+    }
+    Ok(())
+}
+
+fn inert(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) => true,
+        // Not a `ref` binding, a name the graph would need to touch.
+        .Local(u) => {
+            if !(b.locals[u as usize].ty is .Int(_)) || b.locals[u as usize].kind is .Ref(_) {
+                return false
+            }
+            for l in b.locals {
+                if l.ty is .Fn(_) {
+                    return false
+                }
+            }
+            true
+        },
+        .Binary(op, l, r) => {
+            const arith = op is .Add || op is .Sub || op is .Mul
+            arith && x.ty is .Int(_) && inert(b, l) && inert(b, r)
+        },
+        _ => false,
+    }
+}
+
+fn frozen_access(g: Globals, b: Body, z: Frozen, p: Place) -> Result[(Access, Ty), String] {
+    var start = 0
+    // A `const` local of type `ref T` is reached through its reference.
+    if b.locals[z.local as usize].ty is .Ref(_) {
+        if p.path.is_empty() || !(p.path[0] is .Deref) {
+            return Err("a frozen reference used as a value".to_string())
+        }
+        start = 1
+    }
+    walk(g, z.ty, z.slot, p, start)
+}
+
+/// The place of `p` from projection `start` on, in a frozen slot whose
+/// value has type `ty`. Nothing there can change, so any index reads
+/// the whole list, which stands for its elements.
+fn walk(g: Globals, ty0: Ty, slot: usize, p: Place, start: usize) -> Result[(Access, Ty), String] {
+    var ty = ty0
+    var path = List[Field].new()
+    var whole = List[Field].new()
+    var collapsed = false
+    for k in start..p.path.len() {
+        match p.path[k] {
+            .Field(fi) => {
+                ty = project(g, ty, fi, mut path)?
+            },
+            _ => {
+                ty = match element(g, ty, p.path[k]) {
+                    Some(e) => e,
+                    None => return Err("an indexed or dereferenced place that is not a list, array or box".to_string()),
+                }
+                if !collapsed {
+                    whole = path
+                    path = List.new()
+                    collapsed = true
+                }
+            },
+        }
+    }
+    if collapsed {
+        path = whole
+    }
+    Ok((Access.Owner(GPlace { slot, path }), ty))
+}
+
+/// The type of an element of `ty` (`.Index`) or of its boxed value.
+fn element(g: Globals, ty: Ty, pr: Proj) -> Ty? {
+    if pr is .Deref {
+        return match ty {
+            .Boxed(x) => Some(g.tables.boxes[x as usize]),
+            _ => None,
+        }
+    }
+    match ty {
+        .Array(a) => Some(g.tables.arrays[a as usize].0),
+        .Slice(x) => Some(g.tables.slices[x as usize]),
+        _ => g.list_elem(ty),
+    }
+}
+
+/// The element slots of shared parameters: where a place through one
+/// first indexes or dereferences, the element is frozen and gets a slot
+/// of its own type (one per parameter and type).
+pub fn frozen_elems(g: Globals, src: Sources, i: usize, b: Body, base: usize, mut shapes: List[Tree[()]]) -> List[Frozen] {
+    var out = List[Frozen].new()
+    for (id, _) in b.exprs {
+        if place_in(b, id) is Some(q) {
+            if elem_key(g, i, b, q) is Some((u, t, _)) {
+                if elem_slot(out, u, t) is None {
+                    if shape(g, src, t) is Ok(sh) {
+                        out.push(Frozen { local: u, slot: base + shapes.len(), ty: t })
+                        shapes.push(take sh)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// For a place through shared parameter `u` that indexes or
+/// dereferences: `u`, the element's type and the projection after it.
+fn elem_key(g: Globals, i: usize, b: Body, p: Place) -> (u32, Ty, usize)? {
+    const u = match p.root {
+        .Local(l) => l,
+        _ => return None,
+    }
+    ref params = g.sigs[i].params
+    if (u as usize) >= params.len() || !(params[u as usize].mode is .Borrow) {
+        return None
+    }
+    var ty = b.locals[u as usize].ty
+    var scratch = List[Field].new()
+    for k in 0..p.path.len() {
+        match p.path[k] {
+            .Field(fi) => {
+                ty = match project(g, ty, fi, mut scratch) {
+                    Ok(t) => t,
+                    Err(_) => return None,
+                }
+            },
+            _ => return match element(g, ty, p.path[k]) {
+                Some(e) => Some((u, e, k + 1)),
+                None => None,
+            },
+        }
+    }
+    None
+}
+
+fn elem_slot(out: List[Frozen], u: u32, t: Ty) -> usize? {
+    for z in out {
+        if z.local == u && z.ty == t {
+            return Some(z.slot)
+        }
+    }
+    None
+}

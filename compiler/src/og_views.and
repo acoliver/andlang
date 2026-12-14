@@ -7,11 +7,13 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field,
     Mode, Place as GPlace}
-import self.og_types.{shape, access, field_path, index_path, variant_path}
+import self.ast.{ParamMode}
+import self.og_types.{shape, access, field_path, index_path, variant_path, param_shape}
 import self.og_facts.{clone_access, clone_value, clone_place}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
+import self.og_frozen.{faccess, waccess}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_values.{literal_only, default_value, put}
 import self.og_match.{view_reads}
@@ -137,7 +139,7 @@ fn viewed(g: Globals, src: Sources, f: Fn, b: Body, a: CallArg) -> Result[GPlace
         Some(p) => p,
         None => return Err("a `str` view of a temporary".to_string()),
     }
-    var (acc, _) = access(g, src, f.i, b, p)?
+    var (acc, _) = faccess(g, src, f, b, p)?
     match take acc {
         .Owner(gp) => Ok(gp),
         .Via(_, _) => Err("a `str` view of a borrowed parameter".to_string()),
@@ -220,7 +222,7 @@ pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut te
             return Ok(Some(jobs))
         }
     }
-    const (a, ty) = access(g, src, f.i, b, p)?
+    const (a, ty) = faccess(g, src, f, b, p)?
     // A `str` here is a parameter: a borrowed leaf.
     if !(ty is .Int(_) || ty is .Bool || ty is .String || (ty is .Str && a is .Via(_, _))) {
         return Err("a formatted value of type `{g.ty_name(src, ty)}`".to_string())
@@ -230,8 +232,9 @@ pub fn place_reads(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut te
     Ok(Some(jobs))
 }
 
-/// The place a borrowed argument lends: a place, or `s` for `s.as_str()`,
-/// whose view is a shared borrow of `s` for the call.
+/// The place a borrowed argument lends: a place, `s` for `s.as_str()`,
+/// whose view is a shared borrow of `s` for the call, or the list or
+/// array a slice is of.
 pub fn lent_place(b: Body, e: Id[Expr]) -> Place? {
     if place_in(b, e) is Some(p) {
         return Some(p)
@@ -245,6 +248,18 @@ pub fn lent_place(b: Body, e: Id[Expr]) -> Place? {
                 }
             }
             None
+        },
+        // A slice lends the whole list or array, its bounds literals.
+        .Slice(base, lo, hi, _) => {
+            for bound in [lo, hi] {
+                if bound is Some(k) {
+                    ref kx = b.exprs.get(k)
+                    if !(kx.kind is .Int(_)) {
+                        return None
+                    }
+                }
+            }
+            place_in(b, base)
         },
         _ => None,
     }
@@ -274,12 +289,12 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
                     None
                 } else {
                     match lent_place(b, e) {
-                        Some(p) => Some(access(g, src, f.i, b, p)?),
+                        Some(p) => Some(faccess(g, src, f, b, p)?),
                         None => return Err("a borrowed temporary".to_string()),
                     }
                 }
             },
-            .Mut(p, _) => Some(access(g, src, f.i, b, p)?),
+            .Mut(p, _) => Some(waccess(g, src, f, b, p)?),
             .Take(e) => {
                 var arg = take_argument(g, src, mut f, b, e)?
                 nested = nested || arg is .TakeExpr(_)
@@ -293,7 +308,11 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
             if nested || t is .Str {
                 return Err("a lent argument after a nested call, or a lent `str`".to_string())
             }
-            params.push((if a is .Mut(_, _) { Passing.ByMut } else { Passing.ByBorrow }, shape(g, src, t)?))
+            if a is .Mut(_, _) {
+                params.push((Passing.ByMut, shape(g, src, t)?))
+            } else {
+                params.push(param_shape(g, src, ParamMode.Borrow, t)?)
+            }
             out.push(Argument.Lend(clone_access(acc)))
         }
     }
@@ -494,7 +513,7 @@ pub fn str_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Re
     }
     // Otherwise a `str` place is a parameter or a field, whose type is
     // `ref(static) str`: lending the field is stricter than its text needs.
-    const (acc, t) = access(g, src, f.i, b, p)?
+    const (acc, t) = faccess(g, src, f, b, p)?
     if t is .Str && p.path.is_empty() && !(acc is .Via(_, _)) {
         return Err("a `str` place that is not a parameter".to_string())
     }

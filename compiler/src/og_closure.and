@@ -27,6 +27,7 @@ import self.og_graph.{Tree, Atom, Expression, Sink, Node, Job, Access, Mode, Bou
 import self.og_types.{access}
 import self.og_facts.{clone_access}
 import self.og_live.{is_name}
+import self.og_frozen.{faccess}
 import self.og_lower.{Fn, Clo, lends_params}
 import self.og_values.{literal_value}
 import self.og_views.{bare}
@@ -80,7 +81,7 @@ pub fn closure_def(g: Globals, src: Sources, mut f: Fn, b: Body, c: u32, e: Id[E
 /// The owner place of local `u`, which must not be a borrowed parameter.
 fn owner(g: Globals, src: Sources, f: Fn, b: Body, u: u32) -> Result[GPlace, String] {
     var p = Place { root: Root.Local(u), path: List.new() }
-    var (a, _) = access(g, src, f.i, b, p)?
+    var (a, _) = faccess(g, src, f, b, p)?
     match take a {
         .Owner(gp) => Ok(gp),
         .Via(_, _) => Err("a closure capturing a borrowed parameter".to_string()),
@@ -211,7 +212,7 @@ fn lend_arguments(g: Globals, src: Sources, mut f: Fn, b: Body, k: usize, args: 
             _ => return Err("a closure argument that is not borrowed".to_string()),
         }
         if place_in(b, e) is Some(p) {
-            const (acc, _) = access(g, src, f.i, b, p)?
+            const (acc, _) = faccess(g, src, f, b, p)?
             const next = code.len() + 1
             code.push(Node.Borrow(Mode.Shared, clone_access(acc), next))
             held += 1

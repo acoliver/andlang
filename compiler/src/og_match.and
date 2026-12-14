@@ -17,6 +17,7 @@ import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access
     Place as GPlace}
 import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
 import self.og_facts.{clone_access}
+import self.og_frozen.{faccess}
 import self.og_lower.{Fn, View, stand_in}
 import self.og_viewlist.{list_local, list_read}
 
@@ -42,7 +43,7 @@ pub fn is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: P
 pub fn scrutinee_place(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> Result[Access, String] {
     match place_in(b, s) {
         Some(p) => {
-            const (acc, _) = access(g, src, f.i, b, p)?
+            const (acc, _) = faccess(g, src, f, b, p)?
             Ok(acc)
         },
         None => Err("a pattern on a temporary".to_string()),
@@ -237,7 +238,7 @@ pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, 
     if b.locals[u as usize].kind is .Ref(true) {
         return Err("a `mut ref` binding".to_string())
     }
-    var (acc, _) = access(g, src, f.i, b, p)?
+    var (acc, _) = faccess(g, src, f, b, p)?
     const anchor = match take acc {
         .Owner(gp) => gp,
         .Via(_, _) => return Err("a `ref` binding of a borrowed parameter".to_string()),

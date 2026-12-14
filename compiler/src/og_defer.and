@@ -18,6 +18,7 @@ import self.og_live.{has, is_name, block_uses}
 import self.og_values.{literal_value}
 import self.og_views.{place_reads}
 import self.og_match.{view_names}
+import self.og_frozen.{waccess}
 import self.og_lower.{Fn, library_ok}
 
 /// Pushes the Defer node of block `d`. `ends` are the names whose last
@@ -29,7 +30,7 @@ pub fn defer_stmt(g: Globals, src: Sources, f: Fn, b: Body, d: Id[Block], ends: 
         match st {
             .Expr(e) => deferred_expr(g, src, f, b, e, mut jobs)?,
             .Assign(p, e) => {
-                const (a, _) = access(g, src, f.i, b, p)?
+                const (a, _) = waccess(g, src, f, b, p)?
                 match literal_value(g, src, b, e)? {
                     Some(v) => jobs.push(Job.Assign(take a, Atom.Lit(v))),
                     None => return Err("a deferred assignment of a computed value".to_string()),
@@ -102,7 +103,7 @@ fn deferred_call(g: Globals, src: Sources, f: Fn, b: Body, ty: Ty, args: List[Ca
     }
     match args[0] {
         .Mut(p, _) => {
-            const (a, pt) = access(g, src, f.i, b, p)?
+            const (a, pt) = waccess(g, src, f, b, p)?
             if !(pt is .Int(_) || pt is .Bool || pt is .String || g.list_elem(pt) is Some(_)) {
                 return Err("a deferred built-in changing a value that is not a leaf".to_string())
             }
