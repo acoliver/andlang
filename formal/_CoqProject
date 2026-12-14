@@ -211,7 +211,7 @@ theories/OgMoved.v
 theories/OgFlow.v
 theories/OgBranchMoved.v
 theories/OgLoopMoved.v
+theories/OgRuns.v
 theories/OgNoTable.v
 theories/OgNoTableAssumptions.v
-theories/OgRuns.v
 theories/OgRejected.v
