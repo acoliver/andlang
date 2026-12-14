@@ -102,6 +102,10 @@ These choices fix the shape of the candidate.
   Move checking still runs separately, and parent initialisation (E0505,
   E0510) stays there. An operator, a built-in, or a call of a concrete
   library function becomes a stand-in with the operation's signature.
+  An operator's text operands are lent: a `str` as a view of what it
+  views (a literal's slot, the `String` of `as_str`, a parameter, or a
+  name's source, touched), and a `String`, `char` or float place
+  itself; a computed one is refused.
   This trusts the library to keep its signatures, and the library is
   checked separately. A stand-in must run no code of the program, which
   the graph leaves out (`og_trust`): every function a library body calls

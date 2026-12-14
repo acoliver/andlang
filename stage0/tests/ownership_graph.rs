@@ -103,6 +103,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_continue_bad", "OgContinueBad", "false"),
     ("oracle/og_or_pattern", "OgOrPattern", "true"),
     ("oracle/og_or_pattern_bad", "OgOrPatternBad", "false"),
+    ("oracle/og_text_compare", "OgTextCompare", "true"),
+    ("oracle/og_text_compare_bad", "OgTextCompareBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

@@ -225,7 +225,8 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
     for k in 0..b.locals.len() {
         text = text || is_name(b, k as! u32) || is_view_list(g, b.locals[k].ty)
     }
-    // A `str` literal lent to a call is a view of the literal slot too.
+    // A `str` literal lent to a call, or compared, is a view of the
+    // literal slot too.
     for (_, x) in b.exprs {
         if x.kind is .Call(_, args) {
             for a in args {
@@ -234,6 +235,11 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
                     text = text || lit.kind is .Str(_)
                 }
             }
+        }
+        if x.kind is .Binary(_, l, r) {
+            ref lx = b.exprs.get(l)
+            ref rx = b.exprs.get(r)
+            text = text || lx.kind is .Str(_) || rx.kind is .Str(_)
         }
     }
     if text {
@@ -799,8 +805,9 @@ fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, St
     Ok(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }))
 }
 
-/// A call of a stand-in for an operator on integers: the arguments
-/// `first`, then the operands, a place lent and any other value owned.
+/// A call of a stand-in for an operator on scalar leaves (integers,
+/// `bool`, floats, characters and text): the arguments `first`, then the
+/// operands, a place lent and any other value owned.
 pub fn operator(g: Globals, src: Sources, mut f: Fn, b: Body, operands: List[Id[Expr]], take first: List[Argument]) -> Result[Expression, String] {
     var args = take first
     var lowered = List[Argument].new()
@@ -865,10 +872,22 @@ fn lend_after_call(args: [Argument]) -> bool {
     false
 }
 
-/// An operand of an integer operator: a place is lent, so a read of an
+/// An operand of a scalar operator: a place is lent, so a read of an
 /// uninitialized place is caught; a literal or a computed value is owned.
 fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
     ref x = b.exprs.get(e)
+    // A comparison reads its text operands: a `str` is lent as a view of
+    // what it views, and a `String`, `char` or float place, each a leaf,
+    // is lent itself.
+    if x.ty is .Str {
+        return str_lend(g, src, mut f, b, e)
+    }
+    if x.ty is .String || x.ty is .Char || x.ty is .Float(_) {
+        return match place_in(b, e) {
+            Some(p) => lend(g, src, mut f, b, p),
+            None => Err("an operator on a computed value that is not an integer".to_string()),
+        }
+    }
     if !(x.ty is .Int(_) || x.ty is .Bool) {
         return Err("an operator on a value that is not an integer".to_string())
     }

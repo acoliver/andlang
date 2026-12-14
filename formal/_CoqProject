@@ -327,6 +327,8 @@ theories/OgContinue.v
 theories/OgContinueBad.v
 theories/OgOrPattern.v
 theories/OgOrPatternBad.v
+theories/OgTextCompare.v
+theories/OgTextCompareBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

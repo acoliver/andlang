@@ -18,7 +18,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
-  OgHeldViaBad OgContinueBad OgOrPatternBad.
+  OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -260,4 +260,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* An arm of alternatives lends `s` `mut` while `inner` views its payload. *)
 Example or_pattern :
   only_at OgOrPatternBad.g OgOrPatternBad.own OgOrPatternBad.ph OgOrPatternBad.evidence 1 23 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `s` is lent `mut` while the name `n`, compared later, views it. *)
+Example text_compare :
+  only_at OgTextCompareBad.g OgTextCompareBad.own OgTextCompareBad.ph OgTextCompareBad.evidence 0 7 = true.
 Proof. vm_compute. reflexivity. Qed.
