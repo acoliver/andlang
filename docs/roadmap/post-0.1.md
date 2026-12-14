@@ -14,6 +14,12 @@ the already approved gates. Experiments do not gate a release.
 The detailed plan, with acceptance evidence and the decisions that come
 first, is [`v0.2-plan.md`](v0.2-plan.md) (approved 2026-12-06).
 
+**Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
+The [Albite comparison and milestone deltas](../design/albite.md) keep
+0.2 limited to independent tooling and region design. They leave the
+approved gates and ordering intact. Earlier constant evaluation and
+const parameters are experiments pending cost measurements.
+
 The formal work of every milestone below, and what each owes to the
 requirements of [#11](https://github.com/acoliver/andlang/issues/11), is
 in [`formal-plan.md`](formal-plan.md) (D028). Where the two disagree on a
