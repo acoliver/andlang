@@ -1,0 +1,10 @@
+// spec: std.modules, mod.import
+// since: v0.08
+// expect-error: E0306 at 8:44
+// no-other-diagnostics
+import std.slice.{NonEmpty}
+fn main() {
+    const xs: [i32; 1] = [1]
+    const fake: NonEmpty[i32] = NonEmpty { items: xs[..0] }
+    println("{fake.first()}")
+}

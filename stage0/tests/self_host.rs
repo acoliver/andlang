@@ -444,7 +444,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1318);
+    whole_dumps_match(IR, 1319);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -453,7 +453,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1296);
+    whole_dumps_match(FLOW, 1297);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
