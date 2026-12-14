@@ -294,7 +294,10 @@ These choices fix the shape of the candidate.
   locals are refused. A view returned of a list element is refused unless the
   element is an integer leaf.
   For names, liveness only decides where each name ends. A misplaced
-  end can reject a program but never admit one. A literal lent to a borrowed parameter,
+  end can reject a program but never admit one, except for a pattern or
+  `ref` binding of an owned local's part, read through its owner after
+  its name ends: its liveness must count every later use, including the
+  later parts of a struct, tuple or variant being built. A literal lent to a borrowed parameter,
   or a struct, tuple or variant built only from literals, gets a
   temporary slot stored before the node, also after a `mut` or moved
   argument and inside an expression (a lend after a nested call stays
@@ -339,7 +342,10 @@ These choices fix the shape of the candidate.
   variant built from computed values and assigned to a place that
   already holds a value is built part by part in a fresh temporary, in
   source order, and then moved in, which retires the old value only
-  after every part is computed. Otherwise a binding borrows: one
+  after every part is computed. A part that branches (an `if`, a
+  `match`, `?`, or a block) is delivered to its place on each path, as an
+  assignment would be, while the names later parts use stay live; a
+  block every path through which leaves is refused. Otherwise a binding borrows: one
   shared name per leaf of the bound part, read by printing its fields,
   and ended after its last use or at the end of the arm. A `defer` block
   becomes the jobs of a Defer node, run when its region ends, later

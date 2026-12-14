@@ -346,6 +346,9 @@ theories/OgBuiltinTemp.v
 theories/OgBuiltinTempBad.v
 theories/OgAssignBuilt.v
 theories/OgAssignBuiltBad.v
+theories/OgBranchPart.v
+theories/OgBranchPartBad.v
+theories/OgBranchLiveBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

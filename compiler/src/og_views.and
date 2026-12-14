@@ -14,10 +14,11 @@ import self.og_types.{shape, field_path, index_path, variant_path, param_shape, 
 import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
-import self.og_live.{is_name}
+import self.og_live.{is_name, expr_uses}
 import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
+import self.og_flow.{Dest, deliver}
 import self.og_values.{literal_only, literal_value, default_value, put}
 import self.og_match.{copy_into, extend}
 
@@ -71,10 +72,14 @@ fn partwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Fi
             if g.structs[s as usize].fields.is_empty() {
                 store_lit(slot, path, Tree.Unit(0), mut code)
             }
+            var exprs = List[Id[Expr]].new()
             for fe in fields {
+                exprs.push(fe.1)
+            }
+            for i in 0..fields.len() {
                 var at = copy_path(path)
-                field_path(g, s, fe.0, mut at)
-                partwise(g, src, mut f, b, slot, at[..], fe.1, mut code)?
+                field_path(g, s, fields[i].0, mut at)
+                part_before(g, src, mut f, b, slot, at[..], exprs[..], i, mut code)?
             }
         },
         .Tuple(parts) => {
@@ -82,7 +87,7 @@ fn partwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Fi
             for i in 0..parts.len() {
                 var at = copy_path(path)
                 index_path(i, parts.len(), mut at)
-                partwise(g, src, mut f, b, slot, at[..], parts[i], mut code)?
+                part_before(g, src, mut f, b, slot, at[..], parts[..], i, mut code)?
             }
         },
         .Variant(en, v, fields) if !literal_only(b, e) => {
@@ -90,15 +95,44 @@ fn partwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Fi
             tag.push(Field.Fst)
             const head = put(default_value(shape(g, src, x.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
             store_lit(slot, path, take head, mut code)
+            var exprs = List[Id[Expr]].new()
             for fe in fields {
+                exprs.push(fe.1)
+            }
+            for i in 0..fields.len() {
                 var at = copy_path(path)
-                variant_path(g, en, v, fe.0, mut at)
-                partwise(g, src, mut f, b, slot, at[..], fe.1, mut code)?
+                variant_path(g, en, v, fields[i].0, mut at)
+                part_before(g, src, mut f, b, slot, at[..], exprs[..], i, mut code)?
+            }
+        },
+        // A branching part (`if`, `match`, including `?`, or a block) is
+        // delivered to its place on each path, as a statement would be.
+        .If(_, _, _) | .Match(_, _, _) | .Block(_) => {
+            const part = Access.Owner(GPlace { slot, path: copy_path(path) })
+            if deliver(g, src, mut f, b, Dest.Store(part, false), e, mut code)? {
+                return Err("a part of a built value that always leaves".to_string())
             }
         },
         _ => store_into(g, src, mut f, b, Access.Owner(GPlace { slot, path: copy_path(path) }), e, false, mut code)?,
     }
     Ok(())
+}
+
+/// Part `i` of `parts`, stored to `path` of `slot` while every name a
+/// later part uses stays live: the statement's liveness (og_live) only
+/// counts later statements, and a branching part ends the names it uses
+/// that are not live after it.
+fn part_before(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], parts: [Id[Expr]], i: usize, mut code: List[Node]) -> Result[(), String] {
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    for k in i + 1..parts.len() {
+        expr_uses(b, parts[k], mut f.live)
+    }
+    const r = partwise(g, src, mut f, b, slot, path, parts[i], mut code)
+    f.live = outer
+    r
 }
 
 fn store_lit(slot: usize, path: [Field], take v: Tree[i64], mut code: List[Node]) {

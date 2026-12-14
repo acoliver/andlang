@@ -21,7 +21,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgHeldViaBad OgContinueBad OgOrPatternBad OgTextCompareBad
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
-  OgAssignBuiltBad.
+  OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -303,4 +303,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* A built value is moved into `e` while the binding `c` views its old value. *)
 Example assign_built :
   only_at OgAssignBuiltBad.g OgAssignBuiltBad.own OgAssignBuiltBad.ph OgAssignBuiltBad.evidence 0 17 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* In a `match` computing a field, `q` is replaced while `c` views it. *)
+Example branch_part :
+  only_at OgBranchPartBad.g OgBranchPartBad.own OgBranchPartBad.ph OgBranchPartBad.evidence 1 21 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A block part replaces `q` while a later part still reads the binding `c`. *)
+Example branch_live :
+  only_at OgBranchLiveBad.g OgBranchLiveBad.own OgBranchLiveBad.ph OgBranchLiveBad.evidence 1 24 = true.
 Proof. vm_compute. reflexivity. Qed.
