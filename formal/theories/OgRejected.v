@@ -18,7 +18,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
   OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad OgHoldParamsBad
-  OgHeldViaBad OgContinueBad.
+  OgHeldViaBad OgContinueBad OgOrPatternBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -256,4 +256,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A view kept across a `continue` meets the next iteration's write. *)
 Example continue_view :
   only_at OgContinueBad.g OgContinueBad.own OgContinueBad.ph OgContinueBad.evidence 0 15 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An arm of alternatives lends `s` `mut` while `inner` views its payload. *)
+Example or_pattern :
+  only_at OgOrPatternBad.g OgOrPatternBad.own OgOrPatternBad.ph OgOrPatternBad.evidence 1 23 = true.
 Proof. vm_compute. reflexivity. Qed.

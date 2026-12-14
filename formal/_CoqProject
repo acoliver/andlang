@@ -325,6 +325,8 @@ theories/OgHoldParamsBad.v
 theories/OgHeldViaBad.v
 theories/OgContinue.v
 theories/OgContinueBad.v
+theories/OgOrPattern.v
+theories/OgOrPatternBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

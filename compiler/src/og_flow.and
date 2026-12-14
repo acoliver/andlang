@@ -219,7 +219,7 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
             return Err("a match guard".to_string())
         }
         const kind = arm_kind(arms[k].pat)?
-        const bind = if kind is .Variant { Binding.Arm(m, k) } else { Binding.Plain }
+        const bind = if kind is .Variant && arms[k].pat is .Variant(_, _, _) { Binding.Arm(m, k) } else { Binding.Plain }
         if kind is .Always || k + 1 == arms.len() {
             if k == 0 && !(b.exprs.get(s).ty is .Int(_) || b.exprs.get(s).ty is .Bool) {
                 // No test reads the enum: read it here.

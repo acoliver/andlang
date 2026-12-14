@@ -36,7 +36,7 @@ pub copy enum Binding {
 /// stand-in reading the place: the graph keeps no tags, so both outcomes
 /// stay possible.
 pub fn is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: Pat) -> Result[Expression, String] {
-    if !(pat is .Variant(_, _, _)) {
+    if !(pat is .Variant(_, _, _)) && !(arm_kind(pat) is Ok(.Variant)) {
         return Err("an `is` test of this kind of pattern".to_string())
     }
     const acc = scrutinee_place(g, src, f, b, s)?
@@ -146,7 +146,8 @@ fn top(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, pat: Pat, mut 
             }
             Ok(())
         },
-        .Wild => Ok(()),
+        // Alternatives that bind nothing have nothing to bind.
+        .Wild | .Or(_) if !binds(pat) && !has_deref(pat) => Ok(()),
         _ => Err("this kind of pattern".to_string()),
     }
 }
@@ -382,6 +383,31 @@ fn pattern_locals(p: Pat, mut out: List[u32]) {
     }
 }
 
+/// Whether `p` holds a dereference pattern, whose bindings
+/// `pattern_locals` does not follow.
+fn has_deref(p: Pat) -> bool {
+    match p {
+        .Deref(_) => true,
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if has_deref(x) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for x in fs {
+                if has_deref(x.1) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
 fn prefix(p: [Field], q: [Field]) -> bool {
     if p.len() > q.len() {
         return false
@@ -465,6 +491,16 @@ pub fn arm_kind(p: Pat) -> Result[ArmKind, String] {
             Ok(ArmKind.Literal(Tree.Int(w.to_bits() as! i64)))
         },
         .Variant(_, _, _) => Ok(ArmKind.Variant),
+        // Alternatives of variants that bind nothing: the arm is decided
+        // by the same read of the scrutinee as one variant.
+        .Or(ps) => {
+            for q in ps {
+                if !(q is .Variant(_, _, _)) || binds(q) || has_deref(q) {
+                    return Err("an alternative pattern other than variants binding nothing".to_string())
+                }
+            }
+            Ok(ArmKind.Variant)
+        },
         _ => Err("this kind of pattern".to_string()),
     }
 }

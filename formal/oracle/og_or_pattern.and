@@ -1,0 +1,32 @@
+// `andlang og` lowers this into formal/theories/OgOrPattern.v: `match` arms
+// and an `is` test whose pattern is alternatives of variants binding
+// nothing, decided by the same read of the scrutinee as one variant.
+// The candidate and Rocq's validate10 accept it.
+enum Shape { Dot, Line(i64), Box(String) }
+
+fn simple(s: Shape) -> bool {
+    match s {
+        .Dot | .Line(_) => true,
+        .Box(_) => false,
+    }
+}
+
+fn label(s: Shape) -> i64 {
+    var n = 0
+    match s {
+        .Line(_) | .Box(_) => {
+            n += 1
+        },
+        .Dot => {},
+    }
+    if s is .Dot | .Line(_) {
+        n += 10
+    }
+    n
+}
+
+fn main() {
+    const a = Shape.Box("b".to_string())
+    const c = Shape.Line(3)
+    println("{simple(a)} {label(a)} {label(c)}")
+}

@@ -101,6 +101,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_held_via_bad", "OgHeldViaBad", "false"),
     ("oracle/og_continue", "OgContinue", "true"),
     ("oracle/og_continue_bad", "OgContinueBad", "false"),
+    ("oracle/og_or_pattern", "OgOrPattern", "true"),
+    ("oracle/og_or_pattern_bad", "OgOrPatternBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
