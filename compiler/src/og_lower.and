@@ -91,16 +91,56 @@ fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && f.generics.is_empty() && f.inst is None
 }
 
-fn new_fn(take index: List[usize?], base: usize) -> Fn {
+pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
+    var index = List[usize?].new()
+    var order = List[usize].new()
+    number_functions(g, bodies, mut index, mut order)
+    const entry = match index[main as usize] {
+        Some(k) => k,
+        None => return Err("a `main` outside the graph".to_string()),
+    }
+    var f = new_fn(take index, order)
+    finish(g, src, bodies, main, order, mut f, entry)
+}
+
+fn new_fn(take index: List[usize?], order: List[usize]) -> Fn {
     Fn {
-        i: 0, index, extra: List.new(), base, live: List.new(), lit: None,
+        i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0,
     }
 }
 
-fn numbering(g: Globals, bodies: List[Body?]) -> (List[usize?], List[usize]) {
-    var index = List[usize?].new()
-    var order = List[usize].new()
+fn finish(g: Globals, src: Sources, bodies: List[Body?], main: u32, order: List[usize], mut f: Fn, entry: usize) -> Result[Lowered, String] {
+    var code = List[Node].new()
+    code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
+    var functions = List[(Descriptor, usize)].new()
+    for i in order {
+        if bodies[i] is Some(b) {
+            f.i = i
+            match lower_one(g, src, mut f, b, mut code) {
+                Ok(d) => functions.push(take d),
+                Err(why) => return Err("{why} (in function {i})"),
+            }
+        }
+    }
+    while !f.extra.is_empty() {
+        var d = f.extra.remove(0)
+        const value = match d.returns {
+            .Owned(t) => default_value(t),
+            _ => Tree.Unit(0),
+        }
+        functions.push((take d, code.len()))
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
+    }
+    var receive = List[(Access, usize)?].new()
+    for _ in 0..code.len() {
+        receive.push(None)
+    }
+    const result = shape(g, src, g.sigs[main as usize].ret)?
+    Ok(Lowered { program: Program { functions, code, receive }, result })
+}
+
+fn number_functions(g: Globals, bodies: List[Body?], mut index: List[usize?], mut order: List[usize]) {
     for i in 0..g.fns.len() {
         if included(g, bodies, i) {
             index.push(Some(order.len()))
@@ -109,14 +149,15 @@ fn numbering(g: Globals, bodies: List[Body?]) -> (List[usize?], List[usize]) {
             index.push(None)
         }
     }
-    (take index, take order)
 }
 
 /// Probe bodies independently. Keep the production call indices, but
 /// discard partial code, loans, names and stand-ins even on failure.
 /// A successful probe says nothing about validation or admission.
 pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
-    var (index, order) = numbering(g, bodies)
+    var index = List[usize?].new()
+    var order = List[usize].new()
+    number_functions(g, bodies, mut index, mut order)
     var counts = List[(String, usize)].new()
     for i in 0..bodies.len() {
         ref info = g.fns[i]
@@ -128,7 +169,7 @@ pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
             } else if !info.generics.is_empty() {
                 "template".to_string()
             } else {
-                var f = new_fn(take index, order.len())
+                var f = new_fn(take index, order)
                 f.i = i
                 var code = List[Node].new()
                 const probe = lower_one(g, src, mut f, b, mut code)
@@ -160,42 +201,6 @@ fn record(mut counts: List[(String, usize)], take key: String) {
         }
     }
     counts.push((take key, 1))
-}
-
-pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
-    var (index, order) = numbering(g, bodies)
-    const entry = match index[main as usize] {
-        Some(k) => k,
-        None => return Err("a `main` outside the graph".to_string()),
-    }
-    var code = List[Node].new()
-    code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
-    var functions = List[(Descriptor, usize)].new()
-    var f = new_fn(take index, order.len())
-    for i in order {
-        if bodies[i] is Some(b) {
-            f.i = i
-            match lower_one(g, src, mut f, b, mut code) {
-                Ok(d) => functions.push(take d),
-                Err(why) => return Err("{why} (in function {i})"),
-            }
-        }
-    }
-    while !f.extra.is_empty() {
-        var d = f.extra.remove(0)
-        const value = match d.returns {
-            .Owned(t) => default_value(t),
-            _ => Tree.Unit(0),
-        }
-        functions.push((take d, code.len()))
-        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
-    }
-    var receive = List[(Access, usize)?].new()
-    for _ in 0..code.len() {
-        receive.push(None)
-    }
-    const result = shape(g, src, g.sigs[main as usize].ret)?
-    Ok(Lowered { program: Program { functions, code, receive }, result })
 }
 
 /// Function `f.i`'s descriptor, with the literal slot and temporaries
