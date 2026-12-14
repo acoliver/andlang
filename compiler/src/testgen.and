@@ -11,7 +11,8 @@
 import std.process.{Command, Output, ExitStatus}
 import self.ast.{Ast, Item, ItemKind, FnDecl, TestKind, TypeExpr, Span}
 import self.derive.{Derived}
-import self.driver.{exit_code}
+import self.driver.{exit_code, TestFormat}
+import self.diag.{json_text}
 
 /// One `@test` function.
 pub struct Test {
@@ -159,13 +160,13 @@ pub const GUEST_EXIT_TAG: str = "guest-exit-3"
 /// empty), printing a line per test and a summary; the exit status, or
 /// why the tests could not be run. A filter that selects no test is an
 /// error: a misspelled name must not pass by running nothing.
-pub fn run_tests(exe: str, prefix: [String], filter: str) -> Result[i32, String] {
+pub fn run_tests(exe: str, prefix: [String], filter: str, format: TestFormat) -> Result[i32, String] {
     const listing = match runner_command(exe, prefix).output() {
         Ok(o) => o,
         Err(e) => return Err("cannot run `{exe}`: {e}"),
     }
     if !listing.status.success() {
-        return listing_failure(listing, exe, prefix)
+        return listing_failure(listing, exe, prefix, format)
     }
     if !prefix.is_empty() {
         eprint(listing.stderr)
@@ -186,7 +187,9 @@ pub fn run_tests(exe: str, prefix: [String], filter: str) -> Result[i32, String]
         return Ok(1)
     }
     const plural = if selected.len() == 1 { "" } else { "s" }
-    println("running {selected.len()} test{plural}")
+    if format is .Text {
+        println("running {selected.len()} test{plural}")
+    }
     var failed = List[(usize, Output)].new()
     for (k, t) in selected.enumerate() {
         var output = match runner_command(exe, prefix).arg(t.name.as_str()).output() {
@@ -195,7 +198,7 @@ pub fn run_tests(exe: str, prefix: [String], filter: str) -> Result[i32, String]
         }
         if !prefix.is_empty() && output.status.code() == Some(3) {
             if !output.stderr.as_str().ends_with(GUEST_EXIT_TAG) {
-                print(output.stdout)
+                if format is .Text { print(output.stdout) } else { eprint(output.stdout) }
                 eprintln("while interpreting test `{t.name}`:")
                 eprint(output.stderr)
                 return Ok(3)
@@ -205,27 +208,36 @@ pub fn run_tests(exe: str, prefix: [String], filter: str) -> Result[i32, String]
         }
         const passed = if t.should_panic { output.status.code() == Some(PANIC_STATUS) } else { output.status.success() }
         const verdict = if passed { "ok" } else { "FAILED" }
-        println("test {t.name} ... {verdict}")
+        if format is .Text { println("test {t.name} ... {verdict}") }
         if !passed {
             failed.push((k, output))
         }
+    }
+    finish_suite(format, selected[..], failed[..], total - selected.len())
+    Ok(if failed.is_empty() { 0 } else { 1 })
+}
+
+/// Keep the default transcript streaming. Machine formats start only once
+/// all verdicts exist, so a refusal cannot look like a passing partial run.
+fn finish_suite(format: TestFormat, selected: [Listed], failed: [(usize, Output)], filtered_out: usize) {
+    if !(format is .Text) {
+        machine_suite(format, selected, failed, filtered_out)
+        return
     }
     for f in failed {
         report_failure(selected[f.0], f.1)
     }
     const passed = selected.len() - failed.len()
     const verdict = if failed.is_empty() { "ok" } else { "FAILED" }
-    const filtered_out = total - selected.len()
     println("\ntest result: {verdict}. {passed} passed; {failed.len()} failed; {filtered_out} filtered out")
-    Ok(if failed.is_empty() { 0 } else { 1 })
 }
 
 /// Preserves interpreter listing diagnostics and status; the C runner stays as before.
-fn listing_failure(listing: Output, exe: str, prefix: [String]) -> Result[i32, String] {
+fn listing_failure(listing: Output, exe: str, prefix: [String], format: TestFormat) -> Result[i32, String] {
     if prefix.is_empty() {
         return Err("cannot list the tests: `{exe}` failed")
     }
-    print(listing.stdout)
+    if format is .Text { print(listing.stdout) } else { eprint(listing.stdout) }
     eprint(listing.stderr)
     Ok(exit_code(listing.status))
 }
@@ -271,4 +283,62 @@ fn status_text(st: ExitStatus) -> String {
         _ => "",
     }
     "signal: {n}{name}"
+}
+
+/// Failed case indices are in selection order. Successful cases do not
+/// retain their captured output. No second execution or transcript parsing.
+fn machine_suite(format: TestFormat, selected: [Listed], failed: [(usize, Output)], filtered: usize) {
+    const passed = selected.len() - failed.len()
+    if format is .Junit {
+        println("<testsuite name=\"andlang\" tests=\"{selected.len()}\" failures=\"{failed.len()}\" errors=\"0\">")
+    }
+    var next: usize = 0
+    for (k, t) in selected.enumerate() {
+        const name = t.name.as_str()
+        if next < failed.len() && failed[next].0 == k {
+            machine_failure(format, t, failed[next].1)
+            next += 1
+        } else if format is .Json {
+            println("\{\"version\":1,\"type\":\"test\",\"name\":{json_text(name)},\"passed\":true\}")
+        } else {
+            println("  <testcase name=\"{xml(name)}\"/>")
+        }
+    }
+    if format is .Json {
+        println("\{\"version\":1,\"type\":\"summary\",\"passed\":{passed},\"failed\":{failed.len()},\"filtered_out\":{filtered}\}")
+    } else {
+        println("</testsuite>")
+    }
+}
+
+fn machine_failure(format: TestFormat, t: Listed, output: Output) {
+    const name = t.name.as_str()
+    const reason = if t.should_panic { "expected panic, got {status_text(output.status)}" } else { status_text(output.status) }
+    const stdout = output.stdout.as_str()
+    const stderr = output.stderr.as_str()
+    if format is .Json {
+        println("\{\"version\":1,\"type\":\"test\",\"name\":{json_text(name)},\"passed\":false,\"reason\":{json_text(reason.as_str())},\"stdout\":{json_text(stdout)},\"stderr\":{json_text(stderr)}\}")
+    } else {
+        println("  <testcase name=\"{xml(name)}\">")
+        println("    <failure message=\"{xml(reason.as_str())}\">{xml(stdout)}{xml(stderr)}</failure>")
+        println("  </testcase>")
+    }
+}
+
+/// Escape both character data and double-quoted XML 1.0 attributes.
+/// Forbidden control characters cannot be represented by numeric entities.
+fn xml(s: str) -> String {
+    var out = String.new()
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\r' => out.push_str("&#13;"),
+            _ if (c < ' ' && c != '\t' && c != '\n') || c as u32 == 65534 || c as u32 == 65535 => out.push('�'),
+            _ => out.push(c),
+        }
+    }
+    out
 }

@@ -263,20 +263,29 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
     status
 }
 
-fn has_model_option(args: [String]) -> bool {
-    for a in args {
-        if a.as_str() == "--model" || a.as_str().starts_with("--model=") {
-            return true
+fn usage_error(message: str) -> Never {
+    eprintln("andlang: {message}\n\n{USAGE}\nTest report options: --test-format=json|junit")
+    process.exit(2)
+}
+
+// These commands bypass parse_options. Validate the whole list before
+// opening any file, including when the option follows a writable path.
+fn check_file_options(args: [String]) {
+    for arg in args {
+        const a = arg.as_str()
+        if a == "--model" || a.starts_with("--model=") {
+            usage_error("`--model=libc.abs.i32` applies only to interp and core")
+        }
+        if a == "--test-format" || a.starts_with("--test-format=") {
+            usage_error("--test-format applies only to test")
         }
     }
-    false
 }
 
 fn main() {
     const args = env.args()
-    if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") && has_model_option(args[2..args.len()]) {
-        eprintln("andlang: `--model=libc.abs.i32` applies only to interp and core\n\n{USAGE}")
-        process.exit(2)
+    if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") {
+        check_file_options(args[2..args.len()])
     }
     if args.len() >= 2 && args[1].as_str() == "fmt" {
         process.exit(fmt.fmt_command(args[2..args.len()]))
@@ -290,10 +299,7 @@ fn main() {
     }
     const o = match parse_options(args[1..args.len()]) {
         Ok(o) => o,
-        Err(e) => {
-            eprintln("andlang: {e}\n\n{USAGE}")
-            process.exit(2)
-        },
+        Err(e) => usage_error(e.as_str()),
     }
     process.exit(match o.command.as_str() {
         "types" => types_command(o),
