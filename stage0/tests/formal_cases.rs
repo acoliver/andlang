@@ -81,3 +81,18 @@ fn the_adequacy_witness_replays() {
         );
     }
 }
+
+/// The reference transfer rules are outside normal program acceptance.
+/// Exercise the finite oracle through all three existing execution paths.
+#[test]
+fn refinement_transfers_agree() {
+    for (compiler, engine) in [(stage0(), "run"), (self_hosted(), "run"), (self_hosted(), "interp")] {
+        let out = Command::new(compiler)
+            .args([engine, "--error-format=short", "formal/cases/refinement"])
+            .current_dir(fixtures::root())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{engine}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), "refinements ok\n");
+    }
+}
