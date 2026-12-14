@@ -147,12 +147,12 @@ These choices fix the shape of the candidate.
   and an exclusive closure name, are left to end as before.
 - A `match` or `is` scrutinee that is not a place (a call's result, a
   `take`, another `match`) is stored to a fresh temporary of its type
-  first, which the tests read and the bindings borrow; names the arms or
-  branches use stay live while it is computed. The source moves
-  a plain binding out of such a temporary ([pat.bind]); borrowing it
-  instead is stricter, as the binding is then only read and no `str`
-  view of it may be stored. A scrutinee that is a view returned by
-  a call is refused.
+  first, which the tests read; names the arms or branches use stay live
+  while it is computed. The source moves a plain binding out of such a
+  temporary ([pat.bind]): a `match` arm does so (below), while an `is`
+  binding borrows the part instead, which is stricter, as the binding is
+  then only read and no `str` view of it may be stored. A scrutinee that
+  is a view returned by a call is refused.
 - `a && b` and `a || b` whose operands have effects, as an `if`
   condition or a value sent to a local, a `const` or a return
   (`og_logic`): `b` runs only when `a` does not decide the result, so the
@@ -224,6 +224,15 @@ These choices fix the shape of the candidate.
   temporary; each binding is a local of its own, its part moved into it
   or, for a copy value, copied. A discarded `is` test that does not move
   reads the whole value and is refused.
+- A `match` that moves its bindings out of its scrutinee: one the IR
+  marks moving (the `match` that `?` becomes), or one of a temporary,
+  from which a plain binding takes its part ([pat.bind]). Each arm moves
+  or copies its bound parts into locals of its own (`og_let`), which the
+  arm's region retires, so a view of one cannot outlive the arm. A
+  moving `match` of a place that is not copy consumes the whole value
+  into a temporary first, as the source does; the place must be one a
+  value can be moved out of (not a list element, a box, a frozen view or
+  a binding). A binding with a subpattern (`a @ p`) is refused.
 - `for x in xs` over the shared elements of a list, array or slice
   place (`og_foreach`): `x` is frozen (below), a slot of its own. If
   `xs` is reached through a shared parameter or a frozen local it cannot

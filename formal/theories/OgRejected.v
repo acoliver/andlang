@@ -16,7 +16,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgViewListAlias OgViewListSort OgPairStoredBad OgPairReturnedBad OgMethodView OgBoxField OgStrName OgBranchValueBad OgReturnLive OgForEachMut OgLogicBad OgTempScrutineeBad OgTempScrutineeCapture OgComputedIndexBad OgCopyPartsBad OgCopyUnits OgCopySelf OgIsChainBad
   OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
-  OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad.
+  OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
+  OgQuestionBad OgMatchViewBad OgQuestionTwiceBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -226,4 +227,16 @@ Proof. vm_compute. reflexivity. Qed.
 (* `pair` is moved into a destructuring statement while `v` still views its first part. *)
 Example destructure :
   only_at OgDestructureBad.g OgDestructureBad.own OgDestructureBad.ph OgDestructureBad.evidence 0 9 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `r?` moves `r` while the closure `reset` holds it `mut`. *)
+Example question :
+  only_at OgQuestionBad.g OgQuestionBad.own OgQuestionBad.ph OgQuestionBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A view of a payload moved out of a temporary is kept after the arm that owns it ends. *)
+Example match_view :
+  only_at OgMatchViewBad.g OgMatchViewBad.own OgMatchViewBad.ph OgMatchViewBad.evidence 0 14 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A second `r?` moves `r`, which the first consumed. *)
+Example question_twice :
+  only_at OgQuestionTwiceBad.g OgQuestionTwiceBad.own OgQuestionTwiceBad.ph OgQuestionTwiceBad.evidence 1 50 = true.
 Proof. vm_compute. reflexivity. Qed.

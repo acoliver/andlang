@@ -42,12 +42,7 @@ pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
     match x.kind {
         .Return(_) => return effect(g, src, mut f, b, e, mut code),
         .If(c, t, els) => if_stmt(g, src, mut f, b, c, t, els, take d, mut code)?,
-        .Match(s, arms, moves) => {
-            if moves {
-                return Err("a match that moves its scrutinee".to_string())
-            }
-            match_stmt(g, src, mut f, b, e, s, arms, take d, mut code)?
-        },
+        .Match(s, arms, _) => match_stmt(g, src, mut f, b, e, s, arms, take d, mut code)?,
         .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code)? is None),
         .CallValue(c, args) => call_closure(g, src, mut f, b, c, args, take d, mut code)?,
         .Loop(id, body) => loop_expr(g, src, mut f, b, id, body, take d, mut code)?,
@@ -211,7 +206,11 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
     for arm in arms {
         expr_uses(b, arm.body, mut keep)
     }
-    const scrut = scrutinee(g, src, mut f, b, s, keep[..], mut code)?
+    // A moving `match` of a place that is not copy consumes the whole
+    // value, as the source does, into a temporary its arms bind from.
+    ref mx = b.exprs.get(m)
+    const consumed = mx.kind is .Match(_, _, true) && !g.ir_is_copy(src, b.exprs.get(s).ty)
+    const scrut = scrutinee(g, src, mut f, b, s, keep[..], consumed, mut code)?
     var ends = List[usize].new()
     for k in 0..arms.len() {
         if arms[k].guard is Some(_) {
@@ -284,10 +283,10 @@ pub fn temp_scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr],
 
 /// The place a `match` tests: its scrutinee's, or a fresh slot holding
 /// its value.
-fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Access, String] {
+fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u32], consumed: bool, mut code: List[Node]) -> Result[Access, String] {
     ref x = b.exprs.get(s)
     if x.ty is .Enum(_) {
-        if place_in(b, s) is None {
+        if place_in(b, s) is None || consumed {
             return temp_scrutinee(g, src, mut f, b, s, keep, mut code)
         }
         return scrutinee_place(g, src, f, b, s)

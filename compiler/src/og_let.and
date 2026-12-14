@@ -5,7 +5,7 @@
 // local of its own, its part moved into it, or copied for a copy value
 // (og_match.copy_into). A discarded `is` test that does not move is not
 // a destructuring statement: it reads the whole value and is refused.
-import self.ir.{Expr, Pat}
+import self.ir.{Expr, Pat, Place}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -55,10 +55,21 @@ fn whole(p: Pat) -> bool {
 /// its own slot, rather than a view of its part (og_types.is_view).
 pub fn moved_binding(b: Body, u: u32) -> bool {
     for (_, x) in b.exprs {
-        if x.kind is .Is(_, pat, true) {
-            if destructuring(pat) && binds_local(pat, u) {
+        match x.kind {
+            .Is(_, pat, true) => if destructuring(pat) && binds_local(pat, u) {
                 return true
-            }
+            },
+            // An arm of a moving `match` (og_match.move_arm).
+            .Match(s, arms, moves) if moving_match(b, s, moves) => for arm in arms {
+                if arm.pat is .Variant(_, _, fs) {
+                    for fp in fs {
+                        if binds_local(fp.1, u) {
+                            return true
+                        }
+                    }
+                }
+            },
+            _ => {},
         }
     }
     false
@@ -88,33 +99,47 @@ fn binds_local(p: Pat, u: u32) -> bool {
 }
 
 /// Lowers `s is pat` for a destructuring pattern (`destructuring`).
+/// Whether a `match` of `s` moves its bindings out of it: one the IR
+/// marks moving (`?`), or one of a temporary, whose parts a plain binding
+/// takes ([pat.bind]).
+pub fn moving_match(b: Body, s: Id[Expr], moves: bool) -> bool {
+    moves || place_in(b, s) is None
+}
+
+/// A place parts are moved out of: not through a frozen view or a
+/// binding, a list element or a box.
+pub fn moving_place(f: Fn, p: Place) -> Result[(), String] {
+    unfrozen(f, p)?
+    for pr in p.path {
+        if pr is .Index(_, _) || pr is .Deref {
+            return Err("a move out of a list element or a box".to_string())
+        }
+    }
+    Ok(())
+}
+
 pub fn destructure(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: Pat, mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(s)
     const acc = match place_in(b, s) {
         Some(p) => {
-            unfrozen(f, p)?
-            for pr in p.path {
-                if pr is .Index(_, _) || pr is .Deref {
-                    return Err("a move out of a list element or a box".to_string())
-                }
-            }
+            moving_place(f, p)?
             const (a, _) = faccess(g, src, f, b, p)?
             a
         },
         None => temp_scrutinee(g, src, mut f, b, s, List[u32].new()[..], mut code)?,
     }
-    parts(g, src, mut f, b, acc, x.ty, pat, List.new(), mut code)
+    move_parts(g, src, mut f, b, acc, x.ty, pat, List.new(), mut code)
 }
 
-fn parts(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
+pub fn move_parts(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
     match pat {
         .Wild => Ok(()),
-        .Bind(u, _) => bind_part(g, src, mut f, b, acc, u, path, mut code),
+        .Bind(u, None) => bind_part(g, src, mut f, b, acc, u, path, mut code),
         .Tuple(ps) => {
             for i in 0..ps.len() {
                 var p = clone_fields(path)
                 const t = project(g, ty, i as! u32, mut p)?
-                parts(g, src, mut f, b, acc, t, ps[i], take p, mut code)?
+                move_parts(g, src, mut f, b, acc, t, ps[i], take p, mut code)?
             }
             Ok(())
         },
@@ -122,7 +147,7 @@ fn parts(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat:
             for fp in fs {
                 var p = clone_fields(path)
                 const t = project(g, ty, fp.0, mut p)?
-                parts(g, src, mut f, b, acc, t, fp.1, take p, mut code)?
+                move_parts(g, src, mut f, b, acc, t, fp.1, take p, mut code)?
             }
             Ok(())
         },

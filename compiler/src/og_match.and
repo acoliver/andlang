@@ -22,6 +22,7 @@ import self.og_types.{shape, access, variant_path, index_path, field_path, proje
 import self.og_facts.{clone_access, clone_ty}
 import self.og_frozen.{faccess}
 import self.og_lower.{Fn, View, stand_in}
+import self.og_let.{move_parts, moving_place, moving_match}
 import self.og_viewlist.{list_local, list_read}
 
 /// Which pattern a branch binds: none, an `is` test's, or a match arm's.
@@ -80,16 +81,29 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
         .Arm(m, _) => m,
     }
     ref x = b.exprs.get(at)
-    const s = match x.kind {
-        .Is(s, _, moves) | .Match(s, _, moves) => {
+    const (s, moving) = match x.kind {
+        .Is(s, _, moves) => {
             if moves {
                 return Err("a pattern that moves out of its scrutinee".to_string())
             }
-            s
+            (s, false)
         },
+        .Match(s, _, moves) => (s, moving_match(b, s, moves)),
         _ => return Ok(()),
     }
     const acc = scrutinee_place(g, src, f, b, s)?
+    if moving {
+        // A moving `match` moves (or copies) each bound part into a local
+        // of its own (og_let), which owns it until the arm ends.
+        const k = match bind {
+            .Arm(_, k) => k,
+            _ => return Ok(()),
+        }
+        return match x.kind {
+            .Match(_, arms, _) => move_arm(g, src, mut f, b, s, acc, arms[k].pat, mut code),
+            _ => Ok(()),
+        }
+    }
     match x.kind {
         .Is(_, pat, _) => top(g, src, mut f, b, acc, pat, mut code),
         .Match(_, arms, _) => match bind {
@@ -97,6 +111,27 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
             _ => Ok(()),
         },
         _ => Ok(()),
+    }
+}
+
+/// The bindings of a moving `match` arm's variant pattern `pat` of the
+/// scrutinee `s` at `acc`: each bound part moved or copied into its local.
+fn move_arm(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], acc: Access, pat: Pat, mut code: List[Node]) -> Result[(), String] {
+    match pat {
+        .Variant(e, v, fields) => {
+            if !fields.is_empty() && place_in(b, s) is Some(p) {
+                moving_place(f, p)?
+            }
+            for fp in fields {
+                var path = List[Field].new()
+                variant_path(g, e, v, fp.0, mut path)
+                const ty = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                move_parts(g, src, mut f, b, acc, ty, fp.1, take path, mut code)?
+            }
+            Ok(())
+        },
+        .Wild => Ok(()),
+        _ => Err("this kind of pattern".to_string()),
     }
 }
 

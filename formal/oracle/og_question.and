@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgQuestion.v: `?` on a
+// call's result and on a local, each a moving `match` that consumes the
+// whole value, whose `Ok` arm moves the value out and whose `Err` arm
+// returns the error. The
+// candidate and Rocq's validate10 accept it.
+fn parse(s: String) -> Result[i64, String] {
+    if s.len() > 0 { Ok(s.len() as! i64) } else { Err("empty".to_string()) }
+}
+
+fn total(take a: String, take b: String) -> Result[i64, String] {
+    const x = parse(a)?
+    var r = parse(b)
+    const y = r?
+    Ok(x + y)
+}
+
+fn main() {
+    match total("ab".to_string(), "c".to_string()) {
+        Ok(n) => println("{n}"),
+        Err(e) => println(e),
+    }
+}

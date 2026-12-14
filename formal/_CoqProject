@@ -313,6 +313,11 @@ theories/OgBindingValue.v
 theories/OgBindingValueBad.v
 theories/OgDestructure.v
 theories/OgDestructureBad.v
+theories/OgMatchMove.v
+theories/OgQuestion.v
+theories/OgQuestionBad.v
+theories/OgMatchViewBad.v
+theories/OgQuestionTwiceBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

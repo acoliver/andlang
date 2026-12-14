@@ -89,6 +89,11 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_binding_value_bad", "OgBindingValueBad", "false"),
     ("oracle/og_destructure", "OgDestructure", "true"),
     ("oracle/og_destructure_bad", "OgDestructureBad", "false"),
+    ("oracle/og_match_move", "OgMatchMove", "true"),
+    ("oracle/og_question", "OgQuestion", "true"),
+    ("oracle/og_question_bad", "OgQuestionBad", "false"),
+    ("oracle/og_match_view_bad", "OgMatchViewBad", "false"),
+    ("oracle/og_question_twice_bad", "OgQuestionTwiceBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -393,12 +398,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a pattern or `ref` binding that borrows from a `mut` parameter",
         ),
         (
-            // A view of a binding of a temporary's payload, stored past the arm.
-            "temp_binding_view",
-            "fn main() {\n    const x: String? = Some(\"abc\".to_string())\n    const v = match take x {\n        Some(s) => s.as_str(),\n        None => \"\",\n    }\n    println(v)\n}\n",
-            "a `str` view of a temporary's part",
-        ),
-        (
             // A `ref` binding returned, a move out of what it borrows.
             "ref_binding_return",
             "fn bad() -> String {\n    const x = \"abc\".to_string()\n    ref r = x\n    r\n}\n\nfn main() {\n    const s = bad()\n    println(s)\n}\n",
@@ -415,6 +414,12 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "discarded_is_test",
             "fn main() {\n    var p = (1, 2)\n    var f = () => { p = (3, 4) }\n    const _ = p is (_, _)\n    f()\n}\n",
             "an `is` test of this kind of pattern",
+        ),
+        (
+            // A binding with a subpattern in a moving arm: two owners of one part.
+            "moving_at_binding",
+            "fn main() {\n    const x: String? = Some(\"abc\".to_string())\n    match take x {\n        Some(a @ b) => println(a),\n        None => {},\n    }\n}\n",
+            "this kind of pattern",
         ),
         (
             // Another part would be computed after the graph ends the view.
