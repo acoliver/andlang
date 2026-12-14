@@ -93,6 +93,10 @@ impl Globals {
                 sort_vals(mut vals)
                 const tag = self.tag_literal(eid, v)
                 const ct = self.c_type(src, ty).unwrap()
+                if self.null_option(eid) {
+                    const value = if vals.is_empty() { None } else { Some(vals[0].1.clone()) }
+                    return self.em_bind(src, ty, "({ct}){self.null_init(value)}".as_str())
+                }
                 if vals.is_empty() {
                     return self.em_bind(src, ty, "({ct}){{ .tag = {tag} }}".as_str())
                 }
@@ -139,6 +143,9 @@ impl Globals {
             _ => panic("an option of a non-enum type"),
         }
         const ct = self.c_type(src, t).unwrap()
+        if self.null_option(e) {
+            return "({ct}){self.null_init(v)}"
+        }
         match v {
             None => "({ct}){{ .tag = {self.tag_literal(e, 0)} }}",
             Some(x) => "({ct}){{ .tag = {self.tag_literal(e, 1)}, .u.v1 = {{ .f0 = {x} }} }}",

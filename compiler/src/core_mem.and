@@ -104,6 +104,8 @@ pub fn c_layout(g: Globals, t: Ty) -> (u64, u64)? {
         .Bool => Some((1, 1)),
         .Char => Some((4, 4)),
         .Ptr(_) | .Ref(_) | .Boxed(_) => Some((8, 8)),
+        .Fn(f) if g.tables.fn_types[f as usize].c_abi => Some((8, 8)),
+        .Enum(e) if g.null_option(e) => Some((8, 8)),
         .Str | .Slice(_) => Some((16, 8)),
         .String => Some((24, 8)),
         .Unit | .Never => Some((0, 1)),
@@ -123,7 +125,6 @@ pub fn c_layout(g: Globals, t: Ty) -> (u64, u64)? {
                 tys.push(g.ir_field_ty(t, i as! u32))
             }
             const (s, al) = record(g, tys[..])?
-            // C has no empty structs: one placeholder byte.
             Some(if s == 0 { (1, 1) } else { (s, al) })
         },
         .Enum(e) => {

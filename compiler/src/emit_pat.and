@@ -139,8 +139,8 @@ impl Globals {
     fn em_variant_pat(mut self, src: Sources, e: u32, v: u32, fs: [(u32, Pat)], val: str, fail: str) -> bool {
         var f = false
         if self.enums[e as usize].variants.len() > 1 {
-            const tag = self.tag_literal(e, v)
-            f = self.em_pat_test("{val}.tag == {tag}", fail)
+            const test = self.variant_test(e, v, val)
+            f = self.em_pat_test(take test, fail)
         }
         for fp in fs {
             const ft = self.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
