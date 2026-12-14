@@ -332,7 +332,14 @@ These choices fix the shape of the candidate.
   assignment from a copy place: a single leaf by a read, a value with
   parts by lending the whole of it to a stand-in that returns a copy, so
   every part, including parts with no integer, is read and must be ready
-  before anything is stored. Otherwise a binding borrows: one
+  before anything is stored. A value read of such a place (a returned
+  copy, or one whose value is discarded) copies it the same way, as does
+  a copy passed `take` (built values); a scoped copy type is refused, as
+  the copy would lose what it views. A struct, tuple or
+  variant built from computed values and assigned to a place that
+  already holds a value is built part by part in a fresh temporary, in
+  source order, and then moved in, which retires the old value only
+  after every part is computed. Otherwise a binding borrows: one
   shared name per leaf of the bound part, read by printing its fields,
   and ended after its last use or at the end of the arm. A `defer` block
   becomes the jobs of a Defer node, run when its region ends, later

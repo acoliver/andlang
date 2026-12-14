@@ -120,6 +120,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_frozen_slots", "OgFrozenSlots", "true"),
     ("oracle/og_builtin_temp", "OgBuiltinTemp", "true"),
     ("oracle/og_builtin_temp_bad", "OgBuiltinTempBad", "false"),
+    ("oracle/og_assign_built", "OgAssignBuilt", "true"),
+    ("oracle/og_assign_built_bad", "OgAssignBuiltBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -510,6 +512,14 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "builtin_temp_nested",
             "fn tag(n: i64) -> String {\n    var t = \"a\".to_string()\n    if n > 0 {\n        t.push_str(\"b\")\n    }\n    t\n}\n\nfn show(b: bool) -> i64 {\n    if b { 1 } else { 0 }\n}\n\nfn main() {\n    const s = \"ab\".to_string()\n    const n = show(s.starts_with(tag(1).as_str()))\n    println(\"{n}\")\n}\n",
             "a borrowed temporary inside an expression or after a `mut` or owned argument",
+        ),
+        (
+            // A copy of a scoped struct would lose the place its view borrows.
+            // Its descriptor already refuses it; og_match.copy_read refuses it
+            // again where it is read.
+            "scoped_copy",
+            "copy scoped struct Span { text: str, at: i64 }\n\nfn first(s: Span) -> Span {\n    s\n}\n\nfn main() {\n    const t = \"abc\".to_string()\n    const s = Span { text: t.as_str(), at: 1 }\n    const u = first(s)\n    println(\"{u.text} {u.at}\")\n}\n",
+            "a value of `Span`, which is scoped",
         ),
         (
             // Another part would be computed after the graph ends the view.

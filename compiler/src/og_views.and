@@ -21,9 +21,11 @@ import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, literal_value, default_value, put}
 import self.og_match.{copy_into, extend}
 
-/// Stores the value of `e` to `a`. A fresh local takes a struct, tuple
-/// or variant part by part, so its parts may be computed.
-pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], fresh: bool, mut code: List[Node]) -> Result[(), String] {
+/// Stores the value of `e` to `a` (`declared`: a local declared by this
+/// statement, holding nothing yet). Such a local takes a struct, tuple or
+/// variant part by part, so its parts may be computed; any other place
+/// takes one built that way in a fresh temporary.
+pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], declared: bool, mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     // A copy of a place of a struct, enum or tuple type (og_match.copy_into).
     const scalar = x.ty is .Int(_) || x.ty is .Bool || x.ty is .Float(_) || x.ty is .Char || x.ty is .Array(_) || x.ty is .Str
@@ -36,10 +38,19 @@ pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
         return Ok(())
     }
     const built = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
-    if fresh && built && !literal_only(b, e) {
-        if a is .Owner(gp) {
+    if built && !literal_only(b, e) {
+        if declared && a is .Owner(gp) {
             return partwise(g, src, mut f, b, gp.slot, gp.path[..], e, mut code)
         }
+        // A place holding a value: the new one is built whole in a fresh
+        // temporary, in source order, then moved in, which ends the old.
+        const t = fresh(mut f, shape(g, src, x.ty)?)
+        const at = code.len()
+        code.push(Node.Declare(t, at + 1))
+        partwise(g, src, mut f, b, t, List[Field].new()[..], e, mut code)?
+        const next = code.len() + 1
+        code.push(Node.Eval(Expression.Atom(Atom.Move(GPlace { slot: t, path: List.new() })), Sink.Store(take a, next)))
+        return Ok(())
     }
     const value = expr(g, src, mut f, b, e, true)?
     flush(mut f, mut code)

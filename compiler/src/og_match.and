@@ -438,12 +438,27 @@ pub fn copy_into(mut f: Fn, t: Tree[()], take from: Access, take to: Access, mut
         code.push(Node.Eval(Expression.Atom(Atom.CopyInt(from)), Sink.Store(to, next)))
         return
     }
+    code.push(Node.Eval(copy_value(mut f, t, take from), Sink.Store(to, next)))
+}
+
+/// A read of a struct, enum or tuple of copy type `ty` at `from`: a copy
+/// by a stand-in lending the whole place, which checks every part. A view
+/// copied this way would lose what it views, so scoped types are refused.
+pub fn copy_read(g: Globals, src: Sources, mut f: Fn, ty: Ty, take from: Access) -> Result[Expression, String] {
+    if g.is_scoped_in(src, ty) {
+        return Err("a copy of a value that is not a scalar".to_string())
+    }
+    Ok(copy_value(mut f, shape(g, src, ty)?, take from))
+}
+
+/// A copy of the whole place `from` of shape `t`, by a stand-in lending it.
+pub fn copy_value(mut f: Fn, t: Tree[()], take from: Access) -> Expression {
     var params = List[(Passing, Tree[()])].new()
     params.push((Passing.ByBorrow, clone_ty(t)))
     const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(clone_ty(t)), locals: List.new() })
     var args = List[Argument].new()
     args.push(Argument.Lend(from))
-    code.push(Node.Eval(Expression.Call(k, args), Sink.Store(to, next)))
+    Expression.Call(k, args)
 }
 
 pub fn extend(acc: Access, fs: [Field]) -> Access {
