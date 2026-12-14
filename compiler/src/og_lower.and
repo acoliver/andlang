@@ -40,6 +40,7 @@ import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
 import self.og_match.{is_test, view_names, binds}
 import self.og_values.{literal_value, default_value}
 import self.og_defer.{defer_stmt, defer_ends}
+import self.og_closure.{closure_def, closure_names}
 import self.og_views.{print_parts, intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -69,6 +70,18 @@ pub struct Fn {
     pub nest: usize
     pub views: List[View]
     pub next_name: usize
+    pub closures: List[Clo]
+    /// The parameter values of the closure call being lowered.
+    pub pending: List[Expression]
+}
+
+/// A closure defined in this function (og_closure): its local, its
+/// captures as (local, exclusive, name), parameters and body.
+pub struct Clo {
+    pub local: u32
+    pub caps: List[(u32, bool, usize)]
+    pub params: List[u32]
+    pub body: Id[Expr]
 }
 
 /// A pattern binding that borrows (og_match): its leaf paths and names.
@@ -112,7 +125,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var functions = List[(Descriptor, usize)].new()
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
-        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0,
+        slots: 0, temps: List.new(), pre: List.new(), held: 0, nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -155,6 +168,7 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
     f.temps = List.new()
     // Names of pattern bindings come after the locals' own.
     f.views = List.new()
+    f.closures = List.new()
     f.next_name = b.locals.len()
     const entry = code.len()
     lower_fn(g, src, mut f, b, mut code)?
@@ -239,6 +253,12 @@ pub fn end_names(f: Fn, b: Body, here: [u32], live: [u32], mut code: List[Node])
                 const next = code.len() + 1
                 code.push(Node.Perform(Job.Last(n), next))
             }
+            if closure_names(f, u) is Some(cs) {
+                for c in cs {
+                    const next = code.len() + 1
+                    code.push(Node.Perform(if c.1 { Job.LastMut(c.0) } else { Job.Last(c.0) }, next))
+                }
+            }
         }
     }
 }
@@ -282,6 +302,7 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
         .While(_, c, body) => while_stmt(g, src, mut f, b, c, body, mut code)?,
         .For(_, v, lo, hi, _, body) => for_stmt(g, src, mut f, b, v, lo, hi, body, mut code)?,
         .Print(_, parts) => print_parts(g, src, mut f, b, parts, mut code)?,
+        .CallValue(_, _) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),
         _ => {
             if !g.ir_is_copy(src, x.ty) && !(x.ty is .Unit) {
                 return Err("a discarded value that is not copy, which needs destroying".to_string())
@@ -311,6 +332,15 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
     const next = code.len() + 1
     match st {
         .Let(id, init) => {
+            if b.locals[id as usize].ty is .Fn(_) {
+                return match init {
+                    Some(e) => {
+                        closure_def(g, src, mut f, b, id, e, mut code)?
+                        Ok(false)
+                    },
+                    None => Err("a closure local without a value".to_string()),
+                }
+            }
             if is_name(b, id) {
                 if init is Some(e) {
                     return deliver(g, src, mut f, b, Dest.Name(id), e, mut code)

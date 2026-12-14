@@ -1,5 +1,5 @@
 (* Where each generated negative oracle is rejected. OgMoved.v,
-   OgBranchMoved.v, OgLoopMoved.v, OgEnumView.v and the OgPair*Bad.v files (the
+   OgBranchMoved.v, OgLoopMoved.v, OgEnumView.v, OgClosureLoopBad.v, OgClosureField.v and the OgPair*Bad.v files (the
    negative ownership pairs of formal/cases/ownership) assert that
    validate10 rejects the candidate's tables. Here, in the rejected frame,
    every row passes the validator's node check (its successors present)
@@ -11,7 +11,8 @@ From Core0 Require Import CallGraph GraphIndex GraphForward GraphClosure GraphCa
 From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad
   OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad
-  OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad.
+  OgEnumView OgPairCopyPayloadBad OgPairMatchArmBad OgPairPatternBad OgPairDeferOrderBad
+  OgClosureLoopBad OgClosureField OgPairClosureGapBad OgPairCaptureBad OgPairCaptureViewBad OgPairArgumentClosureBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -81,4 +82,24 @@ Proof. vm_compute. reflexivity. Qed.
    run, at the function's return. *)
 Example pair_defer_order :
   only_at OgPairDeferOrderBad.g OgPairDeferOrderBad.own OgPairDeferOrderBad.ph OgPairDeferOrderBad.evidence 0 9 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Changing a place a live closure reads, on the loop's next iteration. *)
+Example closure_loop :
+  only_at OgClosureLoopBad.g OgClosureLoopBad.own OgClosureLoopBad.ph OgClosureLoopBad.evidence 0 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_closure_gap :
+  only_at OgPairClosureGapBad.g OgPairClosureGapBad.own OgPairClosureGapBad.ph OgPairClosureGapBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_capture :
+  only_at OgPairCaptureBad.g OgPairCaptureBad.own OgPairCaptureBad.ph OgPairCaptureBad.evidence 0 5 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_capture_view :
+  only_at OgPairCaptureViewBad.g OgPairCaptureViewBad.own OgPairCaptureViewBad.ph OgPairCaptureViewBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_argument_closure :
+  only_at OgPairArgumentClosureBad.g OgPairArgumentClosureBad.own OgPairArgumentClosureBad.ph OgPairArgumentClosureBad.evidence 0 5 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Lending a field of a place a closure holds mutably, to its call. *)
+Example closure_field :
+  only_at OgClosureField.g OgClosureField.own OgClosureField.ph OgClosureField.evidence 0 6 = true.
 Proof. vm_compute. reflexivity. Qed.

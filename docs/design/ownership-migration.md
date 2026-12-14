@@ -133,6 +133,20 @@ These choices fix the shape of the candidate.
   live after the region, it ends after the whole body of the earliest
   such defer, which runs last. A block whose value is used may not
   defer, since its value would be delivered before its defers run.
+  A closure borrows its captures from its definition to its last use, so
+  each capture is a name anchored at the captured local: shared for a
+  read capture, a writer for a `mut` one. A call is lowered inline in
+  the caller's frame. Each argument is lent by a shared child loan of its
+  place while the closure still holds its captures. A parameter holds a
+  copy of the leaf. The writers are released for the body and taken
+  again after it. A call's value may only go to a fresh local or be
+  dropped, since the caller's write would run while the writers are
+  released. A closure used other than by calling it, a `return` in its
+  body, a parameter that is not a borrowed leaf, and a call in a function
+  whose parameters are borrowed are refused. The copied parameter and
+  the released writers rely on the separate move checker for moves. A
+  shared capture is not read through its name, so its end placement
+  must not come early (og_live keeps a closure live to its last call).
   Comparing tables needs equality
   on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range
   keeps its bound in a temporary. Unsupported forms exit 3 with their

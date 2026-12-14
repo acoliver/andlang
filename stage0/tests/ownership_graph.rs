@@ -37,6 +37,9 @@ fn checked_in_oracles_are_fresh() {
         ("oracle/og_loop_moved", "OgLoopMoved", "false"),
         ("oracle/og_enum_copy", "OgEnumCopy", "true"),
         ("oracle/og_enum_view", "OgEnumView", "false"),
+        ("oracle/og_closure_loop", "OgClosureLoop", "true"),
+        ("oracle/og_closure_loop_bad", "OgClosureLoopBad", "false"),
+        ("oracle/og_closure_field", "OgClosureField", "false"),
         ("cases/ownership/reassign.good", "OgPairReassign", "true"),
         ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
         ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -63,6 +66,14 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/pattern.bad", "OgPairPatternBad", "false"),
         ("cases/ownership/defer_order.good", "OgPairDeferOrder", "true"),
         ("cases/ownership/defer_order.bad", "OgPairDeferOrderBad", "false"),
+        ("cases/ownership/closure_gap.good", "OgPairClosureGap", "true"),
+        ("cases/ownership/closure_gap.bad", "OgPairClosureGapBad", "false"),
+        ("cases/ownership/capture.good", "OgPairCapture", "true"),
+        ("cases/ownership/capture.bad", "OgPairCaptureBad", "false"),
+        ("cases/ownership/capture_view.good", "OgPairCaptureView", "true"),
+        ("cases/ownership/capture_view.bad", "OgPairCaptureViewBad", "false"),
+        ("cases/ownership/argument_closure.good", "OgPairArgumentClosure", "true"),
+        ("cases/ownership/argument_closure.bad", "OgPairArgumentClosureBad", "false"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -109,6 +120,18 @@ fn unported_forms_are_refused() {
             "valued_defer",
             "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = {\n        defer { println(v) }\n        defer { s.clear() }\n        \"literal\"\n    }\n    println(v)\n}\n",
             "a `defer` in a block whose value is used",
+        ),
+        (
+            // A closure value copied, not called.
+            "closure_value",
+            "fn main() {\n    const f = () => 1\n    const g = f\n    println(\"{g()}\")\n}\n",
+            "a closure value from this kind of expression",
+        ),
+        (
+            // The caller's store would run while f's writer is released.
+            "closure_store",
+            "fn main() {\n    var n = 0\n    const f = () => {\n        n += 1\n        n\n    }\n    n = f()\n    println(\"{f()}\")\n}\n",
+            "a closure call whose value is stored to an existing place",
         ),
         (
             "defer_call",

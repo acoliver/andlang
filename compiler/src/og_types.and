@@ -198,9 +198,9 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {
-        // A `str` local or a borrowing pattern binding is a name, never
-        // stored; its slot stays empty.
-        if b.locals[k].ty is .Str || is_view(g, src, b, k as! u32) {
+        // A `str` local, a borrowing pattern binding or a closure is a
+        // name or a set of names, never stored; its slot stays empty.
+        if b.locals[k].ty is .Str || b.locals[k].ty is .Fn(_) || is_view(g, src, b, k as! u32) {
             locals.push(Tree.Unit(()))
         } else {
             locals.push(shape(g, src, b.locals[k].ty)?)
@@ -219,6 +219,9 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
     }
     if is_view(g, src, b, id) {
         return Err("a pattern binding that borrows, used other than by printing".to_string())
+    }
+    if b.locals[id as usize].ty is .Fn(_) {
+        return Err("a closure used other than by calling it".to_string())
     }
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()

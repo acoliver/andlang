@@ -11,8 +11,9 @@
 // `perform` and the jobs they hold, including shared names. A form not ported yet is rejected,
 // which keeps the port no more permissive than the Rocq validator.
 import self.og_graph.{Tree, Place, Mode, Access, Atom, Expression, Argument, Passing, Returns, Descriptor, Src,
-    Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row, Field}
-import self.og_facts.{clone_value, clone_ty, clone_facts, clone_place, clone_access, shape_eqb, facts_eqb, clear_facts}
+    Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row, Field, Writer}
+import self.og_facts.{clone_value, clone_ty, clone_facts, clone_place, clone_path, clone_access, shape_eqb, facts_eqb,
+    clear_facts}
 import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, sauth, src_ready, wflb}
 import self.og_atoms.{Facts, Layers, Plan, atom_in5, nclear, top_atom, top_write, sym_reserve3, ready5}
 import self.og_rows.{clone_boundary, clone_level, clone_levels, clone_names, clone_jobs, clone_job, declare}
@@ -74,8 +75,8 @@ enum JobsOut {
 }
 
 /// `jobs8`: Go with the names and facts the continuation receives, Accept
-/// where Rocq succeeds without it, Reject where it fails. The name jobs
-/// that write through a name (WatchMut, SetMut, LastMut) are not ported.
+/// where Rocq succeeds without it, Reject where it fails. SetMut, which
+/// writes through a name, is not ported.
 fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Names, g0: Facts) -> JobsOut {
     var g = clone_facts(g0)
     var names = clone_names(nm)
@@ -116,7 +117,7 @@ fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Nam
                     None => return JobsOut.Reject,
                 }
             },
-            .Watch(_, _, _) | .Alias(_, _) | .Last(_) | .Touch(_) => match name_job(d, ls, n[..], free, j, names, g) {
+            .Watch(_, _, _) | .Alias(_, _) | .Last(_) | .Touch(_) | .WatchMut(_, _, _) | .LastMut(_) => match name_job(d, ls, n[..], free, j, names, g) {
                 Some((n2, g2)) => {
                     names = n2
                     g = g2
@@ -148,8 +149,45 @@ fn name_job(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], free: boo
             const (_, g2) = top_atom(d, ls, n, g, snamed(names, k)?)?
             Some((clone_names(names), g2))
         },
+        .WatchMut(k, q, fs) => {
+            if free || writer_at(names, k) is Some(_) || !watch_mut(d, ls, n, g, q, fs[..]) {
+                return None
+            }
+            var out = clone_names(names)
+            out.writers.insert(0, Writer { key: k, root: clone_place(q), fields: clone_path(fs) })
+            Some((out, clone_facts(g)))
+        },
+        .LastMut(k) => {
+            const i = writer_at(names, k)?
+            var out = clone_names(names)
+            const _ = out.writers.remove(i)
+            Some((out, clone_facts(g)))
+        },
         _ => None,
     }
+}
+
+/// `Live.extract`: the position of the first writer named `k`.
+fn writer_at(nm: Names, k: usize) -> usize? {
+    for i in 0..nm.writers.len() {
+        if nm.writers[i].key == k {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// The checks of `WatchMut`: `q` authorized exclusively, clear of the
+/// names, and ready with its selected part.
+fn watch_mut(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, q: Place, fs: [Field]) -> bool {
+    if sauth(d, ls, Mode.Exclusive, Access.Owner(clone_place(q))) is None {
+        return false
+    }
+    var full = clone_place(q)
+    for x in fs {
+        full.path.push(x)
+    }
+    nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n) && place_readyb(g, q) && place_readyb(g, full)
 }
 
 /// `RetireLocal`: the slot authorized exclusively, clear of the names,

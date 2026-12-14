@@ -2,8 +2,10 @@
 // a statement reads or binds, so a `Last` can follow a name's last use.
 // This only decides where names end. The validator still checks every
 // read through a name: a `Last` too early makes a later read fail, one
-// too late keeps a protection longer, so a misplaced end can only reject
-// a program, never admit one.
+// too late keeps a protection longer, so for a view a misplaced end can
+// only reject a program, never admit one. A closure's body reads its
+// captures directly, not through their names, so its names must not end
+// before its last call; a closure local is followed like a name.
 import self.ir.{Expr, Stmt, Block}
 import self.body.{Body}
 import self.finish_body.{children}
@@ -13,7 +15,9 @@ pub fn is_name(b: Body, u: u32) -> bool { b.locals[u as usize].ty is .Str }
 
 /// Whether liveness follows local `u`: a `str` name, or a pattern
 /// binding, which may be a set of names (og_match).
-fn tracked(b: Body, u: u32) -> bool { is_name(b, u) || b.locals[u as usize].pattern }
+fn tracked(b: Body, u: u32) -> bool {
+    is_name(b, u) || b.locals[u as usize].pattern || b.locals[u as usize].ty is .Fn(_)
+}
 
 pub fn has(set: [u32], u: u32) -> bool {
     for x in set {
@@ -76,7 +80,7 @@ pub fn block_decls(b: Body, blk: Id[Block], mut set: List[u32]) {
     for st in bl.stmts {
         match st {
             .Let(id, init) => {
-                if is_name(b, id) {
+                if is_name(b, id) || b.locals[id as usize].ty is .Fn(_) {
                     add(mut set, id)
                 }
                 if init is Some(x) {
@@ -108,10 +112,11 @@ fn expr_decls(b: Body, e: Id[Expr], mut set: List[u32]) {
     }
 }
 
-/// The names `st` binds: a `str` local declared, or assigned as a whole.
+/// The names `st` binds: a `str` local declared, or assigned as a whole,
+/// or a closure declared.
 pub fn stmt_binds(b: Body, st: Stmt, mut set: List[u32]) {
     match st {
-        .Let(id, _) => if is_name(b, id) { add(mut set, id) },
+        .Let(id, _) => if is_name(b, id) || b.locals[id as usize].ty is .Fn(_) { add(mut set, id) },
         .Assign(p, _) => {
             if p.root is .Local(l) {
                 if p.path.is_empty() && is_name(b, l) {

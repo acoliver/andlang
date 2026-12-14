@@ -13,6 +13,8 @@ import self.og_live.{is_name}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_values.{literal_only, default_value, put}
 import self.og_match.{view_reads}
+import self.og_closure.{call_closure}
+import self.og_flow.{Dest}
 
 /// Stores the value of `e` to `a`. A fresh local takes a struct, tuple
 /// or variant part by part, so its parts may be computed.
@@ -170,6 +172,10 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
                 }
                 if text {
                     return Err("a formatted value computed after a `String` place".to_string())
+                }
+                if x.kind is .CallValue(c, args) {
+                    call_closure(g, src, mut f, b, c, args, Dest.Drop, mut code)?
+                    continue
                 }
                 const value = expr(g, src, mut f, b, e, false)?
                 flush(mut f, mut code)
