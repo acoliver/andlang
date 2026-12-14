@@ -219,5 +219,14 @@ theories/OgPairFields.v
 theories/OgPairFieldsBad.v
 theories/OgPairBranchGap.v
 theories/OgPairBranchGapBad.v
+theories/OgPairJoin.v
+theories/OgPairJoinBad.v
+theories/OgPairBackEdge.v
+theories/OgPairBackEdgeBad.v
+theories/OgPairArgument.v
+theories/OgPairArgumentBad.v
+theories/OgPairArgumentTake.v
+theories/OgPairArgumentTakeBad.v
+theories/OgPairReceiver.v
 theories/OgRuns.v
 theories/OgRejected.v

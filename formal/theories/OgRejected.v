@@ -9,7 +9,8 @@
 From Stdlib Require Import List Arith Bool.
 From Core0 Require Import CallGraph GraphIndex GraphForward GraphClosure GraphCallback.
 From Core0 Require OgMoved OgBranchMoved OgLoopMoved
-  OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad.
+  OgPairReassignBad OgPairAliasBad OgPairFieldsBad OgPairBranchGapBad
+  OgPairJoinBad OgPairBackEdgeBad OgPairArgumentBad OgPairArgumentTakeBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -46,4 +47,18 @@ Example pair_fields :
 Proof. vm_compute. reflexivity. Qed.
 Example pair_branch_gap :
   only_at OgPairBranchGapBad.g OgPairBranchGapBad.own OgPairBranchGapBad.ph OgPairBranchGapBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_join :
+  only_at OgPairJoinBad.g OgPairJoinBad.own OgPairJoinBad.ph OgPairJoinBad.evidence 0 15 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_back_edge :
+  only_at OgPairBackEdgeBad.g OgPairBackEdgeBad.own OgPairBackEdgeBad.ph OgPairBackEdgeBad.evidence 0 15 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The argument computed while the earlier argument `a` is held: `rename(mut a)`
+   and `eat(take a)`. *)
+Example pair_argument :
+  only_at OgPairArgumentBad.g OgPairArgumentBad.own OgPairArgumentBad.ph OgPairArgumentBad.evidence 2 14 = true.
+Proof. vm_compute. reflexivity. Qed.
+Example pair_argument_take :
+  only_at OgPairArgumentTakeBad.g OgPairArgumentTakeBad.own OgPairArgumentTakeBad.ph OgPairArgumentTakeBad.evidence 2 13 = true.
 Proof. vm_compute. reflexivity. Qed.

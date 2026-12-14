@@ -1,0 +1,281 @@
+// Control flow in the ownership graph lowering (og_lower): blocks,
+// `if`, `match` on integers and `bool`s, `while`, and `for` over a range.
+// A branch's value goes to a destination: discarded, stored to a place,
+// or bound to a `str` name, so a view may come from either arm.
+import self.ir.{Expr, Block, Arm, Pat}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Boundary, Passing, Returns,
+    Job, Place as GPlace}
+import self.og_types.{shape, access}
+import self.og_facts.{clone_access}
+import self.og_live.{has, add, expr_uses, block_uses, block_decls}
+import self.og_lower.{Fn, statements, end_names, effect, expr, stand_in}
+import self.og_views.{store_into, name_bind, bare, fresh}
+
+/// Where a value goes: nowhere, a place (fresh: a new local), or a name.
+pub enum Dest {
+    Drop,
+    Store(Access, bool),
+    Name(u32),
+}
+
+fn clone_dest(d: Dest) -> Dest {
+    match d {
+        .Drop => Dest.Drop,
+        .Store(a, fresh) => Dest.Store(clone_access(a), fresh),
+        .Name(v) => Dest.Name(v),
+    }
+}
+
+/// Lowers `e` with its value sent to `d`; true if every path returned.
+pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Return(_) => return effect(g, src, mut f, b, e, mut code),
+        .If(c, t, els) => if_stmt(g, src, mut f, b, c, t, els, take d, mut code)?,
+        .Match(s, arms, _) => match_stmt(g, src, mut f, b, s, arms, take d, mut code)?,
+        .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, mut code)? is None),
+        _ => match take d {
+            .Drop => return effect(g, src, mut f, b, e, mut code),
+            .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,
+            .Name(v) => name_bind(g, src, mut f, b, v, e, mut code)?,
+        },
+    }
+    Ok(false)
+}
+
+/// A block inside a function: its own region, its statements, its value
+/// sent to `d`, then on to the next node. The PC of its final `FallTo`,
+/// or None if every path through it returned.
+fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, mut code: List[Node]) -> Result[usize?, String] {
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    if statements(g, src, mut f, b, blk, mut code)? {
+        return Ok(None)
+    }
+    ref bl = b.blocks.get(blk)
+    if bl.tail is Some(e) {
+        if deliver(g, src, mut f, b, take d, e, mut code)? {
+            return Ok(None)
+        }
+        var here = List[u32].new()
+        expr_uses(b, e, mut here)
+        end_names(here[..], f.live[..], mut code)
+    } else if !(d is .Drop) {
+        return Err("a branch without a value".to_string())
+    }
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    Ok(Some(at))
+}
+
+/// A `match` arm's body in a region of its own, like a block's.
+fn branch(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], take d: Dest, mut code: List[Node]) -> Result[usize?, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Block(blk) {
+        return inner_block(g, src, mut f, b, blk, take d, mut code)
+    }
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    if deliver(g, src, mut f, b, take d, e, mut code)? {
+        return Ok(None)
+    }
+    var here = List[u32].new()
+    expr_uses(b, e, mut here)
+    end_names(here[..], f.live[..], mut code)
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    Ok(Some(at))
+}
+
+/// `if c { t } else { e }`: a test of `c` into either block, both falling
+/// to the node after it, each sending its value to `d`.
+fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    var test = expr(g, src, mut f, b, c, true)?
+    bare(mut f, mut code)?
+    const at = code.len()
+    code.push(Node.Continue)
+    const then_end = inner_block(g, src, mut f, b, t, clone_dest(d), mut code)?
+    const no = code.len()
+    if els is Some(e) {
+        const _ = inner_block(g, src, mut f, b, e, take d, mut code)?
+    } else if !(d is .Drop) {
+        return Err("an `if` value without `else`".to_string())
+    }
+    const join = code.len()
+    code[at] = Node.Eval(take test, Sink.Test(at + 1, no))
+    if then_end is Some(k) {
+        code[k] = Node.FallTo(join)
+    }
+    Ok(())
+}
+
+/// `match s { arms }` over an integer or `bool`: each literal arm tests
+/// `s` against its literal, a wildcard arm runs unconditionally. The last
+/// arm runs when every earlier test failed, as the checked match is
+/// exhaustive. Guards and other patterns are refused.
+fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], arms: List[Arm], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    const scrut = scrutinee(g, src, mut f, b, s, mut code)?
+    var ends = List[usize].new()
+    for k in 0..arms.len() {
+        if arms[k].guard is Some(_) {
+            return Err("a match guard".to_string())
+        }
+        const value = pattern(arms[k].pat)?
+        if value is None || k + 1 == arms.len() {
+            if branch(g, src, mut f, b, arms[k].body, clone_dest(d), mut code)? is Some(e) {
+                ends.push(e)
+            }
+            break
+        }
+        const at = code.len()
+        code.push(Node.Continue)
+        if branch(g, src, mut f, b, arms[k].body, clone_dest(d), mut code)? is Some(e) {
+            ends.push(e)
+        }
+        var args = List[Argument].new()
+        args.push(Argument.Lend(clone_access(scrut)))
+        args.push(Argument.TakeLiteral(value.unwrap()))
+        const eq = int_op(mut f, Passing.ByTake)
+        code[at] = Node.Eval(Expression.Call(eq, args), Sink.Test(at + 1, code.len()))
+    }
+    const join = code.len()
+    for e in ends {
+        code[e] = Node.FallTo(join)
+    }
+    Ok(())
+}
+
+/// The place a `match` tests: its scrutinee's, or a fresh slot holding
+/// its value.
+fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], mut code: List[Node]) -> Result[Access, String] {
+    ref x = b.exprs.get(s)
+    if !(x.ty is .Int(_) || x.ty is .Bool) {
+        return Err("a match on a value that is not an integer or `bool`".to_string())
+    }
+    if place_in(b, s) is Some(p) {
+        const (a, _) = access(g, src, f.i, b, p)?
+        // Read it even if no arm compares it.
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Inspect(Atom.CopyInt(clone_access(a))), next))
+        return Ok(a)
+    }
+    const value = expr(g, src, mut f, b, s, true)?
+    bare(mut f, mut code)?
+    const slot = fresh(mut f, Tree.Int(()))
+    store_fresh(slot, take value, mut code)
+    Ok(Access.Owner(GPlace { slot, path: List.new() }))
+}
+
+/// The value an integer or `bool` pattern matches; None for a wildcard.
+fn pattern(p: Pat) -> Result[Tree[i64]?, String] {
+    match p {
+        .Wild => Ok(None),
+        .Bool(v) => Ok(Some(Tree.Int(if v { 1 } else { 0 }))),
+        .Int(w) => {
+            if !w.neg && w.mag > 9223372036854775807 {
+                return Err("an integer pattern above the largest `i64`".to_string())
+            }
+            Ok(Some(Tree.Int(w.to_bits() as! i64)))
+        },
+        _ => Err("this kind of pattern".to_string()),
+    }
+}
+
+/// The stand-in for an integer operation of a lent integer and one passed
+/// as `second`: equality, order, or an increment.
+fn int_op(mut f: Fn, second: Passing) -> usize {
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, Tree.Int(())))
+    params.push((second, Tree.Int(())))
+    stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+}
+
+/// Declares `slot` in the current region and stores `value` there.
+fn store_fresh(slot: usize, take value: Expression, mut code: List[Node]) {
+    const at = code.len()
+    code.push(Node.Declare(slot, at + 1))
+    code.push(Node.Eval(take value, Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), at + 2)))
+}
+
+/// Keeps live through every iteration each name from outside the loop
+/// that the loop reads; names declared in the body are fresh each time.
+/// Returns the names live after the loop, to restore.
+fn loop_names(mut f: Fn, b: Body, c: Id[Expr]?, body: Id[Block]) -> List[u32] {
+    var later = List[u32].new()
+    for u in f.live {
+        later.push(u)
+    }
+    var reads = List[u32].new()
+    if c is Some(x) {
+        expr_uses(b, x, mut reads)
+    }
+    block_uses(b, body, mut reads)
+    var decls = List[u32].new()
+    block_decls(b, body, mut decls)
+    for u in reads {
+        if !has(decls[..], u) {
+            add(mut f.live, u)
+        }
+    }
+    later
+}
+
+/// `while c { body }`: an iteration region whose head tests `c`, runs the
+/// body and continues, or leaves the region.
+pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    var test = expr(g, src, mut f, b, c, true)?
+    bare(mut f, mut code)?
+    const at = code.len()
+    code.push(Node.Continue)
+    const later = loop_names(mut f, b, Some(c), body)
+    const _ = inner_block(g, src, mut f, b, body, Dest.Drop, mut code)?
+    f.live = later
+    code.push(Node.Continue)
+    const exit = code.len()
+    code.push(Node.FallTo(exit + 1))
+    code[at] = Node.Eval(take test, Sink.Test(at + 1, exit))
+    Ok(())
+}
+
+/// `for v in lo..hi { body }`: `v` starts at `lo` and `hi` is kept in a
+/// fresh slot; an iteration region tests `v` against it, runs the body,
+/// steps `v` and continues. The bound's kind only changes how many
+/// iterations run, which the graph does not decide.
+pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, v: u32, lo: Id[Expr], hi: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    if !(shape(g, src, b.locals[v as usize].ty)? is .Int(_)) {
+        return Err("a `for` over a range that is not of integers".to_string())
+    }
+    const counter = GPlace { slot: v as usize, path: List.new() }
+    const first = expr(g, src, mut f, b, lo, true)?
+    bare(mut f, mut code)?
+    store_fresh(v as usize, take first, mut code)
+    const last = expr(g, src, mut f, b, hi, true)?
+    bare(mut f, mut code)?
+    const bound = fresh(mut f, Tree.Int(()))
+    store_fresh(bound, take last, mut code)
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    const at = code.len()
+    code.push(Node.Continue)
+    const later = loop_names(mut f, b, None, body)
+    const _ = inner_block(g, src, mut f, b, body, Dest.Drop, mut code)?
+    f.live = later
+    var step = List[Argument].new()
+    step.push(Argument.Lend(Access.Owner(GPlace { slot: v as usize, path: List.new() })))
+    step.push(Argument.TakeLiteral(Tree.Int(1)))
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Call(int_op(mut f, Passing.ByTake), step), Sink.Store(Access.Owner(counter), next)))
+    code.push(Node.Continue)
+    const exit = code.len()
+    code.push(Node.FallTo(exit + 1))
+    var test = List[Argument].new()
+    test.push(Argument.Lend(Access.Owner(GPlace { slot: v as usize, path: List.new() })))
+    test.push(Argument.Lend(Access.Owner(GPlace { slot: bound, path: List.new() })))
+    code[at] = Node.Eval(Expression.Call(int_op(mut f, Passing.ByBorrow), test), Sink.Test(at + 1, exit))
+    Ok(())
+}

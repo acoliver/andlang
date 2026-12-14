@@ -108,7 +108,18 @@ These choices fix the shape of the candidate.
   of its own that is never written, a copy aliases, and a read touches.
   Liveness only decides where each name ends. A misplaced end can reject
   a program but never admit one. A literal lent to a borrowed parameter
-  gets a temporary slot. Unsupported forms exit 3 with their name.
+  gets a temporary slot. A computed value lent to a borrowed parameter,
+  or a call followed by a lent operand, keeps source order. Its earlier
+  shared lends are held as child loans (`Borrow`). The value is computed
+  into a temporary under them, and the loans end after the node. This is
+  done only at a node's top, after no `mut`, moved or computed owned
+  argument (literals are allowed). Child loans are opened only where no
+  parameter is borrowed, because a child loan would shift a borrowed
+  parameter's index. `match`
+  on integers and `bool`s tests each literal arm in turn, and its last
+  arm stands on the checked match's exhaustiveness. `for` over a range
+  keeps its bound in a temporary. Unsupported forms exit 3 with their
+  name.
 
 ## Compare without granting permission
 

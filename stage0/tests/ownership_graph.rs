@@ -43,6 +43,16 @@ fn checked_in_oracles_are_fresh() {
         ("cases/ownership/fields.bad", "OgPairFieldsBad", "false"),
         ("cases/ownership/branch_gap.good", "OgPairBranchGap", "true"),
         ("cases/ownership/branch_gap.bad", "OgPairBranchGapBad", "false"),
+        ("cases/ownership/join.good", "OgPairJoin", "true"),
+        ("cases/ownership/join.bad", "OgPairJoinBad", "false"),
+        ("cases/ownership/back_edge.good", "OgPairBackEdge", "true"),
+        ("cases/ownership/back_edge.bad", "OgPairBackEdgeBad", "false"),
+        ("cases/ownership/argument.good", "OgPairArgument", "true"),
+        ("cases/ownership/argument.bad", "OgPairArgumentBad", "false"),
+        ("cases/ownership/argument_take.good", "OgPairArgumentTake", "true"),
+        ("cases/ownership/argument_take.bad", "OgPairArgumentTakeBad", "false"),
+        // receiver.bad is refused by elaboration (E0601) before the graph.
+        ("cases/ownership/receiver.good", "OgPairReceiver", "true"),
     ];
     for (source, theory, verdict) in oracles {
         let out = og(&root.join(format!("formal/{source}.and")));
@@ -62,9 +72,22 @@ fn checked_in_oracles_are_fresh() {
 fn unported_forms_are_refused() {
     let cases = [
         (
-            "match",
-            "fn main() {\n    var x = 1\n    match x {\n        1 => {\n            x = 2\n        },\n        _ => {},\n    }\n}\n",
-            "this kind of expression",
+            // A child loan would shift `Via 1`, so `rename(mut a)` would
+            // reach `other`: refused where parameters are borrowed.
+            "held_via",
+            "struct Named { name: String, id: i64 }\nfn name_len(x: Named, n: usize) -> usize { x.name.len() + n }\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\nfn probe(mut other: Named, mut a: Named) {\n    println(\"{name_len(a, rename(mut a))}\")\n}\nfn main() {\n    var other = Named { name: \"other\".to_string(), id: 1 }\n    var a = Named { name: \"abc\".to_string(), id: 2 }\n    probe(mut other, mut a)\n}\n",
+            "in a function with borrowed parameters",
+        ),
+        (
+            // println reads `s` after every part is evaluated.
+            "print_text",
+            "fn replace_text(mut s: String) -> i64 {\n    s = \"replacement\".to_string()\n    1\n}\nfn main() {\n    var s = \"abc\".to_string()\n    println(\"{s} {replace_text(mut s)}\")\n}\n",
+            "computed after a `String` place",
+        ),
+        (
+            "defer",
+            "fn main() {\n    var x = 1\n    defer {\n        x = 2\n    }\n}\n",
+            "this kind of statement",
         ),
         // The graph runs no destructors.
         (
