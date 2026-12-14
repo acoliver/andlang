@@ -676,5 +676,3 @@ pub fn oracle_file(g: Program, req: Request, ev: Evidence, accepted: bool) -> St
     out.push_str("Proof. vm_compute. reflexivity. Qed.\n")
     out
 }
-
-

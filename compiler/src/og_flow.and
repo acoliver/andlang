@@ -308,7 +308,6 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u
     Ok(Access.Owner(GPlace { slot, path: List.new() }))
 }
 
-
 /// The stand-in for an integer operation of a lent integer and one passed
 /// as `second`: equality, order, or an increment.
 pub fn int_op(mut f: Fn, second: Passing) -> usize {

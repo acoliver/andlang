@@ -547,7 +547,6 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
     }
 }
 
-
 /// A read of the place `e` names.
 fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
     const p = match place_in(b, e) {
@@ -914,7 +913,6 @@ fn same_descriptor(a: Descriptor, b: Descriptor) -> bool {
 }
 
 /// A value of shape `t`: zero integers and units.
-
 
 /// Whether function `f.i` has a parameter it borrows: such a parameter
 /// is reached by its index among the lexical grants (`Via`), which a

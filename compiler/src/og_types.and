@@ -353,7 +353,6 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
     Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
 }
 
-
 /// A list of `str` views, held as names (og_viewlist), never stored.
 fn held(g: Globals, t: Ty) -> bool {
     if g.list_elem(t) is Some(e) { e is .Str } else { false }
