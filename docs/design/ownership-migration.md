@@ -170,7 +170,12 @@ These choices fix the shape of the candidate.
   owned argument, unless it only reads or moves plain owned locals no
   other argument names, or the only earlier argument is a `mut` one and
   nothing it runs names that argument's local or any view, name,
-  reference, closure or pattern binding, or holds a block. A call with a
+  reference, closure or pattern binding, or holds a block. Two kinds of
+  view are exempt: a shared parameter's view is of the caller's place,
+  disjoint from every local and from any exclusive parameter grant, and a
+  frozen local (`og_frozen`, the element of a `for`) stands for a value
+  that cannot change during the call or that its loop's name protects
+  through the body, so reading it early reads the same value. A call with a
   built argument is also refused if any argument moves with `take` or
   lends `mut` a local another argument reads or moves anywhere in it,
   index included, as the graph does not see index reads.

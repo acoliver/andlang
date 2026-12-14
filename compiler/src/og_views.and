@@ -14,7 +14,7 @@ import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name}
-import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, crossed, alias_of}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, crossed, alias_of, slot_of}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_values.{literal_only, default_value, put}
@@ -558,7 +558,7 @@ pub fn plain_built(b: Body, e: Id[Expr], args: [CallArg]) -> bool {
 /// closure or pattern binding through which it could reach that place,
 /// and it contains no block. The `mut` lend protects that place alone,
 /// so computing the value before it or after it is the same.
-pub fn apart(g: Globals, b: Body, e: Id[Expr], first: CallArg) -> bool {
+pub fn apart(g: Globals, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
     var ls = List[u32].new()
     if !reach(b, e, mut ls) {
         return false
@@ -571,8 +571,18 @@ pub fn apart(g: Globals, b: Body, e: Id[Expr], first: CallArg) -> bool {
             }
         }
         ref l = b.locals[u as usize]
-        const viewing = l.ty is .Str || l.ty is .Fn(_) || l.ty is .Ref(_) || l.ty is .Slice(_)
-        if l.pattern || l.kind is .Ref(_) || viewing || is_view_list(g, l.ty) {
+        // A view held by a local might view the `mut` argument; a
+        // parameter's view is of the caller's place, disjoint from every
+        // local and, being shared, from any exclusive parameter grant.
+        const viewing = l.ty is .Str || l.ty is .Ref(_) || l.ty is .Slice(_)
+        const param = l.kind is .Param(_)
+        // A frozen local views only what cannot change during the call,
+        // or a place its loop's name protects through the whole body
+        // (og_frozen, og_foreach); reading it early reads the same value.
+        if slot_of(f.frozen, u) is Some(_) {
+            continue
+        }
+        if l.pattern || l.kind is .Ref(_) || l.ty is .Fn(_) || (viewing && !param) || is_view_list(g, l.ty) {
             return false
         }
     }
@@ -662,7 +672,7 @@ pub fn built_arg(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args
     if f.nest != 1 || nested {
         return Err("a built value passed inside an expression or after a nested call".to_string())
     }
-    const two_phase = after_mut && apart(g, b, e, args[0])
+    const two_phase = after_mut && apart(g, f, b, e, args[0])
     if pending && !plain_built(b, e, args) && !two_phase {
         return Err("a built value that computes, passed after a lent or owned argument".to_string())
     }

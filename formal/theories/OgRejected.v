@@ -17,7 +17,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgBuiltTakeBad OgBuiltTakeMethodBad OgBuiltTakeMoved
   OgFormatValueBad OgFormatCallBad OgBindingStoreBad OgBindingLendBad
   OgBindingLoopBad OgCopyTakeBad OgCopyUnitBad OgBindingValueBad OgDestructureBad
-  OgQuestionBad OgMatchViewBad OgQuestionTwiceBad.
+  OgQuestionBad OgMatchViewBad OgQuestionTwiceBad OgFrozenPushBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -239,4 +239,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A second `r?` moves `r`, which the first consumed. *)
 Example question_twice :
   only_at OgQuestionTwiceBad.g OgQuestionTwiceBad.own OgQuestionTwiceBad.ph OgQuestionTwiceBad.evidence 1 50 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* Elements of `out` are pushed to `out` while the loop's name watches it. *)
+Example frozen_push :
+  only_at OgFrozenPushBad.g OgFrozenPushBad.own OgFrozenPushBad.ph OgFrozenPushBad.evidence 0 15 = true.
 Proof. vm_compute. reflexivity. Qed.

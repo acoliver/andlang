@@ -94,6 +94,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_question_bad", "OgQuestionBad", "false"),
     ("oracle/og_match_view_bad", "OgMatchViewBad", "false"),
     ("oracle/og_question_twice_bad", "OgQuestionTwiceBad", "false"),
+    ("oracle/og_frozen_push", "OgFrozenPush", "true"),
+    ("oracle/og_frozen_push_bad", "OgFrozenPushBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

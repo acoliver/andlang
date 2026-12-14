@@ -318,6 +318,8 @@ theories/OgQuestion.v
 theories/OgQuestionBad.v
 theories/OgMatchViewBad.v
 theories/OgQuestionTwiceBad.v
+theories/OgFrozenPush.v
+theories/OgFrozenPushBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
