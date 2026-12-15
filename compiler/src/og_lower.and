@@ -45,7 +45,8 @@ import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
-import self.og_apart.{hoist_ok}
+import self.og_apart.{hoist_ok, copy_hoist}
+import self.og_adapt.{adapted, matched}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
@@ -53,7 +54,7 @@ import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -673,6 +674,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
         Some(k) => k,
         None => library(g, src, mut f, callee)?,
     }
+    matched(g, callee, args[..])?
     f.nest += 1
     var out = List[Argument].new()
     var nested = false
@@ -701,6 +703,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
             },
             .Borrow(e) if literal(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
             .Borrow(e) if element_copy(g, src, f, b, e) => element_lend(g, src, mut f, b, e, mut lends, held_back || nested)?,
+            .Borrow(e) if held_back && !nested && copy_hoist(g, src, f, b, callee, e, args[..], out.len()) => copy_lend(g, src, mut f, b, e)?,
             _ => argument(g, src, mut f, b, a)?,
         }
         // The machine reserves every lent argument before it evaluates
@@ -709,24 +712,15 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
         if arg is .Lend(_) && nested {
             return Err("a lent argument after a nested call".to_string())
         }
-        match arg {
-            .Lend(acc) => {
-                if a is .Mut(_, _) {
-                    held_back = true
-                } else {
-                    lends.push(clone_access(acc))
-                }
-            },
-            .TakeMove(_) => {
-                held_back = true
-            },
-            _ => {},
+        if arg is .Lend(acc) && !(a is .Mut(_, _)) {
+            lends.push(clone_access(acc))
         }
+        held_back = held_back || arg is .TakeMove(_) || (arg is .Lend(_) && a is .Mut(_, _))
         nested = nested || arg is .TakeExpr(_)
         out.push(take arg)
     }
     f.nest -= 1
-    Ok(Expression.Call(k, out))
+    Ok(Expression.Call(adapted(g, src, mut f, b, callee, k, args[..])?, out))
 }
 
 /// A literal temporary lent to `callee`. The source destroys it at the end

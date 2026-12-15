@@ -6,31 +6,39 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `d1e319e3be6dbf966d554cffa9c33e20e3edc3d9` on
-2026-12-15. The delta from `b9df9ba` adds matching a copied enum element
-and storing a struct element. The rebuilt compiler reproduced all four
-new Rocq graphs byte for byte. The copied-element guard in the upstream
-ownership test was refused with status 3, the expected reason and no graph.
+Upstream tested through `ca43b8a1cc0987c97b8aa67d4e252dc96c67e068` on
+2026-12-15. The delta from `d1e319e` covers lending a scalar copy after a
+mutable receiver and lending a list element to a function. The rebuilt
+compiler reproduced all six new graphs byte for byte. For the mismatched
+trait receiver, `og` returned status 3 with the expected reason and no graph.
 
-The compare mode runs the four new verdicts through the extracted Lean
-validator and replays their proofs over Std in isolated environments.
-For the two invalid programs it also checks a manual port of
-`OgRejected.only_at` against the original examples. In frame 0 the moved
-list fails at PC 8 and the store under a live view fails at PC 18. Both
-provers reject the next PC as an explanation. These are concrete graph
-checks. Neither general lowering correctness nor equivalence of the
-translation follows from them. No new audit command was introduced.
+The compare mode checks two accepting graphs (`OgCopyLend` and
+`OgElementArg`) and four refusals. It replays the new verdict proofs over
+Std in isolated Lean environments. For each refusal, Rocq and Lean also
+check the exact failing location and rule out the next program point.
+
+| Rejected graph | Frame | Program point | Reason |
+| --- | ---: | ---: | --- |
+| OgCopyLendBad | 1 | 10 | Read a field after moving its owner |
+| OgCopyArrayBad | 2 | 15 | Mutate an array lent to an earlier argument |
+| OgCopyViewBad | 1 | 9 | Move a list while the call borrows an element for its result |
+| OgElementArgBad | 1 | 17 | Mutably lend an element while its text is viewed |
+
+The self-hosted compiler's `emit-c` command still accepts `og_copy_view_bad`
+([#217](https://github.com/acoliver/andlang/issues/217)). It rejects the other
+three negative inputs. Agreement on the generated graphs does not establish
+compiler acceptance parity, general lowering correctness or equivalence of
+the manual `OgRejected.only_at` translation. This delta adds no audit commands.
 
 | Reference | Evidence on this branch | Scope still open |
 | --- | --- | --- |
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 189 graphs, 6,726 rows and 33,525 slot readiness checks. Lean proved and executed 87 accepting and 102 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 195 graphs, 6,904 rows and 34,183 slot readiness checks. Lean proved and executed 89 accepting and 106 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
-Four negative
-controls failed as intended. See [the Lean runbook](lean/README.md) and
+Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
 [the solver runbook](z3/README.md) for the trust boundaries.
 
 ## Reproduce
@@ -63,7 +71,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 403 sources and 88 audit
+At this upstream revision the manifest contains 409 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

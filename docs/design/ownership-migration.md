@@ -170,6 +170,18 @@ These choices fix the shape of the candidate.
   opaque leaf like a list. A slice parameter is a borrowed parameter of
   an opaque leaf, like `str`; the caller lends the list or array a slice
   with literal bounds is of.
+- An element of a struct, enum or other non-copy type lent, shared or
+  `mut`, to a function taking it: the graph lends the list, the leaf the
+  element stands for, so the call is of a stand-in whose parameter there
+  is that leaf, with the callee's other parameters and result
+  (`og_adapt.adapted`). The callee is checked with its own parameters;
+  the caller lends it the whole list, more than the element. Not for a
+  call whose result is scoped, whose view would be of the element, nor
+  for an element whose type is not the parameter's. Any call whose
+  arguments are not of the kinds of its resolved function's parameter
+  modes is refused (`og_adapt.matched`): an implementation whose
+  receiver is shared where its trait's is `mut` would otherwise be lent
+  by the implementation's mode.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
@@ -238,6 +250,18 @@ These choices fix the shape of the candidate.
   built argument is also refused if any argument moves with `take` or
   lends `mut` a local another argument reads or moves anywhere in it,
   index included, as the graph does not see index reads.
+- A scalar place (an integer, `bool`, `char` or float) lent after a
+  `mut` argument, to a call whose result is not scoped, is copied into a
+  fresh temporary just before the call, and the copy is lent: such a
+  copy is passed by value ([own.param]). It is refused unless every
+  earlier argument is a lend of a place or a literal, and each earlier
+  `mut` one is a `mut self` receiver, whose exclusive borrow begins
+  after the arguments are evaluated (two-phase, [own.excl]), or apart
+  from the place as above (`og_apart.copy_hoist`, `og_views.copy_lend`).
+  An array, or an argument of a call whose result holds a borrow, is
+  lent by address, so its storage matters and it is lent in place; a
+  call with any scoped result (also `str` or a closure) is refused,
+  which is stricter.
 - A struct, tuple or variant built from literals only, passed to a
   `take` parameter, is a literal the callee takes (`TakeLiteral`); it
   owns nothing. An integer or `bool` computed by an operator or a

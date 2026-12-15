@@ -27,7 +27,16 @@ Definition lost (_ : unit) := GraphJoin.check 1 2 [GraphJoin.pending 1].
 LOCATIONS = {
     "runOgElementMatchBad": ("element_match", 0, 8),
     "runOgElementStoreBad": ("element_store", 0, 18),
+    "runOgCopyLendBad": ("copy_lend", 1, 10),
+    "runOgCopyArrayBad": ("copy_array", 2, 15),
+    "runOgCopyViewBad": ("copy_view", 1, 9),
+    "runOgElementArgBad": ("element_arg", 1, 17),
 }
+
+
+# These two upstream controls exercise in-place loans without a paired
+# accepting graph. Still require their refusal and exact failing node.
+NEGATIVE_ONLY = {"runOgCopyArrayBad", "runOgCopyViewBad"}
 
 
 def generate():
@@ -55,7 +64,7 @@ Proof. exact {n}.verdict. Qed.
 """)
     if len(expected) < 3 or set(list(expected.values())[2:]) != {"true", "false"}:
         raise ValueError("need both positive and negative graph controls")
-    for name in LOCATIONS:
+    for name in LOCATIONS.keys() - NEGATIVE_ONLY:
         if expected.get(name.removesuffix("Bad")) != "true":
             raise ValueError(f"missing positive counterpart for {name}")
     source.append('Extraction "trial.json" ' + " ".join(expected) + ".\n")

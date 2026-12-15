@@ -27,7 +27,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad
   OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad
   OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
-  OgElementLendBad OgElementMatchBad OgElementStoreBad.
+  OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
+  OgCopyArrayBad OgCopyViewBad OgElementArgBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -442,4 +443,22 @@ Proof. vm_compute. reflexivity. Qed.
 (* An element of `xs` is replaced while `n` views its text. *)
 Example element_store :
   only_at OgElementStoreBad.g OgElementStoreBad.own OgElementStoreBad.ph OgElementStoreBad.evidence 0 18 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A copy of `other.file` is read, for a call with a `mut` receiver,
+   after `other` has moved. *)
+Example copy_lend :
+  only_at OgCopyLendBad.g OgCopyLendBad.own OgCopyLendBad.ph OgCopyLendBad.evidence 1 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A later argument changes an array an earlier one lends in place. *)
+Example copy_array :
+  only_at OgCopyArrayBad.g OgCopyArrayBad.own OgCopyArrayBad.ph OgCopyArrayBad.evidence 2 15 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A later argument moves the list whose element an earlier one lends in
+   place to a call whose result borrows from it. *)
+Example copy_view :
+  only_at OgCopyViewBad.g OgCopyViewBad.own OgCopyViewBad.ph OgCopyViewBad.evidence 1 9 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An element is lent `mut` while `v` views its text. *)
+Example element_arg :
+  only_at OgElementArgBad.g OgElementArgBad.own OgElementArgBad.ph OgElementArgBad.evidence 1 17 = true.
 Proof. vm_compute. reflexivity. Qed.

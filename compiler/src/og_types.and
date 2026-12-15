@@ -361,7 +361,7 @@ fn held(g: Globals, t: Ty) -> bool {
 /// view comes from `self`, as the source requires; a function's may come
 /// from any borrowed parameter, which makes callers protect them all and
 /// is at least as strict as the origins the source declares.
-fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
+pub fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
     match t {
         .Str => Ok(Returns.View(Mode.Shared, Tree.Int(()), Origins.Default(method))),
         .Ref(r) => {
