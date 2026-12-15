@@ -1,26 +1,9 @@
-// Call numbering shared by the ownership graph and its diagnostic census.
+// Probe ownership lowering using the same call indices as lower_program.
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Node}
 import self.og_types.{descriptor}
-import self.og_lower.{new_fn, lower_one}
-
-/// Whether function `i` is lowered: a concrete user function with a body.
-fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
-    ref f = g.fns[i]
-    bodies[i] is Some(_) && !g.is_std(f.decl.file) && f.generics.is_empty() && f.inst is None
-}
-
-pub fn number_functions(g: Globals, bodies: List[Body?], mut index: List[usize?], mut order: List[usize]) {
-    for i in 0..g.fns.len() {
-        if included(g, bodies, i) {
-            index.push(Some(order.len()))
-            order.push(i)
-        } else {
-            index.push(None)
-        }
-    }
-}
+import self.og_lower.{number_functions, new_fn, lower_one}
 
 /// Probe bodies independently. Keep the production call indices, but
 /// discard partial code, loans, names and stand-ins even on failure.
@@ -34,10 +17,13 @@ pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
         ref info = g.fns[i]
         const file = info.decl.file
         const group = if g.module_label(src, file).as_str().starts_with("std:") { "std" } else { "user" }
+        // A numbered instance has a concrete body. Only skip instances
+        // outside the graph, such as library specializations.
+        const in_graph = index[i] is Some(_)
         const status = if bodies[i] is Some(b) {
-            if info.inst is Some(_) {
+            if !in_graph && info.inst is Some(_) {
                 "instance".to_string()
-            } else if !info.generics.is_empty() {
+            } else if !in_graph && !info.generics.is_empty() {
                 "template".to_string()
             } else if descriptor(g, src, i, b) is Err(why) {
                 // The first step of lower_one can refuse the signature
@@ -57,7 +43,7 @@ pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
         } else {
             "no body".to_string()
         }
-        const mode = if included(g, bodies, i) { "graph" } else { "outside" }
+        const mode = if in_graph { "graph" } else { "outside" }
         println("body\t{group}\t{mode}\t{i}\t{src.paths[file as usize]}\t{g.fn_ir_name(src, i)}\t{status}")
         record(mut counts, "{group}\t{mode}\t{status}")
     }

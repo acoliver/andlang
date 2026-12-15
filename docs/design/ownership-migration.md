@@ -198,6 +198,7 @@ indices. Only the first refusal per body is visible. A nested field type
 can dominate many unrelated functions. Rerun after each change. A
 `lowered` body still needs linking, evidence and validation. No graph is
 admitted by this command. `outside` includes prelude bodies probed in
-isolation. Templates, instances and declarations without bodies are
-counted separately and never credited as lowered. Library coverage is
+isolation. The census probes generic instances numbered by the graph
+like other concrete bodies. Templates, instances outside the graph and
+declarations without bodies get separate counts. Library coverage is
 limited to the prelude and modules loaded by the input.

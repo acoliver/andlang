@@ -172,3 +172,29 @@ fn census_continues_after_a_refusal_without_admitting_the_program() {
     assert!(report.ends_with(&format!("total\t{bodies}\n")));
     assert_eq!(og(&file).status.code(), Some(3));
 }
+
+#[test]
+fn census_probes_instances_numbered_by_the_graph() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("og_census_generic.and");
+    let source = "fn id[T](take x: T) -> T { x }\nfn main() { const n = id(42) }\n";
+    std::fs::write(&file, source).unwrap();
+    let out = Command::new(compiler())
+        .args(["og-census", "--error-format=short"])
+        .arg(&file)
+        .current_dir(fixtures::root())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert!(report.contains("count\t1\tuser\toutside\ttemplate\n"));
+    assert!(!report.contains("\tuser\tgraph\tinstance\n"));
+    // Follow production numbering, including on compilers predating instance lowering.
+    let graph = og(&file);
+    if graph.status.success() {
+        assert!(report.contains("count\t2\tuser\tgraph\tlowered\n"));
+    } else {
+        assert_eq!(graph.status.code(), Some(3));
+        assert!(report.contains("count\t1\tuser\toutside\tinstance\n"));
+        assert!(report.contains("\tmain\tblocked: a call of a function outside the graph"));
+    }
+}
