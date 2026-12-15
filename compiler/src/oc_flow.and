@@ -20,6 +20,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, binds}
+import self.oc_view.{end_views, close_views}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
 
 /// Whether `e` is control flow this module lowers.
@@ -112,13 +113,16 @@ pub fn label(mut cx: Cx) -> usize {
 /// The statements of `blk` and its tail delivered to `dest`.
 pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
-    for st in bl.stmts {
-        stmt(g, src, b, mut cx, st)?
+    for k in 0..bl.stmts.len() {
+        stmt(g, src, b, mut cx, bl.stmts[k])?
+        end_views(b, mut cx, blk, k + 1)
     }
     match bl.tail {
-        Some(t) => deliver(g, src, b, mut cx, t, take dest),
-        None => unit_to(mut cx, take dest),
+        Some(t) => deliver(g, src, b, mut cx, t, take dest)?,
+        None => unit_to(mut cx, take dest)?,
     }
+    close_views(mut cx)
+    Ok(())
 }
 
 /// Block `blk` as a region, then on to label `after`.
@@ -282,5 +286,6 @@ pub fn clone_dest(d: Dest) -> Dest {
         .Init(a) => Dest.Init(clone_access(a)),
         .Return => Dest.Return,
         .Name(n) => Dest.Name(n),
+        .View(h) => Dest.View(h),
     }
 }

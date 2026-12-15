@@ -29,7 +29,7 @@ import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn}
 import self.oc_flow.{is_control, control, contents}
-import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend}
+import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 
@@ -64,6 +64,9 @@ pub struct Cx {
     /// For each local that is a borrowing pattern binding, the part it
     /// borrows (oc_match).
     pub aliases: List[Access?]
+    /// The loans holding views that calls returned, innermost last, with
+    /// the name each is bound to (oc_view).
+    pub views: List[(usize, u32)]
 }
 
 /// A loop being built: its source id (None: a `while` condition, which
@@ -128,6 +131,9 @@ fn jumps(mut cx: Cx, op: Op) {
         .Assign(d, _) => if d is .Return {
             cx.live = false
         },
+        .ReturnView(_, _) => {
+            cx.live = false
+        },
         _ => {},
     }
 }
@@ -163,6 +169,7 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     param_origins(g, src, b, mut cx)?
     cx.depths = List.new()
     cx.aliases = List.new()
+    cx.views = List.new()
     for _ in 0..b.locals.len() {
         cx.depths.push(0)
         cx.aliases.push(None)
@@ -191,7 +198,14 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             if t is .Ref(_) || t is .Fn(_) {
                 return Err("oc: a `ref` or closure local (not yet)".to_string())
             }
-            add(mut cx, Op.Declare(u as usize))?
+            // Under a returned view's loan, itself a region the loan's end
+            // leaves, the local is declared where its own region begins.
+            if cx.views.is_empty() {
+                add(mut cx, Op.Declare(u as usize))?
+            } else {
+                const n = cx.scopes.len()
+                cx.scopes[n - 1].2.push(u as usize)
+            }
             if init is Some(e) {
                 deliver(g, src, b, mut cx, e, Dest.Init(owner(u as usize)))?
             }
@@ -310,6 +324,9 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     ref x = b.exprs.get(e)
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
+    }
+    if dest is .Return && x.ty is .Str {
+        return give_view(g, src, b, mut cx, e)
     }
     if x.kind is .Print(_, parts) {
         print_parts(g, src, b, mut cx, parts)?
@@ -567,10 +584,29 @@ fn moved(a: Access) -> Result[Rv, String] {
 /// A call of a function of the graph, or of a library function standing
 /// in for its signature.
 fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
-    ref sig = g.sigs[callee as usize]
-    if g.is_scoped_in(src, sig.ret) {
+    if g.is_scoped_in(src, g.sigs[callee as usize].ret) {
         return Err("oc: a call whose result borrows (not yet)".to_string())
     }
+    call_of(g, src, b, mut cx, e, callee, args)
+}
+
+/// A call of a function of the graph returning a view, which the caller
+/// holds (oc_view.bind).
+pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, args) => {
+            if !(g.sigs[callee as usize].ret is .Str) || cx.index[callee as usize] is None {
+                return Err("oc: a view from a function outside the graph (not yet)".to_string())
+            }
+            call_of(g, src, b, mut cx, e, callee, args)
+        },
+        _ => Err("oc: a view from this kind of call (not yet)".to_string()),
+    }
+}
+
+fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+    ref sig = g.sigs[callee as usize]
     for p in sig.params {
         if p.ty is .Ref(_) {
             return Err("oc: a call with a `ref` parameter (not yet)".to_string())

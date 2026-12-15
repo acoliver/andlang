@@ -12,16 +12,17 @@
 // A view of more than one place, as `if` may make, can be printed but not
 // lent.
 
-import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, LocalKind}
+import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, LocalKind, Block}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Mode, Passing}
+import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns}
 import self.og_rows.{access_eqb}
-import self.og_facts.{clone_access}
+import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
-import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, Pend, add, place_access}
+import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee}
+import self.oc_build.{Cx, Pend, add, place_access, view_call, stand}
+import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control}
 import self.oc_match.{shared_access}
 
@@ -31,6 +32,8 @@ pub enum Origin {
     Text,
     Param(Access),
     Place(Access),
+    /// The view a call returned, held as loan `h` (`Dest.View`).
+    Grant(usize),
 }
 
 /// Whether local `u` is a name: a `str` that cannot be reassigned.
@@ -78,6 +81,9 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
             if !is_name(b, w) {
                 return Err("oc: a view of a `str` that may be reassigned (not yet)".to_string())
             }
+            if granted(cx, w as usize) is Some(_) {
+                return Err("oc: a name for a view a call returned, named again (not yet)".to_string())
+            }
             const watched = all_places(cx, w as usize)?
             var k = 0
             while k < cx.origins[w as usize].len() {
@@ -107,7 +113,130 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
             note(mut cx, u, take o)
             Ok(())
         },
+        .Call(_, _) => returned(g, src, b, mut cx, u, e),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
+    }
+}
+
+/// Binds name `u` to the view call `e` returns: the call's result is a
+/// loan (CallGraph `BindView`), a region of its own, so it must begin
+/// and end in the region `u` is declared in, with nothing that leaves
+/// a region while it lasts (oc_flow refuses control flow under a held
+/// loan). It ends after the last statement that mentions `u` (end_views).
+fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    if cx.depths[u] != cx.scopes.len() {
+        return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
+    }
+    const before = cx.open.len()
+    const rv = view_call(g, src, b, mut cx, e)?
+    if cx.open.len() != before {
+        return Err("oc: a view call whose arguments are held (not yet)".to_string())
+    }
+    // A computed argument lives in a temporary the statement retires
+    // ([own.drop]), so a view derived from it may not outlive the
+    // statement (E0614). The result derives from every borrowed argument,
+    // so any one lent from a temporary is refused.
+    if rv is .Call(_, args) {
+        for x in args {
+            if x is .Lend(.Owner(q)) && q.slot >= cx.first_temp {
+                return Err("oc: a view a call returned that borrows a temporary".to_string())
+            }
+        }
+    }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.View(h), rv))?
+    cx.open.push(h)
+    cx.views.push((h, u as! u32))
+    note(mut cx, u, Origin.Grant(h))
+    Ok(())
+}
+
+/// The loan holding the view name `u` has, if a call returned it.
+fn granted(cx: Cx, u: usize) -> usize? {
+    for o in cx.origins[u] {
+        if o is .Grant(h) {
+            return Some(h)
+        }
+    }
+    None
+}
+
+/// After statement `next - 1` of block `blk`: ends each innermost loan
+/// holding a returned view whose name no later statement mentions. A
+/// path that has returned keeps the loan in the graph's dead code only.
+pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.open[cx.open.len() - 1] != h || mentioned(b, blk, next, u) {
+            return
+        }
+        cx.views.remove(cx.views.len() - 1)
+        cx.open.remove(cx.open.len() - 1)
+        cx.ops.push(Op.Release(h))
+    }
+}
+
+/// At the end of a block: ends the loans holding views bound in it,
+/// after its value is delivered.
+pub fn close_views(mut cx: Cx) {
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.depths[u as usize] != cx.scopes.len() || cx.open[cx.open.len() - 1] != h {
+            return
+        }
+        cx.views.remove(cx.views.len() - 1)
+        cx.open.remove(cx.open.len() - 1)
+        cx.ops.push(Op.Release(h))
+    }
+}
+
+fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
+    ref bl = b.blocks.get(blk)
+    var set = List[u32].new()
+    for k in next..bl.stmts.len() {
+        stmt_uses(b, bl.stmts[k], mut set)
+    }
+    if bl.tail is Some(t) && next <= bl.stmts.len() {
+        expr_uses(b, t, mut set)
+    }
+    for x in set {
+        if x == u {
+            return true
+        }
+    }
+    false
+}
+
+/// The `str` value `e` a function returns: a view of part `fs` of
+/// parameter `n`, lent shared by the caller (CallGraph `ReturnView`).
+pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    const o = match x.kind {
+        .Local(w) => {
+            if !is_name(b, w) || cx.origins[w as usize].len() != 1 {
+                return Err("oc: a returned view of more than one place (not yet)".to_string())
+            }
+            touch(b, mut cx, w)?
+            copy_origin(cx.origins[w as usize][0])
+        },
+        .Intrinsic(name, args) => {
+            if name != "StringAsStr" || args.len() != 1 {
+                return Err("oc: a view returned from a built-in ({name}) (not yet)".to_string())
+            }
+            match args[0] {
+                .Borrow(y) => of_place(g, src, b, mut cx, y)?,
+                _ => return Err("oc: a view".to_string()),
+            }
+        },
+        _ => return Err("oc: a view returned from this kind of expression (not yet)".to_string()),
+    }
+    match o {
+        .Param(a) => match a {
+            .Via(n, fs) => add(mut cx, Op.ReturnView(n, clone_path(fs))),
+            .Owner(_) => Err("oc: a view returned".to_string()),
+        },
+        _ => Err("oc: a view returned of other than a parameter (not yet)".to_string()),
     }
 }
 
@@ -158,6 +287,7 @@ fn copy_origin(o: Origin) -> Origin {
         .Text => Origin.Text,
         .Param(a) => Origin.Param(clone_access(a)),
         .Place(a) => Origin.Place(clone_access(a)),
+        .Grant(h) => Origin.Grant(h),
     }
 }
 
@@ -175,6 +305,7 @@ fn same(a: Origin, b: Origin) -> bool {
         .Text => b is .Text,
         .Param(x) => b is .Param(y) && access_eqb(x, y),
         .Place(x) => b is .Place(y) && access_eqb(x, y),
+        .Grant(h) => b is .Grant(k) && h == k,
     }
 }
 
@@ -202,6 +333,18 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
     if cx.origins[u as usize].is_empty() {
         return Err("oc: a view used before it is bound".to_string())
     }
+    // A returned view is read through its loan's grant, by a stand-in.
+    if granted(cx, u as usize) is Some(h) {
+        if cx.origins[u as usize].len() != 1 {
+            return Err("oc: a view of a call's result on some paths only (not yet)".to_string())
+        }
+        var ps = List[(Passing, Tree[()])].new()
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Unit(())), locals: List.new() })
+        var args = List[Arg].new()
+        args.push(Arg.Held(h))
+        return add(mut cx, Op.Assign(Dest.Discard, Rv.Call(Callee.Stand(k), args)))
+    }
     if all_places(cx, u as usize)? {
         add(mut cx, Op.Touch(u as usize))?
     }
@@ -221,6 +364,10 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
         .Param(a) | .Place(a) => {
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Lend(clone_access(a), Mode.Shared))
+        },
+        .Grant(h) => {
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            Ok(Pend.Ready(Arg.Held(h)))
         },
     }
 }

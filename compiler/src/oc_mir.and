@@ -12,7 +12,7 @@
 // or temporary slot through its owner. Positions count from the
 // function's own grants; the emitter adds the holds open at each point.
 
-import self.og_graph.{Tree, Access, Mode}
+import self.og_graph.{Tree, Access, Mode, Field}
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
 /// or a move out of an owned place.
@@ -56,6 +56,8 @@ pub enum Dest {
     /// The view the value is becomes the view named by this `str` local
     /// (oc_view); only a view is delivered here.
     Name(usize),
+    /// The view a call returns, held as loan `h` until `Release(h)`.
+    View(usize),
 }
 
 /// A region of the function: a block, whose storage it retires when left,
@@ -103,6 +105,8 @@ pub enum Op {
     /// Pattern binding `n`, an alias of the part its name watches, is
     /// read through that part here (oc_match); only liveness sees it.
     Use(usize),
+    /// Return the view of part `fs` of parameter `n`.
+    ReturnView(usize, List[Field]),
     /// Go to the first label if the integer leaf is nonzero, otherwise to
     /// the second. Both are reachable as far as ownership is concerned.
     Branch(Access, usize, usize),

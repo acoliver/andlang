@@ -352,6 +352,73 @@ fn unfaithful_bindings_are_refused() {
     }
 }
 
+/// Views functions return ([own.ref.return]): the callee returns a view
+/// of a part of a parameter lent shared, and the caller holds the result
+/// as a loan of the arguments it derives from until the last statement
+/// that mentions it. Each program is decided as `check` decides it.
+#[test]
+fn returned_view_pairs() {
+    for (name, source) in [
+        ("rview_move_live_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    eat(take d)\n    println(t)\n}\n"),
+        ("rview_move_after_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    show(t)\n    eat(take d)\n}\n"),
+        ("rview_lend_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    show(t)\n    const n = t.len()\n    println(\"{n}\")\n}\n"),
+        ("rview_method_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = d.name()\n    println(t)\n    d.title.clear()\n}\n"),
+        ("rview_two_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = title_of(d)\n    const u = title_of(e)\n    println(u)\n    println(t)\n    e.title.clear()\n    d.title.clear()\n}\n"),
+        ("rview_param_str_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = same(d.title.as_str())\n    println(t)\n    d.title.clear()\n}\n"),
+        ("rview_loop_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        println(t)\n        d.title.push_str(\"x\")\n        i = i + 1\n    }\n}\n"),
+        ("rview_in_param_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(t)\n    show(x.title.as_str())\n    d.body.push_str(\"y\")\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n"),
+        ("rview_named_owner_good", "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    const o = \"abc\".to_string()\n    const t = view(o)\n    println(t)\n}\n"),
+        ("rview_hard_good", "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var log = List[String].new()\n    const t = title_of(d)\n    log.push(t.to_string())\n    println(\"{t} {log.len()}\")\n    d.body.push_str(\"x\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Programs that change what a returned view still borrows: a write of the
+/// origin while the view is live, through a field, a method's `self`, a
+/// second origin, a loop or a block. [own.ref.return] keeps every
+/// derived-from argument borrowed while the result is used; the source
+/// checkers accept these (#217), and `rview_hard_bad` prints freed memory.
+/// The MIR rejects each.
+#[test]
+fn returned_view_writes_are_rejected() {
+    for (name, source) in [
+        ("rview_body_live_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.body.push_str(\"x\")\n    println(t)\n}\n"),
+        ("rview_method_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = d.name()\n    d.title.clear()\n    println(t)\n}\n"),
+        ("rview_two_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = title_of(d)\n    const u = title_of(e)\n    println(u)\n    e.title.clear()\n    d.title.clear()\n    println(t)\n}\n"),
+        ("rview_pick_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = pick(d.title.as_str(), e.title.as_str())\n    e.title.clear()\n    println(t)\n}\n"),
+        ("rview_loop_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        d.title.push_str(\"x\")\n        println(t)\n        i = i + 1\n    }\n}\n"),
+        ("rview_block_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const n = {\n        const t = title_of(d)\n        d.title.clear()\n        t.len()\n    }\n    println(\"{n}\")\n}\n"),
+        ("rview_in_param_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(x.title.as_str())\n    d.title.push_str(\"y\")\n    show(t)\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n"),
+        ("rview_hard_bad", "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.title.push_str(\"x\")\n    println(\"{t}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// A view a call returns derives from every borrowed argument, and a
+/// computed argument is a temporary the statement destroys ([own.drop]),
+/// so binding such a view is refused (status 3; `check` gives E0614),
+/// even where the callee returns a view of another argument.
+#[test]
+fn views_of_temporaries_are_refused() {
+    for (name, source) in [
+        ("rview_of_temporary", "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    const t = view(\"abc\".to_string())\n    println(t)\n}\n"),
+        ("rview_of_temporary_struct", "struct Doc { title: String, body: String }\nfn title(d: Doc) -> str { d.title.as_str() }\nfn main() {\n    const t = title(Doc { title: \"abc\".to_string(), body: \"xyz\".to_string() })\n    println(t)\n}\n"),
+        ("rview_of_unselected_temporary", "fn second(a: String, b: String) -> str { b.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = second(\"abc\".to_string(), s)\n    println(t)\n}\n"),
+        ("rview_of_temporary_receiver", "struct Doc { title: String }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\nfn mk() -> Doc { Doc { title: \"a\".to_string() } }\nfn main() {\n    const t = mk().name()\n    println(t)\n}\n"),
+        ("rview_of_temporary_from_view", "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = view(s)\n    const u = view(t.to_string())\n    println(u)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.
