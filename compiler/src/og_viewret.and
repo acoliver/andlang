@@ -8,6 +8,7 @@
 // elsewhere. The source prints after every part is evaluated, so no
 // part computed later may run while the graph has already ended the view
 // (og_format.print_parts refuses one).
+import self.core_lower.{kind_name}
 import self.ir.{Expr, ExprKind, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
@@ -17,6 +18,11 @@ import self.og_frozen.{faccess}
 import self.og_lower.{Fn, expr, lends_params}
 import self.og_views.{bare, lent_place}
 
+fn refused_view(k: ExprKind) -> Result[(), String] {
+    const kind = kind_name(k)
+    Err("a view returned from this kind of expression ({kind})".to_string())
+}
+
 /// The tail `e` of a function returning a view.
 pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(e)
@@ -25,9 +31,9 @@ pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mu
         // A `str` view: a `str` parameter, or `s.as_str()` of a part of one.
         _ if x.ty is .Str => match lent_place(b, e) {
             Some(p) => view_of(g, src, mut f, b, p, mut code),
-            None => Err("a view returned from this kind of expression".to_string()),
+            None => refused_view(x.kind),
         },
-        _ => Err("a view returned from this kind of expression".to_string()),
+        _ => refused_view(x.kind),
     }
 }
 

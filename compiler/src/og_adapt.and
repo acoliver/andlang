@@ -7,6 +7,7 @@
 // So is a call lending the view another call returns as that call's
 // first borrowed place (og_slice).
 
+import self.og_scoped.{str_scoped}
 import self.ir.{CallArg}
 import self.body.{Body}
 import self.types.{Ty}
@@ -54,6 +55,10 @@ pub fn adapted(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, k: usi
     var params = List[(Passing, Tree[()])].new()
     var any = false
     for i in 0..args.len() {
+        // A scoped parameter of a function of the graph (og_scoped).
+        if str_scoped(g, src, sig.params[i].mode, sig.params[i].ty) {
+            return Ok(k)
+        }
         var (m, t) = param_shape(g, src, sig.params[i].mode, sig.params[i].ty)?
         // A call's view lent as its call's first place (og_slice).
         if args[i] is .Borrow(e) {

@@ -45,6 +45,7 @@ import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed, foreign}
 import self.og_census.{lowered, refused}
+import self.core_lower.{kind_name}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
 import self.og_adapt.{adapted, matched}
@@ -627,7 +628,10 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
         },
         .Format(parts) => format_value(g, src, mut f, b, parts),
         .Match(_, _, _) | .If(_, _, _) if hoisted_value(f, e) is Some(v) => Ok(v),
-        _ => Err("this kind of expression".to_string()),
+        _ => {
+            const kind = kind_name(x.kind)
+            Err("this kind of expression ({kind})".to_string())
+        },
     }
 }
 
@@ -819,7 +823,10 @@ pub fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) 
             }
             Ok(Argument.TakeMove(gp))
         },
-        _ => Err("this kind of `take` argument".to_string()),
+        _ => {
+            const kind = kind_name(x.kind)
+            Err("this kind of `take` argument ({kind})".to_string())
+        },
     }
 }
 

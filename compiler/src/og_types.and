@@ -24,6 +24,7 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
 import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
+import self.og_scoped.{str_scoped, views_kept}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -300,8 +301,18 @@ pub fn passing(m: ParamMode) -> Passing {
 pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
-    for p in sig.params {
-        params.push(param_shape(g, src, p.mode, p.ty)?)
+    for k in 0..sig.params.len() {
+        ref p = sig.params[k]
+        // A scoped struct with `str` fields, each a borrowed leaf, in a
+        // function of the graph only (og_scoped); stand-ins for library
+        // functions use `param_shape`, which refuses it.
+        if str_scoped(g, src, p.mode, p.ty) && p.ty is .Struct(s) {
+            views_kept(g, b, k as! u32, p.ty)?
+            var seen = List[Ty].new()
+            params.push((passing(p.mode), fields_shape(g, src, s, 0, mut seen)?))
+        } else {
+            params.push(param_shape(g, src, p.mode, p.ty)?)
+        }
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {

@@ -166,7 +166,8 @@ These choices fix the shape of the candidate.
   a view of a local, name or list not declared in an enclosing block is
   refused (`og_scopes`). A function returning `str` returns a view of a
   parameter, like `ref T`. A `str` field or payload of a type that is
-  not scoped is a `ref(static) str`, an opaque leaf. A fixed array is an
+  not scoped is a `ref(static) str`, an opaque leaf (a `str` field of a
+  scoped parameter is not static, below, but never changes). A fixed array is an
   opaque leaf like a list. A slice parameter is a borrowed parameter of
   an opaque leaf, like `str`; the caller lends the list or array a slice
   with literal bounds is of.
@@ -264,6 +265,19 @@ These choices fix the shape of the candidate.
   of a place in the same call, whose loan or move would then come after
   the computed call (literals and calls already computed first are
   allowed).
+- A shared or `mut` parameter of a scoped struct whose scoped fields are
+  all `str`, such as the lexer's `mut self: Lexer`, of a function of the
+  graph (`og_scoped`): each `str` field is a borrowed leaf, as a `str`
+  parameter is, viewing text outside the call. That holds only while the
+  function never replaces the parameter whole or replaces or lends `mut`
+  one of its `str` fields, so such a function is refused. Lending the
+  parameter whole `mut` to another function of the graph is allowed, as
+  that function is under the same rule; a library stand-in never takes
+  such a parameter. No other value of a scoped type has a shape, so a
+  field's view cannot be stored anywhere else, and a value of a scoped
+  type held by a local, built or returned stays refused. `andlang
+  og-census` lowers each function it can on its own, standing in for the
+  rest, to measure coverage; it is never a verdict.
 - Raw pointers and host bindings: a raw pointer is a copy scalar
   (`og_types.shape_in`), and a foreign declaration of one of the
   runtime's functions, by its symbol and number of parameters in the
@@ -317,7 +331,8 @@ These choices fix the shape of the candidate.
   operand of an operator is a copy scalar like an integer one.
 - Static text parts: a `str` field or payload of a value that has a
   shape is `ref(static) str` (a non-static one is E0611 unless the type
-  is `scoped`, which the graph refuses), an integer leaf
+  is `scoped`, which the graph refuses but for some parameters, below),
+  an integer leaf
   (`og_types.part_shape`). A text literal set into such a part, in a
   value built from literals or part by part (`og_values.literal_part`,
   `og_views.build`, `og_views.partwise`), is that leaf's literal: it

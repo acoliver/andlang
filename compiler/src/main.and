@@ -199,6 +199,7 @@ import self.og_viewlist
 import self.og_views_ok
 import self.og_viewret
 import self.og_census
+import self.og_scoped
 import self.og_slice
 import self.og_ops
 import self.og_trust
