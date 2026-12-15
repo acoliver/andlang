@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgRefEarlyBad.v: in
+// `seed`, `n` follows two watched `ref` locals and is declared once,
+// before the first one's loans; `bad`'s `owned` has the same local number
+// and is still declared and retired at its block's end, while `escaped`
+// views it. Every compiler rejects it (E0614); so do the candidate and
+// Rocq's validate10.
+struct Item { kind: i64, name: String }
+
+struct Store { head: Item, count: i64 }
+
+fn item(s: Store, k: usize) -> ref Item {
+    s.head
+}
+
+fn seed(mut s: Store) -> i64 {
+    const z: usize = 0
+    const a = item(s, z)
+    println("{a.kind}")
+    const b = item(s, z)
+    println("{b.kind}")
+    const n: i64 = 1
+    n
+}
+
+fn bad(flag: bool, p: i64, q: i64, r: i64) {
+    const escaped = if flag {
+        const owned = "x".to_string()
+        owned.as_str()
+    } else {
+        ""
+    }
+    println("{escaped}")
+}
+
+fn main() {
+    var s = Store { head: Item { kind: 5, name: "hd".to_string() }, count: 0 }
+    println("{seed(mut s)}")
+    bad(true, 1, 2, 3)
+}

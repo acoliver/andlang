@@ -33,7 +33,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
   OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
-  OgCallViewHoldBad.
+  OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
+  OgRefUnreachedBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -309,11 +310,11 @@ Example never_call :
 Proof. vm_compute. reflexivity. Qed.
 (* `s.head` is written while `it`, a `ref` local viewing it, is still read. *)
 Example ref_watch :
-  only_at OgRefWatchBad.g OgRefWatchBad.own OgRefWatchBad.ph OgRefWatchBad.evidence 1 13 = true.
+  only_at OgRefWatchBad.g OgRefWatchBad.own OgRefWatchBad.ph OgRefWatchBad.evidence 1 14 = true.
 Proof. vm_compute. reflexivity. Qed.
 (* `it` borrows the whole argument `bag`; `bag.n` is written while it is read later. *)
 Example ref_wide :
-  only_at OgRefWideBad.g OgRefWideBad.own OgRefWideBad.ph OgRefWideBad.evidence 1 10 = true.
+  only_at OgRefWideBad.g OgRefWideBad.own OgRefWideBad.ph OgRefWideBad.evidence 1 11 = true.
 Proof. vm_compute. reflexivity. Qed.
 (* `q` is written while the binding `c`, read by a later argument, views it. *)
 Example apart_view :
@@ -534,4 +535,17 @@ Proof. vm_compute. reflexivity. Qed.
 (* A call's view of `p` and `q` holds `q` while a closure holds it `mut`. *)
 Example call_view_hold :
   only_at OgCallViewHoldBad.g OgCallViewHoldBad.own OgCallViewHoldBad.ph OgCallViewHoldBad.evidence 3 28 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `s.head` is written while `it` views it, after a later local's early declaration. *)
+Example ref_later :
+  only_at OgRefLaterBad.g OgRefLaterBad.own OgRefLaterBad.ph OgRefLaterBad.evidence 1 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `owned`, numbered like a local declared early in another function, is
+   still retired while `escaped` views it. *)
+Example ref_early :
+  only_at OgRefEarlyBad.g OgRefEarlyBad.own OgRefEarlyBad.ph OgRefEarlyBad.evidence 2 45 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The same after a function whose early-declared local is never reached. *)
+Example ref_unreached :
+  only_at OgRefUnreachedBad.g OgRefUnreachedBad.own OgRefUnreachedBad.ph OgRefUnreachedBad.evidence 2 33 = true.
 Proof. vm_compute. reflexivity. Qed.

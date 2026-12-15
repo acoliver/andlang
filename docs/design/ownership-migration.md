@@ -527,7 +527,13 @@ These choices fix the shape of the candidate.
   as a whole, as the borrow keeps it (7.6.2), until the end of the first
   statement of its block after which neither it nor any pattern, `ref`
   or scoped local declared in that block is live; the rest end after the
-  block's value, and a returning path leaves them as it unwinds. A block
+  block's value, and a returning path leaves them as it unwinds. A
+  loan's region must have no jobs when it ends, so the plain `let`
+  locals of the rest of the block are declared before the loans (once,
+  however many watched locals precede them), and
+  any other local or temporary declared under them in a region of its
+  own that the loans' end leaves first; the loans are also kept while
+  a local declared under them is live. A block
   with a `defer` is refused, as the defer runs after the loans end, as
   is a printed view under the loans (its `BindView` grant would be
   renumbered) and a `str` name as an origin; no frozen local may be

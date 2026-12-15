@@ -52,7 +52,7 @@ import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, un
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_never.{never_call, never_returns}
-import self.og_refs.{RefRegion, end_dead, end_block}
+import self.og_refs.{RefRegion, end_dead, end_block, declare_let}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
 import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, read_target, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
@@ -125,6 +125,7 @@ pub struct Fn {
     /// The block being lowered; watched locals' loans (og_refs).
     pub block: Id[Block]?
     pub refs: List[RefRegion]
+    pub early: List[u32]
 }
 
 /// A loop being lowered (og_loop): a `loop` with its id and the
@@ -198,7 +199,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, src, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), hoists: List.new(), block: None, refs: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, src, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), hoists: List.new(), block: None, refs: List.new(), early: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -236,6 +237,7 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
     var d = descriptor(g, src, f.i, b)?
     f.lit = None
     f.sources = List.new()
+    f.early = List.new()
     f.scopes = decl_scopes(b)
     var text = false
     for k in 0..b.locals.len() {
@@ -505,8 +507,7 @@ fn let_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, init: Id[Expr
         }
         return Ok(false)
     }
-    const next = code.len() + 1
-    code.push(Node.Declare(id as usize, next))
+    declare_let(mut f, id, mut code)
     if init is Some(e) {
         const slot = GPlace { slot: id as usize, path: List.new() }
         return deliver(g, src, mut f, b, Dest.Store(Access.Owner(slot), true), e, mut code)
