@@ -429,6 +429,10 @@ theories/OgStaticText.v
 theories/OgStaticTextBad.v
 theories/OgSliceBounds.v
 theories/OgSliceBoundsBad.v
+theories/OgCallView.v
+theories/OgCallViewBad.v
+theories/OgCallViewTwo.v
+theories/OgCallViewHoldBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

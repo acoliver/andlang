@@ -311,6 +311,22 @@ These choices fix the shape of the candidate.
   A `mut` or inclusive (`..=`) slice, or a bound that writes, moves or
   lends `mut`, is refused; an index in a bound or the base is checked as
   any place's is (it must be inert).
+- A call's view lent to a call (`og_slice`), as in
+  `walk(b.pats.get(id))`: `*c(args)` where `c` is a function of the
+  graph or a trusted library function (`og_trust`), resolved with the
+  arguments' modes (`og_adapt.matched`) and returning a shared `ref T`,
+  every borrowed argument is a place or a scalar and every other
+  argument a scalar computed by reads only. The view derives from the
+  call's borrowed arguments ([own.ref.return]), so each place among them
+  is lent shared through the outer call, the first as the argument and
+  the rest held as child loans, and each scalar is computed into a fresh
+  temporary first (a view of it has no other alias). The outer call is
+  of a stand-in whose parameter there has the shape of that first place
+  (`og_adapt.adapted`), as for a list element lent as its list, and is
+  refused if its result may borrow, since the view's other origins are
+  held only through the call. The inner call does not run in the graph:
+  a library call is trusted to return a view of its borrowed arguments,
+  and a function of the program is checked to return one (`ReturnView`).
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

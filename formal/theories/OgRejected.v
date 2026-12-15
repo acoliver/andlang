@@ -32,7 +32,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
   OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
-  OgTextIterBad OgStaticTextBad OgSliceBoundsBad.
+  OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
+  OgCallViewHoldBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -525,4 +526,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* A slice bound reads `xs` while a closure holds it `mut`. *)
 Example slice_bounds :
   only_at OgSliceBoundsBad.g OgSliceBoundsBad.own OgSliceBoundsBad.ph OgSliceBoundsBad.evidence 1 29 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A call's view of `pool` is lent while a closure holds `pool` `mut`. *)
+Example call_view :
+  only_at OgCallViewBad.g OgCallViewBad.own OgCallViewBad.ph OgCallViewBad.evidence 2 24 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A call's view of `p` and `q` holds `q` while a closure holds it `mut`. *)
+Example call_view_hold :
+  only_at OgCallViewHoldBad.g OgCallViewHoldBad.own OgCallViewHoldBad.ph OgCallViewHoldBad.evidence 3 28 = true.
 Proof. vm_compute. reflexivity. Qed.

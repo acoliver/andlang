@@ -4,6 +4,8 @@
 // whose parameter is that leaf (`adapted`), with the callee's other
 // parameters and result. The callee itself is checked with its own
 // parameters; the caller lends it more than the element, never less.
+// So is a call lending the view another call returns as that call's
+// first borrowed place (og_slice).
 
 import self.ir.{CallArg}
 import self.body.{Body}
@@ -16,6 +18,7 @@ import self.og_facts.{clone_ty}
 import self.og_frozen.{collapses}
 import self.og_lower.{Fn, stand_in}
 import self.og_views.{lent_place, element_copy}
+import self.og_slice.{view_base}
 
 /// Refuses a call whose arguments are not of the kinds of its resolved
 /// function's parameters: the graph lends by the parameter's mode, so
@@ -52,6 +55,14 @@ pub fn adapted(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, k: usi
     var any = false
     for i in 0..args.len() {
         var (m, t) = param_shape(g, src, sig.params[i].mode, sig.params[i].ty)?
+        // A call's view lent as its call's first place (og_slice).
+        if args[i] is .Borrow(e) {
+            if view_base(g, src, f, b, e) is Some(bt) {
+                const (_, base) = param_shape(g, src, sig.params[i].mode, bt)?
+                t = base
+                any = true
+            }
+        }
         if !(t is .Int(_)) && lends_element(g, src, f, b, args[i]) {
             // Its own type, not only its shape, is the parameter's.
             if arg_ty(g, b, args[i]) != sig.params[i].ty {
