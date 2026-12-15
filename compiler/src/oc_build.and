@@ -23,14 +23,15 @@ import self.globals.{Globals, Sources, SigParam}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, access, param_shape, field_path, leaves}
+import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
-import self.og_values.{literal_value}
+import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn}
 import self.oc_flow.{is_control, control, contents}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend}
 import self.oc_live.{end_names}
+import self.oc_match.{shared_access, binds}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -60,6 +61,9 @@ pub struct Cx {
     pub origins: List[List[Origin]]
     /// For each local, how many regions enclose its declaration.
     pub depths: List[usize]
+    /// For each local that is a borrowing pattern binding, the part it
+    /// borrows (oc_match).
+    pub aliases: List[Access?]
 }
 
 /// A loop being built: its source id (None: a `while` condition, which
@@ -158,8 +162,10 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.targets = List.new()
     param_origins(g, src, b, mut cx)?
     cx.depths = List.new()
+    cx.aliases = List.new()
     for _ in 0..b.locals.len() {
         cx.depths.push(0)
+        cx.aliases.push(None)
     }
     open_scope(mut cx)
     contents(g, src, b, mut cx, root, Dest.Return)?
@@ -284,12 +290,16 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         return Err("oc: a printed text computed by an expression (not yet)".to_string())
     }
     const p = place_in(b, viewed(b, e)).unwrap()
-    const (a, _) = place_access(g, src, b, cx, p)?
-    const h = cx.holds
-    cx.holds += 1
-    add(mut cx, Op.Hold(h, Mode.Shared, a, false))?
-    cx.open.push(h)
+    const (a, _) = shared_access(g, src, b, mut cx, p)?
+    hold(mut cx, Mode.Shared, take a, false)?
     Ok(())
+}
+
+/// Reads place `a` whole: a shared loan of it begins and ends at once.
+pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
+    const before = cx.open.len()
+    hold(mut cx, Mode.Shared, take a, false)?
+    release_to(mut cx, before)
 }
 
 /// Evaluates `e` and puts its value at `dest`.
@@ -305,7 +315,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         print_parts(g, src, b, mut cx, parts)?
         return unit_to(mut cx, take dest)
     }
-    if x.kind is .Struct(_, _) {
+    if x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _) {
         const lit = literal_value(g, src, b, e)?
         if lit is Some(v) {
             add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))?
@@ -382,6 +392,29 @@ fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take
             }
             Ok(())
         },
+        .Tuple(parts) => {
+            for i in 0..parts.len() {
+                var path = List[Field].new()
+                index_path(i, parts.len(), mut path)
+                deliver(g, src, b, mut cx, parts[i], Dest.Init(extend(base, path)))?
+            }
+            Ok(())
+        },
+        // The graph keeps every variant's payload apart: the value starts
+        // as the literal with this variant's tag and zero payloads, and
+        // this variant's fields are then built in place.
+        .Variant(en, v, fields) => {
+            var tag = List[Field].new()
+            tag.push(Field.Fst)
+            const skeleton = put(default_value(shape(g, src, sx.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
+            add(mut cx, Op.Assign(Dest.Init(clone_access(base)), Rv.Use(Value.Lit(skeleton))))?
+            for (fi, fe) in fields {
+                var path = List[Field].new()
+                variant_path(g, en, v, fi, mut path)
+                deliver(g, src, b, mut cx, fe, Dest.Init(extend(base, path)))?
+            }
+            Ok(())
+        },
         _ => Err("oc: a struct".to_string()),
     }
 }
@@ -447,7 +480,16 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             Some(v) => Ok(Rv.Use(Value.Lit(v))),
             None => Err("oc: a literal".to_string()),
         },
-        .Local(_) | .Field(_, _) => read(g, src, b, cx, e),
+        .Local(_) | .Field(_, _) => read(g, src, b, mut cx, e),
+        // `s is P` without bindings reads `s` and makes a `bool`.
+        .Is(s, pat, moves) => {
+            if moves || binds(pat) {
+                return Err("oc: an `is` test that binds or moves, outside an `if` (not yet)".to_string())
+            }
+            var wrapped = List[CallArg].new()
+            wrapped.push(CallArg.Borrow(s))
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
         .Take(p) => {
             const (a, _) = place_access(g, src, b, cx, p)?
             moved(a)
@@ -499,12 +541,13 @@ fn operand_arg(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> CallArg {
 }
 
 /// A read of a place: an integer leaf is copied, a non-copy value moved.
-fn read(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
         None => return Err("oc: a read of a non-place".to_string()),
     }
-    const (a, ty) = place_access(g, src, b, cx, p)?
+    // A move out of a pattern binding's part is refused by `access`.
+    const (a, ty) = if g.ir_is_copy(src, b.exprs.get(e).ty) { shared_access(g, src, b, mut cx, p)? } else { place_access(g, src, b, cx, p)? }
     if g.ir_is_copy(src, ty) {
         if shape(g, src, ty)? is .Int(_) {
             return Ok(Rv.Use(Value.Copy(a)))
@@ -797,7 +840,7 @@ fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List
     }
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()
-        const (acc, ty) = place_access(g, src, b, cx, p)?
+        const (acc, ty) = shared_access(g, src, b, mut cx, p)?
         const s = shape(g, src, ty)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
@@ -859,7 +902,7 @@ fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
     const t = temp(mut cx, clone_ty(s))
     if plain_place(g, src, b, e, true) {
         const p = place_in(b, e).unwrap()
-        const (acc, _) = place_access(g, src, b, cx, p)?
+        const (acc, _) = shared_access(g, src, b, mut cx, p)?
         var paths = List[List[Field]].new()
         leaves(s, List[Field].new()[..], mut paths)
         for path in paths {

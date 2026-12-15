@@ -299,6 +299,59 @@ fn receiver_pairs() {
     }
 }
 
+/// Patterns (oc_match): each arm tests, then binds. A binding of an
+/// owned place borrows the part under a watching name until its last use;
+/// a temporary or `match take` scrutinee gives its parts to the bindings;
+/// a matched place is read whole. Each program is decided as the
+/// self-hosted `check` decides it (stage0 accepts the three that assign
+/// the matched place while a binding still borrows it).
+#[test]
+fn pattern_pairs() {
+    for (name, source) in [
+        ("pat_var_owned_good", "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    match take x {\n        E.A(var s) => {\n            s.push_str(\"y\")\n            println(s)\n        },\n        E.B => {},\n    }\n}\n"),
+        ("pat_build_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const s = \"a\".to_string()\n    const x = Shape.Named(take s, 1)\n    const y = Shape.Dot\n    const t = (1, \"b\".to_string())\n    see(t.1)\n}\n"),
+        ("pat_build_moved_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const s = \"a\".to_string()\n    const x = Shape.Named(take s, 1)\n    see(s)\n}\n"),
+        ("pat_borrow_dead_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, k) => {\n            see(n)\n            x = Shape.Dot\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_borrow_write_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, k) => {\n            x = Shape.Dot\n            see(n)\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_copy_bind_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(_, k) => {\n            x = Shape.Dot\n            println(\"{k}\")\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_if_is_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    if x is Shape.Named(n, _) {\n        see(n)\n    }\n    x = Shape.Dot\n}\n"),
+        ("pat_if_is_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    if x is Shape.Named(n, _) {\n        x = Shape.Dot\n        see(n)\n    }\n}\n"),
+        ("pat_is_moved_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    eat_shape(take x)\n    if x is Shape.Dot {\n        println(\"d\")\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n"),
+        ("pat_is_test_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const d = x is Shape.Dot\n    println(\"{d}\")\n}\n"),
+        ("pat_loop_bind_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    var i = 0\n    while i < 2 {\n        match x {\n            Shape.Named(n, _) => {\n                see(n)\n                eat_shape(take x)\n                see(n)\n            },\n            _ => {},\n        }\n        i = i + 1\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n"),
+        ("pat_moved_scrut_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const y = take x\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n"),
+        ("pat_nested_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    var y = mk()\n    match x {\n        Shape.Named(n, _) => match y {\n            Shape.Named(m, _) => {\n                y = Shape.Dot\n                see(m)\n            },\n            _ => {},\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_take_match_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        Shape.Pair(a, b) => {\n            eat(take a)\n            see(b)\n        },\n        Shape.Dot => {},\n    }\n}\n"),
+        ("pat_take_then_use_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        _ => {},\n    }\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n"),
+        ("pat_temp_scrut_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    match mk() {\n        Shape.Named(n, k) => eat(take n),\n        _ => {},\n    }\n}\n"),
+        ("pat_value_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const k = match x {\n        Shape.Named(n, k) => k,\n        Shape.Pair(_, _) => 2,\n        Shape.Dot => 0,\n    }\n    println(\"{k}\")\n}\n"),
+        ("pat_view_of_binding_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, _) => {\n            const v = n.as_str()\n            x = Shape.Dot\n            println(v)\n        },\n        _ => {},\n    }\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Pattern bindings the source rejects whatever follows them are refused
+/// (status 3): a `var` binding of a borrowed place (E0531), and an unused
+/// view of a binding the arm owns (E0614), which liveness alone would end
+/// before the arm does.
+#[test]
+fn unfaithful_bindings_are_refused() {
+    for (name, source) in [
+        ("pat_var_of_place", "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    if x is E.A(var s) { println(s) }\n}\n"),
+        ("pat_var_of_param", "enum E { A(String), B }\nfn show(x: E) {\n    match x { E.A(var s) => println(s), _ => {} }\n}\nfn main() { show(E.A(\"x\".to_string())) }\n"),
+        ("pat_view_escapes_arm", "enum E { A(String) }\nfn main() {\n    const v = match E.A(\"x\".to_string()) {\n        E.A(s) => s.as_str(),\n    }\n}\n"),
+        ("pat_view_escapes_take_arm", "enum E { A(String) }\nfn main() {\n    var x = E.A(\"x\".to_string())\n    const v = match take x {\n        E.A(s) => s.as_str(),\n    }\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.

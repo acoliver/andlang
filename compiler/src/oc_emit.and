@@ -44,7 +44,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     var cx = Cx {
         i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(),
     }
     var functions = List[(Descriptor, usize)].new()
     var recv = List[(usize, Access, usize)].new()
@@ -139,7 +139,7 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
 
 fn node_count(op: Op) -> usize {
     match op {
-        .Label(_) => 0,
+        .Label(_) | .Use(_) => 0,
         .Release(_) => 2,
         _ => 1,
     }
@@ -173,6 +173,7 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
         .Alias(n, m) => code.push(Node.Perform(Job.Alias(n, m), next)),
         .Touch(n) => code.push(Node.Perform(Job.Touch(n), next)),
         .End(n) => code.push(Node.Perform(Job.Last(n), next)),
+        .Use(_) => {},
         .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open.len()))), Sink.Test(labels[yes], labels[no]))),
         .Declare(s) => code.push(Node.Declare(s, next)),
         // A reservation is a shared hold (oc_build.flush).
@@ -305,6 +306,7 @@ fn op_text(op: Op) -> String {
         .Alias(n, m) => "alias n{n} = n{m}".to_string(),
         .Touch(n) => "touch n{n}".to_string(),
         .End(n) => "end n{n}".to_string(),
+        .Use(n) => "use n{n}".to_string(),
         .Branch(a, yes, no) => {
             const t = access_text(a)
             "branch {t} L{yes} L{no}".to_string()

@@ -100,6 +100,9 @@ pub enum Op {
     Touch(usize),
     /// The view named `n` is no longer used (oc_live places these).
     End(usize),
+    /// Pattern binding `n`, an alias of the part its name watches, is
+    /// read through that part here (oc_match); only liveness sees it.
+    Use(usize),
     /// Go to the first label if the integer leaf is nonzero, otherwise to
     /// the second. Both are reachable as far as ownership is concerned.
     Branch(Access, usize, usize),

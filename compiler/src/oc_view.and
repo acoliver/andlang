@@ -23,6 +23,7 @@ import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, Pend, add, place_access}
 import self.oc_flow.{is_control, control}
+import self.oc_match.{shared_access}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -98,7 +99,7 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
                 .Borrow(y) => y,
                 _ => return Err("oc: a view".to_string()),
             }
-            const o = of_place(g, src, b, cx, y)?
+            const o = of_place(g, src, b, mut cx, y)?
             outlives(b, cx, u, o)?
             if o is .Place(a) {
                 add(mut cx, Op.Watch(u, clone_access(a)))?
@@ -112,7 +113,7 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
 
 /// The origin of `p.as_str()`: an owned place, or a part of a parameter
 /// borrowed shared.
-fn of_place(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
+fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
     const p = match place_in(b, y) {
         Some(p) => p,
         None => return Err("oc: a view of a computed `String` (not yet)".to_string()),
@@ -122,7 +123,7 @@ fn of_place(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Or
             return Err("oc: a view of an indexed or dereferenced place (not yet)".to_string())
         }
     }
-    const (a, t) = place_access(g, src, b, cx, p)?
+    const (a, t) = shared_access(g, src, b, mut cx, p)?
     if !(t is .String) {
         return Err("oc: a view of a part that is not a `String` (not yet)".to_string())
     }
