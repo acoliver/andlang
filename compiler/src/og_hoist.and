@@ -21,25 +21,61 @@ pub fn head_branch(b: Body, e: Id[Expr]) -> Id[Expr]? {
 
 fn first_eval(b: Body, e: Id[Expr]) -> Id[Expr]? {
     ref x = b.exprs.get(e)
+    if x.kind is .Match(_, _, _) || x.kind is .If(_, _, _) {
+        return Some(e)
+    }
+    const n = next_head(b, e)?
+    first_eval(b, n)
+}
+
+/// `e` and what it evaluates first, in turn: through the first argument
+/// of a call, the left operand of an operator other than `&&` and `||`,
+/// or the operand of a conversion (`&&` and `||` evaluate their left
+/// operand themselves, og_logic). Work a call among them does before the
+/// node (a computed lend, og_lower.call) runs before anything else `e`
+/// evaluates, as the source runs it, given that the lowering refuses a
+/// lend after a nested call (og_lower.call, og_views.intrinsic) and
+/// sequences an operator's call before its later lent operands
+/// (og_ops.operator).
+pub fn heads(b: Body, e: Id[Expr]) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    var at: Id[Expr]? = Some(e)
+    while at is Some(h) {
+        out.push(h)
+        at = next_head(b, h)
+    }
+    out
+}
+
+fn next_head(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
     match x.kind {
-        .Match(_, _, _) | .If(_, _, _) => Some(e),
-        .StrCall(_, args) => if args.is_empty() { None } else { first_eval(b, args[0]) },
+        .StrCall(_, args) => if args.is_empty() { None } else { Some(args[0]) },
         .Call(_, args) | .Intrinsic(_, args) => {
             if args.is_empty() {
                 return None
             }
             match args[0] {
-                .Take(y) | .Borrow(y) => first_eval(b, y),
+                .Take(y) | .Borrow(y) => Some(y),
                 _ => None,
             }
         },
-        // `&&` and `||` evaluate their left operand themselves
-        // (og_logic), which hoists from it.
-        .Binary(op, l, _) => if op is .And || op is .Or { None } else { first_eval(b, l) },
-        .Convert(_, y) => first_eval(b, y),
-        .Unary(op, y) => if op is .Deref { None } else { first_eval(b, y) },
+        .Binary(op, l, _) => if op is .And || op is .Or { None } else { Some(l) },
+        .Convert(_, y) => Some(y),
+        .Unary(op, y) => if op is .Deref { None } else { Some(y) },
         _ => None,
     }
+}
+
+/// Whether `e` is among what the expression being lowered evaluates
+/// first.
+pub fn is_head(f: Fn, e: Id[Expr]) -> bool {
+    for h in f.heads {
+        if h == e {
+            return true
+        }
+    }
+    false
 }
 
 /// The temporary a hoisted `e` was computed into, while the expression

@@ -442,6 +442,8 @@ theories/OgIfBranchBad.v
 theories/OgIfKeepBad.v
 theories/OgReceiverLater.v
 theories/OgReceiverLaterBad.v
+theories/OgHeadLend.v
+theories/OgHeadLendBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
