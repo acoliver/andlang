@@ -43,7 +43,7 @@ import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
-import self.og_trust.{trusted_fns, library_closed}
+import self.og_trust.{trusted_fns, library_closed, foreign}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
 import self.og_adapt.{adapted, matched}
@@ -168,10 +168,11 @@ pub enum Pre {
     Job(Job),
 }
 
-/// Whether function `i` is lowered: a concrete user function with a body.
-fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
+/// Whether function `i` is lowered: a concrete user function with a body,
+/// not a foreign one (og_trust).
+fn included(g: Globals, src: Sources, bodies: List[Body?], i: usize) -> bool {
     ref f = g.fns[i]
-    bodies[i] is Some(_) && !g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_))
+    bodies[i] is Some(_) && !g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_)) && !foreign(g, src, i)
 }
 
 pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
@@ -179,7 +180,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var index = List[usize?].new()
     var order = List[usize].new()
     for i in 0..g.fns.len() {
-        if included(g, bodies, i) {
+        if included(g, src, bodies, i) {
             index.push(Some(order.len()))
             order.push(i)
         } else {
@@ -196,7 +197,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), hoists: List.new(), block: None, refs: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, src, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), hoists: List.new(), block: None, refs: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {

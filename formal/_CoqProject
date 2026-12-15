@@ -419,6 +419,8 @@ theories/OgSettledTest.v
 theories/OgSettledTestBad.v
 theories/OgReceiverRead.v
 theories/OgReceiverReadBad.v
+theories/OgForeign.v
+theories/OgForeignBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

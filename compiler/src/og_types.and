@@ -34,9 +34,10 @@ pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
 /// `shape`; `seen` holds the lists and boxes already checked (`owning`).
 fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
     match t {
-        // A float or a character is a copy scalar like an integer, and
-        // text is opaque: the graph tracks where each is, not what it is.
-        .Int(_) | .Bool | .Float(_) | .Char | .String => Ok(Tree.Int(())),
+        // A float, character or raw pointer is a copy scalar like an
+        // integer, and text is opaque: the graph tracks where each is, not
+        // what it is (what a pointer reaches is unchecked, [own.excl]).
+        .Int(_) | .Bool | .Float(_) | .Char | .String | .Ptr(_) => Ok(Tree.Int(())),
         .Unit => Ok(Tree.Unit(())),
         .Struct(s) => {
             // A scoped struct is a borrow in the source; the graph would

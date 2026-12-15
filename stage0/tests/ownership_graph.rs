@@ -195,6 +195,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_settled_test_bad", "OgSettledTestBad", "false"),
     ("oracle/og_receiver_read", "OgReceiverRead", "true"),
     ("oracle/og_receiver_read_bad", "OgReceiverReadBad", "false"),
+    ("oracle/og_foreign", "OgForeign", "true"),
+    ("oracle/og_foreign_bad", "OgForeignBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -718,6 +720,20 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "receiver_part_taken",
             "struct Pad {\n    name: String,\n    total: i64,\n}\n\nimpl Pad {\n    fn add(mut self, n: i64) {\n        self.total += n\n    }\n\n    fn into_size(take self) -> i64 {\n        self.total\n    }\n}\n\nstruct Two {\n    left: Pad,\n    right: Pad,\n}\n\nfn main() {\n    var t = Two { left: Pad { name: \"a\".to_string(), total: 1 }, right: Pad { name: \"b\".to_string(), total: 2 } }\n    t.left.add(t.right.into_size())\n    println(\"{t.left.total}\")\n}\n",
             "a computed value lent inside an expression or after a `mut` or owned argument",
+        ),
+        (
+            // A foreign function that is not one of the runtime's host
+            // bindings might call an exported function of the program.
+            "foreign_unknown",
+            "extern \"C\" {\n    fn abs(x: i32) -> i32\n}\n\nfn main() {\n    const n = unsafe { abs(-3) }\n    println(\"{n}\")\n}\n",
+            "a call of a function outside the graph",
+        ),
+        (
+            // A `ref` binding of what a raw pointer reaches is not a frozen
+            // place: the pointee is not the parameter's.
+            "frozen_pointer_ref",
+            "unsafe fn read_byte(p: *u8) -> u8 {\n    ref x = *p\n    x\n}\n\nfn main() {\n    var b: u8 = 7\n    const n = unsafe { read_byte(std.ptr.addr_of_mut(mut b)) }\n    println(\"{n}\")\n}\n",
+            "a dereferenced place that is not a box",
         ),
         (
             // Another part would be computed after the graph ends the view.
