@@ -29,19 +29,23 @@ Proof. exact (wrong_excludes_certificate _ write_first). Qed.
 Module Loop.
 Import OgClosureLoopBad.
 
-(* The comparison at PC 6 calls function 3. Vary only its return
-   literal at PC 19. The printed program has zero there, so this
-   particular execution never reaches the conflicting write at PC 11. *)
+(* The comparison at PC 6 calls function 3. Its entry moves when the
+   compiler inserts cleanup before the stand-ins. Follow the descriptor
+   and check that the entry itself returns zero in the printed graph. *)
 Definition literal z := CallGraph.Eval (Core2.Atom (Syntax.Lit (Syntax.int_val z))) CallGraph.Give.
-Definition with_result z := CallGraph.Program (CallGraph.functions g)
-  (fun pc => if Nat.eqb pc 19 then Some (literal z) else CallGraph.code g pc)
-  (CallGraph.receive g).
+Definition comparison_entry := option_map snd (nth_error (CallGraph.functions g) 3).
+Definition with_result z :=
+  match comparison_entry with
+  | Some entry => CallGraph.Program (CallGraph.functions g)
+      (fun pc => if Nat.eqb pc entry then Some (literal z) else CallGraph.code g pc)
+      (CallGraph.receive g)
+  | None => g
+  end.
 
 Example printed :
-  option_map snd (nth_error (CallGraph.functions g) 3) = Some 19 /\
-  CallGraph.code g 19 = Some (literal 0) /\
+  (exists entry, comparison_entry = Some entry /\ CallGraph.code g entry = Some (literal 0)) /\
   run g = Some (Effects.Done Syntax.unit_val [] []).
-Proof. repeat split. Qed.
+Proof. split; [eexists; split | ]; reflexivity. Qed.
 
 (* Any nonzero result enters the body. The closure still holds a shared
    view when the write requires exclusive access. *)
