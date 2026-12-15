@@ -33,6 +33,7 @@ import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, g
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
+import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
 import self.oc_args.{Pend, arguments, hold, plain_place, viewed, static_text, lent_place, evaluated}
 
 /// The state of the function being built, and the program-wide table of
@@ -70,6 +71,24 @@ pub struct Cx {
     /// The loans holding views that calls returned, innermost last, with
     /// the name each is bound to (oc_view).
     pub views: List[(usize, u32)]
+    /// The closures defined so far, and the next name a capture takes;
+    /// names below it that are not locals are captures (oc_closure).
+    pub closures: List[Closure]
+    pub names: usize
+    /// How many closure bodies are being built inline around this point.
+    pub bodies: usize
+    /// For each local, whether a closure captures it or has it as a
+    /// parameter: nothing in the function may move it (oc_closure.frozen).
+    pub frozen: List[bool]
+}
+
+/// A closure local: what it captures (local, `mut`, name), its
+/// parameters and its body.
+pub struct Closure {
+    pub local: u32
+    pub caps: List[(u32, bool, usize)]
+    pub params: List[u32]
+    pub body: Id[Expr]
 }
 
 /// A loop being built: its source id (None: a `while` condition, which
@@ -91,6 +110,9 @@ pub struct Loop {
 pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
     if !cx.live {
         return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
+    }
+    if moves_frozen(cx.frozen[..], op) {
+        return Err("oc: a move of a local a closure captures or borrows (not yet)".to_string())
     }
     jumps(mut cx, op)
     cx.ops.push(take op)
@@ -160,6 +182,10 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.depths = List.new()
     cx.aliases = List.new()
     cx.views = List.new()
+    cx.closures = List.new()
+    cx.names = b.locals.len()
+    cx.bodies = 0
+    cx.frozen = frozen(b)
     for _ in 0..b.locals.len() {
         cx.depths.push(0)
         cx.aliases.push(None)
@@ -167,7 +193,7 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     open_scope(mut cx)
     contents(g, src, b, mut cx, root, Dest.Return)?
     close_scope(mut cx)
-    const ops = end_names(std.mem.replace(mut cx.ops, List.new()), b.locals.len())
+    const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
     Ok(MFn { index: cx.i, first_temp: cx.first_temp, ops, temps: std.mem.replace(mut cx.temps, List.new()) })
 }
 
@@ -197,7 +223,10 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
                 }
             }
             if t is .Fn(_) {
-                return Err("oc: a closure local (not yet)".to_string())
+                return match init {
+                    Some(e) => define(g, src, b, mut cx, u, e),
+                    None => Err("oc: a closure local without a value".to_string()),
+                }
             }
             // Under a returned view's loan, itself a region the loan's end
             // leaves, the local is declared where its own region begins.
@@ -307,7 +336,7 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
     match x.kind {
         .Print(_, parts) => print_parts(g, src, b, mut cx, parts),
         _ => {
-            if is_control(x.kind) || x.ty is .Never {
+            if is_control(x.kind) || x.ty is .Never || x.kind is .CallValue(_, _) {
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
             }
             const t = shape(g, src, x.ty)?
@@ -392,6 +421,9 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     if x.kind is .Print(_, parts) {
         print_parts(g, src, b, mut cx, parts)?
         return unit_to(mut cx, take dest)
+    }
+    if x.kind is .CallValue(callee, args) {
+        return call_closure(g, src, b, mut cx, callee, args, e, take dest)
     }
     if x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _) {
         const lit = literal_value(g, src, b, e)?

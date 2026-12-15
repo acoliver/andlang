@@ -543,6 +543,57 @@ fn index_write_in_later_argument_is_refused() {
     assert!(!check(name).status.success());
 }
 
+/// Closures (oc_closure): each capture is a name from the definition to
+/// the last call, shared or (for a `mut` capture) a writer, and each call
+/// is built inline, the writers released around the body. Each program is
+/// decided as `check` decides it.
+#[test]
+fn closure_pairs() {
+    for (name, source) in [
+        ("closure_arg_ok_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = (x: String) => { s.push_str(x.as_str()) }\n    f(t)\n    f(t)\n    see(t)\n}\n"),
+        ("closure_arg_overlap_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = (x: String) => { s.push_str(\"d\") }\n    f(s)\n}\n"),
+        ("closure_cond_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    if n > 0 {\n        see(s)\n    }\n    f()\n}\n"),
+        ("closure_loop_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    while n < 3 {\n        f()\n        n += 1\n    }\n    println(s)\n}\n"),
+        ("closure_nested_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => {\n        var k = 0\n        while k < 2 {\n            s.push_str(\"x\")\n            k += 1\n        }\n        k\n    }\n    n = f()\n    see(s)\n}\n"),
+        ("closure_nested_args_good", "fn main() {\n    const f = (x: i64, y: i64) => { x + y }\n    const z = f(1, f(2, 3))\n    println(\"{z}\")\n}\n"),
+        ("closure_read_after_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    f()\n    see(s)\n}\n"),
+        ("closure_read_live_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    see(s)\n    f()\n}\n"),
+        ("closure_shared_read_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { see(s) }\n    see(s)\n    f()\n    s.push_str(\"x\")\n}\n"),
+        ("closure_shared_write_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { see(s) }\n    s.push_str(\"x\")\n    f()\n}\n"),
+        ("closure_value_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = (k: i64) => { k + n }\n    const r = f(2)\n    n = r + f(3)\n    println(\"{n}\")\n}\n"),
+        ("closure_wlive_bad", "fn main() {\n    var s = \"a\".to_string()\n    const f = () => { s.push_str(\"d\") }\n    s.push_str(\"x\")\n    f()\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Moves the source forbids around closures are refused (status 3): of
+/// a captured local or a closure's parameter anywhere in the function
+/// (the source freezes them once the closure is defined), a closure never
+/// called (its body would never be checked), and a lent argument followed
+/// by one that does something. Each program is rejected by `check`.
+#[test]
+fn closure_moves_are_refused() {
+    for (name, source) in [
+        ("closure_body_move_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { eat(take s) }\n    f()\n    f()\n}\n"),
+        ("closure_cap_move1_bad", "fn main() {\n    var s = \"a\".to_string()\n    const f = () => { s }\n    s = f()\n}\n"),
+        ("closure_cap_restore_bad", "fn main() {\n    var s = \"a\".to_string()\n    const f = () => {\n        const old = s\n        s = old\n    }\n    f()\n    f()\n}\n"),
+        ("closure_eat_once_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    const f = () => { eat(take s) }\n    f()\n}\n"),
+        ("closure_later_arg_bad", "fn change(mut s: String) -> i64 {\n    s.push_str(\"d\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    const f = (x: String, n: i64) => { println(x) }\n    f(s, change(mut s))\n}\n"),
+        ("closure_move_live_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { see(s) }\n    eat(take s)\n    f()\n}\n"),
+        ("closure_param_move_bad", "fn main() {\n    var s = \"a\".to_string()\n    const f = (x: String) => { x }\n    const t = f(s)\n}\n"),
+        ("closure_post_move_bad", "fn main() {\n    var s = \"a\".to_string()\n    const f = () => { s.push_str(\"d\") }\n    f()\n    const t = s\n}\n"),
+        ("closure_uncalled_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { eat(take s) }\n    see(s)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.

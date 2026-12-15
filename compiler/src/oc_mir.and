@@ -102,6 +102,12 @@ pub enum Op {
     Touch(usize),
     /// The view named `n` is no longer used (oc_live places these).
     End(usize),
+    /// Name `n` holds place `a` exclusively (a closure's `mut` capture):
+    /// nothing else may read, write, move or lend it while the name lives.
+    WatchMut(usize, Access),
+    /// Writer `n` is released: by liveness, or around a call of the
+    /// closure that holds it, whose body then writes the place.
+    EndMut(usize),
     /// Pattern binding `n`, an alias of the part its name watches, is
     /// read through that part here (oc_match); only liveness sees it.
     Use(usize),

@@ -101,11 +101,20 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
             }
             add(mut cx, Op.Again(l.head))
         },
-        .Return(v) => match v {
-            Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
-            None => unit_to(mut cx, Dest.Return),
-        },
+        .Return(v) => ret(g, src, b, mut cx, v),
         _ => Err("oc: control flow".to_string()),
+    }
+}
+
+/// `return v`. One in a closure body built inline would return from the
+/// enclosing function.
+fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    if cx.bodies > 0 {
+        return Err("oc: a `return` in a closure (not yet)".to_string())
+    }
+    match v {
+        Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
+        None => unit_to(mut cx, Dest.Return),
     }
 }
 

@@ -1,0 +1,261 @@
+// Closures in the ownership MIR (oc_build). A closure borrows what it
+// captures from its definition to its last use: shared for a read
+// capture, exclusive for a `mut` one. Each capture is a name of its own
+// (a watch, or a writer for a `mut` capture) of the captured local, and
+// every call uses the names, so liveness (oc_live) ends them after the
+// last call; another access to a captured place while the closure is
+// live meets the name.
+//
+// A call is built inline, where it is made: a closure cannot escape, and
+// its body reaches only its captures, its parameters and its own locals,
+// which are locals of the enclosing body. The call's region declares the
+// parameters and evaluates the arguments into them, each a copy of the
+// leaf a borrowed parameter reads, while the writers still hold, so an
+// argument overlapping a `mut` capture is a conflict. The writers are
+// then released for the body, which reaches the captures directly, and
+// taken again after it. The body's value goes to a temporary that the
+// destination takes after the writers are back.
+//
+// The source never lets a captured local, or a closure's parameter, be
+// moved: not in the body, and not elsewhere once the closure is defined
+// (its move checker freezes them, independently of when the borrow
+// ends). The MIR refuses a move of any local a closure of the function
+// captures or has as a parameter, anywhere in the function (`frozen`).
+//
+// A closure that is never called is refused, since its body would never
+// be checked, as are a closure value used other than by calling it, a
+// `return` in a body, and captures of a parameter, view or closure.
+
+import self.ir.{Expr, CallArg, Place, Root}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree}
+import self.og_types.{shape}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Value, Rv, Dest, Op, Region}
+import self.oc_build.{Cx, Closure, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access}
+import self.oc_match.{shared_access}
+import self.oc_flow.{label}
+import self.oc_view.{is_name}
+import self.oc_index.{is_indexed}
+import self.oc_args.{pure, literal_arg, static_text}
+
+/// `const c = closure`: a name for each capture.
+pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    var caps = List[(u32, bool, usize)].new()
+    var params = List[u32].new()
+    const body = match x.kind {
+        .Closure(ps, body, cs, _, _) => {
+            for p in ps {
+                params.push(p)
+            }
+            for k in cs {
+                caps.push((k.0, k.1, 0))
+            }
+            body
+        },
+        _ => return Err("oc: a closure value from this kind of expression (not yet)".to_string()),
+    }
+    if !called(b, c) {
+        return Err("oc: a closure that is never called".to_string())
+    }
+    for p in params {
+        ref l = b.locals[p as usize]
+        if !(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String) {
+            return Err("oc: a closure parameter other than a borrowed integer, `bool` or `String` (not yet)".to_string())
+        }
+    }
+    for k in 0..caps.len() {
+        const (u, exclusive, _) = caps[k]
+        ref l = b.locals[u as usize]
+        if is_name(b, u) || l.pattern || l.ty is .Fn(_) || l.ty is .Ref(_) || cx.aliases[u as usize] is Some(_) {
+            return Err("oc: a closure capturing a view, a binding or a closure (not yet)".to_string())
+        }
+        const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(u), path: List.new() })?
+        if !(a is .Owner(_)) {
+            return Err("oc: a closure capturing a parameter (not yet)".to_string())
+        }
+        const n = cx.names
+        cx.names += 1
+        add(mut cx, if exclusive { Op.WatchMut(n, a) } else { Op.Watch(n, a) })?
+        caps[k] = (u, exclusive, n)
+    }
+    cx.closures.push(Closure { local: c, caps, params, body })
+    Ok(())
+}
+
+/// For each local of `b`, whether a closure captures it or has it as a
+/// parameter.
+pub fn frozen(b: Body) -> List[bool] {
+    var out = List[bool].new()
+    for _ in 0..b.locals.len() {
+        out.push(false)
+    }
+    for (_, x) in b.exprs {
+        if x.kind is .Closure(ps, _, cs, _, _) {
+            for p in ps {
+                out[p as usize] = true
+            }
+            for c in cs {
+                out[c.0 as usize] = true
+            }
+        }
+    }
+    out
+}
+
+/// Whether `op` moves out of a place rooted at a frozen local.
+pub fn moves_frozen(frozen: [bool], op: Op) -> bool {
+    match op {
+        .Assign(_, rv) => match rv {
+            .Use(v) => moved_root(frozen, v),
+            .Call(_, args) => {
+                for a in args {
+                    if a is .Give(v) && moved_root(frozen, v) {
+                        return true
+                    }
+                }
+                false
+            },
+        },
+        _ => false,
+    }
+}
+
+fn moved_root(frozen: [bool], v: Value) -> bool {
+    if v is .Move(.Owner(p)) {
+        return p.slot < frozen.len() && frozen[p.slot]
+    }
+    false
+}
+
+/// Whether closure local `c` is called somewhere in the body.
+fn called(b: Body, c: u32) -> bool {
+    for (_, x) in b.exprs {
+        if x.kind is .CallValue(callee, _) {
+            ref y = b.exprs.get(callee)
+            if y.kind is .Local(u) && u == c {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// A call of the closure `callee` names, its value put at `dest`.
+pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const k = closure_of(b, cx, callee)?
+    if cx.closures[k].params.len() != args.len() {
+        return Err("oc: a closure call with a different number of arguments".to_string())
+    }
+    const result = temp(mut cx, shape(g, src, b.exprs.get(e).ty)?)
+    const values = arguments(g, src, b, mut cx, args)?
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    for i in 0..values.len() {
+        const p = cx.closures[k].params[i] as usize
+        cx.depths[p] = cx.scopes.len()
+        add(mut cx, Op.Declare(p))?
+        add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Move(owner(values[i])))))?
+    }
+    var caps = List[(u32, bool, usize)].new()
+    for cap in cx.closures[k].caps {
+        caps.push(cap)
+    }
+    var writers = List[(usize, u32)].new()
+    for cap in caps {
+        add(mut cx, Op.Use(cap.2))?
+        if cap.1 {
+            writers.push((cap.2, cap.0))
+        }
+    }
+    for w in writers {
+        add(mut cx, Op.EndMut(w.0))?
+    }
+    // No jump in the body leaves it.
+    const loops = std.mem.replace(mut cx.loops, List.new())
+    cx.bodies += 1
+    const body = cx.closures[k].body
+    const r = deliver(g, src, b, mut cx, body, Dest.Init(owner(result)))
+    cx.bodies -= 1
+    cx.loops = loops
+    r?
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(after))
+    synth(mut cx, Op.Label(after))
+    for w in writers {
+        add(mut cx, Op.WatchMut(w.0, owner(w.1 as usize)))?
+    }
+    if dest is .Discard {
+        return Ok(())
+    }
+    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(result)))))
+}
+
+/// The closure local `callee` names, at its latest definition: a closure
+/// defined in a closure's body is defined again at each call of that one.
+fn closure_of(b: Body, cx: Cx, callee: Id[Expr]) -> Result[usize, String] {
+    ref y = b.exprs.get(callee)
+    const u = match y.kind {
+        .Local(u) => u,
+        _ => return Err("oc: a call of a computed closure (not yet)".to_string()),
+    }
+    var found: usize? = None
+    for i in 0..cx.closures.len() {
+        if cx.closures[i].local == u {
+            found = Some(i)
+        }
+    }
+    match found {
+        Some(k) => Ok(k),
+        None => Err("oc: a call of a closure value not defined here (not yet)".to_string()),
+    }
+}
+
+/// Evaluates each argument into a temporary of its own: a place is
+/// copied (the leaf a borrowed parameter reads), and any other value
+/// computed. The source lends a non-copy place until the call, which a
+/// copy does not show, so every later argument must only read.
+fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[usize], String] {
+    var out = List[usize].new()
+    var lent = false
+    for a in args {
+        const e = match a {
+            .Borrow(e) => e,
+            _ => return Err("oc: a closure argument that is not borrowed".to_string()),
+        }
+        if lent && !reads_only(g, src, b, e) {
+            return Err("oc: a closure argument after a lent one that does something (not yet)".to_string())
+        }
+        ref x = b.exprs.get(e)
+        const t = temp(mut cx, shape(g, src, x.ty)?)
+        match place_in(b, e) {
+            Some(q) => {
+                if is_indexed(b, q) {
+                    return Err("oc: an indexed closure argument (not yet)".to_string())
+                }
+                lent = lent || !g.ir_is_copy(src, x.ty)
+                const (acc, _) = shared_access(g, src, b, mut cx, q)?
+                add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
+            },
+            None => deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?,
+        }
+        out.push(t)
+    }
+    Ok(out)
+}
+
+/// Whether evaluating `e` only reads: a literal, a place without
+/// indices, or integers computed from those.
+fn reads_only(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    if literal_arg(b, e) || static_text(b, e) || pure(g, src, b, e) {
+        return true
+    }
+    match place_in(b, e) {
+        Some(q) => !is_indexed(b, q),
+        None => false,
+    }
+}
