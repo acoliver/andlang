@@ -107,6 +107,14 @@ These choices fix the shape of the candidate.
   name's source, touched), and a `String`, `char` or float place
   itself; a computed one is refused. A `str` place lent to a built-in
   (`what.to_string()`, `n.starts_with(..)`) is lent the same way.
+  A copy read of a field of the `ref` a library function returns
+  (`nodes.get(id).span`) reads the view only while the field is read:
+  the call stands in lending its arguments as its signature says and
+  returns the copy itself, owned by the reader (`og_frozen.view_read`).
+  A view a function of the program returns, or a part that is not a
+  copy, is refused there. Such a read runs code, so it is neither a
+  plain operand of `&&` or `||` nor a place a `return` reads after its
+  names end: it is computed while they are live, like any call.
   This trusts the library to keep its signatures, and the library is
   checked separately. A stand-in must run no code of the program, which
   the graph leaves out (`og_trust`): every function a library body calls

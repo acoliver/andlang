@@ -25,7 +25,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
   OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
   OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad
-  OgAltBindBad.
+  OgAltBindBad OgViewReadBad OgViewReturnBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -391,4 +391,12 @@ Proof. vm_compute. reflexivity. Qed.
    lowering of the arm. *)
 Example alt_bind :
   only_at2 OgAltBindBad.g OgAltBindBad.own OgAltBindBad.ph OgAltBindBad.evidence 0 15 26 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A field is read through `nodes.get(a)` after `nodes` was moved. *)
+Example view_read :
+  only_at OgViewReadBad.g OgViewReadBad.own OgViewReadBad.ph OgViewReadBad.evidence 1 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The returned field read moves `xs` and then reads its element `x`. *)
+Example view_return :
+  only_at OgViewReturnBad.g OgViewReturnBad.own OgViewReturnBad.ph OgViewReturnBad.evidence 2 18 = true.
 Proof. vm_compute. reflexivity. Qed.

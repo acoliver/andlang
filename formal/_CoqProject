@@ -376,6 +376,9 @@ theories/OgTextBuiltin.v
 theories/OgTextBuiltinBad.v
 theories/OgAltBind.v
 theories/OgAltBindBad.v
+theories/OgViewRead.v
+theories/OgViewReadBad.v
+theories/OgViewReturnBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
