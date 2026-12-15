@@ -82,6 +82,10 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - The panic-containment design (opt-in boundaries, D010 abort by default)
   settled before v0.4 fixes the ABI.
 - Compile-speed targets enforced in CI.
+- Executable Core lowered from the ownership MIR
+  ([one ownership MIR](../design/ownership-migration.md#one-ownership-mir-2026-12-15)),
+  so execution and ownership share one ordered operation list. The ownership
+  facts then travel with the operations into the backends.
 - **Proposed in #135.** Before freezing interfaces, review the
   [milestone schedule](goose.md) for validated positions and performance
   summaries. Keep the initial library change separate from v0.4 code

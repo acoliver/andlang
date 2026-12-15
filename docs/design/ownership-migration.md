@@ -64,6 +64,64 @@ the result. A missing write can make even a correct validator accept.
 only where its lowering succeeds. Track any remaining source-to-graph
 assumptions explicitly.
 
+## One ownership MIR (2026-12-15)
+
+The first lowering (`og_*`) went from the typed bodies straight to the
+graph. It rediscovered evaluation order, temporary lifetime and cleanup
+separately in each construct, and growth stalled
+([#233](https://github.com/acoliver/andlang/issues/233)). It is replaced
+by one internal ownership MIR. The MIR is compile-time only and built per
+function, so its analysis can later be incremental. A small emitter takes
+it to the existing graph and `validate10`.
+
+- **Built once, before information is lost.** The MIR is built from the
+  elaborated bodies, before flow annotations and before executable Core.
+  Core models values and erases loans: a borrowed argument is a load, a
+  field write goes through a scratch copy, and a `ref` binding emits
+  nothing.
+- **A control-flow graph of explicit operations.** Each operand is
+  evaluated once, left to right, into a value, a place or a loan, with the
+  loan's mode and parent grant. Temporaries end at their full expression,
+  guard, arm or extended binding. Reached `defer` blocks become cleanup
+  blocks on every exit, last in first out. Patterns test, then commit
+  moves and loans. Branches and joins stay in the graph. Grants are
+  resolved against the lexical stack when emitted, so nothing renumbers
+  them afterwards.
+- **Two-phase receivers are reservations.** The receiver is held as a
+  shared reservation while the remaining arguments are evaluated. Reads
+  are allowed; writes, moves and anything that invalidates it are not. It
+  becomes exclusive at the call. The model already provides this:
+  `Core2.reserve` holds the first lend in `pending_mode` and checks every
+  later lend against its activation mode. The model applies it to
+  position 0 of any call, but only an actual receiver gets it. A `mut`
+  first argument of an ordinary function is borrowed exclusively before
+  the other arguments, so `put(mut v, v.len())` stays E0601.
+- **Copies are values.** A copy-type argument to a borrow parameter is
+  copied when it is evaluated ([own.param]: borrow and `take` are
+  observably the same for copy types). It holds no loan across later
+  arguments. `f(x, g(mut x))` for an `i64` or a `copy struct` is legal and
+  passes the old value. A non-copy argument is still lent at the call, so
+  the same shape is a conflict for an ordinary struct (the argument pair).
+  `f(mut x, x)` stays E0601 for every type.
+- **One representation.** At cutover the MIR is the only ownership
+  analysis. The `og_*` expression lowering and the old planner (`borrow_*`)
+  are removed with the old admission path. Executable Core stays the
+  execution IR for v0.2. Lowering Core from the MIR is a later
+  [roadmap item](../roadmap/post-0.1.md#v03-build-model-and-tier-1-shared-libraries).
+- **The model is extended only where the language exceeds it.** The
+  graph has no owned value carrying a loan, which `Option[str]`, `(str,
+  str)` and iterators need. A model slice is planned from a written proof
+  sketch of every affected transition, and adopted only if the pilot
+  needs it.
+
+The pilot runs in shadow, with production admission unchanged. It must
+decide the hard pairs (returned views, two-phase receivers, scoped
+aggregates, conditional origins, deferred cleanup) and every function of
+[lexer.and](../../compiler/src/lexer.and). It must also keep every
+oracle verdict and the 22 pairs, matched by conflict site. If the emitter
+starts growing expression-shape planners again, the vocabulary is the
+problem, and the model slice comes next.
+
 ## Decisions for the candidate (2026-12-14)
 
 Gate 1 closed on [`validated10_certified`](../../formal/theories/GraphApply.v).
