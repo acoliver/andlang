@@ -1,0 +1,112 @@
+"""Inventory Rocq audit entry points and their explicit Lean replay requirements.
+
+This migration tool reports correspondence claims, never equivalence or certification.
+The kernel, not this inventory, checks the Lean theorems. Give no credit for Z3.
+"""
+import argparse
+from collections import Counter
+from pathlib import Path
+import re
+import subprocess
+
+FORMAL = Path(__file__).resolve().parent
+# Keys are actual Rocq identifiers. Repeated report aliases do not add obligations.
+MAP = {
+    "core0_safety": "Core0.core0_safety",
+    "byte_is_body": "Pilot.bodyAll Pilot.bodyExact",
+    "byte_is_predicate": "Pilot.clauseAll Pilot.exactClause",
+    "byte_is_ensures": "Pilot.ensuresOnReturn",
+    "byte_is_adequate": "Pilot.determination",
+    "same_bytes_full": "Pilot.sameFull",
+    "same_bytes_rejects_requires": "Pilot.sameRejects",
+    "same_bytes_boundary": "Pilot.Boundary.correct",
+    "bytes_at_body": "Pilot.Window.correct",
+    "bytes_at_rejects_requires": "Pilot.Window.rejects",
+    "bytes_at_predicate": "Pilot.Window.predicate",
+    "bytes_at_ensures": "Pilot.Window.ensures",
+    "bytes_at_adequate": "Pilot.Window.determined",
+}
+MAP["byte_is_evidence"] = " ".join(v for k, v in MAP.items() if k.startswith("byte_is_"))
+# A mapping is specific to a module. Never let a repeated local name like
+# 'audited' accidentally count for every importer.
+DIRECT = {
+    "theories/Assumptions.v": {"core0_safety"},
+    "pilot/ByteIsAssumptions.v": {"byte_is_evidence"},
+    "pilot/SameBytesAssumptions.v": {"same_bytes_boundary"},
+    "pilot/SameBytesFullAssumptions.v": {"same_bytes_full"},
+    "pilot/SameBytesRequiresAssumptions.v": {"same_bytes_rejects_requires"},
+    "pilot/BytesAtAssumptions.v": {k for k in MAP if k.startswith("bytes_at_")},
+}
+
+
+def inventory(root, verbose=False):
+    paths = []
+    for line in (root / "_CoqProject").read_text().splitlines():
+        if not line.strip() or line.startswith(("-Q ", "#")):
+            continue
+        if not re.fullmatch(r"(?:theories|pilot)/\w+\.v", line) or not (root / line).is_file():
+            raise ValueError(f"unexpected manifest entry {line!r}")
+        paths.append(line)
+    if not paths or len(paths) != len(set(paths)):
+        raise ValueError("empty or duplicated manifest")
+    audits = {p for p in paths if p.endswith("Assumptions.v")}
+    report = "pilot/ReportAssumptions.v"
+    if not (set(DIRECT) | {report}) <= audits:
+        raise ValueError("mapped audit disappeared")
+    replay = (root / "lean/Replay.lean").read_text().split("for root in [", 1)[1].split("] do", 1)[0]
+    roots = set(re.findall(r"`([\w.]+)", replay))
+    pending = []
+    mapped = 0
+    for path in paths:
+        if path not in audits:
+            continue
+        code = (root / path).read_text()
+        names = re.findall(r"^Print Assumptions ([\w.]+)\.$", code, re.M)
+        if not names or len(names) != code.count("Print Assumptions"):
+            raise ValueError(f"unrecognized audit in {path}")
+        if path == report:
+            pairs = re.findall(r"^Definition (report_evidence_\d+) : \w+ := (\w+)\.$", code, re.M)
+            if Counter(names) != Counter(k for k, _ in pairs):
+                raise ValueError("report aliases changed")
+            direct = {k: v for k, v in pairs}
+        else:
+            direct = {k: k for k in DIRECT.get(path, set())}
+            if not direct.keys() <= set(names):
+                raise ValueError(f"mapped root disappeared from {path}")
+        for name in names:
+            key = direct.get(name)
+            target = MAP.get(key)
+            if not target:
+                pending.append((path, name))
+                continue
+            missing = set(target.split()) - roots
+            if missing:
+                raise ValueError(f"missing required replay roots {missing}")
+            if verbose:
+                print(path, name, "->", target)
+            mapped += 1
+    print(f"{len(paths)} sources, {len(audits)} audit files")
+    print(f"{mapped} mapped Print Assumptions commands including aliases, {len(pending)} pending")
+    print("Commands can audit tuples or repeat a claim. Counts do not measure proof parity.")
+    return pending
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pending", action="store_true")
+    parser.add_argument("--mapped", action="store_true")
+    parser.add_argument("--require-all", action="store_true")
+    parser.add_argument("--since", metavar="REV", help="report upstream changes relative to REV")
+    args = parser.parse_args()
+    todo = inventory(FORMAL, args.mapped)
+    if args.pending:
+        for path, name in todo:
+            print(path, name)
+    if args.since:
+        rev = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
+                                       args.since + "^{commit}"], cwd=FORMAL, text=True).strip()
+        subprocess.run(["git", "diff", "--name-status", rev, "HEAD", "--", "formal/_CoqProject",
+                        "formal/theories", "formal/pilot", "formal/oracle", "compiler/src"],
+                       cwd=FORMAL.parent, check=True)
+    if todo and args.require_all:
+        raise SystemExit(1)

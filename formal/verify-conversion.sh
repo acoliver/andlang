@@ -1,0 +1,40 @@
+#!/bin/sh
+# Only the isolated research branch uses this runner. It never updates git.
+set -eu
+cd "$(dirname "$0")/.."
+case "${1:-all}" in
+  lean)
+    sh formal/lean/check.sh
+    sh formal/lean/negative.sh
+    ;;
+  solver)
+    : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
+    case "$ANDC" in /*) ;; *) echo "ANDC must be absolute" >&2; exit 2;; esac
+    sh formal/z3/check.sh
+    python3 -B formal/z3/test_byte_is.py
+    python3 -B formal/z3/byte_is.py "$ANDC"
+    python3 -B formal/z3/bytes_at.py "$ANDC"
+    ;;
+  compare)
+    # Also support a fresh checkout with no generated Lean sources.
+    (cd formal/lean
+      if command -v sha256sum >/dev/null; then
+        sha256sum -c inputs.sha256
+      else
+        shasum -a 256 -c inputs.sha256
+      fi
+      lean --run Port.lean)
+    make -C formal -j"${JOBS:-4}" dev
+    sh formal/lean/cross.sh
+    ;;
+  all)
+    : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
+    python3 -B formal/port.py
+    python3 -B formal/test_port.py
+    sh formal/verify-conversion.sh lean
+    sh formal/verify-conversion.sh solver
+    sh formal/verify-conversion.sh compare
+    echo 'Conversion checks passed for the implemented scope. See port.py --pending.'
+    ;;
+  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare]' >&2; exit 2;;
+esac
