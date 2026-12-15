@@ -43,7 +43,7 @@ import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
-import self.og_trust.{trusted_fns}
+import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
@@ -741,12 +741,16 @@ pub fn lend(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[Ar
 pub fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Unit => match expr(g, src, mut f, b, e, true)? {
+        // A struct, tuple or variant here is built from literals only
+        // (others are built values, og_views.built_arg).
+        .Int(_) | .Bool(_) | .Unit | .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => match expr(g, src, mut f, b, e, true)? {
             .Atom(.Lit(v)) => Ok(Argument.TakeLiteral(v)),
             _ => Err("a literal".to_string()),
         },
         .Take(p) => Ok(Argument.TakeMove(owned(g, src, mut f, b, p)?)),
         .Call(_, _) | .Intrinsic(_, _) => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
+        // A computed scalar: the operator's result, owned by the callee.
+        .Binary(_, _, _) | .Unary(_, _) | .Convert(_, _) if x.ty is .Int(_) || x.ty is .Bool => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
         .Local(_) | .Field(_, _) => {
             const gp = match expr(g, src, mut f, b, e, true)? {
                 .Atom(.Move(gp)) => gp,
@@ -779,45 +783,6 @@ fn list_effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut co
     match x.kind {
         .Call(callee, args) => list_call(g, src, mut f, b, callee, args, mut code),
         _ => Ok(false),
-    }
-}
-
-/// Stand-ins assume library code runs only library code. A program could
-/// break that by implementing a trait (its own, or `Drop`) for a library
-/// type, which library code would then dispatch to while the graph leaves
-/// it out, so such a program is refused.
-fn library_closed(g: Globals) -> Result[(), String] {
-    for imp in g.impls {
-        if !g.is_std(imp.file) && !user_nominal(g, imp.self_ty) {
-            return Err("a program implementing a trait for a library type".to_string())
-        }
-    }
-    for s in g.structs {
-        if s.drop_fn is Some(d) && g.is_std(s.decl.file) && !g.is_std(g.fns[d as usize].decl.file) {
-            return Err("a program giving a library type a destructor".to_string())
-        }
-    }
-    for e in g.enums {
-        const lib = match e.decl {
-            Some(d) => g.is_std(d.file),
-            None => true,
-        }
-        if e.drop_fn is Some(d) && lib && !g.is_std(g.fns[d as usize].decl.file) {
-            return Err("a program giving a library type a destructor".to_string())
-        }
-    }
-    Ok(())
-}
-
-/// Whether `t` is a struct or enum the program declares.
-fn user_nominal(g: Globals, t: Ty) -> bool {
-    match t {
-        .Struct(s) => !g.is_std(g.structs[s as usize].decl.file),
-        .Enum(e) => match g.enums[e as usize].decl {
-            Some(d) => !g.is_std(d.file),
-            None => false,
-        },
-        _ => false,
     }
 }
 

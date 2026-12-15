@@ -144,6 +144,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_guard_self_bad", "OgGuardSelfBad", "false"),
     ("oracle/og_while_logic", "OgWhileLogic", "true"),
     ("oracle/og_while_logic_bad", "OgWhileLogicBad", "false"),
+    ("oracle/og_take_literal", "OgTakeLiteral", "true"),
+    ("oracle/og_take_literal_bad", "OgTakeLiteralBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

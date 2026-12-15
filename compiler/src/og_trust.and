@@ -174,3 +174,42 @@ fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> boo
         _ => true,
     }
 }
+
+/// Stand-ins assume library code runs only library code. A program could
+/// break that by implementing a trait (its own, or `Drop`) for a library
+/// type, which library code would then dispatch to while the graph leaves
+/// it out, so such a program is refused.
+pub fn library_closed(g: Globals) -> Result[(), String] {
+    for imp in g.impls {
+        if !g.is_std(imp.file) && !user_nominal(g, imp.self_ty) {
+            return Err("a program implementing a trait for a library type".to_string())
+        }
+    }
+    for s in g.structs {
+        if s.drop_fn is Some(d) && g.is_std(s.decl.file) && !g.is_std(g.fns[d as usize].decl.file) {
+            return Err("a program giving a library type a destructor".to_string())
+        }
+    }
+    for e in g.enums {
+        const lib = match e.decl {
+            Some(d) => g.is_std(d.file),
+            None => true,
+        }
+        if e.drop_fn is Some(d) && lib && !g.is_std(g.fns[d as usize].decl.file) {
+            return Err("a program giving a library type a destructor".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// Whether `t` is a struct or enum the program declares.
+fn user_nominal(g: Globals, t: Ty) -> bool {
+    match t {
+        .Struct(s) => !g.is_std(g.structs[s as usize].decl.file),
+        .Enum(e) => match g.enums[e as usize].decl {
+            Some(d) => !g.is_std(d.file),
+            None => false,
+        },
+        _ => false,
+    }
+}

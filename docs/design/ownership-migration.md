@@ -200,6 +200,12 @@ These choices fix the shape of the candidate.
   built argument is also refused if any argument moves with `take` or
   lends `mut` a local another argument reads or moves anywhere in it,
   index included, as the graph does not see index reads.
+- A struct, tuple or variant built from literals only, passed to a
+  `take` parameter, is a literal the callee takes (`TakeLiteral`); it
+  owns nothing. An integer or `bool` computed by an operator or a
+  conversion and passed to a `take` parameter is the operator's result,
+  evaluated where the argument stands (`TakeExpr`), as a call's result
+  is.
 - A place of a copy struct, enum or tuple type passed to a `take`
   parameter, or a part of a value built partwise, is copied leaf by leaf
   into a fresh temporary just before the node, under the rules for built

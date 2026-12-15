@@ -368,6 +368,8 @@ theories/OgFieldIndexBad.v
 theories/OgGuardSelfBad.v
 theories/OgWhileLogic.v
 theories/OgWhileLogicBad.v
+theories/OgTakeLiteral.v
+theories/OgTakeLiteralBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
