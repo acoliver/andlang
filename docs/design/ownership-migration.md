@@ -204,6 +204,16 @@ These choices fix the shape of the candidate.
   (`og_frozen.deref_addr`), and read as it when its value is a copy; a
   move out of it is refused (`og_views.read_target`). A box's contents
   so lent are the leaf the box stands for, as an element is.
+- A `match` or `if` value (such as `x?`) that an expression evaluates
+  before anything else, through the first argument of a call or the left
+  operand of an operator other than `&&` and `||` (which compute their
+  left operand themselves, og_logic): it is computed into a temporary
+  first, with every name the expression uses kept live, and the
+  expression then moves that temporary (`og_hoist`, `og_flow.hoist`).
+  Nothing the source evaluates comes before it, so the order is the
+  source's. The temporary stands for the `match` only while that
+  expression is lowered; another lowering of it computes the `match`
+  again.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

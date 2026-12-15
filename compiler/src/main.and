@@ -189,6 +189,7 @@ import self.og_flow
 import self.og_views
 import self.og_apart
 import self.og_adapt
+import self.og_hoist
 import self.og_format
 import self.og_match
 import self.og_defer

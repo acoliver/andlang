@@ -1,0 +1,66 @@
+// A `match` or `if` whose value is the first thing an expression
+// evaluates, such as `a(n)?` in `g(a(n)?)` or `a(n)? + 1`: the lowering
+// computes it into a temporary first (og_flow.temp_scrutinee), as the
+// source does, and the expression then moves that temporary.
+
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.og_graph.{Atom, Access, Expression, Argument, Place as GPlace}
+import self.og_lower.{Fn}
+
+/// The `match` or `if` value `e` evaluates before anything else, if any
+/// other than `e` itself: through the first argument of a call, the
+/// left operand of an operator, or the operand of a conversion.
+pub fn head_branch(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    const h = first_eval(b, e)?
+    if h == e {
+        return None
+    }
+    Some(h)
+}
+
+fn first_eval(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Match(_, _, _) | .If(_, _, _) => Some(e),
+        .StrCall(_, args) => if args.is_empty() { None } else { first_eval(b, args[0]) },
+        .Call(_, args) | .Intrinsic(_, args) => {
+            if args.is_empty() {
+                return None
+            }
+            match args[0] {
+                .Take(y) | .Borrow(y) => first_eval(b, y),
+                _ => None,
+            }
+        },
+        // `&&` and `||` evaluate their left operand themselves
+        // (og_logic), which hoists from it.
+        .Binary(op, l, _) => if op is .And || op is .Or { None } else { first_eval(b, l) },
+        .Convert(_, y) => first_eval(b, y),
+        .Unary(op, y) => if op is .Deref { None } else { first_eval(b, y) },
+        _ => None,
+    }
+}
+
+/// The temporary a hoisted `e` was computed into, while the expression
+/// it was hoisted from is lowered (og_flow.deliver).
+pub fn hoisted(f: Fn, e: Id[Expr]) -> GPlace? {
+    for x in f.hoists {
+        if x.0 == e {
+            return Some(GPlace { slot: x.1, path: List.new() })
+        }
+    }
+    None
+}
+
+/// A hoisted `e`, read as an expression: a move of its temporary.
+pub fn hoisted_value(f: Fn, e: Id[Expr]) -> Expression? {
+    const gp = hoisted(f, e)?
+    Some(Expression.Atom(Atom.Move(gp)))
+}
+
+/// A hoisted `e` passed to a `take` parameter.
+pub fn hoisted_take(f: Fn, e: Id[Expr]) -> Argument? {
+    const gp = hoisted(f, e)?
+    Some(Argument.TakeMove(gp))
+}

@@ -29,7 +29,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
   OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
-  OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad.
+  OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
+  OgHoistBranchBad OgHoistLogicBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -482,4 +483,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* A `for` over boxes clears the list while lending a box's contents. *)
 Example box_contents :
   only_at OgBoxContentsBad.g OgBoxContentsBad.own OgBoxContentsBad.ph OgBoxContentsBad.evidence 1 23 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A `match` computed first in a call clears `s` while `v` views it. *)
+Example hoist_branch :
+  only_at OgHoistBranchBad.g OgHoistBranchBad.own OgHoistBranchBad.ph OgHoistBranchBad.evidence 1 18 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `s` is cleared while `x`, pointed at it by the `&&`'s `match`, is live. *)
+Example hoist_logic :
+  only_at OgHoistLogicBad.g OgHoistLogicBad.own OgHoistLogicBad.ph OgHoistLogicBad.evidence 0 27 = true.
 Proof. vm_compute. reflexivity. Qed.
