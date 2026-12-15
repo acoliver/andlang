@@ -177,6 +177,13 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_copy_view_bad", "OgCopyViewBad", "false"),
     ("oracle/og_element_arg", "OgElementArg", "true"),
     ("oracle/og_element_arg_bad", "OgElementArgBad", "false"),
+    ("oracle/og_element_bind", "OgElementBind", "true"),
+    ("oracle/og_element_bind_bad", "OgElementBindBad", "false"),
+    ("oracle/og_element_builtin", "OgElementBuiltin", "true"),
+    ("oracle/og_element_builtin_bad", "OgElementBuiltinBad", "false"),
+    ("oracle/og_unused_binding", "OgUnusedBinding", "true"),
+    ("oracle/og_unused_binding_bad", "OgUnusedBindingBad", "false"),
+    ("oracle/og_unused_derived_bad", "OgUnusedDerivedBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -670,6 +677,14 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "trait_receiver_mode",
             "struct Item { tag: i64, text: String }\n\ntrait Change {\n    fn bump(mut self)\n}\n\nimpl Change for Item {\n    fn bump(self) {}\n}\n\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item { tag: 1, text: \"ab\".to_string() })\n    const v = xs[0].text.as_str()\n    xs[0].bump()\n    println(v)\n}\n",
             "a call whose arguments do not match its function's parameters",
+        ),
+        (
+            // A binding with a subpattern on a list element read in place:
+            // each local is given a read of the list's leaf, and the
+            // subpattern's locals would be missed.
+            "element_at_binding",
+            "copy struct Id { index: u32, age: u32 }\n\nenum Stmt {\n    Let(Id, List[i64]),\n    Defer(Id),\n}\n\nfn main() {\n    var ss = List[Stmt].new()\n    ss.push(Stmt.Defer(Id { index: 3, age: 1 }))\n    const z: usize = 0\n    if ss[z] is .Defer(a @ b) {\n        println(\"{a.index} {b.age}\")\n    }\n}\n",
+            "this kind of pattern",
         ),
         (
             // Another part would be computed after the graph ends the view.

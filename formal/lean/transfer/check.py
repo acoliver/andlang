@@ -31,12 +31,17 @@ LOCATIONS = {
     "runOgCopyArrayBad": ("copy_array", 2, 15),
     "runOgCopyViewBad": ("copy_view", 1, 9),
     "runOgElementArgBad": ("element_arg", 1, 17),
+    "runOgElementBindBad": ("element_bind", 0, 8),
+    "runOgElementBuiltinBad": ("element_builtin", 0, 18),
+    "runOgBindingValueBad": ("binding_value", 1, 12),
+    "runOgUnusedBindingBad": ("unused_binding", 1, 19),
+    "runOgUnusedDerivedBad": ("unused_derived", 0, 25),
 }
 
 
-# These two upstream controls exercise in-place loans without a paired
-# accepting graph. Still require their refusal and exact failing node.
-NEGATIVE_ONLY = {"runOgCopyArrayBad", "runOgCopyViewBad"}
+# Upstream supplies no paired accepting graph for these controls.
+# Still require their refusal and exact failing node.
+NEGATIVE_ONLY = {"runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad"}
 
 
 def generate():

@@ -331,10 +331,22 @@ fn lend_arg(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg, acc: Acces
         out.push(str_lend(g, src, mut f, b, e)?)
         return Ok(())
     }
+    // An element read in place is lent as the leaf its list stands for.
+    const leaf = match a {
+        .Mut(p, _) => collapses(g, f, b, p),
+        .Borrow(e) => match lent_place(b, e) {
+            Some(p) => collapses(g, f, b, p),
+            None => false,
+        },
+        _ => false,
+    }
+    // The place's own type must still have a shape; only the tree differs.
     if a is .Mut(_, _) {
-        params.push((Passing.ByMut, shape(g, src, t)?))
+        const own = shape(g, src, t)?
+        params.push((Passing.ByMut, if leaf { Tree.Int(()) } else { own }))
     } else {
-        params.push(param_shape(g, src, ParamMode.Borrow, t)?)
+        const (m, own) = param_shape(g, src, ParamMode.Borrow, t)?
+        params.push((m, if leaf { Tree.Int(()) } else { own }))
     }
     out.push(Argument.Lend(clone_access(acc)))
     Ok(())

@@ -6,36 +6,39 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `ca43b8a1cc0987c97b8aa67d4e252dc96c67e068` on
-2026-12-15. The delta from `d1e319e` covers lending a scalar copy after a
-mutable receiver and lending a list element to a function. The rebuilt
-compiler reproduced all six new graphs byte for byte. For the mismatched
-trait receiver, `og` returned status 3 with the expected reason and no graph.
+Upstream tested through `3eaf619f1f6602d68faec006825d2ed8543a42aa` on
+2026-12-15. The delta from `ca43b8a` adds seven graphs for binding parts
+of list elements, lending elements to built-ins and ending unused pattern
+bindings. It also changes both `OgBindingValue` graphs. The rebuilt
+compiler reproduced all nine byte for byte. The `element_at_binding`
+subpattern test returned status 3 with the expected reason and no graph.
 
-The compare mode checks two accepting graphs (`OgCopyLend` and
-`OgElementArg`) and four refusals. It replays the new verdict proofs over
-Std in isolated Lean environments. For each refusal, Rocq and Lean also
-check the exact failing location and rule out the next program point.
+The comparison replays the nine verdict proofs over Std in isolated Lean
+environments. Four graphs pass. For the other five, Lean and Rocq check
+the precise rejection location and rule out the next program point.
 
 | Rejected graph | Frame | Program point | Reason |
 | --- | ---: | ---: | --- |
-| OgCopyLendBad | 1 | 10 | Read a field after moving its owner |
-| OgCopyArrayBad | 2 | 15 | Mutate an array lent to an earlier argument |
-| OgCopyViewBad | 1 | 9 | Move a list while the call borrows an element for its result |
-| OgElementArgBad | 1 | 17 | Mutably lend an element while its text is viewed |
+| OgElementBindBad | 0 | 8 | Match an element after moving the list |
+| OgElementBuiltinBad | 0 | 18 | Replace an element during iteration |
+| OgBindingValueBad | 1 | 12 | Mutably lend a value while a later condition still reads its binding |
+| OgUnusedBindingBad | 1 | 19 | Assign to a value while a live binding still views it |
+| OgUnusedDerivedBad | 0 | 25 | Assign after the original binding ends while a derived view remains live |
 
-The self-hosted compiler's `emit-c` command still accepts `og_copy_view_bad`
-([#217](https://github.com/acoliver/andlang/issues/217)). It rejects the other
-three negative inputs. Agreement on the generated graphs does not establish
-compiler acceptance parity, general lowering correctness or equivalence of
-the manual `OgRejected.only_at` translation. This delta adds no audit commands.
+The rebuilt self-hosted compiler's `emit-c` command accepted
+`og_element_builtin_bad` and rejected the other four negative inputs.
+Upstream tracks this discrepancy under
+[#217](https://github.com/acoliver/andlang/issues/217). Agreement on
+the generated graphs does not establish compiler acceptance parity,
+general lowering correctness or equivalence of the manual
+`OgRejected.only_at` translation. This delta adds no audit commands.
 
 | Reference | Evidence on this branch | Scope still open |
 | --- | --- | --- |
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 195 graphs, 6,904 rows and 34,183 slot readiness checks. Lean proved and executed 89 accepting and 106 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 202 graphs, 7,270 rows and 35,869 slot readiness checks. Lean proved and executed 92 accepting and 110 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -71,7 +74,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 409 sources and 88 audit
+At this upstream revision the manifest contains 416 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

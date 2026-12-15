@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgElementBuiltin.v: list
+// elements of an enum type lent `mut` to the built-ins `std.mem.replace`
+// and `std.mem.swap`. The graph lends each element as the leaf its list
+// stands for. stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+enum Value {
+    Unit,
+    Text(String),
+}
+
+fn take_slot(mut xs: List[Value], s: usize) -> Value {
+    std.mem.replace(mut xs[s], Value.Unit)
+}
+
+fn main() {
+    var xs = List[Value].new()
+    xs.push(Value.Text("a".to_string()))
+    var ys = List[Value].new()
+    ys.push(Value.Text("b".to_string()))
+    std.mem.swap(mut xs[0], mut ys[0])
+    const v = take_slot(mut xs, 0)
+    if v is .Text(t) {
+        println(t)
+    }
+}

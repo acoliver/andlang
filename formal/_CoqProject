@@ -401,6 +401,13 @@ theories/OgCopyArrayBad.v
 theories/OgCopyViewBad.v
 theories/OgElementArg.v
 theories/OgElementArgBad.v
+theories/OgElementBind.v
+theories/OgElementBindBad.v
+theories/OgElementBuiltin.v
+theories/OgElementBuiltinBad.v
+theories/OgUnusedBinding.v
+theories/OgUnusedBindingBad.v
+theories/OgUnusedDerivedBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

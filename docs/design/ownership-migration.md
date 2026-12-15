@@ -170,6 +170,17 @@ These choices fix the shape of the candidate.
   opaque leaf like a list. A slice parameter is a borrowed parameter of
   an opaque leaf, like `str`; the caller lends the list or array a slice
   with literal bounds is of.
+- A pattern binding parts of an element of a type that is not copy,
+  which cannot be copied whole: the element is read in place as its
+  list's leaf, which has no parts, so each bound local, a copy holding
+  no view, is given a read of that leaf of the local's shape, as the
+  source copies the part out of the element (`og_match.leaf_binds`). A
+  binding of a part that is not a copy is refused.
+- A pattern binding (of an `is`, an `if` chain or a `match` arm) that
+  the code it is in scope for never uses: its names end where that code
+  starts, as the source's liveness ends a borrow at its last use
+  (`og_match.end_unused`). A binding the code uses keeps its names to
+  the end of its region, as before; ending them again there is harmless.
 - An element of a struct, enum or other non-copy type lent, shared or
   `mut`, to a function taking it: the graph lends the list, the leaf the
   element stands for, so the call is of a stand-in whose parameter there
@@ -182,6 +193,12 @@ These choices fix the shape of the candidate.
   modes is refused (`og_adapt.matched`): an implementation whose
   receiver is shared where its trait's is `mut` would otherwise be lent
   by the implementation's mode.
+- An element read in place and lent, shared or `mut`, to a built-in such
+  as `std.mem.replace` or `std.mem.swap`: the built-in's stand-in takes
+  the leaf the element stands for there, as its parameters follow its
+  arguments (`og_views.lend_arg`). The element's own type must still
+  have a shape. A built-in result admitted by this stand-in path is
+  never a view (a `str`, slice or `ref` result is refused by its shape).
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
