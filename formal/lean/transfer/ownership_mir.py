@@ -1,8 +1,9 @@
 """Replay the ownership MIR shadow pilot cases, separate from ordinary og.
 
 The case manifest mirrors the source strings and verdicts of the upstream
-ownership_mir.rs tests at a2a5114. Hash the test source so fixture changes
-cannot silently leave this replay behind. The rejection PCs and operations
+ownership_mir.rs tests at the synchronized upstream revision. Hash the test
+source so fixture changes cannot silently leave this replay behind. The
+rejection PCs and operations
 are pinned separately from compiler diagnostics. Status 3 has no graph
 and receives no proof credit.
 """
@@ -44,16 +45,19 @@ def compile_rocq(path):
     ], check=True, timeout=300)
 
 
-def generate(compiler):
+def generate(compiler, selected):
     data = json.loads(MANIFEST.read_text())
     fixture = ROOT / "stage0/tests/ownership_mir.rs"
     require(hashlib.sha256(fixture.read_bytes()).hexdigest() == data["fixture_sha256"],
             "ownership MIR", "upstream fixture changed; review and update the case manifest")
+    require(not set(selected) - data["cases"].keys(), "ownership MIR", "unknown case selection")
     trial = [check.PRELUDE, "From Core0 Require OgRejected.\n"]
     expected = {}
     locations = {}
     refused = 0
     for case, entry in data["cases"].items():
+        if selected and case not in selected:
+            continue
         require(re.fullmatch(r"[a-z][a-z0-9_]*", case), case, "invalid case name")
         mod = "OgOc_" + case
         name = "run" + mod
@@ -64,6 +68,11 @@ def generate(compiler):
         if "check" in entry:
             admission = compiler_run(compiler, "check", source)
             require((admission.returncode == 0) == entry["check"], case, admission.stderr)
+        if "interpreter_stdout" in entry:
+            require(entry["want"] == "true", case, "interpreter control must be accepting")
+            run = compiler_run(compiler, "interp", source)
+            require(run.returncode == 0 and run.stdout.decode() == entry["interpreter_stdout"],
+                    case, f"interpreter: {run.stdout!r} {run.stderr!r}")
         want = entry["want"]
         if want == "3":
             require(out.returncode == 3 and not graph and err.strip() == entry["diagnostic"]
@@ -105,8 +114,10 @@ Proof. vm_compute. reflexivity. Qed.
     return expected, locations
 
 
-def replay(compiler, jobs):
-    expected, locations = generate(compiler)
+def replay(compiler, jobs, selected):
+    expected, locations = generate(compiler, selected)
+    if not expected:
+        return
     require(suite.render("trial.json", locations) == set(expected) | {"both", "lost"},
             "ownership MIR", "unexpected extraction")
     require(Path("Engine.lean").read_bytes() == (check.LEAN / "Pilot/Validator.lean").read_bytes(),
@@ -125,9 +136,10 @@ def replay(compiler, jobs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--case", action="append", default=[], help="replay only these named cases")
     args = parser.parse_args()
     sys.setrecursionlimit(20000)
     compiler = Path(os.environ["ANDC"]).resolve(strict=True)
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        replay(compiler, args.jobs)
+        replay(compiler, args.jobs, args.case)

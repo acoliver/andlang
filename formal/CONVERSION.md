@@ -6,6 +6,53 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `9c6a048042631c1c4248c1a5a1685e095df66466`
+on 2026-12-15. Since `a2a5114`, the shadow ownership MIR implements
+`str` views as names with watch, alias, touch and end operations;
+control-flow liveness places their ends. The emitter also handles
+two-phase mutable method receiver reservations with existing graph
+holds and release operations. No upstream Rocq proof sources, validator
+definitions, release gates or assumption-audit commands changed.
+
+The rebuilt compiler reproduced all 248 checked-in `og` graphs, the
+five separately generated ordinary graphs, and all 33 previous
+`oc` graphs byte for byte. Their checked results remain applicable.
+All ten previous unsupported `oc` diagnostics were unchanged.
+
+The case manifest now covers all 84 upstream MIR test programs, including
+41 new cases. Of these 41, 37 emit graphs: 15 accepted and 22 rejected.
+Four escaping-view cases return status 3 with no graph and get no
+proof credit. Rocq checked the new graph verdicts and all 22 rejection
+locations with adjacent-point controls. Lean independently kernel-replayed all 37 verdicts and those locations
+and adjacent-point controls using the unchanged extracted validator.
+The 35 new source-checker assertions match their upstream expectations.
+Seven new accepting controls also replayed their expected output through
+the real interpreter, covering conditional origins, last use, loop
+liveness and two-phase receiver reads. The focused runner accepts repeatable
+`--case` selections; the normal comparison still runs all 84 cases.
+
+Six other new negative programs are accepted by the current source
+checker but rejected by the MIR's validator. The separate source check
+confirmed those disagreements; the programs were not executed. The
+manifest does not require that the source checker continue accepting
+those cases when it is fixed. This is evidence for the shadow pilot,
+not a claim that its admission logic is ready for production.
+
+The totals for the MIR suite are 70 emitted graphs (34 accepted,
+36 rejected) and 14 unsupported exports, separate from the ordinary
+graph corpus. The Z3 4.14.0 regression passed, with the existing real
+interpreter witness replays; no new solver obligations or proof credit.
+The assumption inventory remains 462 sources, 88 audit files and
+34 mapped audit commands including aliases, with 70 pending.
+
+The concrete checks do not prove that the MIR builder, liveness pass,
+receiver reservation lowering or full validator are generally sound
+or equivalent to the Rocq specification. Returned views and aggregates
+containing loans still require work. No pre-existing migration backlog
+has been ported in this synchronization.
+
+### Previous MIR delta (through a2a5114)
+
 Upstream synchronized through `a2a51149cfa4474bad6c237a8863b4e9f9f624ce`
 on 2026-12-15. Since `c171d45`, the compiler has added the shadow
 ownership MIR builder, emitter and control flow lowering (`oc` and

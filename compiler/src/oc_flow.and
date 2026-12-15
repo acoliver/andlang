@@ -74,15 +74,15 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
             if v is Some(_) {
                 return Err("oc: a `break` with a value (not yet)".to_string())
             }
-            innermost(cx, id)?
-            add(mut cx, Op.Break)
+            const l = innermost(cx, id)?
+            add(mut cx, Op.Break(l.exit))
         },
         .Continue(id) => {
-            const step = innermost(cx, id)?
-            if step is Some(v) {
+            const l = innermost(cx, id)?
+            if l.step is Some(v) {
                 step_counter(g, src, mut cx, v)?
             }
-            add(mut cx, Op.Again)
+            add(mut cx, Op.Again(l.head))
         },
         .Return(v) => match v {
             Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
@@ -163,11 +163,13 @@ fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], 
 fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, step: usize?, body: Id[Block]) -> Result[(), String] {
     const slot = temp(mut cx, Tree.Unit(()))
     const exit = label(mut cx)
+    const head = label(mut cx)
+    synth(mut cx, Op.Label(head))
     synth(mut cx, Op.Open(Region.Loop(slot, exit)))
     open_scope(mut cx)
     const leave = label(mut cx)
     if c is Some(x) {
-        cx.loops.push(Loop { id: None, step: None, exit })
+        cx.loops.push(Loop { id: None, step: None, exit, head })
         const t = condition(g, src, b, mut cx, x)
         const _ = cx.loops.pop()
         const test = t?
@@ -175,14 +177,14 @@ fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, 
         synth(mut cx, Op.Branch(owner(test), run, leave))
         synth(mut cx, Op.Label(run))
     }
-    cx.loops.push(Loop { id: Some(id), step, exit })
+    cx.loops.push(Loop { id: Some(id), step, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
     if step is Some(v) {
         step_counter(g, src, mut cx, v)?
     }
-    synth(mut cx, Op.Again)
+    synth(mut cx, Op.Again(head))
     synth(mut cx, Op.Label(leave))
     synth(mut cx, Op.Fall(exit))
     close_scope(mut cx)
@@ -206,6 +208,8 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
     const run = label(mut cx)
     const leave = label(mut cx)
     const lslot = temp(mut cx, Tree.Unit(()))
+    const head = label(mut cx)
+    synth(mut cx, Op.Label(head))
     synth(mut cx, Op.Open(Region.Loop(lslot, exit)))
     open_scope(mut cx)
     const test = temp(mut cx, Tree.Int(()))
@@ -216,12 +220,12 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
     add(mut cx, Op.Assign(Dest.Init(owner(test)), Rv.Call(Callee.Stand(cmp), args)))?
     synth(mut cx, Op.Branch(owner(test), run, leave))
     synth(mut cx, Op.Label(run))
-    cx.loops.push(Loop { id: Some(id), step: Some(slot), exit })
+    cx.loops.push(Loop { id: Some(id), step: Some(slot), exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
     step_counter(g, src, mut cx, slot)?
-    synth(mut cx, Op.Again)
+    synth(mut cx, Op.Again(head))
     synth(mut cx, Op.Label(leave))
     synth(mut cx, Op.Fall(exit))
     close_scope(mut cx)
@@ -252,12 +256,13 @@ fn step_counter(g: Globals, src: Sources, mut cx: Cx, v: usize) -> Result[(), St
 /// The step of the innermost loop, which must be loop `id`: a jump leaves
 /// the innermost loop's region only. A jump from a `while` condition is
 /// refused (`Loop.id`).
-fn innermost(cx: Cx, id: u32) -> Result[usize?, String] {
+fn innermost(cx: Cx, id: u32) -> Result[Loop, String] {
     const n = cx.loops.len()
     if n == 0 || !(cx.loops[n - 1].id == Some(id)) {
         return Err("oc: a `break` or `continue` of a loop other than the innermost (not yet)".to_string())
     }
-    Ok(cx.loops[n - 1].step)
+    ref l = cx.loops[n - 1]
+    Ok(Loop { id: l.id, step: l.step, exit: l.exit, head: l.head })
 }
 
 pub fn clone_dest(d: Dest) -> Dest {
@@ -266,5 +271,6 @@ pub fn clone_dest(d: Dest) -> Dest {
         .To(a) => Dest.To(clone_access(a)),
         .Init(a) => Dest.Init(clone_access(a)),
         .Return => Dest.Return,
+        .Name(n) => Dest.Name(n),
     }
 }

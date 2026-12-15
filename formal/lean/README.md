@@ -47,7 +47,10 @@ ANDC=/absolute/path/to/andlang python3 -B formal/lean/transfer/ownership_mir.py 
 The case manifest mirrors `stage0/tests/ownership_mir.rs`, including
 its positive, negative and unsupported programs. A fingerprint detects
 upstream fixture changes; update the manifest only after reviewing the
-source, expected verdicts and conflicting operations. The compiler emits
+source, expected verdicts and conflicting operations. Repeat `--case NAME`
+to replay just the cases added or changed by an upstream delta. The full
+comparison still runs every case. Selected accepting cases also check
+actual interpreter output. The compiler emits
 the actual graph, Rocq checks its verdict, and the extracted validator
 is replayed by Lean's kernel for each emitted case. Unsupported forms
 must exit 3 without a graph. This is shadow-mode evidence, not a proof

@@ -105,6 +105,14 @@ it to the existing graph and `validate10`.
   A fixed array is passed by address and stays borrowed for the call even
   when its elements are copies, as the existing checker requires.
   `f(mut x, x)` stays E0601 for every type.
+- **Views are names whose ends come from liveness.** A `str` binding is a
+  name, never stored. `s.as_str()` of an owned place makes the name watch
+  that place, so the place cannot be written, moved or lent exclusively
+  while the name lives. Each name ends where it stops being live in the
+  MIR's control-flow graph, and ending it later only rejects more. A
+  conditional origin is a different watch on each path. A view is lent by
+  its origin, which needs the name's one definition to fix every place it
+  may view, so only names that cannot be reassigned are lent.
 - **One representation.** At cutover the MIR is the only ownership
   analysis. The `og_*` expression lowering and the old planner (`borrow_*`)
   are removed with the old admission path. Executable Core stays the

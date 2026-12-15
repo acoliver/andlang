@@ -29,6 +29,8 @@ import self.og_values.{literal_value}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn}
 import self.oc_flow.{is_control, control, contents}
+import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend}
+import self.oc_live.{end_names}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -54,6 +56,10 @@ pub struct Cx {
     /// reachability.
     pub live: bool
     pub targets: List[bool]
+    /// For each local that is a view name, what it may view (oc_view).
+    pub origins: List[List[Origin]]
+    /// For each local, how many regions enclose its declaration.
+    pub depths: List[usize]
 }
 
 /// A loop being built: its source id (None: a `while` condition, which
@@ -64,6 +70,7 @@ pub struct Loop {
     pub id: u32?
     pub step: usize?
     pub exit: usize
+    pub head: usize
 }
 
 /// A source operation: refused where no path reaches it, as the graph
@@ -107,12 +114,11 @@ fn jumps(mut cx: Cx, op: Op) {
             cx.targets[no] = true
             cx.live = false
         },
-        .Break => {
-            const n = cx.loops.len()
-            cx.targets[cx.loops[n - 1].exit] = true
+        .Break(x) => {
+            cx.targets[x] = true
             cx.live = false
         },
-        .Again => {
+        .Again(_) => {
             cx.live = false
         },
         .Assign(d, _) => if d is .Return {
@@ -125,12 +131,14 @@ fn jumps(mut cx: Cx, op: Op) {
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
 /// ownership effect), or a finished argument.
-enum Pend {
+pub enum Pend {
     Lend(Access, Mode),
     /// A move of a place whose value has this shape.
     Move(Access, Tree[()]),
     Static,
     Ready(Arg),
+    /// A two-phase receiver, reserved by hold `h` until the call.
+    Reserved(Access, usize),
 }
 
 pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, String] {
@@ -148,18 +156,34 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.scopes = List.new()
     cx.live = true
     cx.targets = List.new()
+    param_origins(g, src, b, mut cx)?
+    cx.depths = List.new()
+    for _ in 0..b.locals.len() {
+        cx.depths.push(0)
+    }
     open_scope(mut cx)
     contents(g, src, b, mut cx, root, Dest.Return)?
     close_scope(mut cx)
-    Ok(MFn { index: cx.i, first_temp: cx.first_temp, ops: std.mem.replace(mut cx.ops, List.new()), temps: std.mem.replace(mut cx.temps, List.new()) })
+    const ops = end_names(std.mem.replace(mut cx.ops, List.new()), b.locals.len())
+    Ok(MFn { index: cx.i, first_temp: cx.first_temp, ops, temps: std.mem.replace(mut cx.temps, List.new()) })
 }
 
 pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(), String] {
     match st {
         .Let(u, init) => {
+            cx.depths[u as usize] = cx.scopes.len()
             const t = b.locals[u as usize].ty
-            if t is .Str || t is .Ref(_) || t is .Fn(_) {
-                return Err("oc: a view or closure local (not yet)".to_string())
+            if t is .Str {
+                if !is_name(b, u) {
+                    return Err("oc: a `str` local that may be reassigned (not yet)".to_string())
+                }
+                return match init {
+                    Some(e) => bind(g, src, b, mut cx, u as usize, e),
+                    None => Err("oc: a `str` local without a value".to_string()),
+                }
+            }
+            if t is .Ref(_) || t is .Fn(_) {
+                return Err("oc: a `ref` or closure local (not yet)".to_string())
             }
             add(mut cx, Op.Declare(u as usize))?
             if init is Some(e) {
@@ -187,7 +211,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
 
 /// How the function reaches place `p`, with its type. Indexing evaluates
 /// an expression, and is not yet part of the pilot.
-fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Result[(Access, Ty), String] {
+pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Result[(Access, Ty), String] {
     for pr in p.path {
         if pr is .Index(_, _) || pr is .Deref {
             return Err("oc: an indexed or dereferenced place (not yet)".to_string())
@@ -215,25 +239,64 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
 }
 
 /// `println` and the like read each value part in order.
+///
+/// The text is formatted after every part is evaluated, so a text part
+/// is read then: a `String` place, or the view `s.as_str()` of one, is
+/// held shared from its evaluation until then, and a view name is
+/// touched then.
 fn print_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[FmtPart]) -> Result[(), String] {
+    const before = cx.open.len()
+    var touched = List[u32].new()
     for p in parts {
         match p {
             .Text(_) => {},
             .Value(e) | .Debug(e) => {
                 ref x = b.exprs.get(e)
-                if !(x.ty is .Int(_) || x.ty is .Bool) {
-                    return Err("oc: a formatted value that is not an integer (not yet)".to_string())
+                if x.ty is .Str || x.ty is .String {
+                    text_part(g, src, b, mut cx, e, mut touched)?
+                } else if x.ty is .Int(_) || x.ty is .Bool {
+                    deliver(g, src, b, mut cx, e, Dest.Discard)?
+                } else {
+                    return Err("oc: a formatted value that is not an integer or text (not yet)".to_string())
                 }
-                deliver(g, src, b, mut cx, e, Dest.Discard)?
             },
             _ => return Err("oc: a formatted value with a specification (not yet)".to_string()),
         }
     }
+    for u in touched {
+        touch(b, mut cx, u)?
+    }
+    release_to(mut cx, before)
+}
+
+/// A printed text part: a view name is touched when the text is
+/// formatted (`touched`), a `String` place or the view `s.as_str()` of
+/// one is held shared until then, a literal reads nothing.
+fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[u32]) -> Result[(), String] {
+    if static_text(b, e) {
+        return Ok(())
+    }
+    if names(b, e) is Some(u) {
+        touched.push(u)
+        return Ok(())
+    }
+    if !plain_place(g, src, b, e, false) {
+        return Err("oc: a printed text computed by an expression (not yet)".to_string())
+    }
+    const p = place_in(b, viewed(b, e)).unwrap()
+    const (a, _) = place_access(g, src, b, cx, p)?
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Hold(h, Mode.Shared, a, false))?
+    cx.open.push(h)
     Ok(())
 }
 
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    if dest is .Name(u) {
+        return bind(g, src, b, mut cx, u, e)
+    }
     ref x = b.exprs.get(e)
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
@@ -389,7 +452,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             const (a, _) = place_access(g, src, b, cx, p)?
             moved(a)
         },
-        .Call(callee, args) => call(g, src, b, mut cx, callee, args),
+        .Call(callee, args) => call(g, src, b, mut cx, e, callee, args),
         .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
         .StrCall(_, args) => {
             var wrapped = List[CallArg].new()
@@ -407,6 +470,16 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         .Unary(op, y) => {
             if op is .Deref {
                 return Err("oc: a dereference (not yet)".to_string())
+            }
+            var wrapped = List[CallArg].new()
+            wrapped.push(CallArg.Take(y))
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
+        // A conversion between integers reads one copy and makes another.
+        .Convert(_, y) => {
+            ref t = b.exprs.get(y).ty
+            if !((x.ty is .Int(_) || x.ty is .Bool) && (t is .Int(_) || t is .Bool)) {
+                return Err("oc: a conversion of other than integers (not yet)".to_string())
             }
             var wrapped = List[CallArg].new()
             wrapped.push(CallArg.Take(y))
@@ -450,18 +523,28 @@ fn moved(a: Access) -> Result[Rv, String] {
 
 /// A call of a function of the graph, or of a library function standing
 /// in for its signature.
-fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
     ref sig = g.sigs[callee as usize]
     if g.is_scoped_in(src, sig.ret) {
         return Err("oc: a call whose result borrows (not yet)".to_string())
     }
     for p in sig.params {
-        if p.ty is .Str || p.ty is .Ref(_) {
-            return Err("oc: a call with a view parameter (not yet)".to_string())
+        if p.ty is .Ref(_) {
+            return Err("oc: a call with a `ref` parameter (not yet)".to_string())
         }
     }
-    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    var method = false
+    for c in b.two_phase {
+        if c.index() == e.index() {
+            method = true
+        }
+    }
     const (out, _) = arguments(g, src, b, mut cx, args, method)?
+    // Text that cannot change is passed as nothing (`Pend.Static`); a
+    // function's `str` parameter still needs a grant to read through.
+    if out.len() != sig.params.len() {
+        return Err("oc: a text literal passed to a function's `str` parameter (not yet)".to_string())
+    }
     const target = match cx.index[callee as usize] {
         Some(k) => Callee.Graph(k),
         // A stand-in only for a library function that runs no code the
@@ -499,7 +582,7 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
 /// The built-ins the pilot passes through as stand-ins: those that read
 /// their lent arguments and return an owned value.
 fn known_builtin(name: str) -> bool {
-    name == "ToString" || name == "Clone"
+    name == "ToString" || name == "Clone" || name == "StringClone" || name == "StringPushStr" || name == "StringPush" || name == "StringClear" || name == "Len" || name == "IsEmpty"
 }
 
 /// The number of the stand-in with descriptor `d`, added on first use.
@@ -533,28 +616,53 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg],
             .Move(a, _) => out.push(Arg.Give(Value.Move(a))),
             .Static => {},
             .Ready(arg) => out.push(take arg),
+            .Reserved(a, h) => {
+                unreserve(mut cx, h)?
+                out.push(Arg.Lend(a))
+            },
         }
     }
     Ok((out, ps))
 }
 
-/// Before an argument that does something, each pending loan becomes a
-/// hold of its mode and each pending move happens. A receiver passed
-/// `mut` would need a reservation, not yet built.
+/// Ends receiver reservation `h`, the innermost hold.
+fn unreserve(mut cx: Cx, h: usize) -> Result[(), String] {
+    const n = cx.open.len()
+    if n == 0 || cx.open[n - 1] != h {
+        return Err("oc: a receiver's reservation under another hold".to_string())
+    }
+    cx.open.remove(n - 1)
+    add(mut cx, Op.Release(h))
+}
+
+/// Opens a hold of `a` in mode `m`: shared and marked a reservation for
+/// a two-phase receiver.
+fn hold(mut cx: Cx, m: Mode, take a: Access, reserve: bool) -> Result[usize, String] {
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Hold(h, m, a, reserve))?
+    cx.open.push(h)
+    Ok(h)
+}
+
+/// Before an argument that does something, each pending move happens
+/// and each pending loan becomes a hold of its mode. A two-phase
+/// receiver (`method`) is reserved instead: held shared, so the other
+/// arguments may read it but not write, move or lend it `mut`, and lent
+/// `mut` at the call. The reservation stays the innermost hold, so it
+/// can end just before the call: it is released while later holds open
+/// and reserved again after them, with nothing evaluated in between.
 fn flush(mut cx: Cx, mut pend: List[Pend], method: bool) -> Result[(), String] {
+    if method && !pend.is_empty() && pend[0] is .Lend(_, .Exclusive) {
+        var first = std.mem.replace(mut pend[0], Pend.Static)
+        if first is .Lend(a, _) {
+            const h = hold(mut cx, Mode.Shared, clone_access(a), true)?
+            pend[0] = Pend.Reserved(clone_access(a), h)
+        }
+    }
     for k in 0..pend.len() {
         var item = std.mem.replace(mut pend[k], Pend.Static)
         const done = match take item {
-            .Lend(a, m) => {
-                if method && k == 0 && m is .Exclusive {
-                    return Err("oc: a receiver reserved across an argument that does something (not yet)".to_string())
-                }
-                const h = cx.holds
-                cx.holds += 1
-                add(mut cx, Op.Hold(h, m, a, false))?
-                cx.open.push(h)
-                Pend.Ready(Arg.Held(h))
-            },
             .Move(a, sh) => {
                 const t = temp(mut cx, take sh)
                 add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Move(a))))?
@@ -564,6 +672,36 @@ fn flush(mut cx: Cx, mut pend: List[Pend], method: bool) -> Result[(), String] {
         }
         pend[k] = done
     }
+    var lends = false
+    for p in pend {
+        if p is .Lend(_, _) {
+            lends = true
+        }
+    }
+    if !lends {
+        return Ok(())
+    }
+    var reserved: Access? = None
+    if !pend.is_empty() && pend[0] is .Reserved(_, _) {
+        var first = std.mem.replace(mut pend[0], Pend.Static)
+        if first is .Reserved(a, h) {
+            unreserve(mut cx, h)?
+            reserved = Some(clone_access(a))
+        }
+    }
+    for k in 0..pend.len() {
+        if pend[k] is .Lend(_, _) {
+            var item = std.mem.replace(mut pend[k], Pend.Static)
+            if item is .Lend(a, m) {
+                const h = hold(mut cx, m, clone_access(a), false)?
+                pend[k] = Pend.Ready(Arg.Held(h))
+            }
+        }
+    }
+    if reserved is Some(a) {
+        const h = hold(mut cx, Mode.Shared, clone_access(a), true)?
+        pend[0] = Pend.Reserved(clone_access(a), h)
+    }
     Ok(())
 }
 
@@ -572,7 +710,7 @@ fn flush(mut cx: Cx, mut pend: List[Pend], method: bool) -> Result[(), String] {
 fn inert(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
         .Mut(_, _) => true,
-        .Borrow(e) => static_text(b, e) || lent_place(g, src, b, e),
+        .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e),
         .Take(e) => moves_place(b, e) || literal_arg(b, e) || plain_place(g, src, b, e, false),
         .MutView(_, _, _) => false,
     }
@@ -653,6 +791,9 @@ fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: Li
 fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
     if static_text(b, e) {
         return Ok(Pend.Static)
+    }
+    if names(b, e) is Some(u) {
+        return lend(g, src, b, mut cx, u, mut ps)
     }
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()

@@ -53,6 +53,9 @@ pub enum Dest {
     To(Access),
     Init(Access),
     Return,
+    /// The view the value is becomes the view named by this `str` local
+    /// (oc_view); only a view is delivered here.
+    Name(usize),
 }
 
 /// A region of the function: a block, whose storage it retires when left,
@@ -82,11 +85,21 @@ pub enum Op {
     /// Leave the innermost region, running its cleanup, then go to the
     /// label.
     Fall(usize),
-    /// Leave every region up to the innermost loop's and start its body
-    /// again.
-    Again,
-    /// Leave every region up to and including the innermost loop's.
-    Break,
+    /// Leave every region up to the innermost loop's and start it again
+    /// at its head, the label before its region.
+    Again(usize),
+    /// Leave every region up to and including the innermost loop's, then
+    /// go on at its exit label.
+    Break(usize),
+    /// Name `n` views place `a`, shared: the place may not be written,
+    /// moved or lent exclusively while the name lives.
+    Watch(usize, Access),
+    /// Name `n` views what name `m` views.
+    Alias(usize, usize),
+    /// The view named `n` is used: what it views is read now.
+    Touch(usize),
+    /// The view named `n` is no longer used (oc_live places these).
+    End(usize),
     /// Go to the first label if the integer leaf is nonzero, otherwise to
     /// the second. Both are reachable as far as ownership is concerned.
     Branch(Access, usize, usize),
