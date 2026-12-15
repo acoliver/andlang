@@ -201,6 +201,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_own_index_bad", "OgOwnIndexBad", "false"),
     ("oracle/og_text_iter", "OgTextIter", "true"),
     ("oracle/og_text_iter_bad", "OgTextIterBad", "false"),
+    ("oracle/og_static_text", "OgStaticText", "true"),
+    ("oracle/og_static_text_bad", "OgStaticTextBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -752,6 +754,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "index_query_field",
             "struct Two {\n    items: List[i64],\n    other: List[i64],\n}\n\nfn pick(t: Two) -> i64 {\n    t.items[t.other.len() - 1]\n}\n\nfn main() {\n    var t = Two { items: List[i64].new(), other: List[i64].new() }\n    t.items.push(1)\n    t.other.push(2)\n    println(\"{pick(t)}\")\n}\n",
             "a place indexed by a computed value",
+        ),
+        (
+            // The source counts a generic enum instance with a static text
+            // payload as a borrow (E0613 on returning `make(s)`).
+            "generic_static_text",
+            "enum Tagged[T] {\n    Named(ref(static) str, T),\n}\n\nfn make(s: String) -> Tagged[usize] {\n    .Named(\"size\", s.len())\n}\n\nfn escape() -> Tagged[usize] {\n    const s = \"abc\".to_string()\n    make(s)\n}\n\nfn main() {\n    const tag = escape()\n    if tag is .Named(_, n) {\n        println(\"{n}\")\n    }\n}\n",
+            "which is scoped",
         ),
         (
             // Another part would be computed after the graph ends the view.

@@ -32,7 +32,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
   OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
-  OgTextIterBad.
+  OgTextIterBad OgStaticTextBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -517,4 +517,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* The loop pushes to `t` while iterating over `t.as_str().chars()`. *)
 Example text_iter :
   only_at OgTextIterBad.g OgTextIterBad.own OgTextIterBad.ph OgTextIterBad.evidence 0 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A part of a value with static text lends `t` `mut` while `v` views it. *)
+Example static_text :
+  only_at OgStaticTextBad.g OgStaticTextBad.own OgStaticTextBad.ph OgStaticTextBad.evidence 1 16 = true.
 Proof. vm_compute. reflexivity. Qed.

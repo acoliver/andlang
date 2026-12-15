@@ -288,6 +288,17 @@ These choices fix the shape of the candidate.
   whole base) is refused, as are `lines` and `split`, whose elements are
   views, and `break` out of these loops. A `char` or float literal
   operand of an operator is a copy scalar like an integer one.
+- Static text parts: a `str` field or payload of a value that has a
+  shape is `ref(static) str` (a non-static one is E0611 unless the type
+  is `scoped`, which the graph refuses), an integer leaf
+  (`og_types.part_shape`). A text literal set into such a part, in a
+  value built from literals or part by part (`og_values.literal_part`,
+  `og_views.build`, `og_views.partwise`), is that leaf's literal: it
+  lends nothing and the graph does not follow its value. A text literal
+  anywhere else is lowered as before. The source counts an instance of a
+  generic enum with a payload of a scoped type, `ref(static) str`
+  included, as a borrow (`borrow.bw_scoped`), so the graph refuses its
+  shape too.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

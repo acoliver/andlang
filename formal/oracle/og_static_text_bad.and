@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgStaticTextBad.v: a
+// struct with a static text part is built while one of its other parts
+// lends `t` `mut` and `v` still views `t`. stage0, the self-hosted
+// compiler (E0601), the candidate and Rocq's validate10 reject it.
+struct Sig {
+    name: ref(static) str,
+    arity: usize,
+}
+
+fn bump(mut t: String) -> usize {
+    t.push('x')
+    t.len()
+}
+
+fn main() {
+    var t = "ab".to_string()
+    const v = t.as_str()
+    const s = Sig { name: "grow", arity: bump(mut t) }
+    println("{v} {s.arity}")
+}
