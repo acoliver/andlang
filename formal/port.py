@@ -40,6 +40,42 @@ DIRECT = {
 
 
 GROUPS = {
+    "theories/OriginsAssumptions.v": {
+        "audited": (
+            "Origins.originSafety Origins.invalidationExact Origins.exactCheck"
+        ),
+    },
+    "theories/WitnessAssumptions.v": {
+        "witness_safety": (
+            "Origins.witnessSafety"
+        ),
+    },
+    "theories/ValidatorAssumptions.v": {
+        "audited": (
+            "Origins.validateExact Origins.validatedSafety"
+        ),
+    },
+    "theories/ExitAssumptions.v": {
+        "audited": (
+            "Core0.Exit.exitSafety Core0.Exit.exitsExact Core0.Exit.noIteration "
+            "Core0.Exit.routeExact"
+        ),
+    },
+    "theories/DeferredAssumptions.v": {
+        "defer_safety": (
+            "Core0.Deferred.deferSafety"
+        ),
+    },
+    "theories/DestructionAssumptions.v": {
+        "audited": (
+            "Core0.Destruction.destructionOrder Core0.Destruction.legalTrace"
+        ),
+    },
+    "theories/CapturesAssumptions.v": {
+        "audited": (
+            "Core0.Captures.captureSafety Core0.Captures.footprint"
+        ),
+    },
     "theories/AdequacyAssumptions.v": {
         "audited": (
             "D028.Finite.exactCheck D028.Finite.forbiddenExact D028.Finite.cleanExact "

@@ -11,3 +11,6 @@ import Pilot.Examples
 import Pilot.Determination
 import Pilot.Join
 import Pilot.Equations
+import Pilot.Destruction
+import Pilot.Captures
+import Pilot.Witness
