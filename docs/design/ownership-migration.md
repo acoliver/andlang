@@ -102,6 +102,8 @@ it to the existing graph and `validate10`.
   arguments. `f(x, g(mut x))` for an `i64` or a `copy struct` is legal and
   passes the old value. A non-copy argument is still lent at the call, so
   the same shape is a conflict for an ordinary struct (the argument pair).
+  A fixed array is passed by address and stays borrowed for the call even
+  when its elements are copies, as the existing checker requires.
   `f(mut x, x)` stays E0601 for every type.
 - **One representation.** At cutover the MIR is the only ownership
   analysis. The `og_*` expression lowering and the old planner (`borrow_*`)

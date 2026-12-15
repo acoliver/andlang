@@ -180,7 +180,7 @@ pub enum Pre {
 
 /// Whether function `i` is lowered: a concrete user function with a body,
 /// not a foreign one (og_trust).
-fn included(g: Globals, src: Sources, bodies: List[Body?], i: usize) -> bool {
+pub fn included(g: Globals, src: Sources, bodies: List[Body?], i: usize) -> bool {
     ref f = g.fns[i]
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_)) && !foreign(g, src, i)
 }
@@ -900,7 +900,7 @@ pub fn stand_in(mut f: Fn, take d: Descriptor) -> usize {
     f.base + f.extra.len() - 1
 }
 
-fn same_descriptor(a: Descriptor, b: Descriptor) -> bool {
+pub fn same_descriptor(a: Descriptor, b: Descriptor) -> bool {
     if a.params.len() != b.params.len() || !a.locals.is_empty() || !b.locals.is_empty() {
         return false
     }

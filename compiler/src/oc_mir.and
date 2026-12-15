@@ -1,0 +1,89 @@
+// The ownership MIR (docs/design/ownership-migration.md, "One ownership
+// MIR"): one function's ownership-relevant operations in source
+// evaluation order, built once from the elaborated body (oc_build) and
+// emitted to the graph the gate 1 validator checks (oc_emit). Every
+// operand is evaluated once, left to right, into a value, a place or a
+// loan. A loan that must outlast later evaluation is an explicit `Hold`
+// with its mode and is ended by `Release`. Nothing here is executed; the
+// operations only say who may touch which storage, and when.
+//
+// Storage is named by `Access` as og_types gives it: a borrowed
+// parameter through its grant, named by parameter position, and a local
+// or temporary slot through its owner. Positions count from the
+// function's own grants; the emitter adds the holds open at each point.
+
+import self.og_graph.{Tree, Access, Mode}
+
+/// A value an operation consumes: a literal, a copy of an integer leaf,
+/// or a move out of an owned place.
+pub enum Value {
+    Lit(Tree[i64]),
+    Copy(Access),
+    Move(Access),
+}
+
+/// What an argument passes: a loan made at the call (`Lend`), a loan held
+/// since its operand was evaluated (`Held`, by hold number), or a value.
+pub enum Arg {
+    Lend(Access),
+    Held(usize),
+    Give(Value),
+}
+
+/// The function an operation calls: one of the graph (its index), or a
+/// library function or built-in operation standing in for its signature
+/// (the stand-in's number).
+pub enum Callee {
+    Graph(usize),
+    Stand(usize),
+}
+
+/// What an operation computes.
+pub enum Rv {
+    Use(Value),
+    Call(Callee, List[Arg]),
+}
+
+/// Where a computed value goes: discarded, stored to a place that may
+/// already hold a value, stored to storage the value's evaluation cannot
+/// reach (a local being declared or a temporary, built in place), or
+/// returned.
+pub enum Dest {
+    Discard,
+    To(Access),
+    Init(Access),
+    Return,
+}
+
+/// One ownership operation.
+pub enum Op {
+    /// The storage of a local or temporary slot begins; the function's
+    /// region retires it.
+    Declare(usize),
+    /// Loan `n` of a place in this mode begins and lasts until `Release`.
+    /// `true`: a receiver's reservation, shared until the call makes it
+    /// exclusive (not yet emitted).
+    Hold(usize, Mode, Access, bool),
+    Release(usize),
+    Assign(Dest, Rv),
+}
+
+pub enum Term {
+    /// The last operation gave the function's result.
+    Returned,
+}
+
+pub struct MBlock {
+    pub ops: List[Op]
+    pub term: Term
+}
+
+/// One function: its source index, its blocks (entry first) and the
+/// shapes of the temporaries it adds after its locals, all declared at
+/// its entry.
+pub struct MFn {
+    pub index: usize
+    pub first_temp: usize
+    pub blocks: List[MBlock]
+    pub temps: List[Tree[()]]
+}

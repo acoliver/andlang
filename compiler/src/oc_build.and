@@ -1,0 +1,623 @@
+// Builds the ownership MIR (oc_mir) of one function from its elaborated
+// body, in source evaluation order. One rule covers every call, built-in
+// and operator: arguments are evaluated left to right. A lent place
+// (`f(x)`, `f(mut x)`) or a moved place stays pending, a loan or move at
+// the call, until a later argument does something; then each pending
+// loan becomes an explicit `Hold` of its mode and each pending move
+// happens, before that argument runs. A copy-type place lent to a borrow
+// parameter is copied when evaluated ([own.param]), into a temporary the
+// call borrows. Any other computed argument goes to a temporary. The
+// call releases its holds right after it returns.
+//
+// The pilot covers straight-line bodies: `let`, assignment, calls,
+// built-ins, integer operators, struct literals and `println`. Anything
+// else is refused with its name, never lowered approximately.
+
+import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart}
+import self.ast.{ParamMode}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, SigParam}
+import self.core_place.{place_in}
+import self.core_lower.{kind_name}
+import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
+import self.og_types.{shape, access, param_shape, field_path, leaves}
+import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
+import self.og_values.{literal_value}
+import self.og_lower.{same_descriptor}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Term, MBlock, MFn}
+
+/// The state of the function being built, and the program-wide table of
+/// stand-ins (library functions and built-in operations by signature).
+pub struct Cx {
+    pub i: usize
+    pub index: List[usize?]
+    pub trusted: List[bool]
+    pub stands: List[Descriptor]
+    pub ops: List[Op]
+    pub temps: List[Tree[()]]
+    pub first_temp: usize
+    pub holds: usize
+    pub open: List[usize]
+}
+
+/// An argument while later ones are evaluated: a loan or move still
+/// pending, a text literal the callee only reads (static storage, no
+/// ownership effect), or a finished argument.
+enum Pend {
+    Lend(Access, Mode),
+    /// A move of a place whose value has this shape.
+    Move(Access, Tree[()]),
+    Static,
+    Ready(Arg),
+}
+
+pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, String] {
+    const root = match b.root {
+        Some(r) => r,
+        None => return Err("oc: a function without a body".to_string()),
+    }
+    cx.ops = List.new()
+    cx.temps = List.new()
+    cx.first_temp = b.locals.len()
+    cx.holds = 0
+    cx.open = List.new()
+    ref blk = b.blocks.get(root)
+    for st in blk.stmts {
+        stmt(g, src, b, mut cx, st)?
+    }
+    match blk.tail {
+        Some(e) => deliver(g, src, b, mut cx, e, Dest.Return)?,
+        None => cx.ops.push(Op.Assign(Dest.Return, Rv.Use(Value.Lit(Tree.Unit(0))))),
+    }
+    var blocks = List[MBlock].new()
+    blocks.push(MBlock { ops: std.mem.replace(mut cx.ops, List.new()), term: Term.Returned })
+    Ok(MFn { index: cx.i, first_temp: cx.first_temp, blocks, temps: std.mem.replace(mut cx.temps, List.new()) })
+}
+
+fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(), String] {
+    match st {
+        .Let(u, init) => {
+            const t = b.locals[u as usize].ty
+            if t is .Str || t is .Ref(_) || t is .Fn(_) {
+                return Err("oc: a view or closure local (not yet)".to_string())
+            }
+            cx.ops.push(Op.Declare(u as usize))
+            if init is Some(e) {
+                deliver(g, src, b, mut cx, e, Dest.Init(owner(u as usize)))?
+            }
+            Ok(())
+        },
+        .Assign(p, e) => {
+            const (a, _) = place_access(g, src, b, cx, p)?
+            // A part of an owned local is stored only while its parent
+            // holds a value, which the move checker decides; until the
+            // MIR tracks it, only whole locals and parts reached through a
+            // `mut` parameter, always whole, are assigned.
+            if !p.path.is_empty() && a is .Owner(_) {
+                return Err("oc: an assignment to a part of a local (not yet)".to_string())
+            }
+            deliver(g, src, b, mut cx, e, Dest.To(a))
+        },
+        .Expr(e) => effect(g, src, b, mut cx, e),
+        .LetRef(_, _) => Err("oc: a `ref` binding (not yet)".to_string()),
+        .Defer(_) => Err("oc: a `defer` (not yet)".to_string()),
+        .CompoundAssign(_, _, _, _) => Err("oc: a compound assignment (not yet)".to_string()),
+    }
+}
+
+/// How the function reaches place `p`, with its type. Indexing evaluates
+/// an expression, and is not yet part of the pilot.
+fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Result[(Access, Ty), String] {
+    for pr in p.path {
+        if pr is .Index(_, _) || pr is .Deref {
+            return Err("oc: an indexed or dereferenced place (not yet)".to_string())
+        }
+    }
+    access(g, src, cx.i, b, p, cx.trusted[..])
+}
+
+/// A statement's expression, its value unused.
+fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Print(_, parts) => print_parts(g, src, b, mut cx, parts),
+        _ => {
+            const t = shape(g, src, x.ty)?
+            if t is .Record(_, _) {
+                return Err("oc: a discarded value that is not a scalar".to_string())
+            }
+            deliver(g, src, b, mut cx, e, Dest.Discard)
+        },
+    }
+}
+
+/// `println` and the like read each value part in order.
+fn print_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[FmtPart]) -> Result[(), String] {
+    for p in parts {
+        match p {
+            .Text(_) => {},
+            .Value(e) | .Debug(e) => {
+                ref x = b.exprs.get(e)
+                if !(x.ty is .Int(_) || x.ty is .Bool) {
+                    return Err("oc: a formatted value that is not an integer (not yet)".to_string())
+                }
+                deliver(g, src, b, mut cx, e, Dest.Discard)?
+            },
+            _ => return Err("oc: a formatted value with a specification (not yet)".to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// Evaluates `e` and puts its value at `dest`.
+fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Print(_, parts) {
+        print_parts(g, src, b, mut cx, parts)?
+        return unit_to(mut cx, take dest)
+    }
+    if x.kind is .Struct(_, _) {
+        const lit = literal_value(g, src, b, e)?
+        if lit is Some(v) {
+            cx.ops.push(Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))
+            return Ok(())
+        }
+        return build_struct(g, src, b, mut cx, e, take dest)
+    }
+    const before = cx.open.len()
+    var rv = value(g, src, b, mut cx, e)?
+    finish(g, src, mut cx, x.ty, take dest, take rv, before)
+}
+
+fn unit_to(mut cx: Cx, take dest: Dest) -> Result[(), String] {
+    if !(dest is .Discard) {
+        cx.ops.push(Op.Assign(dest, Rv.Use(Value.Lit(Tree.Unit(0)))))
+    }
+    Ok(())
+}
+
+/// Assigns `rv` to `dest`, then releases the holds its evaluation opened
+/// beyond `before`. A value stored while they are open goes through a
+/// temporary first, so the store never meets the call's own loans.
+fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize) -> Result[(), String] {
+    if cx.open.len() == before {
+        cx.ops.push(Op.Assign(take dest, take rv))
+        return Ok(())
+    }
+    if dest is .Discard {
+        cx.ops.push(Op.Assign(Dest.Discard, take rv))
+        release_to(mut cx, before)
+        return Ok(())
+    }
+    var s = shape(g, src, ty)?
+    const t = temp(mut cx, take s)
+    cx.ops.push(Op.Assign(Dest.Init(owner(t)), take rv))
+    release_to(mut cx, before)
+    cx.ops.push(Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))
+    Ok(())
+}
+
+fn release_to(mut cx: Cx, before: usize) {
+    while cx.open.len() > before {
+        const h = cx.open.remove(cx.open.len() - 1)
+        cx.ops.push(Op.Release(h))
+    }
+}
+
+/// A struct built part by part into `dest`, in source order. A struct
+/// that is not stored to a place is built in a temporary and moved.
+fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    // Only storage the fields cannot reach is built in place. Any other
+    // destination keeps its old value until every field is evaluated
+    // ([expr.order]): the struct is built in a temporary and moved.
+    if !(dest is .Init(_)) {
+        var st = shape(g, src, x.ty)?
+        const t = temp(mut cx, take st)
+        build_struct(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+        cx.ops.push(Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))
+        return Ok(())
+    }
+    const base = match take dest {
+        .Init(a) => a,
+        _ => return Err("oc: a struct".to_string()),
+    }
+    ref sx = b.exprs.get(e)
+    match sx.kind {
+        .Struct(s, fields) => {
+            for (fi, fe) in fields {
+                var path = List[Field].new()
+                field_path(g, s, fi, mut path)
+                deliver(g, src, b, mut cx, fe, Dest.Init(extend(base, path)))?
+            }
+            Ok(())
+        },
+        _ => Err("oc: a struct".to_string()),
+    }
+}
+
+/// `a` with `more` appended to its path.
+fn extend(a: Access, more: List[Field]) -> Access {
+    match a {
+        .Owner(p) => {
+            var path = clone_path(p.path)
+            for f in more {
+                path.push(f)
+            }
+            Access.Owner(GPlace { slot: p.slot, path })
+        },
+        .Via(k, p) => {
+            var path = clone_path(p)
+            for f in more {
+                path.push(f)
+            }
+            Access.Via(k, path)
+        },
+    }
+}
+
+fn owner(slot: usize) -> Access { Access.Owner(GPlace { slot, path: List.new() }) }
+
+/// A fresh temporary of shape `t`. Temporaries are declared at the
+/// function's entry, outside every hold: their storage outlives the loans
+/// of the call they serve, and the function's region retires them.
+fn temp(mut cx: Cx, take t: Tree[()]) -> usize {
+    const slot = cx.first_temp + cx.temps.len()
+    cx.temps.push(take t)
+    slot
+}
+
+/// What `e` computes. Calls leave their holds open for `finish`.
+fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Unit => match literal_value(g, src, b, e)? {
+            Some(v) => Ok(Rv.Use(Value.Lit(v))),
+            None => Err("oc: a literal".to_string()),
+        },
+        .Local(_) | .Field(_, _) => read(g, src, b, cx, e),
+        .Take(p) => {
+            const (a, _) = place_access(g, src, b, cx, p)?
+            moved(a)
+        },
+        .Call(callee, args) => call(g, src, b, mut cx, callee, args),
+        .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
+        .StrCall(_, args) => {
+            var wrapped = List[CallArg].new()
+            for y in args {
+                wrapped.push(CallArg.Borrow(y))
+            }
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
+        .Binary(op, l, r) if !(op is .And || op is .Or) => {
+            var wrapped = List[CallArg].new()
+            wrapped.push(operand_arg(g, src, b, l))
+            wrapped.push(operand_arg(g, src, b, r))
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
+        _ => {
+            const kind = kind_name(x.kind)
+            Err("oc: this kind of expression ({kind})".to_string())
+        },
+    }
+}
+
+/// An operator's operand: a copy is taken; any other value is only read
+/// (a comparison), so it is lent.
+fn operand_arg(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> CallArg {
+    if g.ir_is_copy(src, b.exprs.get(e).ty) { CallArg.Take(e) } else { CallArg.Borrow(e) }
+}
+
+/// A read of a place: an integer leaf is copied, a non-copy value moved.
+fn read(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return Err("oc: a read of a non-place".to_string()),
+    }
+    const (a, ty) = place_access(g, src, b, cx, p)?
+    if g.ir_is_copy(src, ty) {
+        if shape(g, src, ty)? is .Int(_) {
+            return Ok(Rv.Use(Value.Copy(a)))
+        }
+        return Err("oc: a copy of a value that is not a scalar, read whole (not yet)".to_string())
+    }
+    moved(a)
+}
+
+fn moved(a: Access) -> Result[Rv, String] {
+    match a {
+        .Owner(_) => Ok(Rv.Use(Value.Move(clone_access(a)))),
+        .Via(_, _) => Err("oc: a move out of a borrowed parameter".to_string()),
+    }
+}
+
+/// A call of a function of the graph, or of a library function standing
+/// in for its signature.
+fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+    ref sig = g.sigs[callee as usize]
+    if g.is_scoped_in(src, sig.ret) {
+        return Err("oc: a call whose result borrows (not yet)".to_string())
+    }
+    for p in sig.params {
+        if p.ty is .Str || p.ty is .Ref(_) {
+            return Err("oc: a call with a view parameter (not yet)".to_string())
+        }
+    }
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    const (out, _) = arguments(g, src, b, mut cx, args, method)?
+    const target = match cx.index[callee as usize] {
+        Some(k) => Callee.Graph(k),
+        // A stand-in only for a library function that runs no code the
+        // graph leaves out (og_trust).
+        None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, mut cx, sig.params[..], sig.ret)?),
+        None => return Err("oc: a call of a function outside the graph".to_string()),
+    }
+    Ok(Rv.Call(target, out))
+}
+
+/// A stand-in with the signature of library function `params -> ret`.
+fn library(g: Globals, src: Sources, mut cx: Cx, params: [SigParam], ret: Ty) -> Result[usize, String] {
+    var ps = List[(Passing, Tree[()])].new()
+    for p in params {
+        const s = param_shape(g, src, p.mode, p.ty)?
+        ps.push(take s)
+    }
+    const r = shape(g, src, ret)?
+    Ok(stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() }))
+}
+
+/// A built-in operation, an operator or a `str` method: a stand-in whose
+/// parameters are the arguments as passed. A text literal is static
+/// storage nothing can change, and is left out.
+fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[CallArg], ty: Ty) -> Result[Rv, String] {
+    if !(name == "" || known_builtin(name)) {
+        return Err("oc: a built-in ({name}) (not yet)".to_string())
+    }
+    const (out, ps) = arguments(g, src, b, mut cx, args, false)?
+    const r = shape(g, src, ty)?
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() })
+    Ok(Rv.Call(Callee.Stand(k), out))
+}
+
+/// The built-ins the pilot passes through as stand-ins: those that read
+/// their lent arguments and return an owned value.
+fn known_builtin(name: str) -> bool {
+    name == "ToString" || name == "Clone"
+}
+
+/// The number of the stand-in with descriptor `d`, added on first use.
+fn stand(mut cx: Cx, take d: Descriptor) -> usize {
+    for k in 0..cx.stands.len() {
+        if same_descriptor(cx.stands[k], d) {
+            return k
+        }
+    }
+    cx.stands.push(take d)
+    cx.stands.len() - 1
+}
+
+/// The arguments of one call, evaluated left to right, with the
+/// parameter each is passed as. Holds the call needs stay open.
+fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+    var pend = List[Pend].new()
+    var ps = List[(Passing, Tree[()])].new()
+    for a in args {
+        if !inert(g, src, b, a) {
+            flush(mut cx, mut pend, method)?
+        }
+        var p = operand(g, src, b, mut cx, a, mut ps)?
+        pend.push(take p)
+    }
+    var out = List[Arg].new()
+    while !pend.is_empty() {
+        var item = pend.remove(0)
+        match take item {
+            .Lend(a, _) => out.push(Arg.Lend(a)),
+            .Move(a, _) => out.push(Arg.Give(Value.Move(a))),
+            .Static => {},
+            .Ready(arg) => out.push(take arg),
+        }
+    }
+    Ok((out, ps))
+}
+
+/// Before an argument that does something, each pending loan becomes a
+/// hold of its mode and each pending move happens. A receiver passed
+/// `mut` would need a reservation, not yet built.
+fn flush(mut cx: Cx, mut pend: List[Pend], method: bool) -> Result[(), String] {
+    for k in 0..pend.len() {
+        var item = std.mem.replace(mut pend[k], Pend.Static)
+        const done = match take item {
+            .Lend(a, m) => {
+                if method && k == 0 && m is .Exclusive {
+                    return Err("oc: a receiver reserved across an argument that does something (not yet)".to_string())
+                }
+                const h = cx.holds
+                cx.holds += 1
+                cx.ops.push(Op.Hold(h, m, a, false))
+                cx.open.push(h)
+                Pend.Ready(Arg.Held(h))
+            },
+            .Move(a, sh) => {
+                const t = temp(mut cx, take sh)
+                cx.ops.push(Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Move(a))))
+                Pend.Ready(Arg.Give(Value.Move(owner(t))))
+            },
+            other => other,
+        }
+        pend[k] = done
+    }
+    Ok(())
+}
+
+/// Whether evaluating argument `a` does nothing before the call: a
+/// literal, a text literal, or a non-copy place lent or moved.
+fn inert(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
+    match a {
+        .Mut(_, _) => true,
+        .Borrow(e) => static_text(b, e) || lent_place(g, src, b, e),
+        .Take(e) => moves_place(b, e) || literal_arg(b, e) || plain_place(g, src, b, e, false),
+        .MutView(_, _, _) => false,
+    }
+}
+
+fn static_text(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    x.kind is .Str(_)
+}
+
+fn moves_place(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    x.kind is .Take(_)
+}
+
+fn literal_arg(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Unit
+}
+
+/// Whether `e` names a place of a non-copy type (`copy`: of a copy type)
+/// without indexing, possibly through `as_str()`.
+fn plain_place(g: Globals, src: Sources, b: Body, e: Id[Expr], copies: bool) -> bool {
+    const y = viewed(b, e)
+    match place_in(b, y) {
+        Some(p) => {
+            for pr in p.path {
+                if pr is .Index(_, _) || pr is .Deref {
+                    return false
+                }
+            }
+            g.ir_is_copy(src, b.exprs.get(y).ty) == copies
+        },
+        None => false,
+    }
+}
+
+/// Whether a borrow argument `e` lends a place at the call: one of a
+/// non-copy type, or a fixed array, which is passed by address and stays
+/// borrowed for the call even when its elements are copies.
+fn lent_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    plain_place(g, src, b, e, false) || (plain_place(g, src, b, e, true) && b.exprs.get(viewed(b, e)).ty is .Array(_))
+}
+
+/// For `s.as_str()` the expression naming `s`, the `String` the view is
+/// of; otherwise `e`.
+fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Intrinsic(name, args) {
+        if name == "StringAsStr" && args.len() == 1 {
+            if args[0] is .Borrow(y) {
+                return y
+            }
+        }
+    }
+    e
+}
+
+/// One argument, evaluated now: a pending loan or move, or a finished
+/// argument. With the parameter it is passed as.
+fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    match a {
+        .Mut(p, _) => {
+            const (acc, ty) = place_access(g, src, b, cx, p)?
+            const s = shape(g, src, ty)?
+            ps.push((Passing.ByMut, s))
+            Ok(Pend.Lend(acc, Mode.Exclusive))
+        },
+        .Borrow(e) => lent(g, src, b, mut cx, e, mut ps),
+        .Take(e) => given(g, src, b, mut cx, e, mut ps),
+        .MutView(_, _, _) => Err("oc: a mutable view argument (not yet)".to_string()),
+    }
+}
+
+/// An argument lent to a borrow parameter. A non-copy place is lent at
+/// the call or held; a copy is taken now into a temporary, as is any
+/// computed value, and the temporary is lent.
+fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    if static_text(b, e) {
+        return Ok(Pend.Static)
+    }
+    if lent_place(g, src, b, e) {
+        const p = place_in(b, viewed(b, e)).unwrap()
+        const (acc, ty) = place_access(g, src, b, cx, p)?
+        const s = shape(g, src, ty)?
+        ps.push((Passing.ByBorrow, s))
+        return Ok(Pend.Lend(acc, Mode.Shared))
+    }
+    const t = evaluated(g, src, b, mut cx, e)?
+    const s = shape(g, src, b.exprs.get(e).ty)?
+    ps.push((Passing.ByBorrow, s))
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// An argument given to a `take` parameter: a literal, a moved place, or
+/// a value evaluated now into a temporary and moved from it.
+fn given(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    const s = shape(g, src, b.exprs.get(e).ty)?
+    ps.push((Passing.ByTake, clone_ty(s)))
+    ref x = b.exprs.get(e)
+    if literal_arg(b, e) {
+        const v = literal_value(g, src, b, e)?
+        return match v {
+            Some(lit) => Ok(Pend.Ready(Arg.Give(Value.Lit(clone_value(lit))))),
+            None => Err("oc: a literal".to_string()),
+        }
+    }
+    if x.kind is .Take(p) {
+        const (acc, _) = place_access(g, src, b, cx, p)?
+        return moved_pend(acc, s)
+    }
+    if plain_place(g, src, b, e, false) {
+        // The source requires the marker (E0507), which only elaboration
+        // recorded.
+        for u in b.unmarked_takes {
+            if u.0.index() == e.index() {
+                return Err("oc: a move into a `take` parameter without `take`".to_string())
+            }
+        }
+        const p = place_in(b, e).unwrap()
+        const (acc, _) = place_access(g, src, b, cx, p)?
+        return moved_pend(acc, s)
+    }
+    const t = evaluated(g, src, b, mut cx, e)?
+    Ok(Pend.Ready(Arg.Give(Value.Move(owner(t)))))
+}
+
+fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
+    match a {
+        .Owner(_) => Ok(Pend.Move(clone_access(a), clone_ty(s))),
+        .Via(_, _) => Err("oc: a move out of a borrowed parameter".to_string()),
+    }
+}
+
+/// `e` evaluated now into a fresh temporary: a copy-type place copied
+/// leaf by leaf, anything else delivered.
+fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str || x.ty is .Ref(_) {
+        return Err("oc: a view computed into a temporary (not yet)".to_string())
+    }
+    const s = shape(g, src, x.ty)?
+    const t = temp(mut cx, clone_ty(s))
+    if plain_place(g, src, b, e, true) {
+        const p = place_in(b, e).unwrap()
+        const (acc, _) = place_access(g, src, b, cx, p)?
+        var paths = List[List[Field]].new()
+        leaves(s, List[Field].new()[..], mut paths)
+        for path in paths {
+            // A unit part is still a read of the place: it must hold a
+            // value the copy may read. Only integer leaves have a checked
+            // copy (`CopyInt`) so far.
+            if get_fields_ty(s, path[..]) is Some(.Unit(_)) {
+                return Err("oc: a copy of a value with a unit part (not yet)".to_string())
+            }
+            const from = extend(acc, clone_path(path))
+            const into = extend(owner(t), clone_path(path))
+            cx.ops.push(Op.Assign(Dest.Init(into), Rv.Use(Value.Copy(from))))
+        }
+        return Ok(t)
+    }
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    Ok(t)
+}

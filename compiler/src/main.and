@@ -216,6 +216,9 @@ import self.og_shift
 import self.og_values
 import self.og_check
 import self.og_evidence
+import self.oc_mir
+import self.oc_build
+import self.oc_emit
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
 
@@ -318,7 +321,7 @@ fn main() {
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
-        "og" | "og-census" => og_command(o),
+        "og" | "og-census" | "oc" | "oc-mir" => og_command(o),
         "check" => check_command(o),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),
