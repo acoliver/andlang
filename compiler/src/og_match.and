@@ -581,6 +581,17 @@ pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, 
 
 /// Ends every name the pattern of `bind` bound.
 pub fn end_pattern(g: Globals, b: Body, f: Fn, bind: Binding, mut code: List[Node]) {
+    const none = List[u32].new()
+    end_unused(g, b, f, bind, none[..], mut code)
+}
+
+/// Ends the names of each local `bind` binds that is not in `used`: at
+/// the start of the code the binding is in scope for, a local it never
+/// uses is dead (its region still ends it again, which is harmless).
+/// `og_live` does not look into the indices of assigned or `ref` places;
+/// a pattern binding cannot be read there, as an index must be inert
+/// (og_frozen.inert_part), so it is not missed.
+pub fn end_unused(g: Globals, b: Body, f: Fn, bind: Binding, used: [u32], mut code: List[Node]) {
     var locals = List[u32].new()
     const at = match bind {
         .Plain => return,
@@ -600,7 +611,7 @@ pub fn end_pattern(g: Globals, b: Body, f: Fn, bind: Binding, mut code: List[Nod
     var done = List[u32].new()
     for u in locals {
         // Alternatives name the same local once each.
-        if done.contains(u) {
+        if done.contains(u) || used.contains(u) {
             continue
         }
         done.push(u)

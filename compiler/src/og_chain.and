@@ -15,7 +15,7 @@ import self.og_lower.{Fn, expr}
 import self.og_live.{expr_uses, block_uses}
 import self.og_flow.{Dest, inner_block, temp_scrutinee, clone_dest}
 import self.og_logic.{effectful_logic, logic_temp}
-import self.og_match.{Binding, is_test, bind_pattern, end_pattern, binds, copied_scrutinee}
+import self.og_match.{Binding, is_test, bind_pattern, end_pattern, end_unused, binds, copied_scrutinee}
 import self.og_views.{bare}
 
 /// Whether `c` is a chain of `&&` with a conjunct that is an `is` test
@@ -135,6 +135,7 @@ fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, 
             opened.push(k)
         }
     }
+    end_unopened(g, b, f, t, opened[..], mut code)
     const then_end = outcome(g, src, mut f, b, t, clone_dest(d), mut code)?
     if then_end is Some(e) {
         code[e] = Node.FallTo(code.len())
@@ -164,6 +165,18 @@ fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, 
         code[at] = Node.Eval(test, Sink.Test(at + 1, fail))
     }
     Ok(())
+}
+
+/// Ends the names of each binding of the chain's `is` tests `opened`
+/// that the `then` code `t` never uses, where that code starts.
+fn end_unopened(g: Globals, b: Body, f: Fn, t: Outcome, opened: [Id[Expr]], mut code: List[Node]) {
+    var used = List[u32].new()
+    if t is .Run(blk) {
+        block_uses(b, blk, mut used)
+    }
+    for k in opened {
+        end_unused(g, b, f, Binding.Is(k), used[..], mut code)
+    }
 }
 
 /// Every name the condition or either block uses.

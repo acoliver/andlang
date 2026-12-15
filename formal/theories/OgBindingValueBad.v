@@ -4,7 +4,7 @@ From Core0 Require Syntax Core1 Core2 Exit Captures Origins Live CallGraph Graph
 Import ListNotations.
 
 Definition g : CallGraph.program :=
-  (CallGraph.Program [((Core2.Def [(Core1.ByMut, (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Int Syntax.erased tt))))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 1); ((Core2.Def [] (Core1.Owned (@Syntax.Unit Syntax.erased tt)) [(@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Int Syntax.erased tt))); (@Syntax.Unit Syntax.erased tt); (@Syntax.Int Syntax.erased tt)] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 4); ((Core2.Def [] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 28); ((Core2.Def [(Core1.ByBorrow, (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Int Syntax.erased tt))))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 29); ((Core2.Def [(Core1.ByBorrow, (@Syntax.Int Syntax.erased tt))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 30); ((Core2.Def [(Core1.ByTake, (@Syntax.Int Syntax.erased tt)); (Core1.ByTake, (@Syntax.Int Syntax.erased tt))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 31)]
+  (CallGraph.Program [((Core2.Def [(Core1.ByMut, (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Int Syntax.erased tt))))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 1); ((Core2.Def [] (Core1.Owned (@Syntax.Unit Syntax.erased tt)) [(@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Int Syntax.erased tt))); (@Syntax.Unit Syntax.erased tt); (@Syntax.Int Syntax.erased tt)] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 4); ((Core2.Def [] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 29); ((Core2.Def [(Core1.ByBorrow, (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Record Syntax.erased (@Syntax.Int Syntax.erased tt) (@Syntax.Int Syntax.erased tt))))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 30); ((Core2.Def [(Core1.ByBorrow, (@Syntax.Int Syntax.erased tt))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 31); ((Core2.Def [(Core1.ByTake, (@Syntax.Int Syntax.erased tt)); (Core1.ByTake, (@Syntax.Int Syntax.erased tt))] (Core1.Owned (@Syntax.Int Syntax.erased tt)) [] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val)))), 32)]
   (fun pc => List.nth_error [
     (CallGraph.Eval (Core2.Call 1 []) CallGraph.Give);
     (CallGraph.Open Exit.Block 2);
@@ -15,30 +15,31 @@ Definition g : CallGraph.program :=
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))) (CallGraph.Store (Syntax.Owner (0, [])) 7));
     (CallGraph.Eval (Core2.Call 2 []) (CallGraph.Store (Syntax.Owner (0, [Syntax.Snd; Syntax.Fst])) 8));
     (CallGraph.Declare 2 9);
-    (CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Test 10 21));
+    (CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Test 10 22));
     (CallGraph.Open Exit.Block 11);
     (CallGraph.Perform (CallGraph.Watch 3 (0, [Syntax.Snd; Syntax.Fst]) []) 12);
-    (CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Test 13 19));
-    (CallGraph.Eval (Core2.Call 5 [(Core2.TakeExpr (Core2.Call 4 [(Core2.Lend (Syntax.Owner (0, [Syntax.Snd; Syntax.Fst])))])); (Core2.TakeLiteral (@Syntax.Int Syntax.carrier (2)%Z))]) (CallGraph.Test 14 19));
-    (CallGraph.Open Exit.Block 15);
-    (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (1)%Z))) (CallGraph.Store (Syntax.Owner (2, [])) 16));
-    (CallGraph.FallTo 17);
-    (CallGraph.Perform (CallGraph.Last 3) 18);
-    (CallGraph.FallTo 24);
-    (CallGraph.Perform (CallGraph.Last 3) 20);
-    (CallGraph.FallTo 21);
-    (CallGraph.Open Exit.Block 22);
-    (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, [])) 23));
-    (CallGraph.FallTo 24);
-    (CallGraph.Perform (CallGraph.Last 3) 25);
-    (CallGraph.Perform (CallGraph.Inspect (Syntax.CopyInt (Syntax.Owner (2, [])))) 26);
-    (CallGraph.Perform (CallGraph.Last 3) 27);
+    (CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Test 13 20));
+    (CallGraph.Eval (Core2.Call 5 [(Core2.TakeExpr (Core2.Call 4 [(Core2.Lend (Syntax.Owner (0, [Syntax.Snd; Syntax.Fst])))])); (Core2.TakeLiteral (@Syntax.Int Syntax.carrier (2)%Z))]) (CallGraph.Test 14 20));
+    (CallGraph.Perform (CallGraph.Last 3) 15);
+    (CallGraph.Open Exit.Block 16);
+    (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (1)%Z))) (CallGraph.Store (Syntax.Owner (2, [])) 17));
+    (CallGraph.FallTo 18);
+    (CallGraph.Perform (CallGraph.Last 3) 19);
+    (CallGraph.FallTo 25);
+    (CallGraph.Perform (CallGraph.Last 3) 21);
+    (CallGraph.FallTo 22);
+    (CallGraph.Open Exit.Block 23);
+    (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, [])) 24));
+    (CallGraph.FallTo 25);
+    (CallGraph.Perform (CallGraph.Last 3) 26);
+    (CallGraph.Perform (CallGraph.Inspect (Syntax.CopyInt (Syntax.Owner (2, [])))) 27);
+    (CallGraph.Perform (CallGraph.Last 3) 28);
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Unit Syntax.carrier tt))) CallGraph.Give);
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) CallGraph.Give);
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) CallGraph.Give);
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) CallGraph.Give);
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) CallGraph.Give)] pc)
-  (fun pc => match List.nth_error [None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None] pc with Some r => r | None => None end)).
+  (fun pc => match List.nth_error [None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None; None] pc with Some r => r | None => None end)).
 Definition ifc : GraphCallback.iface := fun pc =>
   None.
 Definition own (pc : nat) : option (nat * nat) :=
@@ -57,23 +58,23 @@ Definition evidence : list (list GraphIndex.row8) := [
     (8, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 0)])], ([], [], []));
     (9, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
     (10, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
-    (21, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
+    (22, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
     (11, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), []); ((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
-    (22, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), []); ((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
+    (23, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), []); ((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
     (12, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit false)], [((GraphScope.LOpen Exit.Block), []); ((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([(3, (Origins.Loan (0, [Syntax.Snd; Syntax.Fst])))], [(3, [])], []));
-    (23, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), []); ((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
-    (24, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
+    (24, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), []); ((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
     (25, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
     (26, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
-    (27, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []))];
+    (27, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []));
+    (28, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit true) (@Syntax.Int Syntax.bit true))); (@Syntax.Unit Syntax.bit false); (@Syntax.Int Syntax.bit true)], [((GraphScope.LOpen Exit.Block), [(CallGraph.RetireLocal 2); (CallGraph.RetireLocal 0)])], ([], [], []))];
   [
-    (28, [], [], ([], [], []))];
+    (29, [], [], ([], [], []))];
   [
-    (29, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit false) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit false) (@Syntax.Int Syntax.bit false)))], [], ([], [], []))];
+    (30, [(@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit false) (@Syntax.Record Syntax.bit (@Syntax.Int Syntax.bit false) (@Syntax.Int Syntax.bit false)))], [], ([], [], []))];
   [
-    (30, [(@Syntax.Int Syntax.bit false)], [], ([], [], []))];
+    (31, [(@Syntax.Int Syntax.bit false)], [], ([], [], []))];
   [
-    (31, [(@Syntax.Int Syntax.bit true); (@Syntax.Int Syntax.bit true)], [], ([], [], []))]].
+    (32, [(@Syntax.Int Syntax.bit true); (@Syntax.Int Syntax.bit true)], [], ([], [], []))]].
 Definition main_rows : list GraphIndex.row8 := [
     (0, [], [], ([], [], []))].
 Definition start : Syntax.facts := [].

@@ -29,7 +29,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
   OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
-  OgElementBuiltinBad.
+  OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -470,4 +470,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* An element of `xs` is replaced while `for` iterates over `xs`. *)
 Example element_builtin :
   only_at OgElementBuiltinBad.g OgElementBuiltinBad.own OgElementBuiltinBad.ph OgElementBuiltinBad.evidence 0 18 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The scrutinee is assigned while `p`, read after, still views it. *)
+Example unused_binding :
+  only_at OgUnusedBindingBad.g OgUnusedBindingBad.own OgUnusedBindingBad.ph OgUnusedBindingBad.evidence 1 19 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `p` has ended, but `q`, bound from a part of it, still views `a`. *)
+Example unused_derived :
+  only_at OgUnusedDerivedBad.g OgUnusedDerivedBad.own OgUnusedDerivedBad.ph OgUnusedDerivedBad.evidence 0 25 = true.
 Proof. vm_compute. reflexivity. Qed.

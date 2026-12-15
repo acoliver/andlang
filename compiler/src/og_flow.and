@@ -20,7 +20,7 @@ import self.og_loop.{loop_expr}
 import self.og_logic.{effectful_logic, logic, logic_temp}
 import self.og_chain.{bound_chain, chain_if, bound_value, chain_value}
 import self.og_let.{moving_match}
-import self.og_match.{Binding, ArmKind, arm_kind, split_alternatives, is_test, bind_pattern, end_pattern, read_place, scrutinee_place, binds, copied_scrutinee}
+import self.og_match.{Binding, ArmKind, arm_kind, split_alternatives, is_test, bind_pattern, end_pattern, end_unused, read_place, scrutinee_place, binds, copied_scrutinee}
 
 /// Where a value goes: nowhere, a place (fresh: a new local), or a name.
 pub enum Dest {
@@ -90,6 +90,11 @@ pub fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block],
     const first = code.len() + 1
     code.push(Node.Open(Boundary.Block, first))
     bind_pattern(g, src, mut f, b, bind, mut code)?
+    if !(bind is .Plain) {
+        var used = List[u32].new()
+        block_uses(b, blk, mut used)
+        end_unused(g, b, f, bind, used[..], mut code)
+    }
     var outer = List[u32].new()
     for u in f.live {
         outer.push(u)
@@ -137,11 +142,12 @@ pub fn branch(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], take d:
     const first = code.len() + 1
     code.push(Node.Open(Boundary.Block, first))
     bind_pattern(g, src, mut f, b, bind, mut code)?
+    var here = List[u32].new()
+    expr_uses(b, e, mut here)
+    end_unused(g, b, f, bind, here[..], mut code)
     if deliver(g, src, mut f, b, take d, e, mut code)? {
         return Ok(None)
     }
-    var here = List[u32].new()
-    expr_uses(b, e, mut here)
     end_names(f, b, here[..], f.live[..], mut code)
     end_pattern(g, b, f, bind, mut code)
     const at = code.len()

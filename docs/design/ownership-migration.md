@@ -176,6 +176,11 @@ These choices fix the shape of the candidate.
   no view, is given a read of that leaf of the local's shape, as the
   source copies the part out of the element (`og_match.leaf_binds`). A
   binding of a part that is not a copy is refused.
+- A pattern binding (of an `is`, an `if` chain or a `match` arm) that
+  the code it is in scope for never uses: its names end where that code
+  starts, as the source's liveness ends a borrow at its last use
+  (`og_match.end_unused`). A binding the code uses keeps its names to
+  the end of its region, as before; ending them again there is harmless.
 - An element of a struct, enum or other non-copy type lent, shared or
   `mut`, to a function taking it: the graph lends the list, the leaf the
   element stands for, so the call is of a stand-in whose parameter there
