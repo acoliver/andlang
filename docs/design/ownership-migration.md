@@ -199,6 +199,29 @@ These choices fix the shape of the candidate.
   arguments (`og_views.lend_arg`). The element's own type must still
   have a shape. A built-in result admitted by this stand-in path is
   never a view (a `str`, slice or `ref` result is refused by its shape).
+- `*&p`, as a method returning a view of a part of its receiver
+  (`Box.get`) is elaborated, is the place `p` itself: lent as that place
+  (`og_frozen.deref_addr`), and read as it when its value is a copy; a
+  move out of it is refused (`og_views.read_target`). A box's contents
+  so lent are the leaf the box stands for, as an element is.
+- A `match` or `if` value (such as `x?`) that an expression evaluates
+  before anything else, through the first argument of a call or the left
+  operand of an operator other than `&&` and `||` (which compute their
+  left operand themselves, og_logic): it is computed into a temporary
+  first, with every name the expression uses kept live, and the
+  expression then moves that temporary (`og_hoist`, `og_flow.hoist`).
+  Nothing the source evaluates comes before it, so the order is the
+  source's. The temporary stands for the `match` only while that
+  expression is lowered; another lowering of it computes the `match`
+  again.
+- A struct, tuple or variant built from computed values and lent to a
+  call's borrowed parameter: built into a fresh temporary just before
+  the call, as one passed to a `take` parameter is, under the same
+  conditions as any computed lent value (earlier shared lends held as
+  child loans around it), and the temporary lent
+  (`og_views.built_lend`). The source destroys the temporary at the end
+  of the statement and the graph at the end of the block, so a call
+  whose result borrows is refused, as for a literal temporary.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
@@ -429,8 +452,10 @@ These choices fix the shape of the candidate.
   done only at a node's top, after no `mut`, moved or computed owned
   argument (literals are allowed), except after `mut` arguments that
   nothing the value runs could reach, and no owned one
-  (`og_apart.hoist_ok`; a built value must also not reach any earlier
-  shared argument, as it holds none): a pattern binding or `str` name
+  (`og_apart.hoist_ok`; a built value passed to a `take` parameter
+  must also not reach any earlier shared argument, as it holds none; a
+  lent one holds them, `og_views.built_lend`): a pattern binding or
+  `str` name
   the value reads must view a part of another local, of a temporary or
   of another parameter (an exclusive parameter grant is disjoint from
   every other parameter), never of a `mut` argument's local or of a

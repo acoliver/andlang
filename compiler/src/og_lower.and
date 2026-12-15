@@ -47,14 +47,15 @@ import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist}
 import self.og_adapt.{adapted, matched}
-import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses}
+import self.og_hoist.{hoisted_value, hoisted_take}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses, deref_addr}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, read_target, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -119,6 +120,7 @@ pub struct Fn {
     /// Scrutinees that are not places, each with the temporary holding
     /// its value (og_flow.temp_scrutinee).
     pub scruts: List[(Id[Expr], usize)]
+    pub hoists: List[(Id[Expr], usize)]
     /// The block being lowered; watched locals' loans (og_refs).
     pub block: Id[Block]?
     pub refs: List[RefRegion]
@@ -194,7 +196,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), block: None, refs: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), hoists: List.new(), block: None, refs: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -590,6 +592,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
             operator(g, src, mut f, b, one, List.new())
         },
         .Local(_) | .Field(_, _) | .Index(_, _) => read(g, src, mut f, b, e, consuming),
+        .Deref(_) if deref_addr(b, e) is Some(_) => read(g, src, mut f, b, e, consuming),
         .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => match literal_value(g, src, b, e)? {
             Some(v) => Ok(Expression.Atom(Atom.Lit(v))),
             None => Err("a struct, tuple or variant built from values that are not literals".to_string()),
@@ -601,13 +604,14 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
             is_test(g, src, mut f, b, s, pat)
         },
         .Format(parts) => format_value(g, src, mut f, b, parts),
+        .Match(_, _, _) | .If(_, _, _) if hoisted_value(f, e) is Some(v) => Ok(v),
         _ => Err("this kind of expression".to_string()),
     }
 }
 
 /// A read of the place `e` names.
 fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
-    const p = match place_in(b, e) {
+    const p = match read_target(g, src, b, e)? {
         Some(p) => p,
         None => return view_read(g, src, mut f, b, e),
     }
@@ -699,7 +703,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                     f.pre.push(Pre.Hold(clone_access(acc)))
                 }
                 lends = List.new()
-                computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?)?
+                computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?, args[..], g.is_scoped_in(src, g.sigs[callee as usize].ret))?
             },
             .Borrow(e) if literal(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
             .Borrow(e) if element_copy(g, src, f, b, e) => element_lend(g, src, mut f, b, e, mut lends, held_back || nested)?,
@@ -773,6 +777,7 @@ pub fn take_argument(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) 
             _ => Err("a literal".to_string()),
         },
         .Take(p) => Ok(Argument.TakeMove(owned(g, src, mut f, b, p)?)),
+        .Match(_, _, _) | .If(_, _, _) if hoisted_take(f, e) is Some(a) => Ok(a),
         .Call(_, _) | .Intrinsic(_, _) => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
         // A computed scalar: the operator's result, owned by the callee.
         .Binary(_, _, _) | .Unary(_, _) | .Convert(_, _) if x.ty is .Int(_) || x.ty is .Bool => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),

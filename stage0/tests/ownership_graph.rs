@@ -184,6 +184,13 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_unused_binding", "OgUnusedBinding", "true"),
     ("oracle/og_unused_binding_bad", "OgUnusedBindingBad", "false"),
     ("oracle/og_unused_derived_bad", "OgUnusedDerivedBad", "false"),
+    ("oracle/og_box_contents", "OgBoxContents", "true"),
+    ("oracle/og_box_contents_bad", "OgBoxContentsBad", "false"),
+    ("oracle/og_hoist_branch", "OgHoistBranch", "true"),
+    ("oracle/og_hoist_branch_bad", "OgHoistBranchBad", "false"),
+    ("oracle/og_hoist_logic_bad", "OgHoistLogicBad", "false"),
+    ("oracle/og_built_lend", "OgBuiltLend", "true"),
+    ("oracle/og_built_lend_bad", "OgBuiltLendBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -685,6 +692,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "element_at_binding",
             "copy struct Id { index: u32, age: u32 }\n\nenum Stmt {\n    Let(Id, List[i64]),\n    Defer(Id),\n}\n\nfn main() {\n    var ss = List[Stmt].new()\n    ss.push(Stmt.Defer(Id { index: 3, age: 1 }))\n    const z: usize = 0\n    if ss[z] is .Defer(a @ b) {\n        println(\"{a.index} {b.age}\")\n    }\n}\n",
             "this kind of pattern",
+        ),
+        (
+            // `get_mut()` borrows the box exclusively while `keep` views it; a
+            // shared lend of its contents would hide that.
+            "box_get_mut",
+            "struct Item { tag: i64, text: String }\n\nfn weight(x: Item) -> i64 {\n    x.tag\n}\n\nfn main() {\n    var b = Box.new(Item { tag: 1, text: \"ab\".to_string() })\n    ref keep = b\n    const n = weight(b.get_mut())\n    const m = weight(keep.get())\n    println(\"{n} {m}\")\n}\n",
+            "this kind of expression",
         ),
         (
             // Another part would be computed after the graph ends the view.

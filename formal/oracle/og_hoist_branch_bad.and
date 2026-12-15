@@ -1,0 +1,15 @@
+// `andlang og` lowers this into formal/theories/OgHoistBranchBad.v: a
+// `match`, computed first as the first argument of a call, clears `s`
+// while `v`, an argument of the same call, still views it. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 reject it.
+fn count(n: i64, v: str) -> i64 {
+    n + v.len() as! i64
+}
+
+fn main() {
+    var s = "abc".to_string()
+    const n = 0
+    const v = s.as_str()
+    const k = count(match n { 0 => { s.clear(); 1 }, _ => 2 }, v)
+    println("{k}")
+}

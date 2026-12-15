@@ -36,12 +36,18 @@ LOCATIONS = {
     "runOgBindingValueBad": ("binding_value", 1, 12),
     "runOgUnusedBindingBad": ("unused_binding", 1, 19),
     "runOgUnusedDerivedBad": ("unused_derived", 0, 25),
+    "runOgBoxContentsBad": ("box_contents", 1, 23),
+    "runOgHoistBranchBad": ("hoist_branch", 1, 18),
+    "runOgHoistLogicBad": ("hoist_logic", 0, 27),
+    "runOgBuiltLendBad": ("built_lend", 2, 20),
 }
 
 
 # Upstream supplies no paired accepting graph for these controls.
 # Still require their refusal and exact failing node.
-NEGATIVE_ONLY = {"runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad"}
+NEGATIVE_ONLY = {
+    "runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad", "runOgHoistLogicBad",
+}
 
 
 def generate():

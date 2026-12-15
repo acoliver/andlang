@@ -15,7 +15,7 @@ import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name, expr_uses}
-import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of, collapses}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of, collapses, deref_addr}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_flow.{Dest, deliver}
@@ -226,11 +226,26 @@ fn viewed(g: Globals, src: Sources, f: Fn, b: Body, a: CallArg) -> Result[GPlace
     }
 }
 
-/// The place a borrowed argument lends: a place, `s` for `s.as_str()`,
-/// whose view is a shared borrow of `s` for the call, or the list or
-/// array a slice is of.
+/// The place a read `e` reads: a place expression, or `*&p` when its
+/// value is a copy (a move out of it is refused).
+pub fn read_target(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Place?, String] {
+    if place_in(b, e) is Some(p) {
+        return Ok(Some(p))
+    }
+    match deref_addr(b, e) {
+        Some(p) if !g.ir_is_copy(src, b.exprs.get(e).ty) => Err("a move out of a borrowed part".to_string()),
+        x => Ok(x),
+    }
+}
+
+/// The place a borrowed argument lends: a place, the place of a shared
+/// `*&p` (og_frozen.deref_addr), `s` for `s.as_str()`, whose view is a
+/// shared borrow of `s` for the call, or the list or array a slice is of.
 pub fn lent_place(b: Body, e: Id[Expr]) -> Place? {
     if place_in(b, e) is Some(p) {
+        return Some(p)
+    }
+    if deref_addr(b, e) is Some(p) {
         return Some(p)
     }
     ref x = b.exprs.get(e)
@@ -391,7 +406,7 @@ fn lent_temporary(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, e: Id[Ex
         }
         held = out.len()
     }
-    match computed(g, src, mut f, b, value)? {
+    match computed(g, src, mut f, b, value, args, false)? {
         .Lend(acc) => Ok((acc, vt)),
         _ => Err("a borrowed temporary".to_string()),
     }
@@ -557,12 +572,31 @@ pub fn element_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], m
 
 /// A computed value lent to a borrowed parameter: a temporary computed by
 /// `flush` under the earlier lends.
-pub fn computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+pub fn computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], ret_scoped: bool) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    if built_value(b, e) && !(x.kind is .Format(_)) {
+        return built_lend(g, src, mut f, b, e, args, ret_scoped)
+    }
     const value = expr(g, src, mut f, b, e, true)?
     var t = shape(g, src, b.exprs.get(e).ty)?
     const slot = fresh(mut f, take t)
     f.pre.push(Pre.Compute(slot, value))
     Ok(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+}
+
+/// A built value lent to a call: built into a fresh temporary as one
+/// passed to a `take` parameter is (`built`), then lent. The source
+/// destroys the temporary at the end of the statement, the graph at the
+/// end of the block, so the call's result must not borrow.
+fn built_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], ret_scoped: bool) -> Result[Argument, String] {
+    if ret_scoped {
+        return Err("a temporary lent to a call whose result borrows".to_string())
+    }
+    built_siblings(b, args)?
+    match built(g, src, mut f, b, e)? {
+        .TakeMove(gp) => Ok(Argument.Lend(Access.Owner(gp))),
+        _ => Err("a built value lent".to_string()),
+    }
 }
 
 /// Whether `e` builds a struct, tuple or variant from values that are not
@@ -648,6 +682,8 @@ pub fn arg_root(b: Body, a: CallArg) -> u32? {
             if y.kind is .Take(q) {
                 place_root(q)
             } else if place_in(b, e) is Some(q) {
+                place_root(q)
+            } else if deref_addr(b, e) is Some(q) {
                 place_root(q)
             } else {
                 None

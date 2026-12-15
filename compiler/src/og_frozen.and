@@ -11,7 +11,7 @@
 // or be freed during the call, and every write, `mut` lend or move
 // through a frozen local is refused.
 import self.types.{Ty}
-import self.ir.{Expr, Block, Place, Proj, CallArg}
+import self.ir.{Expr, Block, Place, Proj, CallArg, copy_place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
@@ -377,9 +377,26 @@ fn index_reads(b: Body, a: CallArg, mut reads: List[u32]) {
                 path_reads(b, q, mut reads)
             } else if place_in(b, e) is Some(q) {
                 path_reads(b, q, mut reads)
+            } else if deref_addr(b, e) is Some(q) {
+                path_reads(b, q, mut reads)
             }
         },
     }
+}
+
+/// The place `p` of a shared `*&p`, which is that place: a method
+/// returning a shared view of a part of its receiver (`Box.get`) is
+/// elaborated so, and the value used is the part itself. An exclusive
+/// `*&mut p` (`Box.get_mut`) is not one: it would need `p` lent `mut`.
+pub fn deref_addr(b: Body, e: Id[Expr]) -> Place? {
+    ref x = b.exprs.get(e)
+    if x.kind is .Deref(base) {
+        ref y = b.exprs.get(base)
+        if y.kind is .AddrOf(p, false) {
+            return Some(copy_place(p))
+        }
+    }
+    None
 }
 
 fn path_reads(b: Body, p: Place, mut reads: List[u32]) {
@@ -483,6 +500,12 @@ fn locals_in(b: Body, e: Id[Expr], mut out: List[u32]) {
     ref x = b.exprs.get(e)
     if x.kind is .Local(u) {
         out.push(u)
+    }
+    // An `AddrOf` holds its place, not an expression of its root.
+    if x.kind is .AddrOf(p, _) {
+        if p.root is .Local(u) {
+            out.push(u)
+        }
     }
     var kids = List[Id[Expr]].new()
     var blocks = List[Id[Block]].new()
