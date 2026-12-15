@@ -199,6 +199,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_foreign_bad", "OgForeignBad", "false"),
     ("oracle/og_own_index", "OgOwnIndex", "true"),
     ("oracle/og_own_index_bad", "OgOwnIndexBad", "false"),
+    ("oracle/og_text_iter", "OgTextIter", "true"),
+    ("oracle/og_text_iter_bad", "OgTextIterBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -385,7 +387,7 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             // the read of `d` run at unwind.
             "for_each_defer",
             "struct Diag { code: i64, msg: String }\n\nfn find() -> i64 {\n    var ds = List[Diag].new()\n    const d1 = Diag { code: 1, msg: \"a\".to_string() }\n    ds.push(take d1)\n    for d in ds {\n        defer { println(\"{d.msg}\") }\n        defer { ds.clear() }\n        return d.code\n    }\n    0\n}\n\nfn main() {\n    println(\"{find()}\")\n}\n",
-            "a `defer` in a `for` over a list of the function's own",
+            "a `defer` in a `for` over a list or text of the function's own",
         ),
         (
             // #197: `n` is moved out of the temporary and destroyed at the end

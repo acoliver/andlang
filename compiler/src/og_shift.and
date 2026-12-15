@@ -9,7 +9,9 @@
 import self.og_graph.{Access, Atom, Expression, Argument, Sink, Job, Node}
 
 /// `n` renumbered past `k` child loans: None if it names something other
-/// than grants that it cannot follow.
+/// than grants that it cannot follow. Every `Via` index is shifted, so a
+/// caller must not shift a node naming a grant made inside the region
+/// (a view call's `BindView`, og_viewret, is refused where that could be).
 pub fn shift_node(take n: Node, k: usize) -> Node? {
     match take n {
         .Eval(e, s) => Some(Node.Eval(shift_expr(take e, k), shift_sink(take s, k)?)),

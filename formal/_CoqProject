@@ -423,6 +423,8 @@ theories/OgForeign.v
 theories/OgForeignBad.v
 theories/OgOwnIndex.v
 theories/OgOwnIndexBad.v
+theories/OgTextIter.v
+theories/OgTextIterBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

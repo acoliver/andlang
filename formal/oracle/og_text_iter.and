@@ -1,0 +1,44 @@
+// `andlang og` lowers this into formal/theories/OgTextIter.v: `for` over
+// the characters, bytes and indexed characters of text, a `str`
+// parameter and a local's `as_str()`, with `char` literals compared,
+// and a view call printed inside such a loop, whose grant keeps its
+// name. The local's text is watched by a name around each loop, the
+// parameter's lent to a child loan. stage0, the self-hosted compiler,
+// the candidate and Rocq's validate10 accept it.
+struct Pair {
+    a: i64,
+    b: i64,
+}
+
+fn pick(p: Pair, q: Pair) -> ref i64 {
+    q.b
+}
+
+fn count(s: str) -> i64 {
+    var n = 0
+    for (i, c) in s.char_indices() {
+        if c == 'a' {
+            n += i as! i64
+        }
+    }
+    for b in s.bytes() {
+        n += b as i64
+    }
+    n
+}
+
+fn main() {
+    var t = "abc".to_string()
+    var k = 0
+    for c in t.as_str().chars() {
+        if c == 'b' {
+            k += 1
+        }
+    }
+    const p = Pair { a: 1, b: 2 }
+    const q = Pair { a: 3, b: 4 }
+    for c in t.as_str().chars() {
+        println("{pick(p, q)}")
+    }
+    println("{count(t.as_str())} {k}")
+}

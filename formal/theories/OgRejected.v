@@ -31,7 +31,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
   OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
   OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad
-  OgReceiverReadBad OgForeignBad OgOwnIndexBad.
+  OgReceiverReadBad OgForeignBad OgOwnIndexBad
+  OgTextIterBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -512,4 +513,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `xs[xs.len() - 1]` is assigned while `n` views `xs[0]`. *)
 Example own_index :
   only_at OgOwnIndexBad.g OgOwnIndexBad.own OgOwnIndexBad.ph OgOwnIndexBad.evidence 0 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The loop pushes to `t` while iterating over `t.as_str().chars()`. *)
+Example text_iter :
+  only_at OgTextIterBad.g OgTextIterBad.own OgTextIterBad.ph OgTextIterBad.evidence 0 16 = true.
 Proof. vm_compute. reflexivity. Qed.

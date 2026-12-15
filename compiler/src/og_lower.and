@@ -341,7 +341,7 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
             // A return would end the loop's name before the deferred
             // jobs run at unwind (og_foreach).
             if !f.iters.is_empty() {
-                return Err("a `defer` in a `for` over a list of the function's own".to_string())
+                return Err("a `defer` in a `for` over a list or text of the function's own".to_string())
             }
             const ends = defer_ends(b, f, d, deferred[..], later[..])
             defer_stmt(g, src, f, b, d, ends[..], mut code)?
@@ -905,14 +905,15 @@ fn lend_after_call(args: [Argument]) -> bool {
 fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
     ref x = b.exprs.get(e)
     // A comparison reads its text operands: a `str` is lent as a view of
-    // what it views, and a `String`, `char` or float place, each a leaf,
-    // is lent itself.
+    // what it views, a `String`, `char` or float place, each a leaf, is
+    // lent itself, and a `char` or float literal is a copy scalar.
     if x.ty is .Str {
         return str_lend(g, src, mut f, b, e)
     }
     if x.ty is .String || x.ty is .Char || x.ty is .Float(_) {
         return match place_in(b, e) {
             Some(p) => lend(g, src, mut f, b, p),
+            None if x.kind is .Char(_) || x.kind is .Float(_) => Ok(Argument.TakeLiteral(Tree.Int(0))),
             None => Err("an operator on a computed value that is not an integer".to_string()),
         }
     }

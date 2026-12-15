@@ -1,0 +1,13 @@
+// `andlang og` lowers this into formal/theories/OgTextIterBad.v: the
+// loop pushes to `t` while iterating over the characters of
+// `t.as_str()`. stage0, the self-hosted compiler (E0601), the candidate
+// and Rocq's validate10 reject it.
+fn main() {
+    var t = "abc".to_string()
+    for c in t.as_str().chars() {
+        if c == 'b' {
+            t.push('x')
+        }
+    }
+    println("{t}")
+}

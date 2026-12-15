@@ -9,13 +9,14 @@
 // is a conflict; a list through a `mut` parameter is lent shared to a
 // child loan held around the whole loop, to the same effect. Each head lends the list to a stand-in that decides
 // whether there is another element.
-import self.ir.{Block, IterSrc, Place}
+import self.ir.{Block, Expr, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.ast.{ParamMode}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Boundary, Passing, Returns, Job, Mode, Place as GPlace}
 import self.og_shift.{shift_node}
-import self.og_types.{param_shape}
+import self.og_types.{param_shape, shape}
+import self.og_views.{str_lend, bare}
 import self.og_facts.{clone_access, clone_place}
 import self.og_frozen.{faccess, slot_of, frozen_place_in}
 import self.og_lower.{Fn, Brk, stand_in}
@@ -26,6 +27,7 @@ import self.og_match.{Binding}
 pub fn foreach_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block], mut code: List[Node]) -> Result[(), String] {
     match it {
         .Elems(p, false, Some(_)) => over_place(g, src, mut f, b, id, idx, v, p, body, mut code),
+        .Chars(e) | .Bytes(e) | .CharIndices(e) => over_text(g, src, mut f, b, id, idx, v, e, body, mut code),
         _ => Err("a `for` over other than the shared elements of a place".to_string()),
     }
 }
@@ -87,6 +89,74 @@ fn over_place(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, 
     Ok(())
 }
 
+/// `for v in s.chars()` (or `bytes`, `char_indices`): `v` is a copy
+/// scalar stored at each head by a stand-in lent the text, whose value
+/// the graph does not follow, and the index, if any, a counter stepped at
+/// the back edge. The text is lent once
+/// (og_views.str_lend), and what it views is protected around the whole
+/// loop as a list's is (`over_place`): watched by a shared name touched
+/// at every head, or, for a parameter's, lent shared to a child loan. The
+/// source's iterator keeps that view, so nothing may write, lend `mut`
+/// or move it in the body.
+fn over_text(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, v: u32, e: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    if !(shape(g, src, b.locals[v as usize].ty)? is .Int(_)) {
+        return Err("a `for` element of this type".to_string())
+    }
+    const acc = match str_lend(g, src, mut f, b, e)? {
+        Argument.Lend(a) => a,
+        _ => return Err("a `for` over text that is not lent".to_string()),
+    }
+    bare(mut f, mut code)?
+    var name: usize? = None
+    if acc is .Owner(gp) {
+        const n = f.next_name
+        f.next_name += 1
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Watch(n, clone_place(gp), List.new()), next))
+        name = Some(n)
+    }
+    // The element and index are declared before a loan: a slot declared
+    // in its region would outlive it.
+    store_fresh(v as usize, Expression.Atom(Atom.Lit(Tree.Int(0))), mut code)
+    if idx is Some(k) {
+        store_fresh(k as usize, Expression.Atom(Atom.Lit(Tree.Int(0))), mut code)
+    }
+    const more = stand_in(mut f, Descriptor { params: one((Passing.ByBorrow, Tree.Int(()))), returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    const next = stand_in(mut f, Descriptor { params: one((Passing.ByBorrow, Tree.Int(()))), returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var loan: usize? = None
+    if name is None {
+        const lend = code.len()
+        code.push(Node.Borrow(Mode.Shared, clone_access(acc), lend + 1))
+        loan = Some(code.len())
+    }
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    if name is Some(n) {
+        code.push(Node.Perform(Job.Touch(n), head + 2))
+    }
+    const at = code.len()
+    code.push(Node.Continue)
+    code.push(Node.Eval(Expression.Call(next, lends(acc)), Sink.Store(Access.Owner(GPlace { slot: v as usize, path: List.new() }), at + 2)))
+    iteration(g, src, mut f, b, id, idx, name, body, mut code)?
+    const exit = code.len()
+    if name is Some(n) {
+        code.push(Node.Perform(Job.Last(n), exit + 1))
+    }
+    const after = code.len()
+    code.push(Node.FallTo(after + 1))
+    code[at] = Node.Eval(Expression.Call(more, lends(acc)), Sink.Test(at + 1, exit))
+    if loan is Some(start) {
+        end_loan(start, mut code)?
+    }
+    Ok(())
+}
+
+fn lends(a: Access) -> List[Argument] {
+    var l = List[Argument].new()
+    l.push(Argument.Lend(clone_access(a)))
+    l
+}
+
 /// Ends the shared loan taken before a loop whose first node under it is
 /// at `start`: the nodes under it are renumbered past it (og_shift), then
 /// `EndChild` and `FallTo` leave its region.
@@ -95,7 +165,7 @@ fn end_loan(start: usize, mut code: List[Node]) -> Result[(), String] {
         const n = std.mem.replace(mut code[p], Node.Continue)
         code[p] = match shift_node(take n, 1) {
             Some(x) => x,
-            None => return Err("a node in a `for` over a `mut` parameter's elements whose grant names cannot be renumbered".to_string()),
+            None => return Err("a node in a `for` over a parameter's elements or text whose grant names cannot be renumbered".to_string()),
         }
     }
     const at = code.len()
