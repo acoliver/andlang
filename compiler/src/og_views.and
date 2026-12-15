@@ -406,7 +406,7 @@ fn lent_temporary(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, e: Id[Ex
         }
         held = out.len()
     }
-    match computed(g, src, mut f, b, value)? {
+    match computed(g, src, mut f, b, value, args, false)? {
         .Lend(acc) => Ok((acc, vt)),
         _ => Err("a borrowed temporary".to_string()),
     }
@@ -572,12 +572,31 @@ pub fn element_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], m
 
 /// A computed value lent to a borrowed parameter: a temporary computed by
 /// `flush` under the earlier lends.
-pub fn computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+pub fn computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], ret_scoped: bool) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    if built_value(b, e) && !(x.kind is .Format(_)) {
+        return built_lend(g, src, mut f, b, e, args, ret_scoped)
+    }
     const value = expr(g, src, mut f, b, e, true)?
     var t = shape(g, src, b.exprs.get(e).ty)?
     const slot = fresh(mut f, take t)
     f.pre.push(Pre.Compute(slot, value))
     Ok(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+}
+
+/// A built value lent to a call: built into a fresh temporary as one
+/// passed to a `take` parameter is (`built`), then lent. The source
+/// destroys the temporary at the end of the statement, the graph at the
+/// end of the block, so the call's result must not borrow.
+fn built_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], ret_scoped: bool) -> Result[Argument, String] {
+    if ret_scoped {
+        return Err("a temporary lent to a call whose result borrows".to_string())
+    }
+    built_siblings(b, args)?
+    match built(g, src, mut f, b, e)? {
+        .TakeMove(gp) => Ok(Argument.Lend(Access.Owner(gp))),
+        _ => Err("a built value lent".to_string()),
+    }
 }
 
 /// Whether `e` builds a struct, tuple or variant from values that are not

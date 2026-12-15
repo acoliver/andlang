@@ -703,7 +703,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                     f.pre.push(Pre.Hold(clone_access(acc)))
                 }
                 lends = List.new()
-                computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?)?
+                computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?, args[..], g.is_scoped_in(src, g.sigs[callee as usize].ret))?
             },
             .Borrow(e) if literal(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
             .Borrow(e) if element_copy(g, src, f, b, e) => element_lend(g, src, mut f, b, e, mut lends, held_back || nested)?,

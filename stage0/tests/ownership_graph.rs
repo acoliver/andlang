@@ -189,6 +189,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_hoist_branch", "OgHoistBranch", "true"),
     ("oracle/og_hoist_branch_bad", "OgHoistBranchBad", "false"),
     ("oracle/og_hoist_logic_bad", "OgHoistLogicBad", "false"),
+    ("oracle/og_built_lend", "OgBuiltLend", "true"),
+    ("oracle/og_built_lend_bad", "OgBuiltLendBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
