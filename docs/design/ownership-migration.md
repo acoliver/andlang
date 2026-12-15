@@ -256,6 +256,49 @@ These choices fix the shape of the candidate.
   2.5), not a checked fact. Any other foreign function, in the program
   or the library, which might call an exported function of the program,
   is outside the graph, and a call of it is refused.
+- An index computed from a query of the place it indexes, as in
+  `xs[xs.len() - 1]`: an integer from a built-in, or from a trusted
+  library function (which runs no code of the program, og_trust), given
+  only the indexed container (the place's fields and boxes before the
+  index), lent shared, combined by arithmetic with inert values
+  (`og_frozen.inert_index`). The graph does not evaluate the index. For
+  an ordinary place, the query reads only the container, or a part of
+  the leaf, that the place's own use reads or writes, the element
+  collapsing to the container, and the graph sees that use. For a place
+  the graph reads from a frozen or element slot (a shared parameter's,
+  or a watched `ref` local's), the query reads storage that the caller's
+  grant or the held loans keep unchanged and readable through that use.
+  A query of any other place, or of another field of the same local, is
+  refused as before. Every built-in of one shared argument with an
+  integer result runs no code of the program and changes nothing; a new
+  one must keep that.
+- `for` over text (`s.chars()`, `s.bytes()`, `s.char_indices()`): the
+  element is a copy scalar stored at each head by a stand-in lent the
+  text, whose value the graph does not follow, and the index, if any, is
+  a counter stepped at the back edge (`og_foreach.over_text`). The text
+  is lent once (`og_views.str_lend`), and what it views is protected
+  around the whole loop as a list's is: watched by a shared name touched
+  at every head and ended after the loop or before a return, or, for a
+  parameter's text, lent shared to a child loan. The source's iterator
+  keeps that view, so nothing may write, lend `mut` or move it in the
+  body. A local's text is watched rather than lent so that no node in
+  the body is renumbered: a grant a view call adds inside the loop
+  (`BindView`) keeps its name. Text computed by an expression other than
+  a place, its `as_str()` or a literal-bounded slice (which lends the
+  whole base) is refused, as are `lines` and `split`, whose elements are
+  views, and `break` out of these loops. A `char` or float literal
+  operand of an operator is a copy scalar like an integer one.
+- Static text parts: a `str` field or payload of a value that has a
+  shape is `ref(static) str` (a non-static one is E0611 unless the type
+  is `scoped`, which the graph refuses), an integer leaf
+  (`og_types.part_shape`). A text literal set into such a part, in a
+  value built from literals or part by part (`og_values.literal_part`,
+  `og_views.build`, `og_views.partwise`), is that leaf's literal: it
+  lends nothing and the graph does not follow its value. A text literal
+  anywhere else is lowered as before. The source counts an instance of a
+  generic enum with a payload of a scoped type, `ref(static) str`
+  included, as a borrow (`borrow.bw_scoped`), so the graph refuses its
+  shape too.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
@@ -419,11 +462,11 @@ These choices fix the shape of the candidate.
   renumbered past it (`og_shift`), and `EndChild` ends it after the loop
   (a return leaves it as it unwinds). Each head lends `xs` to a stand-in
   deciding whether there is another element; an enumerated index is a
-  counter. Loops over `mut` elements, temporaries, text and other
-  iterators are refused, as is
+  counter. Text iteration is above. Loops over `mut` elements,
+  temporaries and other iterators are refused, as is
   `break` in them, and a `defer` inside a loop over a
-  list of the function's own (a return would end the loop's name before
-  the deferred jobs run).
+  list or text of the function's own (a return would end the loop's name
+  before the deferred jobs run).
 - Frozen views (`og_frozen`). A shared parameter cannot change during
   its call, so a `const` of type `ref T` returned by a call whose
   origin arguments are all shared parameters or frozen locals, and a
@@ -445,7 +488,8 @@ These choices fix the shape of the candidate.
   `take` parameter's) is refused: the local could be moved without
   `take` (a `take self` receiver) on a path the move checker does not
   follow (a failed match guard), where only the graph's read would find
-  it unready. A program callee's result view is
+  it unready. An index may also query the indexed container itself
+  (`og_frozen.inert_index`, above). A program callee's result view is
   bound and ended at once; a library callee stands in returning nothing.
   Any write, `mut` lend or move through a frozen local is refused. A
   `const` of type `ref T` returned by a call whose origin arguments are

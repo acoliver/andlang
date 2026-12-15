@@ -590,7 +590,8 @@ pub fn end_pattern(g: Globals, b: Body, f: Fn, bind: Binding, mut code: List[Nod
 /// uses is dead (its region still ends it again, which is harmless).
 /// `og_live` does not look into the indices of assigned or `ref` places;
 /// a pattern binding cannot be read there, as an index must be inert
-/// (og_frozen.inert_part), so it is not missed.
+/// (og_frozen.inert_part) or query the place's own root, which `og_live`
+/// counts, so it is not missed.
 pub fn end_unused(g: Globals, b: Body, f: Fn, bind: Binding, used: [u32], mut code: List[Node]) {
     var locals = List[u32].new()
     const at = match bind {

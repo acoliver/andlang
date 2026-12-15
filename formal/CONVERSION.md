@@ -6,42 +6,42 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `2331b187993f9be82cdf82ecffd7dcfa2ca19ad8` on
-2026-12-15. The delta from `143005e` adds two graphs for reading a mutable
-receiver during argument evaluation and two for raw pointers and runtime
-bindings. The rebuilt compiler reproduced all four graphs byte for byte.
-The interpreter printed `2 3` for `og_receiver_read`. The native run of
-`og_foreign` printed `true true true`.
+Upstream tested through `d62c5345da79148c4152b266e2af8a30d9296ace` on
+2026-12-15. The delta from `2331b18` adds six graphs for indexing a
+container using its own length, iterating over text and building values
+with static text fields or payloads. The rebuilt compiler reproduced all
+six graphs byte for byte. The interpreter and native runs agreed on all
+three accepted programs.
 
-The comparison replays the four verdict proofs over Std in isolated Lean
-environments. The two valid graphs pass. The compiler reports E0601 on
-both negative inputs. Lean and Rocq check the exact rejecting operation
-in each graph and rule out the next program point.
+The comparison replays the six verdict proofs over Std in isolated Lean
+environments. For each rejected graph, Lean and Rocq check the exact
+failing operation and rule out the following program point.
 
-| Rejected graph | Frame | Program point | Reason |
+| Rejected graph | Frame | Program point | Compiler diagnostic |
 | --- | ---: | ---: | --- |
-| OgReceiverReadBad | 0 | 10 | Mutably borrow the receiver while a view of its name is live |
-| OgForeignBad | 0 | 20 | Take a mutable address while a view of the string is live |
+| OgOwnIndexBad | 0 | 11 | E0603 on updating the list while a view of an element is live |
+| OgTextIterBad | 0 | 16 | E0601 on changing text during character iteration |
+| OgStaticTextBad | 1 | 16 | E0601 on mutating borrowed text while building another field |
 
-The graph exporter returned status 3 without emitting a graph for each
-new refusal test. These cover changing the receiver, consuming a field,
-calling an unknown foreign function and binding a reference through a
-pointer. A separate probe declaring `and_rt_process_id` with one parameter
-instead of zero also failed as a call outside the graph.
+The exporter returned status 3 with the expected reason and no graph
+for indices querying another container or another field, a generic enum
+with a scoped static text payload and a deferred action in a loop over
+a local list or local text. The graph checks ownership without computing index bounds,
+character values or text contents. These cases add no audit commands.
 
 The graph checks the borrow at address creation. It represents a raw pointer
 as a copyable scalar and recognizes runtime functions by symbol and arity.
 Their effects through pointers and the assumption that they do not call back
 into the program remain trusted under [#211](https://github.com/acoliver/andlang/issues/211).
 These examples do not establish general lowering correctness or equivalence
-of the manual `OgRejected.only_at` translation. This delta adds no audit commands.
+of the manual `OgRejected.only_at` translation.
 
 | Reference | Evidence on this branch | Scope still open |
 | --- | --- | --- |
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 215 graphs, 7,997 rows and 39,534 slot readiness checks. Lean proved and executed 98 accepting and 117 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 221 graphs, 8,276 rows and 41,021 slot readiness checks. Lean proved and executed 101 accepting and 120 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -77,7 +77,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 429 sources and 88 audit
+At this upstream revision the manifest contains 435 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

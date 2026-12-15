@@ -43,6 +43,9 @@ LOCATIONS = {
     "runOgSettledTestBad": ("settled_test", 2, 18),
     "runOgReceiverReadBad": ("receiver_read", 0, 10),
     "runOgForeignBad": ("foreign_pointer", 0, 20),
+    "runOgOwnIndexBad": ("own_index", 0, 11),
+    "runOgTextIterBad": ("text_iter", 0, 16),
+    "runOgStaticTextBad": ("static_text", 1, 16),
 }
 
 

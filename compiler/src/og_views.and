@@ -141,6 +141,7 @@ fn partwise(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Fi
                 return Err("a part of a built value that always leaves".to_string())
             }
         },
+        .Str(_) => store_lit(slot, path, Tree.Int(0), mut code),
         _ => store_into(g, src, mut f, b, Access.Owner(GPlace { slot, path: copy_path(path) }), e, false, mut code)?,
     }
     Ok(())
@@ -777,6 +778,10 @@ fn build(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field
                 variant_path(g, en, vi, fe.0, mut at)
                 out = build(g, src, mut f, b, slot, at[..], fe.1, take out)?
             }
+        },
+        // Static text in a `str` part (og_values.literal_part).
+        .Str(_) => {
+            out = put(take out, path, Tree.Int(0))
         },
         _ => {
             if copied_value(g, src, b, e) {

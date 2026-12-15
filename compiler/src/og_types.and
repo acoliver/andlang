@@ -23,7 +23,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
 import self.ir_types.{decode_variant_field}
-import self.og_frozen.{inert}
+import self.og_frozen.{inert_index}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -63,23 +63,7 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             }
             Ok(nest(take parts))
         },
-        .Enum(e) => {
-            if g.is_scoped_in(src, t) {
-                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
-            }
-            if g.enums[e as usize].drop_fn is Some(_) {
-                return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
-            }
-            var payloads = List[Tree[()]].new()
-            for v in g.enums[e as usize].variants {
-                var fs = List[Tree[()]].new()
-                for x in v.fields {
-                    fs.push(part_shape(g, src, x.ty, mut seen)?)
-                }
-                payloads.push(nest(take fs))
-            }
-            Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
-        },
+        .Enum(e) => enum_shape(g, src, t, e, mut seen),
         .Boxed(x) => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
         // A fixed array is an opaque leaf like a list.
         .Array(a) => {
@@ -92,15 +76,38 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
     }
 }
 
+/// The shape of a value of enum type `t`, enum `e`: its tag and payloads.
+fn enum_shape(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    // The source also counts an instance of a generic enum with a
+    // payload of a scoped type, `ref(static) str` included, as a
+    // borrow (borrow.bw_scoped).
+    if g.is_scoped_in(src, t) || g.bw_scoped(src, t) {
+        return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+    }
+    if g.enums[e as usize].drop_fn is Some(_) {
+        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+    }
+    var payloads = List[Tree[()]].new()
+    for v in g.enums[e as usize].variants {
+        var fs = List[Tree[()]].new()
+        for x in v.fields {
+            fs.push(part_shape(g, src, x.ty, mut seen)?)
+        }
+        payloads.push(nest(take fs))
+    }
+    Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
+}
+
 /// The type of a list or array element, or of the value a box owns:
 /// each collapses to the list, array or box, so which element an index
 /// selects does not matter. The graph does not evaluate the index, so it
-/// must be inert (og_frozen.inert): nothing in it the graph would need
-/// to see.
-pub fn owned_part(g: Globals, b: Body, ty: Ty, pr: Proj) -> Result[Ty, String] {
+/// must be inert (og_frozen.inert_index): nothing in it the graph would
+/// need to see. `pr` is projection `k` of place `p`.
+pub fn owned_part(g: Globals, b: Body, ty: Ty, p: Place, k: usize, trusted: [bool]) -> Result[Ty, String] {
+    ref pr = p.path[k]
     match pr {
-        .Index(i, _) => {
-            if !inert(b, i) {
+        .Index(_, _) => {
+            if !inert_index(b, p, k, trusted) {
                 return Err("a place indexed by a computed value".to_string())
             }
             if ty is .Array(a) {
@@ -308,7 +315,7 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
 /// How code in function `i` reaches place `p`: a borrowed parameter
 /// through its grant (`Via`, named by parameter position), anything else
 /// through its owner. With the place's type.
-pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(Access, Ty), String] {
+pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
     const id = match p.root {
         .Local(l) => l,
         .Static(_) => return Err("a static".to_string()),
@@ -328,13 +335,13 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place) -> Result[(
     // follows the projections, the path stops.
     var whole = List[Field].new()
     var collapsed = false
-    for pr in p.path {
+    for (k, pr) in p.path.enumerate() {
         match pr {
             .Field(f) => {
                 ty = project(g, ty, f, mut path)?
             },
             .Index(_, _) | .Deref => {
-                ty = owned_part(g, b, ty, pr)?
+                ty = owned_part(g, b, ty, p, k, trusted)?
                 if !collapsed {
                     whole = path
                     path = List.new()
