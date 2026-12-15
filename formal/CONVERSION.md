@@ -6,6 +6,57 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `3754c73facc6c47e849f22506ef856047fa3f337`
+on 2026-12-15. Since `580933b`, the shadow MIR supports `ref` locals
+and ref-returning functions, and indexed places. A `ref` local reaches
+parts of a returned loan through its held grant until the last
+mention. Pending shared loans need not open a hold across pure
+copy-argument evaluation. Index expressions are evaluated at the
+source's evaluation point, including any effects; the graph
+conservatively represents an indexed element as the whole list, not
+as a disjoint per-element loan. No upstream Rocq proof sources,
+validator definitions, release gates or assumption-audit commands changed.
+
+There are 33 additional upstream test programs, all matching their
+source-checker expectations. Thirty emit graphs (13 accepted and
+17 rejected). Three return status 3 without a graph: a reference
+to a temporary, a reference returned of a local, and unsupported
+control flow during argument evaluation with a held loan.
+They receive no proof credit.
+
+The rebuilt compiler reproduced the 248 ordinary checked-in graphs,
+five separately generated ordinary graphs, and 122 of the 126 previous
+MIR graphs byte for byte. Four previously accepting MIR graphs changed:
+`trail_good`, `argument_good`, `array_seq`, and `two_holds`.
+Their new lowering avoids some unnecessary materialized shared holds
+across copy-only computations. Their verdicts remain accepting, and
+all earlier unsupported diagnostics were unchanged.
+
+Rocq and Lean checked all 30 new and four changed graph verdicts,
+all 17 new rejection locations and their adjacent-point controls.
+Lean independently replayed them in its kernel using the unchanged
+extracted validator.
+All 13 new accepting programs ran through the actual interpreter with
+the expected output, including returned-reference reads, last use,
+nested indices, evaluation of index expressions, and updates. All
+17 previously pinned interpreter controls also matched.
+
+The case manifest now holds 182 test programs, including the retained
+former `foreach` fixture, with 156 concrete graph verdicts (74 accepted,
+82 refused) and 26 unsupported exports. The audit inventory is
+unchanged: 462 sources, 88 audit files, 34 mapped audit commands
+including aliases and 70 pending.
+The existing Z3 4.14.0 regression runner passed, including the real
+interpreter witness replays. No new solver obligations or proof credit.
+
+This is concrete shadow-mode evidence. It does not prove lowering
+correctness, all reference lifetime behavior, general index reasoning,
+or full GraphApply certification. Loan-carrying scoped aggregates and
+cleanup are not covered by this delta. The existing conversion backlog
+is unchanged.
+
+### Previous MIR delta (through 580933b)
+
 Upstream synchronized through `580933ba9a8d7e59c088961f7dc6e1ec04759b2a`
 on 2026-12-15. Since `9c6a048`, the shadow MIR gained pattern
 and aggregate construction, returned `str` views, list iteration and

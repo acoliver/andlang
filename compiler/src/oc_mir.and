@@ -123,3 +123,18 @@ pub struct MFn {
     pub ops: List[Op]
     pub temps: List[Tree[()]]
 }
+
+/// Grant numbers from `HELD` on name the MIR's holds: `Via(HELD + h, fs)`
+/// is part `fs` of what hold `h` lends, which the emitter renumbers to
+/// the hold's grant where it is used (oc_emit.shifted). A part of a value
+/// a `ref` local views is reached this way.
+const HELD: usize = 1 << 40
+
+pub fn held(h: usize, take fs: List[Field]) -> Access {
+    Access.Via(HELD + h, fs)
+}
+
+/// The hold a grant number names, if it names one.
+pub fn held_of(k: usize) -> usize? {
+    if k >= HELD { Some(k - HELD) } else { None }
+}

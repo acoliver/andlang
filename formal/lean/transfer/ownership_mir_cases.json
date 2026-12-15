@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "d2311eeb54fb0ca11ef6919fac8023c3a00a588fd89b241c76fc9acd5617cf3b",
+  "fixture_sha256": "1819a965235c878f32cf7cb1875f43de27ed4fdd9eb70e3b331ebe26c60269ef",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -1083,6 +1083,272 @@
       "source": "fn main() {\n    defer { println(\"a\") }\n}\n",
       "want": "3",
       "diagnostic": "not yet ported: oc: a `defer` (not yet) (in function 0)"
+    },
+    "ref_read_good": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    const k = it.kind\n    show(it)\n    println(it.name)\n    s = mk()\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\na\n"
+    },
+    "ref_after_good": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    show(it)\n    eat(take s)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\n"
+    },
+    "ref_loop_good": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    var i = 0\n    while i < 2 {\n        const it = item(s, 0)\n        show(it)\n        s = mk()\n        i = i + 1\n    }\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\na\n"
+    },
+    "ref_tmp_idx_good": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const n: usize = 1\n    const it = item(s, n + 1)\n    show(it)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\n"
+    },
+    "ref_pending_shared_good": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    lend_two(s, s.count)\n    s = mk()\n}\nfn lend_two(s: Store, k: i64) {\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "ref_write_live_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    s = mk()\n    println(\"{it.kind}\")\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 []) (CallGraph.Store (Syntax.Owner (0, [])) 27));"
+    },
+    "ref_unselected_origin_bad": {
+      "source": "fn first(a: String, b: String) -> ref String { a }\nfn show(x: String) { println(x) }\n\nfn main() {\n    const a = \"a\".to_string()\n    var b = \"b\".to_string()\n    const it = first(a, b)\n    b.clear()\n    show(it)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        14
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.Lend (Syntax.Owner (1, [])))]) (CallGraph.Ignore 15));"
+    },
+    "ref_move_live_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    eat(take s)\n    show(it)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 27));"
+    },
+    "ref_mut_lend_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    bump(mut s)\n    show(it)\n}\nfn bump(mut s: Store) {\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 6 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 27));"
+    },
+    "ref_loop_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    var i = 0\n    while i < 2 {\n        const it = item(s, 0)\n        s = mk()\n        show(it)\n        i = i + 1\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        36
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 []) (CallGraph.Store (Syntax.Owner (0, [])) 37));"
+    },
+    "ref_callee_mut_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn grab(mut s: Store) -> ref Item { s.head }\nfn main() {\n    var s = mk()\n    const it = grab(mut s)\n    s = mk()\n    show(it)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        6,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 []) (CallGraph.Store (Syntax.Owner (0, [])) 27));"
+    },
+    "ref_pending_move_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    give(take s, s.count)\n}\nfn give(take s: Store, k: i64) {\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [Syntax.Snd; Syntax.Snd])))) (CallGraph.Store (Syntax.Owner (2, [])) 27));"
+    },
+    "ref_tmp_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(mk(), 0)\n    show(it)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 5)"
+    },
+    "ref_callee_local_bad": {
+      "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn local() -> ref Item {\n    const s = mk()\n    s.head\n}\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `ref` returned of other than a parameter (in function 5)"
+    },
+    "index_alias_index_bad": {
+      "source": "enum E { A(List[usize]), B }\nfn main() {\n    var items = List[usize].new()\n    items.push(1)\n    var x = E.A(take items)\n    if x is E.A(xs) {\n        const n = xs[{ x = E.B; 0 }]\n        println(\"{n}\")\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        17
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (1)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Unit Syntax.carrier tt))))) (CallGraph.Store (Syntax.Owner (1, [])) 18));"
+    },
+    "index_arr_arg_bad": {
+      "source": "fn f(a: [i64; 2], n: i64) {}\nfn g(mut a: [i64; 2]) -> i64 { a[0] = 1; 0 }\nfn h(mut xs: List[[i64; 2]]) {\n    f(xs[0], g(mut xs[0]))\n}\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        15
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Via 1 []))]) (CallGraph.Store (Syntax.Owner (1, [])) 16));"
+    },
+    "index_arr_arg_good": {
+      "source": "fn f(a: [i64; 2], n: i64) {}\nfn g(a: [i64; 2]) -> i64 { a[0] }\nfn h(mut xs: List[[i64; 2]]) {\n    f(xs[0], g(xs[0]))\n    xs[0][1] = 2\n}\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "index_idx_conflict_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    two(xs[0], bump(mut xs))\n}\nfn two(s: String, k: usize) {\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        49
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (6, [])) 50));"
+    },
+    "index_idx_effect_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    const k = ns[bump(mut xs)]\n    println(\"{k}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "index_idx_moved_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    eat(take xs)\n    show(xs[0])\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        47
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) CallGraph.Give);"
+    },
+    "index_idx_uninit_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    var j: usize\n    const k = ns[j]\n    println(\"{k}\")\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        49
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (4, [])))) (CallGraph.Store (Syntax.Owner (8, [])) 50));"
+    },
+    "index_nested_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    var m = List[List[i64]].new()\n    m.push(List[i64].new())\n    m[0].push(1)\n    m[0][0] = 5\n    println(\"{m[0][0]}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "5\n"
+    },
+    "index_param_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nstruct S { items: List[i64], names: List[String] }\nfn top(xs: List[i64]) -> i64 { xs[xs.len() - 1] }\nfn bump_last(mut s: S) { s.items[s.items.len() - 1] += 1 }\nfn first(xs: List[String]) -> str { xs[0].as_str() }\nfn main() {\n    var s = S { items: List[i64].new(), names: List[String].new() }\n    s.items.push(1)\n    s.names.push(\"a\".to_string())\n    bump_last(mut s)\n    const f = first(s.names)\n    println(\"{top(s.items)} {f}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "2 a\n"
+    },
+    "index_read_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    const n = ns[i] + ns[0]\n    show(xs[i])\n    const t = tot(ks[i])\n    ns[i] = n + t\n    ns[i + 0] += 1\n    xs[0] = \"b\".to_string()\n    grow(mut xs[0])\n    println(\"{n}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\n2\n"
+    },
+    "index_rhs_moves_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    xs[0] = { eat(take xs); \"q\".to_string() }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        51
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 52);"
+    },
+    "index_rhs_ok_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    xs[0] = xs[0].clone()\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "index_store_moved_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    eat(take xs)\n    xs[0] = \"b\".to_string()\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        49
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 50);"
+    },
+    "index_store_uninit_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    var ys: List[i64]\n    ys[0] = 1\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        49
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (4, [])) 50);"
+    },
+    "index_struct_elem_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    var vs = List[V].new()\n    vs.push(V { tag: 1, text: \"a\".to_string() })\n    vs[0] = V { tag: 2, text: \"b\".to_string() }\n    show(vs[0].text)\n    vs[0].tag += 1\n    println(\"{vs[0].tag}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "b\n3\n"
+    },
+    "index_take_idx_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    ns[{ const j = i; eat(take xs); j }] = 2\n    show(xs[0])\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        59
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) CallGraph.Give);"
+    },
+    "index_view_after_good": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    const v = xs[i].as_str()\n    println(v)\n    xs.push(\"c\".to_string())\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\n"
+    },
+    "index_view_live_bad": {
+      "source": "struct V { tag: i64, text: String }\ncopy struct K { a: i64, b: i64 }\nfn show(s: String) { println(s) }\nfn tot(k: K) -> i64 { k.a + k.b }\nfn bump(mut xs: List[String]) -> usize { xs.push(\"z\".to_string()); 0 }\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take xs: List[String]) {}\n\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    var ns = List[i64].new()\n    ns.push(1)\n    var ks = List[K].new()\n    ks.push(K { a: 1, b: 2 })\n    var i: usize = 0\n    const v = xs[i].as_str()\n    xs.push(\"c\".to_string())\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        50
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Exclusive (Syntax.Owner (0, [])) 51);"
+    },
+    "index_arr_assign_bad": {
+      "source": "fn f(a: [i64; 2], n: i64) {}\nfn h(mut xs: List[[i64; 2]]) {\n    f(xs[0], { xs[0][0] = 1; 0 })\n}\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: control flow in an argument after a held loan (not yet) (in function 1)"
     }
   }
 }
