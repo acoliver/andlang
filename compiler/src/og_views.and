@@ -16,7 +16,8 @@ import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name, expr_uses}
 import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of, collapses, deref_addr}
-import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
+import self.og_lower.{Fn, Pre, expr, take_argument, stand_in}
+import self.og_ops.{operator}
 import self.og_viewlist.{is_view_list}
 import self.og_flow.{Dest, deliver}
 import self.og_values.{literal_only, literal_value, default_value, put}
