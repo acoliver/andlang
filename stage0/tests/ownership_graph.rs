@@ -197,6 +197,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_receiver_read_bad", "OgReceiverReadBad", "false"),
     ("oracle/og_foreign", "OgForeign", "true"),
     ("oracle/og_foreign_bad", "OgForeignBad", "false"),
+    ("oracle/og_own_index", "OgOwnIndex", "true"),
+    ("oracle/og_own_index_bad", "OgOwnIndexBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -734,6 +736,20 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "frozen_pointer_ref",
             "unsafe fn read_byte(p: *u8) -> u8 {\n    ref x = *p\n    x\n}\n\nfn main() {\n    var b: u8 = 7\n    const n = unsafe { read_byte(std.ptr.addr_of_mut(mut b)) }\n    println(\"{n}\")\n}\n",
             "a dereferenced place that is not a box",
+        ),
+        (
+            // An index computed from a query of another list: the graph does
+            // not see that read.
+            "index_query_other",
+            "fn other(xs: List[i64], ys: List[i64]) -> i64 {\n    ys[xs.len() - 1]\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    println(\"{other(xs, xs)}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // An index computed from a query of another field of the same
+            // local: the place's use does not read that field.
+            "index_query_field",
+            "struct Two {\n    items: List[i64],\n    other: List[i64],\n}\n\nfn pick(t: Two) -> i64 {\n    t.items[t.other.len() - 1]\n}\n\nfn main() {\n    var t = Two { items: List[i64].new(), other: List[i64].new() }\n    t.items.push(1)\n    t.other.push(2)\n    println(\"{pick(t)}\")\n}\n",
+            "a place indexed by a computed value",
         ),
         (
             // Another part would be computed after the graph ends the view.

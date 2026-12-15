@@ -256,6 +256,22 @@ These choices fix the shape of the candidate.
   2.5), not a checked fact. Any other foreign function, in the program
   or the library, which might call an exported function of the program,
   is outside the graph, and a call of it is refused.
+- An index computed from a query of the place it indexes, as in
+  `xs[xs.len() - 1]`: an integer from a built-in, or from a trusted
+  library function (which runs no code of the program, og_trust), given
+  only the indexed container (the place's fields and boxes before the
+  index), lent shared, combined by arithmetic with inert values
+  (`og_frozen.inert_index`). The graph does not evaluate the index. For
+  an ordinary place, the query reads only the container, or a part of
+  the leaf, that the place's own use reads or writes, the element
+  collapsing to the container, and the graph sees that use. For a place
+  the graph reads from a frozen or element slot (a shared parameter's,
+  or a watched `ref` local's), the query reads storage that the caller's
+  grant or the held loans keep unchanged and readable through that use.
+  A query of any other place, or of another field of the same local, is
+  refused as before. Every built-in of one shared argument with an
+  integer result runs no code of the program and changes nothing; a new
+  one must keep that.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
@@ -445,7 +461,8 @@ These choices fix the shape of the candidate.
   `take` parameter's) is refused: the local could be moved without
   `take` (a `take self` receiver) on a path the move checker does not
   follow (a failed match guard), where only the graph's read would find
-  it unready. A program callee's result view is
+  it unready. An index may also query the indexed container itself
+  (`og_frozen.inert_index`, above). A program callee's result view is
   bound and ended at once; a library callee stands in returning nothing.
   Any write, `mut` lend or move through a frozen local is refused. A
   `const` of type `ref T` returned by a call whose origin arguments are

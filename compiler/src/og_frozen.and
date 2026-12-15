@@ -56,10 +56,12 @@ pub fn frozen_locals(g: Globals, src: Sources, i: usize, b: Body, base: usize, m
 
 fn scan_block(g: Globals, src: Sources, i: usize, b: Body, blk: Id[Block], base: usize, mut out: List[Frozen], mut shapes: List[Tree[()]]) -> bool {
     var changed = false
+    // No library function is known to be trusted here (og_trust).
+    const none_trusted = List[bool].new()
     ref bl = b.blocks.get(blk)
     for st in bl.stmts {
         const found: (u32, Ty)? = match st {
-            .LetRef(u, p) => if !(b.locals[u as usize].kind is .Ref(true)) && frozen_place_in(g, i, b, out, p) && inert_place(b, p) is Ok(_) {
+            .LetRef(u, p) => if !(b.locals[u as usize].kind is .Ref(true)) && frozen_place_in(g, i, b, out, p) && inert_place(b, p, none_trusted[..]) is Ok(_) {
                 Some((u, b.locals[u as usize].ty))
             } else { None },
             .Let(u, Some(e)) => frozen_init(g, i, b, out, u, e),
@@ -242,24 +244,24 @@ pub fn is_frozen(f: Fn, p: Place) -> bool {
 pub fn faccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Access, Ty), String] {
     const l = match p.root {
         .Local(l) => l,
-        _ => return access(g, src, f.i, b, p),
+        _ => return access(g, src, f.i, b, p, f.trusted[..]),
     }
     for z in f.frozen {
         if z.local == l {
-            inert_place(b, p)?
+            inert_place(b, p, f.trusted[..])?
             return frozen_access(g, b, z, p)
         }
     }
     if elem_key(g, f.i, b, p) is Some((u, t, next)) {
         if elem_slot(f.elems, u, t) is Some(slot) {
-            inert_place(b, p)?
+            inert_place(b, p, f.trusted[..])?
             return walk(g, t, slot, p, next)
         }
     }
     if alias_of(f, l) is Some((a, t)) {
-        return alias_access(g, b, take a, t, p)
+        return alias_access(g, b, take a, t, p, f.trusted[..])
     }
-    access(g, src, f.i, b, p)
+    access(g, src, f.i, b, p, f.trusted[..])
 }
 
 /// Whether `faccess` of `p` stops at a list, array or box (an opaque
@@ -312,7 +314,7 @@ pub fn alias_of(f: Fn, u: u32) -> (Access, Tree[()])? {
 /// Place `p` through alias binding `u`: the aliased part extended by the
 /// fields `p` projects, as far as the part's shape `t` goes (a list, box
 /// or array leaf stands for its elements, as in og_types.access).
-fn alias_access(g: Globals, b: Body, take a: Access, t: Tree[()], p: Place) -> Result[(Access, Ty), String] {
+fn alias_access(g: Globals, b: Body, take a: Access, t: Tree[()], p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
     const u = match p.root {
         .Local(l) => l,
         _ => return Err("a static".to_string()),
@@ -320,7 +322,7 @@ fn alias_access(g: Globals, b: Body, take a: Access, t: Tree[()], p: Place) -> R
     var ty = b.locals[u as usize].ty
     var path = List[Field].new()
     var collapsed = false
-    for pr in p.path {
+    for (k, pr) in p.path.enumerate() {
         match pr {
             .Field(i) => {
                 var fs = List[Field].new()
@@ -332,7 +334,7 @@ fn alias_access(g: Globals, b: Body, take a: Access, t: Tree[()], p: Place) -> R
                 }
             },
             .Index(_, _) | .Deref => {
-                ty = owned_part(g, b, ty, pr)?
+                ty = owned_part(g, b, ty, p, k, trusted)?
                 collapsed = true
             },
         }
@@ -362,7 +364,7 @@ pub fn waccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
     if is_frozen(f, p) || elem_key(g, f.i, b, p) is Some(_) {
         return Err("a write, `mut` lend or move through a frozen view".to_string())
     }
-    access(g, src, f.i, b, p)
+    access(g, src, f.i, b, p, f.trusted[..])
 }
 
 /// Refuses a place with an index whose evaluation the graph would need
@@ -370,15 +372,80 @@ pub fn waccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
 /// bindings (in a function with no closure, which could hold one
 /// borrowed), integer fields and elements of parameters (`inert_part`),
 /// and arithmetic and integer conversions of them.
-pub fn inert_place(b: Body, p: Place) -> Result[(), String] {
-    for pr in p.path {
-        if pr is .Index(e, _) {
-            if !inert(b, e) {
-                return Err("a place indexed by a computed value".to_string())
-            }
+pub fn inert_place(b: Body, p: Place, trusted: [bool]) -> Result[(), String] {
+    for k in 0..p.path.len() {
+        if !inert_index(b, p, k, trusted) {
+            return Err("a place indexed by a computed value".to_string())
         }
     }
     Ok(())
+}
+
+/// Whether projection `k` of place `p` is not an index or an inert one
+/// (`inert`), or one computed from a query of the place it indexes, as
+/// in `xs[xs.len() - 1]`: an integer from a built-in or a trusted library
+/// function (og_trust, which runs no code of the program) given only that
+/// place, lent shared. That reads what the place's own use reads or
+/// writes (the element collapses to the container), so the graph, which
+/// sees the use, need not see the read.
+pub fn inert_index(b: Body, p: Place, k: usize, trusted: [bool]) -> bool {
+    match p.path[k] {
+        .Index(e, _) => own_query(b, e, p, k, trusted),
+        _ => true,
+    }
+}
+
+/// A built-in of one shared argument with an integer result runs no code
+/// of the program and changes nothing (a length); a new one must keep
+/// that.
+fn own_query(b: Body, e: Id[Expr], p: Place, k: usize, trusted: [bool]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Intrinsic(_, args) => x.ty is .Int(_) && lone_base(b, args[..], p, k),
+        .Call(c, args) => x.ty is .Int(_) && (c as usize) < trusted.len() && trusted[c as usize] && lone_base(b, args[..], p, k),
+        .Binary(op, l, r) => (op is .Add || op is .Sub || op is .Mul) && x.ty is .Int(_) && own_query(b, l, p, k, trusted) && own_query(b, r, p, k, trusted),
+        .Convert(_, y) => x.ty is .Int(_) && own_query(b, y, p, k, trusted),
+        _ => inert(b, e),
+    }
+}
+
+/// Whether `args` is the place of `p`'s first `k` projections alone,
+/// lent shared.
+fn lone_base(b: Body, args: [CallArg], p: Place, k: usize) -> bool {
+    if args.len() != 1 {
+        return false
+    }
+    match args[0] {
+        .Borrow(r) => same_base(b, r, p, k),
+        _ => false,
+    }
+}
+
+/// Whether `r` is the place of `p`'s first `k` projections, fields and
+/// boxes only.
+fn same_base(b: Body, r: Id[Expr], p: Place, k: usize) -> bool {
+    const q = match place_in(b, r) {
+        Some(q) => q,
+        None => return false,
+    }
+    const same_root = match p.root {
+        .Local(u) => q.root is .Local(v) && u == v,
+        _ => false,
+    }
+    if !same_root || q.path.len() != k {
+        return false
+    }
+    for j in 0..k {
+        const same = match p.path[j] {
+            .Field(a) => q.path[j] is .Field(c) && a == c,
+            .Deref => q.path[j] is .Deref,
+            .Index(_, _) => false,
+        }
+        if !same {
+            return false
+        }
+    }
+    true
 }
 
 /// Refuses a call where one argument's place has a computed index that

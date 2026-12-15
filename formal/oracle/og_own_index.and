@@ -1,0 +1,30 @@
+// `andlang og` lowers this into formal/theories/OgOwnIndex.v: places
+// indexed by a query of the list they index, as in `xs[xs.len() - 1]`,
+// read, updated and lent. The query reads what the place's own use reads
+// or writes, so the graph, which sees the use, need not see it. stage0,
+// the self-hosted compiler, the candidate and Rocq's validate10 accept
+// it.
+struct Stack {
+    items: List[i64],
+    names: List[String],
+}
+
+fn top(xs: List[i64]) -> i64 {
+    xs[xs.len() - 1]
+}
+
+fn bump_last(mut s: Stack) {
+    s.items[s.items.len() - 1] += 1
+}
+
+fn last_name(s: Stack) -> usize {
+    s.names[s.names.len() - 1].len()
+}
+
+fn main() {
+    var s = Stack { items: List[i64].new(), names: List[String].new() }
+    s.items.push(4)
+    s.names.push("ab".to_string())
+    bump_last(mut s)
+    println("{top(s.items)} {last_name(s)}")
+}

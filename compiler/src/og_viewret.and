@@ -32,7 +32,7 @@ pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mu
 }
 
 fn view_of(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place, mut code: List[Node]) -> Result[(), String] {
-    var (a, ty) = access(g, src, f.i, b, p)?
+    var (a, ty) = access(g, src, f.i, b, p, f.trusted[..])?
     // The graph has no place for one element: the view is of the whole
     // list or box, an integer leaf, so only an element of that shape.
     for pr in p.path {
