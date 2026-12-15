@@ -37,7 +37,7 @@ import self.og_types.{shape, descriptor, access, passing, field_path, param_shap
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
-import self.og_match.{is_test, view_names, binds, ref_bind, copy_read}
+import self.og_match.{is_test, view_names, binds, ref_bind, copy_read, leaf_value}
 import self.og_values.{literal_value, literal_only, default_value}
 import self.og_defer.{defer_stmt, defer_ends}
 import self.og_closure.{closure_def, closure_names}
@@ -639,7 +639,8 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
 /// the list is read (it must be ready after `e` runs), then the value is
 /// stored to it.
 fn element_assign(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
-    const slot = fresh(mut f, shape(g, src, b.exprs.get(e).ty)?)
+    const t = shape(g, src, b.exprs.get(e).ty)?
+    const slot = fresh(mut f, clone_ty(t))
     const at = code.len()
     code.push(Node.Declare(slot, at + 1))
     if deliver(g, src, mut f, b, Dest.Store(Access.Owner(GPlace { slot, path: List.new() }), true), e, mut code)? {
@@ -648,7 +649,7 @@ fn element_assign(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
     const read = code.len() + 1
     code.push(Node.Perform(Job.Inspect(Atom.CopyInt(clone_access(a))), read))
     const next = code.len() + 1
-    code.push(Node.Eval(Expression.Atom(Atom.Move(GPlace { slot, path: List.new() })), Sink.Store(take a, next)))
+    code.push(Node.Eval(leaf_value(mut f, t, slot), Sink.Store(take a, next)))
     Ok(false)
 }
 

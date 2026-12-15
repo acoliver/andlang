@@ -23,6 +23,13 @@ Definition lost (_ : unit) := GraphJoin.check 1 2 [GraphJoin.pending 1].
 """
 
 
+# Pin both the upstream example and its exact frame and program point.
+LOCATIONS = {
+    "runOgElementMatchBad": ("element_match", 0, 8),
+    "runOgElementStoreBad": ("element_store", 0, 18),
+}
+
+
 def generate():
     source = [PRELUDE]
     expected = {"both": "true", "lost": "false"}
@@ -48,7 +55,21 @@ Proof. exact {n}.verdict. Qed.
 """)
     if len(expected) < 3 or set(list(expected.values())[2:]) != {"true", "false"}:
         raise ValueError("need both positive and negative graph controls")
+    for name in LOCATIONS:
+        if expected.get(name.removesuffix("Bad")) != "true":
+            raise ValueError(f"missing positive counterpart for {name}")
     source.append('Extraction "trial.json" ' + " ".join(expected) + ".\n")
+    source.append("From Core0 Require OgRejected.\n")
+    for run_name, (example, fn, pc) in LOCATIONS.items():
+        if expected.get(run_name) != "false":
+            raise ValueError(f"missing negative graph {run_name}")
+        mod = run_name.removeprefix("run")
+        args = f"{mod}.g {mod}.own {mod}.ph {mod}.evidence {fn}"
+        source.append(f"""Example location_{example} : OgRejected.only_at {args} {pc} = true.
+Proof. exact OgRejected.{example}. Qed.
+Example wrong_{example} : OgRejected.only_at {args} {pc+1} = false.
+Proof. vm_compute. reflexivity. Qed.
+""")
     Path("Trial.v").write_text("".join(source))
     subprocess.run(["rocq", "compile", "-q", "-Q", FORMAL / "theories", "Core0", "Trial.v"], check=True)
     return expected
@@ -64,12 +85,17 @@ def run(name, expected):
                           stdout=subprocess.PIPE, text=True, timeout=300)
     if proc.returncode or proc.stdout not in ("true\n", "false\n"):
         raise ValueError(f"Lean execution failed for {name}: {proc.stdout[:800]}")
+    if name in LOCATIONS or name + "Bad" in LOCATIONS:
+        subprocess.run(["lean", "-j1", "-s65536", "-o", name + ".olean", name + ".lean"],
+                       check=True, timeout=300)
+        subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected],
+                       check=True, timeout=300)
     return proc.stdout.strip()
 
 
 def check(jobs):
     expected = generate()
-    if suite.render("trial.json") != set(expected):
+    if suite.render("trial.json", LOCATIONS) != set(expected):
         raise ValueError("extracted graph set changed")
     if Path("Engine.lean").read_bytes() != (LEAN / "Pilot/Validator.lean").read_bytes():
         raise ValueError("generated validator changed, inspect extraction and regenerate")
@@ -82,6 +108,7 @@ def check(jobs):
     accepted = list(actual.values())[2:].count("true")
     print(f"Lean proved and executed validate10 against {len(actual)-2} Rocq verdicts "
           f"({accepted} accepted, {len(actual)-2-accepted} refused) and both join controls")
+    print(f"Checked {len(LOCATIONS)} rejection locations and adjacent-PC controls in Lean and Rocq")
 
 
 if __name__ == "__main__":

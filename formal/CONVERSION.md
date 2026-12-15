@@ -6,19 +6,30 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Last tested upstream was `cebaa8cfe3a0c31371c490829a1b9220f8ac5715`.
-The branch includes both pilot histories. It now goes beyond their PRs.
+Upstream tested through `d1e319e3be6dbf966d554cffa9c33e20e3edc3d9` on
+2026-12-15. The delta from `b9df9ba` adds matching a copied enum element
+and storing a struct element. The rebuilt compiler reproduced all four
+new Rocq graphs byte for byte. The copied-element guard in the upstream
+ownership test was refused with status 3, the expected reason and no graph.
+
+The compare mode runs the four new verdicts through the extracted Lean
+validator and replays their proofs over Std in isolated environments.
+For the two invalid programs it also checks a manual port of
+`OgRejected.only_at` against the original examples. In frame 0 the moved
+list fails at PC 8 and the store under a live view fails at PC 18. Both
+provers reject the next PC as an explanation. These are concrete graph
+checks. Neither general lowering correctness nor equivalence of the
+translation follows from them. No new audit command was introduced.
 
 | Reference | Evidence on this branch | Scope still open |
 | --- | --- | --- |
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq independently computed the same ordered PC and slot readiness projection for 177 graphs, 6,072 rows, 29,172 slots. | This comparison does not check validate10 verdicts. The simplified one-local graph proof cannot stand in for GraphApply.validated10_certified. |
+| Ownership evidence | Lean and Rocq agreed on 189 graphs, 6,726 rows and 33,525 slot readiness checks. Lean proved and executed 87 accepting and 102 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
-Clean Linux snapshot replay took 86 seconds here. It checked 1,219 declarations
-including 583 theorem constants, some generated automatically. The recorded
-Lean assumptions were propext, Quot.sound and Classical.choice. Four negative
+The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
+Four negative
 controls failed as intended. See [the Lean runbook](lean/README.md) and
 [the solver runbook](z3/README.md) for the trust boundaries.
 
@@ -52,24 +63,21 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 391 sources and 88 audit
-files. There are 104 Print Assumptions commands. 22 have explicit mappings
-including duplicate references to the lexer report, and 82 are still open.
+At this upstream revision the manifest contains 403 sources and 88 audit
+files. There are 104 Print Assumptions commands. 34 have explicit mappings
+including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither
 aliases nor test cases as additional migrated theorems. The inventory checks
 for drift in named mappings. Kernel replay separately requires the listed
 Lean roots to exist. Neither procedure verifies statement equivalence.
 
-1. Next port Adequacy and Determination, including the finite search results,
-   non-vacuity, debit, lease, caller and ordering examples. Cover every member
-   of each audited tuple before mapping it. Extend the solver to replay
-   counterexamples against the corresponding executable examples.
+1. Keep the existing Adequacy and Determination mappings under review.
+   The solver gets no proof credit. Replay its witnesses independently.
 2. Port Core1 and Core2, then work in dependency order through argument
    loans, loops, cleanup, callbacks, captures, names and the graph modules.
    Reuse the parameterized memory model. Replace simplified projections as
    full models arrive. Keep the existing negative controls.
-3. Derive the full typed graph inputs and validation functions from the
-   same source. Compare every acceptance, refusal and control. Prove
+3. Keep comparing all extracted graph inputs and verdicts. Prove
    validation implies certification, graph safety, and the target-specific
    lowering obligations the compiler lead adds. Retain the distinction
    between a tested translation and a proved one.
@@ -85,7 +93,7 @@ Lean roots to exist. Neither procedure verifies statement equivalence.
 
 Use the exact branch above in a clean checkout. Fetch both heads and verify
 the remote conversion tip before starting. If upstream is already an ancestor,
-continue porting outstanding work. Otherwise perform a normal merge with
+stop. Synchronization covers only new upstream changes. Merge with
 the conversion tip as first parent and main as second. Check the merged
 tree, preserving both histories. Do not force a ref, rebase, or resolve
 a disagreement by dropping either side. Inspect conflicts before publishing.
@@ -98,5 +106,5 @@ compiler changes. Review changed sources and proofs before amending
 lean/inputs.sha256. Rebuild the compiler, regenerate data with the actual
 exporters and rerun the relevant checks. Record the upstream SHA tested,
 new proofs, failures and open scope. Publish only to the conversion ref.
-If interrupted, resume from the remote branch and the first outstanding
-obligation. Keep syncing after parity to catch new work.
+If the conversion tip moves, defer or re-evaluate the delta on the new tip.
+Leave the initial migration to its active worker.

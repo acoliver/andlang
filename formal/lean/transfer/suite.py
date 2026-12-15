@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from itertools import chain
+from pathlib import Path
 import re
 import sys
 
@@ -73,7 +74,7 @@ def normalize(text):
     return token.sub(fresh, text)
 
 
-def render(path):
+def render(path, locations=None):
     ds = stream(path)
     with StringIO() as dest, redirect_stdout(dest):
         print(HEADER)
@@ -118,6 +119,12 @@ def render(path):
                     if i == 5 and arg.get("name") == "O":
                         continue
                     print(inputs.pop(arg["name"]), end="")
+                if locations and name in locations:
+                    _, fn, pc = locations[name]
+                    args = " ".join(expr(call["args"][i]) for i in (0, 2, 3, 4))
+                    print(Path(__file__).with_name("ElementLocation.lean.inc").read_text())
+                    print(f"theorem location : onlyAt {args} {fn} {pc} = true := by rfl")
+                    print(f"theorem wrongPC : onlyAt {args} {fn} {pc+1} = false := by rfl")
             decl(run)
             print(f'def main : IO Unit := IO.println (toString ({ident(name)} ()))')
     if inputs:

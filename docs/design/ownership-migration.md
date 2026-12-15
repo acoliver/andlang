@@ -98,73 +98,78 @@ These choices fix the shape of the candidate.
   interface, the application-site map and the stand-in descriptors
   (`ifc`, `own`, `ph`). [ownership-evidence.md](ownership-evidence.md)
   still describes the `validate3` prototype and is superseded on layout.
-- **Lowering abstractions.** `andlang og` gives the graph's verdict only.
-  Move checking still runs separately, and parent initialisation (E0505,
-  E0510) stays there. An operator, a built-in, or a call of a concrete
-  library function becomes a stand-in with the operation's signature.
-  An operator's text operands are lent: a `str` as a view of what it
-  views (a literal's slot, the `String` of `as_str`, a parameter, or a
-  name's source, touched), and a `String`, `char` or float place
-  itself; a computed one is refused. A `str` place lent to a built-in
-  (`what.to_string()`, `n.starts_with(..)`) is lent the same way.
-  A copy read of a field of the `ref` a library function returns
+- **Lowering abstractions.** `andlang og` gives the graph's verdict
+  only. Move checking still runs separately, and parent initialisation
+  (E0505, E0510) stays there. An operator, a built-in, or a call of a
+  concrete library function becomes a stand-in with the operation's
+  signature. An operator's text operands are lent: a `str` as a view of
+  what it views (a literal's slot, the `String` of `as_str`, a
+  parameter, or a name's source, touched), and a `String`, `char` or
+  float place itself; a computed one is refused. A `str` place lent to a
+  built-in (`what.to_string()`, `n.starts_with(..)`) is lent the same
+  way. A copy read of a field of the `ref` a library function returns
   (`nodes.get(id).span`) reads the view only while the field is read:
   the call stands in lending its arguments as its signature says and
   returns the copy itself, owned by the reader (`og_frozen.view_read`).
   A view a function of the program returns, or a part that is not a
   copy, is refused there. Such a read runs code, so it is neither a
   plain operand of `&&` or `||` nor a place a `return` reads after its
-  names end: it is computed while they are live, like any call.
-  An instance of a generic function of the program is lowered like a
+  names end: it is computed while they are live, like any call. An
+  instance of a generic function of the program is lowered like a
   concrete function, with its type arguments substituted (its body is
-  the template's, checked for those types); a template itself is not,
-  as only its instances run.
-  This trusts the library to keep its signatures, and the library is
-  checked separately. A stand-in must run no code of the program, which
-  the graph leaves out (`og_trust`): every function a library body calls
-  is trusted in turn, no value it may destroy has a destructor of the
-  program, and it applies no operator, formatting or indexing to a value
-  that is not built in. An instance's calls are resolved, so a trait
-  method of the program that it reaches is such a call. For the same
-  reason a program that implements a trait, or `Drop`, for a library
-  type is refused. `String` is an opaque integer leaf, and so are
-  floats and characters. A `List` or `Box` is one too: indexing, or
-  reaching into the box, collapses to the whole value, so a borrow of an
-  element protects the list and writing an element writes the list,
-  whichever element it is. A copy or test of an element (or of a part
-  of one) reads that leaf: the stand-in it is lent to takes the leaf,
-  not the element's shape (`og_frozen.collapses`). Assigning to an
-  element computes the value into a temporary, then reads the list,
-  which must hold a value after the value is computed, then stores the
-  value to it (`og_lower.element_assign`); a deferred one reads the list
-  when it runs (`og_defer`). A copy element whose shape is not the
-  integer leaf it stands for, lent to a borrowed parameter, is copied into a temporary under a child loan
-  holding its list (and the earlier lends) to the end of the call, and
-  the temporary is lent (`og_views.element_lend`); after a `mut`, moved
-  or nested owned argument, or inside an expression, it is refused. The graph does not evaluate the index, so it
+  the template's, checked for those types); a template itself is not, as
+  only its instances run. This trusts the library to keep its
+  signatures, and the library is checked separately. A stand-in must run
+  no code of the program, which the graph leaves out (`og_trust`): every
+  function a library body calls is trusted in turn, no value it may
+  destroy has a destructor of the program, and it applies no operator,
+  formatting or indexing to a value that is not built in. An instance's
+  calls are resolved, so a trait method of the program that it reaches
+  is such a call. For the same reason a program that implements a trait,
+  or `Drop`, for a library type is refused. `String` is an opaque
+  integer leaf, and so are floats and characters. A `List` or `Box` is
+  one too: indexing, or reaching into the box, collapses to the whole
+  value, so a borrow of an element protects the list and writing an
+  element writes the list, whichever element it is. A copy or test of an
+  element (or of a part of one) reads that leaf: the stand-in it is lent
+  to takes the leaf, not the element's shape (`og_frozen.collapses`).
+  Assigning to an element computes the value into a temporary, then
+  reads the list, which must hold a value after the value is computed,
+  then stores the value to it, through a stand-in consuming it and
+  yielding the leaf unless the element is an integer leaf
+  (`og_lower.element_assign`, `og_match.leaf_value`); a deferred one
+  reads the list when it runs (`og_defer`). A copy element whose shape
+  is not the integer leaf it stands for, lent to a borrowed parameter,
+  is copied into a temporary under a child loan holding its list (and
+  the earlier lends) to the end of the call, and the temporary is lent
+  (`og_views.element_lend`); after a `mut`, moved or nested owned
+  argument, or inside an expression, it is refused. An `is`, `match` or
+  binding `&&` test on an element of a copy enum type matches a copy of
+  it, read into a temporary like a value (`og_match.copied_scrutinee`);
+  a guard on such a match is refused, as the copy is not the place it
+  must leave unchanged. The graph does not evaluate the index, so it
   must be inert (below); other computed indices and moves out of
   elements or boxes are refused, as is a call where an index of one
   argument reads a local another argument lends `mut` or moves (E0601,
-  which the source checker misses there, #198). An element type only has to have a shape, so a list whose
-  elements contain it is accepted. A `str` local
-  is a private name: `s.as_str()` watches `s`, a literal watches a slot
-  of its own that is never written, a copy aliases, and a read touches.
-  A `str` parameter is a borrowed parameter of an opaque leaf. A caller
-  lends the place the argument views: the literal slot, `s` for
-  `s.as_str()`, a `str` parameter itself, a field (whose type is
+  which the source checker misses there, #198). An element type only has
+  to have a shape, so a list whose elements contain it is accepted. A
+  `str` local is a private name: `s.as_str()` watches `s`, a literal
+  watches a slot of its own that is never written, a copy aliases, and a
+  read touches. A `str` parameter is a borrowed parameter of an opaque
+  leaf. A caller lends the place the argument views: the literal slot,
+  `s` for `s.as_str()`, a `str` parameter itself, a field (whose type is
   `ref(static) str`, so lending it is stricter than needed), or the
   place a `const` name views when all its bindings view the same one;
   the name is touched first. Since a name ends at its last use, the
   graph does not see that a stored borrow may not outlive what it
-  borrows (E0614), so assigning to a name, or adding to a list of
-  views, a view of a local, name or list not declared in an enclosing
-  block is refused (`og_scopes`). A function
-  returning `str` returns a view
-  of a parameter, like `ref T`. A `str` field or payload of a type that
-  is not scoped is a `ref(static) str`, an opaque leaf. A fixed array is
-  an opaque leaf like a list. A slice parameter is a borrowed parameter
-  of an opaque leaf, like `str`; the caller lends the list or array a
-  slice with literal bounds is of.
+  borrows (E0614), so assigning to a name, or adding to a list of views,
+  a view of a local, name or list not declared in an enclosing block is
+  refused (`og_scopes`). A function returning `str` returns a view of a
+  parameter, like `ref T`. A `str` field or payload of a type that is
+  not scoped is a `ref(static) str`, an opaque leaf. A fixed array is an
+  opaque leaf like a list. A slice parameter is a borrowed parameter of
+  an opaque leaf, like `str`; the caller lends the list or array a slice
+  with literal bounds is of.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
