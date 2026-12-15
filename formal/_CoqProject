@@ -444,6 +444,8 @@ theories/OgReceiverLater.v
 theories/OgReceiverLaterBad.v
 theories/OgHeadLend.v
 theories/OgHeadLendBad.v
+theories/OgRefParam.v
+theories/OgRefParamBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

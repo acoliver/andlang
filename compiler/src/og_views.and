@@ -1,7 +1,7 @@
 // The parts of the ownership graph lowering (og_lower) that concern
 // values: stores, `str` names, built-ins and temporaries.
 import self.og_shift.{shift_node}
-import self.ir.{Expr, Block, CallArg, Place}
+import self.ir.{Expr, Block, CallArg, Place, copy_place}
 import self.finish_body.{children}
 import self.body.{Body}
 import self.types.{Ty}
@@ -21,7 +21,7 @@ import self.og_ops.{operator}
 import self.og_viewlist.{is_view_list}
 import self.og_flow.{Dest, deliver}
 import self.og_values.{literal_only, literal_value, default_value, put}
-import self.og_apart.{apart, hoist_ok}
+import self.og_apart.{apart, hoist_ok, arg_root}
 import self.og_match.{copy_into, copy_value, extend}
 
 /// Stores the value of `e` to `a` (`declared`: a local declared by this
@@ -252,6 +252,8 @@ pub fn lent_place(b: Body, e: Id[Expr]) -> Place? {
     }
     ref x = b.exprs.get(e)
     match x.kind {
+        // `&p` lent to a shared `ref` parameter lends `p` itself.
+        .AddrOf(p, false) => Some(copy_place(p)),
         .Intrinsic(name, args) => {
             if name == "StringAsStr" && args.len() == 1 {
                 if args[0] is .Borrow(y) {
@@ -673,32 +675,6 @@ fn plain_local(b: Body, u: u32, args: [CallArg]) -> bool {
         }
     }
     true
-}
-
-/// The local whose place argument `a` lends or moves, if it is one.
-pub fn arg_root(b: Body, a: CallArg) -> u32? {
-    match a {
-        .Mut(p, _) | .MutView(_, p, _) => place_root(p),
-        .Borrow(e) | .Take(e) => {
-            ref y = b.exprs.get(e)
-            if y.kind is .Take(q) {
-                place_root(q)
-            } else if place_in(b, e) is Some(q) {
-                place_root(q)
-            } else if deref_addr(b, e) is Some(q) {
-                place_root(q)
-            } else {
-                None
-            }
-        },
-    }
-}
-
-pub fn place_root(p: Place) -> u32? {
-    match p.root {
-        .Local(l) => Some(l),
-        _ => None,
-    }
 }
 
 /// A built value as an argument of a call with arguments `args`: it is

@@ -242,6 +242,17 @@ These choices fix the shape of the candidate.
   owned argument other than the receiver, and the call's result must not
   borrow. Effects on other places are checked against the held loans as
   usual.
+- A shared `ref T` parameter is a borrowed `T` parameter: the caller
+  lends the `T` for the call ([own.param]) and the parameter's grant
+  names it, so a place `*p.f` is reached through the grant as `p.f`
+  would be (`og_types.ref_param`, `ref_lead`; `og_frozen.elem_key`,
+  `collapses` and `og_viewret.view_of` skip the leading dereference
+  too). An argument `&x` to it lends `x` (`og_views.lent_place`;
+  `sibling_index` and `arg_root` see `x`). A `mut ref` parameter, or a
+  `ref` parameter passed `mut` or `take`, is refused. A `ref` value in a
+  local other than such a parameter follows the frozen and watched `ref`
+  local rules (`og_frozen`, `og_refs`), and is refused where they do not
+  apply.
 - Raw pointers and host bindings: a raw pointer is a copy scalar
   (`og_types.shape_in`), and a foreign declaration of one of the
   runtime's functions, by its symbol and number of parameters in the

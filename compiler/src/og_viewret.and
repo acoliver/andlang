@@ -12,7 +12,7 @@ import self.ir.{Expr, ExprKind, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Job, Field}
-import self.og_types.{access, shape}
+import self.og_types.{access, shape, ref_lead}
 import self.og_frozen.{faccess}
 import self.og_lower.{Fn, expr, lends_params}
 import self.og_views.{bare, lent_place}
@@ -35,8 +35,9 @@ fn view_of(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place, mut code: Lis
     var (a, ty) = access(g, src, f.i, b, p, f.trusted[..])?
     // The graph has no place for one element: the view is of the whole
     // list or box, an integer leaf, so only an element of that shape.
-    for pr in p.path {
-        if pr is .Index(_, _) || pr is .Deref {
+    // A shared `ref` parameter's leading dereference names no part.
+    for k in ref_lead(g, f.i, b, p)..p.path.len() {
+        if p.path[k] is .Index(_, _) || p.path[k] is .Deref {
             if !(shape(g, src, ty)? is .Int(_)) {
                 return Err("a view returned of a list element or a box's value that is not an integer leaf".to_string())
             }

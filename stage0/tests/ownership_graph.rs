@@ -220,6 +220,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_receiver_later_bad", "OgReceiverLaterBad", "false"),
     ("oracle/og_head_lend", "OgHeadLend", "true"),
     ("oracle/og_head_lend_bad", "OgHeadLendBad", "false"),
+    ("oracle/og_ref_param", "OgRefParam", "true"),
+    ("oracle/og_ref_param_bad", "OgRefParamBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

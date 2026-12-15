@@ -16,7 +16,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Field, Access, Atom, Expression, Sink, Node, Place as GPlace}
-import self.og_types.{shape, access, project, owned_part}
+import self.og_types.{shape, access, project, owned_part, ref_lead, ref_param}
 import self.og_facts.{clone_access, clone_ty}
 import self.og_match.{extend}
 import self.og_values.{default_value}
@@ -280,6 +280,7 @@ pub fn collapses(g: Globals, f: Fn, b: Body, p: Place) -> bool {
             }
         }
         if !frozen {
+            start = ref_lead(g, f.i, b, p)
             if elem_key(g, f.i, b, p) is Some((u, t, next)) {
                 if elem_slot(f.elems, u, t) is Some(_) {
                     start = next
@@ -478,6 +479,8 @@ fn index_reads(b: Body, a: CallArg, mut reads: List[u32]) {
         .Borrow(e) | .Take(e) => {
             ref x = b.exprs.get(e)
             if x.kind is .Take(q) {
+                path_reads(b, q, mut reads)
+            } else if x.kind is .AddrOf(q, false) {
                 path_reads(b, q, mut reads)
             } else if place_in(b, e) is Some(q) {
                 path_reads(b, q, mut reads)
@@ -825,8 +828,12 @@ fn elem_key(g: Globals, i: usize, b: Body, p: Place) -> (u32, Ty, usize)? {
         return None
     }
     var ty = b.locals[u as usize].ty
+    const start = ref_lead(g, i, b, p)
+    if start == 1 {
+        ty = ref_param(g, i, b, u).unwrap()
+    }
     var scratch = List[Field].new()
-    for k in 0..p.path.len() {
+    for k in start..p.path.len() {
         match p.path[k] {
             .Field(fi) => {
                 ty = match project(g, ty, fi, mut scratch) {

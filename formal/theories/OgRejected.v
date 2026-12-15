@@ -35,7 +35,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
   OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
   OgRefUnreachedBad OgIfBranchBad OgIfKeepBad
-  OgReceiverLaterBad OgHeadLendBad.
+  OgReceiverLaterBad OgHeadLendBad OgRefParamBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -565,4 +565,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `p`, held for `count`, is lent `mut` while computing a value lent inside an expression. *)
 Example head_lend :
   only_at OgHeadLendBad.g OgHeadLendBad.own OgHeadLendBad.ph OgHeadLendBad.evidence 4 24 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `prog`, lent to a `ref` parameter, is lent `mut` while that loan is held. *)
+Example ref_param :
+  only_at OgRefParamBad.g OgRefParamBad.own OgRefParamBad.ph OgRefParamBad.evidence 2 18 = true.
 Proof. vm_compute. reflexivity. Qed.
