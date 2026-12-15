@@ -32,6 +32,7 @@ case "${1:-all}" in
     if [ -n "${ANDC:-}" ]; then
       python3 -B formal/lean/transfer/long_blocks.py
       python3 -B formal/lean/transfer/scoped_parameters.py
+      python3 -B formal/lean/transfer/ownership_mir.py --jobs "${JOBS:-4}"
     fi
     ;;
   all)

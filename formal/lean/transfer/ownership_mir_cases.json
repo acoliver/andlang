@@ -1,0 +1,287 @@
+{
+  "fixture_sha256": "c217d416b5f7fede22c816f7bbba2db9130271b3c45f3650c4956be3351adb61",
+  "cases": {
+    "trail_bad": {
+      "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
+      "want": "false",
+      "node_contains": "[(Core2.Lend (Syntax.Owner (0, [])))])",
+      "location": [
+        2,
+        19
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 20));"
+    },
+    "argument_bad": {
+      "path": "formal/cases/ownership/argument.bad.and",
+      "want": "false",
+      "location": [
+        2,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (1, [])) 17));"
+    },
+    "trail_good": {
+      "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    const n = rename(mut a)\n    println(\"{name_len(a, n, take b)}\")\n}\n",
+      "want": "true"
+    },
+    "argument_good": {
+      "path": "formal/cases/ownership/argument.good.and",
+      "want": "true"
+    },
+    "copy_borrow": {
+      "source": "copy struct P { x: i64, y: i64 }\n\nfn g(mut a: P) -> i64 {\n    a.x = 9\n    1\n}\n\nfn f(b: P, n: i64) -> i64 { b.x + n }\n\nfn main() {\n    var p = P { x: 1, y: 2 }\n    println(\"{f(p, g(mut p))}\")\n}\n",
+      "want": "true"
+    },
+    "copy_take": {
+      "source": "copy struct P { x: i64, y: i64 }\n\nfn g(mut a: P) -> i64 {\n    a.x = 9\n    1\n}\n\nfn f(take b: P, n: i64) -> i64 { b.x + n }\n\nfn main() {\n    var p = P { x: 1, y: 2 }\n    println(\"{f(p, g(mut p))}\")\n}\n",
+      "want": "true"
+    },
+    "owned_borrow": {
+      "source": "struct P { x: i64, y: i64 }\n\nfn g(mut a: P) -> i64 {\n    a.x = 9\n    1\n}\n\nfn f(b: P, n: i64) -> i64 { b.x + n }\n\nfn main() {\n    var p = P { x: 1, y: 2 }\n    println(\"{f(p, g(mut p))}\")\n}\n",
+      "want": "false",
+      "node_contains": "[(Core2.Lend (Syntax.Owner (0, [])))])",
+      "location": [
+        2,
+        15
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (1, [])) 16));"
+    },
+    "int_borrow": {
+      "source": "fn g(mut a: i64) -> i64 {\n    a = 9\n    1\n}\n\nfn f(b: i64, n: i64) -> i64 { b + n }\n\nfn main() {\n    var x = 1\n    println(\"{f(x, g(mut x))}\")\n}\n",
+      "want": "true"
+    },
+    "double_move": {
+      "source": "struct S { a: String, b: String }\n\nfn main() {\n    var x = S { a: \"one\".to_string(), b: \"two\".to_string() }\n    x = S { a: take x.a, b: take x.a }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        7
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Move (0, [Syntax.Fst]))) (CallGraph.Store (Syntax.Owner (1, [Syntax.Snd])) 8));"
+    },
+    "unit_part": {
+      "source": "struct U { a: (), b: String }\n\nfn f(a: ()) {}\n\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a copy of a value with a unit part (not yet) (in function 1)"
+    },
+    "unit_uninit": {
+      "source": "fn f(a: ()) {}\n\nfn main() {\n    var x: ()\n    f(x)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a copy of a value with a unit part (not yet) (in function 1)"
+    },
+    "moved_parent": {
+      "source": "struct T { a: String, b: i64 }\n\nfn main() {\n    var x = T { a: \"one\".to_string(), b: 1 }\n    const old = take x\n    x.b = 2\n    println(\"{x.b}\")\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an assignment to a part of a local (not yet) (in function 0)"
+    },
+    "unmarked_take": {
+      "source": "fn eat(take a: String) {}\n\nfn main() {\n    const x = \"x\".to_string()\n    eat(x)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move into a `take` parameter without `take` (in function 1)"
+    },
+    "generic_twice": {
+      "source": "fn bad[T](take p: T) {\n    const y = p\n    const z = p\n}\n\nfn main() {\n    bad(1)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+    },
+    "array_nested": {
+      "source": "fn f(a: [i64; 2], n: i64) {}\n\nfn g(mut a: [i64; 2]) -> i64 { 1 }\n\nfn h(mut a: [i64; 2]) {\n    f(a, g(mut a))\n}\n\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        9
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Via 1 []))]) (CallGraph.Store (Syntax.Owner (1, [])) 10));"
+    },
+    "foreign": {
+      "source": "extern \"C\" {\n    @safe fn outside(x: i32) -> i32\n}\n\nfn main() {\n    println(\"{outside(0)}\")\n}\n",
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a call of a function outside the graph (in function 1)"
+    },
+    "lend_move": {
+      "source": "fn two(a: String, take b: String) -> usize {\n    const n = b.len()\n    a.len() + n\n}\n\nfn main() {\n    const s = \"abc\".to_string()\n    println(\"{two(s, take s)}\")\n}\n",
+      "want": "false",
+      "location": [
+        1,
+        12
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, []))); (Core2.TakeMove (0, []))]) (CallGraph.Ignore 13));"
+    },
+    "swap_fields": {
+      "source": "struct S { a: String, b: String }\n\nfn main() {\n    var x = S { a: \"one\".to_string(), b: \"two\".to_string() }\n    x = S { a: take x.b, b: take x.a }\n    println(\"{x.a.len()}\")\n}\n",
+      "want": "true"
+    },
+    "array_seq": {
+      "source": "fn f(a: [i64; 2], n: i64) {}\n\nfn g(mut a: [i64; 2]) -> i64 { 1 }\n\nfn h(mut a: [i64; 2]) {\n    const n = g(mut a)\n    f(a, n)\n}\n\nfn main() {}\n",
+      "want": "true"
+    },
+    "string_eq": {
+      "source": "fn main() {\n    const x = \"a\".to_string()\n    const y = \"b\".to_string()\n    const z = x == y\n    println(\"{x.len()}\")\n}\n",
+      "want": "true"
+    },
+    "two_holds": {
+      "source": "fn f(a: String, b: String, n: i64) {}\n\nfn main() {\n    const a = \"A\".to_string()\n    const b = \"B\".to_string()\n    f(a, b, 0 + 1)\n}\n",
+      "want": "true"
+    },
+    "after_release": {
+      "source": "fn f(mut a: i64, b: i64) { a = b }\n\nfn h(mut a: i64, b: i64) -> i64 {\n    f(mut a, b)\n    b\n}\n\nfn main() {\n    var x = 1\n    println(\"{h(mut x, 2)}\")\n}\n",
+      "want": "true",
+      "graph_contains": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Via 1 []))) CallGraph.Give)"
+    },
+    "if_move_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    const c = 1\n    if c > 0 {\n        eat(take s)\n    }\n    eat(take s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+    },
+    "if_move_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    const c = 1\n    if c > 0 {\n        eat(take s)\n    } else {\n        eat(take s)\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "loop_move_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    var i = 0\n    while i < 3 {\n        eat(take s)\n        i = i + 1\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 17));"
+    },
+    "loop_move_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var i = 0\n    while i < 3 {\n        const s = \"a\".to_string()\n        eat(take s)\n        i = i + 1\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "break_move_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        break\n    }\n    eat(take s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        10
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+    },
+    "break_move_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        break\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "cont_skip_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..3 {\n        eat(take s)\n        if i == 1 {\n            continue\n        }\n        s = \"b\".to_string()\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        17
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 18));"
+    },
+    "cont_move_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    for i in 0..3 {\n        if i == 1 {\n            continue\n        }\n        eat(take s)\n        break\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "nested_break_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var i = 0\n    while i < 3 {\n        {\n            eat(take s)\n            if i > 1 {\n                break\n            }\n        }\n        s = \"b\".to_string()\n        i = i + 1\n    }\n    eat(take s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        31
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+    },
+    "nested_break_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var i = 0\n    while i < 3 {\n        {\n            eat(take s)\n            s = \"c\".to_string()\n            if i > 1 {\n                break\n            }\n        }\n        i = i + 1\n    }\n    eat(take s)\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "inner_loop_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    for i in 0..2 {\n        for j in 0..2 {\n            eat(take s)\n            break\n        }\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        24
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 25));"
+    },
+    "reinit_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..3 {\n        eat(take s)\n        s = \"b\".to_string()\n    }\n    eat(take s)\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "logic_bad": {
+      "source": "fn eat(take s: String) -> bool { true }\nfn main() {\n    const s = \"a\".to_string()\n    const c = 1\n    if c > 0 && eat(take s) {\n        println(\"{c}\")\n    }\n    eat(take s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 21));"
+    },
+    "or_cond_bad": {
+      "source": "fn eat(take s: String) -> bool { true }\nfn main() {\n    const s = \"a\".to_string()\n    var i = 0\n    while i < 1 || eat(take s) {\n        i = i + 1\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        17
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Store (Syntax.Owner (4, [])) 18));"
+    },
+    "ret_loop_good": {
+      "source": "fn eat(take s: String) {}\nfn f() -> i64 {\n    var i = 0\n    loop {\n        const s = \"a\".to_string()\n        if i > 2 {\n            eat(take s)\n            return i\n        }\n        i = i + 1\n    }\n}\nfn main() {\n    println(\"{f()}\")\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "dead_ret_good": {
+      "source": "fn f(c: i64) -> i64 {\n    if c > 0 {\n        return 1\n    } else {\n        return 2\n    }\n}\nfn g() -> i64 {\n    var i = 0\n    loop {\n        if i > 3 {\n            return i\n        }\n        i = i + 1\n    }\n}\nfn main() {\n    println(\"{f(1)}\")\n    println(\"{g()}\")\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "ifval_good": {
+      "source": "fn main() {\n    const c = 2\n    const n = if c > 1 { c + 1 } else { 0 }\n    var t = 0\n    for i in 0..n {\n        t = t + i\n    }\n    println(\"{t}\")\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "cond_break_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { break }; false } {}\n        return\n    }\n    eat(take s)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `break` or `continue` of a loop other than the innermost (not yet) (in function 1)"
+    },
+    "cond_cont_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { continue }; false } {}\n        return\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `break` or `continue` of a loop other than the innermost (not yet) (in function 1)"
+    },
+    "dead_bad": {
+      "source": "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: code after a `return`, `break` or `continue` (not yet) (in function 2)"
+    },
+    "foreach": {
+      "source": "fn main() {\n    const xs = List[i64].new()\n    for x in xs {\n        println(\"{x}\")\n    }\n}\n",
+      "want": "3",
+      "diagnostic": "not yet ported: oc: this kind of expression (ForEach) (in function 0)"
+    }
+  }
+}

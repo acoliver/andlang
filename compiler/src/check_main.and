@@ -26,6 +26,7 @@ import std.process
 import std.path
 import std.fs
 import self.og_lower.{lower_program}
+import self.oc_emit.{oc_program}
 import self.og_graph.{Request}
 import self.og_evidence.{evidence_each, first_failure, validate10}
 import self.og_census.{frames}
@@ -436,7 +437,21 @@ pub fn og_command(o: Options) -> i32 {
     }
     // `og-census` lowers every function it can, standing in for the rest.
     const census = o.command == "og-census"
-    match lower_program(g, src, bodies, main, census) {
+    // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
+    // `oc-mir` prints that MIR.
+    var mir = String.new()
+    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir) } else { lower_program(g, src, bodies, main, census) }
+    if o.command == "oc-mir" {
+        print(mir.as_str())
+        match take lowered {
+            Ok(_) => return 0,
+            Err(why) => {
+                eprintln("not yet ported: {why}")
+                return 3
+            },
+        }
+    }
+    match take lowered {
         Ok(l) => {
             const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
             // The oracle records the admitting check's own answer on the

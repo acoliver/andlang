@@ -6,22 +6,54 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream synchronized through `c171d453588b782fe842af1053ff8e22703b5a0a`
-on 2026-12-15. This delta is documentation only. It introduces the
-planned ownership MIR with a common ordered representation of operands,
-loans, reservations, temporaries and cleanup. The pilot is explicitly
-in shadow mode. It is intended to emit the existing graph and preserve
-oracle verdicts and conflict sites while the current admission path
-stays in place. The plan also identifies owned values carrying loans
-as a potential model extension and specifies copying copy-type
-arguments at evaluation time.
+Upstream synchronized through `a2a51149cfa4474bad6c237a8863b4e9f9f624ce`
+on 2026-12-15. Since `c171d45`, the compiler has added the shadow
+ownership MIR builder, emitter and control flow lowering (`oc` and
+`oc-mir`). The normal checker and gate 1/2 release path are unchanged.
+No Rocq sources or new assumption-audit commands were added.
 
-No compiler, proof, exporter, test, or release-gate input changed.
-The existing checked results below remain applicable. No new MIR
-implementation or proof was credited. Future upstream MIR/model
-changes will require comparison of actual generated cases and replay
-of affected obligations, including receiver activation, copy timing,
-view origins and cleanup.
+The rebuilt compiler reproduced all 248 checked-in ordinary `og`
+graphs and the five previously generated long-block and scoped
+parameter graphs byte for byte. The earlier Lean/Rocq results for those
+inputs remain applicable.
+The existing Z3 4.14.0 regression runner also passed, including the
+withdrawal and lexer witness interpreter replays and bounded window
+checks. No new solver obligations or solver proof credit were added.
+
+The comparison now runs `ownership_mir.py` when ANDC is set. The case
+manifest mirrors all 43 programs in the new upstream
+`stage0/tests/ownership_mir.rs` suite. The shadow exporter produced 33
+graphs: 19 accepted and 14 rejected. Rocq compiled each graph's verdict;
+Lean executed and independently kernel-replayed all 33 against the
+unchanged extracted validator. Both systems checked the 14 precise
+conflict locations and their adjacent-point negative controls. The
+runner also checks the source-checker outcomes for the 27 cases whose
+upstream tests require them, and the graph-node controls for nested
+mutable calls and restored grant names.
+
+The new cases cover ordered evaluation of borrowed and moved arguments,
+copies before later mutation, partial moves, fixed arrays passed by
+address, loan release and grant naming, branches, reinitialization,
+loops, break, continue, return and short-circuit conditions. The three
+accepting copy-argument controls also ran in the real interpreter and
+each printed 2 (the old copied value plus 1). Ten unsupported exports
+returned status 3 with no graph: unit parts, writes to parts of moved
+locals, unmarked moves, generic definitions, foreign calls, unsupported
+jumps and unreachable statements, and foreach. They are not validator
+refusals and receive no proof credit.
+
+This is concrete shadow-mode agreement with Rocq, not an equivalence
+proof for MIR construction or a proof of full GraphApply certification.
+Receiver reservations, returned views, aggregates carrying loans and
+remaining cleanup/unsupported operations are still open. The existing
+conversion backlog is unchanged.
+
+### Previous documentation-only upstream delta (through c171d45)
+
+The design introduced the shared ownership MIR in shadow mode, with
+one ordered representation of operands, loans, reservations, temporaries
+and cleanup. That documentation-only delta changed no compiler or proof
+input. The current pilot implements a subset of that design.
 
 ### Previous proof-tested upstream delta (through d50cd41)
 

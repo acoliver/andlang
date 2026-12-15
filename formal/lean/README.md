@@ -36,6 +36,23 @@ On source drift, review the constructor grammar, interpreter, claims and
 proofs before updating inputs.sha256. Hashes detect change, they cannot
 establish semantic equivalence.
 
+The comparison runner also checks the new shadow ownership MIR (`oc`)
+when `ANDC` is set. After building the Rocq development, run the focused
+comparison with:
+
+```sh
+ANDC=/absolute/path/to/andlang python3 -B formal/lean/transfer/ownership_mir.py --jobs 4
+```
+
+The case manifest mirrors `stage0/tests/ownership_mir.rs`, including
+its positive, negative and unsupported programs. A fingerprint detects
+upstream fixture changes; update the manifest only after reviewing the
+source, expected verdicts and conflicting operations. The compiler emits
+the actual graph, Rocq checks its verdict, and the extracted validator
+is replayed by Lean's kernel for each emitted case. Unsupported forms
+must exit 3 without a graph. This is shadow-mode evidence, not a proof
+of MIR construction, production admission, or language safety.
+
 ## What crossed the boundary
 
 | Input | Mechanical transfer | Evidence and remaining work |
