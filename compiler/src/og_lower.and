@@ -247,6 +247,10 @@ fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node])
             ref rx = b.exprs.get(r)
             text = text || lx.kind is .Str(_) || rx.kind is .Str(_)
         }
+        if x.kind is .Match(s, _, _) {
+            ref sx = b.exprs.get(s)
+            text = text || sx.kind is .Str(_)
+        }
     }
     if text {
         f.lit = Some(b.locals.len())

@@ -370,6 +370,8 @@ theories/OgWhileLogic.v
 theories/OgWhileLogicBad.v
 theories/OgTakeLiteral.v
 theories/OgTakeLiteralBad.v
+theories/OgMatchText.v
+theories/OgMatchTextBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

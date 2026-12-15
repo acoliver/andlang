@@ -149,6 +149,13 @@ These choices fix the shape of the candidate.
   computed by then, and nothing after reads a name. Otherwise a name used only on a branch not taken
   would still watch a local the return retires. A name a `defer` uses,
   and an exclusive closure name, are left to end as before.
+- A `match` on a `str` place or name: the scrutinee is lent as a view
+  of what it views (`str_lend`), read once before the arms whether or
+  not one compares it, and lent again by each arm's test, which takes
+  the pattern's text as a literal (static text, owning nothing). A
+  guard in such a match is refused, so nothing runs between the tests.
+  Alternatives of literals (`"a" | "b"`, `0 | 1`) are one test: the
+  graph checks both outcomes of a test whatever the values compared.
 - A `match` or `is` scrutinee that is not a place (a call's result, a
   `take`, another `match`) is stored to a fresh temporary of its type
   first, which the tests read; names the arms or branches use stay live

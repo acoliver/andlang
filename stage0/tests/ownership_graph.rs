@@ -146,6 +146,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_while_logic_bad", "OgWhileLogicBad", "false"),
     ("oracle/og_take_literal", "OgTakeLiteral", "true"),
     ("oracle/og_take_literal_bad", "OgTakeLiteralBad", "false"),
+    ("oracle/og_match_text", "OgMatchText", "true"),
+    ("oracle/og_match_text_bad", "OgMatchTextBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -600,6 +602,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "while_cond_view_list",
             "fn more(n: i64) -> bool {\n    n < 2\n}\n\nfn main() {\n    var a = \"ab\".to_string()\n    var vs = List[str].new()\n    var n = 0\n    while more(n) && {\n        vs.push(a.as_str())\n        n += 1\n        true\n    } {\n        n += 1\n    }\n    println(\"{vs.len()}\")\n}\n",
             "a view added to a list of views in a loop the list outlives",
+        ),
+        (
+            // A guard could change what the `str` scrutinee views between
+            // the arms' tests.
+            "text_match_guard",
+            "fn pick(m: str, n: i64) -> i64 {\n    match m {\n        \"a\" if n > 0 => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const p = pick(\"a\", 1)\n    println(\"{p}\")\n}\n",
+            "a match guard in a match on a `str`",
         ),
         (
             // Another part would be computed after the graph ends the view.

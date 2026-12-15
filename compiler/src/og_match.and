@@ -637,6 +637,15 @@ pub enum ArmKind {
     Variant,
 }
 
+fn literals(ps: [Pat]) -> bool {
+    for q in ps {
+        if !(q is .Int(_) || q is .Bool(_) || q is .Str(_)) {
+            return false
+        }
+    }
+    true
+}
+
 pub fn arm_kind(p: Pat) -> Result[ArmKind, String] {
     match p {
         .Wild => Ok(ArmKind.Always),
@@ -647,11 +656,22 @@ pub fn arm_kind(p: Pat) -> Result[ArmKind, String] {
             }
             Ok(ArmKind.Literal(Tree.Int(w.to_bits() as! i64)))
         },
+        // A `str` literal: the test lends the scrutinee and takes the
+        // literal, which views static text and owns nothing.
+        .Str(_) => Ok(ArmKind.Literal(Tree.Int(0))),
         .Variant(_, _, _) => Ok(ArmKind.Variant),
         // Alternatives of variants: the arm is decided by the same read of
         // the scrutinee as one variant. Their bindings are copies
         // (or_copies) or refused there.
         .Or(ps) => {
+            // Alternatives of literals: one test, as the graph checks both
+            // outcomes of a test whatever its value.
+            if literals(ps[..]) {
+                for q in ps {
+                    const _ = arm_kind(q)?
+                }
+                return Ok(ArmKind.Literal(Tree.Int(0)))
+            }
             for q in ps {
                 if !(q is .Variant(_, _, _)) || has_deref(q) {
                     return Err("an alternative pattern other than variants binding nothing".to_string())

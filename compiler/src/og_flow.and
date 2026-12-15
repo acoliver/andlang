@@ -14,7 +14,7 @@ import self.og_live.{has, add, expr_uses, block_uses, block_decls}
 import self.og_frozen.{faccess}
 import self.og_refs.{end_block}
 import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
-import self.og_views.{store_into, name_bind, bare, fresh, outlives}
+import self.og_views.{store_into, name_bind, bare, fresh, outlives, str_lend}
 import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
 import self.og_logic.{effectful_logic, logic, logic_temp}
@@ -223,6 +223,7 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
     // value, as the source does, into a temporary its arms bind from.
     ref mx = b.exprs.get(m)
     const consumed = mx.kind is .Match(_, _, true) && !g.ir_is_copy(src, b.exprs.get(s).ty)
+    const scalar = scalar_match(b, s, arms[..])?
     const scrut = scrutinee(g, src, mut f, b, s, keep[..], consumed, mut code)?
     var ends = List[usize].new()
     for k in 0..arms.len() {
@@ -245,7 +246,7 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
             continue
         }
         if kind is .Always || k + 1 == arms.len() {
-            if k == 0 && !(b.exprs.get(s).ty is .Int(_) || b.exprs.get(s).ty is .Bool) {
+            if k == 0 && !scalar {
                 // No test reads the enum: read it here.
                 const read = read_place(g, src, mut f, b, s, clone_access(scrut))?
                 const next = code.len() + 1
@@ -415,8 +416,11 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u
         }
         return scrutinee_place(g, src, f, b, s)
     }
+    if x.ty is .Str {
+        return text_scrutinee(g, src, mut f, b, s, mut code)
+    }
     if !(x.ty is .Int(_) || x.ty is .Bool) {
-        return Err("a match on a value that is not an integer, `bool` or enum".to_string())
+        return Err("a match on a value that is not an integer, `bool`, `str` or enum".to_string())
     }
     if place_in(b, s) is Some(p) {
         const (a, _) = faccess(g, src, f, b, p)?
@@ -430,6 +434,41 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u
     const slot = fresh(mut f, Tree.Int(()))
     store_fresh(slot, take value, mut code)
     Ok(Access.Owner(GPlace { slot, path: List.new() }))
+}
+
+/// Whether a match of `s` tests a scalar (an integer, `bool` or `str`)
+/// rather than reading an enum. A match on a `str` with a guard is
+/// refused (text_scrutinee).
+fn scalar_match(b: Body, s: Id[Expr], arms: [Arm]) -> Result[bool, String] {
+    ref x = b.exprs.get(s)
+    if x.ty is .Str {
+        for arm in arms {
+            if arm.guard is Some(_) {
+                return Err("a match guard in a match on a `str`".to_string())
+            }
+        }
+    }
+    Ok(x.ty is .Int(_) || x.ty is .Bool || x.ty is .Str)
+}
+
+/// A `str` scrutinee, a place or name lent as a view of what it views
+/// (og_views.str_lend), read here even if no arm compares it. Each arm's
+/// test lends it again; with no guard (refused in match_stmt) nothing
+/// runs between the tests, so each reads the same text.
+fn text_scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], mut code: List[Node]) -> Result[Access, String] {
+    const a = match str_lend(g, src, mut f, b, s)? {
+        .Lend(acc) => acc,
+        _ => return Err("a `str` scrutinee that is not lent".to_string()),
+    }
+    bare(mut f, mut code)?
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, Tree.Int(())))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.Lend(clone_access(a)))
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Call(k, args), Sink.Ignore(next)))
+    Ok(a)
 }
 
 /// Adds one to the integer in `slot`, a loop's counter.
