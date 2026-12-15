@@ -225,6 +225,37 @@ pub fn faccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
     access(g, src, f.i, b, p)
 }
 
+/// Whether `faccess` of `p` stops at a list, array or box (an opaque
+/// leaf) because an index or dereference follows the slot it reaches: a
+/// frozen local's or element's slot, or the place's own local.
+pub fn collapses(g: Globals, f: Fn, b: Body, p: Place) -> bool {
+    var start = 0
+    if p.root is .Local(l) {
+        var frozen = false
+        for z in f.frozen {
+            if z.local == l {
+                frozen = true
+                if b.locals[l as usize].ty is .Ref(_) {
+                    start = 1
+                }
+            }
+        }
+        if !frozen {
+            if elem_key(g, f.i, b, p) is Some((u, t, next)) {
+                if elem_slot(f.elems, u, t) is Some(_) {
+                    start = next
+                }
+            }
+        }
+    }
+    for k in start..p.path.len() {
+        if p.path[k] is .Index(_, _) || p.path[k] is .Deref {
+            return true
+        }
+    }
+    false
+}
+
 /// The part a pattern or `ref` binding `u` stands for, if it is one
 /// (og_match.alias_view, owner_alias), with that part's shape.
 pub fn alias_of(f: Fn, u: u32) -> (Access, Tree[()])? {

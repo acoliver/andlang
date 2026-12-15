@@ -50,6 +50,13 @@ GROUPS = {
             "D028.Interleaving.cyclicOrder D028.Interleaving.controls"
         ),
     },
+    "theories/GraphIndexAssumptions.v": {"audited": "Validator.Row.present8In"},
+    "theories/GraphJoinAssumptions.v": {
+        "audited": (
+            "Validator.Join.bothRequired Validator.Join.distinctJobs Validator.Join.identicalJobs "
+            "Machine.test_GraphJoin_branch_traces_0 Machine.test_GraphJoin_branch_traces_1"
+        ),
+    },
     "theories/DeterminationAssumptions.v": {
         "proof_audit": (
             "D028.Bounded.outputPairsIff D028.Bounded.candidatesIff D028.Bounded.candidateOkIff "

@@ -383,6 +383,12 @@ theories/OgInstance.v
 theories/OgInstanceBad.v
 theories/OgHoist.v
 theories/OgHoistBad.v
+theories/OgElementRead.v
+theories/OgElementReadBad.v
+theories/OgStoreHeld.v
+theories/OgStoreHeldBad.v
+theories/OgElementWriteBad.v
+theories/OgDeferWriteBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

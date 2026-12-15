@@ -20,7 +20,7 @@ import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access
     Place as GPlace}
 import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
 import self.og_facts.{clone_access, clone_ty}
-import self.og_frozen.{faccess}
+import self.og_frozen.{faccess, collapses}
 import self.og_lower.{Fn, View, stand_in, expr}
 import self.og_let.{move_parts, moving_place, moving_match}
 import self.og_viewlist.{list_local, list_read}
@@ -99,10 +99,19 @@ pub fn scrutinee_place(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) ->
     }
 }
 
-/// A stand-in that reads the place `s` names through `acc`.
+/// A stand-in that reads the place `s` names through `acc`, of the shape
+/// `acc` reaches: a list element stands for its list (og_types.access).
 pub fn read_place(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], take acc: Access) -> Result[Expression, String] {
+    var t = shape(g, src, b.exprs.get(s).ty)?
+    if !stored_scrutinee(f, s) {
+        if place_in(b, s) is Some(p) {
+            if collapses(g, f, b, p) {
+                t = Tree.Int(())
+            }
+        }
+    }
     var params = List[(Passing, Tree[()])].new()
-    params.push((Passing.ByBorrow, shape(g, src, b.exprs.get(s).ty)?))
+    params.push((Passing.ByBorrow, take t))
     const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
     var args = List[Argument].new()
     args.push(Argument.Lend(take acc))
@@ -245,7 +254,7 @@ fn copy_walk(g: Globals, src: Sources, mut f: Fn, acc: Access, ty: Ty, pat: Pat,
         .Wild => Ok(()),
         .Bind(u, None) => {
             const t = shape(g, src, ty)?
-            copy_into(mut f, t, extend(acc, path[..]), Access.Owner(GPlace { slot: u as usize, path: List.new() }), mut code)
+            copy_into(mut f, t, extend(acc, path[..]), Access.Owner(GPlace { slot: u as usize, path: List.new() }), false, mut code)
             Ok(())
         },
         .Tuple(parts) => {
@@ -344,7 +353,7 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
     if g.ir_is_copy(src, l.ty) {
         const at = code.len()
         code.push(Node.Declare(u as usize, at + 1))
-        copy_into(mut f, shape(g, src, l.ty)?, take part, Access.Owner(GPlace { slot: u as usize, path: List.new() }), mut code)
+        copy_into(mut f, shape(g, src, l.ty)?, take part, Access.Owner(GPlace { slot: u as usize, path: List.new() }), false, mut code)
         return Ok(())
     }
     if l.kind is .Var {
@@ -591,30 +600,32 @@ fn clone_path(p: [Field]) -> List[Field] {
 /// Copies the copy value at `from`, of shape `t`, to `to`: a single leaf
 /// by a read, a value with parts by lending the whole of it to a stand-in
 /// that returns a copy, so the copy reads every part, including parts
-/// with no integer in them, before anything is stored.
-pub fn copy_into(mut f: Fn, t: Tree[()], take from: Access, take to: Access, mut code: List[Node]) {
+/// with no integer in them, before anything is stored. `collapsed`: `from`
+/// is the list, array or box an element of it stands for, a leaf.
+pub fn copy_into(mut f: Fn, t: Tree[()], take from: Access, take to: Access, collapsed: bool, mut code: List[Node]) {
     const next = code.len() + 1
     if t is .Int(_) {
         code.push(Node.Eval(Expression.Atom(Atom.CopyInt(from)), Sink.Store(to, next)))
         return
     }
-    code.push(Node.Eval(copy_value(mut f, t, take from), Sink.Store(to, next)))
+    code.push(Node.Eval(copy_value(mut f, t, take from, collapsed), Sink.Store(to, next)))
 }
 
 /// A read of a struct, enum or tuple of copy type `ty` at `from`: a copy
 /// by a stand-in lending the whole place, which checks every part. A view
 /// copied this way would lose what it views, so scoped types are refused.
-pub fn copy_read(g: Globals, src: Sources, mut f: Fn, ty: Ty, take from: Access) -> Result[Expression, String] {
+pub fn copy_read(g: Globals, src: Sources, mut f: Fn, ty: Ty, take from: Access, collapsed: bool) -> Result[Expression, String] {
     if g.is_scoped_in(src, ty) {
         return Err("a copy of a value that is not a scalar".to_string())
     }
-    Ok(copy_value(mut f, shape(g, src, ty)?, take from))
+    Ok(copy_value(mut f, shape(g, src, ty)?, take from, collapsed))
 }
 
-/// A copy of the whole place `from` of shape `t`, by a stand-in lending it.
-pub fn copy_value(mut f: Fn, t: Tree[()], take from: Access) -> Expression {
+/// A copy of shape `t` of the whole place `from`, by a stand-in lending
+/// it: of shape `t` too, or, `collapsed`, the leaf an element stands for.
+pub fn copy_value(mut f: Fn, t: Tree[()], take from: Access, collapsed: bool) -> Expression {
     var params = List[(Passing, Tree[()])].new()
-    params.push((Passing.ByBorrow, clone_ty(t)))
+    params.push((Passing.ByBorrow, if collapsed { Tree.Int(()) } else { clone_ty(t) }))
     const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(clone_ty(t)), locals: List.new() })
     var args = List[Argument].new()
     args.push(Argument.Lend(from))

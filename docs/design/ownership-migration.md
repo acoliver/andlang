@@ -131,7 +131,13 @@ These choices fix the shape of the candidate.
   floats and characters. A `List` or `Box` is one too: indexing, or
   reaching into the box, collapses to the whole value, so a borrow of an
   element protects the list and writing an element writes the list,
-  whichever element it is. The graph does not evaluate the index, so it
+  whichever element it is. A copy or test of an element (or of a part
+  of one) reads that leaf: the stand-in it is lent to takes the leaf,
+  not the element's shape (`og_frozen.collapses`). Assigning to an
+  element computes the value into a temporary, then reads the list,
+  which must hold a value after the value is computed, then stores the
+  value to it (`og_lower.element_assign`); a deferred one reads the list
+  when it runs (`og_defer`). The graph does not evaluate the index, so it
   must be inert (below); other computed indices and moves out of
   elements or boxes are refused, as is a call where an index of one
   argument reads a local another argument lends `mut` or moves (E0601,
@@ -366,7 +372,9 @@ These choices fix the shape of the candidate.
   computed value lent to a borrowed parameter,
   or a call followed by a lent operand, keeps source order. Its earlier
   shared lends are held as child loans (`Borrow`). The value is computed
-  into a temporary under them, and the loans end after the node. This is
+  into a temporary under them, and the loans end after the node (a result
+  stored to a place goes to a fresh temporary first, as the source ends
+  the loans when the call returns, before the store). This is
   done only at a node's top, after no `mut`, moved or computed owned
   argument (literals are allowed), except after `mut` arguments that
   nothing the value runs could reach, and no owned one

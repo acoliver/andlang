@@ -18,7 +18,7 @@ import self.og_live.{has, is_name, block_uses}
 import self.og_values.{literal_value}
 import self.og_format.{place_reads}
 import self.og_match.{view_names}
-import self.og_frozen.{waccess}
+import self.og_frozen.{waccess, collapses}
 import self.og_lower.{Fn, library_ok}
 
 /// Pushes the Defer node of block `d`. `ends` are the names whose last
@@ -31,6 +31,11 @@ pub fn defer_stmt(g: Globals, src: Sources, f: Fn, b: Body, d: Id[Block], ends: 
             .Expr(e) => deferred_expr(g, src, f, b, e, mut jobs)?,
             .Assign(p, e) => {
                 const (a, _) = waccess(g, src, f, b, p)?
+                // An element write writes its list, which must hold a
+                // value when it runs (og_lower.element_assign).
+                if collapses(g, f, b, p) {
+                    jobs.push(Job.Inspect(Atom.CopyInt(clone_access(a))))
+                }
                 match literal_value(g, src, b, e)? {
                     Some(v) => jobs.push(Job.Assign(take a, Atom.Lit(v))),
                     None => return Err("a deferred assignment of a computed value".to_string()),

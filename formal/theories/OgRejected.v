@@ -25,7 +25,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
   OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
   OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad
-  OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad.
+  OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad
+  OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -128,7 +129,7 @@ Example closure_field :
   only_at OgClosureField.g OgClosureField.own OgClosureField.ph OgClosureField.evidence 0 6 = true.
 Proof. vm_compute. reflexivity. Qed.
 Example pair_index :
-  only_at OgPairIndexBad.g OgPairIndexBad.own OgPairIndexBad.ph OgPairIndexBad.evidence 0 7 = true.
+  only_at OgPairIndexBad.g OgPairIndexBad.own OgPairIndexBad.ph OgPairIndexBad.evidence 0 10 = true.
 Proof. vm_compute. reflexivity. Qed.
 Example pair_saved :
   only_at OgPairSavedBad.g OgPairSavedBad.own OgPairSavedBad.ph OgPairSavedBad.evidence 0 10 = true.
@@ -265,7 +266,7 @@ Example frozen_push :
 Proof. vm_compute. reflexivity. Qed.
 (* `c` is lent `mut` to `bump` while its shared lend to `pair` is held. *)
 Example hold_params :
-  only_at OgHoldParamsBad.g OgHoldParamsBad.own OgHoldParamsBad.ph OgHoldParamsBad.evidence 2 12 = true.
+  only_at OgHoldParamsBad.g OgHoldParamsBad.own OgHoldParamsBad.ph OgHoldParamsBad.evidence 2 13 = true.
 Proof. vm_compute. reflexivity. Qed.
 (* `rename(mut a)` under the held lend of `a`, renumbered past the child loan. *)
 Example held_via :
@@ -289,7 +290,7 @@ Example format_temp :
 Proof. vm_compute. reflexivity. Qed.
 (* A format part lends `s` `mut` while an earlier argument's lend is held. *)
 Example format_hold :
-  only_at OgFormatHoldBad.g OgFormatHoldBad.own OgFormatHoldBad.ph OgFormatHoldBad.evidence 2 17 = true.
+  only_at OgFormatHoldBad.g OgFormatHoldBad.own OgFormatHoldBad.ph OgFormatHoldBad.evidence 2 18 = true.
 Proof. vm_compute. reflexivity. Qed.
 (* `out` is lent `mut`, with a literal temporary, while `first` views it. *)
 Example literal_temp :
@@ -313,7 +314,7 @@ Example apart_view :
 Proof. vm_compute. reflexivity. Qed.
 (* `drain(mut v)`, computed for a built-in's argument, runs while `v[k]` is held. *)
 Example builtin_temp :
-  only_at OgBuiltinTempBad.g OgBuiltinTempBad.own OgBuiltinTempBad.ph OgBuiltinTempBad.evidence 1 24 = true.
+  only_at OgBuiltinTempBad.g OgBuiltinTempBad.own OgBuiltinTempBad.ph OgBuiltinTempBad.evidence 1 25 = true.
 Proof. vm_compute. reflexivity. Qed.
 (* A built value is moved into `e` while the binding `c` views its old value. *)
 Example assign_built :
@@ -407,4 +408,25 @@ Proof. vm_compute. reflexivity. Qed.
 (* The value lent third grows `src` while the first argument lends it. *)
 Example hoist :
   only_at OgHoistBad.g OgHoistBad.own OgHoistBad.ph OgHoistBad.evidence 2 21 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An element of `v` is copied after `v` has moved. *)
+Example element_copy :
+  only_at OgElementReadBad.g OgElementReadBad.own OgElementReadBad.ph OgElementReadBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An element of `fs` is tested after `fs` has moved. *)
+Example element_test :
+  only_at OgElementReadBad.g OgElementReadBad.own OgElementReadBad.ph OgElementReadBad.evidence 1 23 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The result is stored back to `s` while `v` views it. *)
+Example store_held :
+  only_at OgStoreHeldBad.g OgStoreHeldBad.own OgStoreHeldBad.ph OgStoreHeldBad.evidence 2 31 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `v[0].a` is written after a failed guard moved `v`. *)
+Example element_write :
+  only_at OgElementWriteBad.g OgElementWriteBad.own OgElementWriteBad.ph OgElementWriteBad.evidence 1 20 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A deferred `v[0].b = 4` runs, at the unwind, after a failed guard
+   moved `v`. *)
+Example defer_write :
+  only_at OgDeferWriteBad.g OgDeferWriteBad.own OgDeferWriteBad.ph OgDeferWriteBad.evidence 1 22 = true.
 Proof. vm_compute. reflexivity. Qed.

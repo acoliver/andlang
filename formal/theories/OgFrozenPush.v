@@ -46,7 +46,7 @@ Definition g : CallGraph.program :=
     (CallGraph.Eval (Core2.Call 5 []) (CallGraph.Store (Syntax.Owner (1, [])) 38));
     (CallGraph.Declare 3 39);
     (CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (3, [])) 40));
-    (CallGraph.Perform (CallGraph.Inspect (Syntax.CopyInt (Syntax.Owner (2, [])))) 41);
+    (CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (2, [])))) (CallGraph.Store (Syntax.Owner (3, [])) 41));
     (CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Owner (1, []))); (Core2.TakeMove (3, []))]) (CallGraph.Ignore 42));
     (CallGraph.Eval (Core2.Atom (Syntax.Move (1, []))) CallGraph.Give);
     (CallGraph.Open Exit.Block 44);

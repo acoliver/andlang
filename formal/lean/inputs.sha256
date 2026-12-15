@@ -21,3 +21,6 @@ a30127bd71df743d029d1e7046989348d8db7b4416e863892fa5b517aa7e2809  ../theories/De
 7aca8c39e2e0457a3f1676ebf4637b4ccde7278a010d5c106e395b44bbf78ed7  ../theories/GraphApply.v
 0dbf475d253afad50b6aee9172caba6d4c90d2996026b80197e82f07231858a3  ../theories/GraphJoin.v
 9645ce39e34f39723e77262462af92a244015bca46f2d9a8cc175c79f273e315  ../theories/GraphJoinAssumptions.v
+53330ed9407e28d6e19973cf216a80966b485c010404e92162bf8744314e275f  ../theories/GraphIndex.v
+c492369fddf6b403236a0a6d8d9e579deefc6edf4c7dc6492beb19e527e5188a  ../theories/GraphIndexAssumptions.v
+0fddd1ceadd57f296a3825ccf776a25b2b9cb0d83f8038023f2df4b4f56c5198  ../theories/GraphJobs.v

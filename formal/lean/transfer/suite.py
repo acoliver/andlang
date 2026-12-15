@@ -56,9 +56,26 @@ def rows(d):
     print(f'def {ident(d["name"])} : {ty(d["type"])} := {value}')
 
 
+def normalize(text):
+    # The extractor avoids names of every graph instance when naming
+    # locals, so adding a graph otherwise renames variables throughout
+    # the validator. Only rename local tokens, using a disjoint prefix.
+    token = re.compile(r"\bx_r_(?:g|ifc|own|ph|start|evidence|main_rows|result|after)\d+\b")
+    names = {}
+    if "localPort" in text:
+        raise ValueError("identifier conflict during normalization")
+
+    def fresh(match):
+        old = match[0]
+        stem = old[4:].rstrip("0123456789")
+        return names.setdefault(old, "localPort_" + stem + "_" + str(len(names)))
+
+    return token.sub(fresh, text)
+
+
 def render(path):
     ds = stream(path)
-    with open("Engine.lean", "w") as dest, redirect_stdout(dest):
+    with StringIO() as dest, redirect_stdout(dest):
         print(HEADER)
         for x in ds:
             if x.get("name") == "g":
@@ -68,6 +85,8 @@ def render(path):
         else:
             raise ValueError("no graph")
         print("end Validator")
+        with open("Engine.lean", "w") as out:
+            out.write(normalize(dest.getvalue()))
 
     inputs = {}
     runs = {}

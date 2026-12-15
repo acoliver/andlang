@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgElementReadBad.v: a
+// copy of an element of `v` and an `is` test of an element of `fs`,
+// each after its list has moved. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 reject it.
+copy struct Key { a: i64, b: i64 }
+struct Field { name: String, default: i64? }
+
+fn copy_moved(i: usize) -> i64 {
+    var v = List[Key].new()
+    v.push(Key { a: 1, b: 2 })
+    const w = v
+    const k = v[i]
+    k.a + w.len() as! i64
+}
+
+fn test_moved(i: usize) -> bool {
+    var fs = List[Field].new()
+    fs.push(Field { name: "a".to_string(), default: Some(1) })
+    const gs = fs
+    const d = fs[i].default is Some(_)
+    d && gs.is_empty()
+}
+
+fn main() {
+    const a = copy_moved(0)
+    const b = test_moved(0)
+    println("{a} {b}")
+}
