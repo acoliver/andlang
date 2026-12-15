@@ -41,9 +41,9 @@ establish semantic equivalence.
 | Input | Mechanical transfer | Evidence and remaining work |
 | --- | --- | --- |
 | theories/Syntax.v | Port.lean rewrites 14 selected declarations into Pilot/Loans.lean, including path overlap, intent, access and loan resolution | Ownership.lean reproves the prefix criterion, symmetry, shared and exclusive loan cases, conflict and sibling behavior. The full typed store and runtime relation remain in Rocq. |
-| pilot/ByteIsCore.v, SameBytesCore.v, BytesAtCore.v | Five compiler-exported code objects, 56 blocks including both contract helpers, become Pilot/Generated.lean | Machine.lean is a manual port of the executable fragment in Fragment.v. Lexer.lean reasons directly about generated code. No source-to-Core or machine equivalence theorem. |
-| pilot/ObservedCalls.v | 60 result statements for 20 calls become Lean theorems checked by reduction | Covers both result predicates as well as bodies. Entry-count observations are excluded. The loop and recursive helper still need general proofs. |
-| Ownership graph fixtures | Cross.lean reads constructor trees. Rocq separately evaluates ready_treeb over evidence and main rows. The script diffs ordered PC and slot readiness lists. | At 36094ab, 166 graphs, 5,570 rows and 26,902 slot checks agreed. Only readiness is compared. For full validate10 verdicts see the [Rocq extraction experiment](https://github.com/acoliver/andlang/pull/230). |
+| pilot/ByteIsCore.v, SameBytesCore.v, BytesAtCore.v | Five compiler-exported code objects, 56 blocks including both contract helpers, become Pilot/Generated.lean | Machine.lean is a manual port of the executable fragment in Fragment.v. Lexer.lean and Recursive.lean reason directly about generated code. No source-to-Core or machine equivalence theorem. |
+| pilot/ObservedCalls.v | 60 result statements for 20 calls become Lean theorems checked by reduction | Covers both result predicates as well as bodies. Entry-count observations are excluded. The bytes_at loop still needs a general proof. |
+| Ownership graph fixtures | Cross.lean reads constructor trees. Rocq separately evaluates ready_treeb over evidence and main rows. The script diffs ordered PC and slot readiness lists. | At b265d98, 170 graphs, 5,759 rows and 27,550 slot checks agreed. Only readiness is compared. For full validate10 verdicts see the [Rocq extraction experiment](https://github.com/acoliver/andlang/pull/230). |
 
 Port.lean accepts a restricted grammar and checks inventories. It consumes
 Rocq data and statements, never tactic scripts or unchecked proof terms.
@@ -61,6 +61,19 @@ on proof repair before taking on another dependency.
   Nine units suffice for the body and three for the predicate. Every return
   satisfies the predicate, and any two accepted results agree, even across
   different fuel and mode choices. This includes the out-of-bounds case.
+* Recursive.lean proves the three parts of SameBytesSpec.full_correct
+  for the actual same_bytes program. For a valid source window, a cursor
+  no greater than the pattern length and a source length below 2^64,
+  all execution budgets in either mode give a timeout or the exact
+  remaining-suffix comparison. A depth budget of
+  `15 * (remaining_bytes + 1)` suffices. Any true return means the
+  remaining source slice and pattern suffix agree, and conversely on return.
+  The proof is by induction on remaining length. A recursive call uses
+  eleven blocks with contract checks or five without. With checks enabled,
+  an invalid window or cursor trips the precondition by fifteen blocks.
+  A separate mutation skips the second byte of a two-byte pattern, turning
+  a mismatch into a false match. This models the depth budget in Fragment.v,
+  with no claim about instruction counts or LLVM performance.
 * Move.lean proves a successful partial move blocks immediate reuse and
   preserves disjoint fields. Graph.lean connects validation to an independent
   step relation. For arbitrary tables and reachable states, acceptance implies
@@ -90,10 +103,10 @@ and Classical.choice. Review that difference against Rocq policy. Reject
 new assumptions, including sorryAx. Recheck the replay API and run the
 failure controls when upgrading the pin.
 
-One Linux run on 36094ab replayed 742 declarations including 399 theorem
+One Linux run on b265d98 replayed 778 declarations including 418 theorem
 constants (many are automatically generated). The three allowed assumptions
-were observed. A clean snapshot run took about 23 s, a warm run about 11 s
-including replay. This is a small slice. Timing it against the complete Rocq
+were observed. A clean snapshot run including replay took about 45 s.
+Fresh exports and interpreter observations were checked on 8a35923. This is a small slice. Timing it against the complete Rocq
 build would exaggerate any performance benefit.
 
 ## Paired Qwen 4 35B A3B trial

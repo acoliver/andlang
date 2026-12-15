@@ -26,6 +26,7 @@ def main : IO Unit := do
       throw (IO.userError s!"unexpected assumption {ax}")
   for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
       `Pilot.Ownership.Fact.moveSafety, `Pilot.Ownership.overlaps_prefix,
+      `Pilot.sameFull, `Pilot.sameRejects, `Pilot.skipMutation,
       `Pilot.bodyAll, `Pilot.determination, `Pilot.ensuresOnReturn, `Pilot.guardedAdd,
       `Pilot.withdrawal, `Pilot.inadequate, `Pilot.distinctJobs,
       `Pilot.boundMutation, `Pilot.resultMutation, `Pilot.clauseMutation] do
