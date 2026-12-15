@@ -6,3 +6,5 @@ import Pilot.Controls
 import Pilot.Recursive
 import Pilot.Boundary
 import Pilot.Entry
+import Pilot.Memory
+import Pilot.Examples

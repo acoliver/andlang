@@ -4,3 +4,13 @@
 891b74f86a1b94b359522812a2bd50fccaffde3e80a2c877b396b0c03206e018  ../pilot/SameBytesCore.v
 2049975e5d8b7ba44c3c800d0e570cfcba008706140f3a3e228c81b66744ebd5  ../pilot/BytesAtCore.v
 3a0f2298d99c28ffdfc7a7351feb38c920fa3a3313a226ae161ab048a026ed75  ../pilot/ObservedCalls.v
+3fd812ca996713a6a2f6957e1351d0b5243f29cc6f15aef7beb7e7f048bbe37c  ../theories/Memory.v
+5273b68164a358bdd0bd4b879c68b732f8803aac2a8eb48a58d7c22d7156ce75  ../pilot/BytesAtSpec.v
+61d34076b95888b83c09472fee89a8be8f02a9757b0f841627192fe51b5fa83f  ../pilot/SameBytesSpec.v
+2dbdaeaf14c770d462be3be729636d6271eecaf2ec9139ab6323837aa8f6c9e3  ../pilot/SameBytesBoundary.v
+4ae755feda81a6cb922d43171b22028792c7fef70347251e2d3fd9ca4dd35057  ../pilot/ReportAssumptions.v
+a552ae2a4f4258922ea69eeb0bce57d9931f287fb36d92197ab6e5a222d3e456  ../theories/Semantics.v
+115147abc41690c8037a36d94e68c07fdc5a7d59e0cb9f9d4343d73276410347  ../theories/Typing.v
+e4f6c38ce83267e29aa1fc0476bb5a9ace94f6f20b64ef065ee4bfc6f64a5add  ../theories/Soundness.v
+1e9bb74d3ffecc00c51fe127e01fad27a20996f2f4b38b13e624db59af35e44e  ../theories/Examples.v
+25fea6711c31e92170ea0bd719f0ab115ed23174bfdce1e9d9c7520e4ab3ac56  ../theories/Assumptions.v

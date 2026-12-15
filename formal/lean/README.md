@@ -30,7 +30,7 @@ sh formal/lean/trials.sh "$PWD/trial-inputs"
 The last command requires a new directory. Keep those trial files outside
 version control. For a cold Lake rebuild use `(cd formal/lean && lake clean)`
 then run check again. Only check with ANDC re-exports the compiler programs
-and checks interpreter observations. Snapshot mode checks six pinned source
+and checks interpreter observations. Snapshot mode checks sixteen pinned source
 files and regenerates the three ignored Lean modules before building.
 On source drift, review the constructor grammar, interpreter, claims and
 proofs before updating inputs.sha256. Hashes detect change, they cannot
@@ -40,7 +40,7 @@ establish semantic equivalence.
 
 | Input | Mechanical transfer | Evidence and remaining work |
 | --- | --- | --- |
-| theories/Syntax.v | Port.lean rewrites 14 selected declarations into Pilot/Loans.lean, including path overlap, intent, access and loan resolution | Ownership.lean reproves the prefix criterion, symmetry, shared and exclusive loan cases, conflict and sibling behavior. The full typed store and runtime relation remain in Rocq. |
+| theories/Syntax.v | Port.lean rewrites 14 selected declarations into Pilot/Loans.lean, including path overlap, intent, access and loan resolution | Ownership.lean reproves the prefix criterion, symmetry, shared and exclusive loan cases, conflict and sibling behavior. Memory.lean and Core.lean implement the typed store and runtime relation. |
 | pilot/ByteIsCore.v, SameBytesCore.v, BytesAtCore.v | Five compiler-exported code objects, 56 blocks including both contract helpers, become Pilot/Generated.lean | Machine.lean is a manual port of the executable fragment in Fragment.v. Lexer.lean and Recursive.lean reason directly about generated code. No source-to-Core or machine equivalence theorem. |
 | pilot/ObservedCalls.v | 60 result statements for 20 calls become Lean theorems checked by reduction | Covers both result predicates as well as bodies. Entry-count observations are excluded. The bytes_at loop is proved separately in Body.lean and Entry.lean. |
 | Ownership graph fixtures | Cross.lean reads constructor trees. Rocq separately evaluates ready_treeb over evidence and main rows. The script diffs ordered PC and slot readiness lists. | At cebaa8cf, 177 graphs, 6,072 rows and 29,172 slot checks agreed. Only readiness is compared. For full validate10 verdicts see the [Rocq extraction experiment](https://github.com/acoliver/andlang/pull/230). |
@@ -83,6 +83,14 @@ on proof repair before taking on another dependency.
   of 24 + 4 times the pattern length + 15 times (length + 1). The proof
   uses a source length below 2^64 and an in-range sum of start and pattern
   length, equivalent to the original guard for valid lengths.
+* Memory.lean implements all eight memory lemmas on trees parameterized by
+  the cell representation. Core.lean defines executable Core0 steps, the
+  expression and statement typing judgments and typed continuations.
+  Safety.lean derives progress and preservation and proves Core0.core0_safety
+  for every reachable state from a well-typed initial configuration.
+  Examples.lean checks assignment through a view, branch scope, snapshots,
+  partial moves, exclusive and shared loans, and a loop guard. This result
+  is for the small Core0 language. The full CallGraph theorem is separate.
 * Move.lean proves a successful partial move blocks immediate reuse and
   preserves disjoint fields. Graph.lean connects validation to an independent
   step relation. For arbitrary tables and reachable states, acceptance implies
@@ -112,7 +120,7 @@ and Classical.choice. Review that difference against Rocq policy. Reject
 new assumptions, including sorryAx. Recheck the replay API and run the
 failure controls when upgrading the pin.
 
-On cebaa8cf, the Linux replay checked 837 declarations including 441
+On cebaa8cf, the Linux replay checked 1,219 declarations including 583
 theorem constants (many are automatically generated). The three allowed
 assumptions were observed. The fresh exports and interpreter observations
 matched. These are counts inside Lean, not counts of migrated Rocq proofs.
