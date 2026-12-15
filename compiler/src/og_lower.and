@@ -35,7 +35,7 @@ import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Des
     Passing, Returns, Job, Field, Place as GPlace}
 import self.og_types.{shape, descriptor, access, passing, field_path, param_shape}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
-import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
+import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, last_reads, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
 import self.og_match.{is_test, view_names, binds, ref_bind, copy_read, leaf_value}
 import self.og_values.{literal_value, literal_only, default_value}
@@ -334,8 +334,9 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
     // Names a defer of this block reads stay live to the block's end.
     var deferred = List[u32].new()
     ref bl = b.blocks.get(blk)
+    var reads = last_reads(b, blk, later[..])
     for i in 0..bl.stmts.len() {
-        var after = live_after(b, blk, i, later[..])
+        var after = live_after(mut reads, i)
         for u in deferred {
             add(mut after, u)
         }
