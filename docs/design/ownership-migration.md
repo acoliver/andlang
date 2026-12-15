@@ -170,6 +170,12 @@ These choices fix the shape of the candidate.
   opaque leaf like a list. A slice parameter is a borrowed parameter of
   an opaque leaf, like `str`; the caller lends the list or array a slice
   with literal bounds is of.
+- A pattern binding parts of an element of a type that is not copy,
+  which cannot be copied whole: the element is read in place as its
+  list's leaf, which has no parts, so each bound local, a copy holding
+  no view, is given a read of that leaf of the local's shape, as the
+  source copies the part out of the element (`og_match.leaf_binds`). A
+  binding of a part that is not a copy is refused.
 - An element of a struct, enum or other non-copy type lent, shared or
   `mut`, to a function taking it: the graph lends the list, the leaf the
   element stands for, so the call is of a stand-in whose parameter there

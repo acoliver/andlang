@@ -153,6 +153,20 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
         _ => return Ok(()),
     }
     const acc = scrutinee_place(g, src, f, b, s)?
+    if !moving && element_scrutinee(g, f, b, s) {
+        return match x.kind {
+            .Is(_, pat, _) => leaf_binds(g, src, mut f, b, acc, pat, mut code),
+            .Match(_, arms, _) => match bind {
+                .Arm(_, k) => leaf_binds(g, src, mut f, b, acc, arms[k].pat, mut code),
+                .Alt(_, k, j) => match arms[k].pat {
+                    .Or(ps) => leaf_binds(g, src, mut f, b, acc, ps[j], mut code),
+                    _ => Err("an alternative of a pattern that has none".to_string()),
+                },
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
     if moving {
         // A moving `match` moves (or copies) each bound part into a local
         // of its own (og_let), which owns it until the arm ends.
@@ -178,6 +192,47 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
         },
         _ => Ok(()),
     }
+}
+
+/// Whether the scrutinee `s` is an element read in place as the leaf its
+/// list, array or box stands for (og_frozen.collapses), not a copy.
+fn element_scrutinee(g: Globals, f: Fn, b: Body, s: Id[Expr]) -> bool {
+    if stored_scrutinee(f, s) {
+        return false
+    }
+    match place_in(b, s) {
+        Some(p) => collapses(g, f, b, p),
+        None => false,
+    }
+}
+
+/// The bindings of pattern `pat` on such an element at the leaf `acc`:
+/// the leaf has no parts, so each bound local, a copy holding no view,
+/// is given a read of the whole leaf, of the local's shape. Each read
+/// asks the list to be readable, as the part's copy does in the source.
+fn leaf_binds(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, pat: Pat, mut code: List[Node]) -> Result[(), String] {
+    // `pattern_locals` does not see a binding's subpattern (`a @ b`).
+    if has_deref(pat) || has_at(pat) {
+        return Err("this kind of pattern".to_string())
+    }
+    var all = List[u32].new()
+    pattern_locals(pat, mut all)
+    var us = List[u32].new()
+    for u in all {
+        if !us.contains(u) {
+            us.push(u)
+        }
+    }
+    for u in us {
+        ref l = b.locals[u as usize]
+        if !g.ir_is_copy(src, l.ty) || g.is_scoped_in(src, l.ty) || l.kind is .Ref(_) || l.kind is .Param(_) {
+            return Err("a pattern binding a part of a list element that is not a copy".to_string())
+        }
+        const at = code.len()
+        code.push(Node.Declare(u as usize, at + 1))
+        copy_into(mut f, shape(g, src, l.ty)?, clone_access(acc), Access.Owner(GPlace { slot: u as usize, path: List.new() }), true, mut code)
+    }
+    Ok(())
 }
 
 /// The bindings of a moving `match` arm's variant pattern `pat` of the
@@ -569,6 +624,30 @@ fn pattern_locals(p: Pat, mut out: List[u32]) {
 
 /// Whether `p` holds a dereference pattern, whose bindings
 /// `pattern_locals` does not follow.
+/// Whether pattern `p` binds with a subpattern (`a @ b`).
+fn has_at(p: Pat) -> bool {
+    match p {
+        .Bind(_, sub) => sub is Some(_),
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if has_at(x) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for x in fs {
+                if has_at(x.1) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
 fn has_deref(p: Pat) -> bool {
     match p {
         .Deref(_) => true,
