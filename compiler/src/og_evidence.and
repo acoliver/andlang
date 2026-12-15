@@ -8,7 +8,7 @@ import self.og_graph.{Tree, Passing, Returns, Descriptor, Expression, Argument, 
 import self.og_facts.{clone_ty, clone_facts, mark, facts_eqb}
 import self.og_atoms.{Facts}
 import self.og_scope.{Levels}
-import self.og_rows.{present, clone_row}
+import self.og_rows.{row_index, clone_row}
 import self.og_check.{Give, node8}
 
 /// `Core2Typing.entry_facts`: `take` parameters ready, lent parameters'
@@ -55,6 +55,8 @@ pub enum Built {
 /// still reporting a rejection already found.
 pub fn generate(p: Program, d: Descriptor, give: Give, take first: Row, budget: usize) -> (List[Row], Built) {
     var rows = List[Row].new()
+    var index = row_index()
+    index.record(first.pc)
     rows.push(take first)
     var rejected: usize? = None
     var i = 0
@@ -68,7 +70,8 @@ pub fn generate(p: Program, d: Descriptor, give: Give, take first: Row, budget: 
         var needs = List[Row].new()
         if node8(p, d, give, rows[i], mut needs) {
             for r in needs {
-                if !present(rows[..], r) {
+                if !index.present(rows[..], r) {
+                    index.record(r.pc)
                     rows.push(clone_row(r))
                 }
             }
@@ -117,7 +120,12 @@ fn cbrow(p: Program, pc: usize) -> bool {
 /// `validate9_fn` and `rows_cb` of one frame: its entry row is present and
 /// every row's node holds with all it requires present.
 fn frame_ok(p: Program, d: Descriptor, give: Give, first: Row, rows: [Row]) -> bool {
-    if !present(rows, first) {
+    // Rebuild from the supplied evidence independently of generation.
+    var index = row_index()
+    for row in rows {
+        index.record(row.pc)
+    }
+    if !index.present(rows, first) {
         return false
     }
     for r in rows {
@@ -126,7 +134,7 @@ fn frame_ok(p: Program, d: Descriptor, give: Give, first: Row, rows: [Row]) -> b
             return false
         }
         for n in needs {
-            if !present(rows, n) {
+            if !index.present(rows, n) {
                 return false
             }
         }
