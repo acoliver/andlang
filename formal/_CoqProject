@@ -436,7 +436,6 @@ theories/OgCallViewHoldBad.v
 theories/OgRefLater.v
 theories/OgRefLaterBad.v
 theories/OgRefEarlyBad.v
-theories/OgRefUnreachedBad.v
 theories/OgIfBranch.v
 theories/OgIfBranchBad.v
 theories/OgIfKeepBad.v
@@ -453,6 +452,8 @@ theories/OgPrintHold.v
 theories/OgPrintHoldBad.v
 theories/OgForTemp.v
 theories/OgForTempBad.v
+theories/OgViewBranch.v
+theories/OgViewBranchBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

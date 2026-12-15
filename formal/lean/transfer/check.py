@@ -53,7 +53,6 @@ LOCATIONS = {
     "runOgRefWideBad": ("ref_wide", 1, 11),
     "runOgRefLaterBad": ("ref_later", 1, 16),
     "runOgRefEarlyBad": ("ref_early", 2, 45),
-    "runOgRefUnreachedBad": ("ref_unreached", 2, 33),
     "runOgIfBranchBad": ("if_branch", 1, 34),
     "runOgIfKeepBad": ("if_keep", 1, 38),
     "runOgReceiverLaterBad": ("receiver_later", 4, 38),
@@ -63,6 +62,7 @@ LOCATIONS = {
     "runOgOwnedSecondBad": ("owned_second", 3, 37),
     "runOgPrintHoldBad": ("print_hold", 1, 11),
     "runOgForTempBad": ("for_temp", 1, 31),
+    "runOgViewBranchBad": ("view_branch", 0, 5, 7),
 }
 
 
@@ -70,7 +70,7 @@ LOCATIONS = {
 # Still require their refusal and exact failing node.
 NEGATIVE_ONLY = {
     "runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad", "runOgHoistLogicBad",
-    "runOgRefWideBad", "runOgRefEarlyBad", "runOgRefUnreachedBad", "runOgIfKeepBad",
+    "runOgRefWideBad", "runOgRefEarlyBad", "runOgIfKeepBad",
     "runOgOwnedSecondBad",
 }
 
@@ -118,16 +118,33 @@ Proof. exact {n}.verdict. Qed.
             raise ValueError(f"missing accepting graph {name}")
     source.append('Extraction "trial.json" ' + " ".join(expected) + ".\n")
     source.append("From Core0 Require OgRejected.\n")
-    for run_name, (example, fn, pc) in LOCATIONS.items():
+    for run_name, (example, fn, *pcs) in LOCATIONS.items():
         if expected.get(run_name) != "false":
             raise ValueError(f"missing negative graph {run_name}")
         mod = run_name.removeprefix("run")
         args = f"{mod}.g {mod}.own {mod}.ph {mod}.evidence {fn}"
-        source.append(f"""Example location_{example} : OgRejected.only_at {args} {pc} = true.
+        pc = pcs[0]
+        if len(pcs) == 1:
+            source.append(f"""Example location_{example} : OgRejected.only_at {args} {pc} = true.
 Proof. exact OgRejected.{example}. Qed.
 Example wrong_{example} : OgRejected.only_at {args} {pc+1} = false.
 Proof. vm_compute. reflexivity. Qed.
 """)
+        elif len(pcs) == 2:
+            other = pcs[1]
+            source.append(f"""Example location_{example} : OgRejected.only_at2 {args} {pc} {other} = true.
+Proof. exact OgRejected.{example}. Qed.
+Example wrong_{example} : OgRejected.only_at2 {args} {pc+1} {other} = false.
+Proof. vm_compute. reflexivity. Qed.
+Example wrong2_{example} : OgRejected.only_at2 {args} {pc} {other+1} = false.
+Proof. vm_compute. reflexivity. Qed.
+Example single1_{example} : OgRejected.only_at {args} {pc} = false.
+Proof. vm_compute. reflexivity. Qed.
+Example single2_{example} : OgRejected.only_at {args} {other} = false.
+Proof. vm_compute. reflexivity. Qed.
+""")
+        else:
+            raise ValueError(f"unsupported rejection count for {run_name}")
     Path("Trial.v").write_text("".join(source))
     subprocess.run(["rocq", "compile", "-q", "-Q", FORMAL / "theories", "Core0", "Trial.v"], check=True)
     return expected
@@ -146,7 +163,8 @@ def run(name, expected, *, replay=False):
     if replay or name in LOCATIONS or name in REPLAY_ACCEPTED:
         subprocess.run(["lean", "-j1", "-s65536", "-o", name + ".olean", name + ".lean"],
                        check=True, timeout=300)
-        subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected],
+        extra = ["wrongPC2", "singlePC1", "singlePC2"] if len(LOCATIONS.get(name, ())) == 4 else []
+        subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected, *extra],
                        check=True, timeout=300)
     return proc.stdout.strip()
 
@@ -166,7 +184,7 @@ def check(jobs):
     accepted = list(actual.values())[2:].count("true")
     print(f"Lean proved and executed validate10 against {len(actual)-2} Rocq verdicts "
           f"({accepted} accepted, {len(actual)-2-accepted} refused) and both join controls")
-    print(f"Checked {len(LOCATIONS)} rejection locations and adjacent-PC controls in Lean and Rocq")
+    print(f"Checked {sum(len(v)-2 for v in LOCATIONS.values())} rejection locations across {len(LOCATIONS)} graphs and adjacent-PC controls in Lean and Rocq")
 
 
 if __name__ == "__main__":

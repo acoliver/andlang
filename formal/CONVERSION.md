@@ -6,8 +6,35 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `41bae15b49177e004bc636fcb29eb55f519c17a0` on
-2026-12-15. The delta from `e15b5ec` supports some shared and mutable
+Upstream tested through `d50cd4113dc6cb44aa9b634569e425ba10900c75` on
+2026-12-15. The delta from `41bae15` adds two view-return graphs and
+removes `OgRefUnreachedBad` from the manifest, for a net increase of one
+checked-in graph. No audit commands were added. The rebuilt compiler reproduced all
+248 checked-in graphs and all five previously generated long-block and
+scoped-parameter graphs byte for byte.
+
+The accepting `OgViewBranch` graph covers views returned from conditional
+branches and static text. Native and interpreter output agreed
+(`box`, `c`, `boxes`). The new `OgViewBranchBad` fails at **both**
+program points 5 and 7 of frame 0, because a defer mutates the origin
+of either returned view. Its self-hosted compiler diagnostic was E0601.
+The conversion ports `OgRejected.only_at2` for this case and checks both
+failures in Rocq and Lean, the two adjacent-point negative controls and
+both singleton-location negative controls. The verdict and all five
+location theorems are independently replayed over Std.
+
+The removed unreachable-declaration example is now an explicit
+unsupported-export test (`unreached_let`), because the source checks code
+the graph never reaches. Its obsolete location pin is removed. All 15
+new or changed unsupported-form checks returned status 3, with the
+expected reason and no graph. This preserves the distinction between
+unsupported lowering and a validator refusal. Static text is represented
+conservatively by a view of an origin parameter of the appropriate shape.
+The concrete examples do not establish semantic equivalence of that model.
+
+### Previous upstream delta (through 41bae15)
+
+The delta from `e15b5ec` supports some shared and mutable
 scoped struct parameters, whose scoped fields are all `str`. It changes
 no checked-in Rocq proof, validator, or graph. The rebuilt compiler
 reproduced all 247 checked-in graphs and the three long-block graphs
@@ -79,7 +106,7 @@ of the manual `OgRejected.only_at` translation.
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 247 graphs, 9,623 rows and 48,825 slot readiness checks. Lean proved and executed 112 accepting and 135 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 248 graphs, 9,632 rows and 48,605 slot readiness checks. Lean proved and executed 113 accepting and 135 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -115,7 +142,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 461 sources and 88 audit
+At this upstream revision the manifest contains 462 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

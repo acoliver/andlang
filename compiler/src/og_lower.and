@@ -45,6 +45,7 @@ import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed, foreign}
 import self.og_census.{lowered, refused}
+import self.og_views_ok.{selectable}
 import self.core_lower.{kind_name}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
@@ -141,6 +142,8 @@ pub struct Brk {
     /// The loop `continue` may name, and the counter it steps first.
     pub cont: u32?
     pub step: usize?
+    /// Whether a `break` leaves it (lowered so far).
+    pub broke: bool
 }
 
 /// A closure defined in this function (og_closure): its local, its
@@ -246,6 +249,9 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, c
 /// after its locals, and its entry PC.
 fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(Descriptor, usize), String] {
     var d = descriptor(g, src, f.i, b)?
+    if !selectable(d) {
+        return Err("a view result no part of a parameter it may come from can hold".to_string())
+    }
     f.lit = None
     f.sources = List.new()
     f.early = List.new()
@@ -365,6 +371,11 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
         }
         f.block = Some(blk)
         if lower_stmt(g, src, mut f, b, bl.stmts[i], mut code)? {
+            // The source checks code no path reaches; the graph would not
+            // see it at all.
+            if i + 1 < bl.stmts.len() || bl.tail is Some(_) {
+                return Err("code after a statement that leaves".to_string())
+            }
             f.live = later
             end_block(mut f, blk, false, mut code)?
             return Ok(true)
@@ -417,6 +428,17 @@ fn lower_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], mut
     var value = Expression.Atom(Atom.Lit(Tree.Unit(0)))
     if bl.tail is Some(e) {
         if b.exprs.get(e).ty is .Ref(_) || b.exprs.get(e).ty is .Str {
+            // A branching tail returns a view from each branch.
+            ref tx = b.exprs.get(e)
+            if tx.kind is .Match(_, _, _) || tx.kind is .If(_, _, _) || tx.kind is .Block(_) {
+                if !deliver(g, src, mut f, b, Dest.Ret, e, mut code)? {
+                    // Every branch returns, so the join is never reached;
+                    // a function returning a view cannot give a value, so
+                    // a path that did reach it would be rejected.
+                    code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
+                }
+                return Ok(())
+            }
             return return_view(g, src, mut f, b, e, mut code)
         }
         if b.exprs.get(e).ty is .Unit || b.exprs.get(e).ty is .Never {
@@ -442,7 +464,11 @@ pub fn effect(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut cod
     ref x = b.exprs.get(e)
     match x.kind {
         .Return(_) => {
-            give_value(g, src, mut f, b, e, mut code)?
+            if b.ret is .Ref(_) || b.ret is .Str {
+                return_view(g, src, mut f, b, e, mut code)?
+            } else {
+                give_value(g, src, mut f, b, e, mut code)?
+            }
             return Ok(true)
         },
         .If(_, _, _) | .Match(_, _, _) | .Block(_) => return deliver(g, src, mut f, b, Dest.Drop, e, mut code),

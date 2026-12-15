@@ -245,7 +245,6 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_ref_later", "OgRefLater", "true"),
     ("oracle/og_ref_later_bad", "OgRefLaterBad", "false"),
     ("oracle/og_ref_early_bad", "OgRefEarlyBad", "false"),
-    ("oracle/og_ref_unreached_bad", "OgRefUnreachedBad", "false"),
     ("oracle/og_if_branch", "OgIfBranch", "true"),
     ("oracle/og_if_branch_bad", "OgIfBranchBad", "false"),
     ("oracle/og_if_keep_bad", "OgIfKeepBad", "false"),
@@ -262,6 +261,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_print_hold_bad", "OgPrintHoldBad", "false"),
     ("oracle/og_for_temp", "OgForTemp", "true"),
     ("oracle/og_for_temp_bad", "OgForTempBad", "false"),
+    ("oracle/og_view_branch", "OgViewBranch", "true"),
+    ("oracle/og_view_branch_bad", "OgViewBranchBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -338,7 +339,7 @@ const REFUSALS: &[(&str, &str, &str)] = &[
         (
             // A closure value copied, not called.
             "closure_value",
-            "fn main() {\n    const f = () => 1\n    const g = f\n    println(\"{g()}\")\n}\n",
+            "fn main() {\n    const f = () => 1\n    const g = f\n    println(\"{f()} {g()}\")\n}\n",
             "a closure value from this kind of expression",
         ),
         (
@@ -473,7 +474,7 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             // A conjunct that returns would leave the earlier tests unpatched.
             "chain_never_completes",
             "enum Item { Text(String), Gone }\n\nfn wipe(mut it: Item) -> bool {\n    it = Item.Gone\n    true\n}\n\nfn main() {\n    var it = Item.Text(\"abc\".to_string())\n    while true {\n        if it is .Text(s) && wipe(mut it) && ({\n            println(\"{s}\")\n            return\n        } || false) {}\n    }\n}\n",
-            "an `if` condition chain with a conjunct that never completes",
+            "never completes",
         ),
         (
             // The built value calls `wipe` after `s` is lent to `keep`.
@@ -887,6 +888,33 @@ const REFUSALS: &[(&str, &str, &str)] = &[
         ("scoped_field_swap", "scoped struct Lex {\n    src: str,\n    pos: usize,\n}\n\nfn trade(mut l: Lex, mut other: str) {\n    std.mem.swap(mut l.src, mut other)\n}\n\nfn main() {}\n", "scoped parameter"),
         // A scoped field other than `str` gives the parameter no shape.
         ("scoped_list_field", "scoped struct Lex {\n    src: str,\n    seen: List[str],\n}\n\nfn first(l: Lex) -> usize {\n    l.seen.len()\n}\n\nfn main() {}\n", "`Lex`, which is scoped"),
+        // Code after a return is checked by the source but never reached
+        // by the graph: here a view of a parameter the function owns.
+        ("dead_view_return", "fn bad(p: bool, take x: String) -> str {\n    return \"ok\"\n    return x.as_str()\n}\n\nfn main() {}\n", "code after a statement that leaves"),
+        ("dead_code", "fn bad(take x: List[String]) -> i64 {\n    return 1\n    var v = x\n    v.clear()\n    2\n}\n\nfn main() {}\n", "code after a statement that leaves"),
+        // A `let` no path reaches, after every path returned (formerly the
+        // OgRefUnreachedBad oracle, whose local shared a number with another).
+        ("unreached_let", "struct Item { kind: i64, name: String }\n\nstruct Store { head: Item, count: i64 }\n\nfn item(s: Store, k: usize) -> ref Item {\n    s.head\n}\n\nfn seed(mut s: Store) -> i64 {\n    const z: usize = 0\n    const a = item(s, z)\n    println(\"{a.kind}\")\n    if a.kind > 0 {\n        return a.kind\n    }\n    return 0\n    const n: i64 = 1\n    n\n}\n\nfn bad(flag: bool, p: i64, q: i64, r: i64) {\n    const escaped = if flag {\n        const owned = \"x\".to_string()\n        owned.as_str()\n    } else {\n        \"\"\n    }\n    println(\"{escaped}\")\n}\n\nfn main() {\n    var s = Store { head: Item { kind: 5, name: \"hd\".to_string() }, count: 0 }\n    println(\"{seed(mut s)}\")\n    bad(true, 1, 2, 3)\n}\n", "code after a statement that leaves"),
+        // Arms after a wildcard arm never run; the source checks them.
+        ("dead_arm", "fn bad(p: bool, take x: String) -> str {\n    match p {\n        _ => \"ok\",\n        true => x.as_str(),\n    }\n}\n\nfn main() {}\n", "an arm after a wildcard arm"),
+        // An `if` whose branches all return, then more code.
+        ("dead_after_if", "struct Item { name: String }\n\nimpl Item {\n    fn bad(self, p: bool, other: String) -> str {\n        if p {\n            return \"a\"\n        } else {\n            return \"b\"\n        }\n        other.as_str()\n    }\n}\n\nfn main() {}\n", "code after a statement that leaves"),
+        // A condition that never completes skips its branches.
+        ("dead_condition", "fn bad(p: bool, take x: String) -> str {\n    if panic(\"stop\") && p {\n        x.as_str()\n    } else {\n        \"ok\"\n    }\n}\n\nfn main() {}\n", "left operand never completes"),
+        // A closure body is lowered where it is called.
+        ("uncalled_closure", "fn bad(p: bool) -> str {\n    const unused = () => {\n        const s = String.new()\n        s.as_str()\n    }\n    \"ok\"\n}\n\nfn main() {}\n", "a closure that is never called"),
+        // A `loop` without `break`, then more code.
+        ("dead_after_loop", "fn spin(mut n: i64) -> i64 {\n    loop {\n        n += 1\n    }\n    n\n}\n\nfn main() {}\n", "code after a statement that leaves"),
+        // A `break` whose value returns, then code checked by the source.
+        ("dead_break", "struct Item { name: String }\n\nimpl Item {\n    fn bad(self, other: String) -> str {\n        const _: i64 = loop {\n            break { return \"ok\" }\n        }\n        other.as_str()\n    }\n}\n\nfn main() {}\n", "a `break` whose value never completes"),
+        // A called closure that never completes, then code.
+        ("dead_closure", "fn main() {\n    const stop = () -> bool => panic(\"stop\")\n    stop()\n    const escaped = {\n        const owned = \"x\".to_string()\n        owned.as_str()\n    }\n    println(\"{escaped}\")\n}\n", "a closure whose body never completes"),
+        // A view result nothing can hold: callers would have no successor.
+        ("view_unselectable", "fn stop(u: ()) -> str {\n    panic(\"stop\")\n}\n\nfn main() {\n    const u = ()\n    println(\"{stop(u)}\")\n    const escaped = {\n        const owned = \"x\".to_string()\n        owned.as_str()\n    }\n    println(\"{escaped}\")\n}\n", "a view result no part of a parameter"),
+        // An empty `match` would fall into the next node.
+        ("empty_match", "enum Void {}\n\nfn absurd(v: Void) {\n    match v {}\n}\n\nfn main() {}\n", "a `match` with no arms"),
+        // A list of views has no slot to show it unset.
+        ("view_list_unset", "fn main() {\n    var vs: List[str]\n    println(vs[0])\n}\n", "a list of views declared without a value"),
         // The graph's integers are mathematical; a u64 above i64 is not reinterpreted.
         ("wide", "fn big() -> u64 { 18446744073709551615u64 }\n\nfn main() {}\n", "above the largest `i64`"),
 ];

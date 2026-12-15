@@ -5,7 +5,7 @@ open Lean.Elab.Command
 
 -- Replay one generated graph in isolation, including the validator.
 def main (args : List String) : IO Unit := do
-  let [graph, expected] := args | throw (IO.userError "expected graph module and verdict")
+  let graph :: expected :: extra := args | throw (IO.userError "expected graph module and verdict")
   initSearchPath (← findSysroot)
   let base ← importModules #[{ module := `Std }] {}
   let candidate ← importModules #[{ module := graph.toName }] {}
@@ -16,7 +16,7 @@ def main (args : List String) : IO Unit := do
     delta := delta.insert name ci
   let checked ← Lean.Environment.replay delta base
   let roots := if expected == "false" then [`verdict, `location, `wrongPC] else [`verdict]
-  for root in roots do
+  for root in roots ++ extra.map String.toName do
     let some (.thmInfo _) := checked.find? root | throw (IO.userError s!"missing {root}")
     let state := ((CollectAxioms.collect root).run checked).run ({} : CollectAxioms.State)
     for ax in state.2.axioms do

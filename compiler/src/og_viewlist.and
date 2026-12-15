@@ -64,9 +64,10 @@ pub fn list_local(g: Globals, b: Body, p: Place) -> u32? {
 pub fn list_let(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, init: Id[Expr]?, mut code: List[Node]) -> Result[(), String] {
     f.views.push(View { local: u, leaves: List.new(), alias: None })
     f.lists.push((u, f.loops.len()))
+    // The list has no slot of its own, so nothing would show it unset.
     const e = match init {
         Some(e) => e,
-        None => return Ok(()),
+        None => return Err("a list of views declared without a value".to_string()),
     }
     ref x = b.exprs.get(e)
     match x.kind {

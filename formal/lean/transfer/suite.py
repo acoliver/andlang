@@ -120,11 +120,22 @@ def render(path, locations=None):
                         continue
                     print(inputs.pop(arg["name"]), end="")
                 if locations and name in locations:
-                    _, fn, pc = locations[name]
+                    _, fn, *pcs = locations[name]
+                    pc = pcs[0]
                     args = " ".join(expr(call["args"][i]) for i in (0, 2, 3, 4))
                     print(Path(__file__).with_name("ElementLocation.lean.inc").read_text())
-                    print(f"theorem location : onlyAt {args} {fn} {pc} = true := by rfl")
-                    print(f"theorem wrongPC : onlyAt {args} {fn} {pc+1} = false := by rfl")
+                    if len(pcs) == 1:
+                        print(f"theorem location : onlyAt {args} {fn} {pc} = true := by rfl")
+                        print(f"theorem wrongPC : onlyAt {args} {fn} {pc+1} = false := by rfl")
+                    elif len(pcs) == 2:
+                        other = pcs[1]
+                        print(f"theorem location : onlyAt2 {args} {fn} {pc} {other} = true := by rfl")
+                        print(f"theorem wrongPC : onlyAt2 {args} {fn} {pc+1} {other} = false := by rfl")
+                        print(f"theorem wrongPC2 : onlyAt2 {args} {fn} {pc} {other+1} = false := by rfl")
+                        print(f"theorem singlePC1 : onlyAt {args} {fn} {pc} = false := by rfl")
+                        print(f"theorem singlePC2 : onlyAt {args} {fn} {other} = false := by rfl")
+                    else:
+                        raise ValueError(f"unsupported rejection count for {name}")
             decl(run)
             print(f'def main : IO Unit := IO.println (toString ({ident(name)} ()))')
     if inputs:

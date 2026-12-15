@@ -18,8 +18,9 @@ import self.og_flow.{Dest, deliver, inner_block, loop_names, clone_dest, step_co
 import self.og_match.{Binding}
 import self.og_views.{fresh, bare}
 
-/// `loop { body }`, its breaks' values delivered to `d`.
-pub fn loop_expr(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, body: Id[Block], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+/// `loop { body }`, its breaks' values delivered to `d`. Whether no
+/// `break` leaves it, so it never completes.
+pub fn loop_expr(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, body: Id[Block], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
     match d {
         .Drop | .Store(_, true) | .Name(_, true) => {},
         _ => return Err("a `loop` whose value goes to an existing place".to_string()),
@@ -28,15 +29,15 @@ pub fn loop_expr(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, body: Id
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
     const later = loop_names(mut f, b, None, body)
-    f.loops.push(Brk { id: Some(id), dest: take d, cont: Some(id), step: None })
+    f.loops.push(Brk { id: Some(id), dest: take d, cont: Some(id), step: None, broke: false })
     const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
-    const _ = f.loops.pop()
+    const broke = f.loops.pop().unwrap().broke
     f.live = later
     if r? is Some(_) {
         code.push(Node.Continue)
     }
     f.receive.push((head, Access.Owner(GPlace { slot, path: List.new() }), code.len()))
-    Ok(())
+    Ok(!broke)
 }
 
 /// `continue` to the innermost loop: its counter's step, if it has one,
@@ -65,9 +66,10 @@ pub fn break_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, value: 
     }
     var d = clone_dest(f.loops[n - 1].dest)
     match value {
+        // The source checks what follows the loop when a `break` names it.
         Some(e) => {
             if deliver(g, src, mut f, b, take d, e, mut code)? {
-                return Ok(())
+                return Err("a `break` whose value never completes".to_string())
             }
         },
         None => if !(d is .Drop) {
@@ -76,5 +78,6 @@ pub fn break_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, value: 
     }
     bare(mut f, mut code)?
     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave))
+    f.loops[n - 1].broke = true
     Ok(())
 }

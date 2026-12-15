@@ -71,11 +71,12 @@ pub fn bound_value(b: Body, e: Id[Expr]) -> bool {
 pub fn chain_value(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], take d: Dest, mut code: List[Node]) -> Result[(), String] {
     var keep = List[u32].new()
     expr_uses(b, c, mut keep)
-    chain(g, src, mut f, b, c, Outcome.Value(true), Some(Outcome.Value(false)), keep, take d, mut code)
+    const _ = chain(g, src, mut f, b, c, Outcome.Value(true), Some(Outcome.Value(false)), keep, take d, mut code)?
+    Ok(())
 }
 
 /// Lowers `if c { t } else { els }` for a chain `c` (bound_chain).
-pub fn chain_if(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[(), String] {
+pub fn chain_if(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[bool, String] {
     const keep = chain_uses(b, c, t, els)
     const no = match els {
         Some(e) => Some(Outcome.Run(e)),
@@ -99,7 +100,7 @@ fn outcome(g: Globals, src: Sources, mut f: Fn, b: Body, o: Outcome, take d: Des
                     const next = code.len() + 1
                     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Int(if v { 1 } else { 0 }))), Sink.Store(take a, next)))
                 },
-                .Name(_, _) => return Err("a `bool` bound to a `str` name".to_string()),
+                .Name(_, _) | .Ret => return Err("a `bool` bound to a `str` name or returned as a view".to_string()),
             }
             const at = code.len()
             code.push(Node.FallTo(at + 1))
@@ -108,7 +109,8 @@ fn outcome(g: Globals, src: Sources, mut f: Fn, b: Body, o: Outcome, take d: Des
     }
 }
 
-fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, els: Outcome?, keep: List[u32], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+/// Whether neither outcome falls to the node after it.
+fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, els: Outcome?, keep: List[u32], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
     if els is None && !(d is .Drop) {
         return Err("an `if` value without `else`".to_string())
     }
@@ -151,8 +153,9 @@ fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, 
         n -= 1
     }
     const no = code.len()
+    var else_left = false
     if els is Some(e) {
-        const _ = outcome(g, src, mut f, b, e, take d, mut code)?
+        else_left = outcome(g, src, mut f, b, e, take d, mut code)? is None
     }
     const join = code.len()
     if last is Some(k) {
@@ -163,7 +166,7 @@ fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, 
         const fail = if depth == 0 { no } else { stubs[opened.len() - depth] }
         code[at] = Node.Eval(test, Sink.Test(at + 1, fail))
     }
-    Ok(())
+    Ok(then_end is None && else_left)
 }
 
 /// Ends the names of each binding of the chain's `is` tests `opened`

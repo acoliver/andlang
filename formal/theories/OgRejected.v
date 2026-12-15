@@ -34,9 +34,10 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
   OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
   OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
-  OgRefUnreachedBad OgIfBranchBad OgIfKeepBad
+  OgIfBranchBad OgIfKeepBad
   OgReceiverLaterBad OgHeadLendBad OgRefParamBad
-  OgOwnedFirstBad OgOwnedSecondBad OgPrintHoldBad OgForTempBad.
+  OgOwnedFirstBad OgOwnedSecondBad OgPrintHoldBad OgForTempBad
+  OgViewBranchBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -547,10 +548,6 @@ Proof. vm_compute. reflexivity. Qed.
 Example ref_early :
   only_at OgRefEarlyBad.g OgRefEarlyBad.own OgRefEarlyBad.ph OgRefEarlyBad.evidence 2 45 = true.
 Proof. vm_compute. reflexivity. Qed.
-(* The same after a function whose early-declared local is never reached. *)
-Example ref_unreached :
-  only_at OgRefUnreachedBad.g OgRefUnreachedBad.own OgRefUnreachedBad.ph OgRefUnreachedBad.evidence 2 33 = true.
-Proof. vm_compute. reflexivity. Qed.
 (* An `if` condition computed by `?` lends `xs` while a closure holds it `mut`. *)
 Example if_branch :
   only_at OgIfBranchBad.g OgIfBranchBad.own OgIfBranchBad.ph OgIfBranchBad.evidence 1 34 = true.
@@ -586,4 +583,9 @@ Proof. vm_compute. reflexivity. Qed.
 (* The list a loop iterates is computed by lending `all` `mut` while `first` views it. *)
 Example for_temp :
   only_at OgForTempBad.g OgForTempBad.own OgForTempBad.ph OgForTempBad.evidence 1 31 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A defer clears the field each `match` arm returns a view of: the
+   view of `it.name` and the static text that stands for a view of it. *)
+Example view_branch :
+  only_at2 OgViewBranchBad.g OgViewBranchBad.own OgViewBranchBad.ph OgViewBranchBad.evidence 0 5 7 = true.
 Proof. vm_compute. reflexivity. Qed.
