@@ -207,12 +207,15 @@ These choices fix the shape of the candidate.
   into it. Since it is computed before the call's lends, it is refused
   inside another expression, after a nested call, and after a lent or
   owned argument, unless it only reads or moves plain owned locals no
-  other argument names, or the only earlier argument is a `mut` one and
-  nothing it runs names that argument's local or any view, name,
-  reference, closure or borrowing pattern binding, or holds a block. Three kinds of
-  view are exempt: a borrowing pattern binding or `str` name whose
-  recorded place is a part of another local, of a temporary or of another
-  parameter (disjoint from the `mut` argument's exclusive grant); a shared parameter's view is of the caller's place,
+  other argument names, or the earlier arguments are lends of places,
+  at least one `mut`, none owned, and nothing it runs names any of their
+  locals or any view, name, reference, closure or borrowing pattern
+  binding, or holds a block (`og_apart.hoist_ok`; an earlier lend that
+  does not name its place, such as `s.as_str()` or a slice, stops it).
+  Three kinds of view are exempt: a borrowing pattern binding or `str`
+  name whose recorded place is a part of another local, of a temporary
+  or of another parameter (disjoint from the `mut` argument's exclusive
+  grant); a shared parameter's view is of the caller's place,
   disjoint from every local and from any exclusive parameter grant, and a
   frozen local (`og_frozen`, the element of a `for`) stands for a value
   that cannot change during the call or that its loop's name protects
@@ -365,12 +368,14 @@ These choices fix the shape of the candidate.
   shared lends are held as child loans (`Borrow`). The value is computed
   into a temporary under them, and the loans end after the node. This is
   done only at a node's top, after no `mut`, moved or computed owned
-  argument (literals are allowed), except after a lone `mut` first
-  argument that nothing the value runs could reach (as for built
-  values): a pattern binding or `str` name the value reads must view a
-  part of another local, of a temporary or of another parameter (an
-  exclusive parameter grant is disjoint from every other parameter),
-  never of the `mut` argument's local or of a frozen slot. A value that
+  argument (literals are allowed), except after `mut` arguments that
+  nothing the value runs could reach, and no owned one
+  (`og_apart.hoist_ok`; a built value must also not reach any earlier
+  shared argument, as it holds none): a pattern binding or `str` name
+  the value reads must view a part of another local, of a temporary or
+  of another parameter (an exclusive parameter grant is disjoint from
+  every other parameter), never of a `mut` argument's local or of a
+  frozen slot. A value that
   is not a place lent to a built-in (`out.push_str(f().as_str())`, where
   `f()`'s `String` is computed, or a `char` or other literal) follows
   the same rules, unless the built-in's result borrows. A child loan

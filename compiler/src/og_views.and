@@ -20,6 +20,7 @@ import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_flow.{Dest, deliver}
 import self.og_values.{literal_only, literal_value, default_value, put}
+import self.og_apart.{apart, hoist_ok}
 import self.og_match.{copy_into, extend}
 
 /// Stores the value of `e` to `a` (`declared`: a local declared by this
@@ -267,7 +268,7 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
             .Mut(p, _) => Some(waccess(g, src, f, b, p)?),
             .Take(e) => {
                 var arg = if built_value(b, e) || copied_value(g, src, b, e) {
-                    built_arg(g, src, mut f, b, e, args[..], !out.is_empty(), false, nested)?
+                    built_arg(g, src, mut f, b, e, args[..], !out.is_empty(), 0, nested)?
                 } else {
                     take_argument(g, src, mut f, b, e)?
                 }
@@ -547,114 +548,6 @@ pub fn plain_built(b: Body, e: Id[Expr], args: [CallArg]) -> bool {
     }
 }
 
-/// Whether built value `e` may be computed before the call although the
-/// call's only earlier argument, `first`, lends a place `mut`: whatever it
-/// runs names no local `first` lends, and no view, name, reference,
-/// closure or pattern binding through which it could reach that place,
-/// and it contains no block. The `mut` lend protects that place alone,
-/// so computing the value before it or after it is the same.
-pub fn apart(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
-    var ls = List[u32].new()
-    if !reach(b, e, mut ls) {
-        return false
-    }
-    const root = arg_root(b, first)
-    for u in ls {
-        if root is Some(r) {
-            if r == u {
-                return false
-            }
-        }
-        ref l = b.locals[u as usize]
-        // A view held by a local might view the `mut` argument; a
-        // parameter's view is of the caller's place, disjoint from every
-        // local and, being shared, from any exclusive parameter grant.
-        const viewing = l.ty is .Str || l.ty is .Ref(_) || l.ty is .Slice(_)
-        const param = l.kind is .Param(_)
-        // A frozen local views only what cannot change during the call,
-        // or a place its loop's name protects through the whole body
-        // (og_frozen, og_foreach); reading it early reads the same value.
-        if slot_of(f.frozen, u) is Some(_) {
-            continue
-        }
-        // A pattern binding that owns its value (a copy, or one moved
-        // into its own slot) is a local like any other (og_types.is_view).
-        if (l.pattern && is_view(g, src, b, u)) || l.kind is .Ref(_) || l.ty is .Fn(_) || (viewing && !param) || is_view_list(g, l.ty) {
-            if !(root is Some(r) && views_apart(f, b, u, r)) || l.ty is .Fn(_) || is_view_list(g, l.ty) {
-                return false
-            }
-        }
-    }
-    true
-}
-
-/// Whether the binding or `str` name `u` views a place disjoint from
-/// local `r`'s: a part of another owned local or of a temporary, or of a
-/// parameter other than `r` (an exclusive parameter grant is disjoint
-/// from every other parameter). Not a frozen slot, which stands for what
-/// it views.
-fn views_apart(f: Fn, b: Body, u: u32, r: u32) -> bool {
-    var anchor: Access? = None
-    if alias_of(f, u) is Some((a, _)) {
-        anchor = Some(a)
-    } else if is_name(b, u) {
-        anchor = name_source(f, u)
-    }
-    match anchor {
-        Some(.Owner(gp)) => {
-            if gp.slot == r as usize {
-                return false
-            }
-            for z in f.frozen {
-                if z.slot == gp.slot {
-                    return false
-                }
-            }
-            for z in f.elems {
-                if z.slot == gp.slot {
-                    return false
-                }
-            }
-            true
-        },
-        Some(.Via(n, _)) => n != r as usize,
-        None => false,
-    }
-}
-
-/// Collects the locals `e` names, as values, moved places or places lent
-/// `mut` to calls in it; false if it holds a block or a closure call.
-fn reach(b: Body, e: Id[Expr], mut ls: List[u32]) -> bool {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .Local(u) => ls.push(u),
-        .Take(p) | .Move(p) | .AddrOf(p, _) => if place_root(p) is Some(u) {
-            ls.push(u)
-        },
-        .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => {
-            for a in args {
-                if arg_root(b, a) is Some(u) {
-                    ls.push(u)
-                }
-            }
-        },
-        .CallValue(_, _) => return false,
-        _ => {},
-    }
-    var kids = List[Id[Expr]].new()
-    var blocks = List[Id[Block]].new()
-    children(x.kind, mut kids, mut blocks)
-    if !blocks.is_empty() {
-        return false
-    }
-    for k in kids {
-        if !reach(b, k, mut ls) {
-            return false
-        }
-    }
-    true
-}
-
 /// An owned local that is no view, name, closure or reference, and that
 /// no argument in `args` lends or moves.
 fn plain_local(b: Body, u: u32, args: [CallArg]) -> bool {
@@ -673,7 +566,7 @@ fn plain_local(b: Body, u: u32, args: [CallArg]) -> bool {
 }
 
 /// The local whose place argument `a` lends or moves, if it is one.
-fn arg_root(b: Body, a: CallArg) -> u32? {
+pub fn arg_root(b: Body, a: CallArg) -> u32? {
     match a {
         .Mut(p, _) | .MutView(_, p, _) => place_root(p),
         .Borrow(e) | .Take(e) => {
@@ -689,7 +582,7 @@ fn arg_root(b: Body, a: CallArg) -> u32? {
     }
 }
 
-fn place_root(p: Place) -> u32? {
+pub fn place_root(p: Place) -> u32? {
     match p.root {
         .Local(l) => Some(l),
         _ => None,
@@ -698,14 +591,15 @@ fn place_root(p: Place) -> u32? {
 
 /// A built value as an argument of a call with arguments `args`: it is
 /// computed just before the call, so it must not run anything a lend of
-/// an earlier argument (`pending`) would protect. `after_mut`: the only
-/// earlier argument is a `mut` one.
-pub fn built_arg(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], pending: bool, after_mut: bool, nested: bool) -> Result[Argument, String] {
+/// an earlier argument (`pending`) would protect, unless it may be
+/// computed before them (`og_apart.hoist_ok` of the `at` arguments
+/// before it).
+pub fn built_arg(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], args: [CallArg], pending: bool, at: usize, nested: bool) -> Result[Argument, String] {
     built_siblings(b, args)?
     if f.nest != 1 || nested {
         return Err("a built value passed inside an expression or after a nested call".to_string())
     }
-    const two_phase = after_mut && apart(g, src, f, b, e, args[0])
+    const two_phase = hoist_ok(g, src, f, b, e, args, at, true)
     if pending && !plain_built(b, e, args) && !two_phase {
         return Err("a built value that computes, passed after a lent or owned argument".to_string())
     }
@@ -903,7 +797,7 @@ fn record_source(mut f: Fn, b: Body, v: u32, job: Job) {
     f.sources.push((v, source))
 }
 
-fn name_source(f: Fn, u: u32) -> Access? {
+pub fn name_source(f: Fn, u: u32) -> Access? {
     for s in f.sources {
         if s.0 == u {
             return match s.1 {

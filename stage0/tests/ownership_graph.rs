@@ -157,6 +157,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_view_return_bad", "OgViewReturnBad", "false"),
     ("oracle/og_instance", "OgInstance", "true"),
     ("oracle/og_instance_bad", "OgInstanceBad", "false"),
+    ("oracle/og_hoist", "OgHoist", "true"),
+    ("oracle/og_hoist_bad", "OgHoistBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -619,6 +621,14 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "alt_bind_guard",
             "struct Place { root: i64, path: List[i64] }\n\nenum Arg { Mut(Place, bool), View(bool, Place), Take(i64) }\n\nfn pick(a: Arg, k: i64) -> i64 {\n    match a {\n        .Mut(p, _) | .View(_, p) if k > 0 => p.root,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(1)\n    println(\"{pick(a, 1)}\")\n}\n",
             "a match guard on alternatives binding parts",
+        ),
+        (
+            // A built part would run `wipe(mut s)` before the call's lends,
+            // although `s.as_str()`, which names no place `apart` can
+            // compare, already lends `s` (stage0 and self accept it, #217).
+            "hoist_unnamed_lend",
+            "struct Item { n: i64, name: String }\n\nfn wipe(mut s: String) -> i64 {\n    s.clear()\n    0\n}\n\nfn record(text: str, mut out: List[Item], take it: Item) {\n    println(text)\n    out.push(take it)\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var kept = List[Item].new()\n    record(s.as_str(), mut kept, Item { n: wipe(mut s), name: \"b\".to_string() })\n}\n",
+            "a built value that computes, passed after a lent or owned argument",
         ),
         (
             // Another part would be computed after the graph ends the view.

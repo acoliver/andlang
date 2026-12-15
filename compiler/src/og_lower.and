@@ -45,6 +45,7 @@ import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
+import self.og_apart.{hoist_ok}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
@@ -52,7 +53,7 @@ import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value, apart}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -660,14 +661,14 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     for a in args {
         var arg = match a {
             .Borrow(e) if b.exprs.get(e).ty is .Str && temp_text(b, e) is None => str_lend(g, src, mut f, b, e)?,
-            .Take(e) if built_value(b, e) || copied_value(g, src, b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _), nested)?,
+            .Take(e) if built_value(b, e) || copied_value(g, src, b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len(), nested)?,
             .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a
                 // temporary under them, and lend it (og_views.flush). After
-                // a lone `mut` first argument the value may be computed
-                // first if nothing it runs reaches it (og_views.apart).
-                const two_phase = out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _) && apart(g, src, f, b, e, args[0])
+                // `mut` arguments the value may be computed
+                // first if nothing it runs reaches them (og_apart.hoist_ok).
+                const two_phase = hoist_ok(g, src, f, b, e, args[..], out.len(), false)
                 if f.nest != 1 || (held_back && !two_phase) || nested {
                     return Err("a computed value lent inside an expression or after a `mut` or owned argument".to_string())
                 }

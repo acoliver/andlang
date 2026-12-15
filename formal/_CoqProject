@@ -381,6 +381,8 @@ theories/OgViewReadBad.v
 theories/OgViewReturnBad.v
 theories/OgInstance.v
 theories/OgInstanceBad.v
+theories/OgHoist.v
+theories/OgHoistBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

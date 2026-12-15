@@ -25,7 +25,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
   OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
   OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad
-  OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad.
+  OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -403,4 +403,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* An instance of a generic function moves `p` a second time. *)
 Example instance :
   only_at OgInstanceBad.g OgInstanceBad.own OgInstanceBad.ph OgInstanceBad.evidence 1 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The value lent third grows `src` while the first argument lends it. *)
+Example hoist :
+  only_at OgHoistBad.g OgHoistBad.own OgHoistBad.ph OgHoistBad.evidence 2 21 = true.
 Proof. vm_compute. reflexivity. Qed.
