@@ -188,6 +188,12 @@ These choices fix the shape of the candidate.
   modes is refused (`og_adapt.matched`): an implementation whose
   receiver is shared where its trait's is `mut` would otherwise be lent
   by the implementation's mode.
+- An element read in place and lent, shared or `mut`, to a built-in such
+  as `std.mem.replace` or `std.mem.swap`: the built-in's stand-in takes
+  the leaf the element stands for there, as its parameters follow its
+  arguments (`og_views.lend_arg`). The element's own type must still
+  have a shape. A built-in result admitted by this stand-in path is
+  never a view (a `str`, slice or `ref` result is refused by its shape).
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

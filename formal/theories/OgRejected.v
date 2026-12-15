@@ -28,7 +28,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad
   OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
-  OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad.
+  OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
+  OgElementBuiltinBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -465,4 +466,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* An `is` on an element of `ss` after `ss` has moved. *)
 Example element_bind :
   only_at OgElementBindBad.g OgElementBindBad.own OgElementBindBad.ph OgElementBindBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An element of `xs` is replaced while `for` iterates over `xs`. *)
+Example element_builtin :
+  only_at OgElementBuiltinBad.g OgElementBuiltinBad.own OgElementBuiltinBad.ph OgElementBuiltinBad.evidence 0 18 = true.
 Proof. vm_compute. reflexivity. Qed.

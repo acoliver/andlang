@@ -179,6 +179,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_element_arg_bad", "OgElementArgBad", "false"),
     ("oracle/og_element_bind", "OgElementBind", "true"),
     ("oracle/og_element_bind_bad", "OgElementBindBad", "false"),
+    ("oracle/og_element_builtin", "OgElementBuiltin", "true"),
+    ("oracle/og_element_builtin_bad", "OgElementBuiltinBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
