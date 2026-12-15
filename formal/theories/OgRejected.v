@@ -24,7 +24,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
   OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
   OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
-  OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad.
+  OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -370,4 +370,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* The list `w` views is cleared before the match reads `w`. *)
 Example match_text :
   only_at OgMatchTextBad.g OgMatchTextBad.own OgMatchTextBad.ph OgMatchTextBad.evidence 0 8 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `own` is cleared while `w`, which a built-in reads later, views it. *)
+Example text_builtin :
+  only_at OgTextBuiltinBad.g OgTextBuiltinBad.own OgTextBuiltinBad.ph OgTextBuiltinBad.evidence 0 7 = true.
 Proof. vm_compute. reflexivity. Qed.

@@ -105,7 +105,8 @@ These choices fix the shape of the candidate.
   An operator's text operands are lent: a `str` as a view of what it
   views (a literal's slot, the `String` of `as_str`, a parameter, or a
   name's source, touched), and a `String`, `char` or float place
-  itself; a computed one is refused.
+  itself; a computed one is refused. A `str` place lent to a built-in
+  (`what.to_string()`, `n.starts_with(..)`) is lent the same way.
   This trusts the library to keep its signatures, and the library is
   checked separately. A stand-in must run no code of the program, which
   the graph leaves out (`og_trust`): every function a library body calls

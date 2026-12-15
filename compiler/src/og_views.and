@@ -279,20 +279,37 @@ pub fn intrinsic(g: Globals, src: Sources, mut f: Fn, b: Body, ty: Ty, args: Lis
             .MutView(_, _, _) => return Err("a mutable view argument".to_string()),
         }
         if lent is Some((acc, t)) {
-            if nested || t is .Str {
-                return Err("a lent argument after a nested call, or a lent `str`".to_string())
+            if nested {
+                return Err("a lent argument after a nested call".to_string())
             }
-            if a is .Mut(_, _) {
-                params.push((Passing.ByMut, shape(g, src, t)?))
-            } else {
-                params.push(param_shape(g, src, ParamMode.Borrow, t)?)
-            }
-            out.push(Argument.Lend(clone_access(acc)))
+            lend_arg(g, src, mut f, b, a, acc, t, mut params, mut out)?
         }
     }
     f.nest -= 1
     const ret = shape(g, src, ty)?
     Ok(Expression.Call(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }), out))
+}
+
+/// Argument `a` of a built-in, whose place `acc` of type `t` is lent. A
+/// `str` place is lent as a view of what it views, as an operator's text
+/// operand is (str_lend).
+fn lend_arg(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg, acc: Access, t: Ty, mut params: List[(Passing, Tree[()])], mut out: List[Argument]) -> Result[(), String] {
+    if t is .Str {
+        const e = match a {
+            .Borrow(e) => e,
+            _ => return Err("a `str` lent `mut`".to_string()),
+        }
+        params.push((Passing.ByBorrow, Tree.Int(())))
+        out.push(str_lend(g, src, mut f, b, e)?)
+        return Ok(())
+    }
+    if a is .Mut(_, _) {
+        params.push((Passing.ByMut, shape(g, src, t)?))
+    } else {
+        params.push(param_shape(g, src, ParamMode.Borrow, t)?)
+    }
+    out.push(Argument.Lend(clone_access(acc)))
+    Ok(())
 }
 
 /// A temporary lent to a built-in's borrowed parameter, returning `ty`,
