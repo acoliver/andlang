@@ -39,6 +39,33 @@ DIRECT = {
 }
 
 
+GROUPS = {
+    "theories/AdequacyAssumptions.v": {
+        "audited": (
+            "D028.Finite.exactCheck D028.Finite.forbiddenExact D028.Finite.cleanExact "
+            "D028.Finite.Boundary.controls D028.Debit.implementation D028.Debit.refinement "
+            "D028.Debit.goodBodyWeakSummary D028.Debit.unique D028.Debit.direct "
+            "D028.Debit.alternate D028.Debit.controls D028.Lease.conditional D028.Lease.controls "
+            "D028.Lease.sameResult D028.Lease.lyingDriver D028.Caller.filtered D028.Caller.gap "
+            "D028.Interleaving.cyclicOrder D028.Interleaving.controls"
+        ),
+    },
+    "theories/DeterminationAssumptions.v": {
+        "proof_audit": (
+            "D028.Bounded.outputPairsIff D028.Bounded.candidatesIff D028.Bounded.candidateOkIff "
+            "D028.Bounded.searchSound D028.Bounded.noWitnessUniversal D028.Bounded.noWitnessNone "
+            "D028.Bounded.strictAcceptance"
+        ),
+        "controls": (
+            "D028.DebitControls.weakSpec D028.DebitControls.moneySpec D028.DebitControls.feePair "
+            "D028.DebitControls.rejectWeak D028.DebitControls.forgetAmount "
+            "D028.DebitControls.positive D028.DebitControls.deterministicWrong "
+            "D028.Choice.intentional D028.Choice.noVacuity"
+        ),
+    },
+}
+
+
 def inventory(root, verbose=False):
     paths = []
     for line in (root / "_CoqProject").read_text().splitlines():
@@ -51,7 +78,7 @@ def inventory(root, verbose=False):
         raise ValueError("empty or duplicated manifest")
     audits = {p for p in paths if p.endswith("Assumptions.v")}
     report = "pilot/ReportAssumptions.v"
-    if not (set(DIRECT) | {report}) <= audits:
+    if not (set(DIRECT) | set(GROUPS) | {report}) <= audits:
         raise ValueError("mapped audit disappeared")
     replay = (root / "lean/Replay.lean").read_text().split("for root in [", 1)[1].split("] do", 1)[0]
     roots = set(re.findall(r"`([\w.]+)", replay))
@@ -71,11 +98,11 @@ def inventory(root, verbose=False):
             direct = {k: v for k, v in pairs}
         else:
             direct = {k: k for k in DIRECT.get(path, set())}
-            if not direct.keys() <= set(names):
+            if not (direct.keys() | GROUPS.get(path, {}).keys()) <= set(names):
                 raise ValueError(f"mapped root disappeared from {path}")
         for name in names:
             key = direct.get(name)
-            target = MAP.get(key)
+            target = GROUPS.get(path, {}).get(name, MAP.get(key))
             if not target:
                 pending.append((path, name))
                 continue

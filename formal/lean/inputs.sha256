@@ -14,3 +14,7 @@ a552ae2a4f4258922ea69eeb0bce57d9931f287fb36d92197ab6e5a222d3e456  ../theories/Se
 e4f6c38ce83267e29aa1fc0476bb5a9ace94f6f20b64ef065ee4bfc6f64a5add  ../theories/Soundness.v
 1e9bb74d3ffecc00c51fe127e01fad27a20996f2f4b38b13e624db59af35e44e  ../theories/Examples.v
 25fea6711c31e92170ea0bd719f0ab115ed23174bfdce1e9d9c7520e4ab3ac56  ../theories/Assumptions.v
+f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c  ../theories/Adequacy.v
+ebd96d73a018f22b49236e37e7d4e68f8e6c8d35ac237b29ddae1684d3f865c4  ../theories/Determination.v
+c718bdf78ec9af3899ebb14aaea481fc68d66ec25524732c13cb81935ca6d5c4  ../theories/AdequacyAssumptions.v
+a30127bd71df743d029d1e7046989348d8db7b4416e863892fa5b517aa7e2809  ../theories/DeterminationAssumptions.v

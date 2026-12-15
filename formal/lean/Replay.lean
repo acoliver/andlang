@@ -25,6 +25,18 @@ def main : IO Unit := do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throw (IO.userError s!"unexpected assumption {ax}")
   for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
+      `D028.Finite.exactCheck, `D028.Finite.forbiddenExact, `D028.Finite.cleanExact,
+      `D028.Finite.Boundary.controls, `D028.Debit.implementation, `D028.Debit.refinement,
+      `D028.Debit.goodBodyWeakSummary, `D028.Debit.unique, `D028.Debit.direct,
+      `D028.Debit.alternate, `D028.Debit.controls, `D028.Lease.conditional, `D028.Lease.controls,
+      `D028.Lease.sameResult, `D028.Lease.lyingDriver, `D028.Caller.filtered, `D028.Caller.gap,
+      `D028.Interleaving.cyclicOrder, `D028.Interleaving.controls, `D028.Bounded.outputPairsIff,
+      `D028.Bounded.candidatesIff, `D028.Bounded.candidateOkIff, `D028.Bounded.searchSound,
+      `D028.Bounded.noWitnessUniversal, `D028.Bounded.noWitnessNone, `D028.Bounded.strictAcceptance,
+      `D028.DebitControls.weakSpec, `D028.DebitControls.moneySpec, `D028.DebitControls.feePair,
+      `D028.DebitControls.rejectWeak, `D028.DebitControls.forgetAmount,
+      `D028.DebitControls.positive, `D028.DebitControls.deterministicWrong,
+      `D028.Choice.intentional, `D028.Choice.noVacuity,
       `Core0.core0_safety, `Core0.progress, `Core0.preservation, `Core0.advanceSound,
       `Core0.Examples.rejectReassign, `Core0.Examples.rejectLexical, `Core0.Examples.rejectBranch,
       `Core0.Examples.snapshotStarts, `Core0.Examples.scopedType, `Core0.Examples.repair,
