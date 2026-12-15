@@ -393,6 +393,7 @@ fn returned_view_writes_are_rejected() {
         ("rview_loop_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        d.title.push_str(\"x\")\n        println(t)\n        i = i + 1\n    }\n}\n"),
         ("rview_block_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const n = {\n        const t = title_of(d)\n        d.title.clear()\n        t.len()\n    }\n    println(\"{n}\")\n}\n"),
         ("rview_in_param_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(x.title.as_str())\n    d.title.push_str(\"y\")\n    show(t)\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n"),
+        ("ref_method_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nimpl Store {\n    fn first(self) -> ref Item { self.head }\n}\nfn main() {\n    var s = mk()\n    const it = s.first()\n    s.head.name.push_str(\"x\")\n    show(it)\n}\n"),
         ("rview_hard_bad", "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.title.push_str(\"x\")\n    println(\"{t}\")\n}\n"),
     ] {
         let out = oc(name, source);
@@ -452,6 +453,49 @@ fn each_and_compound_pairs() {
         let want = if name.ends_with("_bad") { "false" } else { "true" };
         assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// `ref` locals ([own.ref.return]): `const it = item(s, k)` holds the
+/// loan the call returns until the last statement that mentions `it`, and
+/// reads parts of the item through it. A shared loan pending for a call
+/// stays pending across arguments that only compute integers from
+/// copies, which cannot conflict with it. Each program is decided as
+/// `check` decides it.
+#[test]
+fn ref_local_pairs() {
+    for (name, source) in [
+        ("ref_read_good", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    const k = it.kind\n    show(it)\n    println(it.name)\n    s = mk()\n}\n"),
+        ("ref_after_good", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    show(it)\n    eat(take s)\n}\n"),
+        ("ref_loop_good", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    var i = 0\n    while i < 2 {\n        const it = item(s, 0)\n        show(it)\n        s = mk()\n        i = i + 1\n    }\n}\n"),
+        ("ref_tmp_idx_good", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const n: usize = 1\n    const it = item(s, n + 1)\n    show(it)\n}\n"),
+        ("ref_pending_shared_good", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    lend_two(s, s.count)\n    s = mk()\n}\nfn lend_two(s: Store, k: i64) {\n}\n"),
+        ("ref_write_live_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    s = mk()\n    println(\"{it.kind}\")\n}\n"),
+        ("ref_unselected_origin_bad", "fn first(a: String, b: String) -> ref String { a }\nfn show(x: String) { println(x) }\n\nfn main() {\n    const a = \"a\".to_string()\n    var b = \"b\".to_string()\n    const it = first(a, b)\n    b.clear()\n    show(it)\n}\n"),
+        ("ref_move_live_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    eat(take s)\n    show(it)\n}\n"),
+        ("ref_mut_lend_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    bump(mut s)\n    show(it)\n}\nfn bump(mut s: Store) {\n}\n"),
+        ("ref_loop_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    var i = 0\n    while i < 2 {\n        const it = item(s, 0)\n        s = mk()\n        show(it)\n        i = i + 1\n    }\n}\n"),
+        ("ref_callee_mut_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn grab(mut s: Store) -> ref Item { s.head }\nfn main() {\n    var s = mk()\n    const it = grab(mut s)\n    s = mk()\n    show(it)\n}\n"),
+        ("ref_pending_move_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    give(take s, s.count)\n}\nfn give(take s: Store, k: i64) {\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// A `ref` bound from a call lending a temporary (E0614), and one
+/// returned of a local (E0613), are refused.
+#[test]
+fn unfaithful_refs_are_refused() {
+    for (name, source) in [
+        ("ref_tmp_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(mk(), 0)\n    show(it)\n}\n"),
+        ("ref_callee_local_bad", "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn local() -> ref Item {\n    const s = mk()\n    s.head\n}\nfn main() {}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
     }
 }
 

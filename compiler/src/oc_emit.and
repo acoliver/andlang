@@ -13,7 +13,7 @@ import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_acce
 import self.og_values.{default_value}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_lower.{Lowered, included}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
 import self.oc_build.{Cx, build_fn}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
@@ -96,9 +96,6 @@ fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Acc
 /// descriptor (the temporaries after its locals) and entry PC.
 fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String) -> Result[(Descriptor, usize), String] {
     var d = descriptor(g, src, cx.i, b)?
-    if d.returns is .View(_, _, _) && !(g.sigs[cx.i].ret is .Str) {
-        return Err("oc: a function returning a `ref` (not yet)".to_string())
-    }
     const m = build_fn(g, src, b, mut cx)?
     for t in m.temps {
         d.locals.push(clone_ty(t))
@@ -167,11 +164,11 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
         .Again(_) => code.push(Node.Continue),
         .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
         .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) => names(op, open[..], mut code)?,
-        .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open.len()))), Sink.Test(labels[yes], labels[no]))),
+        .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open[..])?)), Sink.Test(labels[yes], labels[no]))),
         .Declare(s) => code.push(Node.Declare(s, next)),
         // A reservation is a shared hold (oc_build.flush).
         .Hold(h, m, a, _) => {
-            code.push(Node.Borrow(m, shifted(a, open.len()), next))
+            code.push(Node.Borrow(m, shifted(a, open[..])?, next))
             open.push(h)
         },
         .Release(h) => {
@@ -188,7 +185,7 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
             const e = expression(rv, base, open[..])?
             const sink = match d {
                 .Discard => Sink.Ignore(next),
-                .To(a) | .Init(a) => Sink.Store(shifted(a, open.len()), next),
+                .To(a) | .Init(a) => Sink.Store(shifted(a, open[..])?, next),
                 .Return => Sink.Give,
                 .Name(_) => return Err("oc: a view stored".to_string()),
                 .View(_) => Sink.BindView(next),
@@ -227,17 +224,27 @@ fn names(op: Op, open: [usize], mut code: List[Node]) -> Result[(), String] {
 }
 
 /// `a` seen from under `n` open holds.
-fn shifted(a: Access, n: usize) -> Access {
+fn shifted(a: Access, open: [usize]) -> Result[Access, String] {
     match a {
-        .Owner(p) => Access.Owner(clone_place(p)),
-        .Via(k, p) => Access.Via(k + n, clone_path(p)),
+        .Owner(p) => Ok(Access.Owner(clone_place(p))),
+        .Via(k, p) => match held_of(k) {
+            None => Ok(Access.Via(k + open.len(), clone_path(p))),
+            Some(h) => {
+                for j in 0..open.len() {
+                    if open[j] == h {
+                        return Ok(Access.Via(open.len() - 1 - j, clone_path(p)))
+                    }
+                }
+                Err("oc: a place reached through a released loan".to_string())
+            },
+        },
     }
 }
 
 fn expression(rv: Rv, base: usize, open: [usize]) -> Result[Expression, String] {
     match rv {
         .Use(v) => {
-            const a = atom(v, open.len())?
+            const a = atom(v, open)?
             Ok(Expression.Atom(a))
         },
         .Call(c, args) => {
@@ -255,10 +262,10 @@ fn expression(rv: Rv, base: usize, open: [usize]) -> Result[Expression, String] 
     }
 }
 
-fn atom(v: Value, n: usize) -> Result[Atom, String] {
+fn atom(v: Value, open: [usize]) -> Result[Atom, String] {
     match v {
         .Lit(t) => Ok(Atom.Lit(clone_value(t))),
-        .Copy(a) => Ok(Atom.CopyInt(shifted(a, n))),
+        .Copy(a) => Ok(Atom.CopyInt(shifted(a, open)?)),
         .Move(a) => match a {
             .Owner(p) => Ok(Atom.Move(clone_place(p))),
             .Via(_, _) => Err("oc: a move through a grant".to_string()),
@@ -268,22 +275,15 @@ fn atom(v: Value, n: usize) -> Result[Atom, String] {
 
 fn argument(a: Arg, open: [usize]) -> Result[Argument, String] {
     match a {
-        .Lend(x) => Ok(Argument.Lend(shifted(x, open.len()))),
-        .Held(h) => {
-            for j in 0..open.len() {
-                if open[j] == h {
-                    return Ok(Argument.Lend(Access.Via(open.len() - 1 - j, List.new())))
-                }
-            }
-            Err("oc: an argument held by a released loan".to_string())
-        },
+        .Lend(x) => Ok(Argument.Lend(shifted(x, open)?)),
+        .Held(h) => Ok(Argument.Lend(shifted(held(h, List.new()), open)?)),
         .Give(v) => match v {
             .Lit(t) => Ok(Argument.TakeLiteral(clone_value(t))),
             .Move(x) => match x {
                 .Owner(p) => Ok(Argument.TakeMove(clone_place(p))),
                 .Via(_, _) => Err("oc: a move through a grant".to_string()),
             },
-            .Copy(x) => Ok(Argument.TakeExpr(Expression.Atom(Atom.CopyInt(shifted(x, open.len()))))),
+            .Copy(x) => Ok(Argument.TakeExpr(Expression.Atom(Atom.CopyInt(shifted(x, open)?)))),
         },
     }
 }

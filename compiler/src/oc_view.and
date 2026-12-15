@@ -20,8 +20,9 @@ import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
-import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee}
-import self.oc_build.{Cx, Pend, add, place_access, view_call, stand}
+import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
+import self.oc_build.{Cx, add, place_access, view_call, stand}
+import self.oc_args.{Pend}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control}
 import self.oc_match.{shared_access}
@@ -123,7 +124,7 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
 /// and end in the region `u` is declared in, with nothing that leaves
 /// a region while it lasts (oc_flow refuses control flow under a held
 /// loan). It ends after the last statement that mentions `u` (end_views).
-fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     if cx.depths[u] != cx.scopes.len() {
         return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
     }
@@ -135,10 +136,12 @@ fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
     // A computed argument lives in a temporary the statement retires
     // ([own.drop]), so a view derived from it may not outlive the
     // statement (E0614). The result derives from every borrowed argument,
-    // so any one lent from a temporary is refused.
+    // so any one lent from a temporary is refused, except a value that
+    // owns no storage (a number, a plain record) where the result is a
+    // `ref` to a value that does: it cannot be inside the temporary.
     if rv is .Call(_, args) {
-        for x in args {
-            if x is .Lend(.Owner(q)) && q.slot >= cx.first_temp {
+        for k in 0..args.len() {
+            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, b, e, k) {
                 return Err("oc: a view a call returned that borrows a temporary".to_string())
             }
         }
@@ -152,8 +155,26 @@ fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
     Ok(())
 }
 
+/// Whether argument `k` of call `e` cannot hold what its `ref` result
+/// views: the argument owns no storage, and the referent does.
+fn beside(g: Globals, b: Body, e: Id[Expr], k: usize) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, _) => {
+            ref sig = g.sigs[f as usize]
+            if sig.ret is .Ref(r) {
+                if k < sig.params.len() {
+                    return !g.can_lend(sig.params[k].ty) && g.can_lend(g.tables.refs[r as usize].0)
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
 /// The loan holding the view name `u` has, if a call returned it.
-fn granted(cx: Cx, u: usize) -> usize? {
+pub fn granted(cx: Cx, u: usize) -> usize? {
     for o in cx.origins[u] {
         if o is .Grant(h) {
             return Some(h)
@@ -212,6 +233,23 @@ fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
 /// parameter `n`, lent shared by the caller (CallGraph `ReturnView`).
 pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    // `&p` (the tail `s.head` of a function returning `ref Item`): a part
+    // of a parameter, whose descriptor the validator checks it against.
+    if x.kind is .AddrOf(p, false) {
+        const (a, _) = place_access(g, src, b, cx, p)?
+        return match a {
+            .Via(n, fs) => {
+                if held_of(n) is Some(_) {
+                    return Err("oc: a `ref` returned of a view a call returned (not yet)".to_string())
+                }
+                add(mut cx, Op.ReturnView(n, clone_path(fs)))
+            },
+            .Owner(_) => Err("oc: a `ref` returned of other than a parameter".to_string()),
+        }
+    }
+    if !(x.ty is .Str) {
+        return Err("oc: a `ref` returned from this kind of expression (not yet)".to_string())
+    }
     const o = match x.kind {
         .Local(w) => {
             if !is_name(b, w) || cx.origins[w as usize].len() != 1 {
