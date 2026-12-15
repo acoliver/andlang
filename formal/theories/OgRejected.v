@@ -26,7 +26,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
   OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad
   OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad
-  OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad.
+  OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
+  OgElementLendBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -429,4 +430,8 @@ Proof. vm_compute. reflexivity. Qed.
    moved `v`. *)
 Example defer_write :
   only_at OgDeferWriteBad.g OgDeferWriteBad.own OgDeferWriteBad.ph OgDeferWriteBad.evidence 1 22 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The list `ks` is held for the lend of its element after it has moved. *)
+Example element_lend :
+  only_at OgElementLendBad.g OgElementLendBad.own OgElementLendBad.ph OgElementLendBad.evidence 1 18 = true.
 Proof. vm_compute. reflexivity. Qed.

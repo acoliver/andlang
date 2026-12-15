@@ -53,7 +53,7 @@ import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -699,6 +699,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                 computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?)?
             },
             .Borrow(e) if literal(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
+            .Borrow(e) if element_copy(g, src, f, b, e) => element_lend(g, src, mut f, b, e, mut lends, held_back || nested)?,
             _ => argument(g, src, mut f, b, a)?,
         }
         // The machine reserves every lent argument before it evaluates

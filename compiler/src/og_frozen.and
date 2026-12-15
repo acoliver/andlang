@@ -529,15 +529,30 @@ fn moved_anywhere(b: Body, u: u32) -> bool {
     false
 }
 
+/// Whether `u` is declared by a `let` without an initializer.
+fn declared_bare(b: Body, u: u32) -> bool {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Let(v, None) {
+                if v == u {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn inert(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(_) => true,
         // Not a `ref` binding, a name the graph would need to touch. The
         // graph does not see the index's read, so the local must never be
-        // moved, which is the only way the graph could find it unready.
+        // moved or declared without a value, the only ways the graph
+        // could find it unready.
         .Local(u) => {
-            if !(b.locals[u as usize].ty is .Int(_)) || b.locals[u as usize].kind is .Ref(_) || moved_anywhere(b, u) {
+            if !(b.locals[u as usize].ty is .Int(_)) || b.locals[u as usize].kind is .Ref(_) || moved_anywhere(b, u) || declared_bare(b, u) {
                 return false
             }
             for l in b.locals {

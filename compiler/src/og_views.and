@@ -21,7 +21,7 @@ import self.og_viewlist.{is_view_list}
 import self.og_flow.{Dest, deliver}
 import self.og_values.{literal_only, literal_value, default_value, put}
 import self.og_apart.{apart, hoist_ok}
-import self.og_match.{copy_into, extend}
+import self.og_match.{copy_into, copy_value, extend}
 
 /// Stores the value of `e` to `a` (`declared`: a local declared by this
 /// statement, holding nothing yet). Such a local takes a struct, tuple or
@@ -506,6 +506,41 @@ pub fn bare(mut f: Fn, mut code: List[Node]) -> Result[(), String] {
         return Err("a computed value lent in a test or a returned value".to_string())
     }
     Ok(())
+}
+
+/// Whether `e` is a copy element of a list, array or box whose shape is
+/// not the leaf the element stands for (`og_frozen.collapses`), so the
+/// leaf cannot be lent where the element is expected.
+pub fn element_copy(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str || x.ty is .Ref(_) || !g.ir_is_copy(src, x.ty) {
+        return false
+    }
+    match place_in(b, e) {
+        Some(p) => collapses(g, f, b, p) && !(shape(g, src, x.ty) is Ok(.Int(_))),
+        None => false,
+    }
+}
+
+/// Lends such an element (`element_copy`): the earlier lends and its list
+/// are held as child loans to the end of the call, as the source lends
+/// them; a copy of the element, read from the list under them, is lent.
+/// `after`: a `mut` or owned argument, or a nested call, came first.
+pub fn element_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut lends: List[Access], after: bool) -> Result[Argument, String] {
+    if f.nest != 1 || after {
+        return Err("an element of a struct type lent inside an expression or after a `mut` or owned argument".to_string())
+    }
+    const p = place_in(b, e).unwrap()
+    const (a, _) = faccess(g, src, f, b, p)?
+    while !lends.is_empty() {
+        f.pre.push(Pre.Hold(lends.remove(0)))
+    }
+    f.pre.push(Pre.Hold(clone_access(a)))
+    const t = shape(g, src, b.exprs.get(e).ty)?
+    const slot = fresh(mut f, clone_ty(t))
+    const value = copy_value(mut f, t, take a, true)
+    f.pre.push(Pre.Compute(slot, value))
+    Ok(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
 }
 
 /// A computed value lent to a borrowed parameter: a temporary computed by
