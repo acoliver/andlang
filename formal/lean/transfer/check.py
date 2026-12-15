@@ -54,8 +54,13 @@ Proof. exact {n}.verdict. Qed.
     return expected
 
 
-def run(name):
-    proc = subprocess.run(["lean", "-j1", "-s65536", "--run", name + ".lean"],
+def run(name, expected):
+    if expected not in ("true", "false"):
+        raise ValueError("not a Boolean verdict")
+    # Kernel reduction is a separate check from the interpreter run.
+    with Path(name + ".lean").open("a") as dest:
+        dest.write(f"theorem verdict : r_{name} () = {expected} := by rfl\n")
+    proc = subprocess.run(["lean", "-DwarningAsError=true", "-j1", "-s65536", "--run", name + ".lean"],
                           stdout=subprocess.PIPE, text=True, timeout=300)
     if proc.returncode or proc.stdout not in ("true\n", "false\n"):
         raise ValueError(f"Lean execution failed for {name}: {proc.stdout[:800]}")
@@ -71,11 +76,11 @@ def check(jobs):
     os.environ["LEAN_PATH"] = str(Path.cwd())
     subprocess.run(["lean", "-DwarningAsError=true", "-o", "Engine.olean", "Engine.lean"], check=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        actual = dict(zip(expected, pool.map(run, expected)))
+        actual = dict(zip(expected, pool.map(run, expected, expected.values())))
     if actual != expected:
         raise ValueError({k: (expected[k], v) for k, v in actual.items() if v != expected[k]})
     accepted = list(actual.values())[2:].count("true")
-    print(f"validate10 matched {len(actual)-2} Rocq verdicts "
+    print(f"Lean proved and executed validate10 against {len(actual)-2} Rocq verdicts "
           f"({accepted} accepted, {len(actual)-2-accepted} refused) and both join controls")
 
 

@@ -11,6 +11,7 @@ case "${1:-all}" in
     : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
     case "$ANDC" in /*) ;; *) echo "ANDC must be absolute" >&2; exit 2;; esac
     sh formal/z3/check.sh
+    python3 -B formal/z3/debit.py
     python3 -B formal/z3/test_byte_is.py
     python3 -B formal/z3/byte_is.py "$ANDC"
     python3 -B formal/z3/bytes_at.py "$ANDC"
@@ -26,6 +27,7 @@ case "${1:-all}" in
       lean --run Port.lean)
     make -C formal -j"${JOBS:-4}" dev
     sh formal/lean/cross.sh
+    python3 -B formal/lean/transfer/examples.py
     python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}"
     ;;
   all)

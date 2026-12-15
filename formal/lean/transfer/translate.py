@@ -89,6 +89,8 @@ def decl(d):
     if k == "decl:ind":
         if n in TYPES:
             return
+        if any(c["name"] == "ToArgument" for c in d["constructors"]):
+            print("mutual")
         if n.startswith("expression") and "Lend" + n[10:] not in CONS:
             print("mutual")
         params = d["argnames"]
@@ -101,6 +103,8 @@ def decl(d):
             if n == "tree" and c["name"] in ("Int", "Unit"):
                 args = ["(x_r_F " + ("r_z" if c["name"] == "Int" else "Unit") + ")"]
             print("  |", cn, ":", " → ".join(args + [app(ident(n), list(map(var,params)))]))
+        if any(c["name"] == "WantValue" for c in d["constructors"]):
+            print("end")
         if n.startswith("argument") and any(c["name"] == "TakeExpr" for c in d["constructors"]):
             print("end")
     elif k == "decl:type":
@@ -124,35 +128,56 @@ def decl(d):
         if t.get("name") == "iface" or (v["argnames"] and t["what"] != "type:arrow"):
             print(f"def {ident(n)} : {s} := {expr(v)}")
             return
+        result = t
+        for _ in v["argnames"]:
+            if result["what"] != "type:arrow":
+                print(f"def {ident(n)} : {s} := {expr(v)}")
+                return
+            result = result["right"]
         for name in v["argnames"]:
             par += f" ({var(name)} : {ty(t['left'])})"
             t = t["right"]
         body = expr(v["body"])
-        if n in ("args5", "eval5", "plain_e"):
+        if n in ("args5", "eval5", "args_with", "eval_ok", "plain_e"):
             for varname in (("g", "ifc") if n == "plain_e" else ("g",)):
                 old = re.search(r"x_r_" + varname + r"[0-9]*\b", par)[0]
                 body, par = (re.sub(old + r"\b", "x_r_"+varname, z) for z in (body, par))
-        if n not in ("eval5", "plain_e"):
+        if n in ("args5", "eval5", "args_with", "eval_ok", "plain_e"):
+            for name, normal in (("d", "d0"), ("args", "args"), ("a", "a")):
+                if name == "a" and n != "plain_e":
+                    continue
+                if name == "d" and n == "plain_e":
+                    continue
+                found = re.search(r"x_r_" + name + r"[0-9]*\b", body if n == "plain_e" or n in ("eval5", "eval_ok") and name == "args" else par)
+                if found:
+                    old = found[0]
+                    body, par = (re.sub(old + r"\b", "x_r_" + normal, z) for z in (body, par))
+            program = ty(d["type"]["left"])
+        if n not in ("eval5", "eval_ok", "plain_e"):
             print(f"def {ident(n)}{par} : {ty(t)} :=\n  {body}")
         # Specialise the two callbacks that visit nested TakeExpr nodes.
         # Expose the smaller expression to Lean's termination checker.
         global args5
-        if n == "args5":
-            args5 = (par[par.index(" (x_r_d0"):],body)
-        if n == "eval5":
+        if n in ("args5", "args_with"):
+            args5 = (par[par.index(" (x_r_d"):],body)
+        if n in ("eval5", "eval_ok"):
             callback = "(fun x_r_g' x_r_e' x_r_k' => (r_eval5 x_r_g x_r_d0 x_r_ls (List.cons x_r_l x_r_ss) x_r_g' x_r_e' x_r_k'))"
+            fn, helper, nested, levels = "r_eval5", "r_args5", "nestedArgs", "x_r_ls "
+            if n == "eval_ok":
+                fn, helper, nested, levels = "r_eval_ok", "r_args_with", "firstArgs", ""
+                callback = callback.replace("r_eval5", fn).replace("x_r_ls ", "")
             if body.count(callback) != 1:
-                raise ValueError("eval5 changed")
+                raise ValueError(f"{fn} changed")
             ps, inner = args5
-            inner = inner.replace("r_args5 x_r_ev", "nestedArgs prog").replace(
-                "x_r_ev x_r_g ", "r_eval5 prog x_r_d0 x_r_ls x_r_ss x_r_g ")
-            body = body.replace("r_args5 " + callback, "nestedArgs x_r_g")
+            inner = inner.replace(helper + " x_r_ev", nested + " prog").replace(
+                "x_r_ev x_r_g ", f"{fn} prog x_r_d0 {levels}x_r_ss x_r_g ")
+            body = body.replace(helper + " " + callback, nested + " x_r_g")
             print(f"""mutual
-def r_eval5{par} : Bool :=
+def {fn}{par} : Bool :=
   {body}
 termination_by sizeOf x_r_e
 decreasing_by simp_wf; omega
-def nestedArgs (prog : r_program){ps} : Bool :=
+def {nested} (prog : {program}){ps} : Bool :=
   {inner}
 termination_by sizeOf x_r_args
 decreasing_by all_goals simp_wf; omega
@@ -168,7 +193,7 @@ def r_plain_e{par} : Bool :=
   {body}
 termination_by sizeOf x_r_e
 decreasing_by simp_wf; omega
-def plainArgs (g : r_program) (i : r_iface) (xs : List {argument}) : Bool :=
+def plainArgs (g : {program}) (i : r_iface) (xs : List {argument}) : Bool :=
   match xs with
   | [] => true
   | .r_TakeExpr e :: rest => r_plain_e g i e && plainArgs g i rest

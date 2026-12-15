@@ -16,6 +16,8 @@ def main : IO Unit := do
     if let .axiomInfo _ := ci then throw (IO.userError s!"local axiom {n}")
     delta := delta.insert n ci
     if let .thmInfo _ := ci then goals := goals.push n
+  let eqs := goals.filter fun n => n.toString.startsWith "Machine.test_"
+  if eqs.size != 326 then throw (IO.userError s!"changed equation count {eqs.size}")
   let checked ← Lean.Environment.replay delta base
   let mut state : CollectAxioms.State := {}
   for n in goals do
@@ -25,6 +27,9 @@ def main : IO Unit := do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throw (IO.userError s!"unexpected assumption {ax}")
   for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
+      `Machine.test_Core1Examples_lookup_executes_0, `Machine.test_Core2Examples_push_len_executes_0,
+      `Machine.test_GraphJoin_branch_traces_0, `Machine.test_GraphJoin_branch_traces_1,
+      `Machine.test_GraphApply_Controls_callback_accepted_0, `Machine.test_GraphApply_Controls_callback_runs_0,
       `Validator.Join.distinctJobs, `Validator.Join.identicalJobs,
       `D028.Finite.exactCheck, `D028.Finite.forbiddenExact, `D028.Finite.cleanExact,
       `D028.Finite.Boundary.controls, `D028.Debit.implementation, `D028.Debit.refinement,
