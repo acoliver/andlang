@@ -419,6 +419,42 @@ fn views_of_temporaries_are_refused() {
     }
 }
 
+/// `for x in xs` over a list place (oc_each): the element is an alias of
+/// the list, whose name the head of every iteration uses, so a write,
+/// `mut` lend or move of the list in the body is rejected on the paths
+/// that loop again and allowed on those that leave (`break`). Compound
+/// assignment of integers evaluates the right side, then reads the place
+/// and stores, so a right side that moves the place is rejected. Each program is decided as `check` decides it.
+#[test]
+fn each_and_compound_pairs() {
+    for (name, source) in [
+        ("each_read_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        println(x)\n    }\n    xs.push(\"z\".to_string())\n}\n"),
+        ("each_write_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        xs.push(\"b\".to_string())\n    }\n}\n"),
+        ("each_lastuse_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        xs.push(\"b\".to_string())\n    }\n}\n"),
+        ("each_brk_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        xs.push(\"b\".to_string())\n        break\n    }\n}\n"),
+        ("each_move_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        eat(take xs)\n    }\n}\n"),
+        ("each_moved_src_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    eat(take xs)\n    for x in xs {\n        see(x)\n    }\n}\n"),
+        ("each_ints_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    var t = 0\n    for n in ns {\n        t = t + n\n        ns.len()\n    }\n    for (i, n) in ns.enumerate() {\n        t = t + i as! i64\n    }\n    println(\"{t}\")\n}\n"),
+        ("each_ints_write_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for n in ns {\n        ns.push(n)\n    }\n}\n"),
+        ("each_idx_write_bad", "fn main() {\n    var ns = List[i64].new()\n    ns.push(1)\n    for (i, n) in ns.enumerate() {\n        ns.push(i as! i64)\n        println(\"{n}\")\n    }\n}\n"),
+        ("each_view_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        const v = x.as_str()\n        xs.clear()\n        println(v)\n    }\n}\n"),
+        ("each_nested_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        for y in xs {\n            see(x)\n            see(y)\n        }\n    }\n    xs.clear()\n}\n"),
+        ("each_tmp_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in mk() {\n        see(x)\n    }\n}\n"),
+        ("each_param_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn show(xs: List[String]) {\n    for x in xs {\n        println(x)\n    }\n}\nfn main() { show(mk()) }\n"),
+        ("compound_loop_good", "fn main() {\n    var n = 0\n    for i in 0..4 {\n        n += i\n    }\n    var s = \"a\".to_string()\n    var k = 0\n    while k < 3 {\n        k += 1\n        s.push_str(\"x\")\n    }\n    println(\"{n} {k}\")\n}\n"),
+        ("compound_field_good", "struct C { n: i64, s: String }\nfn bump(mut c: C, k: i64) {\n    c.n += k\n    c.n -= 1\n}\nfn main() {\n    var c = C { n: 1, s: \"a\".to_string() }\n    bump(mut c, 3)\n    println(\"{c.n}\")\n}\n"),
+        ("compound_uninit_bad", "fn main() {\n    var n: i64\n    n += 1\n    println(\"{n}\")\n}\n"),
+        ("compound_self_take_bad", "fn main() {\n    var n = 1\n    n += take n\n}\n"),
+        ("compound_cond_take_bad", "fn main() {\n    var xs = List[i64].new()\n    var n = 0\n    for (i, x) in xs.enumerate() {\n        n += if i == 0 { take n } else { x }\n    }\n}\n"),
+        ("compound_moved_bad", "fn eat(take s: String) -> i64 { 1 }\nfn main() {\n    const s = \"a\".to_string()\n    var n = 0\n    n += eat(take s)\n    n += eat(take s)\n    println(\"{n}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.
@@ -467,7 +503,7 @@ fn unfaithful_jumps_are_refused() {
 /// A form the pilot does not build yet is refused with status 3.
 #[test]
 fn unbuilt_forms_are_refused() {
-    let out = oc("foreach", "fn main() {\n    const xs = List[i64].new()\n    for x in xs {\n        println(\"{x}\")\n    }\n}\n");
+    let out = oc("defer", "fn main() {\n    defer { println(\"a\") }\n}\n");
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));
 }

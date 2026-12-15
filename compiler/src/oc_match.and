@@ -31,7 +31,7 @@ import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope
 import self.oc_flow.{label, contents, clone_dest}
 
 /// How the bindings of a scrutinee receive its parts.
-copy enum Source {
+pub copy enum Source {
     /// A temporary the match owns: parts are moved out.
     Owned,
     /// An owned place: parts are borrowed under a watching name.
@@ -125,7 +125,7 @@ pub fn binds(p: Pat) -> bool {
 fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
     if !moves {
         if place_in(b, s) is Some(p) {
-            const (a, how) = matched_place(g, src, b, mut cx, p)?
+            const (a, how, _) = matched_place(g, src, b, mut cx, p)?
             read_whole(mut cx, clone_access(a))?
             return Ok((a, how))
         }
@@ -138,12 +138,12 @@ fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: 
 
 /// A matched place: an owned local's part is watched, a part of a
 /// parameter lent shared is not; a binding's part is matched as that.
-fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(Access, Source), String] {
+pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(Access, Source, Ty), String] {
     const root = match p.root {
         .Local(u) => u,
         _ => return Err("oc: a match of a static (not yet)".to_string()),
     }
-    const (a, _) = shared_access(g, src, b, mut cx, p)?
+    const (a, t) = shared_access(g, src, b, mut cx, p)?
     const how = match a {
         .Owner(_) => Source.Watched,
         .Via(_, _) => {
@@ -154,7 +154,7 @@ fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Res
             Source.Lent
         },
     }
-    Ok((a, how))
+    Ok((a, how, t))
 }
 
 /// The branch to `yes` or `no` on what pattern `p` of `base` inspects.
@@ -243,7 +243,7 @@ fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take part: A
     if how is .Watched {
         add(mut cx, Op.Watch(u as usize, clone_access(part)))?
     }
-    cx.aliases[u as usize] = Some(part)
+    cx.aliases[u as usize] = Some((part, false))
     Ok(())
 }
 
@@ -254,12 +254,24 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         .Local(u) => u,
         _ => return place_access(g, src, b, cx, p),
     }
-    const base = match cx.aliases[u as usize] {
-        Some(a) => clone_access(a),
+    const (base, whole) = match cx.aliases[u as usize] {
+        Some(a) => (clone_access(a.0), a.1),
         None => return place_access(g, src, b, cx, p),
     }
     add(mut cx, Op.Use(u as usize))?
     var ty = b.locals[u as usize].ty
+    // Every part of an element is the list it is in.
+    if whole {
+        for pr in p.path {
+            if pr is .Field(f) {
+                var ignored = List[Field].new()
+                ty = project(g, ty, f, mut ignored)?
+            } else {
+                return Err("oc: an indexed or dereferenced part of a pattern binding (not yet)".to_string())
+            }
+        }
+        return Ok((base, ty))
+    }
     var path = List[Field].new()
     for pr in p.path {
         match pr {
