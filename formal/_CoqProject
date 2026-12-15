@@ -360,6 +360,9 @@ theories/OgTempIs.v
 theories/OgTempIsBad.v
 theories/OgNestedPat.v
 theories/OgNestedPatBad.v
+theories/OgForMutParam.v
+theories/OgForMutParamBad.v
+theories/OgForMutFieldBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

@@ -6,13 +6,15 @@
 // cannot change at all, and a list of the function's own is watched by
 // a shared name from before the loop until it ends, touched at the head
 // of every iteration, so any write, `mut` lend or move of it in the body
-// is a conflict. Each head lends the list to a stand-in that decides
+// is a conflict; a list through a `mut` parameter is lent shared to a
+// child loan held around the whole loop, to the same effect. Each head lends the list to a stand-in that decides
 // whether there is another element.
 import self.ir.{Block, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.ast.{ParamMode}
-import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Boundary, Passing, Returns, Job, Place as GPlace}
+import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Boundary, Passing, Returns, Job, Mode, Place as GPlace}
+import self.og_shift.{shift_node}
 import self.og_types.{param_shape}
 import self.og_facts.{clone_access, clone_place}
 import self.og_frozen.{faccess, slot_of, frozen_place_in}
@@ -35,19 +37,32 @@ fn over_place(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, 
     const (acc, lt) = faccess(g, src, f, b, p)?
     const lent = stand_in(mut f, Descriptor { params: one(param_shape(g, src, ParamMode.Borrow, lt)?), returns: Returns.Owned(Tree.Int(())), locals: List.new() })
     var name: usize? = None
+    var loan: usize? = None
     if !frozen_place_in(g, f.i, b, f.frozen, p) {
-        const anchor = match acc {
-            .Owner(gp) => clone_place(gp),
-            .Via(_, _) => return Err("a `for` over a `mut` parameter's elements".to_string()),
+        match acc {
+            .Owner(gp) => {
+                const n = f.next_name
+                f.next_name += 1
+                const next = code.len() + 1
+                code.push(Node.Perform(Job.Watch(n, clone_place(gp), List.new()), next))
+                name = Some(n)
+            },
+            // No name can watch a parameter's place: a shared loan of it
+            // is held around the whole loop instead (as og_refs does).
+            .Via(_, _) => {
+                loan = Some(0)
+            },
         }
-        const n = f.next_name
-        f.next_name += 1
-        const next = code.len() + 1
-        code.push(Node.Perform(Job.Watch(n, anchor, List.new()), next))
-        name = Some(n)
     }
     if idx is Some(k) {
         store_fresh(k as usize, Expression.Atom(Atom.Lit(Tree.Int(0))), mut code)
+    }
+    // Taken after the index is declared: a slot declared in the loan's
+    // region would outlive it.
+    if loan is Some(_) {
+        const next = code.len() + 1
+        code.push(Node.Borrow(Mode.Shared, clone_access(acc), next))
+        loan = Some(code.len())
     }
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
@@ -66,6 +81,26 @@ fn over_place(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, 
     var test = List[Argument].new()
     test.push(Argument.Lend(clone_access(acc)))
     code[at] = Node.Eval(Expression.Call(lent, test), Sink.Test(at + 1, exit))
+    if loan is Some(start) {
+        end_loan(start, mut code)?
+    }
+    Ok(())
+}
+
+/// Ends the shared loan taken before a loop whose first node under it is
+/// at `start`: the nodes under it are renumbered past it (og_shift), then
+/// `EndChild` and `FallTo` leave its region.
+fn end_loan(start: usize, mut code: List[Node]) -> Result[(), String] {
+    for p in start..code.len() {
+        const n = std.mem.replace(mut code[p], Node.Continue)
+        code[p] = match shift_node(take n, 1) {
+            Some(x) => x,
+            None => return Err("a node in a `for` over a `mut` parameter's elements whose grant names cannot be renumbered".to_string()),
+        }
+    }
+    const at = code.len()
+    code.push(Node.EndChild(at + 1))
+    code.push(Node.FallTo(at + 2))
     Ok(())
 }
 

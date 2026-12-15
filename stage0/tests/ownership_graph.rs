@@ -136,6 +136,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_temp_is_bad", "OgTempIsBad", "false"),
     ("oracle/og_nested_pat", "OgNestedPat", "true"),
     ("oracle/og_nested_pat_bad", "OgNestedPatBad", "false"),
+    ("oracle/og_for_mut_param", "OgForMutParam", "true"),
+    ("oracle/og_for_mut_param_bad", "OgForMutParamBad", "false"),
+    ("oracle/og_for_mut_field_bad", "OgForMutFieldBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -315,12 +318,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "frozen_ref_index",
             "struct Item { a: i64, b: i64 }\n\nfn total(xs: [Item]) -> i64 {\n    var n: usize = 0\n    ref i = n\n    n = 1\n    ref it = xs[i]\n    it.a\n}\n\nfn main() {\n    var items = List[Item].new()\n    const item = Item { a: 1, b: 2 }\n    items.push(take item)\n    println(\"{total(items[..])}\")\n}\n",
             "a place indexed by a computed value",
-        ),
-        (
-            // A `mut` parameter cannot be watched by a name.
-            "for_each_mut_param",
-            "fn wipe(mut ds: List[i64]) -> i64 {\n    var t = 0\n    for x in ds {\n        t += x\n    }\n    ds.clear()\n    t\n}\n\nfn main() {\n    var ds = List[i64].new()\n    ds.push(1)\n    println(\"{wipe(mut ds)}\")\n}\n",
-            "a `for` over a `mut` parameter's elements",
         ),
         (
             // The return would end the loop's name before `ds.clear()` and

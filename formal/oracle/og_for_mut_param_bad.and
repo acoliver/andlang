@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgForMutParamBad.v: the body
+// of a `for` over a `mut` parameter's elements pushes to that list.
+// stage0, the self-hosted compiler (E0601), the candidate and Rocq's
+// validate10 reject it.
+struct Item { name: String, n: i64 }
+
+fn grow(mut xs: List[Item]) -> i64 {
+    var sum = 0
+    for it in xs {
+        sum += it.n
+        if sum < 10 {
+            xs.push(Item { name: "z".to_string(), n: 1 })
+        }
+    }
+    sum
+}
+
+fn main() {
+    var xs = List[Item].new()
+    xs.push(Item { name: "a".to_string(), n: 2 })
+    println("{grow(mut xs)}")
+}

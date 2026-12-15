@@ -255,15 +255,21 @@ These choices fix the shape of the candidate.
   value can be moved out of (not a list element, a box, a frozen view or
   a binding). A binding with a subpattern (`a @ p`) is refused.
 - `for x in xs` over the shared elements of a list, array or slice
-  place (`og_foreach`): `x` is frozen (below), a slot of its own. If
-  `xs` is reached through a shared parameter or a frozen local it cannot
-  change at all; otherwise it must be a place of the function's own,
-  watched by a shared name from before the loop, touched at each head
-  and ended when the loop ends (or before a return inside it), so any
-  write, `mut` lend or move of it in the body is a conflict. Each head
-  lends `xs` to a stand-in deciding whether there is another element; an
-  enumerated index is a counter. Loops over a `mut` parameter, `mut`
-  elements, temporaries, text and other iterators are refused, as is
+  place (`og_foreach`): `x` is frozen (below), a slot of its own. `xs`
+  is kept from changing in one of three ways. Reached through a shared
+  parameter or a frozen local, it cannot change at all. A place of the
+  function's own is watched by a shared name from before the loop,
+  touched at each head and ended when the loop ends (or before a return
+  inside it), so any write, `mut` lend or move of it in the body is a
+  conflict. No name can watch a place of a `mut` parameter, so such an
+  `xs` is lent shared to a child loan (`Borrow`) taken after the index
+  is declared and held around the whole loop, with the same effect for
+  it, its parts and the places containing it; the nodes under it are
+  renumbered past it (`og_shift`), and `EndChild` ends it after the loop
+  (a return leaves it as it unwinds). Each head lends `xs` to a stand-in
+  deciding whether there is another element; an enumerated index is a
+  counter. Loops over `mut` elements, temporaries, text and other
+  iterators are refused, as is
   `break` in them, and a `defer` inside a loop over a
   list of the function's own (a return would end the loop's name before
   the deferred jobs run).

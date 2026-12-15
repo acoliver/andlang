@@ -22,7 +22,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
   OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
-  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad.
+  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
+  OgForMutParamBad OgForMutFieldBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -340,4 +341,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* `n` is replaced while a nested binding views its `String`. *)
 Example nested_pat :
   only_at OgNestedPatBad.g OgNestedPatBad.own OgNestedPatBad.ph OgNestedPatBad.evidence 0 19 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The body pushes to the `mut` parameter whose elements the loop visits. *)
+Example for_mut_param :
+  only_at OgForMutParamBad.g OgForMutParamBad.own OgForMutParamBad.ph OgForMutParamBad.evidence 0 17 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The body replaces the `mut` parameter containing the iterated list. *)
+Example for_mut_field :
+  only_at OgForMutFieldBad.g OgForMutFieldBad.own OgForMutFieldBad.ph OgForMutFieldBad.evidence 0 15 = true.
 Proof. vm_compute. reflexivity. Qed.
