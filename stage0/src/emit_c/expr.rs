@@ -676,7 +676,9 @@ impl<'a> FnEmitter<'a> {
                 let def = &self.prog.enums[*eid as usize];
                 let tag = c_int_literal(def.variants[*v as usize].tag, def.tag_ty);
                 let ct = c_type(self.prog, e.ty).unwrap();
-                let init = if vals.is_empty() {
+                let init = if null_option(self.prog, *eid) {
+                    format!("({}){}", ct, null_init(vals.first().map(|x| x.1.as_str())))
+                } else if vals.is_empty() {
                     format!("({}){{ .tag = {} }}", ct, tag)
                 } else {
                     let fs: Vec<String> = vals.iter().map(|(i, c)| format!(".f{} = {}", i, c)).collect();

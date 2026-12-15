@@ -117,8 +117,7 @@ impl<'a> FnEmitter<'a> {
     fn variant_pat_code(&mut self, e: u32, v: u32, fs: &[(u32, Pat)], val: &str, fail: &str) -> bool {
         let def = &self.prog.enums[e as usize];
         let f = if def.variants.len() > 1 {
-            let tag = c_int_literal(def.variants[v as usize].tag, def.tag_ty);
-            self.pat_test(format!("{}.tag == {}", val, tag), fail)
+            self.pat_test(variant_test(self.prog, e, v, val), fail)
         } else {
             false
         };
@@ -456,6 +455,9 @@ impl<'a> FnEmitter<'a> {
         let Ty::Enum(e) = t else { unreachable!("option of a non-enum type") };
         let def = &self.prog.enums[e as usize];
         let ct = c_type(self.prog, t).unwrap();
+        if null_option(self.prog, e) {
+            return format!("({}){}", ct, null_init(v));
+        }
         match v {
             None => format!("({}){{ .tag = {} }}", ct, c_int_literal(def.variants[0].tag, def.tag_ty)),
             Some(v) => format!(

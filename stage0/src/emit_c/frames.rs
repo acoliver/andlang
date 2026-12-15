@@ -166,12 +166,10 @@ impl<'a> FnEmitter<'a> {
                     .collect();
                 variants.sort();
                 variants.dedup();
-                let def = &self.prog.enums[e as usize];
-                let tag_ty = def.tag_ty;
                 for (k, &v) in variants.iter().enumerate() {
-                    let tag = c_int_literal(def.variants[v as usize].tag, tag_ty);
+                    let test = variant_test(self.prog, e, v, lv);
                     let kw = if k == 0 { "if" } else { "} else if" };
-                    self.line(&format!("{} ({}.tag == {}) {{", kw, lv, tag));
+                    self.line(&format!("{} ({}) {{", kw, test));
                     self.indent += 1;
                     let nf = self.prog.enums[e as usize].variants[v as usize].fields.len() as u32;
                     for f in 0..nf {
