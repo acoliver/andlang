@@ -222,6 +222,14 @@ These choices fix the shape of the candidate.
   (`og_views.built_lend`). The source destroys the temporary at the end
   of the statement and the graph at the end of the block, so a call
   whose result borrows is refused, as for a literal temporary.
+- A test (an `if` or `while` condition, a conjunct of an `is` chain, an
+  integer `match` scrutinee) whose work holds child loans for a computed
+  lent argument: a test cannot end loans after it, so the integer value
+  is stored to a fresh temporary declared outside the loans, the loans
+  end, and the test reads the temporary (`og_flow.settle`). The loans
+  are earlier arguments of the call the value comes from, whose borrows
+  the source ends when that call returns, and an integer holds none of
+  them.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
