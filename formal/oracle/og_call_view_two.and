@@ -1,0 +1,38 @@
+// `andlang og` lowers this into formal/theories/OgCallViewTwo.v: the view
+// `second(a, b)` of two borrowed parameters lent to `tag_of`: `b` is
+// held as a child loan through the call and `a` lent as the argument,
+// renamed past the loan. stage0, the self-hosted compiler, the candidate
+// and Rocq's validate10 accept it.
+struct Node {
+    tag: i64,
+    name: String,
+}
+
+struct Pool {
+    head: Node,
+    nodes: List[Node],
+    extra: List[i64],
+}
+
+fn tag_of(n: Node) -> i64 {
+    n.tag + n.name.len() as! i64
+}
+
+fn second(a: Pool, b: Pool) -> ref Node {
+    b.head
+}
+
+fn both(a: Pool, b: Pool) -> i64 {
+    tag_of(second(a, b))
+}
+
+fn pool(t: i64) -> Pool {
+    const head = Node { tag: t, name: "h".to_string() }
+    Pool { head, nodes: List[Node].new(), extra: List[i64].new() }
+}
+
+fn main() {
+    const p = pool(1)
+    const q = pool(2)
+    println("{both(p, q)}")
+}

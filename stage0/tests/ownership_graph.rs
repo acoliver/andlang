@@ -203,6 +203,12 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_text_iter_bad", "OgTextIterBad", "false"),
     ("oracle/og_static_text", "OgStaticText", "true"),
     ("oracle/og_static_text_bad", "OgStaticTextBad", "false"),
+    ("oracle/og_slice_bounds", "OgSliceBounds", "true"),
+    ("oracle/og_slice_bounds_bad", "OgSliceBoundsBad", "false"),
+    ("oracle/og_call_view", "OgCallView", "true"),
+    ("oracle/og_call_view_bad", "OgCallViewBad", "false"),
+    ("oracle/og_call_view_two", "OgCallViewTwo", "true"),
+    ("oracle/og_call_view_hold_bad", "OgCallViewHoldBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -761,6 +767,21 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "generic_static_text",
             "enum Tagged[T] {\n    Named(ref(static) str, T),\n}\n\nfn make(s: String) -> Tagged[usize] {\n    .Named(\"size\", s.len())\n}\n\nfn escape() -> Tagged[usize] {\n    const s = \"abc\".to_string()\n    make(s)\n}\n\nfn main() {\n    const tag = escape()\n    if tag is .Named(_, n) {\n        println(\"{n}\")\n    }\n}\n",
             "which is scoped",
+        ),
+        (
+            // The view's origins would be held only through the call, whose
+            // result may keep it.
+            "call_view_scoped",
+            "struct Node {\n    tag: i64,\n}\n\nstruct Pool {\n    head: Node,\n}\n\nfn pick(p: Pool) -> ref Node {\n    p.head\n}\n\nfn first(n: Node) -> ref i64 {\n    n.tag\n}\n\nfn main() {\n    const p = Pool { head: Node { tag: 7 } }\n    println(\"{first(pick(p))}\")\n}\n",
+            "a call's view lent to a call whose result borrows",
+        ),
+        (
+            // A view from a trait call whose implementation takes `self`
+            // `mut` where the trait's is shared: the skipped inner call
+            // must match its resolved function's modes (og_adapt.matched).
+            "call_view_receiver_mode",
+            "struct Node {\n    tag: i64,\n}\n\nstruct Pool {\n    head: Node,\n}\n\ntrait Head {\n    fn head(self) -> ref Node\n}\n\nimpl Head for Pool {\n    fn head(mut self) -> ref Node {\n        self.head\n    }\n}\n\nfn tag_of(n: Node) -> i64 {\n    n.tag\n}\n\nfn main() {\n    var p = Pool { head: Node { tag: 7 } }\n    const t = tag_of(p.head())\n    println(\"{t}\")\n}\n",
+            "this kind of expression",
         ),
         (
             // Another part would be computed after the graph ends the view.

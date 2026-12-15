@@ -57,6 +57,7 @@ import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
 import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, read_target, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
+import self.og_slice.{place_view, view_lend}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
 pub struct Lowered {
@@ -688,9 +689,9 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     var held_back = false
     for a in args {
         var arg = match a {
-            .Borrow(e) if b.exprs.get(e).ty is .Str && temp_text(b, e) is None => str_lend(g, src, mut f, b, e)?,
+            .Borrow(e) if b.exprs.get(e).ty is .Str && temp_text(b, e) is None && !place_view(g, src, f, b, e) => str_lend(g, src, mut f, b, e)?,
             .Take(e) if built_value(b, e) || copied_value(g, src, b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len(), nested)?,
-            .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
+            .Borrow(e) if lent_place(b, e) is None && !literal_only(b, e) => {
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a
                 // temporary under them, and lend it (og_views.flush). After
@@ -704,9 +705,13 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                     f.pre.push(Pre.Hold(clone_access(acc)))
                 }
                 lends = List.new()
-                computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?, args[..], g.is_scoped_in(src, g.sigs[callee as usize].ret))?
+                if place_view(g, src, f, b, e) {
+                    view_lend(g, src, mut f, b, callee, e)?
+                } else {
+                    computed(g, src, mut f, b, lent_value(g, src, b, callee, e)?, args[..], g.is_scoped_in(src, g.sigs[callee as usize].ret))?
+                }
             },
-            .Borrow(e) if literal(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
+            .Borrow(e) if literal_only(b, e) => literal_arg(g, src, mut f, b, callee, e)?,
             .Borrow(e) if element_copy(g, src, f, b, e) => element_lend(g, src, mut f, b, e, mut lends, held_back || nested)?,
             .Borrow(e) if held_back && !nested && copy_hoist(g, src, f, b, callee, e, args[..], out.len()) => copy_lend(g, src, mut f, b, e)?,
             _ => argument(g, src, mut f, b, a)?,
@@ -736,12 +741,6 @@ fn literal_arg(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, e: Id[
         return Err("a temporary lent to a call whose result borrows".to_string())
     }
     temporary(g, src, mut f, b, e)
-}
-
-/// A literal, or a value built only from literals (og_values), lent as a
-/// temporary stored before the node (og_views.temporary).
-fn literal(b: Body, e: Id[Expr]) -> bool {
-    literal_only(b, e)
 }
 
 fn argument(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg) -> Result[Argument, String] {

@@ -46,6 +46,9 @@ LOCATIONS = {
     "runOgOwnIndexBad": ("own_index", 0, 11),
     "runOgTextIterBad": ("text_iter", 0, 16),
     "runOgStaticTextBad": ("static_text", 1, 16),
+    "runOgSliceBoundsBad": ("slice_bounds", 1, 29),
+    "runOgCallViewBad": ("call_view", 2, 24),
+    "runOgCallViewHoldBad": ("call_view_hold", 3, 28),
 }
 
 
@@ -53,6 +56,14 @@ LOCATIONS = {
 # Still require their refusal and exact failing node.
 NEGATIVE_ONLY = {
     "runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad", "runOgHoistLogicBad",
+}
+
+
+# The two-origin view controls have different upstream stems. Use the
+# same pairing for manifest checks and isolated kernel replay.
+POSITIVE = {
+    name: ("runOgCallViewTwo" if name == "runOgCallViewHoldBad" else name.removesuffix("Bad"))
+    for name in LOCATIONS if name not in NEGATIVE_ONLY
 }
 
 
@@ -81,8 +92,8 @@ Proof. exact {n}.verdict. Qed.
 """)
     if len(expected) < 3 or set(list(expected.values())[2:]) != {"true", "false"}:
         raise ValueError("need both positive and negative graph controls")
-    for name in LOCATIONS.keys() - NEGATIVE_ONLY:
-        if expected.get(name.removesuffix("Bad")) != "true":
+    for name, counterpart in POSITIVE.items():
+        if expected.get(counterpart) != "true":
             raise ValueError(f"missing positive counterpart for {name}")
     source.append('Extraction "trial.json" ' + " ".join(expected) + ".\n")
     source.append("From Core0 Require OgRejected.\n")
@@ -111,7 +122,7 @@ def run(name, expected):
                           stdout=subprocess.PIPE, text=True, timeout=300)
     if proc.returncode or proc.stdout not in ("true\n", "false\n"):
         raise ValueError(f"Lean execution failed for {name}: {proc.stdout[:800]}")
-    if name in LOCATIONS or name + "Bad" in LOCATIONS:
+    if name in LOCATIONS or name in POSITIVE.values():
         subprocess.run(["lean", "-j1", "-s65536", "-o", name + ".olean", name + ".lean"],
                        check=True, timeout=300)
         subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected],
