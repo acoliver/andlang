@@ -25,7 +25,8 @@ import std.process.{Command}
 import std.process
 import std.path
 import std.fs
-import self.og_lower.{lower_program, census}
+import self.og_lower.{lower_program}
+import self.og_census.{census}
 import self.og_graph.{Request}
 import self.og_evidence.{evidence, validate10}
 import self.og_rocq

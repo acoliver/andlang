@@ -178,6 +178,7 @@ import self.facts.{facts_command}
 import self.og_graph
 import self.og_types
 import self.og_lower
+import self.og_census
 import self.og_rocq
 import self.og_facts
 import self.og_scope

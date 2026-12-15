@@ -1,0 +1,79 @@
+// Call numbering shared by the ownership graph and its diagnostic census.
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Node}
+import self.og_types.{descriptor}
+import self.og_lower.{new_fn, lower_one}
+
+/// Whether function `i` is lowered: a concrete user function with a body.
+fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
+    ref f = g.fns[i]
+    bodies[i] is Some(_) && !g.is_std(f.decl.file) && f.generics.is_empty() && f.inst is None
+}
+
+pub fn number_functions(g: Globals, bodies: List[Body?], mut index: List[usize?], mut order: List[usize]) {
+    for i in 0..g.fns.len() {
+        if included(g, bodies, i) {
+            index.push(Some(order.len()))
+            order.push(i)
+        } else {
+            index.push(None)
+        }
+    }
+}
+
+/// Probe bodies independently. Keep the production call indices, but
+/// discard partial code, loans, names and stand-ins even on failure.
+/// A successful probe says nothing about validation or admission.
+pub fn census(g: Globals, src: Sources, bodies: List[Body?]) {
+    var index = List[usize?].new()
+    var order = List[usize].new()
+    number_functions(g, bodies, mut index, mut order)
+    var counts = List[(String, usize)].new()
+    for i in 0..bodies.len() {
+        ref info = g.fns[i]
+        const file = info.decl.file
+        const group = if g.module_label(src, file).as_str().starts_with("std:") { "std" } else { "user" }
+        const status = if bodies[i] is Some(b) {
+            if info.inst is Some(_) {
+                "instance".to_string()
+            } else if !info.generics.is_empty() {
+                "template".to_string()
+            } else if descriptor(g, src, i, b) is Err(why) {
+                // The first step of lower_one can refuse the signature
+                // or locals before we pay for a fresh program context.
+                "blocked: {why}"
+            } else {
+                var f = new_fn(g, bodies, take index, order)
+                f.i = i
+                var code = List[Node].new()
+                const probe = lower_one(g, src, mut f, b, mut code)
+                index = std.mem.replace(mut f.index, List.new())
+                match probe {
+                    Ok(_) => "lowered".to_string(),
+                    Err(why) => "blocked: {why}",
+                }
+            }
+        } else {
+            "no body".to_string()
+        }
+        const mode = if included(g, bodies, i) { "graph" } else { "outside" }
+        println("body\t{group}\t{mode}\t{i}\t{src.paths[file as usize]}\t{g.fn_ir_name(src, i)}\t{status}")
+        record(mut counts, "{group}\t{mode}\t{status}")
+    }
+    counts.sort_by((a, b) => b.1.cmp(a.1))
+    for item in counts {
+        println("count\t{item.1}\t{item.0}")
+    }
+    println("total\t{bodies.len()}")
+}
+
+fn record(mut counts: List[(String, usize)], take key: String) {
+    for i in 0..counts.len() {
+        if counts[i].0 == key {
+            counts[i].1 += 1
+            return
+        }
+    }
+    counts.push((take key, 1))
+}
