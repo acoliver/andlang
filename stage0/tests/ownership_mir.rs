@@ -195,10 +195,60 @@ fn holds_end_and_names_return() {
     );
 }
 
+/// Control flow (oc_flow): moves and reinitialisations across branches,
+/// loops, `break`, `continue`, `return`, `&&` and `||`. Each program is
+/// decided, as `check` decides it: a `bad` one is rejected by both, a
+/// `good` one accepted by both.
+#[test]
+fn control_flow_pairs() {
+    for (name, source) in [
+        ("if_move_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    const c = 1\n    if c > 0 {\n        eat(take s)\n    }\n    eat(take s)\n}\n"),
+        ("if_move_good", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    const c = 1\n    if c > 0 {\n        eat(take s)\n    } else {\n        eat(take s)\n    }\n}\n"),
+        ("loop_move_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    var i = 0\n    while i < 3 {\n        eat(take s)\n        i = i + 1\n    }\n}\n"),
+        ("loop_move_good", "fn eat(take s: String) {}\nfn main() {\n    var i = 0\n    while i < 3 {\n        const s = \"a\".to_string()\n        eat(take s)\n        i = i + 1\n    }\n}\n"),
+        ("break_move_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        break\n    }\n    eat(take s)\n}\n"),
+        ("break_move_good", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        break\n    }\n}\n"),
+        ("cont_skip_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..3 {\n        eat(take s)\n        if i == 1 {\n            continue\n        }\n        s = \"b\".to_string()\n    }\n}\n"),
+        ("cont_move_good", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    for i in 0..3 {\n        if i == 1 {\n            continue\n        }\n        eat(take s)\n        break\n    }\n}\n"),
+        ("nested_break_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var i = 0\n    while i < 3 {\n        {\n            eat(take s)\n            if i > 1 {\n                break\n            }\n        }\n        s = \"b\".to_string()\n        i = i + 1\n    }\n    eat(take s)\n}\n"),
+        ("nested_break_good", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var i = 0\n    while i < 3 {\n        {\n            eat(take s)\n            s = \"c\".to_string()\n            if i > 1 {\n                break\n            }\n        }\n        i = i + 1\n    }\n    eat(take s)\n}\n"),
+        ("inner_loop_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    for i in 0..2 {\n        for j in 0..2 {\n            eat(take s)\n            break\n        }\n    }\n}\n"),
+        ("reinit_good", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..3 {\n        eat(take s)\n        s = \"b\".to_string()\n    }\n    eat(take s)\n}\n"),
+        ("logic_bad", "fn eat(take s: String) -> bool { true }\nfn main() {\n    const s = \"a\".to_string()\n    const c = 1\n    if c > 0 && eat(take s) {\n        println(\"{c}\")\n    }\n    eat(take s)\n}\n"),
+        ("or_cond_bad", "fn eat(take s: String) -> bool { true }\nfn main() {\n    const s = \"a\".to_string()\n    var i = 0\n    while i < 1 || eat(take s) {\n        i = i + 1\n    }\n}\n"),
+        ("ret_loop_good", "fn eat(take s: String) {}\nfn f() -> i64 {\n    var i = 0\n    loop {\n        const s = \"a\".to_string()\n        if i > 2 {\n            eat(take s)\n            return i\n        }\n        i = i + 1\n    }\n}\nfn main() {\n    println(\"{f()}\")\n}\n"),
+        ("dead_ret_good", "fn f(c: i64) -> i64 {\n    if c > 0 {\n        return 1\n    } else {\n        return 2\n    }\n}\nfn g() -> i64 {\n    var i = 0\n    loop {\n        if i > 3 {\n            return i\n        }\n        i = i + 1\n    }\n}\nfn main() {\n    println(\"{f(1)}\")\n    println(\"{g()}\")\n}\n"),
+        ("ifval_good", "fn main() {\n    const c = 2\n    const n = if c > 1 { c + 1 } else { 0 }\n    var t = 0\n    for i in 0..n {\n        t = t + i\n    }\n    println(\"{t}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Jumps the graph cannot follow faithfully are refused (status 3): one
+/// in a `while` condition, which the source evaluates outside the loop
+/// but the graph inside its region, and source code no path reaches,
+/// which the graph would never check. Each program is rejected by the
+/// self-hosted `check`.
+#[test]
+fn unfaithful_jumps_are_refused() {
+    for (name, source) in [
+        ("cond_break_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { break }; false } {}\n        return\n    }\n    eat(take s)\n}\n"),
+        ("cond_cont_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { continue }; false } {}\n        return\n    }\n}\n"),
+        ("dead_bad", "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A form the pilot does not build yet is refused with status 3.
 #[test]
 fn unbuilt_forms_are_refused() {
-    let out = oc("loop", "fn main() {\n    var i = 0\n    while i < 3 {\n        i = i + 1\n    }\n}\n");
+    let out = oc("foreach", "fn main() {\n    const xs = List[i64].new()\n    for x in xs {\n        println(\"{x}\")\n    }\n}\n");
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));
 }

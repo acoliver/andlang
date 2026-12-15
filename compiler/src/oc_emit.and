@@ -7,9 +7,9 @@
 
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
-import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode}
+import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
 import self.og_types.{shape, descriptor}
-import self.og_facts.{clone_ty, clone_place, clone_path, clone_value}
+import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
 import self.og_values.{default_value}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_lower.{Lowered, included}
@@ -44,14 +44,15 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     var cx = Cx {
         i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(),
     }
     var functions = List[(Descriptor, usize)].new()
+    var recv = List[(usize, Access, usize)].new()
     const base = order.len()
     for i in order {
         if bodies[i] is Some(b) {
             cx.i = i
-            var d = function(g, src, b, mut cx, base, mut code, mut dump)
+            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut dump)
             match take d {
                 Ok(pair) => functions.push(take pair),
                 Err(why) => return Err("{why} (in function {i})"),
@@ -67,10 +68,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
         functions.push((take d, code.len()))
         code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
     }
-    var receive = List[(Access, usize)?].new()
-    for _ in 0..code.len() {
-        receive.push(None)
-    }
+    var receive = receive_table(code.len(), take recv)
     const result = shape(g, src, g.sigs[main as usize].ret)?
     Ok(Lowered { program: Program { functions, code, receive }, result })
 }
@@ -80,9 +78,23 @@ fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && !f.generics.is_empty() && f.inst is None
 }
 
+/// For each PC, the slot and continuation of the loop region opened there.
+fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Access, usize)?] {
+    var receive = List[(Access, usize)?].new()
+    for _ in 0..n {
+        receive.push(None)
+    }
+    var rest = take recv
+    while !rest.is_empty() {
+        const (pc, a, q) = rest.remove(0)
+        receive[pc] = Some((a, q))
+    }
+    receive
+}
+
 /// Function `cx.i`: its MIR emitted at the end of `code`, with its
 /// descriptor (the temporaries after its locals) and entry PC.
-fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut dump: String) -> Result[(Descriptor, usize), String] {
+fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String) -> Result[(Descriptor, usize), String] {
     var d = descriptor(g, src, cx.i, b)?
     if d.returns is .View(_, _, _) {
         return Err("oc: a function returning a view (not yet)".to_string())
@@ -93,22 +105,31 @@ fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code
     }
     const text = mir_text(g, src, m)
     dump.push_str(text.as_str())
-    const entry = emit_fn(m, base, mut code)?
+    const entry = emit_fn(m, base, mut code, mut recv)?
     Ok((take d, entry))
 }
 
-fn emit_fn(m: MFn, base: usize, mut code: List[Node]) -> Result[usize, String] {
+/// The graph of `m` at the end of `code`, entering at a block that
+/// declares its temporaries. Labels are placed first, from the number of
+/// nodes each operation emits, so every jump is known when emitted. A
+/// loop's region names, for its breaks, its unit slot and exit (`recv`).
+fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
     const entry = code.len()
     code.push(Node.Open(Boundary.Block, entry + 1))
-    for k in 0..m.temps.len() {
-        const at = code.len()
-        code.push(Node.Declare(m.first_temp + k, at + 1))
+    var labels = List[usize].new()
+    var pc = code.len()
+    for op in m.ops {
+        if op is .Label(n) {
+            while labels.len() <= n {
+                labels.push(0)
+            }
+            labels[n] = pc
+        }
+        pc += node_count(op)
     }
     var open = List[usize].new()
-    for blk in m.blocks {
-        for op in blk.ops {
-            emit_op(op, base, mut open, mut code)?
-        }
+    for op in m.ops {
+        emit_op(op, base, labels[..], mut open, mut code, mut recv)?
     }
     if !open.is_empty() {
         return Err("oc: a hold open at the end of a function".to_string())
@@ -116,9 +137,36 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node]) -> Result[usize, String] {
     Ok(entry)
 }
 
-fn emit_op(op: Op, base: usize, mut open: List[usize], mut code: List[Node]) -> Result[(), String] {
-    const next = code.len() + 1
+fn node_count(op: Op) -> usize {
     match op {
+        .Label(_) => 0,
+        .Release(_) => 2,
+        _ => 1,
+    }
+}
+
+fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
+    const next = code.len() + 1
+    // A held loan is a region of its own: only branches inside it, which
+    // leave no region, may come before its release.
+    const leaves = op is .Open(_) || op is .Fall(_) || op is .Again || op is .Break
+    if leaves && !open.is_empty() {
+        return Err("oc: a region entered or left while a loan is held".to_string())
+    }
+    match op {
+        .Label(_) => {},
+        .Open(r) => match r {
+            .Block => code.push(Node.Open(Boundary.Block, next)),
+            .Loop(slot, exit) => {
+                const head = code.len()
+                recv.push((head, Access.Owner(GPlace { slot, path: List.new() }), labels[exit]))
+                code.push(Node.Open(Boundary.Iter(head, head), next))
+            },
+        },
+        .Fall(l) => code.push(Node.FallTo(labels[l])),
+        .Again => code.push(Node.Continue),
+        .Break => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
+        .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open.len()))), Sink.Test(labels[yes], labels[no]))),
         .Declare(s) => code.push(Node.Declare(s, next)),
         .Hold(h, m, a, reserve) => {
             if reserve {
@@ -218,13 +266,11 @@ pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
     ref name = d.name.name
     const idx = m.index
     var out = "fn {idx} {name}\n".to_string()
-    for blk in m.blocks {
-        for op in blk.ops {
-            const line = op_text(op)
-            out.push_str("  ")
-            out.push_str(line.as_str())
-            out.push_str("\n")
-        }
+    for op in m.ops {
+        const line = op_text(op)
+        out.push_str(if op is .Label(_) { "" } else { "  " })
+        out.push_str(line.as_str())
+        out.push_str("\n")
     }
     out
 }
@@ -239,6 +285,18 @@ fn op_text(op: Op) -> String {
             "{kind} #{h} {mode} {at}".to_string()
         },
         .Release(h) => "release #{h}".to_string(),
+        .Open(r) => match r {
+            .Block => "open block".to_string(),
+            .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
+        },
+        .Fall(l) => "fall L{l}".to_string(),
+        .Again => "again".to_string(),
+        .Break => "break".to_string(),
+        .Branch(a, yes, no) => {
+            const t = access_text(a)
+            "branch {t} L{yes} L{no}".to_string()
+        },
+        .Label(l) => "L{l}:".to_string(),
         .Assign(d, rv) => {
             const to = match d {
                 .Discard => "_".to_string(),

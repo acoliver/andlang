@@ -55,9 +55,20 @@ pub enum Dest {
     Return,
 }
 
-/// One ownership operation.
+/// A region of the function: a block, whose storage it retires when left,
+/// or a loop's body, which `Again` reopens and `Break` leaves; a break
+/// writes unit to the loop's slot and goes to the loop's exit label.
+pub enum Region {
+    Block,
+    Loop(usize, usize),
+}
+
+/// One ownership operation. Control is explicit: the operations form a
+/// control-flow graph laid out in order, its blocks starting at labels.
+/// `Return`, `Fall`, `Again`, `Break` and `Branch` end their block; the
+/// next block is reached only through its label.
 pub enum Op {
-    /// The storage of a local or temporary slot begins; the function's
+    /// The storage of a local or temporary slot begins; the innermost
     /// region retires it.
     Declare(usize),
     /// Loan `n` of a place in this mode begins and lasts until `Release`.
@@ -66,24 +77,29 @@ pub enum Op {
     Hold(usize, Mode, Access, bool),
     Release(usize),
     Assign(Dest, Rv),
+    /// A region begins; it lasts until control leaves it.
+    Open(Region),
+    /// Leave the innermost region, running its cleanup, then go to the
+    /// label.
+    Fall(usize),
+    /// Leave every region up to the innermost loop's and start its body
+    /// again.
+    Again,
+    /// Leave every region up to and including the innermost loop's.
+    Break,
+    /// Go to the first label if the integer leaf is nonzero, otherwise to
+    /// the second. Both are reachable as far as ownership is concerned.
+    Branch(Access, usize, usize),
+    /// The start of a block.
+    Label(usize),
 }
 
-pub enum Term {
-    /// The last operation gave the function's result.
-    Returned,
-}
-
-pub struct MBlock {
-    pub ops: List[Op]
-    pub term: Term
-}
-
-/// One function: its source index, its blocks (entry first) and the
-/// shapes of the temporaries it adds after its locals, all declared at
-/// its entry.
+/// One function: its source index, its operations, and the shapes of the
+/// temporaries it adds after its locals, each declared where the
+/// innermost region it was made in begins.
 pub struct MFn {
     pub index: usize
     pub first_temp: usize
-    pub blocks: List[MBlock]
+    pub ops: List[Op]
     pub temps: List[Tree[()]]
 }
