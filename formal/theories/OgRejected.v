@@ -29,7 +29,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
   OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
-  OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad.
+  OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -478,4 +478,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `p` has ended, but `q`, bound from a part of it, still views `a`. *)
 Example unused_derived :
   only_at OgUnusedDerivedBad.g OgUnusedDerivedBad.own OgUnusedDerivedBad.ph OgUnusedDerivedBad.evidence 0 25 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A `for` over boxes clears the list while lending a box's contents. *)
+Example box_contents :
+  only_at OgBoxContentsBad.g OgBoxContentsBad.own OgBoxContentsBad.ph OgBoxContentsBad.evidence 1 23 = true.
 Proof. vm_compute. reflexivity. Qed.

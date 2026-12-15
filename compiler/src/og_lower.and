@@ -47,14 +47,14 @@ import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist}
 import self.og_adapt.{adapted, matched}
-import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses, deref_addr}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, read_target, fresh, store_value, str_lend, built_value, built_arg, copied_value, element_copy, element_lend, copy_lend}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -590,6 +590,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
             operator(g, src, mut f, b, one, List.new())
         },
         .Local(_) | .Field(_, _) | .Index(_, _) => read(g, src, mut f, b, e, consuming),
+        .Deref(_) if deref_addr(b, e) is Some(_) => read(g, src, mut f, b, e, consuming),
         .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => match literal_value(g, src, b, e)? {
             Some(v) => Ok(Expression.Atom(Atom.Lit(v))),
             None => Err("a struct, tuple or variant built from values that are not literals".to_string()),
@@ -607,7 +608,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
 
 /// A read of the place `e` names.
 fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
-    const p = match place_in(b, e) {
+    const p = match read_target(g, src, b, e)? {
         Some(p) => p,
         None => return view_read(g, src, mut f, b, e),
     }

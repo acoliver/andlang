@@ -199,6 +199,11 @@ These choices fix the shape of the candidate.
   arguments (`og_views.lend_arg`). The element's own type must still
   have a shape. A built-in result admitted by this stand-in path is
   never a view (a `str`, slice or `ref` result is refused by its shape).
+- `*&p`, as a method returning a view of a part of its receiver
+  (`Box.get`) is elaborated, is the place `p` itself: lent as that place
+  (`og_frozen.deref_addr`), and read as it when its value is a copy; a
+  move out of it is refused (`og_views.read_target`). A box's contents
+  so lent are the leaf the box stands for, as an element is.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

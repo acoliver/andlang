@@ -408,6 +408,8 @@ theories/OgElementBuiltinBad.v
 theories/OgUnusedBinding.v
 theories/OgUnusedBindingBad.v
 theories/OgUnusedDerivedBad.v
+theories/OgBoxContents.v
+theories/OgBoxContentsBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
