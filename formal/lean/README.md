@@ -42,8 +42,8 @@ establish semantic equivalence.
 | --- | --- | --- |
 | theories/Syntax.v | Port.lean rewrites 14 selected declarations into Pilot/Loans.lean, including path overlap, intent, access and loan resolution | Ownership.lean reproves the prefix criterion, symmetry, shared and exclusive loan cases, conflict and sibling behavior. The full typed store and runtime relation remain in Rocq. |
 | pilot/ByteIsCore.v, SameBytesCore.v, BytesAtCore.v | Five compiler-exported code objects, 56 blocks including both contract helpers, become Pilot/Generated.lean | Machine.lean is a manual port of the executable fragment in Fragment.v. Lexer.lean and Recursive.lean reason directly about generated code. No source-to-Core or machine equivalence theorem. |
-| pilot/ObservedCalls.v | 60 result statements for 20 calls become Lean theorems checked by reduction | Covers both result predicates as well as bodies. Entry-count observations are excluded. The bytes_at loop still needs a general proof. |
-| Ownership graph fixtures | Cross.lean reads constructor trees. Rocq separately evaluates ready_treeb over evidence and main rows. The script diffs ordered PC and slot readiness lists. | At b265d98, 170 graphs, 5,759 rows and 27,550 slot checks agreed. Only readiness is compared. For full validate10 verdicts see the [Rocq extraction experiment](https://github.com/acoliver/andlang/pull/230). |
+| pilot/ObservedCalls.v | 60 result statements for 20 calls become Lean theorems checked by reduction | Covers both result predicates as well as bodies. Entry-count observations are excluded. The bytes_at loop is proved separately in Body.lean and Entry.lean. |
+| Ownership graph fixtures | Cross.lean reads constructor trees. Rocq separately evaluates ready_treeb over evidence and main rows. The script diffs ordered PC and slot readiness lists. | At cebaa8cf, 177 graphs, 6,072 rows and 29,172 slot checks agreed. Only readiness is compared. For full validate10 verdicts see the [Rocq extraction experiment](https://github.com/acoliver/andlang/pull/230). |
 
 Port.lean accepts a restricted grammar and checks inventories. It consumes
 Rocq data and statements, never tactic scripts or unchecked proof terms.
@@ -74,6 +74,15 @@ on proof repair before taking on another dependency.
   A separate mutation skips the second byte of a two-byte pattern, turning
   a mismatch into a false match. This models the depth budget in Fragment.v,
   with no claim about instruction counts or LLVM performance.
+* Boundary.lean proves the observable cases at the first recursive call
+  and a decreasing measure for the remaining suffix. Window.lean links
+  the generated postcondition to same_bytes, proves it is exact and rules
+  out conflicting accepted results. Body.lean proves the outer loop by
+  induction on remaining bytes with a suffix invariant. Entry.lean covers
+  both modes, all budgets, precondition failure and the original bound
+  of 24 + 4 times the pattern length + 15 times (length + 1). The proof
+  uses a source length below 2^64 and an in-range sum of start and pattern
+  length, equivalent to the original guard for valid lengths.
 * Move.lean proves a successful partial move blocks immediate reuse and
   preserves disjoint fields. Graph.lean connects validation to an independent
   step relation. For arbitrary tables and reachable states, acceptance implies
@@ -103,11 +112,10 @@ and Classical.choice. Review that difference against Rocq policy. Reject
 new assumptions, including sorryAx. Recheck the replay API and run the
 failure controls when upgrading the pin.
 
-One Linux run on b265d98 replayed 778 declarations including 418 theorem
-constants (many are automatically generated). The three allowed assumptions
-were observed. A clean snapshot run including replay took about 45 s.
-Fresh exports and interpreter observations were checked on 8a35923. This is a small slice. Timing it against the complete Rocq
-build would exaggerate any performance benefit.
+On cebaa8cf, the Linux replay checked 837 declarations including 441
+theorem constants (many are automatically generated). The three allowed
+assumptions were observed. The fresh exports and interpreter observations
+matched. These are counts inside Lean, not counts of migrated Rocq proofs.
 
 ## Paired Qwen 4 35B A3B trial
 

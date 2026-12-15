@@ -25,6 +25,9 @@ def main : IO Unit := do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throw (IO.userError s!"unexpected assumption {ax}")
   for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
+      `Pilot.exactClause, `Pilot.clauseAll, `Pilot.bodyExact, `Pilot.Boundary.correct,
+      `Pilot.Window.correct, `Pilot.Window.rejects, `Pilot.Window.predicate,
+      `Pilot.Window.determined, `Pilot.Window.ensures,
       `Pilot.Ownership.Fact.moveSafety, `Pilot.Ownership.overlaps_prefix,
       `Pilot.sameFull, `Pilot.sameRejects, `Pilot.skipMutation,
       `Pilot.bodyAll, `Pilot.determination, `Pilot.ensuresOnReturn, `Pilot.guardedAdd,
