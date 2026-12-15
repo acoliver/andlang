@@ -253,6 +253,17 @@ These choices fix the shape of the candidate.
   local other than such a parameter follows the frozen and watched `ref`
   local rules (`og_frozen`, `og_refs`), and is refused where they do not
   apply.
+- A call's owned result passed to a `take` parameter before a lent
+  argument, as in `self.zonk(src, clone_pat(p), ft)`: the machine
+  reserves every lend of a node before it evaluates the node's owned
+  arguments, so the call is computed first into a fresh temporary under
+  holds of the shared arguments before it, as the source computes it,
+  and the node moves the temporary (`og_hoist.owned_first`). Only where
+  work before the node keeps source order (at a node's top, or in a call
+  the expression evaluates first), and not after a `mut` lend or a move
+  of a place in the same call, whose loan or move would then come after
+  the computed call (literals and calls already computed first are
+  allowed).
 - Raw pointers and host bindings: a raw pointer is a copy scalar
   (`og_types.shape_in`), and a foreign declaration of one of the
   runtime's functions, by its symbol and number of parameters in the
@@ -572,8 +583,8 @@ These choices fix the shape of the candidate.
   later parts of a struct, tuple or variant being built. A literal lent to a borrowed parameter,
   or a struct, tuple or variant built only from literals, gets a
   temporary slot stored before the node, also after a `mut` or moved
-  argument and inside an expression (a lend after a nested call stays
-  refused): it reads nothing, so storing it early changes no ownership
+  argument and inside an expression (a lend after a nested call is
+  refused unless that call is computed first, below): it reads nothing, so storing it early changes no ownership
   fact. The
   source destroys it at the end of the statement and the graph at the
   end of the block, so it is refused when the call's result borrows. A
@@ -588,8 +599,9 @@ These choices fix the shape of the candidate.
   operands and conversions, as in `!above(count(p, lim(p)), 3)`,
   `og_hoist.heads`), whose work before the node then comes first as
   in the source (as the lowering refuses a lend after a nested call
-  and computes an operator's call before its later lent operands; a
-  relaxation of either must revisit this), after no `mut`, moved or
+  unless it computes that call first, and computes an operator's call
+  before its later lent operands; a relaxation of either must revisit
+  this), after no `mut`, moved or
   computed owned
   argument (literals are allowed), except after `mut` arguments that
   nothing the value runs could reach, and no owned one

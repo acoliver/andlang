@@ -5,8 +5,12 @@
 
 import self.ir.{Expr, CallArg}
 import self.body.{Body}
+import self.globals.{Globals, Sources}
 import self.og_graph.{Atom, Access, Expression, Argument, Place as GPlace}
-import self.og_lower.{Fn}
+import self.og_lower.{Fn, Pre}
+import self.og_facts.{clone_access}
+import self.og_types.{shape}
+import self.og_views.{fresh}
 
 /// The `match` or `if` value `e` evaluates before anything else, if any
 /// other than `e` itself: through the first argument of a call, the
@@ -34,9 +38,9 @@ fn first_eval(b: Body, e: Id[Expr]) -> Id[Expr]? {
 /// operand themselves, og_logic). Work a call among them does before the
 /// node (a computed lend, og_lower.call) runs before anything else `e`
 /// evaluates, as the source runs it, given that the lowering refuses a
-/// lend after a nested call (og_lower.call, og_views.intrinsic) and
-/// sequences an operator's call before its later lent operands
-/// (og_ops.operator).
+/// lend after a nested call unless it computes that call first
+/// (og_lower.call, `owned_first`; og_views.intrinsic) and sequences an
+/// operator's call before its later lent operands (og_ops.operator).
 pub fn heads(b: Body, e: Id[Expr]) -> List[Id[Expr]] {
     var out = List[Id[Expr]].new()
     var at: Id[Expr]? = Some(e)
@@ -99,4 +103,39 @@ pub fn hoisted_value(f: Fn, e: Id[Expr]) -> Expression? {
 pub fn hoisted_take(f: Fn, e: Id[Expr]) -> Argument? {
     const gp = hoisted(f, e)?
     Some(Argument.TakeMove(gp))
+}
+
+/// Whether an argument after position `at` of a call is lent.
+pub fn lent_after(args: [CallArg], at: usize) -> bool {
+    for k in (at + 1)..args.len() {
+        if !(args[k] is .Take(_)) {
+            return true
+        }
+    }
+    false
+}
+
+/// `arg`, a call's owned result passed as argument `a` before a lent
+/// argument: the machine would reserve that lend before the call runs, so
+/// the call is computed first into a fresh temporary, after the shared
+/// lends before it (`lends`, then held as child loans, og_views.flush),
+/// as the source computes it, and the temporary is moved. Only before
+/// the node's own `mut` or owned arguments, and only where work before
+/// the node keeps source order (og_lower.call).
+pub fn owned_first(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg, take arg: Argument, mut lends: List[Access]) -> Result[Argument, String] {
+    const e = match a {
+        .Take(e) => e,
+        _ => return Err("an owned argument that is not passed by `take`".to_string()),
+    }
+    const value = match take arg {
+        .TakeExpr(v) => v,
+        _ => return Err("an owned argument that is not a call".to_string()),
+    }
+    for acc in lends {
+        f.pre.push(Pre.Hold(clone_access(acc)))
+    }
+    lends = List.new()
+    const slot = fresh(mut f, shape(g, src, b.exprs.get(e).ty)?)
+    f.pre.push(Pre.Compute(slot, value))
+    Ok(Argument.TakeMove(GPlace { slot, path: List.new() }))
 }

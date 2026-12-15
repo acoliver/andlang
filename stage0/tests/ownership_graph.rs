@@ -222,6 +222,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_head_lend_bad", "OgHeadLendBad", "false"),
     ("oracle/og_ref_param", "OgRefParam", "true"),
     ("oracle/og_ref_param_bad", "OgRefParamBad", "false"),
+    ("oracle/og_owned_first", "OgOwnedFirst", "true"),
+    ("oracle/og_owned_first_bad", "OgOwnedFirstBad", "false"),
+    ("oracle/og_owned_second_bad", "OgOwnedSecondBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -831,12 +834,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "drop",
             "struct D { n: i64 }\n\nimpl Drop for D {\n    fn drop(mut self) {}\n}\n\nfn main() {\n    const d = D { n: 1 }\n}\n",
             "which has a destructor",
-        ),
-        // A lend after a nested call would be reserved before the call runs.
-        (
-            "order",
-            "fn change(mut x: i64) -> i64 {\n    x = 2\n    1\n}\n\nfn consume(take n: i64, x: i64) {}\n\nfn main() {\n    var x: i64 = 0\n    consume(change(mut x), x)\n}\n",
-            "a lent argument after a nested call",
         ),
         // A scoped struct is a borrow; the graph would let it escape as owned.
         (
