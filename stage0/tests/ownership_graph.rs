@@ -165,6 +165,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_store_held_bad", "OgStoreHeldBad", "false"),
     ("oracle/og_element_write_bad", "OgElementWriteBad", "false"),
     ("oracle/og_defer_write_bad", "OgDeferWriteBad", "false"),
+    ("oracle/og_element_lend", "OgElementLend", "true"),
+    ("oracle/og_element_lend_bad", "OgElementLendBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -635,6 +637,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "hoist_unnamed_lend",
             "struct Item { n: i64, name: String }\n\nfn wipe(mut s: String) -> i64 {\n    s.clear()\n    0\n}\n\nfn record(text: str, mut out: List[Item], take it: Item) {\n    println(text)\n    out.push(take it)\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var kept = List[Item].new()\n    record(s.as_str(), mut kept, Item { n: wipe(mut s), name: \"b\".to_string() })\n}\n",
             "a built value that computes, passed after a lent or owned argument",
+        ),
+        (
+            // The graph does not read an index, so an index local declared
+            // without a value would never be found unready (E0510).
+            "uninit_index",
+            "copy struct Key { a: i64, b: i64 }\n\nfn total(k: Key, extra: i64) -> i64 {\n    k.a + k.b + extra\n}\n\nfn main() {\n    var ks = List[Key].new()\n    ks.push(Key { a: 1, b: 2 })\n    var i: usize\n    const s = total(ks[i], 1)\n    println(\"{s}\")\n}\n",
+            "a place indexed by a computed value",
         ),
         (
             // Another part would be computed after the graph ends the view.

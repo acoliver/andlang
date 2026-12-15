@@ -389,6 +389,8 @@ theories/OgStoreHeld.v
 theories/OgStoreHeldBad.v
 theories/OgElementWriteBad.v
 theories/OgDeferWriteBad.v
+theories/OgElementLend.v
+theories/OgElementLendBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

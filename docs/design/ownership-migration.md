@@ -137,7 +137,11 @@ These choices fix the shape of the candidate.
   element computes the value into a temporary, then reads the list,
   which must hold a value after the value is computed, then stores the
   value to it (`og_lower.element_assign`); a deferred one reads the list
-  when it runs (`og_defer`). The graph does not evaluate the index, so it
+  when it runs (`og_defer`). A copy element whose shape is not the
+  integer leaf it stands for, lent to a borrowed parameter, is copied into a temporary under a child loan
+  holding its list (and the earlier lends) to the end of the call, and
+  the temporary is lent (`og_views.element_lend`); after a `mut`, moved
+  or nested owned argument, or inside an expression, it is refused. The graph does not evaluate the index, so it
   must be inert (below); other computed indices and moves out of
   elements or boxes are refused, as is a call where an index of one
   argument reads a local another argument lends `mut` or moves (E0601,
@@ -326,7 +330,8 @@ These choices fix the shape of the candidate.
   shared parameter's list, array or box, one slot per parameter and
   element type, whatever the index, as long as each index of such a
   place is inert: an integer literal, an integer local that is not a
-  `ref` binding and that the function never moves with `take`, in a
+  `ref` binding, that the function never moves with `take` and never
+  declares without a value, in a
   function with no closure, an integer field or inert-indexed element
   of a shared or `mut` parameter that is not a view (a `str`, or a
   slice other than a shared parameter), or arithmetic and integer
