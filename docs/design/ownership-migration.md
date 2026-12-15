@@ -169,8 +169,17 @@ These choices fix the shape of the candidate.
   operator is a branch. `a` is stored to a fresh temporary, a test of it
   skips or runs `b` in a region of its own storing over it, and the
   paths join. A name `a` uses last ends before `b` runs; one used by `b`
-  or by the `if`'s blocks stays. Inside other expressions, and as a
-  `while` condition, such an operator is still refused.
+  or by the `if`'s blocks stays. As a `while` condition it is lowered
+  the same way at the loop's head, each iteration, keeping live every
+  name the condition or the body uses, since the next iteration tests
+  the condition again. The condition is inside the loop's region but
+  not its body, so a `break` or `continue` in it (naming an enclosing
+  loop, which the graph's jumps cannot reach) is refused, as is a view
+  it adds to a list that outlives the loop; a `while` condition chain
+  binding names (`x is Some(s) && ..`) is refused. Names declared inside
+  the condition are kept with the rest, which can reject a view of a
+  local the condition declares. Inside other expressions such an
+  operator is still refused.
 - A struct, tuple or variant built from values that are not all
   literals and passed to a `take` parameter: a fresh temporary, declared
   with each variant's tag and every other part a default, then each

@@ -485,7 +485,7 @@ pub fn loop_names(mut f: Fn, b: Body, c: Id[Expr]?, body: Id[Block]) -> List[u32
 pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
-    var test = expr(g, src, mut f, b, c, true)?
+    var test = while_test(g, src, mut f, b, c, body, mut code)?
     bare(mut f, mut code)?
     const at = code.len()
     code.push(Node.Continue)
@@ -500,6 +500,34 @@ pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, c: Id[E
     code.push(Node.FallTo(exit + 1))
     code[at] = Node.Eval(take test, Sink.Test(at + 1, exit))
     Ok(())
+}
+
+/// A `while` condition `c`: an effectful `&&` or `||` goes through a
+/// temporary (`logic_temp`), keeping live every name the condition or
+/// the body uses, as the next iteration tests `c` again. The condition
+/// is inside the loop's region but not its body: a `break` or `continue`
+/// in it names an enclosing loop, which the graph's jumps (to the
+/// innermost region) cannot reach, so a barrier on `f.loops` refuses
+/// them and counts the loop's depth (og_viewlist). A chain binding names
+/// for the body (`x is Some(s) && ..`) is refused: delivering it as a
+/// value ends its names before the right operand and the body.
+fn while_test(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[Expression, String] {
+    if !effectful_logic(b, c) {
+        return expr(g, src, mut f, b, c, true)
+    }
+    if bound_chain(b, c) {
+        return Err("a `while` condition binding names".to_string())
+    }
+    var keep = List[u32].new()
+    block_uses(b, body, mut keep)
+    expr_uses(b, c, mut keep)
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: None, step: None })
+    const r = logic_temp(g, src, mut f, b, c, keep[..], mut code)
+    const _ = f.loops.pop()
+    match r? {
+        Some(t) => Ok(Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() })))),
+        None => Err("a `while` condition that always leaves".to_string()),
+    }
 }
 
 /// `for v in lo..hi { body }`: `v` starts at `lo` and `hi` is kept in a

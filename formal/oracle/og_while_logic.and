@@ -1,0 +1,42 @@
+// `andlang og` lowers this into formal/theories/OgWhileLogic.v: `while`
+// conditions that are `&&` or `||` with calls in their operands. Each
+// head stores the first operand in a temporary and runs the second only
+// when it does not decide, keeping live every name the condition or the
+// body uses. stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+fn is_digit(c: u8) -> bool {
+    c >= b'0' && c <= b'9'
+}
+
+fn digits_end(s: str, from: usize) -> usize {
+    var i = from
+    while i < s.len() && is_digit(s.byte_at(i)) {
+        i += 1
+    }
+    i
+}
+
+fn find(xs: [i64], o: i64) -> usize {
+    var i: usize = 0
+    while i < xs.len() && xs[i] < o {
+        i += 1
+    }
+    i
+}
+
+fn skip(mut xs: List[i64], limit: i64) -> i64 {
+    var n = 0
+    while xs.len() > 0 && (n < 1 || xs.len() > 1 && n < limit) {
+        const _ = xs.pop()
+        n += 1
+    }
+    n
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(5)
+    const d = digits_end("12ab", 0)
+    println("{d} {find(xs[..], 3)} {skip(mut xs, 9)}")
+}

@@ -142,6 +142,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_field_index", "OgFieldIndex", "true"),
     ("oracle/og_field_index_bad", "OgFieldIndexBad", "false"),
     ("oracle/og_guard_self_bad", "OgGuardSelfBad", "false"),
+    ("oracle/og_while_logic", "OgWhileLogic", "true"),
+    ("oracle/og_while_logic_bad", "OgWhileLogicBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -575,6 +577,27 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "sibling_mut_field_index",
             "struct At { item: usize }\n\nfn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn set(mut at: At, mut xs: List[i64]) {\n    update(mut at.item, mut xs[at.item])\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var at = At { item: 0 }\n    set(mut at, mut xs)\n    println(\"{xs[0]}\")\n}\n",
             "an index reading a local another argument lends `mut` or moves",
+        ),
+        (
+            // A `while` condition's binding `s` must stay through `wipe` and the
+            // body; a value-delivered chain would end it first.
+            "while_binding_chain",
+            "enum Item { Text(String), Gone }\n\nfn wipe(mut it: Item) -> bool {\n    it = Item.Gone\n    true\n}\n\nfn observe(s: String) {\n    println(\"{s}\")\n}\n\nfn main() {\n    var it = Item.Text(\"abc\".to_string())\n    while it is .Text(s) && wipe(mut it) {\n        observe(s)\n    }\n}\n",
+            "a `while` condition binding names",
+        ),
+        (
+            // The `continue` in the condition names the outer loop; the graph's
+            // jump would reach the inner one.
+            "while_cond_continue",
+            "fn ready(n: i64) -> bool {\n    n < 3\n}\n\nfn main() {\n    var n = 0\n    var done = 0\n    while n < 5 {\n        n += 1\n        while ready(n) && {\n            if n == 1 {\n                continue\n            }\n            true\n        } {\n            done += 1\n            break\n        }\n    }\n    println(\"{done}\")\n}\n",
+            "a `continue` to a loop other than the innermost",
+        ),
+        (
+            // The condition runs every iteration; the view added there to `vs`,
+            // which outlives the loop, would be rebound.
+            "while_cond_view_list",
+            "fn more(n: i64) -> bool {\n    n < 2\n}\n\nfn main() {\n    var a = \"ab\".to_string()\n    var vs = List[str].new()\n    var n = 0\n    while more(n) && {\n        vs.push(a.as_str())\n        n += 1\n        true\n    } {\n        n += 1\n    }\n    println(\"{vs.len()}\")\n}\n",
+            "a view added to a list of views in a loop the list outlives",
         ),
         (
             // Another part would be computed after the graph ends the view.

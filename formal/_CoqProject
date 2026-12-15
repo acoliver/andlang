@@ -366,6 +366,8 @@ theories/OgForMutFieldBad.v
 theories/OgFieldIndex.v
 theories/OgFieldIndexBad.v
 theories/OgGuardSelfBad.v
+theories/OgWhileLogic.v
+theories/OgWhileLogicBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

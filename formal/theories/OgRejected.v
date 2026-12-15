@@ -23,7 +23,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
   OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
   OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
-  OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad.
+  OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
+  OgWhileLogicBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -357,4 +358,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A failed guard moved `key` to a `take self` receiver; the next arm reads it. *)
 Example guard_self :
   only_at OgGuardSelfBad.g OgGuardSelfBad.own OgGuardSelfBad.ph OgGuardSelfBad.evidence 0 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The body pushes to `xs` while the `while` condition's view `v` of it is live. *)
+Example while_logic :
+  only_at OgWhileLogicBad.g OgWhileLogicBad.own OgWhileLogicBad.ph OgWhileLogicBad.evidence 0 22 = true.
 Proof. vm_compute. reflexivity. Qed.
