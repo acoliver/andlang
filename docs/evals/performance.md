@@ -2,7 +2,7 @@
 
 ## Goal
 
-G2: **match Rust** by the first public release (0.9). Geometric mean of Andlang/Rust time ratios
+G2: **match Rust** by the broader adoption milestone (0.9). Geometric mean of Andlang/Rust time ratios
 within 1.05×, with no benchmark worse than 1.25×. C is the reference for
 "what the hardware can do".
 
@@ -115,7 +115,7 @@ Targeted tests for costs specific to Andlang's design decisions:
 | v0.1 | self-hosted, C output at `-O2` | ≤ 1.5×, no benchmark > 3× |
 | v0.3 | LLVM | ≤ 1.25×, no benchmark > 2× |
 | v0.5 | LLVM + SIMD | group E ≤ 1.1× Rust |
-| 0.9 (first public release) | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× (groups A–F) |
+| 0.9 (broader adoption milestone) | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× (groups A–F) |
 
 Any regression of more than 3% geomean between releases needs an
 explanation in the release notes.

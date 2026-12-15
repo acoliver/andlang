@@ -34,7 +34,7 @@ wins unless the decision record says otherwise.
 - No stack unwinding. Panics abort. Errors are values.
 - Release builds specialize where measurements justify the cost (D022).
   Track actual cross-module body imports.
-- Target for the first public release (0.9): geometric mean within 5% of idiomatic Rust on the
+- Target for the broader adoption milestone (0.9): geometric mean within 5% of idiomatic Rust on the
   benchmark suite in [`../evals/performance.md`](../evals/performance.md),
   with no single benchmark worse than 1.25×.
 
