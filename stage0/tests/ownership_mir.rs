@@ -778,6 +778,60 @@ fn var_view_unions_never_validate() {
     }
 }
 
+/// Conditions whose `is` tests bind (`it is .Name(s) && s.len() > 0`),
+/// in an `if`, as a value or as a `match` guard, built as jumps: each
+/// test commits its bindings where it succeeds, the later conjuncts and
+/// the block see them, and a failing guard leaves its arm for the next
+/// arm's test. Each program is decided as `check` decides it.
+#[test]
+fn binding_condition_pairs() {
+    for (name, source) in [
+        ("ic_chain_good", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && s.len() > 0 {\n        println(s)\n    } else {\n        println(\"no\")\n    }\n    wipe(mut it)\n}\n"),
+        ("ic_chain_bad_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && wipe(mut it) {\n        println(s)\n    }\n}\n"),
+        ("ic_guard_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"x\".to_string())\n    match it {\n        .Name(s) if wipe(mut it) => println(s),\n        _ => {},\n    }\n}\n"),
+        ("ic_guard_good", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Num(5)\n    const k = match it {\n        .Num(n) if big(n) => n,\n        .Name(s) if s.len() > 1 => 2,\n        _ => 0,\n    }\n    wipe(mut it)\n    println(\"{k}\")\n}\n"),
+        ("ic_guard_wild_good", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var k = 3\n    const it = It.Num(5)\n    const r = match it {\n        _ if k > 2 => 1,\n        .Num(n) => n,\n        _ => 0,\n    }\n    println(\"{r}\")\n}\n"),
+        ("ic_later_conj_good", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && s.len() > 0 && { wipe(mut it); true } {\n        println(\"y\")\n    }\n    println(\"{it is .Empty}\")\n}\n"),
+        ("ic_moved_after_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && s.len() > 0 {\n        eat(take it)\n        println(s)\n    }\n}\n"),
+        ("ic_or_good", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Num(5)\n    if it is .Num(n) && big(n) || it is .Empty {\n        println(\"y\")\n    }\n    wipe(mut it)\n}\n"),
+        ("ic_value_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    const has = it is .Name(s) && wipe(mut it) && s.len() == 2\n}\n"),
+        ("ic_value_good", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    const has = it is .Name(s) && s.len() == 2\n    wipe(mut it)\n    println(\"{has}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// A guard that moves the scrutinee and fails, then an arm that moves it
+/// again: `check` accepts it and the program frees the value twice (#217).
+/// The MIR rejects it.
+#[test]
+fn failing_guard_move_is_rejected() {
+    let out = oc("ic_guard_move_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match it {\n        _ if { eat(take it); false } => {},\n        _ => eat(take it),\n    }\n}\n");
+    assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The source starts every arm from the scrutinee's state, whatever an
+/// earlier guard did, and checks a body after its guard's outcomes join.
+/// The MIR reaches each arm from both states and refuses a guard that
+/// binds; these programs, each rejected by `check`, never validate.
+#[test]
+fn guard_flow_never_validates() {
+    for (name, source) in [
+        ("ic_ref_assign_guard", "fn main() {\n    var n: i64\n    match 1 {\n        _ if { n = 1; false } => {},\n        _ => println(\"{n}\"),\n    }\n}\n"),
+        ("ic_ref_guard_assign_join", "fn main() {\n    var n: i64\n    match 1 {\n        1 if true && { n = 1; true } => println(\"{n}\"),\n        _ => {},\n    }\n}\n"),
+        ("ic_ref_guard_bind_join", "enum It { Name(String), Empty }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match 1 {\n        1 if true && it is .Name(s) => println(s),\n        _ => {},\n    }\n}\n"),
+        ("ic_ref_restore", "fn eat(take s: String) {}\nfn main() {\n    var x = \"old\".to_string()\n    eat(take x)\n    match 1 {\n        _ if { x = \"new\".to_string(); false } => {},\n        _ => println(x),\n    }\n}\n"),
+        ("ic_ref_restore_after", "fn eat(take s: String) {}\nfn main() {\n    var x = \"old\".to_string()\n    eat(take x)\n    match 1 {\n        k if { x = \"new\".to_string(); k > 5 } => {},\n        _ => {},\n    }\n    println(x)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert!(out.status.code() == Some(3) || verdict(&out) == "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.
@@ -826,7 +880,10 @@ fn unfaithful_jumps_are_refused() {
 /// A form the pilot does not build yet is refused with status 3.
 #[test]
 fn unbuilt_forms_are_refused() {
-    let out = oc("guard", "fn main() {\n    const n = 1\n    match n {\n        k if k > 0 => {},\n        _ => {},\n    }\n}\n");
+    let out = oc(
+        "or_pattern",
+        "fn main() {\n    const n = 1\n    match n {\n        1 | 2 => {},\n        _ => {},\n    }\n}\n",
+    );
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));
 }

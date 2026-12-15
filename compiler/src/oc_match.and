@@ -14,8 +14,10 @@
 //
 // The graph keeps no tags, so both outcomes of every test are explored.
 // The last arm is not tested: the source checked that the arms cover
-// every value. Guards, nested refutable patterns, or-patterns, and any
-// arm after one that always matches are refused.
+// every value. A guard runs in its arm's region after the bindings and
+// leaves it for the next arm's test where it fails (oc_cond). Nested
+// refutable patterns, or-patterns, a guard on the last arm, and any arm
+// after one that always matches are refused.
 
 import self.ir.{Expr, ExprKind, Pat, Arm, Place, Proj, Block, LocalKind}
 import self.ast.{ParamMode}
@@ -29,6 +31,7 @@ import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole}
 import self.oc_flow.{label, contents, clone_dest}
+import self.oc_cond.{branch_on, either, chained}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -52,19 +55,31 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
     const after = label(mut cx)
     for k in 0..arms.len() {
         ref arm = arms[k]
-        if arm.guard is Some(_) {
-            return Err("oc: a `match` arm with a guard (not yet)".to_string())
-        }
         const last = k + 1 == arms.len()
+        if last && arm.guard is Some(_) {
+            return Err("oc: a guard on the last `match` arm (not yet)".to_string())
+        }
         var no: usize? = None
         if !last {
             const yes = label(mut cx)
             const n = label(mut cx)
-            test(base, arm.pat, yes, n, mut cx)?
+            // A guarded arm that matches any value is tested by its guard;
+            // the next arm is still reached as the source checks it, from
+            // the state before any guard (flow_branch: every arm starts
+            // from the scrutinee's state).
+            if arm.guard is Some(_) && (arm.pat is .Wild || arm.pat is .Bind(_, None)) {
+                either(mut cx, yes, n)?
+            } else {
+                test(base, arm.pat, yes, n, mut cx)?
+            }
             synth(mut cx, Op.Label(yes))
             no = Some(n)
         }
-        commit_region(g, src, b, mut cx, base, how, arm.pat, Body2.Value(arm.body), clone_dest(dest), after)?
+        const guard = match arm.guard {
+            Some(e) => Some((e, no.unwrap())),
+            None => None,
+        }
+        commit_region(g, src, b, mut cx, base, how, arm.pat, guard, Body2.Value(arm.body), clone_dest(dest), after)?
         if no is Some(n) {
             synth(mut cx, Op.Label(n))
         }
@@ -81,7 +96,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
     const after = label(mut cx)
     test(base, pat, yes, no, mut cx)?
     synth(mut cx, Op.Label(yes))
-    commit_region(g, src, b, mut cx, base, how, pat, Body2.Then(t), clone_dest(dest), after)?
+    commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after)?
     synth(mut cx, Op.Label(no))
     match els {
         Some(x) => {
@@ -122,7 +137,7 @@ pub fn binds(p: Pat) -> bool {
 }
 
 /// The place the arms match, and how their bindings receive its parts.
-fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
+pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
     if !moves {
         if place_in(b, s) is Some(p) {
             const (a, how, _) = matched_place(g, src, b, mut cx, p)?
@@ -158,7 +173,7 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
 }
 
 /// The branch to `yes` or `no` on what pattern `p` of `base` inspects.
-fn test(base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+pub fn test(base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
     match p {
         .Variant(_, _, _) => {
             var tag = List[Field].new()
@@ -175,11 +190,31 @@ fn test(base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), S
     }
 }
 
-/// The region of one arm: its bindings, then its body.
-fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, take body: Body2, take dest: Dest, after: usize) -> Result[(), String] {
+/// The region of one arm: its bindings, its guard, which leaves the
+/// region for the next arm's test where it fails, then its body.
+fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize) -> Result[(), String] {
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
     commit(g, src, b, mut cx, base, how, p)?
+    if guard is Some((e, next)) {
+        // A binding the guard makes is in scope in the body even where
+        // the guard failed before making it (the source joins the guard's
+        // outcomes); the MIR would treat it as made.
+        if chained(b, e) {
+            return Err("oc: a guard with an `is` test that binds (not yet)".to_string())
+        }
+        const ok = label(mut cx)
+        const fail = label(mut cx)
+        branch_on(g, src, b, mut cx, e, ok, fail)?
+        // The source checks the body after the guard's outcomes join, so
+        // the body is reached from a failed guard too; never looser.
+        const out = label(mut cx)
+        synth(mut cx, Op.Label(fail))
+        either(mut cx, ok, out)?
+        synth(mut cx, Op.Label(out))
+        synth(mut cx, Op.Fall(next))
+        synth(mut cx, Op.Label(ok))
+    }
     match body {
         .Value(e) => deliver(g, src, b, mut cx, e, take dest)?,
         .Then(blk) => contents(g, src, b, mut cx, blk, take dest)?,
@@ -189,7 +224,7 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     Ok(())
 }
 
-fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
+pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
     match p {
         .Wild | .Bool(_) | .Int(_) => Ok(()),
         .Bind(u, None) => bind_part(g, src, b, mut cx, u, clone_access(base), how),
