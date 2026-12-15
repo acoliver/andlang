@@ -22,6 +22,7 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, binds}
 import self.oc_view.{end_views, close_views}
 import self.oc_each.{each}
+import self.oc_defer.{run, leave_loop}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
 
 /// Whether `e` is control flow this module lowers.
@@ -39,14 +40,21 @@ pub fn is_control(k: ExprKind) -> bool {
 pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Binary(op, l, r) => logic(g, src, b, mut cx, op is .And, l, r, take dest),
+        .Binary(op, l, r) => logic(g, src, b, mut cx, op is .And, l, r, take dest)?,
         _ => {
             if !cx.open.is_empty() {
                 return Err("oc: control flow in an argument after a held loan (not yet)".to_string())
             }
-            regions(g, src, b, mut cx, e, take dest)
+            regions(g, src, b, mut cx, e, take dest)?
         },
     }
+    // The source's flow is dead after an expression of type `Never`, and
+    // what it checks can depend on that (a defer's registration state),
+    // so the MIR must reach no further either.
+    if x.ty is .Never && cx.live {
+        return Err("oc: an expression that never finishes but whose lowering does (not yet)".to_string())
+    }
+    Ok(())
 }
 
 fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
@@ -92,10 +100,12 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
                 return Err("oc: a `break` with a value (not yet)".to_string())
             }
             const l = innermost(cx, id)?
+            leave_loop(cx)?
             add(mut cx, Op.Break(l.exit))
         },
         .Continue(id) => {
             const l = innermost(cx, id)?
+            leave_loop(cx)?
             if l.step is Some(v) {
                 step_counter(g, src, mut cx, v)?
             }
@@ -112,9 +122,31 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
     if cx.bodies > 0 {
         return Err("oc: a `return` in a closure (not yet)".to_string())
     }
+    if cx.defers.is_empty() {
+        return match v {
+            Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
+            None => unit_to(mut cx, Dest.Return),
+        }
+    }
+    // The value is computed, then every defer runs, innermost first.
     match v {
-        Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
-        None => unit_to(mut cx, Dest.Return),
+        Some(r) => {
+            ref x = b.exprs.get(r)
+            if x.ty is .Str || x.ty is .Ref(_) {
+                return Err("oc: a view returned past a `defer` (not yet)".to_string())
+            }
+            const t = temp(mut cx, shape(g, src, x.ty)?)
+            deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+            run(g, src, b, mut cx, 0)?
+            if cx.live {
+                add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))?
+            }
+            Ok(())
+        },
+        None => {
+            run(g, src, b, mut cx, 0)?
+            unit_to(mut cx, Dest.Return)
+        },
     }
 }
 
@@ -128,16 +160,67 @@ pub fn label(mut cx: Cx) -> usize {
 /// The statements of `blk` and its tail delivered to `dest`.
 pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
+    const mark = cx.defers.len()
     for k in 0..bl.stmts.len() {
-        stmt(g, src, b, mut cx, bl.stmts[k])?
+        if bl.stmts[k] is .Defer(d) {
+            if !cx.live {
+                return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
+            }
+            cx.defers.push((d, cx.loops.len()))
+        } else {
+            stmt(g, src, b, mut cx, bl.stmts[k])?
+        }
         end_views(b, mut cx, blk, k + 1)
     }
-    match bl.tail {
-        Some(t) => deliver(g, src, b, mut cx, t, take dest)?,
-        None => unit_to(mut cx, take dest)?,
+    if cx.defers.len() == mark {
+        match bl.tail {
+            Some(t) => deliver(g, src, b, mut cx, t, take dest)?,
+            None => unit_to(mut cx, take dest)?,
+        }
+    } else {
+        deferred_tail(g, src, b, mut cx, bl.tail, take dest, mark)?
     }
     close_views(mut cx)
     Ok(())
+}
+
+/// The value of a block with defers: computed into a temporary, then the
+/// defers run, then the destination takes it.
+fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
+    if dest is .Name(_) {
+        return Err("oc: a view computed by a block with a `defer` (not yet)".to_string())
+    }
+    match tail {
+        Some(t) => {
+            if dest is .Discard {
+                deliver(g, src, b, mut cx, t, Dest.Discard)?
+                reached(cx)?
+                run(g, src, b, mut cx, mark)?
+            } else {
+                const v = temp(mut cx, shape(g, src, b.exprs.get(t).ty)?)
+                deliver(g, src, b, mut cx, t, Dest.Init(owner(v)))?
+                reached(cx)?
+                run(g, src, b, mut cx, mark)?
+                if cx.live {
+                    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(v)))))?
+                }
+            }
+        },
+        None => {
+            reached(cx)?
+            run(g, src, b, mut cx, mark)?
+            unit_to(mut cx, take dest)?
+        },
+    }
+    cx.defers.truncate(mark)
+    Ok(())
+}
+
+/// Where a block with defers cannot reach its end, the source also checks
+/// each deferred block in the state where it was registered, which the
+/// graph does not show.
+fn reached(cx: Cx) -> Result[(), String] {
+    if cx.live { Ok(()) } else { Err("oc: a block with a `defer` whose end is not reached (not yet)".to_string()) }
 }
 
 /// Block `blk` as a region, then on to label `after`.
@@ -183,6 +266,13 @@ fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], 
     synth(mut cx, if and { Op.Branch(owner(t), rhs, end) } else { Op.Branch(owner(t), end, rhs) })
     synth(mut cx, Op.Label(rhs))
     deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+    // The source knows the value is then only that of `l`; the temporary
+    // the branch after it tests would give it both, adding a path the
+    // source does not have, where its checks of the paths it does have
+    // can depend on which are reachable (a defer's).
+    if !cx.live {
+        return Err("oc: a `&&` or `||` whose right side does not finish (not yet)".to_string())
+    }
     synth(mut cx, Op.Label(end))
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Copy(owner(t)))))
 }

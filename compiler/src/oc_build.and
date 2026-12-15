@@ -15,7 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
-import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart}
+import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart, Block}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
@@ -80,6 +80,9 @@ pub struct Cx {
     /// For each local, whether a closure captures it or has it as a
     /// parameter: nothing in the function may move it (oc_closure.frozen).
     pub frozen: List[bool]
+    /// The defers registered in the blocks being built, innermost last,
+    /// with how many loops enclose each (oc_defer).
+    pub defers: List[(Id[Block], usize)]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
@@ -186,6 +189,7 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.names = b.locals.len()
     cx.bodies = 0
     cx.frozen = frozen(b)
+    cx.defers = List.new()
     for _ in 0..b.locals.len() {
         cx.depths.push(0)
         cx.aliases.push(None)
@@ -244,7 +248,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
         .Assign(p, e) => assign(g, src, b, mut cx, p, e),
         .Expr(e) => effect(g, src, b, mut cx, e),
         .LetRef(_, _) => Err("oc: a `ref` binding (not yet)".to_string()),
-        .Defer(_) => Err("oc: a `defer` (not yet)".to_string()),
+        .Defer(_) => Err("oc: a `defer` outside a block".to_string()),
         .CompoundAssign(p, _, e, _) => compound(g, src, b, mut cx, p, e),
     }
 }
@@ -435,7 +439,13 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     }
     const before = cx.open.len()
     var rv = value(g, src, b, mut cx, e)?
-    finish(g, src, mut cx, x.ty, take dest, take rv, before)
+    finish(g, src, mut cx, x.ty, take dest, take rv, before)?
+    // A call that never returns ends the path, as it does in the source,
+    // which checks nothing after it.
+    if x.ty is .Never {
+        cx.live = false
+    }
+    Ok(())
 }
 
 pub fn unit_to(mut cx: Cx, take dest: Dest) -> Result[(), String] {

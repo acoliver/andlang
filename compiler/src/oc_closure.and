@@ -177,12 +177,19 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     }
     // No jump in the body leaves it.
     const loops = std.mem.replace(mut cx.loops, List.new())
+    const defers = std.mem.replace(mut cx.defers, List.new())
     cx.bodies += 1
     const body = cx.closures[k].body
     const r = deliver(g, src, b, mut cx, body, Dest.Init(owner(result)))
     cx.bodies -= 1
     cx.loops = loops
+    cx.defers = defers
     r?
+    // The source continues after a call by its type, which a body that
+    // never finishes would not show here.
+    if !cx.live {
+        return Err("oc: a closure body that does not finish (not yet)".to_string())
+    }
     close_scope(mut cx)
     synth(mut cx, Op.Fall(after))
     synth(mut cx, Op.Label(after))

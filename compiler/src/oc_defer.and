@@ -1,0 +1,76 @@
+// `defer` in the ownership MIR (oc_flow). A deferred block runs when the
+// block it is in exits, by any path but a panic, later defers first
+// ([stmt.defer]). The MIR builds it as code, a region of its own, on
+// every exit: at the end of the block, after the block's value is
+// computed and before it is stored; before a `break` or `continue` that
+// leaves it; and before a `return`, after the returned value is
+// computed. Each copy is checked like any other code, so a defer may do
+// whatever a block may, and the graph sees it where it runs.
+//
+// A block with defers puts its value in a temporary, which the defers
+// run after and the destination takes last; a view value has no
+// temporary, so such a block, or a `return` of a view past a defer, is
+// refused.
+//
+// The source checks more than these runs, so where it does the MIR
+// refuses: a `break` or `continue` past a defer (the source joins the
+// state before the defer ran at the loop, so an assignment in it repairs
+// nothing there), a block whose end is not reached (the source then
+// checks each defer in the state where it was registered), a defer that
+// does not finish, and one registered where no path reaches.
+
+import self.ir.{Block}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.oc_mir.{Op, Region}
+import self.oc_build.{Cx, open_scope, close_scope, synth}
+import self.oc_flow.{contents, label}
+import self.oc_mir.{Dest}
+
+/// Runs the defers registered since `from`, latest first, where the
+/// next operation is reachable. Each is a region of its own.
+pub fn run(g: Globals, src: Sources, b: Body, mut cx: Cx, from: usize) -> Result[(), String] {
+    var k = cx.defers.len()
+    while k > from && cx.live {
+        k -= 1
+        const d = cx.defers[k].0
+        cleanup(g, src, b, mut cx, d)?
+        if !cx.live {
+            return Err("oc: a `defer` that does not finish (not yet)".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// A `break` or `continue` of the innermost loop would run the defers
+/// registered inside that loop; it is refused where there are any.
+pub fn leave_loop(cx: Cx) -> Result[(), String] {
+    var from = cx.defers.len()
+    while from > 0 && cx.defers[from - 1].1 == cx.loops.len() {
+        from -= 1
+    }
+    if from < cx.defers.len() {
+        return Err("oc: a `break` or `continue` past a `defer` (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// Deferred block `d`, built where it runs. No jump in it leaves it
+/// (E0460), and the defers around it are not its own.
+fn cleanup(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -> Result[(), String] {
+    const loops = std.mem.replace(mut cx.loops, List.new())
+    const defers = std.mem.replace(mut cx.defers, List.new())
+    cx.bodies += 1
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    const r = contents(g, src, b, mut cx, d, Dest.Discard)
+    cx.bodies -= 1
+    cx.loops = loops
+    cx.defers = defers
+    r?
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(after))
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
