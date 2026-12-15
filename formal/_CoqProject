@@ -358,6 +358,8 @@ theories/OgGuardIndexBad.v
 theories/OgGuardMoveBad.v
 theories/OgTempIs.v
 theories/OgTempIsBad.v
+theories/OgNestedPat.v
+theories/OgNestedPatBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

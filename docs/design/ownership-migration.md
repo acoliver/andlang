@@ -347,7 +347,12 @@ These choices fix the shape of the candidate.
   payload: a sum kept as a product, so writing the whole value meets a
   loan of any payload. A variant pattern of a place is tested by a
   stand-in that reads the place, as are alternatives of variants that
-  bind nothing, in a `match` arm or an `is` test. Alternatives that bind
+  bind nothing, in a `match` arm or an `is` test. That read covers the
+  whole scrutinee and comes before every arm (an exhaustive last arm
+  follows an earlier arm's read), so a nested variant, literal or
+  alternative binding nothing inside the pattern needs no test of its
+  own; only its bindings, each a part of the product, are made.
+  Alternatives that bind
   copies (no view, no `ref`) are decided the same way; as the graph keeps
   no tags, each bound local is declared once and given a copy from every
   alternative in turn, reading every part any alternative binds, which

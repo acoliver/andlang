@@ -230,8 +230,8 @@ fn or_copies(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ps: [Pat
     Ok(())
 }
 
-/// Copies each part irrefutable pattern `pat` binds, of type `ty` at
-/// `path` below `acc`, into its already declared local.
+/// Copies each part pattern `pat` binds, of type `ty` at `path` below
+/// `acc`, into its already declared local.
 fn copy_walk(g: Globals, src: Sources, mut f: Fn, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
     match pat {
         .Wild => Ok(()),
@@ -256,13 +256,24 @@ fn copy_walk(g: Globals, src: Sources, mut f: Fn, acc: Access, ty: Ty, pat: Pat,
             }
             Ok(())
         },
-        _ => Err("a nested pattern that can fail".to_string()),
+        .Variant(e, v, fields) => {
+            for fp in fields {
+                var p = clone_path(path[..])
+                variant_path(g, e, v, fp.0, mut p)
+                const t = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                copy_walk(g, src, mut f, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        _ if nothing_bound(pat) => Ok(()),
+        _ => Err("a nested pattern of this kind".to_string()),
     }
 }
 
-/// The bindings of irrefutable pattern `pat` of a part of type `ty` at
-/// `path` below `acc`. A nested refutable pattern is refused: only the
-/// outer variant is tested.
+/// The bindings of pattern `pat` of a part of type `ty` at `path` below
+/// `acc`. A nested variant, literal or alternative needs no test here: a
+/// read of the whole scrutinee comes before every arm (both outcomes of
+/// each test are checked), so only its bindings are emitted.
 fn walk(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
     match pat {
         .Wild => Ok(()),
@@ -289,7 +300,30 @@ fn walk(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: 
             }
             Ok(())
         },
-        _ => Err("a nested pattern that can fail".to_string()),
+        // A nested variant binds its payload's parts. The graph keeps no
+        // tags: a read of the whole scrutinee before the arm (a test, or
+        // the first arm's read for an exhaustive last arm) covers it.
+        .Variant(e, v, fields) => {
+            for fp in fields {
+                var p = clone_path(path[..])
+                variant_path(g, e, v, fp.0, mut p)
+                const t = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                walk(g, src, mut f, b, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        _ if nothing_bound(pat) => Ok(()),
+        _ => Err("a nested pattern of this kind".to_string()),
+    }
+}
+
+/// A literal or alternatives that bind nothing: a nested part the
+/// scrutinee's test already read, with nothing to bind.
+fn nothing_bound(p: Pat) -> bool {
+    match p {
+        .Int(_) | .Bool(_) => true,
+        .Or(_) => !binds(p) && !has_deref(p),
+        _ => false,
     }
 }
 

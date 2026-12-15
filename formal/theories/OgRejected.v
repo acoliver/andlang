@@ -22,7 +22,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgFormatTempBad OgFormatHoldBad OgLiteralTempBad OgNeverBad
   OgRefWatchBad OgRefWideBad OgApartViewBad OgBuiltinTempBad
   OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
-  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad.
+  OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -336,4 +336,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A tested call lends `xs` `mut` while `v` views its element. *)
 Example temp_is :
   only_at OgTempIsBad.g OgTempIsBad.own OgTempIsBad.ph OgTempIsBad.evidence 1 13 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `n` is replaced while a nested binding views its `String`. *)
+Example nested_pat :
+  only_at OgNestedPatBad.g OgNestedPatBad.own OgNestedPatBad.ph OgNestedPatBad.evidence 0 19 = true.
 Proof. vm_compute. reflexivity. Qed.

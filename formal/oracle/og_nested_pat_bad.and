@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgNestedPatBad.v: `n` is
+// replaced while `s`, bound by a nested pattern, views the `String` inside
+// it, which is then read. stage0 accepts it (#217) and reads freed memory;
+// the self-hosted compiler (E0603), the candidate and Rocq's validate10
+// reject it.
+enum Lit { Num(i64), Text(String) }
+
+enum Node { Leaf(Lit), Empty }
+
+fn size(k: i64) -> i64 {
+    var n = Node.Empty
+    if k > 0 {
+        var t = "ab".to_string()
+        t.push_str("c")
+        n = Node.Leaf(Lit.Text(t))
+    }
+    match n {
+        .Leaf(.Text(s)) => {
+            n = Node.Empty
+            s.len() as! i64
+        },
+        _ => 0,
+    }
+}
+
+fn main() {
+    println("{size(1)}")
+}
