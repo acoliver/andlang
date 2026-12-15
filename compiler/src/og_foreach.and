@@ -189,7 +189,7 @@ fn iteration(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, n
         Some(k) => Some(k as usize),
         None => None,
     }
-    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step })
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step, broke: false })
     if name is Some(n) {
         f.iters.push(n)
     }

@@ -13,7 +13,9 @@ import self.ir.{Expr, ExprKind, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Job, Field}
-import self.og_types.{access, shape, ref_lead}
+import self.og_types.{access, shape, ref_lead, descriptor}
+import self.og_views_ok.{origin_indices, paths_of, selectorb}
+import self.og_return.{end_all}
 import self.og_frozen.{faccess}
 import self.og_lower.{Fn, expr, lends_params}
 import self.og_views.{bare, lent_place}
@@ -28,6 +30,11 @@ pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mu
     ref x = b.exprs.get(e)
     match x.kind {
         .AddrOf(p, false) => view_of(g, src, mut f, b, p, mut code),
+        .Return(Some(r)) => return_view(g, src, mut f, b, r, mut code),
+        // Text in the program is static: the result may be returned as a
+        // view of any parameter it may come from, which callers protect
+        // anyway, so the graph claims more than is so, not less.
+        .Str(_) if b.ret is .Str => literal_view(g, src, mut f, b, mut code),
         // A `str` view: a `str` parameter, or `s.as_str()` of a part of one.
         _ if x.ty is .Str => match lent_place(b, e) {
             Some(p) => view_of(g, src, mut f, b, p, mut code),
@@ -35,6 +42,31 @@ pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mu
         },
         _ => refused_view(x.kind),
     }
+}
+
+/// A static `str` result, returned as a view of the first part of an
+/// origin parameter that has the result's shape.
+fn literal_view(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(), String] {
+    const d = descriptor(g, src, f.i, b)?
+    if d.returns is .View(m, t, o) {
+        for n in origin_indices(d.params[..], o) {
+            if n < d.params.len() {
+                for fs in paths_of(d.params[n].1) {
+                    if selectorb(d.params[..], m, t, o, n, fs[..]) {
+                        bare(mut f, mut code)?
+                        end_all(f, b, mut code)
+                        var path = List[Field].new()
+                        for x in fs {
+                            path.push(x)
+                        }
+                        code.push(Node.ReturnView(n, take path))
+                        return Ok(())
+                    }
+                }
+            }
+        }
+    }
+    Err("a static `str` returned with no parameter of its shape to stand for".to_string())
 }
 
 fn view_of(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place, mut code: List[Node]) -> Result[(), String] {

@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgViewBranch.v: a
+// function returning `str` from the branches of a `match`, an `if` and a
+// `return`, each a view of a borrowed parameter or text in the program.
+// The graph returns static text as a view of a part of a parameter the
+// result may come from, which callers protect anyway. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+copy enum P { A, B, C }
+
+struct Item {
+    name: String,
+    kind: P,
+}
+
+fn label(p: P) -> str {
+    match p {
+        .A => "a",
+        .B => "b",
+        .C => "c",
+    }
+}
+
+fn shown(it: Item) -> str {
+    if it.name.is_empty() {
+        return "anonymous"
+    }
+    match it.kind {
+        .A => it.name.as_str(),
+        _ => "other",
+    }
+}
+
+fn main() {
+    var it = Item { name: "box".to_string(), kind: P.A }
+    println("{shown(it)}")
+    const k = P.C
+    println("{label(k)}")
+    it.name.push_str("es")
+    println("{shown(it)}")
+}

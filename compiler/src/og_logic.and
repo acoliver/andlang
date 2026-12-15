@@ -67,9 +67,9 @@ pub fn logic_temp(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], kee
     const t = fresh(mut f, Tree.Int(()))
     const at0 = code.len()
     code.push(Node.Declare(t, at0 + 1))
+    // The source still checks the right operand and what follows.
     if deliver(g, src, mut f, b, Dest.Store(owner(t), true), l, mut code)? {
-        f.live = outer
-        return Ok(None)
+        return Err("a logical operator whose left operand never completes".to_string())
     }
     bare(mut f, mut code)?
     var here = List[u32].new()
@@ -103,7 +103,7 @@ pub fn logic(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id[E
             const next = code.len() + 1
             code.push(Node.Eval(Expression.Atom(Atom.CopyInt(owner(t))), Sink.Store(take a, next)))
         },
-        .Name(_, _) => return Err("a `str` name from a logical operator".to_string()),
+        .Name(_, _) | .Ret => return Err("a `str` name or view from a logical operator".to_string()),
     }
     Ok(false)
 }

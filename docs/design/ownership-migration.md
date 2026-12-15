@@ -746,10 +746,29 @@ These choices fix the shape of the candidate.
   least as strict as the declared ones). Its tail, a place under a borrowed parameter, becomes
   `ReturnView`, so the frame unwinds with the origins frozen: a defer,
   or a local's retirement, that touches a value is rejected (the second
-  is stricter than the source). A caller may only print such a call: it
-  binds the view, reads it through the new child grant and ends it at
-  once, in a function without borrowed parameters, with no part
-  computed after it. Any other use of a view result is refused. A `loop` is an iteration region. A `break` delivers its
+  is stricter than the source). A tail that is a `match`, an `if` or a
+  block returns from each branch, as does a `return` inside it; static
+  text in the program, which a `str` result may be, is returned as a
+  view of the first part of an origin parameter of the result's shape,
+  which callers protect anyway (a function with no such parameter is
+  refused). Should the lowering not know that every branch returned, the
+  join after them gives a value, which a function returning a view may
+  not, so a path reaching it would be rejected. A function whose view
+  result no part of an origin parameter can hold is refused, as a
+  caller's binding of it would have no successor. The source checks code
+  no path reaches, and the graph would not see it, so it is refused:
+  code after a statement that leaves (a `return`, an `if` or `match`
+  whose every branch leaves, a `loop` no lowered `break` leaves), an arm
+  after a wildcard arm, a `match` with no arms, a logical operator whose
+  left operand or a `break` whose value never completes, a closure that
+  is never called (its body is lowered where it is called) and one whose
+  body never completes. Code checked only by the separate move and
+  initialization checks is not this rule's concern: a deferred read of a
+  local not yet set, on a path that panics, is theirs. A caller prints
+  such a call: it binds the view, reads it through the new child grant
+  and ends it at once, in a function without borrowed parameters, with
+  no part computed after it; a frozen `ref` local and a lent call view
+  are described with those. A `loop` is an iteration region. A `break` delivers its
   value, then leaves, which runs the defers of the regions it unwinds.
   A `break` that would cross a `while` or `for` is refused. `continue`
   to the innermost loop steps its counter, for a range or an enumerated

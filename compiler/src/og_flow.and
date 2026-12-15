@@ -2,6 +2,7 @@
 // `if`, `match` on integers and `bool`s, `while`, and `for` over a range.
 // A branch's value goes to a destination: discarded, stored to a place,
 // or bound to a `str` name, so a view may come from either arm.
+import self.og_viewret.{return_view}
 import self.ir.{Expr, Block, Arm, Pat}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
@@ -29,6 +30,8 @@ pub enum Dest {
     Store(Access, bool),
     /// A `str` name, and whether it is declared here.
     Name(u32, bool),
+    /// Returned from the function (a view-returning function's tail).
+    Ret,
 }
 
 pub fn clone_dest(d: Dest) -> Dest {
@@ -36,6 +39,7 @@ pub fn clone_dest(d: Dest) -> Dest {
         .Drop => Dest.Drop,
         .Store(a, fresh) => Dest.Store(clone_access(a), fresh),
         .Name(v, fresh) => Dest.Name(v, fresh),
+        .Ret => Dest.Ret,
     }
 }
 
@@ -55,11 +59,11 @@ fn deliver_now(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
     ref x = b.exprs.get(e)
     match x.kind {
         .Return(_) => return effect(g, src, mut f, b, e, mut code),
-        .If(c, t, els) => if_stmt(g, src, mut f, b, c, t, els, take d, mut code)?,
-        .Match(s, arms, _) => match_stmt(g, src, mut f, b, e, s, arms, take d, mut code)?,
+        .If(c, t, els) => return if_stmt(g, src, mut f, b, c, t, els, take d, mut code),
+        .Match(s, arms, _) => return match_stmt(g, src, mut f, b, e, s, arms, take d, mut code),
         .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code)? is None),
         .CallValue(c, args) => call_closure(g, src, mut f, b, c, args, take d, mut code)?,
-        .Loop(id, body) => loop_expr(g, src, mut f, b, id, body, take d, mut code)?,
+        .Loop(id, body) => return loop_expr(g, src, mut f, b, id, body, take d, mut code),
         .Is(_, _, _) | .Binary(.And, _, _) if bound_value(b, e) => chain_value(g, src, mut f, b, e, take d, mut code)?,
         .Binary(_, _, _) if effectful_logic(b, e) => return logic(g, src, mut f, b, take d, e, mut code),
         // These never produce a value.
@@ -73,6 +77,10 @@ fn deliver_now(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id
                     outlives(f, b, v, e)?
                 }
                 name_bind(g, src, mut f, b, v, e, mut code)?
+            },
+            .Ret => {
+                return_view(g, src, mut f, b, e, mut code)?
+                return Ok(true)
             },
         },
     }
@@ -206,8 +214,9 @@ pub fn branch(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], take d:
 }
 
 /// `if c { t } else { e }`: a test of `c` into either block, both falling
-/// to the node after it, each sending its value to `d`.
-fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[(), String] {
+/// to the node after it, each sending its value to `d`. Whether neither
+/// falls to it.
+fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[bool, String] {
     if bound_chain(b, c) {
         return chain_if(g, src, mut f, b, c, t, els, take d, mut code)
     }
@@ -237,7 +246,7 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
             }
             match logic_temp(g, src, mut f, b, c, keep[..], mut code)? {
                 Some(t) => Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() }))),
-                None => return Ok(()),
+                None => return Err("a logical condition that never completes".to_string()),
             }
         } else if branching(b, c) {
             var keep = List[u32].new()
@@ -255,17 +264,17 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
     code.push(Node.Continue)
     const then_end = inner_block(g, src, mut f, b, t, clone_dest(d), bind, mut code)?
     const no = code.len()
+    var else_left = false
     if els is Some(e) {
-        const _ = inner_block(g, src, mut f, b, e, take d, Binding.Plain, mut code)?
+        else_left = inner_block(g, src, mut f, b, e, take d, Binding.Plain, mut code)? is None
     } else if !(d is .Drop) {
         return Err("an `if` value without `else`".to_string())
     }
-    const join = code.len()
     code[at] = Node.Eval(take test, Sink.Test(at + 1, no))
     if then_end is Some(k) {
-        code[k] = Node.FallTo(join)
+        code[k] = Node.FallTo(code.len())
     }
-    Ok(())
+    Ok(then_end is None && else_left)
 }
 
 /// `match s { arms }` over an integer, `bool` or enum place: each
@@ -273,8 +282,12 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
 /// unconditionally. The last arm runs when every earlier test failed, as
 /// the checked match is exhaustive. A guarded arm tests its guard after
 /// binding (`guarded`); a guard on the last arm and other patterns are
-/// refused.
-fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[Expr], arms: List[Arm], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+/// refused, as is a match with no arms, which would fall into the next
+/// node. Whether no arm falls to the node after it.
+fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[Expr], arms: List[Arm], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    if arms.is_empty() {
+        return Err("a `match` with no arms".to_string())
+    }
     const keep = arm_uses(b, arms[..])
     // A moving `match` of a place that is not copy consumes the whole
     // value, as the source does, into a temporary its arms bind from.
@@ -301,6 +314,10 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
             continue
         }
         if kind is .Always || k + 1 == arms.len() {
+            // The source checks the arms after it, which never run.
+            if k + 1 < arms.len() {
+                return Err("an arm after a wildcard arm".to_string())
+            }
             if k == 0 && !scalar {
                 // No test reads the enum: read it here.
                 const read = read_place(g, src, mut f, b, s, clone_access(scrut))?
@@ -321,10 +338,11 @@ fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[E
         code[at] = Node.Eval(test, Sink.Test(at + 1, code.len()))
     }
     const join = code.len()
+    const left = ends.is_empty()
     for e in ends {
         code[e] = Node.FallTo(join)
     }
-    Ok(())
+    Ok(left)
 }
 
 /// Refuses a guard on the match's last arm, on a copied element (the
@@ -693,7 +711,7 @@ pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, c: Id[E
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, Some(c), body)
-    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: None })
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: None, broke: false })
     const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
     const _ = f.loops.pop()
     const _ = r?
@@ -724,7 +742,7 @@ fn while_test(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: I
     var keep = List[u32].new()
     block_uses(b, body, mut keep)
     expr_uses(b, c, mut keep)
-    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: None, step: None })
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: None, step: None, broke: false })
     const r = logic_temp(g, src, mut f, b, c, keep[..], mut code)
     const _ = f.loops.pop()
     match r? {
@@ -754,7 +772,7 @@ pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, v: u32, l
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, None, body)
-    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: Some(v as usize) })
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: Some(v as usize), broke: false })
     const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
     const _ = f.loops.pop()
     const _ = r?

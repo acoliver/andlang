@@ -113,3 +113,24 @@ pub fn paths_of(t: Tree[()]) -> List[List[Field]] {
     }
     out
 }
+
+/// Whether some part of a parameter `d`'s view result may come from can
+/// hold it: otherwise a caller's binding of the view has no successor,
+/// and nothing after the call would be checked.
+pub fn selectable(d: Descriptor) -> bool {
+    match d.returns {
+        .Owned(_) => true,
+        .View(m, t, o) => {
+            for n in origin_indices(d.params[..], o) {
+                if n < d.params.len() {
+                    for fs in paths_of(d.params[n].1) {
+                        if selectorb(d.params[..], m, t, o, n, fs[..]) {
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        },
+    }
+}
