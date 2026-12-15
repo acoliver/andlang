@@ -5,7 +5,8 @@ import self.ir.{Expr, FmtPart, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
-import self.og_graph.{Tree, Atom, Expression, Sink, Node, Job}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Job, Access}
+import self.og_facts.{clone_access}
 import self.og_live.{is_name}
 import self.og_frozen.{faccess, crossed, alias_of}
 import self.og_lower.{Fn, Pre, expr}
@@ -19,11 +20,12 @@ import self.og_views.{flush, close, fresh}
 /// or `String` place, or of a computed integer, `bool` or `String`
 /// value; nothing for text and `str` literals.
 pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[FmtPart], mut code: List[Node]) -> Result[(), String] {
-    // A `String` part is read when the statement prints, after every part
-    // is evaluated; an Inspect checks it at its position only, so a later
-    // computed part could change it unseen.
+    // `String` places read are held under later computed parts (hold_text).
     uncrossed(b, parts[..])?
     var text = false
+    var viewed = false
+    var pending = List[Access].new()
+    var holding = false
     for part in parts {
         const e = match part {
             .Text(_) => continue,
@@ -34,8 +36,11 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
         if x.kind is .Str(_) {
             continue
         }
-        match place_reads(g, src, f, b, e, mut text)? {
+        var t = false
+        match place_reads(g, src, f, b, e, mut t)? {
             Some(jobs) => {
+                text = text || t
+                text_place(t, jobs[..], mut pending)?
                 var rest = jobs
                 while !rest.is_empty() {
                     const next = code.len() + 1
@@ -50,25 +55,65 @@ pub fn print_parts(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fmt
                     }
                     view_print(g, src, mut f, b, c, mut code)?
                     text = true
+                    viewed = true
                     continue
                 }
                 if !(x.ty is .Int(_) || x.ty is .Bool || x.ty is .String) {
                     return Err("a formatted value computed as `{g.ty_name(src, x.ty)}`".to_string())
                 }
-                if text {
+                // A view printed before has ended (view_print); a closure
+                // call is lowered on its own, outside the holds.
+                if viewed || (text && x.kind is .CallValue(_, _)) {
                     return Err("a formatted value computed after a `String` place".to_string())
                 }
-                print_computed(g, src, mut f, b, e, mut code)?
+                if hold_text(mut f, mut pending) {
+                    holding = true
+                }
+                print_computed(g, src, mut f, b, e, holding, mut code)?
             },
         }
+    }
+    if holding {
+        close(mut f, mut code)?
     }
     Ok(())
 }
 
+/// The `String` or `str` place the jobs `place_reads` returned for one
+/// part read (an Inspect of it, `text`), added to `pending`; refused if
+/// they are not that one read, which then could not be held.
+fn text_place(text: bool, jobs: [Job], mut pending: List[Access]) -> Result[(), String] {
+    if !text {
+        return Ok(())
+    }
+    if jobs.len() == 1 {
+        if jobs[0] is .Inspect(.CopyInt(a)) {
+            pending.push(clone_access(a))
+            return Ok(())
+        }
+    }
+    Err("a formatted `String` place read other than by one Inspect".to_string())
+}
+
+/// A `String` place a format string reads is read when the string is
+/// built, after every part is computed; an Inspect reads it at its
+/// position only. Before a later computed part, each such place read so
+/// far is held as a shared child loan (og_views.flush) until the string
+/// is built, so nothing the part runs can change it. Whether any was.
+fn hold_text(mut f: Fn, mut pending: List[Access]) -> bool {
+    const any = !pending.is_empty()
+    for a in pending {
+        f.pre.push(Pre.Hold(clone_access(a)))
+    }
+    pending = List.new()
+    any
+}
+
 /// A computed part `e` of a printed format string, evaluated where it
 /// stands. A computed `String` is new and owned: kept in a temporary
-/// until the block ends, where nothing else reaches it.
-fn print_computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+/// until the block ends, where nothing else reaches it. `holding`: the
+/// child loans stay until the string prints (`hold_text`).
+fn print_computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], holding: bool, mut code: List[Node]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     if x.kind is .CallValue(c, args) {
         return call_closure(g, src, mut f, b, c, args, Dest.Drop, mut code)
@@ -82,6 +127,9 @@ fn print_computed(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut
         flush(mut f, mut code)
         const next = code.len() + 1
         code.push(Node.Eval(value, Sink.Ignore(next)))
+    }
+    if holding {
+        return Ok(())
     }
     close(mut f, mut code)
 }
@@ -109,7 +157,7 @@ pub fn format_value(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fm
         return Err("a format string inside a nested call".to_string())
     }
     uncrossed(b, parts[..])?
-    var text = false
+    var pending = List[Access].new()
     for part in parts {
         const e = match part {
             .Text(_) => continue,
@@ -120,8 +168,10 @@ pub fn format_value(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fm
         if x.kind is .Str(_) {
             continue
         }
-        match place_reads(g, src, f, b, e, mut text)? {
+        var t = false
+        match place_reads(g, src, f, b, e, mut t)? {
             Some(jobs) => {
+                text_place(t, jobs[..], mut pending)?
                 var rest = jobs
                 while !rest.is_empty() {
                     f.pre.push(Pre.Job(rest.remove(0)))
@@ -131,9 +181,7 @@ pub fn format_value(g: Globals, src: Sources, mut f: Fn, b: Body, parts: List[Fm
                 if !(x.ty is .Int(_) || x.ty is .Bool || x.ty is .String) || x.kind is .CallValue(_, _) {
                     return Err("a formatted value computed as `{g.ty_name(src, x.ty)}`".to_string())
                 }
-                if text {
-                    return Err("a formatted value computed after a `String` place".to_string())
-                }
+                const _ = hold_text(mut f, mut pending)
                 const value = expr(g, src, mut f, b, e, false)?
                 const slot = fresh(mut f, Tree.Int(()))
                 f.pre.push(Pre.Compute(slot, value))

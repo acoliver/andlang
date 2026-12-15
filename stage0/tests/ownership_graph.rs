@@ -225,6 +225,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_owned_first", "OgOwnedFirst", "true"),
     ("oracle/og_owned_first_bad", "OgOwnedFirstBad", "false"),
     ("oracle/og_owned_second_bad", "OgOwnedSecondBad", "false"),
+    ("oracle/og_print_hold", "OgPrintHold", "true"),
+    ("oracle/og_print_hold_bad", "OgPrintHoldBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -292,12 +294,6 @@ fn checked_in_oracles_are_fresh() {
 
 /// Programs the lowering refuses, with the reason it names.
 const REFUSALS: &[(&str, &str, &str)] = &[
-        (
-            // println reads `s` after every part is evaluated.
-            "print_text",
-            "fn replace_text(mut s: String) -> i64 {\n    s = \"replacement\".to_string()\n    1\n}\nfn main() {\n    var s = \"abc\".to_string()\n    println(\"{s} {replace_text(mut s)}\")\n}\n",
-            "computed after a `String` place",
-        ),
         (
             // The block's value would be delivered before its defers run.
             "valued_defer",

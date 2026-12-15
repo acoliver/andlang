@@ -459,6 +459,14 @@ These choices fix the shape of the candidate.
   statement and the graph at the end of the block, so it is refused when
   the call's result borrows. A format string, printed or as a value, is
   refused if one part moves with `take` a local another part reads.
+  Its `String` places are taken as read when the string is built, after
+  every part is computed, while an Inspect reads a place at its own
+  position: before a later computed part, each `String` or `str` place
+  read so far is held as a shared child loan until the string is built
+  or printed (`og_format.hold_text`), so nothing the part runs can
+  change it. A printed view of a call's result ends where it is printed
+  (`og_viewret.view_print`), so a computed part after it, or a closure
+  call after a `String` place, stays refused.
 - A pattern or `ref` binding of a part of an owned local keeps its
   names, which protect the part until the binding's last use, counted
   over every use of the binding including iterating it. A shared use
