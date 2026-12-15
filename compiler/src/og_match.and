@@ -80,6 +80,21 @@ fn stored_scrutinee(f: Fn, s: Id[Expr]) -> bool {
     false
 }
 
+/// Whether `s` is an element of a list, array or box of a copy type: the
+/// leaf it stands for has none of its parts, so a pattern matches a copy
+/// of it, read into a temporary (og_flow.temp_scrutinee) like a value,
+/// a fresh one each time the pattern is lowered.
+pub fn copied_scrutinee(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> bool {
+    ref x = b.exprs.get(s)
+    if x.ty is .Str || x.ty is .Ref(_) || !g.ir_is_copy(src, x.ty) {
+        return false
+    }
+    match place_in(b, s) {
+        Some(p) => collapses(g, f, b, p),
+        None => false,
+    }
+}
+
 /// The place a pattern matches: a place expression, or the temporary a
 /// scrutinee that is not one was stored to (og_flow.temp_scrutinee).
 pub fn scrutinee_place(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> Result[Access, String] {

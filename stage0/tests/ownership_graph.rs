@@ -167,6 +167,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_defer_write_bad", "OgDeferWriteBad", "false"),
     ("oracle/og_element_lend", "OgElementLend", "true"),
     ("oracle/og_element_lend_bad", "OgElementLendBad", "false"),
+    ("oracle/og_element_match", "OgElementMatch", "true"),
+    ("oracle/og_element_match_bad", "OgElementMatchBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -644,6 +646,14 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "uninit_index",
             "copy struct Key { a: i64, b: i64 }\n\nfn total(k: Key, extra: i64) -> i64 {\n    k.a + k.b + extra\n}\n\nfn main() {\n    var ks = List[Key].new()\n    ks.push(Key { a: 1, b: 2 })\n    var i: usize\n    const s = total(ks[i], 1)\n    println(\"{s}\")\n}\n",
             "a place indexed by a computed value",
+        ),
+        (
+            // A guard would be checked against a copy of the element, not
+            // the list it changes and later arms test again (as in
+            // OgGuardIndexBad; stage0 and self accept it, #217).
+            "guard_copied_element",
+            "copy enum Item {\n    Value(i64),\n    Empty,\n}\n\nfn reset(mut xs: List[Item]) -> bool {\n    xs = List[Item].new()\n    false\n}\n\nfn classify(take xs0: List[Item]) -> i64 {\n    var xs = xs0\n    const z: usize = 0\n    match xs[z] {\n        _ if reset(mut xs) => 0,\n        .Value(v) => v,\n        _ => 2,\n    }\n}\n\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item.Value(3))\n    println(\"{classify(take xs)}\")\n}\n",
+            "a match guard on a copied element",
         ),
         (
             // Another part would be computed after the graph ends the view.
