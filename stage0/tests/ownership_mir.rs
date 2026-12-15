@@ -299,6 +299,162 @@ fn receiver_pairs() {
     }
 }
 
+/// Patterns (oc_match): each arm tests, then binds. A binding of an
+/// owned place borrows the part under a watching name until its last use;
+/// a temporary or `match take` scrutinee gives its parts to the bindings;
+/// a matched place is read whole. Each program is decided as the
+/// self-hosted `check` decides it (stage0 accepts the three that assign
+/// the matched place while a binding still borrows it).
+#[test]
+fn pattern_pairs() {
+    for (name, source) in [
+        ("pat_var_owned_good", "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    match take x {\n        E.A(var s) => {\n            s.push_str(\"y\")\n            println(s)\n        },\n        E.B => {},\n    }\n}\n"),
+        ("pat_build_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const s = \"a\".to_string()\n    const x = Shape.Named(take s, 1)\n    const y = Shape.Dot\n    const t = (1, \"b\".to_string())\n    see(t.1)\n}\n"),
+        ("pat_build_moved_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const s = \"a\".to_string()\n    const x = Shape.Named(take s, 1)\n    see(s)\n}\n"),
+        ("pat_borrow_dead_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, k) => {\n            see(n)\n            x = Shape.Dot\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_borrow_write_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, k) => {\n            x = Shape.Dot\n            see(n)\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_copy_bind_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(_, k) => {\n            x = Shape.Dot\n            println(\"{k}\")\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_if_is_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    if x is Shape.Named(n, _) {\n        see(n)\n    }\n    x = Shape.Dot\n}\n"),
+        ("pat_if_is_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    if x is Shape.Named(n, _) {\n        x = Shape.Dot\n        see(n)\n    }\n}\n"),
+        ("pat_is_moved_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    eat_shape(take x)\n    if x is Shape.Dot {\n        println(\"d\")\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n"),
+        ("pat_is_test_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const d = x is Shape.Dot\n    println(\"{d}\")\n}\n"),
+        ("pat_loop_bind_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    var i = 0\n    while i < 2 {\n        match x {\n            Shape.Named(n, _) => {\n                see(n)\n                eat_shape(take x)\n                see(n)\n            },\n            _ => {},\n        }\n        i = i + 1\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n"),
+        ("pat_moved_scrut_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const y = take x\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n"),
+        ("pat_nested_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    var y = mk()\n    match x {\n        Shape.Named(n, _) => match y {\n            Shape.Named(m, _) => {\n                y = Shape.Dot\n                see(m)\n            },\n            _ => {},\n        },\n        _ => {},\n    }\n}\n"),
+        ("pat_take_match_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        Shape.Pair(a, b) => {\n            eat(take a)\n            see(b)\n        },\n        Shape.Dot => {},\n    }\n}\n"),
+        ("pat_take_then_use_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        _ => {},\n    }\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n"),
+        ("pat_temp_scrut_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    match mk() {\n        Shape.Named(n, k) => eat(take n),\n        _ => {},\n    }\n}\n"),
+        ("pat_value_good", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const k = match x {\n        Shape.Named(n, k) => k,\n        Shape.Pair(_, _) => 2,\n        Shape.Dot => 0,\n    }\n    println(\"{k}\")\n}\n"),
+        ("pat_view_of_binding_bad", "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, _) => {\n            const v = n.as_str()\n            x = Shape.Dot\n            println(v)\n        },\n        _ => {},\n    }\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Pattern bindings the source rejects whatever follows them are refused
+/// (status 3): a `var` binding of a borrowed place (E0531), and an unused
+/// view of a binding the arm owns (E0614), which liveness alone would end
+/// before the arm does.
+#[test]
+fn unfaithful_bindings_are_refused() {
+    for (name, source) in [
+        ("pat_var_of_place", "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    if x is E.A(var s) { println(s) }\n}\n"),
+        ("pat_var_of_param", "enum E { A(String), B }\nfn show(x: E) {\n    match x { E.A(var s) => println(s), _ => {} }\n}\nfn main() { show(E.A(\"x\".to_string())) }\n"),
+        ("pat_view_escapes_arm", "enum E { A(String) }\nfn main() {\n    const v = match E.A(\"x\".to_string()) {\n        E.A(s) => s.as_str(),\n    }\n}\n"),
+        ("pat_view_escapes_take_arm", "enum E { A(String) }\nfn main() {\n    var x = E.A(\"x\".to_string())\n    const v = match take x {\n        E.A(s) => s.as_str(),\n    }\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// Views functions return ([own.ref.return]): the callee returns a view
+/// of a part of a parameter lent shared, and the caller holds the result
+/// as a loan of the arguments it derives from until the last statement
+/// that mentions it. Each program is decided as `check` decides it.
+#[test]
+fn returned_view_pairs() {
+    for (name, source) in [
+        ("rview_move_live_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    eat(take d)\n    println(t)\n}\n"),
+        ("rview_move_after_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    show(t)\n    eat(take d)\n}\n"),
+        ("rview_lend_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    show(t)\n    const n = t.len()\n    println(\"{n}\")\n}\n"),
+        ("rview_method_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = d.name()\n    println(t)\n    d.title.clear()\n}\n"),
+        ("rview_two_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = title_of(d)\n    const u = title_of(e)\n    println(u)\n    println(t)\n    e.title.clear()\n    d.title.clear()\n}\n"),
+        ("rview_param_str_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = same(d.title.as_str())\n    println(t)\n    d.title.clear()\n}\n"),
+        ("rview_loop_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        println(t)\n        d.title.push_str(\"x\")\n        i = i + 1\n    }\n}\n"),
+        ("rview_in_param_good", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(t)\n    show(x.title.as_str())\n    d.body.push_str(\"y\")\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n"),
+        ("rview_named_owner_good", "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    const o = \"abc\".to_string()\n    const t = view(o)\n    println(t)\n}\n"),
+        ("rview_hard_good", "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var log = List[String].new()\n    const t = title_of(d)\n    log.push(t.to_string())\n    println(\"{t} {log.len()}\")\n    d.body.push_str(\"x\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Programs that change what a returned view still borrows: a write of the
+/// origin while the view is live, through a field, a method's `self`, a
+/// second origin, a loop or a block. [own.ref.return] keeps every
+/// derived-from argument borrowed while the result is used; the source
+/// checkers accept these (#217), and `rview_hard_bad` prints freed memory.
+/// The MIR rejects each.
+#[test]
+fn returned_view_writes_are_rejected() {
+    for (name, source) in [
+        ("rview_body_live_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.body.push_str(\"x\")\n    println(t)\n}\n"),
+        ("rview_method_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = d.name()\n    d.title.clear()\n    println(t)\n}\n"),
+        ("rview_two_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = title_of(d)\n    const u = title_of(e)\n    println(u)\n    e.title.clear()\n    d.title.clear()\n    println(t)\n}\n"),
+        ("rview_pick_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = pick(d.title.as_str(), e.title.as_str())\n    e.title.clear()\n    println(t)\n}\n"),
+        ("rview_loop_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        d.title.push_str(\"x\")\n        println(t)\n        i = i + 1\n    }\n}\n"),
+        ("rview_block_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const n = {\n        const t = title_of(d)\n        d.title.clear()\n        t.len()\n    }\n    println(\"{n}\")\n}\n"),
+        ("rview_in_param_bad", "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(x.title.as_str())\n    d.title.push_str(\"y\")\n    show(t)\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n"),
+        ("rview_hard_bad", "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.title.push_str(\"x\")\n    println(\"{t}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// A view a call returns derives from every borrowed argument, and a
+/// computed argument is a temporary the statement destroys ([own.drop]),
+/// so binding such a view is refused (status 3; `check` gives E0614),
+/// even where the callee returns a view of another argument.
+#[test]
+fn views_of_temporaries_are_refused() {
+    for (name, source) in [
+        ("rview_of_temporary", "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    const t = view(\"abc\".to_string())\n    println(t)\n}\n"),
+        ("rview_of_temporary_struct", "struct Doc { title: String, body: String }\nfn title(d: Doc) -> str { d.title.as_str() }\nfn main() {\n    const t = title(Doc { title: \"abc\".to_string(), body: \"xyz\".to_string() })\n    println(t)\n}\n"),
+        ("rview_of_unselected_temporary", "fn second(a: String, b: String) -> str { b.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = second(\"abc\".to_string(), s)\n    println(t)\n}\n"),
+        ("rview_of_temporary_receiver", "struct Doc { title: String }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\nfn mk() -> Doc { Doc { title: \"a\".to_string() } }\nfn main() {\n    const t = mk().name()\n    println(t)\n}\n"),
+        ("rview_of_temporary_from_view", "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = view(s)\n    const u = view(t.to_string())\n    println(u)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// `for x in xs` over a list place (oc_each): the element is an alias of
+/// the list, whose name the head of every iteration uses, so a write,
+/// `mut` lend or move of the list in the body is rejected on the paths
+/// that loop again and allowed on those that leave (`break`). Compound
+/// assignment of integers evaluates the right side, then reads the place
+/// and stores, so a right side that moves the place is rejected. Each program is decided as `check` decides it.
+#[test]
+fn each_and_compound_pairs() {
+    for (name, source) in [
+        ("each_read_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        println(x)\n    }\n    xs.push(\"z\".to_string())\n}\n"),
+        ("each_write_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        xs.push(\"b\".to_string())\n    }\n}\n"),
+        ("each_lastuse_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        xs.push(\"b\".to_string())\n    }\n}\n"),
+        ("each_brk_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        xs.push(\"b\".to_string())\n        break\n    }\n}\n"),
+        ("each_move_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        eat(take xs)\n    }\n}\n"),
+        ("each_moved_src_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    eat(take xs)\n    for x in xs {\n        see(x)\n    }\n}\n"),
+        ("each_ints_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    var t = 0\n    for n in ns {\n        t = t + n\n        ns.len()\n    }\n    for (i, n) in ns.enumerate() {\n        t = t + i as! i64\n    }\n    println(\"{t}\")\n}\n"),
+        ("each_ints_write_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for n in ns {\n        ns.push(n)\n    }\n}\n"),
+        ("each_idx_write_bad", "fn main() {\n    var ns = List[i64].new()\n    ns.push(1)\n    for (i, n) in ns.enumerate() {\n        ns.push(i as! i64)\n        println(\"{n}\")\n    }\n}\n"),
+        ("each_view_bad", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        const v = x.as_str()\n        xs.clear()\n        println(v)\n    }\n}\n"),
+        ("each_nested_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        for y in xs {\n            see(x)\n            see(y)\n        }\n    }\n    xs.clear()\n}\n"),
+        ("each_tmp_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in mk() {\n        see(x)\n    }\n}\n"),
+        ("each_param_good", "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn show(xs: List[String]) {\n    for x in xs {\n        println(x)\n    }\n}\nfn main() { show(mk()) }\n"),
+        ("compound_loop_good", "fn main() {\n    var n = 0\n    for i in 0..4 {\n        n += i\n    }\n    var s = \"a\".to_string()\n    var k = 0\n    while k < 3 {\n        k += 1\n        s.push_str(\"x\")\n    }\n    println(\"{n} {k}\")\n}\n"),
+        ("compound_field_good", "struct C { n: i64, s: String }\nfn bump(mut c: C, k: i64) {\n    c.n += k\n    c.n -= 1\n}\nfn main() {\n    var c = C { n: 1, s: \"a\".to_string() }\n    bump(mut c, 3)\n    println(\"{c.n}\")\n}\n"),
+        ("compound_uninit_bad", "fn main() {\n    var n: i64\n    n += 1\n    println(\"{n}\")\n}\n"),
+        ("compound_self_take_bad", "fn main() {\n    var n = 1\n    n += take n\n}\n"),
+        ("compound_cond_take_bad", "fn main() {\n    var xs = List[i64].new()\n    var n = 0\n    for (i, x) in xs.enumerate() {\n        n += if i == 0 { take n } else { x }\n    }\n}\n"),
+        ("compound_moved_bad", "fn eat(take s: String) -> i64 { 1 }\nfn main() {\n    const s = \"a\".to_string()\n    var n = 0\n    n += eat(take s)\n    n += eat(take s)\n    println(\"{n}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.
@@ -347,7 +503,7 @@ fn unfaithful_jumps_are_refused() {
 /// A form the pilot does not build yet is refused with status 3.
 #[test]
 fn unbuilt_forms_are_refused() {
-    let out = oc("foreach", "fn main() {\n    const xs = List[i64].new()\n    for x in xs {\n        println(\"{x}\")\n    }\n}\n");
+    let out = oc("defer", "fn main() {\n    defer { println(\"a\") }\n}\n");
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));
 }

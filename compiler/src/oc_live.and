@@ -60,6 +60,7 @@ fn is_jump(op: Op) -> bool {
     match op {
         .Fall(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
         .Assign(d, _) => d is .Return,
+        .ReturnView(_, _) => true,
         _ => false,
     }
 }
@@ -88,6 +89,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
             .Assign(d, _) => if !(d is .Return) && i + 1 < ops.len() {
                 succs.push(i + 1)
             },
+            .ReturnView(_, _) => {},
             .Watch(n, _) => {
                 def = Some(n)
                 succs.push(i + 1)
@@ -97,7 +99,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
                 uses.push(m)
                 succs.push(i + 1)
             },
-            .Touch(n) => {
+            .Touch(n) | .Use(n) => {
                 uses.push(n)
                 succs.push(i + 1)
             },

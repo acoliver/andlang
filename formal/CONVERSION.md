@@ -6,6 +6,57 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `580933ba9a8d7e59c088961f7dc6e1ec04759b2a`
+on 2026-12-15. Since `9c6a048`, the shadow MIR gained pattern
+and aggregate construction, returned `str` views, list iteration and
+integer compound assignments. Returned views use the existing
+`ReturnView` and caller `BindView` graph operations, with a hold ending
+after the last mentioning statement. List iteration watches the source
+on paths that loop again; leaving the loop can release the watch.
+Compound assignment evaluates the right side before reading the place
+and storing. No upstream Rocq proof sources, validator definitions,
+release gates or assumption-audit commands changed.
+
+The case manifest mirrors all 148 current upstream test programs and
+retains the previously unsupported `foreach` program as a new accepting
+regression (149 cases total). Of 65 added upstream cases, 55 emit
+graphs and 10 refuse with status 3 without graphs. The former `foreach`
+refusal now emits an accepting graph. The delta therefore adds 56
+emitted cases: 27 accepting and 29 rejecting. Rocq and Lean checked
+all 56 verdicts, all 29 rejection locations and their adjacent-point
+negative controls. Lean independently replayed the new graphs in its
+kernel using the unchanged extracted validator.
+
+The new refusal cases are invalid borrowed pattern bindings, escaping
+pattern views, returned views of statement temporaries, and the
+still-unimplemented `defer`. They receive no proof credit.
+All 57 new or newly enabled source-checker assertions matched the
+expectations. Eight additional returned-view negative examples were
+accepted by the current source checker but refused by the shadow
+validator; their source-check outcomes were observed separately, not
+made a requirement that bugs persist. These negative programs were
+not executed. Ten accepting controls also ran with expected interpreter
+output, including pattern ownership, returned views, list loops and
+compound assignments. All seven previous interpreter controls also matched.
+
+The rebuilt compiler reproduced the 248 ordinary checked-in graphs,
+five separately generated ordinary graphs, and all 70 previously
+emitted MIR graphs byte for byte. The other 13 prior unsupported
+exports retain their diagnostics. The MIR suite now has 126 concrete
+verdicts (61 accepted, 65 refused) and 23 unsupported exports.
+The audit inventory remains 462 sources, 88 audit files and 34 mapped
+print-assumption commands including aliases, with 70 pending.
+The existing Z3 4.14.0 runner also passed, including the real
+interpreter witness replays. No new solver obligations or proof credit.
+
+The observed agreements test the shadow lowering, not the general
+correctness of MIR construction, view lifetime placement, graph
+certification, or source semantics. Loan-carrying aggregate returns,
+non-`str` returned references and cleanup remain open. The existing
+conversion backlog was not ported.
+
+### Previous MIR delta (through 9c6a048)
+
 Upstream synchronized through `9c6a048042631c1c4248c1a5a1685e095df66466`
 on 2026-12-15. Since `a2a5114`, the shadow ownership MIR implements
 `str` views as names with watch, alias, touch and end operations;

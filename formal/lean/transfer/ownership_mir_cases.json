@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "c337c3212a4f2751a5b8ac43294f3cc812741c3a3ad381a227dd16ffc699b361",
+  "fixture_sha256": "d2311eeb54fb0ca11ef6919fac8023c3a00a588fd89b241c76fc9acd5617cf3b",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -280,8 +280,9 @@
     },
     "foreach": {
       "source": "fn main() {\n    const xs = List[i64].new()\n    for x in xs {\n        println(\"{x}\")\n    }\n}\n",
-      "want": "3",
-      "diagnostic": "not yet ported: oc: this kind of expression (ForEach) (in function 0)"
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
     },
     "write_live_bad": {
       "source": "fn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    s.push_str(\"x\")\n    println(v)\n}\n",
@@ -602,6 +603,486 @@
         10
       ],
       "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 11));"
+    },
+    "pat_var_owned_good": {
+      "source": "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    match take x {\n        E.A(var s) => {\n            s.push_str(\"y\")\n            println(s)\n        },\n        E.B => {},\n    }\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "xy\n"
+    },
+    "pat_build_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const s = \"a\".to_string()\n    const x = Shape.Named(take s, 1)\n    const y = Shape.Dot\n    const t = (1, \"b\".to_string())\n    see(t.1)\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_build_moved_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const s = \"a\".to_string()\n    const x = Shape.Named(take s, 1)\n    see(s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        18
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) CallGraph.Give);"
+    },
+    "pat_borrow_dead_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, k) => {\n            see(n)\n            x = Shape.Dot\n        },\n        _ => {},\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_borrow_write_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, k) => {\n            x = Shape.Dot\n            see(n)\n        },\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        23
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 24));"
+    },
+    "pat_copy_bind_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(_, k) => {\n            x = Shape.Dot\n            println(\"{k}\")\n        },\n        _ => {},\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_if_is_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    if x is Shape.Named(n, _) {\n        see(n)\n    }\n    x = Shape.Dot\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_if_is_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    if x is Shape.Named(n, _) {\n        x = Shape.Dot\n        see(n)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 21));"
+    },
+    "pat_is_moved_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    eat_shape(take x)\n    if x is Shape.Dot {\n        println(\"d\")\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 6 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (1, [])) 17));"
+    },
+    "pat_is_test_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const d = x is Shape.Dot\n    println(\"{d}\")\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_loop_bind_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    var i = 0\n    while i < 2 {\n        match x {\n            Shape.Named(n, _) => {\n                see(n)\n                eat_shape(take x)\n                see(n)\n            },\n            _ => {},\n        }\n        i = i + 1\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        32
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 33));"
+    },
+    "pat_moved_scrut_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const y = take x\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        16
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 17);"
+    },
+    "pat_nested_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    var y = mk()\n    match x {\n        Shape.Named(n, _) => match y {\n            Shape.Named(m, _) => {\n                y = Shape.Dot\n                see(m)\n            },\n            _ => {},\n        },\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        30
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (1, [])) 31));"
+    },
+    "pat_take_match_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        Shape.Pair(a, b) => {\n            eat(take a)\n            see(b)\n        },\n        Shape.Dot => {},\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_take_then_use_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        _ => {},\n    }\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        28
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 29);"
+    },
+    "pat_temp_scrut_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    match mk() {\n        Shape.Named(n, k) => eat(take n),\n        _ => {},\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "pat_value_good": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const k = match x {\n        Shape.Named(n, k) => k,\n        Shape.Pair(_, _) => 2,\n        Shape.Dot => 0,\n    }\n    println(\"{k}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "3\n"
+    },
+    "pat_view_of_binding_bad": {
+      "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(n, _) => {\n            const v = n.as_str()\n            x = Shape.Dot\n            println(v)\n        },\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        23
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 24));"
+    },
+    "pat_var_of_place": {
+      "source": "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    if x is E.A(var s) { println(s) }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `var` binding of a borrowed place (in function 0)"
+    },
+    "pat_var_of_param": {
+      "source": "enum E { A(String), B }\nfn show(x: E) {\n    match x { E.A(var s) => println(s), _ => {} }\n}\nfn main() { show(E.A(\"x\".to_string())) }\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `var` binding of a borrowed place (in function 0)"
+    },
+    "pat_view_escapes_arm": {
+      "source": "enum E { A(String) }\nfn main() {\n    const v = match E.A(\"x\".to_string()) {\n        E.A(s) => s.as_str(),\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view of a local that ends before the view (in function 0)"
+    },
+    "pat_view_escapes_take_arm": {
+      "source": "enum E { A(String) }\nfn main() {\n    var x = E.A(\"x\".to_string())\n    const v = match take x {\n        E.A(s) => s.as_str(),\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view of a local that ends before the view (in function 0)"
+    },
+    "rview_move_live_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    eat(take d)\n    println(t)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        5,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 17));"
+    },
+    "rview_move_after_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    show(t)\n    eat(take d)\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_lend_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    show(t)\n    const n = t.len()\n    println(\"{n}\")\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_method_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = d.name()\n    println(t)\n    d.title.clear()\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_two_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = title_of(d)\n    const u = title_of(e)\n    println(u)\n    println(t)\n    e.title.clear()\n    d.title.clear()\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_param_str_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = same(d.title.as_str())\n    println(t)\n    d.title.clear()\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_loop_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        println(t)\n        d.title.push_str(\"x\")\n        i = i + 1\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_in_param_good": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(t)\n    show(x.title.as_str())\n    d.body.push_str(\"y\")\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "t\nx\nx\n"
+    },
+    "rview_named_owner_good": {
+      "source": "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    const o = \"abc\".to_string()\n    const t = view(o)\n    println(t)\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "rview_hard_good": {
+      "source": "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var log = List[String].new()\n    const t = title_of(d)\n    log.push(t.to_string())\n    println(\"{t} {log.len()}\")\n    d.body.push_str(\"x\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "t 1\n"
+    },
+    "rview_body_live_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.body.push_str(\"x\")\n    println(t)\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Owner (0, [Syntax.Snd])))]) (CallGraph.Ignore 17));"
+    },
+    "rview_method_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = d.name()\n    d.title.clear()\n    println(t)\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Owner (0, [Syntax.Fst])))]) (CallGraph.Ignore 17));"
+    },
+    "rview_two_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = title_of(d)\n    const u = title_of(e)\n    println(u)\n    e.title.clear()\n    d.title.clear()\n    println(t)\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        24
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 9 [(Core2.Lend (Syntax.Owner (0, [Syntax.Fst])))]) (CallGraph.Ignore 25));"
+    },
+    "rview_pick_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var e = Doc { title: \"u\".to_string(), body: \"c\".to_string() }\n    const t = pick(d.title.as_str(), e.title.as_str())\n    e.title.clear()\n    println(t)\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        19
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Owner (1, [Syntax.Fst])))]) (CallGraph.Ignore 20));"
+    },
+    "rview_loop_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    var i = 0\n    while i < 2 {\n        const t = title_of(d)\n        d.title.push_str(\"x\")\n        println(t)\n        i = i + 1\n    }\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 9 [(Core2.Lend (Syntax.Owner (0, [Syntax.Fst])))]) (CallGraph.Ignore 27));"
+    },
+    "rview_block_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn pick(a: str, b: str) -> str { a }\nfn same(s: str) -> str {\n    const v = s\n    v\n}\nfn eat(take d: Doc) {}\nfn show(s: str) { println(s) }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const n = {\n        const t = title_of(d)\n        d.title.clear()\n        t.len()\n    }\n    println(\"{n}\")\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        18
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Owner (0, [Syntax.Fst])))]) (CallGraph.Ignore 19));"
+    },
+    "rview_in_param_bad": {
+      "source": "struct Doc { title: String, body: String }\nfn title_of(d: Doc) -> str { d.title.as_str() }\nfn show(s: str) { println(s) }\nfn twice(x: Doc, mut d: Doc) {\n    const t = title_of(d)\n    show(x.title.as_str())\n    d.title.push_str(\"y\")\n    show(t)\n    const u = title_of(x)\n    println(u)\n}\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const x = Doc { title: \"x\".to_string(), body: \"b\".to_string() }\n    twice(x, mut d)\n}\n",
+      "want": "false",
+      "location": [
+        2,
+        8
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.Lend (Syntax.Via 2 [Syntax.Fst]))]) (CallGraph.Ignore 9));"
+    },
+    "rview_hard_bad": {
+      "source": "struct Doc { title: String, body: String }\n\nfn title_of(d: Doc) -> str { d.title.as_str() }\n\nfn main() {\n    var d = Doc { title: \"t\".to_string(), body: \"b\".to_string() }\n    const t = title_of(d)\n    d.title.push_str(\"x\")\n    println(\"{t}\")\n}\n",
+      "want": "false",
+      "location": [
+        1,
+        8
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [Syntax.Fst])))]) (CallGraph.Ignore 9));"
+    },
+    "rview_of_temporary": {
+      "source": "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    const t = view(\"abc\".to_string())\n    println(t)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 1)"
+    },
+    "rview_of_temporary_struct": {
+      "source": "struct Doc { title: String, body: String }\nfn title(d: Doc) -> str { d.title.as_str() }\nfn main() {\n    const t = title(Doc { title: \"abc\".to_string(), body: \"xyz\".to_string() })\n    println(t)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 1)"
+    },
+    "rview_of_unselected_temporary": {
+      "source": "fn second(a: String, b: String) -> str { b.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = second(\"abc\".to_string(), s)\n    println(t)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 1)"
+    },
+    "rview_of_temporary_receiver": {
+      "source": "struct Doc { title: String }\nimpl Doc {\n    fn name(self) -> str { self.title.as_str() }\n}\nfn mk() -> Doc { Doc { title: \"a\".to_string() } }\nfn main() {\n    const t = mk().name()\n    println(t)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 1)"
+    },
+    "rview_of_temporary_from_view": {
+      "source": "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = view(s)\n    const u = view(t.to_string())\n    println(u)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 1)"
+    },
+    "each_read_good": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        println(x)\n    }\n    xs.push(\"z\".to_string())\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "each_write_bad": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        xs.push(\"b\".to_string())\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        28
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Exclusive (Syntax.Owner (0, [])) 29);"
+    },
+    "each_lastuse_bad": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        xs.push(\"b\".to_string())\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        29
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Exclusive (Syntax.Owner (0, [])) 30);"
+    },
+    "each_brk_good": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        xs.push(\"b\".to_string())\n        break\n    }\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "each_move_bad": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        eat(take xs)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        27
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 28));"
+    },
+    "each_moved_src_bad": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    eat(take xs)\n    for x in xs {\n        see(x)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        23
+      ],
+      "operation": "(CallGraph.Perform (CallGraph.Watch 2 (0, []) []) 24);"
+    },
+    "each_ints_good": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    var t = 0\n    for n in ns {\n        t = t + n\n        ns.len()\n    }\n    for (i, n) in ns.enumerate() {\n        t = t + i as! i64\n    }\n    println(\"{t}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "each_ints_write_bad": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for n in ns {\n        ns.push(n)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        28
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Exclusive (Syntax.Owner (1, [])) 29);"
+    },
+    "each_idx_write_bad": {
+      "source": "fn main() {\n    var ns = List[i64].new()\n    ns.push(1)\n    for (i, n) in ns.enumerate() {\n        ns.push(i as! i64)\n        println(\"{n}\")\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        15
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Exclusive (Syntax.Owner (0, [])) 16);"
+    },
+    "each_view_bad": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        const v = x.as_str()\n        xs.clear()\n        println(v)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        28
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 29));"
+    },
+    "each_nested_good": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        for y in xs {\n            see(x)\n            see(y)\n        }\n    }\n    xs.clear()\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "each_tmp_good": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in mk() {\n        see(x)\n    }\n}\n",
+      "want": "true",
+      "check": true
+    },
+    "each_param_good": {
+      "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn show(xs: List[String]) {\n    for x in xs {\n        println(x)\n    }\n}\nfn main() { show(mk()) }\n",
+      "want": "true",
+      "check": true
+    },
+    "compound_loop_good": {
+      "source": "fn main() {\n    var n = 0\n    for i in 0..4 {\n        n += i\n    }\n    var s = \"a\".to_string()\n    var k = 0\n    while k < 3 {\n        k += 1\n        s.push_str(\"x\")\n    }\n    println(\"{n} {k}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "6 3\n"
+    },
+    "compound_field_good": {
+      "source": "struct C { n: i64, s: String }\nfn bump(mut c: C, k: i64) {\n    c.n += k\n    c.n -= 1\n}\nfn main() {\n    var c = C { n: 1, s: \"a\".to_string() }\n    bump(mut c, 3)\n    println(\"{c.n}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "3\n"
+    },
+    "compound_uninit_bad": {
+      "source": "fn main() {\n    var n: i64\n    n += 1\n    println(\"{n}\")\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        6
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [])))) (CallGraph.Store (Syntax.Owner (2, [])) 7));"
+    },
+    "compound_self_take_bad": {
+      "source": "fn main() {\n    var n = 1\n    n += take n\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        7
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [])))) (CallGraph.Store (Syntax.Owner (2, [])) 8));"
+    },
+    "compound_cond_take_bad": {
+      "source": "fn main() {\n    var xs = List[i64].new()\n    var n = 0\n    for (i, x) in xs.enumerate() {\n        n += if i == 0 { take n } else { x }\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        27
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (1, [])))) (CallGraph.Store (Syntax.Owner (9, [])) 28));"
+    },
+    "compound_moved_bad": {
+      "source": "fn eat(take s: String) -> i64 { 1 }\nfn main() {\n    const s = \"a\".to_string()\n    var n = 0\n    n += eat(take s)\n    n += eat(take s)\n    println(\"{n}\")\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        15
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Store (Syntax.Owner (4, [])) 16));"
+    },
+    "defer": {
+      "source": "fn main() {\n    defer { println(\"a\") }\n}\n",
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a `defer` (not yet) (in function 0)"
     }
   }
 }
