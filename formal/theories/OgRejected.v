@@ -30,7 +30,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
   OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
   OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
-  OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad.
+  OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -495,4 +495,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A struct built for `look` calls `grow(mut xs)` while `xs` is lent. *)
 Example built_lend :
   only_at OgBuiltLendBad.g OgBuiltLendBad.own OgBuiltLendBad.ph OgBuiltLendBad.evidence 2 20 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An `if` condition computes `bump(mut xs)` while `xs` is lent to `big`. *)
+Example settled_test :
+  only_at OgSettledTestBad.g OgSettledTestBad.own OgSettledTestBad.ph OgSettledTestBad.evidence 2 18 = true.
 Proof. vm_compute. reflexivity. Qed.

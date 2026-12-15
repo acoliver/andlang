@@ -40,6 +40,7 @@ LOCATIONS = {
     "runOgHoistBranchBad": ("hoist_branch", 1, 18),
     "runOgHoistLogicBad": ("hoist_logic", 0, 27),
     "runOgBuiltLendBad": ("built_lend", 2, 20),
+    "runOgSettledTestBad": ("settled_test", 2, 18),
 }
 
 

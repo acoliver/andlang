@@ -14,7 +14,7 @@ import self.og_live.{has, add, expr_uses, block_uses, block_decls}
 import self.og_frozen.{faccess}
 import self.og_refs.{end_block}
 import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
-import self.og_views.{store_into, name_bind, bare, fresh, outlives, str_lend}
+import self.og_views.{store_into, name_bind, bare, fresh, outlives, str_lend, flush, close}
 import self.og_closure.{call_closure}
 import self.og_loop.{loop_expr}
 import self.og_logic.{effectful_logic, logic, logic_temp}
@@ -225,7 +225,7 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
             expr(g, src, mut f, b, c, true)?
         },
     }
-    bare(mut f, mut code)?
+    test = settle(mut f, take test, mut code)?
     const at = code.len()
     code.push(Node.Continue)
     const then_end = inner_block(g, src, mut f, b, t, clone_dest(d), bind, mut code)?
@@ -445,8 +445,8 @@ fn guarded(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[E
         outer.push(u)
     }
     expr_uses(b, body, mut f.live)
-    const test = expr(g, src, mut f, b, c, true)?
-    bare(mut f, mut code)?
+    const raw = expr(g, src, mut f, b, c, true)?
+    const test = settle(mut f, take raw, mut code)?
     f.live = outer
     const at = code.len()
     code.push(Node.Continue)
@@ -528,9 +528,9 @@ fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u
         return Ok(a)
     }
     const value = expr(g, src, mut f, b, s, true)?
-    bare(mut f, mut code)?
+    // The value is stored before the loans its work holds end (settle).
     const slot = fresh(mut f, Tree.Int(()))
-    store_fresh(slot, take value, mut code)
+    stored_out(slot, take value, mut f, mut code)?
     Ok(Access.Owner(GPlace { slot, path: List.new() }))
 }
 
@@ -587,6 +587,47 @@ pub fn int_op(mut f: Fn, second: Passing) -> usize {
     stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
 }
 
+/// A test's integer `value`, after `flush`: if the work before it holds
+/// child loans (og_views.flush), which a test cannot end after it, the
+/// value is stored to a fresh temporary, the loans end, and the test
+/// reads the temporary. The loans are earlier arguments of a call the
+/// value comes from, whose source borrows end when the call returns; an
+/// integer result holds none of them.
+pub fn settle(mut f: Fn, take value: Expression, mut code: List[Node]) -> Result[Expression, String] {
+    if !holds(f) {
+        bare(mut f, mut code)?
+        return Ok(value)
+    }
+    const slot = fresh(mut f, Tree.Int(()))
+    stored_out(slot, take value, mut f, mut code)?
+    Ok(Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot, path: List.new() }))))
+}
+
+/// Whether the work queued before a node holds child loans.
+fn holds(f: Fn) -> bool {
+    for p in f.pre {
+        if p is .Hold(_) {
+            return true
+        }
+    }
+    false
+}
+
+/// Stores `value` to `slot`, declared outside the child loans the work
+/// before it holds (a child with a retirement pending cannot end), then
+/// ends them.
+fn stored_out(slot: usize, take value: Expression, mut f: Fn, mut code: List[Node]) -> Result[(), String] {
+    if f.held > 0 {
+        return Err("a computed value lent in a test or a returned value".to_string())
+    }
+    const at = code.len()
+    code.push(Node.Declare(slot, at + 1))
+    flush(mut f, mut code)
+    const next = code.len() + 1
+    code.push(Node.Eval(take value, Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next)))
+    close(mut f, mut code)
+}
+
 /// Declares `slot` in the current region and stores `value` there.
 pub fn store_fresh(slot: usize, take value: Expression, mut code: List[Node]) {
     const at = code.len()
@@ -623,7 +664,7 @@ pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, c: Id[E
     const head = code.len()
     code.push(Node.Open(Boundary.Iter(head, head), head + 1))
     var test = while_test(g, src, mut f, b, c, body, mut code)?
-    bare(mut f, mut code)?
+    test = settle(mut f, take test, mut code)?
     const at = code.len()
     code.push(Node.Continue)
     const later = loop_names(mut f, b, Some(c), body)
