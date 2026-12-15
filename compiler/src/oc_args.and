@@ -21,7 +21,7 @@ import self.oc_flow.{is_control, control, contents}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
-import self.oc_build.{Cx, add, temp, owner, deliver, place_access, extend}
+import self.oc_build.{Cx, add, temp, owner, deliver, place_access, extend, view_part}
 import self.oc_index.{is_indexed, literal_indices, element_lent}
 
 /// An argument while later ones are evaluated: a loan or move still
@@ -181,6 +181,30 @@ pub fn pure(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     }
 }
 
+/// What a value of type `t` is of: the referent of a `ref`, else `t`.
+fn referent(g: Globals, t: Ty) -> Ty {
+    match t {
+        .Ref(r) => g.tables.refs[r as usize].0,
+        _ => t,
+    }
+}
+
+/// Whether `e` is a call returning a shared `ref` of a non-copy value, or
+/// a non-copy part of what one returns.
+pub fn through_call(b: Body, e: Id[Expr]) -> bool {
+    var y = e
+    loop {
+        ref x = b.exprs.get(y)
+        match x.kind {
+            .Field(base, _) | .Deref(base) => {
+                y = base
+            },
+            .Call(_, _) => return x.ty is .Ref(_),
+            _ => return false,
+        }
+    }
+}
+
 /// Whether `y` is a place reached through an element that is lent, not
 /// copied: of a non-copy type, or a fixed array, passed by address
 /// (`lent_place`).
@@ -288,6 +312,13 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     }
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
+    }
+    if through_call(b, e) && !g.ir_is_copy(src, referent(g, b.exprs.get(e).ty)) {
+        // Part of the view a call returns, lent through its loan, which
+        // the call this argument is for ends.
+        const (acc, ty) = view_part(g, src, b, mut cx, e)?
+        ps.push((Passing.ByBorrow, shape(g, src, ty)?))
+        return Ok(Pend.Ready(Arg.Lend(acc)))
     }
     if indexed_place(g, src, b, viewed(b, e)) {
         const p = place_in(b, viewed(b, e)).unwrap()
