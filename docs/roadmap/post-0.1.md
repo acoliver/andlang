@@ -70,6 +70,10 @@ ordinary indices. No new parser or checker feature in this milestone.
 
 Decision D022, [`../design/build-architecture.md`](../design/build-architecture.md).
 
+**Proposed in #212.** Review [typed service dependencies](../design/typed-services.md)
+and the test execution record before freezing interfaces. Prototype scoped
+binding in 0.4 and review syntax in 0.5 after measuring specialization.
+
 - Package interfaces (`.andi`) with separately hashed semantic, ABI,
   body and contract projections; per-function checking and recorded
   dependencies, so a private body edit rebuilds no downstream package.

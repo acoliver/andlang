@@ -132,6 +132,16 @@ action using function/contract/assumption and verifier digests; never run a solv
 ordinary build. Any future proof-driven check elision must consume explicit validated evidence
 and include its digest and policy. This keeps verification incremental as required by [#11].
 
+### Proposed service and test dependencies (#212)
+
+Before freezing the index, trial [typed services](typed-services.md).
+Hash declared service requirements with the signature, witness shape with
+the ABI, and checked effects with their actual readers. Record the selected
+provider and fixture snapshot in execution dependencies. Private call edges
+belong in a separate build record. The [driver proposal](https://github.com/acoliver/andlang-build/pull/73)
+uses those edges for tests that can change answers across an unchanged ABI.
+Keep evidence digests separate unless an optimization consumes them.
+
 ## 3. Generics: share code, not type identity
 
 Check a generic against its declared bounds once in its owning package; substitute/lower the
