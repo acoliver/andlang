@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgStoreHeldBad.v: as in
+// OgStoreHeld, a result is stored back to `s`, but `v` still views `s`.
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// reject it.
+fn width(a: i64, b: i64) -> i64 {
+    a - b
+}
+
+fn make(t: str, n: i64) -> String {
+    var out = t.to_string()
+    if n > 0 {
+        out.push_str("!")
+    }
+    out
+}
+
+fn main() {
+    var s = "ab".to_string()
+    const v = s.as_str()
+    s = make(v, width(3, 1))
+    println(v)
+}

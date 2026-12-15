@@ -46,14 +46,14 @@ import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok}
-import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, store_value, str_lend, built_value, built_arg, copied_value}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -525,6 +525,9 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
             }
             unfrozen(f, p)?
             const (a, _) = faccess(g, src, f, b, p)?
+            if collapses(g, f, b, p) {
+                return element_assign(g, src, mut f, b, take a, e, mut code)
+            }
             return deliver(g, src, mut f, b, Dest.Store(take a, false), e, mut code)
         },
         .Expr(e) => return effect(g, src, mut f, b, e, mut code),
@@ -544,10 +547,7 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
             var rhs = List[Id[Expr]].new()
             rhs.push(e)
             const value = operator(g, src, mut f, b, rhs, take args)?
-            flush(mut f, mut code)
-            const at = code.len() + 1
-            code.push(Node.Eval(value, Sink.Store(a, at)))
-            close(mut f, mut code)?
+            store_value(mut f, take value, take a, Tree.Int(()), mut code)?
         },
         _ => return Err("this kind of statement".to_string()),
     }
@@ -615,7 +615,8 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
         if ty is .Int(_) || ty is .Bool || ty is .Float(_) || ty is .Char || ty is .Array(_) {
             return Ok(Expression.Atom(Atom.CopyInt(a)))
         }
-        return copy_read(g, src, mut f, ty, take a)
+        const whole = collapses(g, f, b, p)
+        return copy_read(g, src, mut f, ty, take a, whole)
     }
     if !consuming {
         return Err("a read of a non-copy value that does not consume it".to_string())
@@ -630,6 +631,25 @@ fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bo
         .Owner(gp) => Ok(Expression.Atom(Atom.Move(gp))),
         .Via(_, _) => Err("a move out of a borrowed parameter".to_string()),
     }
+}
+
+/// `xs[i] = e` and the like, which write the list, array or box `a` an
+/// element stands for. The source needs it to hold a value, which a
+/// store does not check: the value is computed into a temporary, then
+/// the list is read (it must be ready after `e` runs), then the value is
+/// stored to it.
+fn element_assign(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    const slot = fresh(mut f, shape(g, src, b.exprs.get(e).ty)?)
+    const at = code.len()
+    code.push(Node.Declare(slot, at + 1))
+    if deliver(g, src, mut f, b, Dest.Store(Access.Owner(GPlace { slot, path: List.new() }), true), e, mut code)? {
+        return Ok(true)
+    }
+    const read = code.len() + 1
+    code.push(Node.Perform(Job.Inspect(Atom.CopyInt(clone_access(a))), read))
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Atom(Atom.Move(GPlace { slot, path: List.new() })), Sink.Store(take a, next)))
+    Ok(false)
 }
 
 /// The owner place of `p`, which a move or `take` needs.

@@ -15,7 +15,7 @@ import self.og_facts.{clone_access, clone_value, clone_place, clone_ty}
 import self.og_rows.{access_eqb}
 import self.og_scopes.{encloses}
 import self.og_live.{is_name, expr_uses}
-import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of}
+import self.og_frozen.{faccess, waccess, sibling_index, inert, built_siblings, slot_of, alias_of, collapses}
 import self.og_lower.{Fn, Pre, expr, take_argument, stand_in, operator}
 import self.og_viewlist.{is_view_list}
 import self.og_flow.{Dest, deliver}
@@ -35,7 +35,8 @@ pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
         const t = shape(g, src, x.ty)?
         const (from, _) = faccess(g, src, f, b, p)?
         flush(mut f, mut code)
-        copy_into(mut f, t, take from, take a, mut code)
+        const whole = collapses(g, f, b, p)
+        copy_into(mut f, t, take from, take a, whole, mut code)
         close(mut f, mut code)?
         return Ok(())
     }
@@ -55,10 +56,36 @@ pub fn store_into(g: Globals, src: Sources, mut f: Fn, b: Body, take a: Access, 
         return Ok(())
     }
     const value = expr(g, src, mut f, b, e, true)?
+    store_value(mut f, take value, take a, shape(g, src, x.ty)?, mut code)
+}
+
+/// Stores `value` to `a` after the work before it. Child loans held while
+/// it is computed (`Pre.Hold`) are an earlier argument's, which the
+/// source ends when the call returns, before the store: under them it is
+/// stored to a fresh temporary of shape `t`, the loans end, and it is
+/// moved to `a`.
+pub fn store_value(mut f: Fn, take value: Expression, take a: Access, take t: Tree[()], mut code: List[Node]) -> Result[(), String] {
+    var holds = false
+    for p in f.pre {
+        if p is .Hold(_) {
+            holds = true
+        }
+    }
+    if !holds {
+        flush(mut f, mut code)
+        const next = code.len() + 1
+        code.push(Node.Eval(value, Sink.Store(take a, next)))
+        return close(mut f, mut code)
+    }
+    const slot = fresh(mut f, take t)
+    const at = code.len()
+    code.push(Node.Declare(slot, at + 1))
     flush(mut f, mut code)
     const next = code.len() + 1
-    code.push(Node.Eval(value, Sink.Store(take a, next)))
+    code.push(Node.Eval(value, Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next)))
     close(mut f, mut code)?
+    const after = code.len() + 1
+    code.push(Node.Eval(Expression.Atom(Atom.Move(GPlace { slot, path: List.new() })), Sink.Store(take a, after)))
     Ok(())
 }
 
@@ -679,18 +706,13 @@ pub fn copied_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
 
 /// Copies place `e` into `path` of `slot`, before the node: each integer
 /// leaf read in turn. A list element or box content stands for its list
-/// or box, which is read (the copy's leaves keep the literal).
+/// or box, which is read (the copy's leaves keep the literal), unless it
+/// is a frozen element with a slot of its own.
 fn copy_parts(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], e: Id[Expr]) -> Result[(), String] {
     const p = place_in(b, e).unwrap()
     var (a, _) = faccess(g, src, f, b, p)?
-    var collapsed = false
-    for pr in p.path {
-        if pr is .Index(_, _) || pr is .Deref {
-            collapsed = true
-        }
-    }
     const t = shape(g, src, b.exprs.get(e).ty)?
-    if collapsed {
+    if collapses(g, f, b, p) {
         f.pre.push(Pre.Job(Job.Inspect(Atom.CopyInt(take a))))
         return Ok(())
     }

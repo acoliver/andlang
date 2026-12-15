@@ -165,7 +165,7 @@ fn bind_part(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32, 
     code.push(Node.Declare(u as usize, at + 1))
     const own = Access.Owner(GPlace { slot: u as usize, path: List.new() })
     if g.ir_is_copy(src, l.ty) {
-        copy_into(mut f, shape(g, src, l.ty)?, take part, take own, mut code)
+        copy_into(mut f, shape(g, src, l.ty)?, take part, take own, false, mut code)
         return Ok(())
     }
     match take part {
