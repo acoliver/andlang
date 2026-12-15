@@ -25,6 +25,7 @@ def main : IO Unit := do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throw (IO.userError s!"unexpected assumption {ax}")
   for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
+      `Validator.Join.distinctJobs, `Validator.Join.identicalJobs,
       `D028.Finite.exactCheck, `D028.Finite.forbiddenExact, `D028.Finite.cleanExact,
       `D028.Finite.Boundary.controls, `D028.Debit.implementation, `D028.Debit.refinement,
       `D028.Debit.goodBodyWeakSummary, `D028.Debit.unique, `D028.Debit.direct,

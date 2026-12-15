@@ -26,6 +26,7 @@ case "${1:-all}" in
       lean --run Port.lean)
     make -C formal -j"${JOBS:-4}" dev
     sh formal/lean/cross.sh
+    python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}"
     ;;
   all)
     : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"

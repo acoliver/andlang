@@ -1,0 +1,111 @@
+"""Build the complete typed validator and each exported invocation in Lean."""
+from contextlib import redirect_stdout
+from io import StringIO
+from itertools import chain
+import re
+import sys
+
+from stream import stream
+from translate import decl, expr, ident, ty
+
+HEADER = """-- Generated from the Rocq extraction by formal/lean/transfer.
+import Std
+
+namespace Validator
+set_option linter.unusedVariables false
+set_option maxRecDepth 8192
+set_option maxHeartbeats 2000000
+"""
+
+CASE = """import Engine
+open Validator
+set_option maxRecDepth 16000
+set_option linter.unusedVariables false
+set_option maxHeartbeats 5000000
+"""
+
+
+def list_items(node):
+    while node.get("name") == "Cons":
+        head, node = node["args"]
+        yield head
+    if node.get("name") != "Nil":
+        raise ValueError("nonliteral evidence")
+
+
+def rows(d):
+    # Name distinct rows so large evidence tables can share them and
+    # elaboration never has to infer all nested products at once.
+    shared = {}
+
+    def table(node):
+        items = []
+        for item in list_items(node):
+            s = expr(item)
+            if s not in shared:
+                shared[s] = "row_" + d["name"] + "_" + str(len(shared))
+                print(f"def {shared[s]} : r_row8 := {s}")
+            items.append(shared[s])
+        return "[" + ", ".join(items) + "]"
+
+    term = d["value"]["body"]
+    if d["name"].startswith("evidence"):
+        value = "[" + ", ".join(table(z) for z in list_items(term)) + "]"
+    else:
+        value = table(term)
+    print(f'def {ident(d["name"])} : {ty(d["type"])} := {value}')
+
+
+def render(path):
+    ds = stream(path)
+    with open("Engine.lean", "w") as dest, redirect_stdout(dest):
+        print(HEADER)
+        for x in ds:
+            if x.get("name") == "g":
+                break
+            for d in x.get("fixlist", [x]):
+                decl(d)
+        else:
+            raise ValueError("no graph")
+        print("end Validator")
+
+    inputs = {}
+    runs = {}
+    for d in chain([x], ds):
+        n = d["name"]
+        if n in ("both", "lost") or n.startswith("runOg"):
+            if n in runs:
+                raise ValueError(n)
+            runs[n] = d
+            continue
+        if n in inputs or not re.fullmatch(r"(g|ifc|own|ph|evidence|main_rows|start|result|after)\d*", n):
+            raise ValueError(n)
+        buf = StringIO()
+        with redirect_stdout(buf):
+            if n.startswith(("evidence", "main_rows")):
+                rows(d)
+            else:
+                decl(d)
+        inputs[n] = buf.getvalue()
+
+    for name, run in runs.items():
+        with open(name + ".lean", "w") as dest, redirect_stdout(dest):
+            print(CASE)
+            if name.startswith("runOg"):
+                call = run["value"]["body"]
+                if call["func"]["name"] != "validate10" or len(call["args"]) != 10:
+                    raise ValueError("unexpected validator call")
+                for i, arg in enumerate(call["args"]):
+                    if i == 5 and arg.get("name") == "O":
+                        continue
+                    print(inputs.pop(arg["name"]), end="")
+            decl(run)
+            print(f'def main : IO Unit := IO.println (toString ({ident(name)} ()))')
+    if inputs:
+        raise ValueError(f"unused inputs {list(inputs)}")
+    return set(runs)
+
+
+if __name__ == "__main__":
+    sys.setrecursionlimit(20000)
+    render(sys.argv[1])
