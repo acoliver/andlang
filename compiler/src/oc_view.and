@@ -6,17 +6,20 @@
 // literal views nothing that can change. Using a name touches it, which
 // reads what it views now; oc_live ends each name after its last use.
 //
-// Only a name that cannot be reassigned is a view here: a `const` or a
-// parameter. Its one definition, built before any use, then says every
-// place it may view, so a use lending the view lends the right place.
-// A view of more than one place, as `if` may make, can be printed but not
-// lent.
+// A name that cannot be reassigned (a `const` or a parameter) has one
+// definition, built before any use, which says every place it may view,
+// so a use lending the view lends the right place. A view of more than
+// one place, as `if` may make, can be printed but not lent.
+//
+// A `var` view, and a name bound from one, is `dynamic` (oc_var): it
+// keeps every place it may ever view, and is printed but not lent or
+// returned.
 
 import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, LocalKind, Block}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns}
+import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Place as GPlace}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
@@ -27,6 +30,7 @@ import self.oc_index.{is_indexed, indexed}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control}
 import self.oc_match.{shared_access}
+import self.oc_var.{bind_leaf, touch_all}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -38,10 +42,16 @@ pub enum Origin {
     Grant(usize),
 }
 
-/// Whether local `u` is a name: a `str` that cannot be reassigned.
+/// Whether local `u` is a name: a `str` declared by `const`, `var` or
+/// as a borrowed parameter.
 pub fn is_name(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    l.ty is .Str && (l.kind is .Const || l.kind is .Param(.Borrow))
+    l.ty is .Str && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow))
+}
+
+/// Whether name `u` cannot be reassigned.
+pub fn fixed(b: Body, u: u32) -> bool {
+    !(b.locals[u as usize].kind is .Var)
 }
 
 /// Whether `e` reads a `str` name.
@@ -74,6 +84,9 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, Dest.Name(u))
     }
+    if cx.dynamic[u] {
+        return bind_leaf(b, mut cx, u, e)
+    }
     match x.kind {
         .Str(_) => {
             note(mut cx, u, Origin.Text)
@@ -81,10 +94,15 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
         },
         .Local(w) => {
             if !is_name(b, w) {
-                return Err("oc: a view of a `str` that may be reassigned (not yet)".to_string())
+                return Err("oc: a view of a `str` of this kind (not yet)".to_string())
             }
             if granted(cx, w as usize) is Some(_) {
                 return Err("oc: a name for a view a call returned, named again (not yet)".to_string())
+            }
+            // A name copying a `var` view is itself one (oc_var.plan); a
+            // fixed name here could not keep what that may view.
+            if cx.dynamic[w as usize] {
+                return Err("oc: a fixed name for a `var` view (not yet)".to_string())
             }
             const watched = all_places(cx, w as usize)?
             var k = 0
@@ -253,7 +271,7 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
     const o = match x.kind {
         .Local(w) => {
-            if !is_name(b, w) || cx.origins[w as usize].len() != 1 {
+            if !is_name(b, w) || cx.dynamic[w as usize] || cx.origins[w as usize].len() != 1 {
                 return Err("oc: a returned view of more than one place (not yet)".to_string())
             }
             touch(b, mut cx, w)?
@@ -362,7 +380,11 @@ fn all_places(cx: Cx, u: usize) -> Result[bool, String] {
 /// Name `u` used where its text is read now (printed).
 pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
     if !is_name(b, u) {
-        return Err("oc: a `str` that may be reassigned (not yet)".to_string())
+        return Err("oc: a `str` of this kind (not yet)".to_string())
+    }
+    // Every binding of a `var` view watches; one never bound fails here.
+    if cx.dynamic[u as usize] {
+        return touch_all(mut cx, u as usize)
     }
     if cx.origins[u as usize].is_empty() {
         return Err("oc: a view used before it is bound".to_string())
@@ -389,6 +411,9 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
 /// origin lent at the call or held until it (oc_build.flush). Nothing
 /// runs between the two that could change what it views.
 pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    if cx.dynamic[u as usize] {
+        return Err("oc: a `var` view lent (not yet)".to_string())
+    }
     touch(b, mut cx, u)?
     if cx.origins[u as usize].len() != 1 {
         return Err("oc: a view of more than one place lent (not yet)".to_string())

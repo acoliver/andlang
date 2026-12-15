@@ -711,6 +711,73 @@ fn view_part_moves_are_refused() {
     }
 }
 
+/// `var` views (oc_var): the source's origins are flow-insensitive, so a
+/// `var` view keeps every place it may ever view from any assignment to
+/// its last use, as the MIR's shadow names do. Each program is decided as
+/// `check` decides it.
+#[test]
+fn var_view_pairs() {
+    for (name, source) in [
+        ("vs_alias_bad", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = s.as_str()\n    const alias = v\n    v = \"safe\"\n    s.clear()\n    println(alias)\n    println(v)\n}\n"),
+        ("vs_alias_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = s.as_str()\n    const alias = v\n    v = \"safe\"\n    println(alias)\n    println(v)\n    s.clear()\n}\n"),
+        ("vs_join_bad", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
+        ("vs_loop_bad", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        if k == 2 {\n            s.push_str(\"c\")\n            println(\"{held}\")\n        }\n        held = s.as_str()\n    }\n}\n"),
+        ("vs_moved_origin_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"abc\".to_string()\n    var v = \"a\"\n    v = s.as_str()\n    eat(take s)\n    println(v)\n}\n"),
+        ("vs_reassign_bad", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"literal\"\n    v = s.as_str()\n    s.clear()\n    println(v)\n}\n"),
+        ("vs_reassign_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"literal\"\n    v = s.as_str()\n    println(v)\n    s.clear()\n}\n"),
+        ("vs_two_bad", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    v = b.as_str()\n    const w = v\n    b.clear()\n    println(w)\n}\n"),
+        ("vs_uninit_bad", "fn main() {\n    var v: str\n    println(v)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Where the source narrows a `var` view to its nearest assignment on a
+/// straight line in one block, the MIR keeps the union and rejects: these
+/// are accepted by `check`, rejected here, never the other way.
+#[test]
+fn var_view_narrowing_is_stricter() {
+    for (name, source) in [
+        ("vs_join_good", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
+        ("vs_loop_good", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n"),
+        ("vs_two_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(check(name).status.success(), "{name}: check rejects it");
+    }
+}
+
+/// Programs the source rejects because a `var` view may still view a place
+/// on some path, or is read before it is bound, or would outlive what it
+/// views: the MIR rejects or refuses each, never accepts.
+#[test]
+fn var_view_unions_never_validate() {
+    for (name, source) in [
+        ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
+        ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
+        ("vs_ref_branch", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\n"),
+        ("vs_ref_deferred", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    defer { println(v) }\n    v = \"safe\"\n    s.clear()\n}\n"),
+        ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
+        ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
+        ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),
+        ("vs_ref_loophead", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n"),
+        ("vs_ref_mixed_arm", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { v } else { p }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
+        ("vs_ref_mixed_arm_rev", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { p } else { v }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
+        ("vs_ref_mixed_escape", "fn main() {\n    const w = if true {\n        var s = \"abc\".to_string()\n        var v = s.as_str()\n        v\n    } else { return; }\n}\n"),
+        ("vs_ref_mixed_uninit", "fn main() {\n    var v: str\n    const w = if true { v } else { return; }\n}\n"),
+        ("vs_ref_selfassign", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let code = out.status.code();
+        assert!(code == Some(3) || verdict(&out) == "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.

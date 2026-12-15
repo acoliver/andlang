@@ -1,0 +1,273 @@
+// `var` views in the ownership MIR (oc_view). The source's origins are
+// flow-insensitive: a `var` view may borrow everything ever assigned to
+// it, the union over the function, and a name bound from one may borrow
+// all of that too (borrow.and); only on a straight line in one block does
+// it narrow to the nearest assignment. The MIR takes the union, which
+// is never looser: such a name is `dynamic`, and has a shadow name for
+// each place in its union, plus one for text (the slot `Cx.lit`, which
+// nothing changes). Every binding of it watches all of them, and every
+// use touches all of them, so from any assignment to its last use the
+// name keeps every place it may view, as the source does. Where the
+// source narrows, the MIR is stricter.
+//
+// The union is computed before the body is built, so it holds for every
+// use, including uses the loops and branches reach before a later
+// assignment in the text. A dynamic name of a parameter, of a call's
+// result, of an indexed place or of anything computed is refused, as is
+// lending or returning one.
+
+import self.ir.{Expr, Block}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Access}
+import self.og_rows.{access_eqb}
+import self.og_facts.{clone_access}
+import self.core_place.{place_in}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add, temp, owner, place_access}
+import self.oc_index.{is_indexed}
+import self.oc_view.{is_name, fixed, touch}
+
+/// One `str` local's assignments, flow-insensitively: the places they
+/// view directly and the names they copy.
+struct Assigned {
+    places: List[Access]
+    deps: List[u32]
+    err: String?
+}
+
+/// Decides which names are dynamic and gives each its shadow names.
+pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
+    var info = List[Assigned].new()
+    for _ in 0..b.locals.len() {
+        info.push(Assigned { places: List.new(), deps: List.new(), err: None })
+    }
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            match st {
+                .Let(u, init) => if init is Some(e) && is_name(b, u) {
+                    assigned(g, src, b, cx, u, e, mut info)
+                },
+                .Assign(p, e) => if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
+                    assigned(g, src, b, cx, u, e, mut info)
+                },
+                _ => {},
+            }
+        }
+    }
+    const dynamic = closure(b, info[..])
+    for u in 0..b.locals.len() {
+        if dynamic[u] {
+            shadows(b, mut cx, u, info[..])?
+        }
+    }
+    Ok(())
+}
+
+fn assigned(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, e: Id[Expr], mut info: List[Assigned]) {
+    var places = List[Access].new()
+    var deps = List[u32].new()
+    // Every arm is visited even past one that is refused, so a name an
+    // arm copies is still seen (`closure` needs all of them).
+    var err: String? = None
+    leaves(g, src, b, cx, e, mut places, mut deps, mut err)
+    for a in places {
+        add_place(mut info[u as usize].places, a)
+    }
+    for d in deps {
+        info[u as usize].deps.push(d)
+    }
+    if err is Some(_) && info[u as usize].err is None {
+        info[u as usize].err = err
+    }
+}
+
+fn fail(mut err: String?, m: str) {
+    if err is None {
+        err = Some(m.to_string())
+    }
+}
+
+/// The places and names value `e` of type `str` may view; `err` says
+/// the first part that is refused.
+fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: List[Access], mut deps: List[u32], mut err: String?) {
+    ref x = b.exprs.get(e)
+    if x.ty is .Never {
+        return
+    }
+    match x.kind {
+        .Str(_) => {},
+        .Local(w) => {
+            if is_name(b, w) {
+                deps.push(w)
+            }
+            if !is_name(b, w) || b.locals[w as usize].kind is .Param(_) {
+                fail(mut err, "oc: a `var` view of a parameter or binding (not yet)")
+            }
+        },
+        .Intrinsic(name, args) => {
+            if name != "StringAsStr" || args.len() != 1 || !(args[0] is .Borrow(_)) {
+                return fail(mut err, "oc: a `var` view from a built-in (not yet)")
+            }
+            if args[0] is .Borrow(y) {
+                if viewed_place(g, src, b, cx, y, mut places) is Err(_) {
+                    fail(mut err, "oc: a `var` view of other than a local's `String` (not yet)")
+                }
+            }
+        },
+        .Block(blk) => tail(g, src, b, cx, blk, mut places, mut deps, mut err),
+        .If(_, t, els) => {
+            tail(g, src, b, cx, t, mut places, mut deps, mut err)
+            match els {
+                Some(z) => tail(g, src, b, cx, z, mut places, mut deps, mut err),
+                None => fail(mut err, "oc: a `var` view"),
+            }
+        },
+        .Match(_, arms, _) => {
+            for a in arms {
+                leaves(g, src, b, cx, a.body, mut places, mut deps, mut err)
+            }
+        },
+        _ => fail(mut err, "oc: a `var` view from this kind of expression (not yet)"),
+    }
+}
+
+fn tail(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block], mut places: List[Access], mut deps: List[u32], mut err: String?) {
+    ref bl = b.blocks.get(blk)
+    match bl.tail {
+        Some(t) => leaves(g, src, b, cx, t, mut places, mut deps, mut err),
+        None => fail(mut err, "oc: a `var` view from a block without a value (not yet)"),
+    }
+}
+
+/// The owned place `y.as_str()` views: a local's `String` or a part of
+/// one, not indexed and not a pattern binding's.
+fn viewed_place(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr], mut places: List[Access]) -> Result[(), String] {
+    const p = match place_in(b, y) {
+        Some(p) => p,
+        None => return Err("oc: a `var` view of a computed `String` (not yet)".to_string()),
+    }
+    const r = match p.root {
+        .Local(r) => r,
+        _ => return Err("oc: a `var` view of a static (not yet)".to_string()),
+    }
+    if is_indexed(b, p) || b.locals[r as usize].pattern {
+        return Err("oc: a `var` view of an element or binding (not yet)".to_string())
+    }
+    const (a, t) = place_access(g, src, b, cx, p)?
+    if !(t is .String) || !(a is .Owner(_)) {
+        return Err("oc: a `var` view of other than a local's `String` (not yet)".to_string())
+    }
+    places.push(take a)
+    Ok(())
+}
+
+fn add_place(mut out: List[Access], a: Access) {
+    for x in out {
+        if access_eqb(x, a) {
+            return
+        }
+    }
+    out.push(clone_access(a))
+}
+
+/// Which names are dynamic: `var` views and names copied from one.
+fn closure(b: Body, info: [Assigned]) -> List[bool] {
+    var dynamic = List[bool].new()
+    for u in 0..b.locals.len() {
+        dynamic.push(is_name(b, u as! u32) && !fixed(b, u as! u32))
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for u in 0..b.locals.len() {
+            if !dynamic[u] {
+                for d in info[u].deps {
+                    if dynamic[d as usize] {
+                        dynamic[u] = true
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+    dynamic
+}
+
+/// The shadow names of dynamic name `u`: one for text, one for each
+/// place in the union of what it and the names it copies view.
+fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String] {
+    var seen = List[bool].new()
+    for _ in 0..b.locals.len() {
+        seen.push(false)
+    }
+    var todo = List[usize].new()
+    todo.push(u)
+    var places = List[Access].new()
+    while !todo.is_empty() {
+        const w = todo.remove(todo.len() - 1)
+        if seen[w] {
+            continue
+        }
+        seen[w] = true
+        if info[w].err is Some(m) {
+            return Err(m.clone())
+        }
+        for a in info[w].places {
+            add_place(mut places, a)
+        }
+        for d in info[w].deps {
+            todo.push(d as usize)
+        }
+    }
+    if cx.lit is None {
+        const t = temp(mut cx, Tree.Int(()))
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(0)))))?
+        cx.lit = Some(t)
+    }
+    var out = List[(usize, Access)].new()
+    out.push((cx.names, owner(cx.lit.unwrap())))
+    cx.names += 1
+    for a in places {
+        out.push((cx.names, clone_access(a)))
+        cx.names += 1
+    }
+    cx.dynamic[u] = true
+    cx.shadows[u] = out
+    Ok(())
+}
+
+/// Dynamic name `u` bound to `e`, one of the values an assignment may
+/// give it (oc_flow delivers each arm's): what `e` reads is read now,
+/// then every shadow name watches its place again.
+pub fn bind_leaf(b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Str(_) => {},
+        .Local(w) => touch(b, mut cx, w)?,
+        // The place is among the shadows' (`plan`), whose watches read it.
+        .Intrinsic(_, _) => {},
+        _ => return Err("oc: a `var` view from this kind of expression (not yet)".to_string()),
+    }
+    var k = 0
+    while k < cx.shadows[u].len() {
+        const (n, a) = (cx.shadows[u][k].0, clone_access(cx.shadows[u][k].1))
+        if a is .Owner(q) && q.slot < b.locals.len() && cx.depths[q.slot] > cx.depths[u] {
+            return Err("oc: a view of a local that ends before the view".to_string())
+        }
+        add(mut cx, Op.Watch(n, a))?
+        k += 1
+    }
+    Ok(())
+}
+
+/// A use of dynamic name `u`: each shadow name is touched.
+pub fn touch_all(mut cx: Cx, u: usize) -> Result[(), String] {
+    var k = 0
+    while k < cx.shadows[u].len() {
+        const n = cx.shadows[u][k].0
+        add(mut cx, Op.Touch(n))?
+        k += 1
+    }
+    Ok(())
+}

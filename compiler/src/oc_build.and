@@ -29,6 +29,7 @@ import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
+import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
@@ -83,6 +84,14 @@ pub struct Cx {
     /// The defers registered in the blocks being built, innermost last,
     /// with how many loops enclose each (oc_defer).
     pub defers: List[(Id[Block], usize)]
+    /// For each local, whether it is a name whose binding is known only
+    /// when the code runs: a `var` view, or a name for one (oc_view).
+    pub dynamic: List[bool]
+    /// The slot a `var` view of text that cannot change watches.
+    pub lit: usize?
+    /// For each dynamic name, its shadow names and the place each
+    /// watches (oc_var).
+    pub shadows: List[List[(usize, Access)]]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
@@ -190,11 +199,17 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.bodies = 0
     cx.frozen = frozen(b)
     cx.defers = List.new()
+    cx.dynamic = List.new()
+    cx.lit = None
+    cx.shadows = List.new()
     for _ in 0..b.locals.len() {
         cx.depths.push(0)
         cx.aliases.push(None)
+        cx.dynamic.push(false)
+        cx.shadows.push(List.new())
     }
     open_scope(mut cx)
+    plan(g, src, b, mut cx)?
     contents(g, src, b, mut cx, root, Dest.Return)?
     close_scope(mut cx)
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
@@ -208,10 +223,11 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             const t = b.locals[u as usize].ty
             if t is .Str {
                 if !is_name(b, u) {
-                    return Err("oc: a `str` local that may be reassigned (not yet)".to_string())
+                    return Err("oc: a `str` local of this kind (not yet)".to_string())
                 }
                 return match init {
                     Some(e) => bind(g, src, b, mut cx, u as usize, e),
+                    None if cx.dynamic[u as usize] => Ok(()),
                     None => Err("oc: a `str` local without a value".to_string()),
                 }
             }
@@ -257,6 +273,10 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
 fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
     if is_indexed(b, p) {
         return element_assign(g, src, b, mut cx, p, e)
+    }
+    // A `var` view takes the new view: its name is bound again.
+    if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
+        return bind(g, src, b, mut cx, u as usize, e)
     }
     const (a, ty) = place_access(g, src, b, cx, p)?
     if p.path.is_empty() || !(a is .Owner(_)) {
@@ -411,6 +431,10 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         return Ok(())
     }
     if names(b, e) is Some(u) {
+        // A `var` view is read now too: a later part may bind it again.
+        if cx.dynamic[u as usize] {
+            touch(b, mut cx, u)?
+        }
         touched.push(u)
         return Ok(())
     }
