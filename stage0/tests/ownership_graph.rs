@@ -203,6 +203,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_text_iter_bad", "OgTextIterBad", "false"),
     ("oracle/og_static_text", "OgStaticText", "true"),
     ("oracle/og_static_text_bad", "OgStaticTextBad", "false"),
+    ("oracle/og_slice_bounds", "OgSliceBounds", "true"),
+    ("oracle/og_slice_bounds_bad", "OgSliceBoundsBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

@@ -299,6 +299,18 @@ These choices fix the shape of the candidate.
   generic enum with a payload of a scoped type, `ref(static) str`
   included, as a borrow (`borrow.bw_scoped`), so the graph refuses its
   shape too.
+- Slices with computed bounds (`og_slice`): `xs[lo..hi]` of a place lent
+  to a call lends its whole base, as a literal-bounded slice does, and
+  each computed bound is computed into an integer temporary before the
+  call, under the earlier arguments' loans like any computed lend
+  (`og_lower.call`, with the same refusals inside an expression or after
+  a `mut` or owned argument). A bound may only read: literals, places,
+  operators, conversions and calls whose arguments are all lent shared.
+  Whether the source takes the base's loan before or after evaluating
+  the bounds then does not matter, since a read conflicts with neither.
+  A `mut` or inclusive (`..=`) slice, or a bound that writes, moves or
+  lends `mut`, is refused; an index in a bound or the base is checked as
+  any place's is (it must be inert).
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

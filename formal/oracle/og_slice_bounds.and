@@ -1,0 +1,43 @@
+// `andlang og` lowers this into formal/theories/OgSliceBounds.v: slices
+// of a list, a slice parameter, a `String` and a `str` parameter with
+// computed bounds (`xs[k..xs.len()]`, `t[1..k + 2]`), each lent to a
+// call. Each bound is computed into an integer temporary before the
+// call, and the slice lends its whole base. stage0, the self-hosted
+// compiler, the candidate and Rocq's validate10 accept it.
+fn total(xs: [i64]) -> i64 {
+    var n = 0
+    for x in xs {
+        n += x
+    }
+    n
+}
+
+fn starts(p: [i64], prefix: [i64]) -> bool {
+    if p.len() < prefix.len() {
+        return false
+    }
+    const head = total(p[0..prefix.len()])
+    head == total(prefix)
+}
+
+fn width(s: str) -> usize {
+    s.len()
+}
+
+fn tail(s: str, k: usize) -> usize {
+    width(s[k..s.len()])
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    xs.push(3)
+    const k: usize = 1
+    const t = "hello".to_string()
+    var ys = List[i64].new()
+    ys.push(1)
+    const sum = total(xs[k..xs.len()])
+    const w = width(t[1..k + 2])
+    println("{sum} {w} {starts(xs[..], ys[..])} {tail(t.as_str(), 2)}")
+}

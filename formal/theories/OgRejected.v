@@ -32,7 +32,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
   OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
-  OgTextIterBad OgStaticTextBad.
+  OgTextIterBad OgStaticTextBad OgSliceBoundsBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -521,4 +521,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* A part of a value with static text lends `t` `mut` while `v` views it. *)
 Example static_text :
   only_at OgStaticTextBad.g OgStaticTextBad.own OgStaticTextBad.ph OgStaticTextBad.evidence 1 16 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* A slice bound reads `xs` while a closure holds it `mut`. *)
+Example slice_bounds :
+  only_at OgSliceBoundsBad.g OgSliceBoundsBad.own OgSliceBoundsBad.ph OgSliceBoundsBad.evidence 1 29 = true.
 Proof. vm_compute. reflexivity. Qed.

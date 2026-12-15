@@ -427,6 +427,8 @@ theories/OgTextIter.v
 theories/OgTextIterBad.v
 theories/OgStaticText.v
 theories/OgStaticTextBad.v
+theories/OgSliceBounds.v
+theories/OgSliceBoundsBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

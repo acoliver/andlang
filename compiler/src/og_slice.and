@@ -1,0 +1,105 @@
+// A slice `xs[lo..hi]` (of a list, array, `String` or text) lent to a
+// call with bounds that are computed, in the ownership graph lowering
+// (og_lower). As a literal-bounded slice is (og_views.lent_place), the
+// slice lends its whole base: the graph has no place for part of it.
+// Each computed bound is computed into an integer temporary before the
+// call, under the earlier arguments' loans as any computed lend is
+// (og_lower.call). A bound may only read: shared lends of places and
+// operators. Whether the source takes the base's loan before or after
+// the bounds then does not matter, since a read conflicts with neither.
+// An index inside a bound or the base is not evaluated here: as for any
+// place, the access (og_types.access, og_frozen.faccess) refuses one
+// that is not inert, so `reads_only` alone is not the safety argument.
+// The slice's flag is inclusivity (`..=`): only half-open ones are taken.
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Argument}
+import self.og_lower.{Fn, Pre, expr, lend}
+import self.og_views.{fresh, str_lend}
+
+/// Whether `e` is a shared slice of a place with a bound that is computed
+/// and only reads.
+pub fn computed_slice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Slice(base, lo, hi, false) => {
+            var computed = false
+            for bound in [lo, hi] {
+                if bound is Some(k) {
+                    ref kx = b.exprs.get(k)
+                    if !(kx.kind is .Int(_)) {
+                        if !reads_only(b, k) {
+                            return false
+                        }
+                        computed = true
+                    }
+                }
+            }
+            computed && place_in(b, base) is Some(_)
+        },
+        _ => false,
+    }
+}
+
+/// Whether evaluating `e` only reads: literals, places, operators and
+/// conversions, and calls whose arguments are all lent shared.
+fn reads_only(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Local(_) => true,
+        .Field(_, _) | .Index(_, _) => place_in(b, e) is Some(_),
+        .Unary(op, y) => !(op is .Deref) && reads_only(b, y),
+        .Binary(_, l, r) => reads_only(b, l) && reads_only(b, r),
+        .Convert(_, y) => reads_only(b, y),
+        .Call(_, args) | .Intrinsic(_, args) => shared_args(b, args[..]),
+        .StrCall(_, xs) => {
+            for y in xs {
+                if !reads_only(b, y) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn shared_args(b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        match a {
+            .Borrow(y) => if !reads_only(b, y) {
+                return false
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The lend of `computed_slice` `e`: each computed bound into a fresh
+/// integer temporary before the node, then the base lent whole.
+pub fn slice_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Slice(base, lo, hi, _) => {
+            for bound in [lo, hi] {
+                if bound is Some(k) {
+                    ref kx = b.exprs.get(k)
+                    if !(kx.kind is .Int(_)) {
+                        const value = expr(g, src, mut f, b, k, true)?
+                        const slot = fresh(mut f, Tree.Int(()))
+                        f.pre.push(Pre.Compute(slot, value))
+                    }
+                }
+            }
+            ref bx = b.exprs.get(base)
+            if bx.ty is .Str {
+                return str_lend(g, src, mut f, b, base)
+            }
+            lend(g, src, mut f, b, place_in(b, base).unwrap())
+        },
+        _ => Err("a slice lent".to_string()),
+    }
+}
