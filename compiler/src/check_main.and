@@ -27,7 +27,8 @@ import std.path
 import std.fs
 import self.og_lower.{lower_program}
 import self.og_graph.{Request}
-import self.og_evidence.{evidence, validate10}
+import self.og_evidence.{evidence_each, first_failure, validate10}
+import self.og_census.{frames}
 import self.og_rocq
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
@@ -433,13 +434,18 @@ pub fn og_command(o: Options) -> i32 {
         Ok(m) => m,
         Err(status) => return status,
     }
-    match lower_program(g, src, bodies, main) {
+    // `og-census` lowers every function it can, standing in for the rest.
+    const census = o.command == "og-census"
+    match lower_program(g, src, bodies, main, census) {
         Ok(l) => {
             const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
             // The oracle records the admitting check's own answer on the
             // printed tables; why a table did not build is only reported.
-            const (ev, why) = evidence(l.program, req, 5000)
-            if why is Some(w) {
+            const (ev, built) = evidence_each(l.program, req, 5000)
+            if census {
+                frames(built[..])
+            }
+            if first_failure(built[..]) is Some(w) {
                 eprintln("ownership: {w}")
             }
             print(og_rocq.oracle_file(l.program, req, ev, validate10(l.program, ev, req)))

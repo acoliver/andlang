@@ -8,7 +8,7 @@ import self.og_graph.{Tree, Passing, Returns, Descriptor, Expression, Argument, 
 import self.og_facts.{clone_ty, clone_facts, mark, facts_eqb}
 import self.og_atoms.{Facts}
 import self.og_scope.{Levels}
-import self.og_rows.{present, clone_row}
+import self.og_rows.{row_index, clone_row}
 import self.og_check.{Give, node8}
 
 /// `Core2Typing.entry_facts`: `take` parameters ready, lent parameters'
@@ -42,7 +42,7 @@ fn start(pc: usize, take g: Facts) -> Row { Row { pc, facts: g, levels: Levels.n
 /// How building a frame's table ended: every row's node held, a row's
 /// node was rejected (its PC), or the table outgrew the budget. Only
 /// `validate10` admits; this only reports why a table may not pass.
-pub enum Built {
+pub copy enum Built {
     Done,
     Rejected(usize),
     Budget,
@@ -55,6 +55,8 @@ pub enum Built {
 /// still reporting a rejection already found.
 pub fn generate(p: Program, d: Descriptor, give: Give, take first: Row, budget: usize) -> (List[Row], Built) {
     var rows = List[Row].new()
+    var index = row_index()
+    index.record(first.pc)
     rows.push(take first)
     var rejected: usize? = None
     var i = 0
@@ -68,7 +70,8 @@ pub fn generate(p: Program, d: Descriptor, give: Give, take first: Row, budget: 
         var needs = List[Row].new()
         if node8(p, d, give, rows[i], mut needs) {
             for r in needs {
-                if !present(rows[..], r) {
+                if !index.present(rows[..], r) {
+                    index.record(r.pc)
                     rows.push(clone_row(r))
                 }
             }
@@ -117,7 +120,12 @@ fn cbrow(p: Program, pc: usize) -> bool {
 /// `validate9_fn` and `rows_cb` of one frame: its entry row is present and
 /// every row's node holds with all it requires present.
 fn frame_ok(p: Program, d: Descriptor, give: Give, first: Row, rows: [Row]) -> bool {
-    if !present(rows, first) {
+    // Rebuild from the supplied evidence independently of generation.
+    var index = row_index()
+    for row in rows {
+        index.record(row.pc)
+    }
+    if !index.present(rows, first) {
         return false
     }
     for r in rows {
@@ -126,7 +134,7 @@ fn frame_ok(p: Program, d: Descriptor, give: Give, first: Row, rows: [Row]) -> b
             return false
         }
         for n in needs {
-            if !present(rows, n) {
+            if !index.present(rows, n) {
                 return false
             }
         }
@@ -172,17 +180,32 @@ fn note(b: Built, frame: str, mut why: String?) {
 /// The candidate's evidence for `p` with the request: a table per
 /// function and for main, and the first reason a table did not build.
 pub fn evidence(p: Program, req: Request, budget: usize) -> (Evidence, String?) {
-    var tables = List[List[Row]].new()
+    const (ev, built) = evidence_each(p, req, budget)
+    (ev, first_failure(built[..]))
+}
+
+/// The first reason a table in `built` did not build.
+pub fn first_failure(built: [(String, Built)]) -> String? {
     var why: String? = None
+    for each in built {
+        note(each.1, each.0.as_str(), mut why)
+    }
+    why
+}
+
+/// `evidence`, with how each frame's table was built.
+pub fn evidence_each(p: Program, req: Request, budget: usize) -> (Evidence, List[(String, Built)]) {
+    var tables = List[List[Row]].new()
+    var each = List[(String, Built)].new()
     for i in 0..p.functions.len() {
         ref d = p.functions[i].0
         var (rows, built) = generate(p, d, give_of(d), start(p.functions[i].1, entry_facts(d)), budget)
-        note(built, "function {i}", mut why)
+        each.push(("function {i}", built))
         tables.push(take rows)
     }
     const md = main_d(req.result)
     const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
     var (main_rows, built) = generate(p, md, give, start(req.pc, clone_facts(req.start)), budget)
-    note(built, "main", mut why)
-    (Evidence { functions: tables, main_rows, callbacks: no_callbacks() }, why)
+    each.push(("main".to_string(), built))
+    (Evidence { functions: tables, main_rows, callbacks: no_callbacks() }, each)
 }

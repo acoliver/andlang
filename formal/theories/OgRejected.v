@@ -36,7 +36,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
   OgRefUnreachedBad OgIfBranchBad OgIfKeepBad
   OgReceiverLaterBad OgHeadLendBad OgRefParamBad
-  OgOwnedFirstBad OgOwnedSecondBad.
+  OgOwnedFirstBad OgOwnedSecondBad OgPrintHoldBad OgForTempBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -578,4 +578,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* `pats`, lent between two calls computed first, is lent `mut` by the second. *)
 Example owned_second :
   only_at OgOwnedSecondBad.g OgOwnedSecondBad.own OgOwnedSecondBad.ph OgOwnedSecondBad.evidence 3 37 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `name`, printed before a computed part, is held while that part lends it `mut`. *)
+Example print_hold :
+  only_at OgPrintHoldBad.g OgPrintHoldBad.own OgPrintHoldBad.ph OgPrintHoldBad.evidence 1 11 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The list a loop iterates is computed by lending `all` `mut` while `first` views it. *)
+Example for_temp :
+  only_at OgForTempBad.g OgForTempBad.own OgForTempBad.ph OgForTempBad.evidence 1 31 = true.
 Proof. vm_compute. reflexivity. Qed.

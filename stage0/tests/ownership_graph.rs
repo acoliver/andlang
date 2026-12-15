@@ -23,6 +23,39 @@ fn og(file: &Path) -> Output {
         .unwrap()
 }
 
+/// The final read can be many statements away, or delayed until unwind.
+/// A write immediately after the last ordinary read is legal.
+#[test]
+fn long_block_last_read() {
+    let gap = "    count = count + 1\n".repeat(128);
+    for (name, early, end, verdict) in [
+        ("released", "", "println(v)\n    s.clear()", "true"),
+        ("later", "", "s.clear()\n    println(v)", "false"),
+        ("deferred", "defer { println(v) }", "s.clear()", "false"),
+    ] {
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og_long_{name}.and"));
+        let source = format!(
+            r#"fn main() {{
+    var s = "a".to_string()
+    const v = s.as_str()
+    var count: i64 = 0
+    {early}
+    println(v)
+{gap}    {end}
+}}
+"#
+        );
+        std::fs::write(&file, source).unwrap();
+        let out = og(&file);
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let graph = String::from_utf8(out.stdout).unwrap();
+        assert!(graph.contains(&format!("main_rows result after = {verdict}.")), "{name}");
+        if verdict == "false" {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("rejected at PC"), "{name}");
+        }
+    }
+}
+
 /// The checked-in oracles: source, generated theory, expected verdict.
 const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_sample1", "OgSample1", "true"),
@@ -225,6 +258,10 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_owned_first", "OgOwnedFirst", "true"),
     ("oracle/og_owned_first_bad", "OgOwnedFirstBad", "false"),
     ("oracle/og_owned_second_bad", "OgOwnedSecondBad", "false"),
+    ("oracle/og_print_hold", "OgPrintHold", "true"),
+    ("oracle/og_print_hold_bad", "OgPrintHoldBad", "false"),
+    ("oracle/og_for_temp", "OgForTemp", "true"),
+    ("oracle/og_for_temp_bad", "OgForTempBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -292,12 +329,6 @@ fn checked_in_oracles_are_fresh() {
 
 /// Programs the lowering refuses, with the reason it names.
 const REFUSALS: &[(&str, &str, &str)] = &[
-        (
-            // println reads `s` after every part is evaluated.
-            "print_text",
-            "fn replace_text(mut s: String) -> i64 {\n    s = \"replacement\".to_string()\n    1\n}\nfn main() {\n    var s = \"abc\".to_string()\n    println(\"{s} {replace_text(mut s)}\")\n}\n",
-            "computed after a `String` place",
-        ),
         (
             // The block's value would be delivered before its defers run.
             "valued_defer",

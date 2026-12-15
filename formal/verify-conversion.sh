@@ -29,6 +29,9 @@ case "${1:-all}" in
     sh formal/lean/cross.sh
     python3 -B formal/lean/transfer/examples.py
     python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}"
+    if [ -n "${ANDC:-}" ]; then
+      python3 -B formal/lean/transfer/long_blocks.py
+    fi
     ;;
   all)
     : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"

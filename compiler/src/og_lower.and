@@ -35,7 +35,7 @@ import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Des
     Passing, Returns, Job, Field, Place as GPlace}
 import self.og_types.{shape, descriptor, access, passing, field_path, param_shape}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
-import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, live_after}
+import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, last_reads, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
 import self.og_match.{is_test, view_names, binds, ref_bind, copy_read, leaf_value}
 import self.og_values.{literal_value, literal_only, default_value}
@@ -44,6 +44,7 @@ import self.og_closure.{closure_def, closure_names}
 import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed, foreign}
+import self.og_census.{lowered, refused}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
 import self.og_adapt.{adapted, matched}
@@ -180,7 +181,8 @@ fn included(g: Globals, src: Sources, bodies: List[Body?], i: usize) -> bool {
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_)) && !foreign(g, src, i)
 }
 
-pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
+/// `census`: a refused function is replaced by a stand-in (og_census).
+pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, census: bool) -> Result[Lowered, String] {
     library_closed(g)?
     var index = List[usize?].new()
     var order = List[usize].new()
@@ -207,8 +209,13 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     for i in order {
         if bodies[i] is Some(b) {
             f.i = i
+            const kept = f.receive.len()
             match lower_one(g, src, mut f, b, mut code) {
-                Ok(d) => functions.push(take d),
+                Ok(d) => {
+                    lowered(g, src, census, i, functions.len())
+                    functions.push(take d)
+                },
+                Err(why) if census => refused(g, src, mut f, b, i, why, kept, mut functions, mut code),
                 Err(why) => return Err("{why} (in function {i})"),
             }
         }
@@ -334,8 +341,9 @@ pub fn statements(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], 
     // Names a defer of this block reads stay live to the block's end.
     var deferred = List[u32].new()
     ref bl = b.blocks.get(blk)
+    var reads = last_reads(b, blk, later[..])
     for i in 0..bl.stmts.len() {
-        var after = live_after(b, blk, i, later[..])
+        var after = live_after(mut reads, i)
         for u in deferred {
             add(mut after, u)
         }

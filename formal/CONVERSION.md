@@ -6,32 +6,36 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `65ba36fa05f826583c62e4bc7ac589b363bd4cd2` on
-2026-12-15. The delta from `8ed9af1` adds five ownership graphs and no
-audit commands. The rebuilt compiler reproduced all 243 checked-in graphs
-byte for byte. Native and interpreter runs agreed on `og_ref_param` (`10`)
-and `og_owned_first` (`5 6 3`). The latter includes `consume(change(mut x), x)`,
-which the exporter previously refused. The original standalone `order`
-case from `8ed9af1` also passed Rocq and isolated Lean kernel replay in a
-temporary directory. It is excluded from the 243 checked-in graphs.
+Upstream tested through `e15b5ecc58debde51dfae444b0decfada877b907` on
+2026-12-15. The delta from `65ba36f` adds four checked-in ownership
+graphs and no new audit commands. After the changes to last-read tracking
+and indexing evidence by program point, the rebuilt compiler reproduced
+all 247 checked-in graphs byte for byte.
 
-The comparison replays the five new verdicts in isolated Lean environments
-over Std. Lean and Rocq check each rejection against the frame and program
-point in `OgRejected` and rule out the adjacent point. The self-hosted
-compiler's `emit-c` rejected all three programs with E0601.
+The comparison replays the four new verdicts over Std in isolated Lean
+environments. Lean and Rocq check the following locations against
+`OgRejected` and rule out the next program point.
 
-| Rejected graph | Frame | Program point | Conflict |
+| Rejected graph | Frame | Program point | Interpretation |
 | --- | ---: | ---: | --- |
-| OgRefParamBad | 2 | 18 | `bump` borrows `prog` mutably while a shared `ref` parameter holds it |
-| OgOwnedFirstBad | 2 | 30 | `grab` borrows `pats` mutably after the first argument borrows it |
-| OgOwnedSecondBad | 3 | 37 | `grab` borrows `pats` mutably while the shared argument between two calls holds it |
+| OgPrintHoldBad | 1 | 11 | Conservative rejection. The graph holds `name` until printing. The source formats it before `grow` mutates it, so both native and interpreter runs print `ab 4`. |
+| OgForTempBad | 1 | 31 | `sizes` borrows `all` mutably while `first` still views an element. The self-hosted compiler also rejects this with E0601. |
 
-Upstream records that stage0 accepts the last two cases
-([#217](https://github.com/acoliver/andlang/issues/217)). The compiler
-checks here used the self-hosted build. In separate controls the exporter
-refused `mut ref` and `take p: ref Prog` parameters. It also refused to
-move a nested call ahead of a prior mutable borrow or move. Each returned
-status 3 without emitting a graph.
+Native and interpreter output agreed on `og_print_hold` and `og_for_temp`.
+The previously unsupported `print_text` fixture from `65ba36f` now exports
+a rejection at frame 1, point 9. Rocq and Lean replayed that result separately.
+
+When `ANDC` is set, compare also generates the three 128-statement cases
+from `long_block_last_read` in a temporary directory. The write after the
+last ordinary read passes. A later read and a deferred read cause rejection
+in frame 0 at points 138 and 139 respectively. The checks replay each
+verdict and both rejection locations, including adjacent-point controls.
+These generated cases are separate from the checked-in graph counts.
+
+Use `og` for proof inputs. `og-census` reports coverage and may substitute
+stand-ins. On `computed_not_head` it reported a refused function but
+printed a graph with a true verdict. Ordinary export refused the program
+with status 3 and no graph. Census results receive no proof credit.
 
 The graph checks the borrow at address creation. It represents a raw pointer
 as a copyable scalar and recognizes runtime functions by symbol and arity.
@@ -45,7 +49,7 @@ of the manual `OgRejected.only_at` translation.
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 243 graphs, 9,410 rows and 47,347 slot readiness checks. Lean proved and executed 110 accepting and 133 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 247 graphs, 9,623 rows and 48,825 slot readiness checks. Lean proved and executed 112 accepting and 135 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -81,7 +85,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 457 sources and 88 audit
+At this upstream revision the manifest contains 461 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

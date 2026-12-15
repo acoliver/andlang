@@ -61,6 +61,8 @@ LOCATIONS = {
     "runOgRefParamBad": ("ref_param", 2, 18),
     "runOgOwnedFirstBad": ("owned_first", 2, 30),
     "runOgOwnedSecondBad": ("owned_second", 3, 37),
+    "runOgPrintHoldBad": ("print_hold", 1, 11),
+    "runOgForTempBad": ("for_temp", 1, 31),
 }
 
 
@@ -131,7 +133,7 @@ Proof. vm_compute. reflexivity. Qed.
     return expected
 
 
-def run(name, expected):
+def run(name, expected, *, replay=False):
     if expected not in ("true", "false"):
         raise ValueError("not a Boolean verdict")
     # Kernel reduction is a separate check from the interpreter run.
@@ -141,7 +143,7 @@ def run(name, expected):
                           stdout=subprocess.PIPE, text=True, timeout=300)
     if proc.returncode or proc.stdout not in ("true\n", "false\n"):
         raise ValueError(f"Lean execution failed for {name}: {proc.stdout[:800]}")
-    if name in LOCATIONS or name in REPLAY_ACCEPTED:
+    if replay or name in LOCATIONS or name in REPLAY_ACCEPTED:
         subprocess.run(["lean", "-j1", "-s65536", "-o", name + ".olean", name + ".lean"],
                        check=True, timeout=300)
         subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected],

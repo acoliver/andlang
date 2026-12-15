@@ -459,6 +459,14 @@ These choices fix the shape of the candidate.
   statement and the graph at the end of the block, so it is refused when
   the call's result borrows. A format string, printed or as a value, is
   refused if one part moves with `take` a local another part reads.
+  Its `String` places are taken as read when the string is built, after
+  every part is computed, while an Inspect reads a place at its own
+  position: before a later computed part, each `String` or `str` place
+  read so far is held as a shared child loan until the string is built
+  or printed (`og_format.hold_text`), so nothing the part runs can
+  change it. A printed view of a call's result ends where it is printed
+  (`og_viewret.view_print`), so a computed part after it, or a closure
+  call after a `String` place, stays refused.
 - A pattern or `ref` binding of a part of an owned local keeps its
   names, which protect the part until the binding's last use, counted
   over every use of the binding including iterating it. A shared use
@@ -523,8 +531,12 @@ These choices fix the shape of the candidate.
   renumbered past it (`og_shift`), and `EndChild` ends it after the loop
   (a return leaves it as it unwinds). Each head lends `xs` to a stand-in
   deciding whether there is another element; an enumerated index is a
-  counter. Text iteration is above. Loops over `mut` elements,
-  temporaries and other iterators are refused, as is
+  counter. Text iteration is above. A loop over a temporary list or
+  array (a call's result) iterates the hidden `const` local the compiler
+  stores it to by a `let` before the loop (check_for), so it is a place
+  of the function's own, watched as above; a temporary slice stays
+  refused, as no local of a slice type has a shape. Loops over `mut`
+  elements and other iterators are refused, as is
   `break` in them, and a `defer` inside a loop over a
   list or text of the function's own (a return would end the loop's name
   before the deferred jobs run).

@@ -84,12 +84,12 @@ fn scan_block(g: Globals, src: Sources, i: usize, b: Body, blk: Id[Block], base:
     changed
 }
 
-/// The element locals of `for` loops over the shared elements of a
-/// place (og_foreach), unless of a view or function type.
+/// The element locals of `for` loops over the shared elements of a place
+/// or a held temporary (og_foreach), unless of a view or function type.
 fn scan_elements(g: Globals, src: Sources, b: Body, base: usize, mut out: List[Frozen], mut shapes: List[Tree[()]]) -> bool {
     var changed = false
     for (_, x) in b.exprs {
-        if x.kind is .ForEach(_, _, v, .Elems(_, false, Some(_)), _) {
+        if x.kind is .ForEach(_, _, v, .Elems(_, false, _), _) {
             const t = b.locals[v as usize].ty
             const plain = !(t is .Str || t is .Ref(_) || t is .Fn(_) || t is .Slice(_))
             if plain && slot_of(out, v) is None {

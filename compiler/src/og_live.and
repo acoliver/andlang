@@ -180,19 +180,52 @@ pub fn stmt_binds(b: Body, st: Stmt, mut set: List[u32]) {
     }
 }
 
-/// The names live after statement `i` of `blk`: those read by the
-/// statements after it or the block's value, and the `later` ones.
-pub fn live_after(b: Body, blk: Id[Block], i: usize, later: [u32]) -> List[u32] {
-    var out = List[u32].new()
-    for u in later {
-        out.push(u)
-    }
+/// Visit each following statement once, backwards. A name read by the
+/// tail or an enclosing block stays live throughout. Every other name
+/// gets just its last statement index, in descending order. Statement
+/// zero is never in a suffix. The forward pass still handles reached
+/// defers and emits Last in statement order.
+pub fn last_reads(b: Body, blk: Id[Block], later: [u32]) -> List[(usize, u32)] {
     ref bl = b.blocks.get(blk)
-    for k in i + 1..bl.stmts.len() {
-        stmt_uses(b, bl.stmts[k], mut out)
+    var ends = List[(usize, u32)].new()
+    var seen = Set[u32].new()
+    for u in later {
+        if seen.insert(u) {
+            ends.push((bl.stmts.len(), u))
+        }
     }
     if bl.tail is Some(t) {
-        expr_uses(b, t, mut out)
+        var tail = List[u32].new()
+        expr_uses(b, t, mut tail)
+        for u in tail {
+            if seen.insert(u) {
+                ends.push((bl.stmts.len(), u))
+            }
+        }
+    }
+    var i = bl.stmts.len()
+    while i > 1 {
+        i -= 1
+        var uses = List[u32].new()
+        stmt_uses(b, bl.stmts[i], mut uses)
+        for u in uses {
+            if seen.insert(u) {
+                ends.push((i, u))
+            }
+        }
+    }
+    ends
+}
+
+/// Called in increasing statement order. Only membership matters here.
+/// Keep one entry per name instead of a snapshot per statement.
+pub fn live_after(mut ends: List[(usize, u32)], i: usize) -> List[u32] {
+    while !ends.is_empty() && ends[ends.len() - 1].0 <= i {
+        const _ = ends.pop()
+    }
+    var out = List[u32].new()
+    for pair in ends {
+        out.push(pair.1)
     }
     out
 }

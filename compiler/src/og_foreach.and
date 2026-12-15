@@ -26,7 +26,9 @@ import self.og_match.{Binding}
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn foreach_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block], mut code: List[Node]) -> Result[(), String] {
     match it {
-        .Elems(p, false, Some(_)) => over_place(g, src, mut f, b, id, idx, v, p, body, mut code),
+        // A place, or a hidden local holding the iterated temporary
+        // (check_for), declared and stored by the `let` before the loop.
+        .Elems(p, false, _) => over_place(g, src, mut f, b, id, idx, v, p, body, mut code),
         .Chars(e) | .Bytes(e) | .CharIndices(e) => over_text(g, src, mut f, b, id, idx, v, e, body, mut code),
         _ => Err("a `for` over other than the shared elements of a place".to_string()),
     }

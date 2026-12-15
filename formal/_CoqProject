@@ -449,6 +449,10 @@ theories/OgRefParamBad.v
 theories/OgOwnedFirst.v
 theories/OgOwnedFirstBad.v
 theories/OgOwnedSecondBad.v
+theories/OgPrintHold.v
+theories/OgPrintHoldBad.v
+theories/OgForTemp.v
+theories/OgForTempBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
