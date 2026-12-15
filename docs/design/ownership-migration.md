@@ -115,6 +115,10 @@ These choices fix the shape of the candidate.
   copy, is refused there. Such a read runs code, so it is neither a
   plain operand of `&&` or `||` nor a place a `return` reads after its
   names end: it is computed while they are live, like any call.
+  An instance of a generic function of the program is lowered like a
+  concrete function, with its type arguments substituted (its body is
+  the template's, checked for those types); a template itself is not,
+  as only its instances run.
   This trusts the library to keep its signatures, and the library is
   checked separately. A stand-in must run no code of the program, which
   the graph leaves out (`og_trust`): every function a library body calls

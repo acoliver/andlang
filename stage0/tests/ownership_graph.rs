@@ -155,6 +155,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_view_read", "OgViewRead", "true"),
     ("oracle/og_view_read_bad", "OgViewReadBad", "false"),
     ("oracle/og_view_return_bad", "OgViewReturnBad", "false"),
+    ("oracle/og_instance", "OgInstance", "true"),
+    ("oracle/og_instance_bad", "OgInstanceBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -259,10 +261,11 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a `break` out of a loop other than the innermost `loop`",
         ),
         (
-            // A user generic instance is left out of the graph.
+            // A deferred call of a generic instance of the program, like any
+            // deferred call of the program, is refused.
             "defer_generic",
             "fn bad[T](x: T) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    s.clear()\n    println(v)\n}\nfn main() {\n    const n: i64 = 1\n    defer { bad(n) }\n}\n",
-            "a deferred call of a function outside the graph",
+            "a deferred call of a function of the program",
         ),
         (
             // A library instance at a program type could dispatch to it.

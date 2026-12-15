@@ -167,7 +167,7 @@ pub enum Pre {
 /// Whether function `i` is lowered: a concrete user function with a body.
 fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
     ref f = g.fns[i]
-    bodies[i] is Some(_) && !g.is_std(f.decl.file) && f.generics.is_empty() && f.inst is None
+    bodies[i] is Some(_) && !g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_))
 }
 
 pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
