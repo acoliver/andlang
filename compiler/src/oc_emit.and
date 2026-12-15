@@ -175,10 +175,8 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
         .End(n) => code.push(Node.Perform(Job.Last(n), next)),
         .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open.len()))), Sink.Test(labels[yes], labels[no]))),
         .Declare(s) => code.push(Node.Declare(s, next)),
-        .Hold(h, m, a, reserve) => {
-            if reserve {
-                return Err("oc: a receiver's reservation (not yet emitted)".to_string())
-            }
+        // A reservation is a shared hold (oc_build.flush).
+        .Hold(h, m, a, _) => {
             code.push(Node.Borrow(m, shifted(a, open.len()), next))
             open.push(h)
         },

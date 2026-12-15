@@ -76,7 +76,12 @@ impl Globals {
             self.body.call_tys.push(take tys)
             return self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
         }
-        self.add_expr(ExprKind.Call(f, out), ret, span)
+        const two_phase = self.two_phase(f, first)
+        const e = self.add_expr(ExprKind.Call(f, out), ret, span)
+        if two_phase {
+            self.body.two_phase.push(e)
+        }
+        e
     }
 
     /// The receiver as the first argument, by the mode of `self`.
@@ -98,6 +103,12 @@ impl Globals {
             },
             .Value(v) => Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) }),
         }
+    }
+
+    /// Whether a call of `f` with its receiver written before the method
+    /// name (`first == 1`) borrows a `mut self` receiver two-phase.
+    fn two_phase(self, f: u32, first: usize) -> bool {
+        first == 1 && self.sigs[f as usize].params[0].mode is .Mut
     }
 
     /// Records the checked method that consumes this exact receiver place.
@@ -135,8 +146,7 @@ impl Globals {
                 None => { ok = false },
             }
         }
-        const two_phase = first == 1 && self.sigs[f as usize].params[0].mode is .Mut
-        ok && self.mut_args_exclusive(src, out[..], two_phase) && self.closure_args_exclusive(out[..])
+        ok && self.mut_args_exclusive(src, out[..], self.two_phase(f, first)) && self.closure_args_exclusive(out[..])
     }
 
     /// E0402 unless `f` is given its `n` arguments (stage0's `arity_ok`);
