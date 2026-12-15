@@ -62,6 +62,7 @@ prelude!(
     "std/map.and",
     "std/arena_id.and",
     "std/ffi.and",
+    "std/from.and",
 );
 
 pub struct Compiled {
