@@ -148,6 +148,17 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_take_literal_bad", "OgTakeLiteralBad", "false"),
     ("oracle/og_match_text", "OgMatchText", "true"),
     ("oracle/og_match_text_bad", "OgMatchTextBad", "false"),
+    ("oracle/og_text_builtin", "OgTextBuiltin", "true"),
+    ("oracle/og_text_builtin_bad", "OgTextBuiltinBad", "false"),
+    ("oracle/og_alt_bind", "OgAltBind", "true"),
+    ("oracle/og_alt_bind_bad", "OgAltBindBad", "false"),
+    ("oracle/og_view_read", "OgViewRead", "true"),
+    ("oracle/og_view_read_bad", "OgViewReadBad", "false"),
+    ("oracle/og_view_return_bad", "OgViewReturnBad", "false"),
+    ("oracle/og_instance", "OgInstance", "true"),
+    ("oracle/og_instance_bad", "OgInstanceBad", "false"),
+    ("oracle/og_hoist", "OgHoist", "true"),
+    ("oracle/og_hoist_bad", "OgHoistBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -252,10 +263,11 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a `break` out of a loop other than the innermost `loop`",
         ),
         (
-            // A user generic instance is left out of the graph.
+            // A deferred call of a generic instance of the program, like any
+            // deferred call of the program, is refused.
             "defer_generic",
             "fn bad[T](x: T) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    s.clear()\n    println(v)\n}\nfn main() {\n    const n: i64 = 1\n    defer { bad(n) }\n}\n",
-            "a deferred call of a function outside the graph",
+            "a deferred call of a function of the program",
         ),
         (
             // A library instance at a program type could dispatch to it.
@@ -542,13 +554,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a value of `Span`, which is scoped",
         ),
         (
-            // Alternatives binding a `String` would have to view a different
-            // payload on each path; only copies are bound.
-            "or_view_binding",
-            "enum Arg { Borrow(String), Take(String), Empty }\n\nfn name(a: Arg) -> i64 {\n    match a {\n        .Borrow(s) | .Take(s) => {\n            var n = 0\n            n += s.len() as! i64\n            n\n        },\n        .Empty => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(\"x\".to_string())\n    println(\"{name(a)}\")\n}\n",
-            "an alternative pattern other than variants binding nothing",
-        ),
-        (
             // The source tests a guard before it moves the bound parts.
             "guard_moves",
             "enum Tok { Word(String), End }\n\nfn size(take t: Tok, k: i64) -> i64 {\n    match take t {\n        .Word(w) if k > 0 => w.len() as! i64,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const t = Tok.Word(\"ab\".to_string())\n    println(\"{size(take t, 1)}\")\n}\n",
@@ -609,6 +614,21 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "text_match_guard",
             "fn pick(m: str, n: i64) -> i64 {\n    match m {\n        \"a\" if n > 0 => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const p = pick(\"a\", 1)\n    println(\"{p}\")\n}\n",
             "a match guard in a match on a `str`",
+        ),
+        (
+            // A guard on alternatives lowered as arms of their own would run
+            // once per alternative.
+            "alt_bind_guard",
+            "struct Place { root: i64, path: List[i64] }\n\nenum Arg { Mut(Place, bool), View(bool, Place), Take(i64) }\n\nfn pick(a: Arg, k: i64) -> i64 {\n    match a {\n        .Mut(p, _) | .View(_, p) if k > 0 => p.root,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(1)\n    println(\"{pick(a, 1)}\")\n}\n",
+            "a match guard on alternatives binding parts",
+        ),
+        (
+            // A built part would run `wipe(mut s)` before the call's lends,
+            // although `s.as_str()`, which names no place `apart` can
+            // compare, already lends `s` (stage0 and self accept it, #217).
+            "hoist_unnamed_lend",
+            "struct Item { n: i64, name: String }\n\nfn wipe(mut s: String) -> i64 {\n    s.clear()\n    0\n}\n\nfn record(text: str, mut out: List[Item], take it: Item) {\n    println(text)\n    out.push(take it)\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var kept = List[Item].new()\n    record(s.as_str(), mut kept, Item { n: wipe(mut s), name: \"b\".to_string() })\n}\n",
+            "a built value that computes, passed after a lent or owned argument",
         ),
         (
             // Another part would be computed after the graph ends the view.

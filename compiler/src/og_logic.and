@@ -4,6 +4,7 @@
 // fresh temporary: `a` is stored there, a test of it either skips `b`
 // or runs `b` in a region of its own, storing its value over it, and
 // both paths join after. The value is then sent on from the temporary.
+import self.core_place.{place_in}
 import self.ir.{Expr}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
@@ -27,7 +28,10 @@ pub fn effectful_logic(b: Body, e: Id[Expr]) -> bool {
 fn plain(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Local(_) | .Field(_, _) | .Index(_, _) => true,
+        .Int(_) | .Bool(_) | .Local(_) => true,
+        // A field or element of a call's view (og_frozen.view_read) runs
+        // the call: only a place is read without effects.
+        .Field(_, _) | .Index(_, _) => place_in(b, e) is Some(_),
         .Unary(op, y) => !(op is .Deref) && plain(b, y),
         .Binary(_, l, r) => plain(b, l) && plain(b, r),
         _ => false,

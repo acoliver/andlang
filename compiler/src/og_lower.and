@@ -45,14 +45,15 @@ import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
-import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index}
+import self.og_apart.{hoist_ok}
+import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
 import self.og_never.{never_call, never_returns}
 import self.og_refs.{RefRegion, end_dead, end_block}
 import self.og_foreach.{foreach_stmt}
 import self.og_let.{destructuring, destructure}
-import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value, apart}
+import self.og_views.{intrinsic, str_call, temporary, computed, flush, close, bare, lent_place, fresh, str_lend, built_value, built_arg, copied_value}
 import self.og_format.{print_parts, format_value, temp_text, lent_value}
 
 /// The graph of a program, with the shape main returns. PC 0 calls main.
@@ -105,6 +106,10 @@ pub struct Fn {
     /// Lowering the call of a frozen local's declaration: a library
     /// function returning a view stands in returning nothing.
     pub view_call: bool
+    /// Lowering the call whose view a copy read reads through
+    /// (og_frozen.view_read): the library function stands in returning
+    /// the copy read, of this shape. Taken by the first stand-in.
+    pub read_ret: Tree[()]?
     /// Each `loop`'s region head, the temporary its breaks write and the
     /// PC after it (`CallGraph.receive`).
     pub receive: List[(usize, Access, usize)]
@@ -163,7 +168,7 @@ pub enum Pre {
 /// Whether function `i` is lowered: a concrete user function with a body.
 fn included(g: Globals, bodies: List[Body?], i: usize) -> bool {
     ref f = g.fns[i]
-    bodies[i] is Some(_) && !g.is_std(f.decl.file) && f.generics.is_empty() && f.inst is None
+    bodies[i] is Some(_) && !g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_))
 }
 
 pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -> Result[Lowered, String] {
@@ -188,7 +193,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
         slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
-        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, iters: List.new(), scruts: List.new(), block: None, refs: List.new(),
+        loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), block: None, refs: List.new(),
     }
     for i in order {
         if bodies[i] is Some(b) {
@@ -603,7 +608,7 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
 fn read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
-        None => return Err("a read of a non-place".to_string()),
+        None => return view_read(g, src, mut f, b, e),
     }
     var (a, ty) = faccess(g, src, f, b, p)?
     if g.ir_is_copy(src, ty) {
@@ -656,14 +661,14 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
     for a in args {
         var arg = match a {
             .Borrow(e) if b.exprs.get(e).ty is .Str && temp_text(b, e) is None => str_lend(g, src, mut f, b, e)?,
-            .Take(e) if built_value(b, e) || copied_value(g, src, b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _), nested)?,
+            .Take(e) if built_value(b, e) || copied_value(g, src, b, e) => built_arg(g, src, mut f, b, e, args[..], held_back || !lends.is_empty(), out.len(), nested)?,
             .Borrow(e) if lent_place(b, e) is None && !literal(b, e) => {
                 // Source order: the earlier lends are live while the value
                 // is computed. Hold them as child loans, compute into a
                 // temporary under them, and lend it (og_views.flush). After
-                // a lone `mut` first argument the value may be computed
-                // first if nothing it runs reaches it (og_views.apart).
-                const two_phase = out.len() == 1 && lends.is_empty() && args[0] is .Mut(_, _) && apart(g, src, f, b, e, args[0])
+                // `mut` arguments the value may be computed
+                // first if nothing it runs reaches them (og_apart.hoist_ok).
+                const two_phase = hoist_ok(g, src, f, b, e, args[..], out.len(), false)
                 if f.nest != 1 || (held_back && !two_phase) || nested {
                     return Err("a computed value lent inside an expression or after a `mut` or owned argument".to_string())
                 }
@@ -801,7 +806,8 @@ fn library(g: Globals, src: Sources, mut f: Fn, callee: u32) -> Result[usize, St
         params.push(param_shape(g, src, p.mode, p.ty)?)
     }
     const rt = g.sigs[callee as usize].ret
-    const ret = if f.view_call && (rt is .Ref(_) || rt is .Str) { Tree.Unit(()) } else { shape(g, src, rt)? }
+    const over = take_read(mut f)
+    const ret = if over is Some(t) { clone_ty(t) } else if f.view_call && (rt is .Ref(_) || rt is .Str) { Tree.Unit(()) } else { shape(g, src, rt)? }
     Ok(stand_in(mut f, Descriptor { params, returns: Returns.Owned(ret), locals: List.new() }))
 }
 
@@ -894,7 +900,7 @@ fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[
     match x.kind {
         .Local(_) | .Field(_, _) | .Index(_, _) => match place_in(b, e) {
             Some(p) => lend(g, src, mut f, b, p),
-            None => Err("a field of a temporary".to_string()),
+            None => Ok(Argument.TakeExpr(view_read(g, src, mut f, b, e)?)),
         },
         .Int(_) | .Bool(_) => match expr(g, src, mut f, b, e, true)? {
             .Atom(.Lit(v)) => Ok(Argument.TakeLiteral(v)),
@@ -911,7 +917,10 @@ fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[
 fn pure(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Local(_) | .Field(_, _) | .Index(_, _) => true,
+        .Int(_) | .Bool(_) | .Local(_) => true,
+        // A field or element of a call's view (og_frozen.view_read) runs
+        // the call: only a place is read without effects.
+        .Field(_, _) | .Index(_, _) => place_in(b, e) is Some(_),
         .Unary(op, x) => !(op is .Deref) && pure(b, x),
         .Binary(_, l, r) => pure(b, l) && pure(b, r),
         _ => false,

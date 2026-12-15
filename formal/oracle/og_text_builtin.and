@@ -1,0 +1,30 @@
+// `andlang og` lowers this into formal/theories/OgTextBuiltin.v: `str`
+// parameters and a `str` name lent to built-ins (`to_string`,
+// `starts_with`, `len`), each as a view of what it views. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+fn named(ok: bool, what: str) -> String? {
+    if ok { Some(what.to_string()) } else { None }
+}
+
+fn wide(n: str) -> bool {
+    n.starts_with("Wrapping") || n.len() > 3
+}
+
+fn first(words: List[String]) -> usize {
+    var own = "abc".to_string()
+    own.push_str("d")
+    const w = own.as_str()
+    var n = w.len()
+    if w.starts_with("ab") {
+        n += 1
+    }
+    n + words.len()
+}
+
+fn main() {
+    var words = List[String].new()
+    words.push("x".to_string())
+    const a = named(true, "z")
+    const b = wide("Wrapping")
+    println("{a is Some(_)} {b} {first(words)}")
+}

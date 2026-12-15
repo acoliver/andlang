@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgInstanceBad.v: an
+// instance of a generic function passes `p` to `swap` twice. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 reject it.
+struct Pair[T] { a: T, b: T }
+
+fn swap[T](take p: Pair[T]) -> Pair[T] {
+    Pair { a: p.b, b: p.a }
+}
+
+fn twice[T](take p: Pair[T]) -> Pair[T] {
+    const q = swap(take p)
+    const r = swap(take p)
+    r
+}
+
+fn main() {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    const r = twice(take p)
+    println("{r.a}")
+}

@@ -105,7 +105,20 @@ These choices fix the shape of the candidate.
   An operator's text operands are lent: a `str` as a view of what it
   views (a literal's slot, the `String` of `as_str`, a parameter, or a
   name's source, touched), and a `String`, `char` or float place
-  itself; a computed one is refused.
+  itself; a computed one is refused. A `str` place lent to a built-in
+  (`what.to_string()`, `n.starts_with(..)`) is lent the same way.
+  A copy read of a field of the `ref` a library function returns
+  (`nodes.get(id).span`) reads the view only while the field is read:
+  the call stands in lending its arguments as its signature says and
+  returns the copy itself, owned by the reader (`og_frozen.view_read`).
+  A view a function of the program returns, or a part that is not a
+  copy, is refused there. Such a read runs code, so it is neither a
+  plain operand of `&&` or `||` nor a place a `return` reads after its
+  names end: it is computed while they are live, like any call.
+  An instance of a generic function of the program is lowered like a
+  concrete function, with its type arguments substituted (its body is
+  the template's, checked for those types); a template itself is not,
+  as only its instances run.
   This trusts the library to keep its signatures, and the library is
   checked separately. A stand-in must run no code of the program, which
   the graph leaves out (`og_trust`): every function a library body calls
@@ -194,12 +207,15 @@ These choices fix the shape of the candidate.
   into it. Since it is computed before the call's lends, it is refused
   inside another expression, after a nested call, and after a lent or
   owned argument, unless it only reads or moves plain owned locals no
-  other argument names, or the only earlier argument is a `mut` one and
-  nothing it runs names that argument's local or any view, name,
-  reference, closure or borrowing pattern binding, or holds a block. Three kinds of
-  view are exempt: a borrowing pattern binding or `str` name whose
-  recorded place is a part of another local, of a temporary or of another
-  parameter (disjoint from the `mut` argument's exclusive grant); a shared parameter's view is of the caller's place,
+  other argument names, or the earlier arguments are lends of places,
+  at least one `mut`, none owned, and nothing it runs names any of their
+  locals or any view, name, reference, closure or borrowing pattern
+  binding, or holds a block (`og_apart.hoist_ok`; an earlier lend that
+  does not name its place, such as `s.as_str()` or a slice, stops it).
+  Three kinds of view are exempt: a borrowing pattern binding or `str`
+  name whose recorded place is a part of another local, of a temporary
+  or of another parameter (disjoint from the `mut` argument's exclusive
+  grant); a shared parameter's view is of the caller's place,
   disjoint from every local and from any exclusive parameter grant, and a
   frozen local (`og_frozen`, the element of a `for`) stands for a value
   that cannot change during the call or that its loop's name protects
@@ -352,12 +368,14 @@ These choices fix the shape of the candidate.
   shared lends are held as child loans (`Borrow`). The value is computed
   into a temporary under them, and the loans end after the node. This is
   done only at a node's top, after no `mut`, moved or computed owned
-  argument (literals are allowed), except after a lone `mut` first
-  argument that nothing the value runs could reach (as for built
-  values): a pattern binding or `str` name the value reads must view a
-  part of another local, of a temporary or of another parameter (an
-  exclusive parameter grant is disjoint from every other parameter),
-  never of the `mut` argument's local or of a frozen slot. A value that
+  argument (literals are allowed), except after `mut` arguments that
+  nothing the value runs could reach, and no owned one
+  (`og_apart.hoist_ok`; a built value must also not reach any earlier
+  shared argument, as it holds none): a pattern binding or `str` name
+  the value reads must view a part of another local, of a temporary or
+  of another parameter (an exclusive parameter grant is disjoint from
+  every other parameter), never of a `mut` argument's local or of a
+  frozen slot. A value that
   is not a place lent to a built-in (`out.push_str(f().as_str())`, where
   `f()`'s `String` is computed, or a `char` or other literal) follows
   the same rules, unless the built-in's result borrows. A child loan
@@ -394,7 +412,17 @@ These choices fix the shape of the candidate.
   alternative in turn, reading every part any alternative binds, which
   asks more than the source (the value left is the last alternative's,
   which matters to nothing as the graph checks both outcomes of every
-  test); other bindings in alternatives are refused.
+  test). Alternatives of variants that bind anything else (a part that
+  is not a copy, or a view) in a `match` arm without a guard are lowered
+  as arms of their own (`og_flow.alt_arms`), each with its own variant
+  test, its own bindings and its own lowering of the arm's body, so
+  each binding is a view of the part its own alternative binds. The
+  source runs the body once, for the alternative that matched; the
+  graph checks it with every alternative's bindings. Such alternatives
+  with a guard, in a moving `match` or in an `is` test are refused. A
+  `break` or `continue` out of such an arm leaves its alternative's
+  names watching, as any arm's do on those exits: protection kept
+  longer, never ended early.
   A plain binding of a copy value copies
   it into a slot of its own ([pat.bind]), as does a `const`, `var` or
   assignment from a copy place: a single leaf by a read, a value with

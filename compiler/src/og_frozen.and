@@ -768,3 +768,53 @@ pub fn declare_frozen(g: Globals, src: Sources, z: Frozen, mut code: List[Node])
     code.push(Node.Eval(Expression.Atom(Atom.Lit(v)), Sink.Store(Access.Owner(slot), at + 2)))
     Ok(())
 }
+
+/// A copy read of a field of the view a library call returns, such as
+/// `nodes.get(id).span`. The view lives only while the field is read, so
+/// the call stands in lending its arguments as its signature says and
+/// returning the copy read itself: a value of the field's shape, owned
+/// by the reader. Only fields of a `ref` result of a library function;
+/// a function of the program returns its view to be checked.
+pub fn view_read(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Expression, String] {
+    var at = e
+    var depth = 0
+    var more = true
+    while more {
+        ref x = b.exprs.get(at)
+        match x.kind {
+            .Field(base, _) => {
+                at = base
+                depth += 1
+            },
+            _ => {
+                more = false
+            },
+        }
+    }
+    ref d = b.exprs.get(at)
+    const c = match d.kind {
+        .Deref(c) if depth > 0 => c,
+        _ => return Err("a read of a non-place".to_string()),
+    }
+    ref cx = b.exprs.get(c)
+    const callee = match cx.kind {
+        .Call(k, _) => k,
+        _ => return Err("a read of a field of this kind of view".to_string()),
+    }
+    if !(cx.ty is .Ref(_)) || f.index[callee as usize] is Some(_) {
+        return Err("a read of a field of this kind of view".to_string())
+    }
+    ref x = b.exprs.get(e)
+    if !g.ir_is_copy(src, x.ty) || x.ty is .Str || x.ty is .Ref(_) {
+        return Err("a read of a part of a call's view that is not a copy".to_string())
+    }
+    f.read_ret = Some(shape(g, src, x.ty)?)
+    const r = expr(g, src, mut f, b, c, false)
+    f.read_ret = None
+    r
+}
+
+/// The shape view_read asks the next library stand-in to return, taken.
+pub fn take_read(mut f: Fn) -> Tree[()]? {
+    std.mem.replace(mut f.read_ret, None)
+}
