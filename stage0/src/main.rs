@@ -33,6 +33,8 @@ Options:
   --release              optimize (-O2) instead of the debug default (-O1)
   --contracts=MODE       run-time contract checks: `all` (debug default),
                          `safety` (release default: only `requires(safety)`), or `none`
+  --c89                  emit strict C89 (for toolchains that predate C99, such as
+                         OpenWatcom `wcc`); also compiles the generated C with -std=c89
   --error-format=FORMAT  `human` (default), `short`, or `json`
   --format=json          alias for --error-format=json (JSON Lines on stderr)
   --timings              report stage wall times on stderr (not with JSON diagnostics)
@@ -50,6 +52,8 @@ struct Options {
     out: Option<String>,
     release: bool,
     contracts: Option<Contracts>,
+    /// `--c89`: emit strict C89 and compile with `-std=c89`.
+    c89: bool,
     syntax_only: bool,
     /// `check --fix`: apply machine-applicable fixes to the file.
     fix: bool,
@@ -65,6 +69,7 @@ fn parse_args() -> Result<Options, String> {
     let mut out = None;
     let mut release = false;
     let mut contracts = None;
+    let mut c89 = false;
     let mut syntax_only = false;
     let mut fix = false;
     let mut format = Format::Human;
@@ -81,6 +86,7 @@ fn parse_args() -> Result<Options, String> {
                 std::process::exit(0);
             }
             "--release" => release = true,
+            "--c89" => c89 = true,
             s if s.starts_with("--contracts=") => {
                 let mode = &s["--contracts=".len()..];
                 let parsed = Contracts::parse(mode);
@@ -118,7 +124,7 @@ fn parse_args() -> Result<Options, String> {
     if fix && (command != "check" || Path::new(&file).is_dir()) {
         return Err("`--fix` applies to `check` on a single file".into());
     }
-    Ok(Options { command, file, out, release, contracts, syntax_only, fix, format, timings, run_args })
+    Ok(Options { command, file, out, release, contracts, c89, syntax_only, fix, format, timings, run_args })
 }
 
 /// `andlang explain CODE` ([`stage0::explain`]): exit 2 for a usage error
@@ -186,6 +192,7 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         "decls" => CompileMode::Ir(stage0::ir::Depth::Declarations),
         "ir" => CompileMode::Ir(stage0::ir::Depth::Bodies),
         "flow" => CompileMode::Flow,
+        _ if opts.c89 => CompileMode::C89,
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {
@@ -339,6 +346,7 @@ fn finish(
     if let Some(contracts) = opts.contracts {
         profile.contracts = contracts;
     }
+    profile.c89 = opts.c89;
     let built =
         timings.measure("build-executable", || driver::build_executable(source, &c, libraries, profile));
     let exe = match built {

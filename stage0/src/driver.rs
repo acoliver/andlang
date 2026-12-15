@@ -101,6 +101,9 @@ pub enum CompileMode {
     SyntaxOnly,
     Check,
     EmitC,
+    /// Like [`CompileMode::EmitC`], but the generated C is post-processed to
+    /// strict C89 ([`emit_c::c89_transform`]) for toolchains that predate C99.
+    C89,
     /// Stops after type checking to the given depth, before ownership
     /// analysis, and outputs the typed IR as text (`andlang types`, `decls`
     /// and `ir`).
@@ -347,6 +350,14 @@ fn output(
                 Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
             })
         })),
+        CompileMode::C89 => Some(timings.measure("emit-c", || {
+            let c = emit_c::emit(p, &|span| {
+                let source = sources.get(span.source);
+                let (line, col) = source.line_col(span.start);
+                Some((source.runtime_path.as_ref().unwrap_or(&source.display_path).clone(), line, col))
+            });
+            emit_c::c89_transform(&c)
+        })),
         CompileMode::Ir(_) | CompileMode::Flow => Some(ir::dump::dump(p)),
         CompileMode::SyntaxOnly | CompileMode::Check => None,
     }
@@ -411,11 +422,13 @@ pub struct Profile {
     /// `--release`: optimize, and no allocation counting.
     pub release: bool,
     pub contracts: Contracts,
+    /// `--c89`: the generated C is strict C89, so compile it with `-std=c89`.
+    pub c89: bool,
 }
 
 impl Profile {
-    pub const DEBUG: Profile = Profile { release: false, contracts: Contracts::All };
-    pub const RELEASE: Profile = Profile { release: true, contracts: Contracts::Safety };
+    pub const DEBUG: Profile = Profile { release: false, contracts: Contracts::All, c89: false };
+    pub const RELEASE: Profile = Profile { release: true, contracts: Contracts::Safety, c89: false };
 }
 
 /// Which contract clauses are checked at run time ([contract.check]).
@@ -447,7 +460,8 @@ pub fn cc_command() -> Vec<String> {
 fn cc_flags(profile: Profile) -> Vec<&'static str> {
     // -ffp-contract=off: no fused multiply-add, so float results are exactly
     // the IEEE 754 results the spec requires ([types.float]).
-    let mut flags = vec!["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"];
+    let std_flag = if profile.c89 { "-std=c89" } else { "-std=c11" };
+    let mut flags = vec![std_flag, "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"];
     if profile.release {
         flags.push("-O2");
     } else {

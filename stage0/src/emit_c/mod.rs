@@ -419,11 +419,13 @@ macro_rules! lv {
 }
 
 mod block;
+mod c89;
 mod control;
 mod expr;
 mod frames;
 mod pat;
 mod program;
+pub use c89::transform as c89_transform;
 pub use program::emit;
 
 type Path = Vec<u32>;
