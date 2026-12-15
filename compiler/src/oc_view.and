@@ -1,0 +1,225 @@
+// Views in the ownership MIR (oc_build): a `str` local is a name, never
+// stored. `s.as_str()` of an owned place makes the name watch that place
+// (`Watch`): while the name lives the place may not be written, moved or
+// lent exclusively. A view of a parameter borrowed shared needs no watch,
+// as the caller's loan already keeps it for the whole call, and a text
+// literal views nothing that can change. Using a name touches it, which
+// reads what it views now; oc_live ends each name after its last use.
+//
+// Only a name that cannot be reassigned is a view here: a `const` or a
+// parameter. Its one definition, built before any use, then says every
+// place it may view, so a use lending the view lends the right place.
+// A view of more than one place, as `if` may make, can be printed but not
+// lent.
+
+import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, LocalKind}
+import self.ast.{ParamMode}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Access, Mode, Passing}
+import self.og_rows.{access_eqb}
+import self.og_facts.{clone_access}
+import self.core_place.{place_in}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, Pend, add, place_access}
+import self.oc_flow.{is_control, control}
+
+/// What a view may be of: text that cannot change, a parameter's part
+/// the caller lent shared, or an owned place the name watches.
+pub enum Origin {
+    Text,
+    Param(Access),
+    Place(Access),
+}
+
+/// Whether local `u` is a name: a `str` that cannot be reassigned.
+pub fn is_name(b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.ty is .Str && (l.kind is .Const || l.kind is .Param(.Borrow))
+}
+
+/// Whether `e` reads a `str` name.
+pub fn names(b: Body, e: Id[Expr]) -> u32? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => if b.locals[u as usize].ty is .Str { Some(u) } else { None },
+        _ => None,
+    }
+}
+
+/// The origins of each local, empty until it is bound; a `str`
+/// parameter views its own grant.
+pub fn param_origins(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
+    cx.origins = List.new()
+    for k in 0..b.locals.len() {
+        var os = List[Origin].new()
+        if k < g.sigs[cx.i].params.len() && b.locals[k].ty is .Str {
+            const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(k as! u32), path: List.new() })?
+            os.push(Origin.Param(a))
+        }
+        cx.origins.push(take os)
+    }
+    Ok(())
+}
+
+/// Binds name `u` to the view `e` computes.
+pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if is_control(x.kind) {
+        return control(g, src, b, mut cx, e, Dest.Name(u))
+    }
+    match x.kind {
+        .Str(_) => {
+            note(mut cx, u, Origin.Text)
+            Ok(())
+        },
+        .Local(w) => {
+            if !is_name(b, w) {
+                return Err("oc: a view of a `str` that may be reassigned (not yet)".to_string())
+            }
+            const watched = all_places(cx, w as usize)?
+            var k = 0
+            while k < cx.origins[w as usize].len() {
+                const o = copy_origin(cx.origins[w as usize][k])
+                outlives(b, cx, u, o)?
+                note(mut cx, u, take o)
+                k += 1
+            }
+            if watched {
+                add(mut cx, Op.Alias(u, w as usize))?
+            }
+            Ok(())
+        },
+        .Intrinsic(name, args) => {
+            if name != "StringAsStr" || args.len() != 1 || !(args[0] is .Borrow(_)) {
+                return Err("oc: a view from a built-in ({name}) (not yet)".to_string())
+            }
+            const y = match args[0] {
+                .Borrow(y) => y,
+                _ => return Err("oc: a view".to_string()),
+            }
+            const o = of_place(g, src, b, cx, y)?
+            outlives(b, cx, u, o)?
+            if o is .Place(a) {
+                add(mut cx, Op.Watch(u, clone_access(a)))?
+            }
+            note(mut cx, u, take o)
+            Ok(())
+        },
+        _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
+    }
+}
+
+/// The origin of `p.as_str()`: an owned place, or a part of a parameter
+/// borrowed shared.
+fn of_place(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
+    const p = match place_in(b, y) {
+        Some(p) => p,
+        None => return Err("oc: a view of a computed `String` (not yet)".to_string()),
+    }
+    for pr in p.path {
+        if pr is .Index(_, _) || pr is .Deref {
+            return Err("oc: a view of an indexed or dereferenced place (not yet)".to_string())
+        }
+    }
+    const (a, t) = place_access(g, src, b, cx, p)?
+    if !(t is .String) {
+        return Err("oc: a view of a part that is not a `String` (not yet)".to_string())
+    }
+    match a {
+        .Owner(_) => Ok(Origin.Place(a)),
+        .Via(_, _) => {
+            const root = match p.root {
+                .Local(r) => r,
+                _ => return Err("oc: a view of a static (not yet)".to_string()),
+            }
+            if !(b.locals[root as usize].kind is .Param(.Borrow)) {
+                return Err("oc: a view of a parameter passed `mut` (not yet)".to_string())
+            }
+            Ok(Origin.Param(a))
+        },
+    }
+}
+
+/// A view bound to name `u` may not be of a local declared in a region
+/// `u` outlives (E0614), whether or not the view is used later.
+fn outlives(b: Body, cx: Cx, u: usize, o: Origin) -> Result[(), String] {
+    if o is .Place(a) {
+        if a is .Owner(p) && p.slot < b.locals.len() && cx.depths[p.slot] > cx.depths[u] {
+            return Err("oc: a view of a local that ends before the view".to_string())
+        }
+    }
+    Ok(())
+}
+
+fn copy_origin(o: Origin) -> Origin {
+    match o {
+        .Text => Origin.Text,
+        .Param(a) => Origin.Param(clone_access(a)),
+        .Place(a) => Origin.Place(clone_access(a)),
+    }
+}
+
+fn note(mut cx: Cx, u: usize, take o: Origin) {
+    for x in cx.origins[u] {
+        if same(x, o) {
+            return
+        }
+    }
+    cx.origins[u].push(take o)
+}
+
+fn same(a: Origin, b: Origin) -> bool {
+    match a {
+        .Text => b is .Text,
+        .Param(x) => b is .Param(y) && access_eqb(x, y),
+        .Place(x) => b is .Place(y) && access_eqb(x, y),
+    }
+}
+
+/// Whether every view name `u` may have is of a watched place (`true`)
+/// or none is (`false`). A name that may view either is refused: on a
+/// path where it watches nothing a touch would fail.
+fn all_places(cx: Cx, u: usize) -> Result[bool, String] {
+    var places = 0
+    for o in cx.origins[u] {
+        if o is .Place(_) {
+            places += 1
+        }
+    }
+    if places != 0 && places != cx.origins[u].len() {
+        return Err("oc: a view of a watched place on some paths only (not yet)".to_string())
+    }
+    Ok(places != 0)
+}
+
+/// Name `u` used where its text is read now (printed).
+pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
+    if !is_name(b, u) {
+        return Err("oc: a `str` that may be reassigned (not yet)".to_string())
+    }
+    if cx.origins[u as usize].is_empty() {
+        return Err("oc: a view used before it is bound".to_string())
+    }
+    if all_places(cx, u as usize)? {
+        add(mut cx, Op.Touch(u as usize))?
+    }
+    Ok(())
+}
+
+/// Name `u` lent to a call's `str` parameter: touched now, and its one
+/// origin lent at the call or held until it (oc_build.flush). Nothing
+/// runs between the two that could change what it views.
+pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    touch(b, mut cx, u)?
+    if cx.origins[u as usize].len() != 1 {
+        return Err("oc: a view of more than one place lent (not yet)".to_string())
+    }
+    match cx.origins[u as usize][0] {
+        .Text => Ok(Pend.Static),
+        .Param(a) | .Place(a) => {
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            Ok(Pend.Lend(clone_access(a), Mode.Shared))
+        },
+    }
+}

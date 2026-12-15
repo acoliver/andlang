@@ -227,6 +227,69 @@ fn control_flow_pairs() {
     }
 }
 
+/// Views (oc_view, oc_live): a `str` name watches the place it views
+/// until its last use, along every path. Each program is decided as
+/// `check` decides it.
+#[test]
+fn view_pairs() {
+    for (name, source) in [
+        ("write_live_bad", "fn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    s.push_str(\"x\")\n    println(v)\n}\n"),
+        ("write_dead_good", "fn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    println(v)\n    s.push_str(\"x\")\n    println(s)\n}\n"),
+        ("move_live_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    const v = s.as_str()\n    eat(take s)\n    println(v)\n}\n"),
+        ("alias_bad", "fn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    const w = v\n    s.push_str(\"x\")\n    println(w)\n}\n"),
+        ("lend_mut_bad", "fn grow(mut s: String, t: str) { s.push_str(t) }\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    grow(mut s, v)\n}\n"),
+        ("lend_ok_good", "fn grow(mut s: String, t: str) { s.push_str(t) }\nfn main() {\n    var s = \"a\".to_string()\n    const t = \"b\".to_string()\n    const v = t.as_str()\n    grow(mut s, v)\n    println(s)\n}\n"),
+        ("loop_view_bad", "fn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    var i = 0\n    while i < 2 {\n        println(v)\n        s.push_str(\"x\")\n        i = i + 1\n    }\n}\n"),
+        ("loop_view_good", "fn main() {\n    var s = \"a\".to_string()\n    var i = 0\n    while i < 2 {\n        const v = s.as_str()\n        println(v)\n        s.push_str(\"x\")\n        i = i + 1\n    }\n}\n"),
+        ("branch_use_bad", "fn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    const c = 1\n    if c > 0 {\n        s.push_str(\"x\")\n    }\n    println(v)\n}\n"),
+        ("param_view_good", "fn show(t: String) {\n    const v = t.as_str()\n    println(v)\n}\nfn main() {\n    const s = \"a\".to_string()\n    show(s)\n}\n"),
+        ("nested_arg_bad", "fn two(a: str, b: usize) {}\nfn bump(mut s: String) -> usize { s.push_str(\"x\"); 1 }\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    two(v, bump(mut s))\n}\n"),
+        ("len_good", "fn main() {\n    var s = \"ab\".to_string()\n    const v = s.as_str()\n    const n = v.len()\n    s.push_str(\"x\")\n    println(\"{n} {s}\")\n}\n"),
+        ("ret_view_local_bad", "fn f() -> usize {\n    const s = \"ab\".to_string()\n    const v = s.as_str()\n    const t = take s\n    v.len()\n}\nfn main() { println(\"{f()}\") }\n"),
+        ("fmt_view_move_bad", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    println(\"{v} {eat(take s)}\")\n}\n"),
+        ("fmt_inline_move_bad", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    println(\"{s.as_str()} {eat(take s)}\")\n}\n"),
+        ("fmt_view_mut_bad", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    println(\"{v} {bump(mut s)}\")\n}\n"),
+        ("fmt_inline_mut_bad", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    println(\"{s.as_str()} {bump(mut s)}\")\n}\n"),
+        ("fmt_debug_mut_bad", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    println(\"{v:?} {bump(mut s)}\")\n}\n"),
+        ("fmt_read_then_mut_good", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    println(\"{s} {s.len()}\")\n    const n = bump(mut s)\n    println(\"{s} {n}\")\n}\n"),
+        ("view_from_block_good", "fn main() {\n    const s = \"a\".to_string()\n    const v = {\n        const w = s.as_str()\n        w\n    }\n    println(v)\n}\n"),
+        ("cond_origin_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var c = \"c\".to_string()\n    const flag = a.len() > 0\n    const s = if flag { a.as_str() } else { b.as_str() }\n    c.push_str(\"!\")\n    println(\"{s} {c}\")\n    a.push_str(\"x\")\n    b.push_str(\"y\")\n}\n"),
+        ("cond_origin_bad", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    const flag = a.len() > 0\n    const s = if flag { a.as_str() } else { b.as_str() }\n    b.push_str(\"y\")\n    println(\"{s}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// A view of a local that ends before the name viewing it is refused
+/// (status 3) whether or not the view is used later: the source rejects
+/// it (E0614), while liveness alone would end the name first.
+#[test]
+fn escaping_views_are_refused() {
+    for (name, source) in [
+        ("view_escapes_block", "fn main() {\n    const c = 1\n    const v = {\n        const s = \"a\".to_string()\n        s.as_str()\n    }\n    println(v)\n}\n"),
+        ("unused_view_escapes", "fn main() {\n    const v = {\n        const s = \"a\".to_string()\n        s.as_str()\n    }\n}\n"),
+        ("unused_alias_escapes", "fn main() {\n    const v = {\n        const s = \"a\".to_string()\n        const w = s.as_str()\n        w\n    }\n}\n"),
+        ("unused_conditional_escapes", "fn main() {\n    const c = 1\n    const v = if c > 0 { \"lit\" } else {\n        const s = \"a\".to_string()\n        s.as_str()\n    }\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// `"{s} {eat(take s)}"` formats `s` after `eat` freed it: both source
+/// checkers accept it and the program prints freed memory (#217). The
+/// MIR holds the printed place until the text is formatted, so the move
+/// is rejected.
+#[test]
+fn printed_string_moved_before_formatting() {
+    let out = oc("fmt_string_move", "fn eat(take s: String) -> usize { 1 }\nfn bump(mut s: String) -> usize {\n    s.push_str(\"x\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    println(\"{s} {eat(take s)}\")\n}\n");
+    assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// Jumps the graph cannot follow faithfully are refused (status 3): one
 /// in a `while` condition, which the source evaluates outside the loop
 /// but the graph inside its region, and source code no path reaches,
