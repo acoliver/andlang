@@ -193,6 +193,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_built_lend_bad", "OgBuiltLendBad", "false"),
     ("oracle/og_settled_test", "OgSettledTest", "true"),
     ("oracle/og_settled_test_bad", "OgSettledTestBad", "false"),
+    ("oracle/og_receiver_read", "OgReceiverRead", "true"),
+    ("oracle/og_receiver_read_bad", "OgReceiverReadBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -701,6 +703,21 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "box_get_mut",
             "struct Item { tag: i64, text: String }\n\nfn weight(x: Item) -> i64 {\n    x.tag\n}\n\nfn main() {\n    var b = Box.new(Item { tag: 1, text: \"ab\".to_string() })\n    ref keep = b\n    const n = weight(b.get_mut())\n    const m = weight(keep.get())\n    println(\"{n} {m}\")\n}\n",
             "this kind of expression",
+        ),
+        (
+            // The argument of a `mut self` receiver changes the receiver; only
+            // reads of it are computed before the call (two-phase).
+            "receiver_changed",
+            "struct Pad {\n    items: List[i64],\n    total: i64,\n}\n\nimpl Pad {\n    fn add(mut self, n: i64) {\n        self.items.push(n)\n        self.total += n\n    }\n\n    fn grow(mut self) -> i64 {\n        self.items.push(1)\n        self.total\n    }\n}\n\nfn main() {\n    var p = Pad { items: List[i64].new(), total: 0 }\n    p.add(p.grow())\n    println(\"{p.total}\")\n}\n",
+            "a computed value lent inside an expression or after a `mut` or owned argument",
+        ),
+        (
+            // The argument of a `mut self` receiver consumes a part of the
+            // receiver's local through a `take self` method; only reads of it
+            // are computed before the call (two-phase).
+            "receiver_part_taken",
+            "struct Pad {\n    name: String,\n    total: i64,\n}\n\nimpl Pad {\n    fn add(mut self, n: i64) {\n        self.total += n\n    }\n\n    fn into_size(take self) -> i64 {\n        self.total\n    }\n}\n\nstruct Two {\n    left: Pad,\n    right: Pad,\n}\n\nfn main() {\n    var t = Two { left: Pad { name: \"a\".to_string(), total: 1 }, right: Pad { name: \"b\".to_string(), total: 2 } }\n    t.left.add(t.right.into_size())\n    println(\"{t.left.total}\")\n}\n",
+            "a computed value lent inside an expression or after a `mut` or owned argument",
         ),
         (
             // Another part would be computed after the graph ends the view.

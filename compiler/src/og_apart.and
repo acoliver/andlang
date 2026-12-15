@@ -62,14 +62,23 @@ pub fn copy_hoist(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, e: Id[E
 /// block. The `mut` lend protects that place alone, so computing the
 /// value before it or after it is the same.
 pub fn apart(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
+    apart_but(g, src, f, b, e, arg_root(b, first), false)
+}
+
+/// `apart`, for the local `root` of a `mut` argument; when `read` is
+/// true, `e` may name `root` itself, which the caller has checked `e`
+/// only reads (`receiver_first`).
+fn apart_but(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], root: u32?, read: bool) -> bool {
     var ls = List[u32].new()
     if !reach(b, e, mut ls) {
         return false
     }
-    const root = arg_root(b, first)
     for u in ls {
         if root is Some(r) {
             if r == u {
+                if read {
+                    continue
+                }
                 return false
             }
         }
@@ -91,6 +100,63 @@ pub fn apart(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], first: CallA
             if !(root is Some(r) && views_apart(f, b, u, r)) || l.ty is .Fn(_) || is_view_list(g, l.ty) {
                 return false
             }
+        }
+    }
+    true
+}
+
+/// Whether `e`, a computed value lent right after a lone `mut self`
+/// receiver, may be computed before the call: the receiver's exclusive
+/// borrow begins after the arguments are evaluated (two-phase,
+/// [own.excl], as in `v.push(v.len())`). `e` may read the receiver's
+/// local, but not lend it `mut`, move it or take its address `mut`, and
+/// is otherwise apart from it; the call's result must not borrow.
+pub fn receiver_first(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, e: Id[Expr], args: [CallArg], upto: usize) -> bool {
+    if upto != 1 || !(args[0] is .Mut(_, _)) || !g.has_self(callee) || g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+        return false
+    }
+    const root = match arg_root(b, args[0]) {
+        Some(r) => r,
+        None => return false,
+    }
+    reads_only(b, e, root) && apart_but(g, src, f, b, e, Some(root), true)
+}
+
+/// Whether nothing `e` runs lends local `r` `mut`, moves it or passes it
+/// to a `take` parameter, takes its address `mut` or runs a closure.
+fn reads_only(b: Body, e: Id[Expr], r: u32) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Take(p) | .Move(p) | .AddrOf(p, true) => if place_root(p) == Some(r) {
+            return false
+        },
+        .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => {
+            for a in args {
+                match a {
+                    .Mut(p, _) | .MutView(_, p, _) => if place_root(p) == Some(r) {
+                        return false
+                    },
+                    // A `take` parameter consumes its argument, which may be
+                    // an ordinary place (a `take self` receiver).
+                    .Take(_) => if arg_root(b, a) == Some(r) {
+                        return false
+                    },
+                    _ => {},
+                }
+            }
+        },
+        .Closure(_, _, _, _, _) | .CallValue(_, _) => return false,
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    if !blocks.is_empty() {
+        return false
+    }
+    for k in kids {
+        if !reads_only(b, k, r) {
+            return false
         }
     }
     true

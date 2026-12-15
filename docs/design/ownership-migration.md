@@ -230,6 +230,13 @@ These choices fix the shape of the candidate.
   are earlier arguments of the call the value comes from, whose borrows
   the source ends when that call returns, and an integer holds none of
   them.
+- A computed value lent right after a lone `mut self` receiver that
+  reads the receiver, as in `v.push(v.len())`: the receiver's exclusive
+  borrow begins after the arguments are evaluated (two-phase,
+  [own.excl]), so the value is computed before the call, as the source
+  does (`og_apart.receiver_first`). Only reads are allowed: a value that
+  lends the receiver `mut`, moves it, takes its address `mut` or runs a
+  closure is refused, and the call's result must not borrow.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

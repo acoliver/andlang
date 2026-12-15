@@ -45,7 +45,7 @@ import self.og_loop.{break_stmt, continue_stmt}
 import self.og_viewret.{return_view}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_scopes.{decl_scopes}
-import self.og_apart.{hoist_ok, copy_hoist}
+import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
 import self.og_adapt.{adapted, matched}
 import self.og_hoist.{hoisted_value, hoisted_take}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses, deref_addr}
@@ -695,7 +695,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                 // temporary under them, and lend it (og_views.flush). After
                 // `mut` arguments the value may be computed
                 // first if nothing it runs reaches them (og_apart.hoist_ok).
-                const two_phase = hoist_ok(g, src, f, b, e, args[..], out.len(), false)
+                const two_phase = hoist_ok(g, src, f, b, e, args[..], out.len(), false) || receiver_first(g, src, f, b, callee, e, args[..], out.len())
                 if f.nest != 1 || (held_back && !two_phase) || nested {
                     return Err("a computed value lent inside an expression or after a `mut` or owned argument".to_string())
                 }
