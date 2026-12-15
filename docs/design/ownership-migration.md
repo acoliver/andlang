@@ -230,13 +230,18 @@ These choices fix the shape of the candidate.
   are earlier arguments of the call the value comes from, whose borrows
   the source ends when that call returns, and an integer holds none of
   them.
-- A computed value lent right after a lone `mut self` receiver that
-  reads the receiver, as in `v.push(v.len())`: the receiver's exclusive
+- A computed value lent after a `mut self` receiver and only shared
+  arguments that reads the receiver, as in `v.push(v.len())` or
+  `self.report(src, p, self.span_of(e))`: the receiver's exclusive
   borrow begins after the arguments are evaluated (two-phase,
   [own.excl]), so the value is computed before the call, as the source
-  does (`og_apart.receiver_first`). Only reads are allowed: a value that
-  lends the receiver `mut`, moves it, takes its address `mut` or runs a
-  closure is refused, and the call's result must not borrow.
+  does, with the shared arguments before it held as child loans
+  meanwhile (`og_apart.receiver_first`). Only reads of the receiver are
+  allowed: a value that lends the receiver `mut`, moves it, takes its
+  address `mut` or runs a closure is refused, as is one after a `mut` or
+  owned argument other than the receiver, and the call's result must not
+  borrow. Effects on other places are checked against the held loans as
+  usual.
 - Raw pointers and host bindings: a raw pointer is a copy scalar
   (`og_types.shape_in`), and a foreign declaration of one of the
   runtime's functions, by its symbol and number of parameters in the
@@ -449,6 +454,12 @@ These choices fix the shape of the candidate.
   parameter place written directly is a frozen view, below; this covers
   pattern bindings and `ref` bindings of them.) A binding of a part of a
   `mut` parameter, which the function itself may change, is refused.
+- An `if` condition that branches as it is computed, a `match` (such as
+  `step(x)?`), an `if`, a block, or an expression that computes one
+  first (`og_hoist`), is computed into a fresh `bool` temporary before
+  the test, as the source evaluates it, with every name the `if`'s
+  blocks use kept live meanwhile (`og_flow.cond_temp`); the test then
+  reads the temporary.
 - An `if` condition that chains conjuncts by `&&`, some of them `is`
   tests that bind (`og_chain`): each conjunct is tested in turn, only if
   the earlier ones held. After a binding test a region of its own opens
@@ -527,7 +538,13 @@ These choices fix the shape of the candidate.
   as a whole, as the borrow keeps it (7.6.2), until the end of the first
   statement of its block after which neither it nor any pattern, `ref`
   or scoped local declared in that block is live; the rest end after the
-  block's value, and a returning path leaves them as it unwinds. A block
+  block's value, and a returning path leaves them as it unwinds. A
+  loan's region must have no jobs when it ends, so the plain `let`
+  locals of the rest of the block are declared before the loans (once,
+  however many watched locals precede them), and
+  any other local or temporary declared under them in a region of its
+  own that the loans' end leaves first; the loans are also kept while
+  a local declared under them is live. A block
   with a `defer` is refused, as the defer runs after the loans end, as
   is a printed view under the loans (its `BindView` grant would be
   renumbered) and a `str` name as an origin; no frozen local may be

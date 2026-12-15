@@ -893,7 +893,7 @@ pub fn frozen_let(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, e: Id[Ex
         code.push(Node.Eval(value, Sink.Ignore(at + 1)))
     }
     if watched(f, u) {
-        open_ref(mut f, b, u, take origins, mut code)?
+        open_ref(g, mut f, b, u, take origins, mut code)?
     }
     Ok(false)
 }

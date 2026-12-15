@@ -6,32 +6,35 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `7bee0080737ecc88017a9ce4596e4014524d07e0` on
-2026-12-15. The delta from `d62c534` adds six graphs for computed slice
-bounds and passing a returned view to another call. The rebuilt compiler
-reproduced all six graphs byte for byte. Interpreter and native outputs
-agreed on `og_slice_bounds` (`5 2 true 3`), `og_call_view` (`8 3`) and
-`og_call_view_two` (`3`).
+Upstream tested through `484b95b11c469f01cf15f0743e8e6d252f53767b` on
+2026-12-15. The delta from `7bee008` changes the lifetime of locals under
+watched references, branching `if` conditions and two-phase receiver reads
+after shared arguments. It also moves scalar operators into `og_ops`.
+There are nine new graphs, four regenerated graphs and no new audit commands.
+The rebuilt compiler reproduced all 236 checked-in graphs byte for byte.
 
-The comparison replays the six verdict proofs over Std in isolated Lean
-environments. It pairs `OgCallViewTwo` with `OgCallViewHoldBad` explicitly
-because the two programs have different names. Lean and Rocq check the
-exact rejection locations below and rule out the next program point.
+The comparison replays all 13 changed verdicts in isolated Lean environments
+over Std, including the regenerated `OgInstance` graph. For the eight
+rejections it also checks the exact frame and program point against
+`OgRejected` and rules out the next point in both Lean and Rocq.
+The first two locations moved by one instruction. The other six are new.
 
-| Rejected graph | Frame | Program point | Conflict with a closure's mutable borrow |
-| --- | ---: | ---: | --- |
-| OgSliceBoundsBad | 1 | 29 | Reading `xs` to compute a bound for a slice of `ys` |
-| OgCallViewBad | 2 | 24 | Lending a view of `pool` to the outer call |
-| OgCallViewHoldBad | 3 | 28 | Holding the second origin `q` through the outer call |
+| Rejected graph | Frame | Program point | Conflict | Self-hosted `emit-c` |
+| --- | ---: | ---: | --- | --- |
+| OgRefWatchBad | 1 | 14 | Writing `s.head` while `it` still views it | Accepted |
+| OgRefWideBad | 1 | 11 | Writing `bag.n` while the whole bag is borrowed | Accepted |
+| OgRefLaterBad | 1 | 16 | Writing `s.head` before the last use of `it` | Accepted |
+| OgRefEarlyBad | 2 | 45 | Retiring `owned` while `escaped` views it after slot reuse across functions | E0614 |
+| OgRefUnreachedBad | 2 | 33 | Same lifetime error after an unreachable declaration in the earlier function | E0614 |
+| OgIfBranchBad | 1 | 34 | Lending `xs` in the condition while a closure holds it mutably | Accepted |
+| OgIfKeepBad | 1 | 38 | Lending `s` mutably while the branch still needs its view | E0601 |
+| OgReceiverLaterBad | 4 | 38 | Lending shared argument `w` mutably to compute a later argument | Accepted |
 
-The self-hosted compiler's `emit-c` accepted all three rejected programs.
-Upstream tracks this discrepancy under [#217](https://github.com/acoliver/andlang/issues/217).
-The exporter separately refused an outer result that could retain a view,
-a receiver mode mismatch, an inclusive slice and a bound that mutates a
-list. Each returned status 3 with no graph. The graph tracks borrowing
-during bound evaluation and holds the whole slice base. These checks
-do not prove numeric bounds or the behavior of a trusted library call
-returning a view. This delta adds no audit commands.
+The five discrepancies are tracked upstream under [#217](https://github.com/acoliver/andlang/issues/217).
+Native and interpreter output agreed for all five accepting programs in
+the delta. In separate controls, the exporter refused mutation or consumption
+of the receiver after a shared argument, and a receiver read following
+a mutable or owned argument. Each refusal returned status 3 with no graph.
 
 The graph checks the borrow at address creation. It represents a raw pointer
 as a copyable scalar and recognizes runtime functions by symbol and arity.
@@ -45,7 +48,7 @@ of the manual `OgRejected.only_at` translation.
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 227 graphs, 8,548 rows and 42,472 slot readiness checks. Lean proved and executed 104 accepting and 123 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 236 graphs, 9,057 rows and 45,388 slot readiness checks. Lean proved and executed 107 accepting and 129 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -81,7 +84,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 441 sources and 88 audit
+At this upstream revision the manifest contains 450 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

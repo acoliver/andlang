@@ -49,6 +49,14 @@ LOCATIONS = {
     "runOgSliceBoundsBad": ("slice_bounds", 1, 29),
     "runOgCallViewBad": ("call_view", 2, 24),
     "runOgCallViewHoldBad": ("call_view_hold", 3, 28),
+    "runOgRefWatchBad": ("ref_watch", 1, 14),
+    "runOgRefWideBad": ("ref_wide", 1, 11),
+    "runOgRefLaterBad": ("ref_later", 1, 16),
+    "runOgRefEarlyBad": ("ref_early", 2, 45),
+    "runOgRefUnreachedBad": ("ref_unreached", 2, 33),
+    "runOgIfBranchBad": ("if_branch", 1, 34),
+    "runOgIfKeepBad": ("if_keep", 1, 38),
+    "runOgReceiverLaterBad": ("receiver_later", 4, 38),
 }
 
 
@@ -56,6 +64,7 @@ LOCATIONS = {
 # Still require their refusal and exact failing node.
 NEGATIVE_ONLY = {
     "runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad", "runOgHoistLogicBad",
+    "runOgRefWideBad", "runOgRefEarlyBad", "runOgRefUnreachedBad", "runOgIfKeepBad",
 }
 
 
@@ -65,6 +74,11 @@ POSITIVE = {
     name: ("runOgCallViewTwo" if name == "runOgCallViewHoldBad" else name.removesuffix("Bad"))
     for name in LOCATIONS if name not in NEGATIVE_ONLY
 }
+
+
+# The watched-reference change also regenerated the accepting generic
+# instance graph independently of the rejection examples.
+REPLAY_ACCEPTED = set(POSITIVE.values()) | {"runOgInstance"}
 
 
 def generate():
@@ -92,9 +106,9 @@ Proof. exact {n}.verdict. Qed.
 """)
     if len(expected) < 3 or set(list(expected.values())[2:]) != {"true", "false"}:
         raise ValueError("need both positive and negative graph controls")
-    for name, counterpart in POSITIVE.items():
-        if expected.get(counterpart) != "true":
-            raise ValueError(f"missing positive counterpart for {name}")
+    for name in REPLAY_ACCEPTED:
+        if expected.get(name) != "true":
+            raise ValueError(f"missing accepting graph {name}")
     source.append('Extraction "trial.json" ' + " ".join(expected) + ".\n")
     source.append("From Core0 Require OgRejected.\n")
     for run_name, (example, fn, pc) in LOCATIONS.items():
@@ -122,7 +136,7 @@ def run(name, expected):
                           stdout=subprocess.PIPE, text=True, timeout=300)
     if proc.returncode or proc.stdout not in ("true\n", "false\n"):
         raise ValueError(f"Lean execution failed for {name}: {proc.stdout[:800]}")
-    if name in LOCATIONS or name in POSITIVE.values():
+    if name in LOCATIONS or name in REPLAY_ACCEPTED:
         subprocess.run(["lean", "-j1", "-s65536", "-o", name + ".olean", name + ".lean"],
                        check=True, timeout=300)
         subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected],
