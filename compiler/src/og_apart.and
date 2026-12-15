@@ -12,8 +12,48 @@ import self.og_types.{is_view}
 import self.og_live.{is_name}
 import self.og_frozen.{slot_of, alias_of}
 import self.og_lower.{Fn}
+import self.og_values.{literal_only}
 import self.og_viewlist.{is_view_list}
-import self.og_views.{arg_root, place_root, name_source}
+import self.og_views.{arg_root, place_root, name_source, copied_value}
+
+/// Whether `e`, a scalar place lent at position `upto` after a `mut`
+/// argument, may be copied before the node and the copy lent (a copy
+/// passed by borrow is observably passed by value, [own.param]): every
+/// earlier argument is lent, and each `mut` one is either a `mut self`
+/// receiver, whose exclusive borrow begins after the arguments are
+/// evaluated (two-phase, [own.excl]), or apart from `e`.
+pub fn copy_hoist(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, e: Id[Expr], args: [CallArg], upto: usize) -> bool {
+    // A scalar: an array is lent by address, and so is any argument of a
+    // call whose result holds a borrow, so its storage matters. A scoped
+    // result is refused, which covers that and more (`str`, `Fn`).
+    ref x = b.exprs.get(e)
+    const scalar = x.ty is .Int(_) || x.ty is .Bool || x.ty is .Char || x.ty is .Float(_)
+    if f.nest != 1 || !scalar || !copied_value(g, src, b, e) || g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+        return false
+    }
+    var any = false
+    for i in 0..upto {
+        match args[i] {
+            .Take(_) | .MutView(_, _, _) => return false,
+            .Mut(_, _) => {
+                any = true
+                const receiver = i == 0 && g.sigs[callee as usize].params[0].name.as_str() == "self"
+                if !receiver && !apart(g, src, f, b, e, args[i]) {
+                    return false
+                }
+            },
+            // A literal, text or not, or a named place; a computed value
+            // is held instead.
+            .Borrow(x) => {
+                ref xx = b.exprs.get(x)
+                if place_in(b, x) is None && !literal_only(b, x) && !(xx.kind is .Str(_)) {
+                    return false
+                }
+            },
+        }
+    }
+    any
+}
 
 /// Whether value `e` may be computed before the call although an earlier
 /// argument, `first`, lends a place `mut`: whatever it runs names no

@@ -395,6 +395,10 @@ theories/OgElementMatch.v
 theories/OgElementMatchBad.v
 theories/OgElementStore.v
 theories/OgElementStoreBad.v
+theories/OgCopyLend.v
+theories/OgCopyLendBad.v
+theories/OgCopyArrayBad.v
+theories/OgCopyViewBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

@@ -691,6 +691,17 @@ pub fn built(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Resul
     Ok(Argument.TakeMove(GPlace { slot, path: List.new() }))
 }
 
+/// A scalar place lent after a `mut` argument (`og_apart.copy_hoist`): a
+/// fresh temporary, its parts copied from the place by `flush` just
+/// before the node, lent to the call.
+pub fn copy_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    const t = shape(g, src, b.exprs.get(e).ty)?
+    const slot = fresh(mut f, clone_ty(t))
+    copy_parts(g, src, mut f, b, slot, List[Field].new()[..], e)?
+    f.pre.push(Pre.Lit(slot, default_value(t)))
+    Ok(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+}
+
 fn build(g: Globals, src: Sources, mut f: Fn, b: Body, slot: usize, path: [Field], e: Id[Expr], take v: Tree[i64]) -> Result[Tree[i64], String] {
     ref x = b.exprs.get(e)
     var out = v

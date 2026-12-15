@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgCopyArrayBad.v: an
+// array, lent by address, after a `mut` argument, while a later argument
+// changes it. The array is lent in place, not copied, so the change
+// conflicts with it. stage0, the self-hosted compiler, the candidate and
+// Rocq's validate10 reject it.
+fn change(mut xs: [i64; 2]) -> i64 {
+    xs[0] = 7
+    0
+}
+
+fn show(mut dst: i64, xs: [i64; 2], n: i64) {
+    dst = xs[0] + n
+}
+
+fn bad(mut dst: i64, mut xs: [i64; 2]) {
+    show(mut dst, xs, change(mut xs))
+}
+
+fn main() {}
