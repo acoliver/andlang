@@ -170,6 +170,18 @@ These choices fix the shape of the candidate.
   opaque leaf like a list. A slice parameter is a borrowed parameter of
   an opaque leaf, like `str`; the caller lends the list or array a slice
   with literal bounds is of.
+- An element of a struct, enum or other non-copy type lent, shared or
+  `mut`, to a function taking it: the graph lends the list, the leaf the
+  element stands for, so the call is of a stand-in whose parameter there
+  is that leaf, with the callee's other parameters and result
+  (`og_adapt.adapted`). The callee is checked with its own parameters;
+  the caller lends it the whole list, more than the element. Not for a
+  call whose result is scoped, whose view would be of the element, nor
+  for an element whose type is not the parameter's. Any call whose
+  arguments are not of the kinds of its resolved function's parameter
+  modes is refused (`og_adapt.matched`): an implementation whose
+  receiver is shared where its trait's is `mut` would otherwise be lent
+  by the implementation's mode.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and

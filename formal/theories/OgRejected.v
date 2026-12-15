@@ -28,7 +28,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgAltBindBad OgViewReadBad OgViewReturnBad OgInstanceBad OgHoistBad
   OgElementReadBad OgStoreHeldBad OgElementWriteBad OgDeferWriteBad
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
-  OgCopyArrayBad OgCopyViewBad.
+  OgCopyArrayBad OgCopyViewBad OgElementArgBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -457,4 +457,8 @@ Proof. vm_compute. reflexivity. Qed.
    place to a call whose result borrows from it. *)
 Example copy_view :
   only_at OgCopyViewBad.g OgCopyViewBad.own OgCopyViewBad.ph OgCopyViewBad.evidence 1 9 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An element is lent `mut` while `v` views its text. *)
+Example element_arg :
+  only_at OgElementArgBad.g OgElementArgBad.own OgElementArgBad.ph OgElementArgBad.evidence 1 17 = true.
 Proof. vm_compute. reflexivity. Qed.

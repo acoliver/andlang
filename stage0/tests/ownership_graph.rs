@@ -175,6 +175,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_copy_lend_bad", "OgCopyLendBad", "false"),
     ("oracle/og_copy_array_bad", "OgCopyArrayBad", "false"),
     ("oracle/og_copy_view_bad", "OgCopyViewBad", "false"),
+    ("oracle/og_element_arg", "OgElementArg", "true"),
+    ("oracle/og_element_arg_bad", "OgElementArgBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -660,6 +662,14 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "guard_copied_element",
             "copy enum Item {\n    Value(i64),\n    Empty,\n}\n\nfn reset(mut xs: List[Item]) -> bool {\n    xs = List[Item].new()\n    false\n}\n\nfn classify(take xs0: List[Item]) -> i64 {\n    var xs = xs0\n    const z: usize = 0\n    match xs[z] {\n        _ if reset(mut xs) => 0,\n        .Value(v) => v,\n        _ => 2,\n    }\n}\n\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item.Value(3))\n    println(\"{classify(take xs)}\")\n}\n",
             "a match guard on a copied element",
+        ),
+        (
+            // The implementation's receiver is shared where the trait's is
+            // `mut`: the graph would lend the element by the
+            // implementation's mode and miss the conflict with `v`.
+            "trait_receiver_mode",
+            "struct Item { tag: i64, text: String }\n\ntrait Change {\n    fn bump(mut self)\n}\n\nimpl Change for Item {\n    fn bump(self) {}\n}\n\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item { tag: 1, text: \"ab\".to_string() })\n    const v = xs[0].text.as_str()\n    xs[0].bump()\n    println(v)\n}\n",
+            "a call whose arguments do not match its function's parameters",
         ),
         (
             // Another part would be computed after the graph ends the view.
