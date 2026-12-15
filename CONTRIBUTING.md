@@ -4,6 +4,9 @@ This is what a change has to satisfy before CI passes, written mainly for
 changes to the standard library and the runtime. Everything here is
 checked by a test or a CI step named beside it.
 
+For ownership checker changes, see the [Gate 3 development loop](docs/design/ownership-workflow.md)
+for choosing a blocker and comparing results before the full checks.
+
 ## Two compilers read the same library
 
 | | Rust `stage0/` | Self-hosted `compiler/` |

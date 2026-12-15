@@ -48,6 +48,7 @@ Its proof obligations are proposals, separate from the adopted ledger.
 | What will the specification logic be at 0.9? | `formal-plan.md` §6 |
 | Which illegal programs must the v0.2 checker reject? | [`formal/cases/ownership`](../../formal/cases/ownership/README.md): paired illegal and legal programs, with the ones still accepted named |
 | Where should the replacement ownership checker run? | [Proposed integration and cutover](ownership-migration.md) |
+| How do I choose and test the next checker change? | [Gate 3 development loop](ownership-workflow.md) |
 
 ## The survey: the precedent for each target property
 
