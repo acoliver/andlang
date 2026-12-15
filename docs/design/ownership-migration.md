@@ -283,9 +283,17 @@ These choices fix the shape of the candidate.
   element type, whatever the index, as long as each index of such a
   place is inert: an integer literal, an integer local that is not a
   `ref` binding and that the function never moves with `take`, in a
-  function with no closure, or arithmetic and
-  integer conversions (`as`, `as!`) of them, since the graph does not
-  evaluate it. A program callee's result view is
+  function with no closure, an integer field or inert-indexed element
+  of a shared or `mut` parameter that is not a view (a `str`, or a
+  slice other than a shared parameter), or arithmetic and integer
+  conversions (`as`, `as!`) of them, since the graph does not evaluate
+  it. Such a read needs no name: nothing but a closure holds a
+  parameter lent `mut` across statements, and a function cannot move
+  out of its shared or `mut` parameters. An owned local's part (or a
+  `take` parameter's) is refused: the local could be moved without
+  `take` (a `take self` receiver) on a path the move checker does not
+  follow (a failed match guard), where only the graph's read would find
+  it unready. A program callee's result view is
   bound and ended at once; a library callee stands in returning nothing.
   Any write, `mut` lend or move through a frozen local is refused. A
   `const` of type `ref T` returned by a call whose origin arguments are

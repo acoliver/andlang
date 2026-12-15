@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgGuardSelfBad.v: the
+// guard `key.done()` moves `key` to a `take self` receiver, which frees
+// its `String`; when the guard fails, the next arm reads `key.name`.
+// stage0 and the self-hosted compiler accept it (#217) and read freed
+// memory: their move check starts every arm afresh. The candidate and
+// Rocq's validate10 reject the read.
+struct Key { at: usize, name: String }
+
+impl Key {
+    fn done(take self) -> bool {
+        false
+    }
+}
+
+fn pick(xs: [i64], k: i64) -> i64 {
+    const key = Key { at: 0, name: "a".to_string() }
+    match k {
+        1 if key.done() => 1,
+        _ => key.name.len() as! i64,
+    }
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(7)
+    println("{pick(xs[..], 1)}")
+}

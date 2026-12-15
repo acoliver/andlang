@@ -139,6 +139,9 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_for_mut_param", "OgForMutParam", "true"),
     ("oracle/og_for_mut_param_bad", "OgForMutParamBad", "false"),
     ("oracle/og_for_mut_field_bad", "OgForMutFieldBad", "false"),
+    ("oracle/og_field_index", "OgFieldIndex", "true"),
+    ("oracle/og_field_index_bad", "OgFieldIndexBad", "false"),
+    ("oracle/og_guard_self_bad", "OgGuardSelfBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -551,6 +554,27 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "guard_mut_param",
             "fn bump(mut n: i64) -> bool {\n    n += 1\n    false\n}\n\nfn classify(mut n: i64) -> i64 {\n    match n {\n        _ if bump(mut n) => 0,\n        1 => 1,\n        _ => 2,\n    }\n}\n\nfn main() {\n    var n = 1\n    println(\"{classify(mut n)}\")\n}\n",
             "a match guard on a place of a `mut` parameter",
+        ),
+        (
+            // The index reads through a pattern binding, a view the graph
+            // would need to touch.
+            "pattern_field_index",
+            "struct Ref { file: u32, item: usize }\n\nfn at(xs: [i64], o: Ref?) -> i64 {\n    if o is Some(r) {\n        return xs[r.item]\n    }\n    0\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(4)\n    const o: Ref? = Some(Ref { file: 0, item: 0 })\n    println(\"{at(xs[..], o)}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // The index reads an owned local that a failed guard moved to a
+            // `take self` receiver; the move checker does not see it.
+            "owned_field_index",
+            "struct Key { at: usize, name: String }\n\nimpl Key {\n    fn done(take self) -> bool {\n        false\n    }\n}\n\nfn pick(xs: [i64], k: i64) -> i64 {\n    const key = Key { at: 0, name: \"a\".to_string() }\n    match k {\n        1 if key.done() => 1,\n        _ => xs[key.at],\n    }\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(7)\n    println(\"{pick(xs[..], 1)}\")\n}\n",
+            "a place indexed by a computed value",
+        ),
+        (
+            // The index reads a field of `at`, which the first argument lends
+            // `mut`.
+            "sibling_mut_field_index",
+            "struct At { item: usize }\n\nfn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn set(mut at: At, mut xs: List[i64]) {\n    update(mut at.item, mut xs[at.item])\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var at = At { item: 0 }\n    set(mut at, mut xs)\n    println(\"{xs[0]}\")\n}\n",
+            "an index reading a local another argument lends `mut` or moves",
         ),
         (
             // Another part would be computed after the graph ends the view.

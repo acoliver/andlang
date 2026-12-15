@@ -300,7 +300,8 @@ pub fn waccess(g: Globals, src: Sources, f: Fn, b: Body, p: Place) -> Result[(Ac
 /// Refuses a place with an index whose evaluation the graph would need
 /// to see: only integer literals, integer locals that are not `ref`
 /// bindings (in a function with no closure, which could hold one
-/// borrowed), and arithmetic and integer conversions of them.
+/// borrowed), integer fields and elements of parameters (`inert_part`),
+/// and arithmetic and integer conversions of them.
 pub fn inert_place(b: Body, p: Place) -> Result[(), String] {
     for pr in p.path {
         if pr is .Index(e, _) {
@@ -521,6 +522,41 @@ pub fn inert(b: Body, e: Id[Expr]) -> bool {
         },
         // A numeric conversion (`as`, lossless, or wrapping `as!`).
         .Convert(_, y) => x.ty is .Int(_) && inert(b, y),
+        // An integer field read, as of a local above.
+        .Field(_, _) | .Index(_, _) => x.ty is .Int(_) && inert_part(b, e),
+        _ => false,
+    }
+}
+
+/// Whether `e`, a field or inert index of such a part, or a shared or
+/// `mut` parameter that is not a view (a `ref`, `str`, or a slice other
+/// than a shared parameter, whose read would need a name the graph
+/// touches), in a function with no closure (which could hold it lent
+/// `mut`), reads only what the graph need not see.
+fn inert_part(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Field(y, _) => inert_part(b, y),
+        .Index(y, i) => inert(b, i) && inert_part(b, y),
+        // A shared or `mut` parameter, which the function cannot move: an
+        // owned local could be moved without `take` (a `take self`
+        // receiver), on paths the move checker does not follow (a failed
+        // match guard), and only the graph's read would find it unready.
+        .Local(u) => {
+            ref l = b.locals[u as usize]
+            if !(l.kind is .Param(.Borrow) || l.kind is .Param(.Mut)) || l.ty is .Ref(_) || l.ty is .Str {
+                return false
+            }
+            if l.ty is .Slice(_) && !(l.kind is .Param(.Borrow)) {
+                return false
+            }
+            for o in b.locals {
+                if o.ty is .Fn(_) {
+                    return false
+                }
+            }
+            true
+        },
         _ => false,
     }
 }
