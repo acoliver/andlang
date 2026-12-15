@@ -41,6 +41,8 @@ LOCATIONS = {
     "runOgHoistLogicBad": ("hoist_logic", 0, 27),
     "runOgBuiltLendBad": ("built_lend", 2, 20),
     "runOgSettledTestBad": ("settled_test", 2, 18),
+    "runOgReceiverReadBad": ("receiver_read", 0, 10),
+    "runOgForeignBad": ("foreign_pointer", 0, 20),
 }
 
 

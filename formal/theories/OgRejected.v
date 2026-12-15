@@ -30,7 +30,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgElementLendBad OgElementMatchBad OgElementStoreBad OgCopyLendBad
   OgCopyArrayBad OgCopyViewBad OgElementArgBad OgElementBindBad
   OgElementBuiltinBad OgUnusedBindingBad OgUnusedDerivedBad OgBoxContentsBad
-  OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad.
+  OgHoistBranchBad OgHoistLogicBad OgBuiltLendBad OgSettledTestBad
+  OgReceiverReadBad OgForeignBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -499,4 +500,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* An `if` condition computes `bump(mut xs)` while `xs` is lent to `big`. *)
 Example settled_test :
   only_at OgSettledTestBad.g OgSettledTestBad.own OgSettledTestBad.ph OgSettledTestBad.evidence 2 18 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `p.add(p.size())` lends `p` exclusively while `v` views `p.name`. *)
+Example receiver_read :
+  only_at OgReceiverReadBad.g OgReceiverReadBad.own OgReceiverReadBad.ph OgReceiverReadBad.evidence 0 10 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `std.ptr.addr_of_mut(mut s)` lends `s` exclusively while `v` views it. *)
+Example foreign_pointer :
+  only_at OgForeignBad.g OgForeignBad.own OgForeignBad.ph OgForeignBad.evidence 0 20 = true.
 Proof. vm_compute. reflexivity. Qed.

@@ -10,15 +10,18 @@
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, FmtPart}
 import self.body.{Body}
-import self.globals.{Globals}
+import self.globals.{Globals, Sources, fn_decl}
+import self.core.{host_fn}
 
 /// For every function, whether a stand-in may be used for it.
-pub fn trusted_fns(g: Globals, bodies: List[Body?]) -> List[bool] {
+pub fn trusted_fns(g: Globals, src: Sources, bodies: List[Body?]) -> List[bool] {
     var ok = List[bool].new()
     var calls = List[List[u32]].new()
     for i in 0..g.fns.len() {
         var cs = List[u32].new()
-        ok.push(direct(g, bodies, i, mut cs))
+        // A foreign function is trusted only as a host binding, even if
+        // declared in the library.
+        ok.push(if foreign(g, src, i) { host_binding(g, src, i) } else { direct(g, bodies, i, mut cs) })
         calls.push(take cs)
     }
     var changed = true
@@ -37,6 +40,34 @@ pub fn trusted_fns(g: Globals, bodies: List[Body?]) -> List[bool] {
         }
     }
     ok
+}
+
+/// Whether function `i` is foreign (`extern "C"`), declared without a
+/// body for the runtime to provide.
+pub fn foreign(g: Globals, src: Sources, i: usize) -> bool {
+    ref d = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+    d.extern_c
+}
+
+/// Whether function `i` is a host binding: a foreign declaration of one
+/// of the runtime's functions, by its symbol and number of parameters in
+/// the runtime's table (core.host_fn; the native backend links the
+/// runtime's definitions, whoever declares them). Trusting it is the
+/// runtime's row of the trusted base (docs/roadmap/formal-plan.md,
+/// section 2.5): it runs no code of the program, which includes that no
+/// function it calls is interposed by an export of the program, and what
+/// it does with the raw pointers it is given is its premise. Any other
+/// foreign function, which might call an exported function of the
+/// program, is outside the graph.
+pub fn host_binding(g: Globals, src: Sources, i: usize) -> bool {
+    if !foreign(g, src, i) {
+        return false
+    }
+    const name = g.fn_ir_name(src, i)
+    match host_fn(name.as_str()[1..]) {
+        Some(h) => h.arity() == g.sigs[i].params.len(),
+        None => false,
+    }
 }
 
 /// Function `i` alone: library, its type arguments free of destructors

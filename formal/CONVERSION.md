@@ -6,46 +6,42 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `143005e29aac3ccea92f626008d206327acf4e14` on
-2026-12-15. The delta from `3eaf619` through `1d69331` adds seven graphs for borrowing and
-copying boxed contents, evaluating a leading branch exactly once, and
-lending a value built from computed fields. The rebuilt compiler reproduced
-all seven graphs byte for byte. Its `og` command refused both the upstream
-`box_get_mut` test and a separate probe returning a reference into a
-temporary struct. Each returned status 3 with the expected reason and no graph.
+Upstream tested through `2331b187993f9be82cdf82ecffd7dcfa2ca19ad8` on
+2026-12-15. The delta from `143005e` adds two graphs for reading a mutable
+receiver during argument evaluation and two for raw pointers and runtime
+bindings. The rebuilt compiler reproduced all four graphs byte for byte.
+The interpreter printed `2 3` for `og_receiver_read`. The native run of
+`og_foreign` printed `true true true`.
 
-The following commit, `143005e`, adds two more graphs. A test stores
-its integer result before ending argument loans and then reads the result.
-The rebuilt compiler reproduced both graphs exactly. The interpreter
-printed `1 3 2` for the valid `if`, `while` and `match` cases. The compiler
-rejected the conflicting mutation in `og_settled_test_bad` with E0601.
-
-The comparison replays all nine verdict proofs over Std in isolated Lean
-environments. Four graphs pass. For the other five, Lean and Rocq check
-the precise rejection location and rule out the next program point.
+The comparison replays the four verdict proofs over Std in isolated Lean
+environments. The two valid graphs pass. The compiler reports E0601 on
+both negative inputs. Lean and Rocq check the exact rejecting operation
+in each graph and rule out the next program point.
 
 | Rejected graph | Frame | Program point | Reason |
 | --- | ---: | ---: | --- |
-| OgBoxContentsBad | 1 | 23 | Clear a list while iterating over borrowed boxes |
-| OgHoistBranchBad | 1 | 18 | Clear a string in a leading match while a later argument views it |
-| OgHoistLogicBad | 0 | 27 | Clear a string while the view selected by a short-circuit operand is live |
-| OgBuiltLendBad | 2 | 20 | Mutate a borrowed list while constructing the next argument |
-| OgSettledTestBad | 2 | 18 | Mutate a list while evaluating a condition's second argument under a shared loan |
+| OgReceiverReadBad | 0 | 10 | Mutably borrow the receiver while a view of its name is live |
+| OgForeignBad | 0 | 20 | Take a mutable address while a view of the string is live |
 
-The rebuilt self-hosted compiler's `emit-c` command accepted
-`og_built_lend_bad` and rejected the other four negative inputs.
-Upstream tracks this discrepancy under
-[#217](https://github.com/acoliver/andlang/issues/217). Agreement on
-the generated graphs does not establish compiler acceptance parity,
-general lowering correctness or equivalence of the manual
-`OgRejected.only_at` translation. This delta adds no audit commands.
+The graph exporter returned status 3 without emitting a graph for each
+new refusal test. These cover changing the receiver, consuming a field,
+calling an unknown foreign function and binding a reference through a
+pointer. A separate probe declaring `and_rt_process_id` with one parameter
+instead of zero also failed as a call outside the graph.
+
+The graph checks the borrow at address creation. It represents a raw pointer
+as a copyable scalar and recognizes runtime functions by symbol and arity.
+Their effects through pointers and the assumption that they do not call back
+into the program remain trusted under [#211](https://github.com/acoliver/andlang/issues/211).
+These examples do not establish general lowering correctness or equivalence
+of the manual `OgRejected.only_at` translation. This delta adds no audit commands.
 
 | Reference | Evidence on this branch | Scope still open |
 | --- | --- | --- |
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 211 graphs, 7,847 rows and 38,787 slot readiness checks. Lean proved and executed 96 accepting and 115 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 215 graphs, 7,997 rows and 39,534 slot readiness checks. Lean proved and executed 98 accepting and 117 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -81,7 +77,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 425 sources and 88 audit
+At this upstream revision the manifest contains 429 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

@@ -167,6 +167,9 @@ pub fn frozen_place_in(g: Globals, i: usize, b: Body, out: List[Frozen], p: Plac
         .Local(l) => l,
         _ => return false,
     }
+    if through_pointer(g, b, p) {
+        return false
+    }
     ref params = g.sigs[i].params
     const shared = (id as usize) < params.len() && params[id as usize].mode is .Borrow
     if shared {
@@ -177,6 +180,40 @@ pub fn frozen_place_in(g: Globals, i: usize, b: Body, out: List[Frozen], p: Plac
     for z in out {
         if z.local == id {
             return !z.watch
+        }
+    }
+    false
+}
+
+/// Whether place `p` dereferences a raw pointer, or a projection whose
+/// type is not known here: what it reaches is not the place's.
+fn through_pointer(g: Globals, b: Body, p: Place) -> bool {
+    var ty = match p.root {
+        .Local(l) => b.locals[l as usize].ty,
+        _ => return true,
+    }
+    for pr in p.path {
+        ty = match pr {
+            .Field(f) => {
+                var path = List[Field].new()
+                match project(g, ty, f, mut path) {
+                    Ok(t) => t,
+                    Err(_) => return true,
+                }
+            },
+            .Index(_, _) => match ty {
+                .Array(a) => g.tables.arrays[a as usize].0,
+                .Slice(s) => g.tables.slices[s as usize],
+                _ => match g.list_elem(ty) {
+                    Some(e) => e,
+                    None => return true,
+                },
+            },
+            .Deref => match ty {
+                .Boxed(x) => g.tables.boxes[x as usize],
+                .Ref(r) => g.tables.refs[r as usize].0,
+                _ => return true,
+            },
         }
     }
     false
