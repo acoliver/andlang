@@ -6,6 +6,25 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `c171d453588b782fe842af1053ff8e22703b5a0a`
+on 2026-12-15. This delta is documentation only. It introduces the
+planned ownership MIR with a common ordered representation of operands,
+loans, reservations, temporaries and cleanup. The pilot is explicitly
+in shadow mode. It is intended to emit the existing graph and preserve
+oracle verdicts and conflict sites while the current admission path
+stays in place. The plan also identifies owned values carrying loans
+as a potential model extension and specifies copying copy-type
+arguments at evaluation time.
+
+No compiler, proof, exporter, test, or release-gate input changed.
+The existing checked results below remain applicable. No new MIR
+implementation or proof was credited. Future upstream MIR/model
+changes will require comparison of actual generated cases and replay
+of affected obligations, including receiver activation, copy timing,
+view origins and cleanup.
+
+### Previous proof-tested upstream delta (through d50cd41)
+
 Upstream tested through `d50cd4113dc6cb44aa9b634569e425ba10900c75` on
 2026-12-15. The delta from `41bae15` adds two view-return graphs and
 removes `OgRefUnreachedBad` from the manifest, for a net increase of one
