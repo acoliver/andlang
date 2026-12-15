@@ -32,6 +32,7 @@ import self.oc_flow.{is_control, control, contents}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
+import self.oc_index.{is_indexed, indexed, element_read, element_assign}
 import self.oc_args.{Pend, arguments, hold, plain_place, viewed, static_text, lent_place, evaluated}
 
 /// The state of the function being built, and the program-wide table of
@@ -211,17 +212,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             }
             Ok(())
         },
-        .Assign(p, e) => {
-            const (a, _) = place_access(g, src, b, cx, p)?
-            // A part of an owned local is stored only while its parent
-            // holds a value, which the move checker decides; until the
-            // MIR tracks it, only whole locals and parts reached through a
-            // `mut` parameter, always whole, are assigned.
-            if !p.path.is_empty() && a is .Owner(_) {
-                return Err("oc: an assignment to a part of a local (not yet)".to_string())
-            }
-            deliver(g, src, b, mut cx, e, Dest.To(a))
-        },
+        .Assign(p, e) => assign(g, src, b, mut cx, p, e),
         .Expr(e) => effect(g, src, b, mut cx, e),
         .LetRef(_, _) => Err("oc: a `ref` binding (not yet)".to_string()),
         .Defer(_) => Err("oc: a `defer` (not yet)".to_string()),
@@ -229,19 +220,37 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
     }
 }
 
+/// `p = e`.
+fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if is_indexed(b, p) {
+        return element_assign(g, src, b, mut cx, p, e)
+    }
+    const (a, _) = place_access(g, src, b, cx, p)?
+    // A part of an owned local is stored only while its parent holds a
+    // value, which the move checker decides; until the MIR tracks it,
+    // only whole locals and parts reached through a `mut` parameter,
+    // always whole, are assigned.
+    if !p.path.is_empty() && a is .Owner(_) {
+        return Err("oc: an assignment to a part of a local (not yet)".to_string())
+    }
+    deliver(g, src, b, mut cx, e, Dest.To(a))
+}
+
 /// `p op= e` on an integer: `e` runs, then the place is read, then the
 /// result is stored, as the source checks it ([stmt.assign]): a right
 /// side that moves `p` leaves nothing to read.
 fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
-    const (a, ty) = place_access(g, src, b, cx, p)?
+    const rhs = temp(mut cx, Tree.Int(()))
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(rhs)))?
+    // An element's indices run after the right side ([expr.order]); the
+    // copy of the old value then finds the list holding one.
+    const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
     if !(ty is .Int(_)) {
         return Err("oc: a compound assignment to other than an integer (not yet)".to_string())
     }
-    if !p.path.is_empty() && a is .Owner(_) {
+    if !p.path.is_empty() && a is .Owner(_) && !is_indexed(b, p) {
         return Err("oc: an assignment to a part of a local (not yet)".to_string())
     }
-    const rhs = temp(mut cx, Tree.Int(()))
-    deliver(g, src, b, mut cx, e, Dest.Init(owner(rhs)))?
     const old = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(old)), Rv.Use(Value.Copy(clone_access(a)))))?
     var ps = List[(Passing, Tree[()])].new()
@@ -549,7 +558,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             Some(v) => Ok(Rv.Use(Value.Lit(v))),
             None => Err("oc: a literal".to_string()),
         },
-        .Local(_) | .Field(_, _) => read(g, src, b, mut cx, e),
+        .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
         // `s is P` without bindings reads `s` and makes a `bool`.
         .Is(s, pat, moves) => {
             if moves || binds(pat) {
@@ -614,6 +623,9 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
     const p = match place_in(b, e) {
         Some(p) => p,
         None => return Err("oc: a read of a non-place".to_string()),
+    }
+    if is_indexed(b, p) {
+        return element_read(g, src, b, mut cx, p)
     }
     // A move out of a pattern binding's part is refused by `access`.
     const (a, ty) = if g.ir_is_copy(src, b.exprs.get(e).ty) { shared_access(g, src, b, mut cx, p)? } else { place_access(g, src, b, cx, p)? }

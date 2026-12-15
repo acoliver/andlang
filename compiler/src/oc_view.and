@@ -23,6 +23,7 @@ import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
 import self.oc_build.{Cx, add, place_access, view_call, stand}
 import self.oc_args.{Pend}
+import self.oc_index.{is_indexed, indexed}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control}
 import self.oc_match.{shared_access}
@@ -285,12 +286,7 @@ fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Resul
         Some(p) => p,
         None => return Err("oc: a view of a computed `String` (not yet)".to_string()),
     }
-    for pr in p.path {
-        if pr is .Index(_, _) || pr is .Deref {
-            return Err("oc: a view of an indexed or dereferenced place (not yet)".to_string())
-        }
-    }
-    const (a, t) = shared_access(g, src, b, mut cx, p)?
+    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     if !(t is .String) {
         return Err("oc: a view of a part that is not a `String` (not yet)".to_string())
     }

@@ -22,6 +22,7 @@ import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, g
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_build.{Cx, add, temp, owner, deliver, place_access, extend}
+import self.oc_index.{is_indexed, literal_indices, element_lent}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -180,11 +181,22 @@ pub fn pure(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     }
 }
 
+/// Whether `y` is a place reached through an element that is lent, not
+/// copied: of a non-copy type, or a fixed array, passed by address
+/// (`lent_place`).
+fn indexed_place(g: Globals, src: Sources, b: Body, y: Id[Expr]) -> bool {
+    match place_in(b, y) {
+        Some(p) => is_indexed(b, p) && (!g.ir_is_copy(src, b.exprs.get(y).ty) || b.exprs.get(y).ty is .Array(_)),
+        None => false,
+    }
+}
+
 /// Whether evaluating argument `a` does nothing before the call: a
 /// literal, a text literal, or a non-copy place lent or moved.
 pub fn inert(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
-        .Mut(_, _) => true,
+        // An element's index runs when the argument is evaluated.
+        .Mut(p, _) => literal_indices(b, p),
         .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e),
         .Take(e) => moves_place(b, e) || literal_arg(b, e) || plain_place(g, src, b, e, false),
         .MutView(_, _, _) => false,
@@ -251,6 +263,11 @@ pub fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
 pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
     match a {
         .Mut(p, _) => {
+            if is_indexed(b, p) {
+                const (acc, s) = element_lent(g, src, b, mut cx, p, false)?
+                ps.push((Passing.ByMut, s))
+                return Ok(Pend.Lend(acc, Mode.Exclusive))
+            }
             const (acc, ty) = place_access(g, src, b, cx, p)?
             const s = shape(g, src, ty)?
             ps.push((Passing.ByMut, s))
@@ -271,6 +288,12 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     }
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
+    }
+    if indexed_place(g, src, b, viewed(b, e)) {
+        const p = place_in(b, viewed(b, e)).unwrap()
+        const (acc, s) = element_lent(g, src, b, mut cx, p, true)?
+        ps.push((Passing.ByBorrow, s))
+        return Ok(Pend.Lend(acc, Mode.Shared))
     }
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()

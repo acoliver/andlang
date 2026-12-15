@@ -1,0 +1,187 @@
+// Indexed places in the ownership MIR (oc_build). The graph keeps a list,
+// array or box as one leaf, so an element, and any part of one, is the
+// whole list: reading it reads the list, lending it lends the list, and
+// writing it writes the list. Which element an index selects does not
+// matter to the graph, but evaluating it does: the source evaluates each
+// index where it occurs, before the element is reached ([expr.order]),
+// so the MIR evaluates it there too, into a temporary, and its reads and
+// effects are checked like any other.
+
+import self.ir.{Place, Proj, Root, Expr}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns}
+import self.og_types.{shape, project}
+import self.og_facts.{clone_ty, clone_access}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
+import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add}
+import self.oc_match.{shared_access}
+
+/// Whether reaching `p` goes through an element of a list, array or box
+/// (a dereference that starts a `ref` local's place does not).
+pub fn is_indexed(b: Body, p: Place) -> bool {
+    const lead = through_ref(b, p)
+    for k in 0..p.path.len() {
+        if p.path[k] is .Index(_, _) || (p.path[k] is .Deref && !(lead && k == 0)) {
+            return true
+        }
+    }
+    false
+}
+
+fn through_ref(b: Body, p: Place) -> bool {
+    if p.root is .Local(u) { b.locals[u as usize].ty is .Ref(_) } else { false }
+}
+
+/// The access of indexed place `p`, which is the list (array, box) its
+/// first element step is of, and the type of `p`. Evaluates each index,
+/// left to right. `shared`: `p` is only read, so a pattern binding's part
+/// may be the list.
+pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Ty), String] {
+    const lead = through_ref(b, p)
+    var k = 0
+    while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
+        k += 1
+    }
+    // The indices run first; the element, and with it the list or the
+    // pattern binding it is reached through, is used after them.
+    for j in k..p.path.len() {
+        if p.path[j] is .Index(x, _) {
+            index(g, src, b, mut cx, x)?
+        }
+    }
+    var pre = Place { root: root_of(p.root), path: List.new() }
+    for j in 0..k {
+        pre.path.push(step_of(p.path[j]))
+    }
+    var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
+    for j in k..p.path.len() {
+        ref pr = p.path[j]
+        match pr {
+            .Index(_, _) => {
+                ty = element(g, ty)?
+            },
+            .Field(f) => {
+                var ignored = List[Field].new()
+                ty = project(g, ty, f, mut ignored)?
+            },
+            .Deref => {
+                ty = boxed(g, ty)?
+            },
+        }
+    }
+    Ok((a, ty))
+}
+
+/// The type a box of type `t` owns.
+fn boxed(g: Globals, t: Ty) -> Result[Ty, String] {
+    match t {
+        .Boxed(x) => Ok(g.tables.boxes[x as usize]),
+        _ => Err("oc: a dereference of other than a box (not yet)".to_string()),
+    }
+}
+
+/// The element type of list, array or slice type `t`.
+fn element(g: Globals, t: Ty) -> Result[Ty, String] {
+    if t is .Array(a) {
+        return Ok(g.tables.arrays[a as usize].0)
+    }
+    match g.list_elem(t) {
+        Some(e) => Ok(e),
+        None => Err("oc: an index of other than a list or array (not yet)".to_string()),
+    }
+}
+
+/// Index `x`, evaluated into a temporary the graph never looks at again;
+/// a literal does nothing.
+fn index(g: Globals, src: Sources, b: Body, mut cx: Cx, x: Id[Expr]) -> Result[(), String] {
+    if literal(b, x) {
+        return Ok(())
+    }
+    const t = temp(mut cx, Tree.Int(()))
+    deliver(g, src, b, mut cx, x, Dest.Init(owner(t)))
+}
+
+fn literal(b: Body, x: Id[Expr]) -> bool {
+    ref y = b.exprs.get(x)
+    y.kind is .Int(_)
+}
+
+/// Whether evaluating the indices of `p` does nothing: each is a literal.
+pub fn literal_indices(b: Body, p: Place) -> bool {
+    for pr in p.path {
+        if pr is .Index(x, _) {
+            if !literal(b, x) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// The value of copy element place `p`: a scalar is copied from the list
+/// leaf; an aggregate is made by a stand-in that reads the list.
+pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Rv, String] {
+    const (a, ty) = indexed(g, src, b, mut cx, p, true)?
+    if !g.ir_is_copy(src, ty) {
+        return Err("oc: a move out of a list element".to_string())
+    }
+    const s = shape(g, src, ty)?
+    if s is .Int(_) {
+        return Ok(Rv.Use(Value.Copy(a)))
+    }
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(s), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Lend(a))
+    Ok(Rv.Call(Callee.Stand(k), args))
+}
+
+/// The list a non-copy element place `p` is lent from, at a parameter of
+/// the element's shape: only a leaf element (a `String`, a list), whose
+/// shape is the list's, is lent.
+pub fn element_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Tree[()]), String] {
+    const (a, ty) = indexed(g, src, b, mut cx, p, shared)?
+    const s = shape(g, src, ty)?
+    if !(s is .Int(_)) {
+        return Err("oc: a lent list element that is not a leaf (not yet)".to_string())
+    }
+    Ok((a, s))
+}
+
+/// `p = e` where `p` is reached through an element: `e` runs into a
+/// temporary, then the indices, then the list is read (it must hold a
+/// value) and the value stored into it, consumed.
+pub fn element_assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    const s = shape(g, src, b.exprs.get(e).ty)?
+    const v = temp(mut cx, clone_ty(s))
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
+    const (a, _) = indexed(g, src, b, mut cx, p, false)?
+    read_whole(mut cx, clone_access(a))?
+    if s is .Int(_) {
+        return add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(v)))))
+    }
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByTake, s))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Give(Value.Move(owner(v))))
+    add(mut cx, Op.Assign(Dest.To(a), Rv.Call(Callee.Stand(k), args)))
+}
+
+fn root_of(r: Root) -> Root {
+    match r {
+        .Local(u) => Root.Local(u),
+        .Static(i) => Root.Static(i),
+    }
+}
+
+fn step_of(pr: Proj) -> Proj {
+    match pr {
+        .Field(f) => Proj.Field(f),
+        .Index(x, sp) => Proj.Index(x, sp),
+        .Deref => Proj.Deref,
+    }
+}
