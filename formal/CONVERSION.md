@@ -6,9 +6,39 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `e15b5ecc58debde51dfae444b0decfada877b907` on
-2026-12-15. The delta from `65ba36f` adds four checked-in ownership
-graphs and no new audit commands. After the changes to last-read tracking
+Upstream tested through `41bae15b49177e004bc636fcb29eb55f519c17a0` on
+2026-12-15. The delta from `e15b5ec` supports some shared and mutable
+scoped struct parameters, whose scoped fields are all `str`. It changes
+no checked-in Rocq proof, validator, or graph. The rebuilt compiler
+reproduced all 247 checked-in graphs and the three long-block graphs
+byte for byte, so their prior comparison results remain applicable.
+
+The new upstream `census_scoped_parameters` test reported `more`,
+`advance`, `whole` and `grow` as lowered, with `grow` rejected
+in frame 5 at point 31. It still refused `word` (slice returned as a
+view), `run` (borrowed scoped temporary) and `main` (scoped local
+value). Ordinary `og` refused the full program with status 3 and no
+graph. The four added upstream controls for scoped-field replacement,
+mutable lending and an unsupported scoped list field also returned
+status 3 with their expected reasons. A temporary slice iteration
+remained unsupported, while the temporary list oracle was unchanged.
+
+With `ANDC` set, compare now also runs `scoped_parameters.py`. This
+generates ordinary `og` graphs for the supported functions of that
+census example with an empty entry point, omitting only the unsupported
+functions. The reduced accepting case contains shared and mutable
+parameters, calls between them, and a returned text view. The refusing
+case additionally contains `grow`, which tries to alter a list while
+iterating it. Rocq and isolated Lean kernel replay checked both verdicts,
+including the refusal at frame 3, point 20, and the adjacent-point
+control for the reduced graph. These are separate from the 247 checked-in
+graphs. They do not prove successful lowering of the original census
+program or the general correctness of the scoped parameter abstraction.
+
+### Previous upstream delta (through e15b5ec)
+
+The delta from `65ba36f` added four checked-in ownership graphs and
+three generated last-read cases. After the changes to last-read tracking
 and indexing evidence by program point, the rebuilt compiler reproduced
 all 247 checked-in graphs byte for byte.
 

@@ -878,6 +878,15 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "struct Pair { a: i64, b: i64 }\n\nfn eat(take q: Pair) -> i64 { q.b }\n\nfn main() {\n    var p = Pair { a: 1, b: 2 }\n    const n = eat(p)\n}\n",
             "without `take`",
         ),
+        // A scoped parameter's `str` field replaced by a view of a local
+        // would escape to the caller.
+        ("scoped_field_local", "scoped struct Lex {\n    src: str,\n    pos: usize,\n}\n\nfn swap_in(mut l: Lex) {\n    const local = \"short\".to_string()\n    l.src = local.as_str()\n}\n\nfn main() {\n    const text = \"hello\".to_string()\n    var l = Lex { src: text.as_str(), pos: 0 }\n    swap_in(mut l)\n    println(\"{l.src}\")\n}\n", "a write of a scoped parameter"),
+        // Or by a view the graph cannot see.
+        ("scoped_field_param", "scoped struct Lex {\n    src: str,\n    pos: usize,\n}\n\nfn restart(mut l: Lex, other: str) {\n    l.src = other\n    l.pos = 0\n}\n\nfn main() {\n    const text = \"hello\".to_string()\n    var l = Lex { src: text.as_str(), pos: 0 }\n    restart(mut l, \"x\")\n    println(\"{l.pos}\")\n}\n", "a write of a scoped parameter"),
+        // Or lent `mut`.
+        ("scoped_field_swap", "scoped struct Lex {\n    src: str,\n    pos: usize,\n}\n\nfn trade(mut l: Lex, mut other: str) {\n    std.mem.swap(mut l.src, mut other)\n}\n\nfn main() {}\n", "scoped parameter"),
+        // A scoped field other than `str` gives the parameter no shape.
+        ("scoped_list_field", "scoped struct Lex {\n    src: str,\n    seen: List[str],\n}\n\nfn first(l: Lex) -> usize {\n    l.seen.len()\n}\n\nfn main() {}\n", "`Lex`, which is scoped"),
         // The graph's integers are mathematical; a u64 above i64 is not reinterpreted.
         ("wide", "fn big() -> u64 { 18446744073709551615u64 }\n\nfn main() {}\n", "above the largest `i64`"),
 ];
@@ -894,4 +903,51 @@ fn unported_forms_are_refused() {
         assert!(err.contains("not yet ported: ") && err.contains(reason), "{name}: {err}");
         assert!(out.stdout.is_empty(), "{name}");
     }
+}
+
+/// `og-census` lowers each function it can on its own. Functions with a
+/// scoped parameter whose scoped fields are `str` lower (og_scoped), and
+/// one that changes a list of the parameter while iterating it is
+/// rejected; `main`, which holds a scoped value, stays refused.
+#[test]
+fn census_scoped_parameters() {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("og_census_scoped.and");
+    std::fs::write(&file, "scoped struct Lex {\n    src: str,\n    pos: usize,\n    names: List[String],\n}\n\nfn more(l: Lex) -> bool {\n    l.pos < l.src.len()\n}\n\nfn advance(mut l: Lex) {\n    if more(l) {\n        l.pos += 1\n    }\n}\n\nfn word(l: Lex) -> str {\n    l.src[0..l.pos]\n}\n\nfn whole(mut l: Lex) -> str {\n    l.src\n}\n\nfn run(mut l: Lex) -> usize {\n    while more(l) {\n        advance(mut l)\n    }\n    const w = word(l).to_string()\n    l.names.push(take w)\n    l.pos\n}\n\nfn grow(mut l: Lex) -> usize {\n    for s in l.names {\n        l.names.push(s.clone())\n    }\n    l.pos\n}\n\nfn main() {\n    const text = \"hello\".to_string()\n    var l = Lex { src: text.as_str(), pos: 0, names: List[String].new() }\n    const n = grow(mut l)\n    println(\"{n}\")\n}\n").unwrap();
+    let out = Command::new(compiler())
+        .args(["og-census", "--error-format=short"])
+        .arg(&file)
+        .current_dir(fixtures::root())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    for name in ["more", "advance", "whole", "grow"] {
+        assert!(
+            err.lines().any(|l| l.starts_with("CENSUS\tok\t") && l.ends_with(&format!("\t{name}"))),
+            "{name}: {err}"
+        );
+    }
+    assert!(
+        err.lines().any(|l| l.starts_with("CENSUS\tno\t")
+            && l.contains("`Lex`, which is scoped")
+            && l.ends_with("\tmain")),
+        "{err}"
+    );
+    // The one frame rejected is `grow`'s: its graph number maps to it.
+    let fields = |l: &str| l.split('\t').map(str::to_string).collect::<Vec<_>>();
+    let grow = err
+        .lines()
+        .filter(|l| l.starts_with("CENSUS\t"))
+        .map(fields)
+        .find(|f| f[1] == "ok" && f[4] == "grow")
+        .unwrap()[2]
+        .clone();
+    let frame = err
+        .lines()
+        .filter(|l| l.starts_with("CENSUS\t"))
+        .map(fields)
+        .find(|f| f[1] == "idx" && f[3] == grow)
+        .unwrap()[2]
+        .clone();
+    assert!(err.contains(&format!("CENSUS\treject\tfunction {frame}\t")), "{err}");
+    assert_eq!(err.matches("CENSUS\treject").count(), 1, "{err}");
 }

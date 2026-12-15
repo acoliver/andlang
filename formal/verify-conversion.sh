@@ -31,6 +31,7 @@ case "${1:-all}" in
     python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}"
     if [ -n "${ANDC:-}" ]; then
       python3 -B formal/lean/transfer/long_blocks.py
+      python3 -B formal/lean/transfer/scoped_parameters.py
     fi
     ;;
   all)

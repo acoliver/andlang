@@ -28,7 +28,13 @@ pub fn foreach_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, idx: 
     match it {
         // A place, or a hidden local holding the iterated temporary
         // (check_for), declared and stored by the `let` before the loop.
-        .Elems(p, false, _) => over_place(g, src, mut f, b, id, idx, v, p, body, mut code),
+        .Elems(p, false, sp) => {
+            // A held slice or view would be watched in place of its origin.
+            if sp is None && p.root is .Local(h) && (b.locals[h as usize].ty is .Slice(_) || b.locals[h as usize].ty is .Ref(_)) {
+                return Err("a `for` over a temporary view".to_string())
+            }
+            over_place(g, src, mut f, b, id, idx, v, p, body, mut code)
+        },
         .Chars(e) | .Bytes(e) | .CharIndices(e) => over_text(g, src, mut f, b, id, idx, v, e, body, mut code),
         _ => Err("a `for` over other than the shared elements of a place".to_string()),
     }
