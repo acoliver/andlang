@@ -198,6 +198,7 @@ import self.og_loop
 import self.og_viewlist
 import self.og_views_ok
 import self.og_viewret
+import self.og_census
 import self.og_slice
 import self.og_ops
 import self.og_trust
@@ -316,7 +317,7 @@ fn main() {
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
-        "og" => og_command(o),
+        "og" | "og-census" => og_command(o),
         "check" => check_command(o),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),

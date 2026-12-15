@@ -42,7 +42,7 @@ fn start(pc: usize, take g: Facts) -> Row { Row { pc, facts: g, levels: Levels.n
 /// How building a frame's table ended: every row's node held, a row's
 /// node was rejected (its PC), or the table outgrew the budget. Only
 /// `validate10` admits; this only reports why a table may not pass.
-pub enum Built {
+pub copy enum Built {
     Done,
     Rejected(usize),
     Budget,
@@ -180,17 +180,32 @@ fn note(b: Built, frame: str, mut why: String?) {
 /// The candidate's evidence for `p` with the request: a table per
 /// function and for main, and the first reason a table did not build.
 pub fn evidence(p: Program, req: Request, budget: usize) -> (Evidence, String?) {
-    var tables = List[List[Row]].new()
+    const (ev, built) = evidence_each(p, req, budget)
+    (ev, first_failure(built[..]))
+}
+
+/// The first reason a table in `built` did not build.
+pub fn first_failure(built: [(String, Built)]) -> String? {
     var why: String? = None
+    for each in built {
+        note(each.1, each.0.as_str(), mut why)
+    }
+    why
+}
+
+/// `evidence`, with how each frame's table was built.
+pub fn evidence_each(p: Program, req: Request, budget: usize) -> (Evidence, List[(String, Built)]) {
+    var tables = List[List[Row]].new()
+    var each = List[(String, Built)].new()
     for i in 0..p.functions.len() {
         ref d = p.functions[i].0
         var (rows, built) = generate(p, d, give_of(d), start(p.functions[i].1, entry_facts(d)), budget)
-        note(built, "function {i}", mut why)
+        each.push(("function {i}", built))
         tables.push(take rows)
     }
     const md = main_d(req.result)
     const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
     var (main_rows, built) = generate(p, md, give, start(req.pc, clone_facts(req.start)), budget)
-    note(built, "main", mut why)
-    (Evidence { functions: tables, main_rows, callbacks: no_callbacks() }, why)
+    each.push(("main".to_string(), built))
+    (Evidence { functions: tables, main_rows, callbacks: no_callbacks() }, each)
 }
