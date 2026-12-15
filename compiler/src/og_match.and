@@ -647,6 +647,23 @@ pub fn copy_value(mut f: Fn, t: Tree[()], take from: Access, collapsed: bool) ->
     Expression.Call(k, args)
 }
 
+/// The value an element of shape `t` in temporary `slot` stores into the
+/// leaf its list, array or box stands for (`og_frozen.collapses`): the
+/// temporary itself if it is an integer leaf, else a stand-in consuming
+/// it.
+pub fn leaf_value(mut f: Fn, t: Tree[()], slot: usize) -> Expression {
+    const from = GPlace { slot, path: List.new() }
+    if t is .Int(_) {
+        return Expression.Atom(Atom.Move(from))
+    }
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByTake, clone_ty(t)))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.TakeMove(from))
+    Expression.Call(k, args)
+}
+
 pub fn extend(acc: Access, fs: [Field]) -> Access {
     match acc {
         .Owner(gp) => {

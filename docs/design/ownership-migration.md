@@ -135,39 +135,41 @@ These choices fix the shape of the candidate.
   to takes the leaf, not the element's shape (`og_frozen.collapses`).
   Assigning to an element computes the value into a temporary, then
   reads the list, which must hold a value after the value is computed,
-  then stores the value to it (`og_lower.element_assign`); a deferred
-  one reads the list when it runs (`og_defer`). A copy element whose
-  shape is not the integer leaf it stands for, lent to a borrowed
-  parameter, is copied into a temporary under a child loan holding its
-  list (and the earlier lends) to the end of the call, and the temporary
-  is lent (`og_views.element_lend`); after a `mut`, moved or nested
-  owned argument, or inside an expression, it is refused. An `is`,
-  `match` or binding `&&` test on an element of a copy enum type matches
-  a copy of it, read into a temporary like a value
-  (`og_match.copied_scrutinee`); a guard on such a match is refused, as
-  the copy is not the place it must leave unchanged. The graph does not
-  evaluate the index, so it must be inert (below); other computed
-  indices and moves out of elements or boxes are refused, as is a call
-  where an index of one argument reads a local another argument lends
-  `mut` or moves (E0601, which the source checker misses there, #198).
-  An element type only has to have a shape, so a list whose elements
-  contain it is accepted. A `str` local is a private name: `s.as_str()`
-  watches `s`, a literal watches a slot of its own that is never
-  written, a copy aliases, and a read touches. A `str` parameter is a
-  borrowed parameter of an opaque leaf. A caller lends the place the
-  argument views: the literal slot, `s` for `s.as_str()`, a `str`
-  parameter itself, a field (whose type is `ref(static) str`, so lending
-  it is stricter than needed), or the place a `const` name views when
-  all its bindings view the same one; the name is touched first. Since a
-  name ends at its last use, the graph does not see that a stored borrow
-  may not outlive what it borrows (E0614), so assigning to a name, or
-  adding to a list of views, a view of a local, name or list not
-  declared in an enclosing block is refused (`og_scopes`). A function
-  returning `str` returns a view of a parameter, like `ref T`. A `str`
-  field or payload of a type that is not scoped is a `ref(static) str`,
-  an opaque leaf. A fixed array is an opaque leaf like a list. A slice
-  parameter is a borrowed parameter of an opaque leaf, like `str`; the
-  caller lends the list or array a slice with literal bounds is of.
+  then stores the value to it, through a stand-in consuming it and
+  yielding the leaf unless the element is an integer leaf
+  (`og_lower.element_assign`, `og_match.leaf_value`); a deferred one
+  reads the list when it runs (`og_defer`). A copy element whose shape
+  is not the integer leaf it stands for, lent to a borrowed parameter,
+  is copied into a temporary under a child loan holding its list (and
+  the earlier lends) to the end of the call, and the temporary is lent
+  (`og_views.element_lend`); after a `mut`, moved or nested owned
+  argument, or inside an expression, it is refused. An `is`, `match` or
+  binding `&&` test on an element of a copy enum type matches a copy of
+  it, read into a temporary like a value (`og_match.copied_scrutinee`);
+  a guard on such a match is refused, as the copy is not the place it
+  must leave unchanged. The graph does not evaluate the index, so it
+  must be inert (below); other computed indices and moves out of
+  elements or boxes are refused, as is a call where an index of one
+  argument reads a local another argument lends `mut` or moves (E0601,
+  which the source checker misses there, #198). An element type only has
+  to have a shape, so a list whose elements contain it is accepted. A
+  `str` local is a private name: `s.as_str()` watches `s`, a literal
+  watches a slot of its own that is never written, a copy aliases, and a
+  read touches. A `str` parameter is a borrowed parameter of an opaque
+  leaf. A caller lends the place the argument views: the literal slot,
+  `s` for `s.as_str()`, a `str` parameter itself, a field (whose type is
+  `ref(static) str`, so lending it is stricter than needed), or the
+  place a `const` name views when all its bindings view the same one;
+  the name is touched first. Since a name ends at its last use, the
+  graph does not see that a stored borrow may not outlive what it
+  borrows (E0614), so assigning to a name, or adding to a list of views,
+  a view of a local, name or list not declared in an enclosing block is
+  refused (`og_scopes`). A function returning `str` returns a view of a
+  parameter, like `ref T`. A `str` field or payload of a type that is
+  not scoped is a `ref(static) str`, an opaque leaf. A fixed array is an
+  opaque leaf like a list. A slice parameter is a borrowed parameter of
+  an opaque leaf, like `str`; the caller lends the list or array a slice
+  with literal bounds is of.
 - A function's value or `return` value that is not a literal or a place
   is delivered to a temporary of its own (an `if`, `match`, block,
   `loop` or closure call as a `let` of it would be), then moved out and
