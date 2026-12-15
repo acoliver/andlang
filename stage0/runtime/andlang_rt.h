@@ -8,6 +8,9 @@
 
 /* POSIX (sigaltstack, sigaction) under -std=c11; on macOS also the
  * processor count, which X/Open does not define. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* posix_spawn_file_actions_addchdir_np */
+#endif
 #if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700
 #endif
@@ -781,12 +784,31 @@ int32_t and_rt_stream_flush(int32_t fd) {
  * it. With `capture`, its stdout and stderr are appended to `out`/`err`;
  * otherwise it shares this process's streams. `*status` is the exit code, or
  * minus the signal number. Returns 0, or an errno value if the program could
- * not be run (or EILSEQ if captured output is not UTF-8). */
+ * not be run (or EILSEQ if captured output is not UTF-8).
+ *
+ * The `_ex` variants take the child's working directory and environment
+ * (`Command.cwd`, `Command.env`); NULL fields inherit this process's. */
 #if !defined(_WIN32)
 #include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
 extern char **environ;
+
+/* Match the deployment target, not just the SDK used to compile. */
+#if defined(__APPLE__)
+#if __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+#define AND_SPAWN_ADDCHDIR posix_spawn_file_actions_addchdir
+#elif __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 101500
+#define AND_SPAWN_ADDCHDIR posix_spawn_file_actions_addchdir_np
+#endif
+#elif defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 29)
+#define AND_SPAWN_ADDCHDIR posix_spawn_file_actions_addchdir_np
+#endif
+#elif defined(__linux__)
+/* musl 1.1.24 and later */
+#define AND_SPAWN_ADDCHDIR posix_spawn_file_actions_addchdir_np
+#endif
 
 static AND_UNUSED char *and_c_string(const uint8_t *p, size_t n) {
     if (memchr(p, 0, n) != NULL) return NULL;
@@ -823,8 +845,69 @@ static AND_UNUSED int and_drain_pipes(int fds[2], and_string *outs[2]) {
     return 0;
 }
 
+/* Keep owned overrides first, followed by borrowed entries from environ.
+ * Each name occurs only once even for children that read envp directly. */
+static bool and_env_has(char **env, size_t count, const char *entry) {
+    size_t n = strcspn(entry, "=");
+    for (size_t i = 0; i < count; i++) {
+        if (strncmp(env[i], entry, n) == 0 && env[i][n] == '=') return true;
+    }
+    return false;
+}
+
+static int and_spawn_with_options(pid_t *pid, char **argv, posix_spawn_file_actions_t *actions,
+                                  uint8_t *cwd, size_t cwd_length, and_string *over, size_t count) {
+    if (cwd_length != 0) {
+#ifdef AND_SPAWN_ADDCHDIR
+        char *path = and_c_string(cwd, cwd_length);
+        if (!path) return EINVAL;
+        int code = AND_SPAWN_ADDCHDIR(actions, path);
+        and_free(path);
+        if (code) return code;
+#else
+        return ENOTSUP;
+#endif
+    }
+    if (!count) return posix_spawnp(pid, argv[0], actions, NULL, argv, environ);
+
+    size_t parent = 0;
+    while (environ && environ[parent]) parent++;
+    char **env = (char **)and_alloc((parent + count + 1) * sizeof(char *));
+    size_t owned = 0;
+    int code = 0;
+    /* Walk backwards so the last setting wins. Check even shadowed values. */
+    while (count) {
+        and_string item = over[--count];
+        char *entry = and_c_string(item.ptr, item.len);
+        if (!entry) { code = EINVAL; break; }
+        if (and_env_has(env, owned, entry)) and_free(entry);
+        else env[owned++] = entry;
+    }
+    if (!code) {
+        size_t n = owned;
+        for (size_t i = 0; i < parent; i++) {
+            if (!and_env_has(env, owned, environ[i])) env[n++] = environ[i];
+        }
+        env[n] = NULL;
+        code = posix_spawnp(pid, argv[0], actions, NULL, argv, env);
+    }
+    for (size_t i = 0; i < owned; i++) and_free(env[i]);
+    and_free(env);
+    return code;
+}
+
+int32_t and_rt_command_run_ex(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
+                              bool capture, and_string *out, and_string *err, int32_t *status,
+                              uint8_t *cwd, size_t cwd_length, and_string *env, size_t env_count);
+
 int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
                            bool capture, and_string *out, and_string *err, int32_t *status) {
+    return and_rt_command_run_ex(program, program_length, args, arg_count, capture, out, err, status, NULL, 0, NULL, 0);
+}
+
+int32_t and_rt_command_run_ex(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
+                              bool capture, and_string *out, and_string *err, int32_t *status,
+                              uint8_t *cwd, size_t cwd_length, and_string *env, size_t env_count) {
     char **argv = (char **)and_alloc((arg_count + 2) * sizeof(char *));
     int code = 0;
     size_t made = 0;
@@ -855,7 +938,7 @@ int32_t and_rt_command_run(uint8_t *program, size_t program_length, and_string *
         argv[made + 1] = NULL;
         fflush(stdout);
         fflush(stderr);
-        code = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+        code = and_spawn_with_options(&pid, argv, &actions, cwd, cwd_length, env, env_count);
     }
     posix_spawn_file_actions_destroy(&actions);
     for (size_t i = 0; i <= made; i++) {
@@ -1075,8 +1158,18 @@ uint32_t and_rt_process_id(void) { return (uint32_t)getpid(); }
  * this process's streams, except that its stderr goes to the file at
  * `err_path` (created or truncated) when `err_length` is not 0. Sets
  * `*pid`; returns 0 or an errno value. */
+int32_t and_rt_command_spawn_ex(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
+                             uint8_t *err_path, size_t err_length, int64_t *pid,
+                             uint8_t *cwd, size_t cwd_length, and_string *env, size_t env_count);
+
 int32_t and_rt_command_spawn(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
                              uint8_t *err_path, size_t err_length, int64_t *pid) {
+    return and_rt_command_spawn_ex(program, program_length, args, arg_count, err_path, err_length, pid, NULL, 0, NULL, 0);
+}
+
+int32_t and_rt_command_spawn_ex(uint8_t *program, size_t program_length, and_string *args, size_t arg_count,
+                             uint8_t *err_path, size_t err_length, int64_t *pid,
+                             uint8_t *cwd, size_t cwd_length, and_string *env, size_t env_count) {
     char **argv = (char **)and_alloc((arg_count + 2) * sizeof(char *));
     int code = 0;
     size_t made = 0;
@@ -1099,7 +1192,7 @@ int32_t and_rt_command_spawn(uint8_t *program, size_t program_length, and_string
         argv[made + 1] = NULL;
         fflush(stdout);
         fflush(stderr);
-        code = posix_spawnp(&child, argv[0], &actions, NULL, argv, environ);
+        code = and_spawn_with_options(&child, argv, &actions, cwd, cwd_length, env, env_count);
     }
     posix_spawn_file_actions_destroy(&actions);
     for (size_t i = 0; i <= made; i++) {
@@ -1207,6 +1300,7 @@ void and_rt_arg(int32_t i, and_string *out) {
 
 /* Replaces *out with the variable's value and returns true if `name` is set.
  * A name containing NUL or '=' is never set. */
+#if !defined(_WIN32)
 bool and_rt_env_var(uint8_t *name, size_t length, and_string *out) {
     if (memchr(name, 0, length) != NULL || memchr(name, '=', length) != NULL) return false;
     char *c_name = (char *)and_alloc(length + 1);
@@ -1220,6 +1314,8 @@ bool and_rt_env_var(uint8_t *name, size_t length, and_string *out) {
     and_string_push_str(out, (and_str){(const uint8_t *)value, strlen(value)});
     return true;
 }
+
+#endif
 
 /* Private ABI for std.io: replaces *out with the system's message for an
  * error code. */
@@ -2043,6 +2139,30 @@ static wchar_t *and_win_wide(const uint8_t *p, size_t n) {
     return v;
 }
 
+/* CRT getenv reads a narrow copy made before we select the UTF-8 locale.
+ * Read the child's Unicode environment directly, including empty values. */
+bool and_rt_env_var(uint8_t *name, size_t length, and_string *out) {
+    if (!length || memchr(name, '=', length)) return false;
+    wchar_t *key = and_win_wide(name, length);
+    if (!key) return false;
+    DWORD n = GetEnvironmentVariableW(key, NULL, 0);
+    if (!n) { and_free(key); return false; }
+    wchar_t *value = and_alloc(n * sizeof *value);
+    SetLastError(ERROR_SUCCESS);
+    DWORD len = GetEnvironmentVariableW(key, value, n);
+    bool found = len < n && (len || GetLastError() == ERROR_SUCCESS);
+    and_free(key);
+    if (found) {
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, value, -1, NULL, 0, NULL, NULL);
+        out->len = 0;
+        and_string_reserve(out, bytes);
+        WideCharToMultiByte(CP_UTF8, 0, value, -1, (char *)out->ptr, bytes, NULL, NULL);
+        out->len = (size_t)bytes - 1;
+    }
+    and_free(value);
+    return found;
+}
+
 static int and_win_pair(int op, uint8_t *p, size_t n, uint8_t *q, size_t m) {
     wchar_t *a = and_win_wide(p, n), *b = and_win_wide(q, m);
     int err = EINVAL;
@@ -2235,7 +2355,7 @@ static int and_win_program(uint8_t *p, size_t n, wchar_t **out) {
 
 static int and_win_start(uint8_t *p, size_t n, and_string *args, size_t count,
                          FILE *out, FILE *err, uint8_t *err_path, size_t err_len,
-                         int64_t *pid) {
+                         int64_t *pid, const wchar_t *cwd, wchar_t *envblock) {
     if (!n || memchr(p, 0, n)) return EINVAL;
     and_string line = and_string_new();
     and_win_arg(&line, p, n);
@@ -2268,7 +2388,9 @@ static int and_win_start(uint8_t *p, size_t n, and_string *args, size_t count,
     if (err) SetHandleInformation(si.hStdError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     PROCESS_INFORMATION pi;
     fflush(NULL);
-    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessW(exe, cmd, NULL, NULL, TRUE,
+                             envblock ? CREATE_UNICODE_ENVIRONMENT : 0,
+                             envblock, cwd, &si, &pi);
     rc = ok ? 0 : and_win_error(GetLastError());
     if (err_len) fclose(err);
     and_free(exe);
@@ -2287,9 +2409,84 @@ int32_t and_rt_command_wait(int64_t pid, int32_t *status) {
     return 0;
 }
 
+/* Windows also has hidden drive entries such as "=C:=C:\dir". */
+static int and_win_env_name_length(const wchar_t *entry) {
+    const wchar_t *eq = wcschr(entry + (*entry == L'='), L'=');
+    return eq ? (int)(eq - entry) : (int)wcslen(entry);
+}
+
+static int and_win_env_compare(const void *left, const void *right) {
+    const wchar_t *a = *(wchar_t *const *)left, *b = *(wchar_t *const *)right;
+    return CompareStringOrdinal(a, and_win_env_name_length(a),
+                                b, and_win_env_name_length(b), TRUE) - CSTR_EQUAL;
+}
+
+/* CreateProcessW takes one sorted, double-NUL-terminated UTF-16 block.
+ * Borrow inherited entries and keep the converted overrides until copied. */
+static int and_win_env(and_string *over, size_t count, wchar_t **out) {
+    if (!count) return 0;
+    wchar_t *parent = GetEnvironmentStringsW();
+    if (!parent) return and_win_error(GetLastError());
+    size_t n = 0;
+    for (wchar_t *p = parent; *p; p += wcslen(p) + 1) n++;
+    wchar_t **entries = and_alloc((n + count) * sizeof *entries);
+    wchar_t **owned = and_alloc(count * sizeof *owned);
+    n = 0;
+    for (wchar_t *p = parent; *p; p += wcslen(p) + 1) entries[n++] = p;
+    size_t made = 0;
+    for (; made < count; made++) {
+        owned[made] = and_win_wide(over[made].ptr, over[made].len);
+        if (!owned[made]) break;
+        size_t j = 0;
+        while (j < n && and_win_env_compare(&entries[j], &owned[made])) j++;
+        entries[j] = owned[made];
+        if (j == n) n++;
+    }
+    if (made == count) {
+        qsort(entries, n, sizeof *entries, and_win_env_compare);
+        size_t units = 1;
+        for (size_t i = 0; i < n; i++) units += wcslen(entries[i]) + 1;
+        wchar_t *next = *out = and_alloc(units * sizeof *next);
+        for (size_t i = 0; i < n; i++) {
+            size_t len = wcslen(entries[i]) + 1;
+            memcpy(next, entries[i], len * sizeof *next);
+            next += len;
+        }
+        *next = 0;
+    }
+    for (size_t i = 0; i < made; i++) and_free(owned[i]);
+    and_free(owned);
+    and_free(entries);
+    FreeEnvironmentStringsW(parent);
+    return made == count ? 0 : EINVAL;
+}
+
+static int and_win_launch(uint8_t *p, size_t n, and_string *args, size_t count,
+                          FILE *out, FILE *err, uint8_t *err_path, size_t err_len, int64_t *pid,
+                          uint8_t *cwd, size_t cwd_len, and_string *env, size_t env_count) {
+    wchar_t *dir = cwd_len ? and_win_wide(cwd, cwd_len) : NULL;
+    if (cwd_len && !dir) return EINVAL;
+    wchar_t *block = NULL;
+    int rc = and_win_env(env, env_count, &block);
+    if (!rc) rc = and_win_start(p, n, args, count, out, err, err_path, err_len, pid, dir, block);
+    and_free(block);
+    and_free(dir);
+    return rc;
+}
+
+int32_t and_rt_command_spawn_ex(uint8_t *p, size_t n, and_string *args, size_t count,
+                             uint8_t *err_path, size_t err_len, int64_t *pid,
+                             uint8_t *cwd, size_t cwd_len, and_string *env, size_t env_count);
+
 int32_t and_rt_command_spawn(uint8_t *p, size_t n, and_string *args, size_t count,
                              uint8_t *err_path, size_t err_len, int64_t *pid) {
-    return and_win_start(p, n, args, count, NULL, NULL, err_path, err_len, pid);
+    return and_rt_command_spawn_ex(p, n, args, count, err_path, err_len, pid, NULL, 0, NULL, 0);
+}
+
+int32_t and_rt_command_spawn_ex(uint8_t *p, size_t n, and_string *args, size_t count,
+                             uint8_t *err_path, size_t err_len, int64_t *pid,
+                             uint8_t *cwd, size_t cwd_len, and_string *env, size_t env_count) {
+    return and_win_launch(p, n, args, count, NULL, NULL, err_path, err_len, pid, cwd, cwd_len, env, env_count);
 }
 
 static int and_win_capture(FILE *f, and_string *dest) {
@@ -2315,8 +2512,18 @@ static FILE *and_win_temp(void) {
     return f;
 }
 
+int32_t and_rt_command_run_ex(uint8_t *p, size_t n, and_string *args, size_t count,
+                           bool capture, and_string *out, and_string *err, int32_t *status,
+                           uint8_t *cwd, size_t cwd_len, and_string *env, size_t env_count);
+
 int32_t and_rt_command_run(uint8_t *p, size_t n, and_string *args, size_t count,
                            bool capture, and_string *out, and_string *err, int32_t *status) {
+    return and_rt_command_run_ex(p, n, args, count, capture, out, err, status, NULL, 0, NULL, 0);
+}
+
+int32_t and_rt_command_run_ex(uint8_t *p, size_t n, and_string *args, size_t count,
+                           bool capture, and_string *out, and_string *err, int32_t *status,
+                           uint8_t *cwd, size_t cwd_len, and_string *env, size_t env_count) {
     FILE *a = NULL, *b = NULL;
     if (capture) {
         a = and_win_temp();
@@ -2328,7 +2535,7 @@ int32_t and_rt_command_run(uint8_t *p, size_t n, and_string *args, size_t count,
         }
     }
     int64_t pid;
-    int rc = and_win_start(p, n, args, count, a, b, NULL, 0, &pid);
+    int rc = and_win_launch(p, n, args, count, a, b, NULL, 0, &pid, cwd, cwd_len, env, env_count);
     if (!rc) rc = and_rt_command_wait(pid, status);
     if (capture) {
         if (!rc) rc = and_win_capture(a, out);

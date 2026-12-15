@@ -259,11 +259,28 @@ fn env.get(name: str) -> String?                 // D021
 fn process.exit(code: i32) -> Never
 struct process.Command
 fn Command.new(program: str) -> Command
-fn arg(mut self, a: str)
-fn run(self) -> Result[Output, io.Error]         // waits; captures stdout/stderr
-copy struct ExitStatus { code: i32? }
+fn arg(take self, a: str) -> Command
+fn cwd(take self, path: str) -> Command
+fn env(take self, name: str, value: str) -> Command
+fn spawn(self) -> Result[Child, io.Error]
+fn Child.wait(take self) -> Result[ExitStatus, io.Error]
+fn status(self) -> Result[ExitStatus, io.Error]
+fn output(self) -> Result[Output, io.Error]     // waits; captures stdout/stderr
+fn ExitStatus.code(self) -> i32?
 struct Output { status: ExitStatus, stdout: String, stderr: String }
 ```
+
+`spawn`, `status` and `output` inherit the parent's working directory and
+environment. `cwd` changes only the child's directory. `env` sets one variable
+in the child, leaving the others inherited. The last setting wins. An empty
+value sets an empty string. Launch returns `io.Error` for an empty or
+inaccessible directory path, a path that is not a directory, an empty name,
+a name containing `=`, or a NUL in any path, name or value.
+
+`cwd` uses a spawn file action on macOS (10.15 or later) and Linux
+(glibc 2.29 or later, or a libc with `posix_spawn_file_actions_addchdir_np`).
+On Windows, `CreateProcessW` takes the directory and a Unicode environment
+block. Windows compares variable names without regard to case.
 
 ## `std.mem`
 

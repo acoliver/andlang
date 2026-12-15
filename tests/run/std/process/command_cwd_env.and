@@ -1,0 +1,38 @@
+// spec: std.modules, err.result
+// since: v0.2
+// stdout: child settings ok\n
+// exit: 0
+// The child inherits the parent's settings except for explicit overrides.
+import std.env
+import std.process.{Command}
+
+fn shell(script: str) -> Command {
+    Command.new("/bin/sh").arg("-c").arg(script)
+}
+
+fn main() {
+    const before = shell("pwd").output().unwrap()
+    const path = env.get("PATH").unwrap()
+    const inherited = shell("printf %s \"$PATH\"").env("OTHER", "set").output().unwrap()
+    assert(inherited.stdout == path)
+
+    const child = shell("set -u; pwd; printf '%s:%s' \"$PATH\" \"$EMPTY\"")
+        .cwd("/").env("PATH", "first").env("EMPTY", "").env("PATH", "last=value").output().unwrap()
+    assert(child.status.success())
+    assert(child.stdout.as_str() == "/\nlast=value:")
+
+    const probe = shell("test . -ef / && test \"$PROBE\" = 'child only'").cwd("/").env("PROBE", "child only")
+    assert(probe.status().unwrap().success())
+    assert(probe.spawn().unwrap().wait().unwrap().success())
+    assert(shell("pwd").output().unwrap().stdout == before.stdout)
+    assert(env.get("PATH").unwrap() == path)
+
+    assert(shell("exit 0").cwd("/dev/null").output().is_err())
+    assert(shell("exit 0").cwd("").status().is_err())
+    assert(shell("exit 0").cwd("/\0").spawn().is_err())
+    assert(shell("exit 0").env("", "x").output().is_err())
+    assert(shell("exit 0").env("A=B", "x").spawn().is_err())
+    assert(shell("exit 0").env("A\0B", "x").status().is_err())
+    assert(shell("exit 0").cwd("/").env("A", "x\0y").output().is_err())
+    println("child settings ok")
+}
