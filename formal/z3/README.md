@@ -54,10 +54,29 @@ The clause is independent of byte contents at the end position. Both
 interpreter runs must actually reach the solver's exact argument tuple.
 The original must reject the alternative, and only the mutant may accept it.
 
-With the compiler at 8a35923, the solver picked index 6 and byte 47 in
+At 8a35923 the solver picked byte 47, at cebaa8cf byte 42, both at index 6 in
 `/**/ /`. Both runs returned false. Only the mutant also admitted true.
 The regression tests cover reversed control flow, inverted equality, an
 unsupported instruction and unknown solver responses. This is an opt-in
 diagnostic experiment. It does not authorize eliding checks or accepting
 a proof. The translation and hand-written reference expression remain
 subject to review.
+
+## Search the loop and recursive calls
+
+Run `python3 -B formal/z3/bytes_at.py "$ANDC"` with the same bindings.
+The shared executor in symbolic.py follows the checked call links and
+recursive calls. It separates requires and ensures failures, byte bounds
+and unsigned overflow. Paths exceeding a budget abort the experiment.
+
+The search fixes pattern lengths at zero through four. Source length and
+start remain symbolic unsigned 64-bit values, and both byte arrays are
+symbolic. For each length it checks both contract modes, the returned
+bit, predicate exactness for either result, every legal recursive cursor
+and the distinction between precondition failure and unchecked overflow.
+The runner first checks that legal matches and misses exist. It inverts
+one comparison on a copied graph and requires a failure for the one-byte
+match A/A. It also removes a call link and requires the executor to fail.
+These are bounded solver checks. The general proofs in formal/lean do
+not depend on Z3. The deliberately changed loop is an in-memory Core
+mutation, separate from the interpreter replay in byte_is.py.
