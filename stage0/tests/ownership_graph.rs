@@ -150,6 +150,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_match_text_bad", "OgMatchTextBad", "false"),
     ("oracle/og_text_builtin", "OgTextBuiltin", "true"),
     ("oracle/og_text_builtin_bad", "OgTextBuiltinBad", "false"),
+    ("oracle/og_alt_bind", "OgAltBind", "true"),
+    ("oracle/og_alt_bind_bad", "OgAltBindBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -544,13 +546,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a value of `Span`, which is scoped",
         ),
         (
-            // Alternatives binding a `String` would have to view a different
-            // payload on each path; only copies are bound.
-            "or_view_binding",
-            "enum Arg { Borrow(String), Take(String), Empty }\n\nfn name(a: Arg) -> i64 {\n    match a {\n        .Borrow(s) | .Take(s) => {\n            var n = 0\n            n += s.len() as! i64\n            n\n        },\n        .Empty => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(\"x\".to_string())\n    println(\"{name(a)}\")\n}\n",
-            "an alternative pattern other than variants binding nothing",
-        ),
-        (
             // The source tests a guard before it moves the bound parts.
             "guard_moves",
             "enum Tok { Word(String), End }\n\nfn size(take t: Tok, k: i64) -> i64 {\n    match take t {\n        .Word(w) if k > 0 => w.len() as! i64,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const t = Tok.Word(\"ab\".to_string())\n    println(\"{size(take t, 1)}\")\n}\n",
@@ -611,6 +606,13 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "text_match_guard",
             "fn pick(m: str, n: i64) -> i64 {\n    match m {\n        \"a\" if n > 0 => 1,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const p = pick(\"a\", 1)\n    println(\"{p}\")\n}\n",
             "a match guard in a match on a `str`",
+        ),
+        (
+            // A guard on alternatives lowered as arms of their own would run
+            // once per alternative.
+            "alt_bind_guard",
+            "struct Place { root: i64, path: List[i64] }\n\nenum Arg { Mut(Place, bool), View(bool, Place), Take(i64) }\n\nfn pick(a: Arg, k: i64) -> i64 {\n    match a {\n        .Mut(p, _) | .View(_, p) if k > 0 => p.root,\n        _ => 0,\n    }\n}\n\nfn main() {\n    const a = Arg.Take(1)\n    println(\"{pick(a, 1)}\")\n}\n",
+            "a match guard on alternatives binding parts",
         ),
         (
             // Another part would be computed after the graph ends the view.

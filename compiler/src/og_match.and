@@ -30,6 +30,9 @@ pub copy enum Binding {
     Plain,
     Is(Id[Expr]),
     Arm(Id[Expr], usize),
+    /// Alternative `j` of arm `k`'s pattern, lowered as an arm of its own
+    /// (og_flow.alt_arms).
+    Alt(Id[Expr], usize, usize),
 }
 
 /// The test of `s is pat`, for a variant pattern of a place, as a
@@ -112,7 +115,7 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
     const at = match bind {
         .Plain => return Ok(()),
         .Is(c) => c,
-        .Arm(m, _) => m,
+        .Arm(m, _) | .Alt(m, _, _) => m,
     }
     ref x = b.exprs.get(at)
     const (s, moving) = match x.kind {
@@ -131,6 +134,7 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
         // of its own (og_let), which owns it until the arm ends.
         const k = match bind {
             .Arm(_, k) => k,
+            .Alt(_, _, _) => return Err("alternatives binding parts in a moving match".to_string()),
             _ => return Ok(()),
         }
         return match x.kind {
@@ -142,6 +146,10 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
         .Is(_, pat, _) => top(g, src, mut f, b, acc, pat, mut code),
         .Match(_, arms, _) => match bind {
             .Arm(_, k) => top(g, src, mut f, b, acc, arms[k].pat, mut code),
+            .Alt(_, k, j) => match arms[k].pat {
+                .Or(ps) => top(g, src, mut f, b, acc, ps[j], mut code),
+                _ => Err("an alternative of a pattern that has none".to_string()),
+            },
             _ => Ok(()),
         },
         _ => Ok(()),
@@ -498,15 +506,25 @@ pub fn end_pattern(g: Globals, b: Body, f: Fn, bind: Binding, mut code: List[Nod
     const at = match bind {
         .Plain => return,
         .Is(c) => c,
-        .Arm(m, _) => m,
+        .Arm(m, _) | .Alt(m, _, _) => m,
     }
     ref x = b.exprs.get(at)
     match x.kind {
         .Is(_, pat, _) => pattern_locals(pat, mut locals),
-        .Match(_, arms, _) => if bind is .Arm(_, k) { pattern_locals(arms[k].pat, mut locals) },
+        // Every alternative binds the same locals.
+        .Match(_, arms, _) => match bind {
+            .Arm(_, k) | .Alt(_, k, _) => pattern_locals(arms[k].pat, mut locals),
+            _ => {},
+        },
         _ => {},
     }
+    var done = List[u32].new()
     for u in locals {
+        // Alternatives name the same local once each.
+        if done.contains(u) {
+            continue
+        }
+        done.push(u)
         if view_names(f, u) is Some(ns) {
             for n in ns {
                 const next = code.len() + 1
@@ -620,6 +638,35 @@ pub fn extend(acc: Access, fs: [Field]) -> Access {
             Access.Via(n, path)
         },
     }
+}
+
+/// The number of alternatives of `p` when they must be lowered as arms
+/// of their own (og_flow.alt_arms): variants without dereferences that
+/// bind a part or_copies cannot copy (one that is not a copy, or is held
+/// as a view), which each alternative finds at a different place. Zero
+/// otherwise.
+pub fn split_alternatives(g: Globals, src: Sources, b: Body, p: Pat) -> usize {
+    if !(p is .Or(_)) || has_deref(p) {
+        return 0
+    }
+    var n: usize = 0
+    if p is .Or(ps) {
+        for q in ps {
+            if !(q is .Variant(_, _, _)) {
+                return 0
+            }
+            n += 1
+        }
+    }
+    var us = List[u32].new()
+    pattern_locals(p, mut us)
+    for u in us {
+        ref l = b.locals[u as usize]
+        if !g.ir_is_copy(src, l.ty) || g.is_scoped_in(src, l.ty) || l.kind is .Ref(_) || l.kind is .Param(_) {
+            return n
+        }
+    }
+    0
 }
 
 /// Whether pattern `p` binds a name.

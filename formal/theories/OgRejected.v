@@ -24,7 +24,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgAssignBuiltBad OgBranchPartBad OgBranchLiveBad OgOrCopyBad OgGuardBad
   OgGuardLiveBad OgGuardIndexBad OgGuardMoveBad OgTempIsBad OgNestedPatBad
   OgForMutParamBad OgForMutFieldBad OgFieldIndexBad OgGuardSelfBad
-  OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad.
+  OgWhileLogicBad OgTakeLiteralBad OgMatchTextBad OgTextBuiltinBad
+  OgAltBindBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -33,6 +34,17 @@ Definition only_at g own ph (evidence : list (list row8)) fn pc :=
   | Some (d,_), Some rows =>
       let ok := node9_ok (inst g own ph) d rows (give3_fn d) in
       forallb (fun r => at_pc pc r || ok r) rows && existsb (fun r => at_pc pc r && negb (ok r)) rows
+  | _, _ => false
+  end.
+
+(* Rejected at exactly the two PCs `pc1` and `pc2`. *)
+Definition only_at2 g own ph (evidence : list (list row8)) fn pc1 pc2 :=
+  match nth_error (CallGraph.functions g) fn, nth_error evidence fn with
+  | Some (d,_), Some rows =>
+      let ok := node9_ok (inst g own ph) d rows (give3_fn d) in
+      forallb (fun r => at_pc pc1 r || at_pc pc2 r || ok r) rows &&
+      existsb (fun r => at_pc pc1 r && negb (ok r)) rows &&
+      existsb (fun r => at_pc pc2 r && negb (ok r)) rows
   | _, _ => false
   end.
 
@@ -374,4 +386,9 @@ Proof. vm_compute. reflexivity. Qed.
 (* `own` is cleared while `w`, which a built-in reads later, views it. *)
 Example text_builtin :
   only_at OgTextBuiltinBad.g OgTextBuiltinBad.own OgTextBuiltinBad.ph OgTextBuiltinBad.evidence 0 7 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* The arm replaces `a` while `p` views it: once in each alternative's
+   lowering of the arm. *)
+Example alt_bind :
+  only_at2 OgAltBindBad.g OgAltBindBad.own OgAltBindBad.ph OgAltBindBad.evidence 0 15 26 = true.
 Proof. vm_compute. reflexivity. Qed.

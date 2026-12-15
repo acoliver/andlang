@@ -374,6 +374,8 @@ theories/OgMatchText.v
 theories/OgMatchTextBad.v
 theories/OgTextBuiltin.v
 theories/OgTextBuiltinBad.v
+theories/OgAltBind.v
+theories/OgAltBindBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v

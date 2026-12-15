@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgAltBindBad.v: `p`
+// views a part of `a`, which the arm replaces before reading `p`. The
+// self-hosted compiler, the candidate and Rocq's validate10 reject it;
+// stage0 accepts it (#217).
+struct Place { root: i64, path: List[i64] }
+
+enum Arg { Mut(Place, bool), View(bool, Place), Take(i64) }
+
+fn clash() -> usize {
+    var path = List[i64].new()
+    path.push(1)
+    var a = Arg.View(true, Place { root: 2, path })
+    match a {
+        .Mut(p, _) | .View(_, p) => {
+            a = Arg.Take(1)
+            p.path.len()
+        },
+        _ => 0,
+    }
+}
+
+fn main() {
+    println("{clash()}")
+}

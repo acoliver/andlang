@@ -395,7 +395,17 @@ These choices fix the shape of the candidate.
   alternative in turn, reading every part any alternative binds, which
   asks more than the source (the value left is the last alternative's,
   which matters to nothing as the graph checks both outcomes of every
-  test); other bindings in alternatives are refused.
+  test). Alternatives of variants that bind anything else (a part that
+  is not a copy, or a view) in a `match` arm without a guard are lowered
+  as arms of their own (`og_flow.alt_arms`), each with its own variant
+  test, its own bindings and its own lowering of the arm's body, so
+  each binding is a view of the part its own alternative binds. The
+  source runs the body once, for the alternative that matched; the
+  graph checks it with every alternative's bindings. Such alternatives
+  with a guard, in a moving `match` or in an `is` test are refused. A
+  `break` or `continue` out of such an arm leaves its alternative's
+  names watching, as any arm's do on those exits: protection kept
+  longer, never ended early.
   A plain binding of a copy value copies
   it into a slot of its own ([pat.bind]), as does a `const`, `var` or
   assignment from a copy place: a single leaf by a read, a value with
