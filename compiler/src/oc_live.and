@@ -20,7 +20,7 @@ struct Step {
 pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
     var any = false
     for op in ops {
-        if op is .Watch(_, _) || op is .Alias(_, _) {
+        if op is .Watch(_, _) || op is .Alias(_, _) || op is .WatchMut(_, _) {
             any = true
         }
     }
@@ -29,6 +29,12 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
     }
     const steps = analyse(ops)
     const live = live_in(steps[..], count)
+    var writer = no_names(count)
+    for op in ops {
+        if op is .WatchMut(n, _) {
+            writer[n] = true
+        }
+    }
     var out = List[Op].new()
     var rest = take ops
     var i = 0
@@ -38,17 +44,21 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
         if op is .Label(_) {
             out.push(take op)
             const before = preds_out(i, steps[..], live[..], count)
-            ends(mut out, before[..], live[i][..])
+            ends(mut out, before[..], live[i][..], writer[..])
         } else if is_jump(op) {
-            ends(mut out, live[i][..], after[..])
+            ends(mut out, live[i][..], after[..], writer[..])
             out.push(take op)
         } else {
             var before = clone_bits(live[i][..])
             if steps[i].def is Some(d) {
                 before[d] = true
             }
+            // A writer released here, by a closure call, already ends.
+            if op is .EndMut(n) {
+                before[n] = false
+            }
             out.push(take op)
-            ends(mut out, before[..], after[..])
+            ends(mut out, before[..], after[..], writer[..])
         }
         i += 1
     }
@@ -90,7 +100,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
                 succs.push(i + 1)
             },
             .ReturnView(_, _) => {},
-            .Watch(n, _) => {
+            .Watch(n, _) | .WatchMut(n, _) => {
                 def = Some(n)
                 succs.push(i + 1)
             },
@@ -99,7 +109,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
                 uses.push(m)
                 succs.push(i + 1)
             },
-            .Touch(n) | .Use(n) => {
+            .Touch(n) | .Use(n) | .EndMut(n) => {
                 uses.push(n)
                 succs.push(i + 1)
             },
@@ -193,10 +203,10 @@ fn preds_out(i: usize, steps: [Step], live: [List[bool]], count: usize) -> List[
 }
 
 /// An `End` for each name in `before` not in `after`.
-fn ends(mut out: List[Op], before: [bool], after: [bool]) {
+fn ends(mut out: List[Op], before: [bool], after: [bool], writer: [bool]) {
     for k in 0..before.len() {
         if before[k] && !after[k] {
-            out.push(Op.End(k))
+            out.push(if writer[k] { Op.EndMut(k) } else { Op.End(k) })
         }
     }
 }

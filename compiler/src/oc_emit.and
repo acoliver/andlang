@@ -44,7 +44,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     var cx = Cx {
         i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(),
     }
     var functions = List[(Descriptor, usize)].new()
     var recv = List[(usize, Access, usize)].new()
@@ -163,7 +163,7 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
         .Fall(l) => code.push(Node.FallTo(labels[l])),
         .Again(_) => code.push(Node.Continue),
         .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
-        .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) => names(op, open[..], mut code)?,
+        .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) | .WatchMut(_, _) | .EndMut(_) => names(op, open[..], mut code)?,
         .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open[..])?)), Sink.Test(labels[yes], labels[no]))),
         .Declare(s) => code.push(Node.Declare(s, next)),
         // A reservation is a shared hold (oc_build.flush).
@@ -212,6 +212,11 @@ fn names(op: Op, open: [usize], mut code: List[Node]) -> Result[(), String] {
         .Alias(n, m) => code.push(Node.Perform(Job.Alias(n, m), next)),
         .Touch(n) => code.push(Node.Perform(Job.Touch(n), next)),
         .End(n) => code.push(Node.Perform(Job.Last(n), next)),
+        .WatchMut(n, a) => match a {
+            .Owner(p) => code.push(Node.Perform(Job.WatchMut(n, clone_place(p), List.new()), next)),
+            .Via(_, _) => return Err("oc: a writer of a parameter's part".to_string()),
+        },
+        .EndMut(n) => code.push(Node.Perform(Job.LastMut(n), next)),
         .ReturnView(n, fs) => {
             if !open.is_empty() {
                 return Err("oc: a view returned while a loan is held".to_string())
@@ -327,6 +332,11 @@ fn op_text(op: Op) -> String {
         .Alias(n, m) => "alias n{n} = n{m}".to_string(),
         .Touch(n) => "touch n{n}".to_string(),
         .End(n) => "end n{n}".to_string(),
+        .WatchMut(n, a) => {
+            const t = access_text(a)
+            "watch mut n{n} {t}".to_string()
+        },
+        .EndMut(n) => "end mut n{n}".to_string(),
         .Use(n) => "use n{n}".to_string(),
         .ReturnView(n, fs) => {
             const t = access_text(Access.Via(n, clone_path(fs)))

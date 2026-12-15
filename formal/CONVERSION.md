@@ -6,6 +6,55 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `fda333c2fc5067b4e0b73f333e48d2ef8aaa7740`
+on 2026-12-15. Since `3754c73`, the shadow MIR covers nonescaping
+closures and deferred blocks. Closure captures become shared watches or
+exclusive writers with last-call liveness; calls are lowered inline,
+evaluating arguments before releasing writers around the body and restoring
+them afterward. Deferred blocks are lowered in reverse registration order
+on supported block exits, after computing block or return values. No
+upstream Rocq proof sources, validator definitions, release gates or
+assumption-audit commands changed.
+
+The manifest mirrors 54 added upstream test programs (including the
+replacement guarded-match refusal), retaining the former unsupported
+`defer` as a positive regression alongside `foreach`. Twenty-six new
+programs emit graphs; the retained defer now also emits an accepting
+graph. All 27 verdicts (15 accepted, 12 refused) and all 12 rejection
+locations with adjacent-point negative controls were checked in Rocq
+and independently replayed in the Lean kernel with the unchanged
+extracted validator. The new upstream source-checker assertions all
+matched. The 28 new unsupported exports return status 3 without a
+graph; they receive no proof credit.
+
+Unsupported closure cases include moves of captures or parameters,
+uncalled bodies and effectful arguments following lent arguments.
+Unsupported defer cases include loop jumps across defers, unreachable
+block ends, nonfinishing closures or deferred blocks, and certain
+nonfinishing expressions or views. Guarded matches remain unsupported.
+These are conservative export limitations, not new Lean proofs.
+
+All 15 new or newly enabled accepting programs ran in the actual
+interpreter with the pinned expected output; all 30 previous interpreter
+controls also matched. The rebuilt compiler reproduced the 248 ordinary
+checked-in graphs, five separately generated ordinary graphs and all
+156 previous emitted MIR graphs byte for byte. Other prior unsupported
+diagnostics were unchanged. There are now 236 manifest programs
+(234 upstream and two retained), 183 kernel-replayed graph verdicts
+(89 accepted, 94 refused), and 53 unsupported exports.
+
+The audit inventory remains 462 sources, 88 audit files, 34 mapped
+Print Assumptions commands including aliases and 70 pending. The
+inventory tests and existing Z3 4.14.0 regression runner passed,
+including actual interpreter witness replays. No new solver obligations,
+axioms or solver proof credit.
+
+This delta covers concrete shadow-mode verdicts only. It does not
+establish closure lowering correctness, general cleanup or full
+GraphApply certification. The preexisting conversion backlog is unchanged.
+
+### Previous MIR delta (through 3754c73)
+
 Upstream synchronized through `3754c73facc6c47e849f22506ef856047fa3f337`
 on 2026-12-15. Since `580933b`, the shadow MIR supports `ref` locals
 and ref-returning functions, and indexed places. A `ref` local reaches

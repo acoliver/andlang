@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "1819a965235c878f32cf7cb1875f43de27ed4fdd9eb70e3b331ebe26c60269ef",
+  "fixture_sha256": "7b0521604d0b86f6632209ffa1cfc9efe35e3540dbfd67256e4139034de736ad",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -1081,8 +1081,9 @@
     },
     "defer": {
       "source": "fn main() {\n    defer { println(\"a\") }\n}\n",
-      "want": "3",
-      "diagnostic": "not yet ported: oc: a `defer` (not yet) (in function 0)"
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a\n"
     },
     "ref_read_good": {
       "source": "struct Item { kind: i64, name: String }\nstruct Store { head: Item, tail: Item, count: i64 }\nfn item(s: Store, k: usize) -> ref Item { s.head }\nfn second(s: Store) -> ref Item { s.tail }\nfn show(i: Item) { println(i.name) }\nfn eat(take s: Store) {}\nfn mk() -> Store { Store { head: Item { kind: 1, name: \"a\".to_string() }, tail: Item { kind: 2, name: \"b\".to_string() }, count: 0 } }\n\nfn main() {\n    var s = mk()\n    const it = item(s, 0)\n    const k = it.kind\n    show(it)\n    println(it.name)\n    s = mk()\n}\n",
@@ -1349,6 +1350,377 @@
       "want": "3",
       "check": false,
       "diagnostic": "not yet ported: oc: control flow in an argument after a held loan (not yet) (in function 1)"
+    },
+    "closure_arg_ok_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = (x: String) => { s.push_str(x.as_str()) }\n    f(t)\n    f(t)\n    see(t)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "closure_arg_overlap_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = (x: String) => { s.push_str(\"d\") }\n    f(s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        15
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [])))) (CallGraph.Store (Syntax.Owner (6, [])) 16));"
+    },
+    "closure_cond_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    if n > 0 {\n        see(s)\n    }\n    f()\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 21));"
+    },
+    "closure_loop_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    while n < 3 {\n        f()\n        n += 1\n    }\n    println(s)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "addd\n"
+    },
+    "closure_nested_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => {\n        var k = 0\n        while k < 2 {\n            s.push_str(\"x\")\n            k += 1\n        }\n        k\n    }\n    n = f()\n    see(s)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "closure_nested_args_good": {
+      "source": "fn main() {\n    const f = (x: i64, y: i64) => { x + y }\n    const z = f(1, f(2, 3))\n    println(\"{z}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "6\n"
+    },
+    "closure_read_after_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    f()\n    see(s)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "closure_read_live_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { s.push_str(\"d\") }\n    see(s)\n    f()\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        14
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 15));"
+    },
+    "closure_shared_read_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { see(s) }\n    see(s)\n    f()\n    s.push_str(\"x\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "closure_shared_write_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { see(s) }\n    s.push_str(\"x\")\n    f()\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        14
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 15));"
+    },
+    "closure_value_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = (k: i64) => { k + n }\n    const r = f(2)\n    n = r + f(3)\n    println(\"{n}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "5\n"
+    },
+    "closure_wlive_bad": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    const f = () => { s.push_str(\"d\") }\n    s.push_str(\"x\")\n    f()\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        6
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 7));"
+    },
+    "closure_body_move_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { eat(take s) }\n    f()\n    f()\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 2)"
+    },
+    "closure_cap_move1_bad": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    const f = () => { s }\n    s = f()\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 0)"
+    },
+    "closure_cap_restore_bad": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    const f = () => {\n        const old = s\n        s = old\n    }\n    f()\n    f()\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 0)"
+    },
+    "closure_eat_once_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    const f = () => { eat(take s) }\n    f()\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 1)"
+    },
+    "closure_later_arg_bad": {
+      "source": "fn change(mut s: String) -> i64 {\n    s.push_str(\"d\")\n    1\n}\nfn main() {\n    var s = \"a\".to_string()\n    const f = (x: String, n: i64) => { println(x) }\n    f(s, change(mut s))\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a closure argument after a lent one that does something (not yet) (in function 1)"
+    },
+    "closure_move_live_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { see(s) }\n    eat(take s)\n    f()\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 2)"
+    },
+    "closure_param_move_bad": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    const f = (x: String) => { x }\n    const t = f(s)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 0)"
+    },
+    "closure_post_move_bad": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    const f = () => { s.push_str(\"d\") }\n    f()\n    const t = s\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move of a local a closure captures or borrows (not yet) (in function 0)"
+    },
+    "closure_uncalled_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var t = \"b\".to_string()\n    var n = 0\n    const f = () => { eat(take s) }\n    see(s)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a closure that is never called (in function 2)"
+    },
+    "defer_dc_good": {
+      "source": "fn work(mut log: List[String], name: String) -> i64 {\n    defer { log.push(\"done\".to_string()) }\n    const v = name.as_str()\n    log.push(v.to_string())\n    v.len() as! i64\n}\n\nfn main() {\n    var log = List[String].new()\n    const n = \"n\".to_string()\n    const k = work(mut log, n)\n    println(\"{k} {log.len()}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1 2\n"
+    },
+    "defer_end_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    grow(mut s)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "defer_moved_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    eat(take s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        13
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 14));"
+    },
+    "defer_moved_ret_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    if c {\n        eat(take s)\n        return 1\n    }\n    2\n}\nfn main() { println(\"{f(true)}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        19
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (1, [])))]) (CallGraph.Ignore 20));"
+    },
+    "defer_nested_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    {\n        defer { grow(mut s) }\n        see(s)\n    }\n    eat(take s)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "defer_order_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    defer { eat(take s) }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        14
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 15));"
+    },
+    "defer_order_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { eat(take s) }\n    defer { see(s) }\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "defer_reinit_ret_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    if c {\n        eat(take s)\n        s = \"b\".to_string()\n        return 1\n    }\n    2\n}\nfn main() { println(\"{f(true)}\") }\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "defer_ret_value_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f() -> String {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    s\n}\nfn main() { see(f()) }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        13
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 14));"
+    },
+    "defer_ret_value_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f() -> String {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    s.clone()\n}\nfn main() { see(f()) }\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
+    },
+    "defer_twice_moved_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { eat(take s) }\n    var n = 0\n    while n < 2 {\n        n = n + 1\n    }\n    eat(take s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        27
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 28));"
+    },
+    "defer_value_block_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var x: String\n    x = {\n        defer { see(x) }\n        \"a\".to_string()\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        13
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 14));"
+    },
+    "defer_view_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    defer { println(v) }\n    grow(mut s)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        12
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 13));"
+    },
+    "defer_view_good": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    grow(mut s)\n    const v = s.as_str()\n    defer { println(v) }\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "a!\n"
+    },
+    "defer_ref_and_return": {
+      "source": "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    if c && { return } {} else { return };\n}\nfn main() { test(false) }\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `&&` or `||` whose right side does not finish (not yet) (in function 0)"
+    },
+    "defer_ref_clo_loop": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    defer { println(s) }\n    const f: fn() = () => loop {}\n    if true { const y = s; f(); }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a closure body that does not finish (not yet) (in function 0)"
+    },
+    "defer_ref_clo_never": {
+      "source": "fn stop() -> Never { loop {} }\nfn main() {\n    var n: i64\n    defer { println(\"{n}\") }\n    const f: fn() = () => stop()\n    if true { f(); return; } else { n = 1 }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a closure body that does not finish (not yet) (in function 1)"
+    },
+    "defer_ref_dead_defer": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    const f = () => { eat(take s) }\n    return\n    defer { f() }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: code after a `return`, `break` or `continue` (not yet) (in function 1)"
+    },
+    "defer_ref_defer_loop": {
+      "source": "fn main() {\n    var s: String\n    defer { println(s) }\n    defer { loop {} }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `defer` that does not finish (not yet) (in function 0)"
+    },
+    "defer_ref_empty_match": {
+      "source": "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    match x {};\n}\n\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an expression that never finishes but whose lowering does (not yet) (in function 0)"
+    },
+    "defer_ref_empty_match_defer": {
+      "source": "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; match x {}; }\n}\n\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an expression that never finishes but whose lowering does (not yet) (in function 0)"
+    },
+    "defer_ref_empty_match_or": {
+      "source": "enum Void {}\n\nfn f(x: Void, c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    while c || (match x {}) {};\n}\n\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an expression that never finishes but whose lowering does (not yet) (in function 0)"
+    },
+    "defer_ref_empty_view": {
+      "source": "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    const v: str = match x {}\n}\n\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an expression that never finishes but whose lowering does (not yet) (in function 0)"
+    },
+    "defer_ref_empty_view_defer": {
+      "source": "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; const v: str = match x {} }\n}\n\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an expression that never finishes but whose lowering does (not yet) (in function 0)"
+    },
+    "defer_ref_empty_view_loop": {
+      "source": "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    loop {\n        const v: str = match x {}\n        break\n    };\n}\n\nfn main() {}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an expression that never finishes but whose lowering does (not yet) (in function 0)"
+    },
+    "defer_ref_end_loop": {
+      "source": "fn main() {\n    var s: String\n    defer { println(s) }\n    loop {};\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 0)"
+    },
+    "defer_ref_end_return": {
+      "source": "fn main() {\n    var s: String\n    defer { println(s) }\n    s = \"b\".to_string()\n    return;\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 0)"
+    },
+    "defer_ref_jump_break": {
+      "source": "fn main() {\n    var n: i64\n    loop {\n        defer { n = 1 }\n        break\n    }\n    println(\"{n}\")\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+    },
+    "defer_ref_jump_cont": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        continue\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+    },
+    "defer_ref_loop_break_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    var n = 0\n    while n < 3 {\n        defer { see(s) }\n        if n == 1 {\n            eat(take s)\n            break\n        }\n        n = n + 1\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 3)"
+    },
+    "defer_ref_never_call": {
+      "source": "fn stop() -> Never { loop {} }\nfn main() {\n    var s: String\n    defer { println(s) }\n    stop();\n    s = \"b\".to_string()\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: code after a `return`, `break` or `continue` (not yet) (in function 1)"
+    },
+    "defer_ref_or_loop": {
+      "source": "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; while c || loop {} {} }\n}\nfn main() { test(true) }\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `&&` or `||` whose right side does not finish (not yet) (in function 0)"
+    },
+    "guard": {
+      "source": "fn main() {\n    const n = 1\n    match n {\n        k if k > 0 => {},\n        _ => {},\n    }\n}\n",
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a `match` arm with a guard (not yet) (in function 0)"
     }
   }
 }
