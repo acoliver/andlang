@@ -58,6 +58,9 @@ LOCATIONS = {
     "runOgIfKeepBad": ("if_keep", 1, 38),
     "runOgReceiverLaterBad": ("receiver_later", 4, 38),
     "runOgHeadLendBad": ("head_lend", 4, 24),
+    "runOgRefParamBad": ("ref_param", 2, 18),
+    "runOgOwnedFirstBad": ("owned_first", 2, 30),
+    "runOgOwnedSecondBad": ("owned_second", 3, 37),
 }
 
 
@@ -66,6 +69,7 @@ LOCATIONS = {
 NEGATIVE_ONLY = {
     "runOgCopyArrayBad", "runOgCopyViewBad", "runOgUnusedDerivedBad", "runOgHoistLogicBad",
     "runOgRefWideBad", "runOgRefEarlyBad", "runOgRefUnreachedBad", "runOgIfKeepBad",
+    "runOgOwnedSecondBad",
 }
 
 

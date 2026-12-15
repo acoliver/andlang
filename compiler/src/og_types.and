@@ -277,6 +277,13 @@ pub fn param_shape(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Pas
         }
         return Ok((Passing.ByBorrow, Tree.Int(())))
     }
+    // A shared `ref T` parameter borrows the `T` it refers to (ref_param).
+    if t is .Ref(r) {
+        if g.tables.refs[r as usize].1 || !(m is .Borrow) {
+            return Err("a `mut ref` parameter, or a `ref` parameter passed `mut` or `take`".to_string())
+        }
+        return Ok((Passing.ByBorrow, shape(g, src, g.tables.refs[r as usize].0)?))
+    }
     Ok((passing(m), shape(g, src, t)?))
 }
 
@@ -335,7 +342,14 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [b
     // follows the projections, the path stops.
     var whole = List[Field].new()
     var collapsed = false
-    for (k, pr) in p.path.enumerate() {
+    // The referent of a shared `ref T` parameter is the place the
+    // parameter's grant names.
+    const start = ref_lead(g, i, b, p)
+    if start == 1 {
+        ty = ref_param(g, i, b, id).unwrap()
+    }
+    for k in start..p.path.len() {
+        ref pr = p.path[k]
         match pr {
             .Field(f) => {
                 ty = project(g, ty, f, mut path)?
@@ -358,6 +372,33 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [b
         return Ok((Access.Via(id as usize, path), ty))
     }
     Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
+}
+
+/// The referent type of local `u` of function `i` if it is a parameter of
+/// type shared `ref T` passed by borrow: the caller lends the `T` for the
+/// call, as for a borrowed `T` parameter ([own.param]).
+pub fn ref_param(g: Globals, i: usize, b: Body, u: u32) -> Ty? {
+    ref params = g.sigs[i].params
+    if (u as usize) >= params.len() || !(params[u as usize].mode is .Borrow) {
+        return None
+    }
+    match b.locals[u as usize].ty {
+        .Ref(r) => if g.tables.refs[r as usize].1 { None } else { Some(g.tables.refs[r as usize].0) },
+        _ => None,
+    }
+}
+
+/// 1 if place `p` of function `i` starts by dereferencing a shared `ref`
+/// parameter (ref_param), whose grant already names the referent;
+/// otherwise 0. Where its path starts to name parts.
+pub fn ref_lead(g: Globals, i: usize, b: Body, p: Place) -> usize {
+    if p.path.is_empty() || !(p.path[0] is .Deref) {
+        return 0
+    }
+    match p.root {
+        .Local(u) => if ref_param(g, i, b, u) is Some(_) { 1 } else { 0 },
+        _ => 0,
+    }
 }
 
 /// A list of `str` views, held as names (og_viewlist), never stored.

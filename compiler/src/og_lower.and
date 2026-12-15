@@ -47,7 +47,7 @@ import self.og_trust.{trusted_fns, library_closed, foreign}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
 import self.og_adapt.{adapted, matched}
-import self.og_hoist.{heads, is_head, hoisted_value, hoisted_take}
+import self.og_hoist.{heads, is_head, lent_after, owned_first, hoisted_value, hoisted_take}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses, deref_addr}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
@@ -730,16 +730,18 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
             .Borrow(e) if held_back && !nested && copy_hoist(g, src, f, b, callee, e, args[..], out.len()) => copy_lend(g, src, mut f, b, e)?,
             _ => argument(g, src, mut f, b, a)?,
         }
-        // The machine reserves every lent argument before it evaluates
-        // any owned one, so a lend after a nested call would be checked
-        // before the call runs, against source order.
+        const early = arg is .TakeExpr(_) && !held_back && (f.nest == 1 || head) && lent_after(args[..], out.len())
+        if early {
+            arg = owned_first(g, src, mut f, b, a, take arg, mut lends)?
+        }
+        // Reserved before the nested call runs, against source order.
         if arg is .Lend(_) && nested {
             return Err("a lent argument after a nested call".to_string())
         }
         if arg is .Lend(acc) && !(a is .Mut(_, _)) {
             lends.push(clone_access(acc))
         }
-        held_back = held_back || arg is .TakeMove(_) || (arg is .Lend(_) && a is .Mut(_, _))
+        held_back = held_back || (arg is .TakeMove(_) && !early) || (arg is .Lend(_) && a is .Mut(_, _))
         nested = nested || arg is .TakeExpr(_)
         out.push(take arg)
     }

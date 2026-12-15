@@ -2,7 +2,7 @@
 // computed before the node's earlier `mut` lends (`hoist_ok`), as
 // nothing it runs could reach them (`apart`).
 
-import self.ir.{Expr, Block, CallArg}
+import self.ir.{Expr, Block, CallArg, Place}
 import self.finish_body.{children}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
@@ -10,11 +10,11 @@ import self.core_place.{place_in}
 import self.og_graph.{Access}
 import self.og_types.{is_view}
 import self.og_live.{is_name}
-import self.og_frozen.{slot_of, alias_of}
+import self.og_frozen.{slot_of, alias_of, deref_addr}
 import self.og_lower.{Fn}
 import self.og_values.{literal_only}
 import self.og_viewlist.{is_view_list}
-import self.og_views.{arg_root, place_root, name_source, copied_value}
+import self.og_views.{name_source, copied_value}
 
 /// Whether `e`, a scalar place lent at position `upto` after a `mut`
 /// argument, may be copied before the node and the copy lent (a copy
@@ -261,4 +261,32 @@ fn reach(b: Body, e: Id[Expr], mut ls: List[u32]) -> bool {
         }
     }
     true
+}
+
+/// The local whose place argument `a` lends or moves, if it is one.
+pub fn arg_root(b: Body, a: CallArg) -> u32? {
+    match a {
+        .Mut(p, _) | .MutView(_, p, _) => place_root(p),
+        .Borrow(e) | .Take(e) => {
+            ref y = b.exprs.get(e)
+            if y.kind is .Take(q) {
+                place_root(q)
+            } else if y.kind is .AddrOf(q, false) {
+                place_root(q)
+            } else if place_in(b, e) is Some(q) {
+                place_root(q)
+            } else if deref_addr(b, e) is Some(q) {
+                place_root(q)
+            } else {
+                None
+            }
+        },
+    }
+}
+
+pub fn place_root(p: Place) -> u32? {
+    match p.root {
+        .Local(l) => Some(l),
+        _ => None,
+    }
 }
