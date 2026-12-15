@@ -260,6 +260,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_owned_second_bad", "OgOwnedSecondBad", "false"),
     ("oracle/og_print_hold", "OgPrintHold", "true"),
     ("oracle/og_print_hold_bad", "OgPrintHoldBad", "false"),
+    ("oracle/og_for_temp", "OgForTemp", "true"),
+    ("oracle/og_for_temp_bad", "OgForTempBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

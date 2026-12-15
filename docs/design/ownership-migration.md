@@ -531,8 +531,12 @@ These choices fix the shape of the candidate.
   renumbered past it (`og_shift`), and `EndChild` ends it after the loop
   (a return leaves it as it unwinds). Each head lends `xs` to a stand-in
   deciding whether there is another element; an enumerated index is a
-  counter. Text iteration is above. Loops over `mut` elements,
-  temporaries and other iterators are refused, as is
+  counter. Text iteration is above. A loop over a temporary list or
+  array (a call's result) iterates the hidden `const` local the compiler
+  stores it to by a `let` before the loop (check_for), so it is a place
+  of the function's own, watched as above; a temporary slice stays
+  refused, as no local of a slice type has a shape. Loops over `mut`
+  elements and other iterators are refused, as is
   `break` in them, and a `defer` inside a loop over a
   list or text of the function's own (a return would end the loop's name
   before the deferred jobs run).
