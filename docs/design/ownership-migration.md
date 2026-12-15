@@ -449,6 +449,12 @@ These choices fix the shape of the candidate.
   parameter place written directly is a frozen view, below; this covers
   pattern bindings and `ref` bindings of them.) A binding of a part of a
   `mut` parameter, which the function itself may change, is refused.
+- An `if` condition that branches as it is computed, a `match` (such as
+  `step(x)?`), an `if`, a block, or an expression that computes one
+  first (`og_hoist`), is computed into a fresh `bool` temporary before
+  the test, as the source evaluates it, with every name the `if`'s
+  blocks use kept live meanwhile (`og_flow.cond_temp`); the test then
+  reads the temporary.
 - An `if` condition that chains conjuncts by `&&`, some of them `is`
   tests that bind (`og_chain`): each conjunct is tested in turn, only if
   the earlier ones held. After a binding test a region of its own opens

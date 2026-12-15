@@ -99,6 +99,24 @@ fn hoist(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: Li
     Ok(true)
 }
 
+/// Whether condition `c` branches as it is computed: a `match` (as `?`
+/// is), an `if` or a block, or an expression that computes one first
+/// (og_hoist).
+fn branching(b: Body, c: Id[Expr]) -> bool {
+    ref x = b.exprs.get(c)
+    x.kind is .Match(_, _, _) || x.kind is .If(_, _, _) || x.kind is .Block(_) || head_branch(b, c) is Some(_)
+}
+
+/// Condition `c`, computed as the source does, before the test, into a
+/// fresh `bool` temporary that the test then reads, the names `keep` of
+/// the `if`'s blocks staying live meanwhile.
+fn cond_temp(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Expression, String] {
+    const a = temp_scrutinee(g, src, mut f, b, c, keep, mut code)?
+    // temp_scrutinee records it as a scrutinee; it is only a condition.
+    const _ = f.scruts.remove(f.scruts.len() - 1)
+    Ok(Expression.Atom(Atom.CopyInt(a)))
+}
+
 /// A block inside a function: its own region, its statements, its value
 /// sent to `d`, then on to the next node. The PC of its final `FallTo`,
 /// or None if every path through it returned.
@@ -221,6 +239,13 @@ fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Bloc
                 Some(t) => Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() }))),
                 None => return Ok(()),
             }
+        } else if branching(b, c) {
+            var keep = List[u32].new()
+            block_uses(b, t, mut keep)
+            if els is Some(x) {
+                block_uses(b, x, mut keep)
+            }
+            cond_temp(g, src, mut f, b, c, keep[..], mut code)?
         } else {
             expr(g, src, mut f, b, c, true)?
         },

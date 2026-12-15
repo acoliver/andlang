@@ -34,7 +34,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
   OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
   OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
-  OgRefUnreachedBad.
+  OgRefUnreachedBad OgIfBranchBad OgIfKeepBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -548,4 +548,12 @@ Proof. vm_compute. reflexivity. Qed.
 (* The same after a function whose early-declared local is never reached. *)
 Example ref_unreached :
   only_at OgRefUnreachedBad.g OgRefUnreachedBad.own OgRefUnreachedBad.ph OgRefUnreachedBad.evidence 2 33 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* An `if` condition computed by `?` lends `xs` while a closure holds it `mut`. *)
+Example if_branch :
+  only_at OgIfBranchBad.g OgIfBranchBad.own OgIfBranchBad.ph OgIfBranchBad.evidence 1 34 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `v`, used by a branching condition and its block, still views `s` when `s` is lent `mut`. *)
+Example if_keep :
+  only_at OgIfKeepBad.g OgIfKeepBad.own OgIfKeepBad.ph OgIfKeepBad.evidence 1 38 = true.
 Proof. vm_compute. reflexivity. Qed.
