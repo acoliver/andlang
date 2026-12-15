@@ -59,7 +59,15 @@ jobs:
       - name: Build
         run: cargo build
       - name: Tests (unit, conformance, determinism, syntax corpus)
-        run: cargo test
+        shell: bash
+        run: |
+          # One release compiler for this checkout and this test invocation.
+          # Scope its build cache to that build. Tests still own their caches.
+          work=$(mktemp -d "$RUNNER_TEMP/stage1.XXXXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          ANDLANG_CACHE_DIR="$work/cache" ./target/debug/andlang build --release compiler -o "$work/andlang"
+          chmod a-w "$work/andlang"
+          ANDLANG_TEST_STAGE1="$work/andlang" cargo test
       - name: Compile speed (the whole test suite in under 10 s, optimized compiler)
         run: cargo test --release --test compile_speed -- --nocapture
       - name: Hello world
