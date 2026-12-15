@@ -47,7 +47,7 @@ import self.og_trust.{trusted_fns, library_closed, foreign}
 import self.og_scopes.{decl_scopes}
 import self.og_apart.{hoist_ok, copy_hoist, receiver_first}
 import self.og_adapt.{adapted, matched}
-import self.og_hoist.{hoisted_value, hoisted_take}
+import self.og_hoist.{heads, is_head, hoisted_value, hoisted_take}
 import self.og_frozen.{Frozen, frozen_locals, frozen_elems, slot_of, faccess, unfrozen, frozen_let, declare_frozen, sibling_index, view_read, take_read, collapses, deref_addr}
 import self.og_viewlist.{is_view_list, list_local, list_let, list_assign, list_call}
 import self.og_return.{give_value, end_all}
@@ -87,6 +87,8 @@ pub struct Fn {
     /// Where each open child loan's `Borrow` node is (og_views.close).
     pub hold_at: List[usize]
     pub nest: usize
+    /// What the expression being lowered evaluates first (og_hoist.heads).
+    pub heads: List[Id[Expr]]
     pub views: List[View]
     pub next_name: usize
     pub closures: List[Clo]
@@ -199,7 +201,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32) -
     var functions = List[(Descriptor, usize)].new()
     var f = Fn {
         i: 0, index, extra: List.new(), base: order.len(), live: List.new(), lit: None,
-        slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
+        slots: 0, temps: List.new(), pre: List.new(), held: 0, hold_at: List.new(), nest: 0, heads: List.new(), views: List.new(), next_name: 0, closures: List.new(), pending: List.new(),
         loops: List.new(), receive: List.new(), lists: List.new(), trusted: trusted_fns(g, src, bodies), sources: List.new(), scopes: List.new(), frozen: List.new(), elems: List.new(), view_call: false, read_ret: None, iters: List.new(), scruts: List.new(), hoists: List.new(), block: None, refs: List.new(), early: List.new(),
     }
     for i in order {
@@ -553,6 +555,8 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
             args.push(lend(g, src, mut f, b, p)?)
             var rhs = List[Id[Expr]].new()
             rhs.push(e)
+            // The place is read first.
+            f.heads = List.new()
             const value = operator(g, src, mut f, b, rhs, take args)?
             store_value(mut f, take value, take a, Tree.Int(()), mut code)?
         },
@@ -564,6 +568,9 @@ fn lower_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, st: Stmt, mut code: 
 /// The value of `e`. `consuming`: the value is stored, passed or
 /// returned, so a non-copy place is moved; otherwise it may only be read.
 pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming: bool) -> Result[Expression, String] {
+    if f.nest == 0 {
+        f.heads = heads(b, e)
+    }
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(w) => {
@@ -575,7 +582,10 @@ pub fn expr(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], consuming
         .Bool(v) => Ok(Expression.Atom(Atom.Lit(Tree.Int(if v { 1 } else { 0 })))),
         .Unit => Ok(Expression.Atom(Atom.Lit(Tree.Unit(0)))),
         .Take(p) => Ok(Expression.Atom(Atom.Move(owned(g, src, mut f, b, p)?))),
-        .Call(callee, args) => call(g, src, mut f, b, callee, args),
+        .Call(callee, args) => {
+            const head = is_head(f, e)
+            call(g, src, mut f, b, callee, args, head)
+        },
         .Intrinsic(_, args) => intrinsic(g, src, mut f, b, x.ty, args),
         .StrCall(_, args) => str_call(g, src, mut f, b, x.ty, args),
         .Binary(op, l, r) => {
@@ -677,7 +687,9 @@ fn owned(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place) -> Result[GPlac
     }
 }
 
-fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[CallArg]) -> Result[Expression, String] {
+/// `head`: nothing the enclosing expression evaluates comes before the
+/// call (og_hoist.heads), so work done before the node is done in order.
+fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[CallArg], head: bool) -> Result[Expression, String] {
     const k = match f.index[callee as usize] {
         Some(k) => k,
         None => library(g, src, mut f, callee)?,
@@ -700,7 +712,7 @@ fn call(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, args: List[Ca
                 // `mut` arguments the value may be computed
                 // first if nothing it runs reaches them (og_apart.hoist_ok).
                 const two_phase = hoist_ok(g, src, f, b, e, args[..], out.len(), false) || receiver_first(g, src, f, b, callee, e, args[..], out.len())
-                if f.nest != 1 || (held_back && !two_phase) || nested {
+                if !(f.nest == 1 || head) || (held_back && !two_phase) || nested {
                     return Err("a computed value lent inside an expression or after a `mut` or owned argument".to_string())
                 }
                 for acc in lends {

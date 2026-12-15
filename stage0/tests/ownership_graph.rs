@@ -218,6 +218,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_if_keep_bad", "OgIfKeepBad", "false"),
     ("oracle/og_receiver_later", "OgReceiverLater", "true"),
     ("oracle/og_receiver_later_bad", "OgReceiverLaterBad", "false"),
+    ("oracle/og_head_lend", "OgHeadLend", "true"),
+    ("oracle/og_head_lend_bad", "OgHeadLendBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),
@@ -791,6 +793,15 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "call_view_receiver_mode",
             "struct Node {\n    tag: i64,\n}\n\nstruct Pool {\n    head: Node,\n}\n\ntrait Head {\n    fn head(self) -> ref Node\n}\n\nimpl Head for Pool {\n    fn head(mut self) -> ref Node {\n        self.head\n    }\n}\n\nfn tag_of(n: Node) -> i64 {\n    n.tag\n}\n\nfn main() {\n    var p = Pool { head: Node { tag: 7 } }\n    const t = tag_of(p.head())\n    println(\"{t}\")\n}\n",
             "this kind of expression",
+        ),
+        (
+            // A computed value lent inside a call that is not the first
+            // thing the expression evaluates: computing it before the node
+            // would run it before the earlier arguments the source
+            // evaluates first.
+            "computed_not_head",
+            "struct Pool {\n    items: List[i64],\n    limit: i64,\n}\n\nfn lim(p: Pool) -> i64 {\n    p.limit\n}\n\nfn above(n: i64, cap: i64) -> bool {\n    n > cap\n}\n\nfn count(p: Pool, extra: i64) -> i64 {\n    p.items.len() as! i64 + extra\n}\n\nfn check(mut p: Pool) -> bool {\n    p.items.push(1)\n    if !above(3, count(p, lim(p))) {\n        return false\n    }\n    count(p, lim(p) + 1) == 4\n}\n\nfn main() {\n    var p = Pool { items: List[i64].new(), limit: 2 }\n    println(\"{check(mut p)}\")\n}\n",
+            "a computed value lent inside an expression",
         ),
         (
             // Another part would be computed after the graph ends the view.

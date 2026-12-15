@@ -572,7 +572,14 @@ These choices fix the shape of the candidate.
   into a temporary under them, and the loans end after the node (a result
   stored to a place goes to a fresh temporary first, as the source ends
   the loans when the call returns, before the store). This is
-  done only at a node's top, after no `mut`, moved or computed owned
+  done only at a node's top, or in a call the node's expression
+  evaluates before anything else (through first arguments, left
+  operands and conversions, as in `!above(count(p, lim(p)), 3)`,
+  `og_hoist.heads`), whose work before the node then comes first as
+  in the source (as the lowering refuses a lend after a nested call
+  and computes an operator's call before its later lent operands; a
+  relaxation of either must revisit this), after no `mut`, moved or
+  computed owned
   argument (literals are allowed), except after `mut` arguments that
   nothing the value runs could reach, and no owned one
   (`og_apart.hoist_ok`; a built value passed to a `take` parameter

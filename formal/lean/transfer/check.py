@@ -57,6 +57,7 @@ LOCATIONS = {
     "runOgIfBranchBad": ("if_branch", 1, 34),
     "runOgIfKeepBad": ("if_keep", 1, 38),
     "runOgReceiverLaterBad": ("receiver_later", 4, 38),
+    "runOgHeadLendBad": ("head_lend", 4, 24),
 }
 
 

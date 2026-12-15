@@ -6,18 +6,20 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
-Upstream tested through `484b95b11c469f01cf15f0743e8e6d252f53767b` on
-2026-12-15. The delta from `7bee008` changes the lifetime of locals under
+Upstream tested through `8ed9af1381409a2b74bb70617e24ed72b9b40bfd` on
+2026-12-15. The first merge (`7bee008` to `484b95b`) changes the lifetime of locals under
 watched references, branching `if` conditions and two-phase receiver reads
 after shared arguments. It also moves scalar operators into `og_ops`.
-There are nine new graphs, four regenerated graphs and no new audit commands.
-The rebuilt compiler reproduced all 236 checked-in graphs byte for byte.
+The second merge adds computed borrows inside calls that an expression
+evaluates first. Together these changes add eleven graphs, regenerate
+four and add no audit commands.
+The rebuilt compiler reproduced all 238 checked-in graphs byte for byte.
 
-The comparison replays all 13 changed verdicts in isolated Lean environments
-over Std, including the regenerated `OgInstance` graph. For the eight
+The comparison replays all 15 changed verdicts in isolated Lean environments
+over Std, including the regenerated `OgInstance` graph. For the nine
 rejections it also checks the exact frame and program point against
 `OgRejected` and rules out the next point in both Lean and Rocq.
-The first two locations moved by one instruction. The other six are new.
+The first two locations moved by one instruction. The other seven are new.
 
 | Rejected graph | Frame | Program point | Conflict | Self-hosted `emit-c` |
 | --- | ---: | ---: | --- | --- |
@@ -29,12 +31,15 @@ The first two locations moved by one instruction. The other six are new.
 | OgIfBranchBad | 1 | 34 | Lending `xs` in the condition while a closure holds it mutably | Accepted |
 | OgIfKeepBad | 1 | 38 | Lending `s` mutably while the branch still needs its view | E0601 |
 | OgReceiverLaterBad | 4 | 38 | Lending shared argument `w` mutably to compute a later argument | Accepted |
+| OgHeadLendBad | 4 | 24 | Lending `p` mutably to `grow` while `count` still borrows it | E0601 |
 
 The five discrepancies are tracked upstream under [#217](https://github.com/acoliver/andlang/issues/217).
-Native and interpreter output agreed for all five accepting programs in
+Native and interpreter output agreed for all six accepting programs in
 the delta. In separate controls, the exporter refused mutation or consumption
 of the receiver after a shared argument, and a receiver read following
-a mutable or owned argument. Each refusal returned status 3 with no graph.
+a mutable or owned argument. It also refused `computed_not_head`, where
+moving a later argument ahead of the first would change evaluation order.
+Each refusal returned status 3 with no graph.
 
 The graph checks the borrow at address creation. It represents a raw pointer
 as a copyable scalar and recognizes runtime functions by symbol and arity.
@@ -48,7 +53,7 @@ of the manual `OgRejected.only_at` translation.
 | Core0 Syntax, Memory, Semantics, Typing, Soundness and Examples | Lean kernel checked the eight memory lemmas, expression evaluation, writes, continuations, progress, preservation and Core0.core0_safety. The worked examples include the positive and negative controls from issues 15 and 16. | Review the manual translation against the Rocq definitions. Core0 excludes later language extensions. |
 | ContractPilot ReportAssumptions | All 12 report claims have Lean proofs over the exported programs, including the loop, the recursive boundary, the decreasing suffix and the precondition failures. The concrete suite checks 60 result statements. | The exporter and manually ported machine need a semantic correspondence argument. No source-to-LLVM result follows. |
 | Solver search | The withdrawal and byte_is witnesses replay through the self-hosted interpreter. Symbolic execution checks bytes_at, its predicate and same_bytes for pattern lengths 0 through 4, with symbolic arrays and indices. A changed comparison trips the postcondition. | Bounded queries and handwritten encodings provide diagnostics only. Generalize the typed input and replay layer. |
-| Ownership evidence | Lean and Rocq agreed on 236 graphs, 9,057 rows and 45,388 slot readiness checks. Lean proved and executed 107 accepting and 129 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
+| Ownership evidence | Lean and Rocq agreed on 238 graphs, 9,157 rows and 45,985 slot readiness checks. Lean proved and executed 108 accepting and 130 refusing validate10 verdicts plus both join controls. | The general GraphApply.validated10_certified theorem is still open in Lean. |
 
 The recorded Lean assumptions were propext, Quot.sound and Classical.choice.
 Four negative controls failed as intended. See [the Lean runbook](lean/README.md) and
@@ -84,7 +89,7 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 450 sources and 88 audit
+At this upstream revision the manifest contains 452 sources and 88 audit
 files. There are 104 Print Assumptions commands. 34 have explicit mappings
 including duplicate references to the lexer report, and 70 are still open.
 Several commands check tuples containing many obligations. Count neither

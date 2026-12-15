@@ -35,7 +35,7 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
   OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
   OgRefUnreachedBad OgIfBranchBad OgIfKeepBad
-  OgReceiverLaterBad.
+  OgReceiverLaterBad OgHeadLendBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -561,4 +561,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `w`, an earlier shared argument held while a later one is computed, is lent `mut`. *)
 Example receiver_later :
   only_at OgReceiverLaterBad.g OgReceiverLaterBad.own OgReceiverLaterBad.ph OgReceiverLaterBad.evidence 4 38 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `p`, held for `count`, is lent `mut` while computing a value lent inside an expression. *)
+Example head_lend :
+  only_at OgHeadLendBad.g OgHeadLendBad.own OgHeadLendBad.ph OgHeadLendBad.evidence 4 24 = true.
 Proof. vm_compute. reflexivity. Qed.
