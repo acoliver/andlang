@@ -230,13 +230,18 @@ These choices fix the shape of the candidate.
   are earlier arguments of the call the value comes from, whose borrows
   the source ends when that call returns, and an integer holds none of
   them.
-- A computed value lent right after a lone `mut self` receiver that
-  reads the receiver, as in `v.push(v.len())`: the receiver's exclusive
+- A computed value lent after a `mut self` receiver and only shared
+  arguments that reads the receiver, as in `v.push(v.len())` or
+  `self.report(src, p, self.span_of(e))`: the receiver's exclusive
   borrow begins after the arguments are evaluated (two-phase,
   [own.excl]), so the value is computed before the call, as the source
-  does (`og_apart.receiver_first`). Only reads are allowed: a value that
-  lends the receiver `mut`, moves it, takes its address `mut` or runs a
-  closure is refused, and the call's result must not borrow.
+  does, with the shared arguments before it held as child loans
+  meanwhile (`og_apart.receiver_first`). Only reads of the receiver are
+  allowed: a value that lends the receiver `mut`, moves it, takes its
+  address `mut` or runs a closure is refused, as is one after a `mut` or
+  owned argument other than the receiver, and the call's result must not
+  borrow. Effects on other places are checked against the held loans as
+  usual.
 - Raw pointers and host bindings: a raw pointer is a copy scalar
   (`og_types.shape_in`), and a foreign declaration of one of the
   runtime's functions, by its symbol and number of parameters in the

@@ -216,6 +216,8 @@ const ORACLES: &[(&str, &str, &str)] = &[
     ("oracle/og_if_branch", "OgIfBranch", "true"),
     ("oracle/og_if_branch_bad", "OgIfBranchBad", "false"),
     ("oracle/og_if_keep_bad", "OgIfKeepBad", "false"),
+    ("oracle/og_receiver_later", "OgReceiverLater", "true"),
+    ("oracle/og_receiver_later_bad", "OgReceiverLaterBad", "false"),
     ("cases/ownership/reassign.good", "OgPairReassign", "true"),
     ("cases/ownership/reassign.bad", "OgPairReassignBad", "false"),
     ("cases/ownership/alias.good", "OgPairAlias", "true"),

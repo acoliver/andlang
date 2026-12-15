@@ -34,7 +34,8 @@ From Core0 Require OgMoved OgBranchMoved OgLoopMoved
   OgReceiverReadBad OgForeignBad OgOwnIndexBad
   OgTextIterBad OgStaticTextBad OgSliceBoundsBad OgCallViewBad
   OgCallViewHoldBad OgRefLaterBad OgRefEarlyBad
-  OgRefUnreachedBad OgIfBranchBad OgIfKeepBad.
+  OgRefUnreachedBad OgIfBranchBad OgIfKeepBad
+  OgReceiverLaterBad.
 Import ListNotations.
 
 Definition at_pc pc (r : row8) := Nat.eqb (fst (fst (fst r))) pc.
@@ -556,4 +557,8 @@ Proof. vm_compute. reflexivity. Qed.
 (* `v`, used by a branching condition and its block, still views `s` when `s` is lent `mut`. *)
 Example if_keep :
   only_at OgIfKeepBad.g OgIfKeepBad.own OgIfKeepBad.ph OgIfKeepBad.evidence 1 38 = true.
+Proof. vm_compute. reflexivity. Qed.
+(* `w`, an earlier shared argument held while a later one is computed, is lent `mut`. *)
+Example receiver_later :
+  only_at OgReceiverLaterBad.g OgReceiverLaterBad.own OgReceiverLaterBad.ph OgReceiverLaterBad.evidence 4 38 = true.
 Proof. vm_compute. reflexivity. Qed.

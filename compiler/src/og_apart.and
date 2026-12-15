@@ -105,15 +105,22 @@ fn apart_but(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], root: u32?, 
     true
 }
 
-/// Whether `e`, a computed value lent right after a lone `mut self`
-/// receiver, may be computed before the call: the receiver's exclusive
-/// borrow begins after the arguments are evaluated (two-phase,
-/// [own.excl], as in `v.push(v.len())`). `e` may read the receiver's
-/// local, but not lend it `mut`, move it or take its address `mut`, and
-/// is otherwise apart from it; the call's result must not borrow.
+/// Whether `e`, a computed value lent after a `mut self` receiver and
+/// only shared arguments, may be computed before the call: the
+/// receiver's exclusive borrow begins after the arguments are evaluated
+/// (two-phase, [own.excl], as in `v.push(v.len())`). The shared
+/// arguments before `e` are held as child loans while it is computed
+/// (og_lower.call). `e` may read the receiver's local, but not lend it
+/// `mut`, move it or take its address `mut`, and is otherwise apart from
+/// it; the call's result must not borrow.
 pub fn receiver_first(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, e: Id[Expr], args: [CallArg], upto: usize) -> bool {
-    if upto != 1 || !(args[0] is .Mut(_, _)) || !g.has_self(callee) || g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+    if upto == 0 || !(args[0] is .Mut(_, _)) || !g.has_self(callee) || g.is_scoped_in(src, g.sigs[callee as usize].ret) {
         return false
+    }
+    for i in 1..upto {
+        if !(args[i] is .Borrow(_)) {
+            return false
+        }
     }
     const root = match arg_root(b, args[0]) {
         Some(r) => r,

@@ -440,6 +440,8 @@ theories/OgRefUnreachedBad.v
 theories/OgIfBranch.v
 theories/OgIfBranchBad.v
 theories/OgIfKeepBad.v
+theories/OgReceiverLater.v
+theories/OgReceiverLaterBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
