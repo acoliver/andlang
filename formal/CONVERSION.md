@@ -6,6 +6,57 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `135bf9e9cd22848bb2405cb51a91a5d4fa9cd9f5`
+on 2026-12-15. Since `fda333c`, the shadow MIR handles immediate reads
+and loans of parts of returned views, assignments to a part of an owned
+local, and reassigned `str` views. A part assignment evaluates its value
+first and briefly lends the entire parent, conservatively requiring it
+to be whole. Dynamic view aliases use shadow watches for the union
+of their possible origins, not the source checker's straight-line
+narrowing to a nearest assignment. No Rocq proof sources, validator
+definitions, release gates or assumption-audit commands changed.
+
+The manifest mirrors 41 new upstream test programs. Thirty-one emit
+graphs (eight accepting, 23 rejecting); the former unsupported
+`moved_parent` now emits a rejecting graph, as required by upstream.
+Rocq and Lean checked all 32 additional graph verdicts, including
+24 rejection locations and their adjacent-point controls. Lean
+independently replayed them in its kernel using the unchanged extracted
+validator. All upstream source-check assertions matched. Three valid
+dynamic-view programs intentionally receive stricter MIR rejection
+than the source checker. The source checker also accepts
+`vr_lend_later_bad` (#217), whose MIR graph rejects the later write
+while the earlier loan is held; this admission was observed separately,
+not pinned as a requirement that the discrepancy persist. None of
+these negative graphs was executed in the interpreter.
+
+The ten new unsupported exports return status 3 without graphs:
+nested parts or `is` tests on returned views, escaping dynamic views,
+dynamic views of parameters or bindings, and dynamic views from blocks
+without values. These receive no proof credit.
+
+All eight new accepting programs and all 45 previous pinned interpreter
+controls ran with their expected output. The rebuilt compiler reproduced
+248 ordinary checked-in graphs, five separately generated ordinary
+graphs, and all 183 previously emitted MIR graphs byte for byte. All
+other previous unsupported diagnostics were unchanged. There are now
+277 manifest programs (275 upstream and two retained), 215
+kernel-replayed MIR verdicts (97 accepted, 118 refused), and 62
+unsupported exports.
+
+The audit inventory is unchanged (462 sources, 88 audit files, 34
+mapped Print Assumptions commands including aliases, 70 pending).
+Inventory tests and the existing Z3 4.14.0 regression runner passed,
+including real interpreter replay of solver witnesses. No new solver
+obligations, new axioms or solver proof credit.
+
+The evidence is for concrete generated graph verdicts. It does not
+prove general lowering correctness, exact flow-sensitive origin tracking,
+general returned-view projections, or the full GraphApply certificate.
+The existing conversion backlog is unchanged.
+
+### Previous MIR delta (through fda333c)
+
 Upstream synchronized through `fda333c2fc5067b4e0b73f333e48d2ef8aaa7740`
 on 2026-12-15. Since `3754c73`, the shadow MIR covers nonescaping
 closures and deferred blocks. Closure captures become shared watches or

@@ -129,7 +129,7 @@ fn review_counterexamples_never_validate() {
         ("unit_part", "struct U { a: (), b: String }\n\nfn f(a: ()) {}\n\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n".to_string(), "3"),
         ("unit_uninit", "fn f(a: ()) {}\n\nfn main() {\n    var x: ()\n    f(x)\n}\n".to_string(), "3"),
         // A field of a wholly moved local cannot be assigned.
-        ("moved_parent", "struct T { a: String, b: i64 }\n\nfn main() {\n    var x = T { a: \"one\".to_string(), b: 1 }\n    const old = take x\n    x.b = 2\n    println(\"{x.b}\")\n}\n".to_string(), "3"),
+        ("moved_parent", "struct T { a: String, b: i64 }\n\nfn main() {\n    var x = T { a: \"one\".to_string(), b: 1 }\n    const old = take x\n    x.b = 2\n    println(\"{x.b}\")\n}\n".to_string(), "false"),
         // E0507: a named move needs `take`.
         ("unmarked_take", "fn eat(take a: String) {}\n\nfn main() {\n    const x = \"x\".to_string()\n    eat(x)\n}\n".to_string(), "3"),
         // A generic definition is checked as written, not only per instance.
@@ -654,6 +654,126 @@ fn defer_unbuilt_checks_are_refused() {
     ] {
         let out = oc(name, source);
         assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// Parts of the view a call returns, read or lent through the call's loan
+/// for the statement (`pick(p, 0).tag`, `see(pick(p, 0).name)`), and
+/// assignments to a part of a local, which lend the whole local for a
+/// moment between the value and the store, so the local must hold all of
+/// its value. Each program is decided as `check` decides it.
+#[test]
+fn view_part_pairs() {
+    for (name, source) in [
+        ("vr_later_write_good", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    const n = pick(p, 0).tag + bump(mut p) as! i64\n    println(\"{n}\")\n}\n"),
+        ("vr_lend_good", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag_of(n: Node) -> i64 { n.tag }\nfn see(s: String, k: i64) {}\nfn bump(mut p: Pool) -> i64 { p.head.tag += 1; 0 }\nfn mkp() -> Pool { Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } } }\nfn main() {\n    var p = mkp()\n    const t = tag_of(pick(p, 1))\n    see(pick(p, 0).name, 1)\n    bump(mut p)\n    println(\"{t}\")\n}\n"),
+        ("vr_moved_bad", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn eat(take p: Pool) {}\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    eat(take p)\n    const t = pick(p, 0).tag\n}\n"),
+        ("vr_part_good", "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    p.x = 2\n    p.x += 3\n    p.s = \"b\".to_string()\n    println(\"{p.x}\")\n}\n"),
+        ("vr_part_compound_moved_bad", "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    eat(take p)\n    p.x += 2\n}\n"),
+        ("vr_part_moved_bad", "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    eat(take p)\n    p.x = 2\n}\n"),
+        ("vr_part_uninit_bad", "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p: P\n    p.x = 2\n}\n"),
+        ("vr_part_value_moves_bad", "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    p.x = give(take p)\n}\n"),
+        ("vr_print_deref_good", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    const p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    println(\"{tag(p)}\")\n}\n"),
+        ("vr_read_good", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    const t = pick(p, 0).tag\n    bump(mut p)\n    println(\"{tag(p)} {pick(p, 1).tag}\")\n}\n"),
+        ("vr_temp_arg_good", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn mk() -> Pool { Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } } }\nfn main() {\n    const t = pick(mk(), 0).tag\n    println(\"{t}\")\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// A part of a returned view lent to a call stays borrowed while a later
+/// argument runs: a later `mut` loan of the origin is rejected. `check`
+/// accepts it (#217).
+#[test]
+fn view_part_lent_across_a_later_argument_is_rejected() {
+    let out = oc("vr_lend_later_bad", "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag_of(n: Node) -> i64 { n.tag }\nfn see(s: String, k: i64) {}\nfn bump(mut p: Pool) -> i64 { p.head.tag += 1; 0 }\nfn mkp() -> Pool { Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } } }\nfn main() {\n    var p = mkp()\n    see(pick(p, 0).name, bump(mut p))\n}\n");
+    assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The source takes a field of a non-copy field of a returned view, and a
+/// non-place `is` scrutinee, as a move out of the view (E0530); the MIR
+/// refuses both (status 3). Each program is rejected by `check`.
+#[test]
+fn view_part_moves_are_refused() {
+    for (name, source) in [
+        ("vr_ref_if_is_part", "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const q = Q { e: E.B }\n    if getq(q).e is E.B {\n        println(\"y\")\n    }\n}\n"),
+        ("vr_ref_is_part", "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const q = Q { e: E.B }\n    const t = getq(q).e is E.B\n}\n"),
+        ("vr_ref_nested_lend", "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const p = P { n: N { tag: 1, name: \"a\".to_string() } }\n    see(get(p).n.name)\n}\n"),
+        ("vr_ref_nested_read", "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const p = P { n: N { tag: 1, name: \"a\".to_string() } }\n    const t = get(p).n.tag\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// `var` views (oc_var): the source's origins are flow-insensitive, so a
+/// `var` view keeps every place it may ever view from any assignment to
+/// its last use, as the MIR's shadow names do. Each program is decided as
+/// `check` decides it.
+#[test]
+fn var_view_pairs() {
+    for (name, source) in [
+        ("vs_alias_bad", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = s.as_str()\n    const alias = v\n    v = \"safe\"\n    s.clear()\n    println(alias)\n    println(v)\n}\n"),
+        ("vs_alias_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = s.as_str()\n    const alias = v\n    v = \"safe\"\n    println(alias)\n    println(v)\n    s.clear()\n}\n"),
+        ("vs_join_bad", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
+        ("vs_loop_bad", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        if k == 2 {\n            s.push_str(\"c\")\n            println(\"{held}\")\n        }\n        held = s.as_str()\n    }\n}\n"),
+        ("vs_moved_origin_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"abc\".to_string()\n    var v = \"a\"\n    v = s.as_str()\n    eat(take s)\n    println(v)\n}\n"),
+        ("vs_reassign_bad", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"literal\"\n    v = s.as_str()\n    s.clear()\n    println(v)\n}\n"),
+        ("vs_reassign_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"literal\"\n    v = s.as_str()\n    println(v)\n    s.clear()\n}\n"),
+        ("vs_two_bad", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    v = b.as_str()\n    const w = v\n    b.clear()\n    println(w)\n}\n"),
+        ("vs_uninit_bad", "fn main() {\n    var v: str\n    println(v)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Where the source narrows a `var` view to its nearest assignment on a
+/// straight line in one block, the MIR keeps the union and rejects: these
+/// are accepted by `check`, rejected here, never the other way.
+#[test]
+fn var_view_narrowing_is_stricter() {
+    for (name, source) in [
+        ("vs_join_good", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
+        ("vs_loop_good", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n"),
+        ("vs_two_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(check(name).status.success(), "{name}: check rejects it");
+    }
+}
+
+/// Programs the source rejects because a `var` view may still view a place
+/// on some path, or is read before it is bound, or would outlive what it
+/// views: the MIR rejects or refuses each, never accepts.
+#[test]
+fn var_view_unions_never_validate() {
+    for (name, source) in [
+        ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
+        ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
+        ("vs_ref_branch", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\n"),
+        ("vs_ref_deferred", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    defer { println(v) }\n    v = \"safe\"\n    s.clear()\n}\n"),
+        ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
+        ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
+        ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),
+        ("vs_ref_loophead", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n"),
+        ("vs_ref_mixed_arm", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { v } else { p }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
+        ("vs_ref_mixed_arm_rev", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { p } else { v }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
+        ("vs_ref_mixed_escape", "fn main() {\n    const w = if true {\n        var s = \"abc\".to_string()\n        var v = s.as_str()\n        v\n    } else { return; }\n}\n"),
+        ("vs_ref_mixed_uninit", "fn main() {\n    var v: str\n    const w = if true { v } else { return; }\n}\n"),
+        ("vs_ref_selfassign", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let code = out.status.code();
+        assert!(code == Some(3) || verdict(&out) == "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(!check(name).status.success(), "{name}: check accepts it");
     }
 }

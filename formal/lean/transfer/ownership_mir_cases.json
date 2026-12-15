@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "7b0521604d0b86f6632209ffa1cfc9efe35e3540dbfd67256e4139034de736ad",
+  "fixture_sha256": "8d4ca08d7ffeb9e93e38451a90993a2d04c8d8bae7dfaed81173d456fe0e1ff4",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -74,9 +74,13 @@
     },
     "moved_parent": {
       "source": "struct T { a: String, b: i64 }\n\nfn main() {\n    var x = T { a: \"one\".to_string(), b: 1 }\n    const old = take x\n    x.b = 2\n    println(\"{x.b}\")\n}\n",
-      "want": "3",
+      "want": "false",
       "check": false,
-      "diagnostic": "not yet ported: oc: an assignment to a part of a local (not yet) (in function 0)"
+      "location": [
+        0,
+        9
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 10);"
     },
     "unmarked_take": {
       "source": "fn eat(take a: String) {}\n\nfn main() {\n    const x = \"x\".to_string()\n    eat(x)\n}\n",
@@ -1721,6 +1725,343 @@
       "source": "fn main() {\n    const n = 1\n    match n {\n        k if k > 0 => {},\n        _ => {},\n    }\n}\n",
       "want": "3",
       "diagnostic": "not yet ported: oc: a `match` arm with a guard (not yet) (in function 0)"
+    },
+    "vr_later_write_good": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    const n = pick(p, 0).tag + bump(mut p) as! i64\n    println(\"{n}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "vr_lend_good": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag_of(n: Node) -> i64 { n.tag }\nfn see(s: String, k: i64) {}\nfn bump(mut p: Pool) -> i64 { p.head.tag += 1; 0 }\nfn mkp() -> Pool { Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } } }\nfn main() {\n    var p = mkp()\n    const t = tag_of(pick(p, 1))\n    see(pick(p, 0).name, 1)\n    bump(mut p)\n    println(\"{t}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "vr_moved_bad": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn eat(take p: Pool) {}\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    eat(take p)\n    const t = pick(p, 0).tag\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        4,
+        25
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, []))); (Core2.Lend (Syntax.Owner (2, [])))]) (CallGraph.BindView 26));"
+    },
+    "vr_part_good": {
+      "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    p.x = 2\n    p.x += 3\n    p.s = \"b\".to_string()\n    println(\"{p.x}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "5\n"
+    },
+    "vr_part_compound_moved_bad": {
+      "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    eat(take p)\n    p.x += 2\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        17
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 18);"
+    },
+    "vr_part_moved_bad": {
+      "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    eat(take p)\n    p.x = 2\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        16
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 17);"
+    },
+    "vr_part_uninit_bad": {
+      "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p: P\n    p.x = 2\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        14
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 15);"
+    },
+    "vr_part_value_moves_bad": {
+      "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    p.x = give(take p)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        15
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 16);"
+    },
+    "vr_print_deref_good": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    const p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    println(\"{tag(p)}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "vr_read_good": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    const t = pick(p, 0).tag\n    bump(mut p)\n    println(\"{tag(p)} {pick(p, 1).tag}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "2 2\n"
+    },
+    "vr_temp_arg_good": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn mk() -> Pool { Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } } }\nfn main() {\n    const t = pick(mk(), 0).tag\n    println(\"{t}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "vr_ref_if_is_part": {
+      "source": "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const q = Q { e: E.B }\n    if getq(q).e is E.B {\n        println(\"y\")\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an `is` test of a part of a view a call returned (not yet) (in function 3)"
+    },
+    "vr_ref_is_part": {
+      "source": "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const q = Q { e: E.B }\n    const t = getq(q).e is E.B\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: an `is` test of a part of a view a call returned (not yet) (in function 3)"
+    },
+    "vr_ref_nested_lend": {
+      "source": "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const p = P { n: N { tag: 1, name: \"a\".to_string() } }\n    see(get(p).n.name)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a part of a part of a view a call returned (not yet) (in function 3)"
+    },
+    "vr_ref_nested_read": {
+      "source": "struct N { tag: i64, name: String }\nstruct P { n: N }\nenum E { A(String), B }\nstruct Q { e: E }\nfn get(p: P) -> ref P { p }\nfn getq(q: Q) -> ref Q { q }\nfn see(s: String) {}\nfn main() {\n    const p = P { n: N { tag: 1, name: \"a\".to_string() } }\n    const t = get(p).n.tag\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a part of a part of a view a call returned (not yet) (in function 3)"
+    },
+    "vs_alias_bad": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = s.as_str()\n    const alias = v\n    v = \"safe\"\n    s.clear()\n    println(alias)\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 21));"
+    },
+    "vs_alias_good": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = s.as_str()\n    const alias = v\n    v = \"safe\"\n    println(alias)\n    println(v)\n    s.clear()\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "abc\nsafe\n"
+    },
+    "vs_join_bad": {
+      "source": "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        22
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (1, [])))]) (CallGraph.Ignore 23));"
+    },
+    "vs_loop_bad": {
+      "source": "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        if k == 2 {\n            s.push_str(\"c\")\n            println(\"{held}\")\n        }\n        held = s.as_str()\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 27));"
+    },
+    "vs_moved_origin_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"abc\".to_string()\n    var v = \"a\"\n    v = s.as_str()\n    eat(take s)\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        14
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 15));"
+    },
+    "vs_reassign_bad": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"literal\"\n    v = s.as_str()\n    s.clear()\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        12
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 13));"
+    },
+    "vs_reassign_good": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"literal\"\n    v = s.as_str()\n    println(v)\n    s.clear()\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "abc\n"
+    },
+    "vs_two_bad": {
+      "source": "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    v = b.as_str()\n    const w = v\n    b.clear()\n    println(w)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (1, [])))]) (CallGraph.Ignore 27));"
+    },
+    "vs_uninit_bad": {
+      "source": "fn main() {\n    var v: str\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        4
+      ],
+      "operation": "(CallGraph.Perform (CallGraph.Touch 1) 5);"
+    },
+    "vs_join_good": {
+      "source": "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n",
+      "want": "false",
+      "check": true,
+      "location": [
+        0,
+        28
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (1, [])))]) (CallGraph.Ignore 29));"
+    },
+    "vs_loop_good": {
+      "source": "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n",
+      "want": "false",
+      "check": true,
+      "location": [
+        0,
+        39
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 40));"
+    },
+    "vs_two_good": {
+      "source": "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n",
+      "want": "false",
+      "check": true,
+      "location": [
+        0,
+        23
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 24));"
+    },
+    "vs_ref_alias_before": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        18
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 19));"
+    },
+    "vs_ref_both": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        21
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 22));"
+    },
+    "vs_ref_branch": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 17));"
+    },
+    "vs_ref_deferred": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    defer { println(v) }\n    v = \"safe\"\n    s.clear()\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        13
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (3, [])) 14));"
+    },
+    "vs_ref_escape": {
+      "source": "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view of a local that ends before the view (in function 0)"
+    },
+    "vs_ref_escape_later": {
+      "source": "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a view of a local that ends before the view (in function 0)"
+    },
+    "vs_ref_interp": {
+      "source": "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        5
+      ],
+      "operation": "(CallGraph.Perform (CallGraph.Touch 2) 6);"
+    },
+    "vs_ref_loophead": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        9
+      ],
+      "operation": "(CallGraph.Perform (CallGraph.Watch 5 (2, []) []) 10);"
+    },
+    "vs_ref_mixed_arm": {
+      "source": "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { v } else { p }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `var` view of a parameter or binding (not yet) (in function 0)"
+    },
+    "vs_ref_mixed_arm_rev": {
+      "source": "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { p } else { v }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `var` view of a parameter or binding (not yet) (in function 0)"
+    },
+    "vs_ref_mixed_escape": {
+      "source": "fn main() {\n    const w = if true {\n        var s = \"abc\".to_string()\n        var v = s.as_str()\n        v\n    } else { return; }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `var` view from a block without a value (not yet) (in function 0)"
+    },
+    "vs_ref_mixed_uninit": {
+      "source": "fn main() {\n    var v: str\n    const w = if true { v } else { return; }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a `var` view from a block without a value (not yet) (in function 0)"
+    },
+    "vs_ref_selfassign": {
+      "source": "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        18
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 19));"
+    },
+    "vr_lend_later_bad": {
+      "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag_of(n: Node) -> i64 { n.tag }\nfn see(s: String, k: i64) {}\nfn bump(mut p: Pool) -> i64 { p.head.tag += 1; 0 }\nfn mkp() -> Pool { Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } } }\nfn main() {\n    var p = mkp()\n    see(pick(p, 0).name, bump(mut p))\n}\n",
+      "want": "false",
+      "location": [
+        5,
+        29
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 30));"
     }
   }
 }

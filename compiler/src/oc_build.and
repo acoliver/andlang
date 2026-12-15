@@ -15,7 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
-import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart, Block}
+import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart, Block, Pat}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
@@ -29,12 +29,13 @@ import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
+import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
 import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
-import self.oc_args.{Pend, arguments, hold, plain_place, viewed, static_text, lent_place, evaluated}
+import self.oc_args.{Pend, arguments, hold, plain_place, viewed, static_text, lent_place, evaluated, through_call}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -83,6 +84,14 @@ pub struct Cx {
     /// The defers registered in the blocks being built, innermost last,
     /// with how many loops enclose each (oc_defer).
     pub defers: List[(Id[Block], usize)]
+    /// For each local, whether it is a name whose binding is known only
+    /// when the code runs: a `var` view, or a name for one (oc_view).
+    pub dynamic: List[bool]
+    /// The slot a `var` view of text that cannot change watches.
+    pub lit: usize?
+    /// For each dynamic name, its shadow names and the place each
+    /// watches (oc_var).
+    pub shadows: List[List[(usize, Access)]]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
@@ -190,11 +199,17 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.bodies = 0
     cx.frozen = frozen(b)
     cx.defers = List.new()
+    cx.dynamic = List.new()
+    cx.lit = None
+    cx.shadows = List.new()
     for _ in 0..b.locals.len() {
         cx.depths.push(0)
         cx.aliases.push(None)
+        cx.dynamic.push(false)
+        cx.shadows.push(List.new())
     }
     open_scope(mut cx)
+    plan(g, src, b, mut cx)?
     contents(g, src, b, mut cx, root, Dest.Return)?
     close_scope(mut cx)
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
@@ -208,10 +223,11 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             const t = b.locals[u as usize].ty
             if t is .Str {
                 if !is_name(b, u) {
-                    return Err("oc: a `str` local that may be reassigned (not yet)".to_string())
+                    return Err("oc: a `str` local of this kind (not yet)".to_string())
                 }
                 return match init {
                     Some(e) => bind(g, src, b, mut cx, u as usize, e),
+                    None if cx.dynamic[u as usize] => Ok(()),
                     None => Err("oc: a `str` local without a value".to_string()),
                 }
             }
@@ -258,15 +274,35 @@ fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) 
     if is_indexed(b, p) {
         return element_assign(g, src, b, mut cx, p, e)
     }
-    const (a, _) = place_access(g, src, b, cx, p)?
-    // A part of an owned local is stored only while its parent holds a
-    // value, which the move checker decides; until the MIR tracks it,
-    // only whole locals and parts reached through a `mut` parameter,
-    // always whole, are assigned.
-    if !p.path.is_empty() && a is .Owner(_) {
-        return Err("oc: an assignment to a part of a local (not yet)".to_string())
+    // A `var` view takes the new view: its name is bound again.
+    if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
+        return bind(g, src, b, mut cx, u as usize, e)
     }
-    deliver(g, src, b, mut cx, e, Dest.To(a))
+    const (a, ty) = place_access(g, src, b, cx, p)?
+    if p.path.is_empty() || !(a is .Owner(_)) {
+        return deliver(g, src, b, mut cx, e, Dest.To(a))
+    }
+    // A part of an owned local is stored only while the local holds a
+    // value ([expr.order]: the value first, then the place). The graph
+    // stores a part whatever its parent holds, so the local is lent for
+    // a moment between the two, which needs all of it: stricter than the
+    // source where a part was moved out and is being put back.
+    const t = temp(mut cx, shape(g, src, ty)?)
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    whole_ready(mut cx, a)?
+    add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(t)))))
+}
+
+/// Lends the local part `a` is of, shared, and ends the loan: the graph
+/// then knows the local holds all of its value.
+fn whole_ready(mut cx: Cx, a: Access) -> Result[(), String] {
+    if a is .Owner(q) {
+        const h = cx.holds
+        cx.holds += 1
+        add(mut cx, Op.Hold(h, Mode.Shared, Access.Owner(GPlace { slot: q.slot, path: List.new() }), false))?
+        add(mut cx, Op.Release(h))?
+    }
+    Ok(())
 }
 
 /// `p op= e` on an integer: `e` runs, then the place is read, then the
@@ -281,8 +317,8 @@ fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]
     if !(ty is .Int(_)) {
         return Err("oc: a compound assignment to other than an integer (not yet)".to_string())
     }
-    if !p.path.is_empty() && a is .Owner(_) && !is_indexed(b, p) {
-        return Err("oc: an assignment to a part of a local (not yet)".to_string())
+    if !p.path.is_empty() && !is_indexed(b, p) {
+        whole_ready(mut cx, a)?
     }
     const old = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(old)), Rv.Use(Value.Copy(clone_access(a)))))?
@@ -370,6 +406,10 @@ fn print_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[FmtPar
                     text_part(g, src, b, mut cx, e, mut touched)?
                 } else if x.ty is .Int(_) || x.ty is .Bool {
                     deliver(g, src, b, mut cx, e, Dest.Discard)?
+                } else if x.ty is .Ref(_) {
+                    // `{f(x)}` of a `ref` to a scalar prints what it views.
+                    const rv = read_through(g, src, b, mut cx, e)?
+                    add(mut cx, Op.Assign(Dest.Discard, rv))?
                 } else {
                     return Err("oc: a formatted value that is not an integer or text (not yet)".to_string())
                 }
@@ -391,6 +431,10 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         return Ok(())
     }
     if names(b, e) is Some(u) {
+        // A `var` view is read now too: a later part may bind it again.
+        if cx.dynamic[u as usize] {
+            touch(b, mut cx, u)?
+        }
         touched.push(u)
         return Ok(())
     }
@@ -601,15 +645,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             None => Err("oc: a literal".to_string()),
         },
         .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
-        // `s is P` without bindings reads `s` and makes a `bool`.
-        .Is(s, pat, moves) => {
-            if moves || binds(pat) {
-                return Err("oc: an `is` test that binds or moves, outside an `if` (not yet)".to_string())
-            }
-            var wrapped = List[CallArg].new()
-            wrapped.push(CallArg.Borrow(s))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
-        },
+        .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
         .Take(p) => {
             const (a, _) = place_access(g, src, b, cx, p)?
             moved(a)
@@ -660,11 +696,96 @@ fn operand_arg(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> CallArg {
     if g.ir_is_copy(src, b.exprs.get(e).ty) { CallArg.Take(e) } else { CallArg.Borrow(e) }
 }
 
+/// `s is P` without bindings: reads `s` and makes a `bool`.
+fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, ty: Ty) -> Result[Rv, String] {
+    if moves || binds(pat) {
+        return Err("oc: an `is` test that binds or moves, outside an `if` (not yet)".to_string())
+    }
+    // The source consumes a scrutinee that is not a place, which for a
+    // part of the view a call returns is a move out of it (E0530); the
+    // MIR would lend it.
+    if place_in(b, s) is None && through_call(b, s) {
+        return Err("oc: an `is` test of a part of a view a call returned (not yet)".to_string())
+    }
+    var wrapped = List[CallArg].new()
+    wrapped.push(CallArg.Borrow(s))
+    builtin(g, src, b, mut cx, "", wrapped, ty)
+}
+
+/// A copy of a scalar part of the view a call returns (`pick(p, 1).tag`,
+/// `{f(x)}`): the call's loan is held only while the part is copied.
+fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    const before = cx.open.len()
+    const (a, ty) = view_part(g, src, b, mut cx, e)?
+    if !g.ir_is_copy(src, ty) || !(shape(g, src, ty)? is .Int(_)) {
+        return Err("oc: a read of a part of a view a call returned that is not a scalar (not yet)".to_string())
+    }
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(a))))?
+    release_to(mut cx, before)?
+    Ok(Rv.Use(Value.Move(owner(t))))
+}
+
+/// Part `e` (fields and dereferences of a call returning a shared `ref`)
+/// of the view the call returns, reached through the call's loan, which
+/// stays held: the caller ends it. With the part's type.
+pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+    var fields = List[u32].new()
+    var y = e
+    var done = false
+    while !done {
+        ref x = b.exprs.get(y)
+        match x.kind {
+            .Field(base, f) => {
+                fields.insert(0, f)
+                y = base
+            },
+            .Deref(base) => {
+                ref z = b.exprs.get(base)
+                if !(z.kind is .Call(_, _)) {
+                    return Err("oc: a read through a dereference of other than a call (not yet)".to_string())
+                }
+                y = base
+            },
+            _ => {
+                done = true
+            },
+        }
+    }
+    ref call = b.exprs.get(y)
+    if !(call.kind is .Call(_, _)) {
+        return Err("oc: a read of a non-place".to_string())
+    }
+    var ty = match call.ty {
+        .Ref(r) => g.tables.refs[r as usize].0,
+        _ => return Err("oc: a read of a part of a call's value (not yet)".to_string()),
+    }
+    var path = List[Field].new()
+    for k in 0..fields.len() {
+        // The source takes a field of a field as a move of the inner one
+        // out of the view (E0530) unless it is a copy.
+        if k > 0 && !g.ir_is_copy(src, ty) {
+            return Err("oc: a part of a part of a view a call returned (not yet)".to_string())
+        }
+        ty = project(g, ty, fields[k], mut path)?
+    }
+    const before = cx.open.len()
+    const rv = view_call(g, src, b, mut cx, y)?
+    if cx.open.len() != before {
+        return Err("oc: a view call whose arguments are held (not yet)".to_string())
+    }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.View(h), rv))?
+    cx.open.push(h)
+    Ok((held(h, take path), ty))
+}
+
 /// A read of a place: an integer leaf is copied, a non-copy value moved.
 fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
-        None => return Err("oc: a read of a non-place".to_string()),
+        None => return read_through(g, src, b, mut cx, e),
     }
     if is_indexed(b, p) {
         return element_read(g, src, b, mut cx, p)
