@@ -822,3 +822,32 @@ fn contract_predicate_call() {
     let (test, continuation) = check.split_once("  stop\n").unwrap();
     assert!(gate.contains("  branch ") && test.contains("  branch ") && continuation.contains("  return = "));
 }
+
+/// Scalar literals preserve their bits in the graph's signed carrier.
+/// An operand beside one still has its ordinary ownership obligations.
+#[test]
+fn unsigned_literal_bits() {
+    for (name, function, bits, ok) in [
+        ("high_bit", "fn f() -> u64 { 9223372036854775808u64 }", "(-9223372036854775808)%Z", true),
+        (
+            "max_arg",
+            "fn f(take x: u64) -> u64 { x }\nfn g() -> u64 { f(18446744073709551615u64) }",
+            "(-1)%Z",
+            true,
+        ),
+        ("max_read", "fn room(i: usize, p: str) -> bool { i <= usize.MAX - p.len() }", "(-1)%Z", true),
+        (
+            "max_moved",
+            "fn eat(take s: String) {}\nfn f(take s: String) -> bool { eat(take s); usize.MAX > s.len() }",
+            "(-1)%Z",
+            false,
+        ),
+    ] {
+        let source = format!("{function}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), ok, "{name}: check");
+        let out = run("oc", name, &source);
+        let graph = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && graph.contains(bits), "{name}");
+        assert!(graph.contains(&format!("main_rows result after = {ok}.")), "{name}");
+    }
+}

@@ -41,7 +41,7 @@ import self.oc_live.{end_names}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
 import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
-import self.oc_args.{arguments, known_builtin, hold, through_call}
+import self.oc_args.{arguments, known_builtin, hold, through_call, scalar_literal}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -678,10 +678,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         // The mode reads no program storage. The graph checks both
         // branches, including the one that evaluates the predicate.
         .ContractsOn(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
-        .Int(_) | .Bool(_) | .Char(_) | .Unit => match literal_value(g, src, b, e)? {
-            Some(v) => Ok(Rv.Use(Value.Lit(v))),
-            None => Err("oc: a literal".to_string()),
-        },
+        .Int(_) | .Bool(_) | .Char(_) | .Unit => Ok(Rv.Use(scalar_literal(g, src, b, e)?)),
         .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
         .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
         .Take(p) => {

@@ -14,7 +14,7 @@ import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_rows.{access_eqb}
 import self.og_types.{shape, access, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
-import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
+import self.og_facts.{clone_access, clone_ty, clone_path, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
@@ -474,6 +474,19 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     Ok(Pend.Ready(Arg.Lend(owner(t))))
 }
 
+/// Integer leaves carry bits, not arithmetic semantics. Keep all 64
+/// bits even for unsigned literals outside the signed carrier's range.
+pub fn scalar_literal(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Value, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Int(w) && x.ty is .Int(_) {
+        return Ok(Value.Lit(Tree.Int(w.to_bits() as! i64)))
+    }
+    match literal_value(g, src, b, e)? {
+        Some(v) => Ok(Value.Lit(v)),
+        None => Err("oc: a literal".to_string()),
+    }
+}
+
 /// An argument given to a `take` parameter: a literal, a moved place, or
 /// a value evaluated now into a temporary and moved from it.
 pub fn given(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
@@ -481,11 +494,7 @@ pub fn given(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     ps.push((Passing.ByTake, clone_ty(s)))
     ref x = b.exprs.get(e)
     if literal_arg(b, e) {
-        const v = literal_value(g, src, b, e)?
-        return match v {
-            Some(lit) => Ok(Pend.Ready(Arg.Give(Value.Lit(clone_value(lit))))),
-            None => Err("oc: a literal".to_string()),
-        }
+        return Ok(Pend.Ready(Arg.Give(scalar_literal(g, src, b, e)?)))
     }
     if x.kind is .Take(p) {
         const (acc, _) = place_access(g, src, b, cx, p)?
