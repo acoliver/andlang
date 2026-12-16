@@ -113,6 +113,8 @@ pub enum Op {
     Use(usize),
     /// Return the view of part `fs` of parameter `n`.
     ReturnView(usize, List[Field]),
+    /// The path ends here: the call before it never returns.
+    Stop,
     /// Go to the first label if the integer leaf is nonzero, otherwise to
     /// the second. Both are reachable as far as ownership is concerned.
     Branch(Access, usize, usize),

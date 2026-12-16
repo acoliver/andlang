@@ -65,12 +65,72 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
     out
 }
 
+/// Whether some path from the first operation goes on past the last one,
+/// or jumps to a label that was never placed. Operations no path reaches
+/// (a release after a `return`) do not count.
+pub fn runs_off(ops: [Op]) -> bool {
+    var at = List[usize?].new()
+    var seen = List[bool].new()
+    for i in 0..ops.len() {
+        seen.push(false)
+        if ops[i] is .Label(l) {
+            while at.len() <= l {
+                at.push(None)
+            }
+            at[l] = Some(i)
+        }
+    }
+    var todo = List[usize].new()
+    todo.push(0)
+    while !todo.is_empty() {
+        const i = todo.remove(todo.len() - 1)
+        if i >= ops.len() {
+            return true
+        }
+        if !seen[i] {
+            seen[i] = true
+            match ops[i] {
+                .Fall(l) | .Again(l) | .Break(l) => {
+                    if !target(at[..], l, mut todo) {
+                        return true
+                    }
+                },
+                .Branch(_, y, n) => {
+                    if !target(at[..], y, mut todo) {
+                        return true
+                    }
+                    if !target(at[..], n, mut todo) {
+                        return true
+                    }
+                },
+                .Assign(d, _) => if !(d is .Return) {
+                    todo.push(i + 1)
+                },
+                .ReturnView(_, _) | .Stop => {},
+                _ => todo.push(i + 1),
+            }
+        }
+    }
+    false
+}
+
+/// Adds where label `l` is to `todo`; `false` if it was never placed.
+fn target(at: [usize?], l: usize, mut todo: List[usize]) -> bool {
+    if l < at.len() {
+        if at[l] is Some(i) {
+            todo.push(i)
+            return true
+        }
+    }
+    false
+}
+
 /// Whether `op` transfers control other than to the next operation.
 fn is_jump(op: Op) -> bool {
     match op {
         .Fall(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
         .Assign(d, _) => d is .Return,
-        .ReturnView(_, _) => true,
+        .ReturnView(_, _) | .Stop => true,
         _ => false,
     }
 }
@@ -99,7 +159,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
             .Assign(d, _) => if !(d is .Return) && i + 1 < ops.len() {
                 succs.push(i + 1)
             },
-            .ReturnView(_, _) => {},
+            .ReturnView(_, _) | .Stop => {},
             .Watch(n, _) | .WatchMut(n, _) => {
                 def = Some(n)
                 succs.push(i + 1)

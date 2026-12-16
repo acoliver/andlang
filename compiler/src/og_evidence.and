@@ -193,6 +193,27 @@ pub fn first_failure(built: [(String, Built)]) -> String? {
     why
 }
 
+/// Function `i`'s frame on its own: how its table was built, whether
+/// `validate10`'s check of that frame accepts it, and whether every row
+/// is at one of the function's own nodes, which end before `end`. A
+/// frame's check reads the nodes its rows are at and the descriptors of
+/// what those call. So where every row is the function's own and the
+/// descriptors are the program's, this is the frame's part of the
+/// program's verdict (oc_census).
+pub fn frame_alone(p: Program, i: usize, end: usize, budget: usize) -> (Built, bool, bool) {
+    ref d = p.functions[i].0
+    const at = p.functions[i].1
+    var (rows, built) = generate(p, d, give_of(d), start(at, entry_facts(d)), budget)
+    var own = true
+    for r in rows {
+        if r.pc < at || r.pc >= end {
+            own = false
+        }
+    }
+    const ok = frame_ok(p, d, give_of(d), start(at, entry_facts(d)), rows[..])
+    (built, ok, own)
+}
+
 /// `evidence`, with how each frame's table was built.
 pub fn evidence_each(p: Program, req: Request, budget: usize) -> (Evidence, List[(String, Built)]) {
     var tables = List[List[Row]].new()

@@ -23,7 +23,8 @@ import self.globals.{Globals, Sources, SigParam}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project}
+import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project, signature}
+import self.og_views_ok.{selectable}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -168,7 +169,7 @@ fn jumps(mut cx: Cx, op: Op) {
         .Assign(d, _) => if d is .Return {
             cx.live = false
         },
-        .ReturnView(_, _) => {
+        .ReturnView(_, _) | .Stop => {
             cx.live = false
         },
         _ => {},
@@ -213,6 +214,10 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     contents(g, src, b, mut cx, root, Dest.Return)?
     close_scope(mut cx)
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
+    // Its callers end their paths at its calls (`never`).
+    if g.sigs[cx.i].ret is .Never && returns(ops[..]) {
+        return Err("oc: a function returning `Never` with a path that returns".to_string())
+    }
     Ok(MFn { index: cx.i, first_temp: cx.first_temp, ops, temps: std.mem.replace(mut cx.temps, List.new()) })
 }
 
@@ -488,13 +493,46 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     }
     const before = cx.open.len()
     var rv = value(g, src, b, mut cx, e)?
-    finish(g, src, mut cx, x.ty, take dest, take rv, before)?
-    // A call that never returns ends the path, as it does in the source,
-    // which checks nothing after it.
+    // A call that never returns has no value to put anywhere.
     if x.ty is .Never {
-        cx.live = false
+        finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
+        return never(g, b, mut cx, e)
     }
+    finish(g, src, mut cx, x.ty, take dest, take rv, before)?
     Ok(())
+}
+
+/// After a call of type `Never`: the path ends (`Stop`), as it does in
+/// the source, which checks nothing after it. That is the call's meaning
+/// only where the function called is itself declared to return `Never`,
+/// so that it is built with no path that returns (`build_fn`) or is the
+/// library's. A trait method's call takes its type from the trait while
+/// the implementation called may return (#219), and is refused.
+fn never(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    const declared = match x.kind {
+        .Call(callee, _) => g.sigs[callee as usize].ret is .Never,
+        _ => false,
+    }
+    if !declared {
+        return Err("oc: a `Never` value from other than a call of a function declared to return it (not yet)".to_string())
+    }
+    add(mut cx, Op.Stop)
+}
+
+/// Whether some operation returns from the function.
+fn returns(ops: [Op]) -> bool {
+    for op in ops {
+        if op is .ReturnView(_, _) {
+            return true
+        }
+        if op is .Assign(d, _) {
+            if d is .Return {
+                return true
+            }
+        }
+    }
+    false
 }
 
 pub fn unit_to(mut cx: Cx, take dest: Dest) -> Result[(), String] {
@@ -833,6 +871,14 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             const shared = if ret is .Ref(r) { !g.tables.refs[r as usize].1 } else { ret is .Str }
             if !shared || cx.index[callee as usize] is None {
                 return Err("oc: a view from a function outside the graph (not yet)".to_string())
+            }
+            // The validator goes on after a bound view once for each part
+            // of a parameter the view may be of. Where no part can hold
+            // it, it would go on nowhere and check nothing after the call.
+            // A signature with no shape is refused for that reason.
+            const d = signature(g, src, callee as usize)?
+            if !selectable(d) {
+                return Err("oc: a view no part of a parameter it may come from can hold".to_string())
             }
             call_of(g, src, b, mut cx, e, callee, args)
         },

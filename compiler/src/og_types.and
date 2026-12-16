@@ -296,6 +296,30 @@ pub fn passing(m: ParamMode) -> Passing {
     }
 }
 
+/// How a function of the graph takes a parameter of type `t` passed as
+/// `m`. A scoped struct with `str` fields is its fields, each a borrowed
+/// leaf (og_scoped); stand-ins for library functions use `param_shape`,
+/// which refuses it.
+fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
+    if str_scoped(g, src, m, t) && t is .Struct(s) {
+        var seen = List[Ty].new()
+        return Ok((passing(m), fields_shape(g, src, s, 0, mut seen)?))
+    }
+    param_shape(g, src, m, t)
+}
+
+/// What a caller of function `i` needs of it, whatever its body does:
+/// its parameters and result, with no locals.
+pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, String] {
+    ref sig = g.sigs[i]
+    var params = List[(Passing, Tree[()])].new()
+    for p in sig.params {
+        params.push(graph_param(g, src, p.mode, p.ty)?)
+    }
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    Ok(Descriptor { params, returns: result(g, src, sig.ret, method)?, locals: List.new() })
+}
+
 /// The descriptor of function `i` with body `b`: its parameters, result
 /// and the shapes of the locals after the parameters.
 pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
@@ -303,16 +327,10 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     var params = List[(Passing, Tree[()])].new()
     for k in 0..sig.params.len() {
         ref p = sig.params[k]
-        // A scoped struct with `str` fields, each a borrowed leaf, in a
-        // function of the graph only (og_scoped); stand-ins for library
-        // functions use `param_shape`, which refuses it.
-        if str_scoped(g, src, p.mode, p.ty) && p.ty is .Struct(s) {
+        if str_scoped(g, src, p.mode, p.ty) && p.ty is .Struct(_) {
             views_kept(g, b, k as! u32, p.ty)?
-            var seen = List[Ty].new()
-            params.push((passing(p.mode), fields_shape(g, src, s, 0, mut seen)?))
-        } else {
-            params.push(param_shape(g, src, p.mode, p.ty)?)
         }
+        params.push(graph_param(g, src, p.mode, p.ty)?)
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {

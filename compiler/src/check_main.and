@@ -27,6 +27,7 @@ import std.path
 import std.fs
 import self.og_lower.{lower_program}
 import self.oc_emit.{oc_program}
+import self.oc_census.{oc_census}
 import self.og_graph.{Request}
 import self.og_evidence.{evidence_each, first_failure, validate10}
 import self.og_census.{frames}
@@ -434,6 +435,16 @@ pub fn og_command(o: Options) -> i32 {
     const main = match elaborated(mut g, src, mut bodies, mut fns) {
         Ok(m) => m,
         Err(status) => return status,
+    }
+    // `oc-census` reports what the MIR pilot makes of each function.
+    if o.command == "oc-census" {
+        return match oc_census(g, src, bodies) {
+            Ok(_) => 0,
+            Err(why) => {
+                eprintln("not yet ported: {why}")
+                3
+            },
+        }
     }
     // `og-census` lowers every function it can, standing in for the rest.
     const census = o.command == "og-census"

@@ -132,6 +132,14 @@ oracle verdict and the 22 pairs, matched by conflict site. If the emitter
 starts growing expression-shape planners again, the vocabulary is the
 problem, and the model slice comes next.
 
+`andlang oc-census` measures the pilot on a whole program, one line for
+each function. Every function is built on its own, and one the builder
+refuses keeps its place as a stub with its true signature, so its callers
+are still checked. A frame's check reads only its own code and the
+signatures of what it calls, so a function's verdict there is the one it
+would get in the whole program. A function is counted as decided only
+when everything it reaches is valid too. The census is never a verdict.
+
 ## Decisions for the candidate (2026-12-14)
 
 Gate 1 closed on [`validated10_certified`](../../formal/theories/GraphApply.v).
