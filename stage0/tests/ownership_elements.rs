@@ -238,3 +238,53 @@ fn step(mut s: String) -> usize { s.clear(); 0 }
         assert_eq!(check_accepts(name, &source), checked, "{name}: check");
     }
 }
+
+/// A copied field survives replacing the original. Neither a mixed
+/// pattern nor a guard that can invalidate a later test is copy-only.
+#[test]
+fn copied_mutable_root_bindings() {
+    let prelude = r#"copy struct Span { lo: i64, hi: i64 }
+struct Row { at: Span?, spans: List[Span?], pair: (String, Span)? }
+fn clear(mut xs: List[Span?]) -> bool { xs.clear(); false }
+fn see(x: String) {}
+"#;
+    for (name, body, want) in [
+        ("mc_field", "if r.at is Some(x) { r.at = None; return x.lo }; 0", true),
+        ("mc_index", "if r.spans[0] is Some(x) { r.spans[0] = None; return x.hi }; 0", true),
+        ("mc_miss", "if r.at is Some(x) { x.lo } else { r.at = None; 0 }", true),
+        ("mc_wild", "if r.pair is Some((_, x)) { r.pair = None; return x.lo }; 0", true),
+        ("mc_mixed", "if r.pair is Some((s, x)) { r.pair = None; see(s); return x.lo }; 0", false),
+        (
+            "mc_guard",
+            "match r.spans[0] { Some(_) if clear(mut r.spans) => 1, Some(x) => x.lo, None => 0 }",
+            false,
+        ),
+        (
+            "mc_outer",
+            "for v in r.spans { if r.spans[0] is Some(x) { r.spans.clear(); return x.lo } }; 0",
+            false,
+        ),
+    ] {
+        let source = format!("{prelude}fn f(mut r: Row) -> i64 {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want.to_string(), "{name}");
+        // Only the self-hosted checker catches the mixed binding. Both
+        // source checkers accept the guard and enclosing-loop cases.
+        assert_eq!(check_accepts(name, &source), name != "mc_mixed", "{name}: check");
+    }
+}
+
+#[test]
+fn copy_selection_checks_indices_before_binding() {
+    let inner = "fn reset(mut xs: List[List[i64?]]) -> usize { xs.clear(); 0 }\n\
+                 fn f(mut xs: List[List[i64?]]) -> i64 {\n\
+                     if xs[0][reset(mut xs)] is Some(n) { return n }\n\
+                     0\n}\nfn main() {}\n";
+    let alternatives = "enum E { A(i64), B(i64), End }\n\
+                        fn f(mut e: E) -> i64 {\n\
+                            if e is .A(n) | .B(n) { e = E.End; return n }\n\
+                            0\n}\nfn main() {}\n";
+    for (name, source, want) in [("mc_inner", inner, "false"), ("mc_alt", alternatives, "true")] {
+        assert!(check_accepts(name, source), "{name}");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

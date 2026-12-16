@@ -77,7 +77,7 @@ enum Body2 {
 
 /// `match s { arms }`, its value delivered to `dest`.
 pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], arms: List[Arm], moves: bool, take dest: Dest) -> Result[(), String] {
-    const (base, how, loan) = select(g, src, b, mut cx, s, moves, true)?
+    const (base, how, loan) = select(g, src, b, mut cx, s, moves, Selection.Arms)?
     const after = label(mut cx)
     for k in 0..arms.len() {
         ref arm = arms[k]
@@ -166,7 +166,8 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
 
 /// `if s is pat { t } else { els }` where `pat` binds parts for `t`.
 pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
-    const (base, how, loan) = select(g, src, b, mut cx, s, moves, true)?
+    const mode = if keeps(g, src, b, pat) { Selection.Arms } else { Selection.Copies }
+    const (base, how, loan) = select(g, src, b, mut cx, s, moves, mode)?
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
@@ -241,26 +242,40 @@ fn finish_arms(mut cx: Cx, after: usize, loan: usize?) -> Result[(), String] {
 /// A condition or destructuring binding has no arm join at which to
 /// release a child, so it still requires a watch or an existing loan.
 pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
-    const (a, how, _) = select(g, src, b, mut cx, s, moves, false)?
+    const (a, how, _) = select(g, src, b, mut cx, s, moves, Selection.Existing)?
     Ok((a, how))
 }
 
-/// A parameter grant cannot be watched. Where the arms have a common
-/// exit, lend the selected part shared from the first test through every
-/// guard and body. An indexed part protects the whole list leaf.
-fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, arms: bool) -> Result[(Access, Source, usize?), String] {
+/// How a selection can protect a mutable parameter. A guard can run
+/// arbitrary code before another test, even if no binding borrows.
+copy enum Selection {
+    Existing,
+    Copies,
+    Arms,
+}
+
+/// A parameter grant cannot be watched. A borrowing arm or a guard
+/// needs a shared child through the join, over the whole leaf if indexed.
+fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, mode: Selection) -> Result[(Access, Source, usize?), String] {
     if !moves {
         if place_in(b, s) is Some(p) {
-            if arms && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
+            if !(mode is .Existing) && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
                 const whole = is_indexed(b, p)
                 const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
                 if !(a is .Via(_, _)) {
                     return Err("oc: a match without the parameter's grant".to_string())
                 }
+                const how = if whole { Source.LentLeaf } else { Source.Lent }
+                // An unguarded `is` runs only checked reads between
+                // selection and commit. Each binding gets its own copy
+                // before the body runs, so no alias enters either branch.
+                if mode is .Copies {
+                    read_whole(mut cx, clone_access(a))?
+                    return Ok((a, how, None))
+                }
                 const h = cx.holds
                 cx.holds += 1
                 add(mut cx, Op.Open(Region.Shared(h, a)))?
-                const how = if whole { Source.LentLeaf } else { Source.Lent }
                 return Ok((held(h, List.new()), how, Some(h)))
             }
             const (a, how, _) = matched_place(g, src, b, mut cx, p)?
