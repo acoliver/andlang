@@ -55,6 +55,15 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
     for j in 0..k {
         pre.path.push(step_of(p.path[j]))
     }
+    // A slice is a shared view: nothing is written or lent `mut` through
+    // one here (a `mut` slice parameter has no descriptor yet).
+    if !shared && k == 0 {
+        if pre.root is .Local(u) {
+            if b.locals[u as usize].ty is .Slice(_) || b.locals[u as usize].ty is .Str {
+                return Err("oc: a write through a slice (not yet)".to_string())
+            }
+        }
+    }
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
     for j in k..p.path.len() {
         ref pr = p.path[j]
@@ -86,6 +95,9 @@ fn boxed(g: Globals, t: Ty) -> Result[Ty, String] {
 fn element(g: Globals, t: Ty) -> Result[Ty, String] {
     if t is .Array(a) {
         return Ok(g.tables.arrays[a as usize].0)
+    }
+    if t is .Slice(s) {
+        return Ok(g.tables.slices[s as usize])
     }
     match g.list_elem(t) {
         Some(e) => Ok(e),

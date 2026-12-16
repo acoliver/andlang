@@ -33,6 +33,8 @@ import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope
 import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained}
 import self.oc_pat.{test, commit, refutable}
+import self.oc_view.{is_name}
+import self.oc_slice.{slice_access}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -219,7 +221,9 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     const how = match a {
         .Owner(_) => Source.Watched,
         .Via(_, _) => {
-            const lent = b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_)
+            // A name views a parameter's part only where it was lent
+            // shared (oc_view.of_place).
+            const lent = b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root)
             if !lent {
                 return Err("oc: a match of a parameter passed `mut` (not yet)".to_string())
             }
@@ -306,6 +310,13 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     const u = match p.root {
         .Local(u) => u,
         _ => return place_access(g, src, b, cx, p),
+    }
+    // A slice name is read where what it views is (oc_slice).
+    if is_name(b, u) && b.locals[u as usize].ty is .Slice(_) {
+        if !p.path.is_empty() {
+            return Err("oc: a part of a slice (not yet)".to_string())
+        }
+        return slice_access(b, mut cx, u)
     }
     const (base, whole) = match cx.aliases[u as usize] {
         Some(a) => (clone_access(a.0), a.1),

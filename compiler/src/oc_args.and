@@ -23,6 +23,7 @@ import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_build.{Cx, add, temp, owner, deliver, place_access, extend, view_part}
 import self.oc_index.{is_indexed, literal_indices, element_lent}
+import self.oc_slice.{is_slice, slice_inert, slice_lent}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -221,7 +222,7 @@ pub fn inert(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
         // An element's index runs when the argument is evaluated.
         .Mut(p, _) => literal_indices(b, p),
-        .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e),
+        .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e) || slice_inert(b, e),
         .Take(e) => moves_place(b, e) || literal_arg(b, e) || plain_place(g, src, b, e, false),
         .MutView(_, _, _) => false,
     }
@@ -313,6 +314,9 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
     }
+    if is_slice(b, e) {
+        return slice_lent(g, src, b, mut cx, e, mut ps)
+    }
     if through_call(b, e) && !g.ir_is_copy(src, referent(g, b.exprs.get(e).ty)) {
         // Part of the view a call returns, lent through its loan, which
         // the call this argument is for ends.
@@ -383,7 +387,7 @@ pub fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
 /// leaf by leaf, anything else delivered.
 pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
     ref x = b.exprs.get(e)
-    if x.ty is .Str || x.ty is .Ref(_) {
+    if x.ty is .Str || x.ty is .Ref(_) || x.ty is .Slice(_) {
         return Err("oc: a view computed into a temporary (not yet)".to_string())
     }
     const s = shape(g, src, x.ty)?

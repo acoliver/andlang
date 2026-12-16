@@ -8,7 +8,7 @@
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
-import self.og_types.{shape, descriptor}
+import self.og_types.{shape, described}
 import self.og_views_ok.{selectable}
 import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
 import self.og_values.{default_value}
@@ -109,7 +109,7 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
 pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
-    var d = descriptor(g, src, cx.i, b)?
+    var d = described(g, src, cx.i, b, true)?
     // As its callers require (oc_build.view_call).
     if !selectable(d) {
         return Err("oc: a view result no part of a parameter it may come from can hold".to_string())

@@ -31,6 +31,8 @@ import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control}
 import self.oc_match.{shared_access}
 import self.oc_var.{bind_leaf, touch_all}
+import self.oc_slice.{slice_inert, sliceable}
+import self.og_types.{shape}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -42,11 +44,11 @@ pub enum Origin {
     Grant(usize),
 }
 
-/// Whether local `u` is a name: a `str` declared by `const`, `var` or
-/// as a borrowed parameter.
+/// Whether local `u` is a name: a `str` or a slice (oc_slice) declared
+/// by `const`, `var` or as a borrowed parameter.
 pub fn is_name(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    l.ty is .Str && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow))
+    (l.ty is .Str || l.ty is .Slice(_)) && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow))
 }
 
 /// Whether name `u` cannot be reassigned.
@@ -54,22 +56,22 @@ pub fn fixed(b: Body, u: u32) -> bool {
     !(b.locals[u as usize].kind is .Var)
 }
 
-/// Whether `e` reads a `str` name.
+/// Whether `e` reads a `str` or slice name.
 pub fn names(b: Body, e: Id[Expr]) -> u32? {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Local(u) => if b.locals[u as usize].ty is .Str { Some(u) } else { None },
+        .Local(u) => if b.locals[u as usize].ty is .Str || b.locals[u as usize].ty is .Slice(_) { Some(u) } else { None },
         _ => None,
     }
 }
 
-/// The origins of each local, empty until it is bound; a `str`
+/// The origins of each local, empty until it is bound; a `str` or slice
 /// parameter views its own grant.
 pub fn param_origins(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
     cx.origins = List.new()
     for k in 0..b.locals.len() {
         var os = List[Origin].new()
-        if k < g.sigs[cx.i].params.len() && b.locals[k].ty is .Str {
+        if k < g.sigs[cx.i].params.len() && (b.locals[k].ty is .Str || b.locals[k].ty is .Slice(_)) {
             const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(k as! u32), path: List.new() })?
             os.push(Origin.Param(a))
         }
@@ -118,24 +120,37 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
             Ok(())
         },
         .Intrinsic(name, args) => {
-            if name != "StringAsStr" || args.len() != 1 || !(args[0] is .Borrow(_)) {
+            if name != "StringAsStr" || args.len() != 1 {
                 return Err("oc: a view from a built-in ({name}) (not yet)".to_string())
             }
-            const y = match args[0] {
-                .Borrow(y) => y,
-                _ => return Err("oc: a view".to_string()),
+            match args[0] {
+                .Borrow(y) => watch(g, src, b, mut cx, u, y),
+                _ => Err("oc: a view from a built-in ({name}) (not yet)".to_string()),
             }
-            const o = of_place(g, src, b, mut cx, y)?
-            outlives(b, cx, u, o)?
-            if o is .Place(a) {
-                add(mut cx, Op.Watch(u, clone_access(a)))?
+        },
+        // `p[lo..hi]` views all of `p`. A bound that computes would run
+        // after the view begins (oc_slice), which a name cannot hold.
+        .Slice(base, _, _, _) => {
+            if !slice_inert(b, e) || names(b, base) is Some(_) {
+                return Err("oc: a name for a slice with computed bounds or of a view (not yet)".to_string())
             }
-            note(mut cx, u, take o)
-            Ok(())
+            watch(g, src, b, mut cx, u, base)
         },
         .Call(_, _) => returned(g, src, b, mut cx, u, e),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Name `u` views place `y`: an owned place is watched, and a part of a
+/// parameter lent shared needs no watch.
+fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
+    const o = of_place(g, src, b, mut cx, y)?
+    outlives(b, cx, u, o)?
+    if o is .Place(a) {
+        add(mut cx, Op.Watch(u, clone_access(a)))?
+    }
+    note(mut cx, u, take o)
+    Ok(())
 }
 
 /// Binds name `u` to the view call `e` returns: the call's result is a
@@ -297,16 +312,27 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
 }
 
-/// The origin of `p.as_str()`: an owned place, or a part of a parameter
-/// borrowed shared.
+/// The origin of `p.as_str()` or `p[lo..hi]`: an owned place, or a part
+/// of a parameter borrowed shared.
 fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
     const p = match place_in(b, y) {
         Some(p) => p,
         None => return Err("oc: a view of a computed `String` (not yet)".to_string()),
     }
+    // A view of an element reached through a slice local borrows from
+    // that local too, and may not outlive it (E0614), however it is then
+    // copied. The origin kept here is only what the slice views, so such
+    // a view is not named. A slice parameter outlives every local.
+    if p.root is .Local(r) {
+        ref l = b.locals[r as usize]
+        if l.ty is .Slice(_) && !(l.kind is .Param(_)) {
+            return Err("oc: a view of an element of a slice local (not yet)".to_string())
+        }
+    }
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-    if !(t is .String) {
-        return Err("oc: a view of a part that is not a `String` (not yet)".to_string())
+    const leaf = if t is .Slice(_) { false } else { shape(g, src, t)? is .Int(_) }
+    if !leaf || !sliceable(g, t) {
+        return Err("oc: a view of a part that is not text, a list or an array (not yet)".to_string())
     }
     match a {
         .Owner(_) => Ok(Origin.Place(a)),

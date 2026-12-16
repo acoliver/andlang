@@ -226,9 +226,9 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
         .Let(u, init) => {
             cx.depths[u as usize] = cx.scopes.len()
             const t = b.locals[u as usize].ty
-            if t is .Str {
+            if t is .Str || t is .Slice(_) {
                 if !is_name(b, u) {
-                    return Err("oc: a `str` local of this kind (not yet)".to_string())
+                    return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
                 }
                 return match init {
                     Some(e) => bind(g, src, b, mut cx, u as usize, e),
@@ -942,7 +942,7 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
 /// The built-ins the pilot passes through as stand-ins: those that read
 /// their lent arguments and return an owned value.
 fn known_builtin(name: str) -> bool {
-    name == "ToString" || name == "Clone" || name == "StringClone" || name == "StringPushStr" || name == "StringPush" || name == "StringClear" || name == "Len" || name == "IsEmpty"
+    name == "ToString" || name == "Clone" || name == "StringClone" || name == "StringPushStr" || name == "StringPush" || name == "StringClear" || name == "Len" || name == "IsEmpty" || name == "SliceLen" || name == "SliceIsEmpty" || name == "SliceContains"
 }
 
 /// A copy of the copy-type aggregate at `a`, of shape `sh`: a stand-in

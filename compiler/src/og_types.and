@@ -323,6 +323,12 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
 /// The descriptor of function `i` with body `b`: its parameters, result
 /// and the shapes of the locals after the parameters.
 pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
+    described(g, src, i, b, false)
+}
+
+/// `descriptor`; with `slices`, a slice local is a name with an empty
+/// slot, as a `str` local is (oc_slice), where otherwise it is refused.
+pub fn described(g: Globals, src: Sources, i: usize, b: Body, slices: bool) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
     for k in 0..sig.params.len() {
@@ -338,7 +344,8 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
         // name or a set of names, never stored; its slot stays empty.
         // A `const` of type `ref T` is frozen, with a slot of its own
         // (og_frozen), or refused.
-        if b.locals[k].ty is .Str || b.locals[k].ty is .Fn(_) || b.locals[k].ty is .Ref(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
+        const named = b.locals[k].ty is .Str || (slices && b.locals[k].ty is .Slice(_))
+        if named || b.locals[k].ty is .Fn(_) || b.locals[k].ty is .Ref(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
             locals.push(Tree.Unit(()))
         } else {
             locals.push(shape(g, src, b.locals[k].ty)?)
