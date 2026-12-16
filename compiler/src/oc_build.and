@@ -191,7 +191,7 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
         Some(r) => r,
         None => return Err("oc: a function without a body".to_string()),
     }
-    path_blind(g, src, b)?
+    path_blind(g, src, b, cx.i)?
     cx.ops = List.new()
     cx.temps = List.new()
     cx.first_temp = b.locals.len()

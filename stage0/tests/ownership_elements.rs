@@ -288,3 +288,35 @@ fn copy_selection_checks_indices_before_binding() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// The right operand can be skipped. Only a grant already in force or
+/// an independent owned value avoids needing a new watch before the left.
+#[test]
+fn rhs_pattern_origins() {
+    let prelude = r#"struct Row { item: String? }
+fn wrap(take x: String) -> String? { Some(take x) }
+fn see(x: String) {}
+fn eat(take x: String) {}
+"#;
+    for (name, body, want, checked) in [
+        ("rhs_field", "if flag && row.item is Some(s) { see(s) }", "true", true),
+        ("rhs_later", "if flag && row.item is Some(s) && !s.is_empty() { see(s) }", "true", true),
+        ("rhs_or", "if flag || (row.item is Some(s) && !s.is_empty()) { see(x) }", "true", true),
+        ("rhs_own", "if flag && wrap(take x) is Some(s) { eat(take s) }", "true", true),
+        ("rhs_prior_move", "eat(take x); if flag && wrap(take x) is Some(s) { see(s) }", "false", false),
+        ("rhs_after_move", "if flag && wrap(take x) is Some(s) { see(s) }; see(x)", "false", false),
+        ("rhs_shared_move", "if flag && row.item is Some(s) { eat(take s) }", "refused", false),
+        ("rhs_mutable", "if flag && m.item is Some(s) { see(s) }", "refused", true),
+        ("rhs_local", "const v = wrap(take x); if flag && v is Some(s) { see(s) }", "refused", true),
+        ("rhs_alias", "ref r = row; if flag && r.item is Some(s) { see(s) }", "refused", true),
+        ("rhs_mixed", "if flag && row.item is Some(s) { see(s) }; if flag && m.item is Some(t) { see(t) }", "refused", true),
+        ("rhs_guard", "match flag { true if flag && row.item is Some(s) => see(s), _ => () }", "refused", false),
+        ("rhs_reassign", "var v = x.as_str(); if flag && row.item is Some(s) && { v = \"ok\"; true } { see(s) }; println(v)", "refused", true),
+        ("rhs_owned_loop", "while flag && wrap(take x) is Some(s) { see(s) }", "false", false),
+        ("rhs_defer", "if flag && row.item is Some(s) { defer { see(s) }; see(x) }", "true", true),
+    ] {
+        let source = format!("{prelude}fn f(flag: bool, row: Row, mut m: Row, take x: String) {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+    }
+}

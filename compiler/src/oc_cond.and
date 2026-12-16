@@ -13,7 +13,8 @@
 // condition built inside the arm's region, after its bindings: a false
 // guard leaves the region for the next arm's test.
 
-import self.ir.{Expr, ExprKind, Block, Pat, Stmt}
+import self.ir.{Expr, ExprKind, Block, Pat, Stmt, LocalKind, Proj}
+import self.core_place.{place_in}
 import self.finish_body.{children, place_kids}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
@@ -128,11 +129,11 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
 ///   from before the condition;
 /// - `c && { v = "text"; true }`, with the place `v` viewed before
 ///   written earlier, where the source still has `v` view it.
-pub fn path_blind(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+pub fn path_blind(g: Globals, src: Sources, b: Body, i: usize) -> Result[(), String] {
     for (_, x) in b.exprs {
         if x.kind is .Binary(op, _, r) {
             if op is .And || op is .Or {
-                if borrows(g, src, b, r) {
+                if borrows(g, src, b, i, r) {
                     return Err("oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)".to_string())
                 }
                 if rebinds(g, src, b, r) {
@@ -204,15 +205,40 @@ fn view_var(g: Globals, src: Sources, b: Body, u: u32) -> bool {
 }
 
 /// Whether condition `e` has, through `&&`, `||` and `!`, an `is` test
-/// with a binding that may borrow.
-fn borrows(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+/// whose binding could need protection before the condition.
+fn borrows(g: Globals, src: Sources, b: Body, i: usize, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Is(_, pat, moves) => !moves && keeps(g, src, b, pat),
-        .Binary(op, l, r) => (op is .And || op is .Or) && (borrows(g, src, b, l) || borrows(g, src, b, r)),
-        .Unary(_, y) => borrows(g, src, b, y),
+        .Is(s, pat, moves) => !moves && keeps(g, src, b, pat) && !protected_input(g, src, b, i, s),
+        .Binary(op, l, r) => (op is .And || op is .Or) && (borrows(g, src, b, i, l) || borrows(g, src, b, i, r)),
+        .Unary(_, y) => borrows(g, src, b, i, y),
         _ => false,
     }
+}
+
+/// A non-place without embedded loans supplies fresh binding storage
+/// (oc_match.select). A shared parameter already protects its fields on
+/// both paths, including the path that skips this operand. Never infer
+/// such protection from a local alias or through a dereference.
+fn protected_input(g: Globals, src: Sources, b: Body, i: usize, s: Id[Expr]) -> bool {
+    const t = b.exprs.get(s).ty
+    if g.is_scoped_in(src, t) || g.bw_scoped(src, t) {
+        return false
+    }
+    const p = match place_in(b, s) {
+        Some(p) => p,
+        None => return true,
+    }
+    for step in p.path {
+        if !(step is .Field(_)) {
+            return false
+        }
+    }
+    if p.root is .Local(u) {
+        const k = u as usize
+        return k < g.sigs[i].params.len() && g.sigs[i].params[k].mode is .Borrow && b.locals[k].kind is .Param(.Borrow)
+    }
+    false
 }
 
 /// Whether pattern `p` binds a local that may hold a borrow: anything
