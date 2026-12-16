@@ -716,10 +716,10 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         },
         .Unary(.Deref, _) => Err("oc: a dereference (not yet)".to_string()),
         .Unary(_, y) | .Convert(_, y) => {
-            // A conversion between integers reads one copy and makes another.
-            if x.kind is .Convert(_, _) {
+            if x.kind is .Convert(wrapping, _) {
                 ref t = b.exprs.get(y).ty
-                if !((x.ty is .Int(_) || x.ty is .Bool) && (t is .Int(_) || t is .Bool)) {
+                const codepoint = !wrapping && t is .Char && x.ty is .Int(.U32)
+                if !codepoint && !((x.ty is .Int(_) || x.ty is .Bool) && (t is .Int(_) || t is .Bool)) {
                     return Err("oc: a conversion of other than integers (not yet)".to_string())
                 }
             }

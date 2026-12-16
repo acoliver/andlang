@@ -381,3 +381,54 @@ fn touch(mut data: Data) { data.other.clear() }
         assert_eq!(check_accepts(name, &source), checked, "{name}: check");
     }
 }
+
+/// Text lends its parameter grant, but each character or byte is a new
+/// scalar. Check both the empty path and the path back to the head.
+#[test]
+fn shared_text_iteration() {
+    let prelude = r#"fn eat(take x: String) {}
+fn consume(take x: String) -> char { 'a' }
+fn use_char(c: char) {}
+"#;
+    for (name, body, want) in [
+        ("text_iter_count", "var n: u32 = 0; for c in s.chars() { use_char(c); n += c as u32 }; n", "true"),
+        ("text_iter_bytes", "var n: u32 = 0; for b in s.bytes() { n += b as u32 }; n", "true"),
+        ("text_iter_early", "for c in s.chars() { if c == '!' { continue }; return c as u32 }; 0", "true"),
+        ("text_iter_once", "for c in s.chars() { eat(take x); break }; 0", "true"),
+        ("text_iter_repeat", "for c in s.chars() { eat(take x) }; 0", "false"),
+        ("text_iter_join", "for c in s.chars() { eat(take x); break }; x.len() as! u32", "false"),
+        ("text_iter_empty", "var n: u32; for b in s.bytes() { n = b as u32 }; n", "false"),
+        ("text_iter_defer", "for c in s.chars() { defer { use_char(c) }; use_char(c) }; 0", "true"),
+        ("text_iter_defer_bad", "for c in s.chars() { defer { println(x) }; eat(take x) }; 0", "false"),
+        (
+            "text_iter_nested",
+            "for b in s.bytes() { for c in s.chars() { if b != 0 { return c as u32 } } }; 0",
+            "true",
+        ),
+        ("text_iter_convert", "consume(take x) as u32", "true"),
+        ("text_iter_convert_bad", "const n = consume(take x) as u32; x.len() as! u32 + n", "false"),
+        ("text_iter_uninit", "var c: char; c as u32", "false"),
+        ("text_iter_local", "const t = s; for c in t.chars() { use_char(c) }; 0", "refused"),
+        ("text_iter_owned", "for c in x.chars() { use_char(c) }; 0", "refused"),
+        ("text_iter_slice", "for b in s[..].bytes() { return b as u32 }; 0", "refused"),
+        ("text_iter_enum", "for (i, c) in s.chars().enumerate() { use_char(c) }; 0", "refused"),
+        ("text_iter_lines", "for line in s.lines() { println(line) }; 0", "refused"),
+        ("text_iter_wide", "for c in s.chars() { const _ = c as u64 }; 0", "refused"),
+        (
+            "text_iter_cross",
+            "const n = top: loop { for c in s.chars() { break top c as u32 }; break 0 }; n",
+            "refused",
+        ),
+    ] {
+        let source = format!("{prelude}fn f(take x: String, s: str) -> u32 {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        if name == "text_iter_count" {
+            let out = run("oc-mir", name, &source);
+            assert!(out.status.success());
+            let mir = String::from_utf8(out.stdout).unwrap();
+            let (_, trip) = mir.split_once("declare s3\n  s3 = stand 0(lend p1)").unwrap();
+            assert!(trip.contains("copy s3"));
+        }
+    }
+}

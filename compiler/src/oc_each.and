@@ -1,5 +1,5 @@
-// `for x in xs` over the elements of a list, array or slice place, in the
-// ownership MIR (oc_flow). The graph keeps a list as one leaf, so an
+// Element and text iteration in the ownership MIR (oc_flow). Characters
+// and bytes are independent copies. A list is one graph leaf, so an
 // element is the whole list. The binding is an
 // alias of the list (oc_match): every element, and every part of one, is
 // read through the list. An enumerated index is an integer of its own,
@@ -15,7 +15,8 @@
 // `mut` parameter the list is lent shared for the whole loop, even on
 // paths about to break or return. A `mut` loop is still refused.
 
-import self.ir.{IterSrc, Block, Place, LocalKind}
+import self.ir.{IterSrc, Block, Place, LocalKind, Expr}
+import self.core_place.{place_in}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
@@ -32,10 +33,44 @@ import self.oc_index.{is_indexed, indexed}
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
     match it {
+        .Chars(e) | .Bytes(e) if idx is None => {
+            const a = text_source(g, src, b, cx, e)?
+            ref item = b.locals[v as usize]
+            const valid = if it is .Chars(_) { item.ty is .Char } else { item.ty is .Int(.U8) }
+            if !valid || !(item.kind is .Const) {
+                return Err("oc: a text iterator without a scalar binding".to_string())
+            }
+            iterate(g, src, b, mut cx, id, idx, v, take a, Tree.Int(()), Binding.Scalar, body)
+        },
         .Elems(p, false, _) => elements(g, src, b, mut cx, id, idx, v, p, body),
         .Elems(_, true, _) => Err("oc: a `for` over `mut` elements (not yet)".to_string()),
         _ => Err("oc: a `for` over other than a list's elements (not yet)".to_string()),
     }
+}
+
+enum Binding {
+    Alias(bool),
+    Scalar,
+}
+
+/// The original parameter grant protects the text on every back edge.
+/// A computed receiver or a local view would need its own lifetime.
+fn text_source(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Access, String] {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str && x.kind is .Local(u) {
+        const k = u as usize
+        ref l = b.locals[k]
+        if k < g.sigs[cx.i].params.len() && l.kind is .Param(.Borrow) && l.ty is .Str {
+            ref formal = g.sigs[cx.i].params[k]
+            if formal.mode is .Borrow && formal.ty is .Str {
+                const (a, _) = place_access(g, src, b, cx, place_in(b, e).unwrap())?
+                if a is .Via(n, _) && n == k {
+                    return Ok(a)
+                }
+            }
+        }
+    }
+    Err("oc: text iteration over other than a shared `str` parameter (not yet)".to_string())
 }
 
 fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
@@ -50,14 +85,14 @@ fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
         const h = cx.holds
         cx.holds += 1
         add(mut cx, Op.Open(Region.Shared(h, a)))?
-        iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), leaf_shape(g, src, ty)?, false, body)?
+        iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), leaf_shape(g, src, ty)?, Binding.Alias(false), body)?
         return add(mut cx, Op.Release(h))
     }
     const (list, how, ty) = matched_place(g, src, b, mut cx, p)?
-    iterate(g, src, b, mut cx, id, idx, v, take list, leaf_shape(g, src, ty)?, watched(how), body)
+    iterate(g, src, b, mut cx, id, idx, v, take list, leaf_shape(g, src, ty)?, Binding.Alias(watched(how)), body)
 }
 
-fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, take list: Access, take sh: Tree[()], watch: bool, body: Id[Block]) -> Result[(), String] {
+fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, take list: Access, take sh: Tree[()], binding: Binding, body: Id[Block]) -> Result[(), String] {
     var ps = List[(Passing, Tree[()])].new()
     ps.push((Passing.ByBorrow, sh))
     const next = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
@@ -65,10 +100,12 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     if !(b.locals[u].kind is .Ref(false) || b.locals[u].kind is .Const) {
         return Err("oc: a `for` binding other than a shared one (not yet)".to_string())
     }
-    if watch {
-        add(mut cx, Op.Watch(u, clone_access(list)))?
+    if binding is .Alias(watch) {
+        if watch {
+            add(mut cx, Op.Watch(u, clone_access(list)))?
+        }
+        cx.aliases[u] = Some((clone_access(list), true))
     }
-    cx.aliases[u] = Some((clone_access(list), true))
     const exit = label(mut cx)
     const run = label(mut cx)
     const leave = label(mut cx)
@@ -77,12 +114,17 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     synth(mut cx, Op.Label(head))
     synth(mut cx, Op.Open(Region.Loop(lslot, exit)))
     open_scope(mut cx)
-    // The head reads the list: is there another element?
-    add(mut cx, Op.Use(u))?
+    // The head reads the source even on the exhaustion path.
+    if binding is .Alias(_) {
+        add(mut cx, Op.Use(u))?
+    }
     const more = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(more)), read(next, list)))?
     synth(mut cx, Op.Branch(owner(more), run, leave))
     synth(mut cx, Op.Label(run))
+    if binding is .Scalar {
+        element(mut cx, u, next, list)?
+    }
     if idx is Some(i) {
         element(mut cx, i as usize, next, list)?
     }
@@ -98,7 +140,7 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     Ok(())
 }
 
-/// A fresh integer local `u` of this iteration, read from the list.
+/// A fresh scalar local `u` of this iteration, read from the source.
 fn element(mut cx: Cx, u: usize, next: usize, list: Access) -> Result[(), String] {
     cx.depths[u] = cx.scopes.len()
     add(mut cx, Op.Declare(u))?
