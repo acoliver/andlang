@@ -212,7 +212,10 @@ fn beside(g: Globals, b: Body, e: Id[Expr], k: usize) -> bool {
             ref sig = g.sigs[f as usize]
             if sig.ret is .Ref(r) {
                 if k < sig.params.len() {
-                    return !g.can_lend(sig.params[k].ty) && g.can_lend(g.tables.refs[r as usize].0)
+                    // A slice need not own storage to expose the temporary
+                    // backing it. The returned reference could point there.
+                    const t = sig.params[k].ty
+                    return !(t is .Str || t is .Slice(_)) && !g.can_lend(t) && g.can_lend(g.tables.refs[r as usize].0)
                 }
             }
             false

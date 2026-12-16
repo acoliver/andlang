@@ -23,7 +23,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Dest}
 import self.oc_build.{Cx, deliver, temp, owner}
-import self.oc_args.{Pend, hold}
+import self.oc_args.{Pend, hold_operand, hold_parent, evaluated, viewed, static_text}
 import self.oc_view.{Origin, names, touch, lend}
 import self.oc_index.{is_indexed, literal_indices, indexed}
 import self.oc_match.{shared_access}
@@ -86,18 +86,18 @@ pub fn slice_inert(b: Body, e: Id[Expr]) -> bool {
 /// Slice `e` lent to a call: its base is lent, pending as a lent place
 /// is where the bounds are literals, else held shared from now while
 /// each bound is computed, until the call ends.
-pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     const (base, lo, hi) = match parts(b, e) {
         Some(p) => p,
         None => return Err("oc: a slice".to_string()),
     }
-    var pend = based(g, src, b, mut cx, base, mut ps)?
+    var pend = based(g, src, b, mut cx, base, mut ps, mut earlier)?
     if literal(b, lo) && literal(b, hi) {
         return Ok(take pend)
     }
     var held = match take pend {
         .Lend(a, _) => {
-            const h = hold(mut cx, Mode.Shared, take a, false)?
+            const h = hold_operand(mut cx, mut earlier, take a)?
             Pend.Ready(Arg.Held(h))
         },
         other => other,
@@ -113,21 +113,47 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
 
 /// The base of a slice, lent: a view name lends what it views, and a
 /// place lends the leaf it is or is an element of.
-fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if names(b, base) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
     }
-    const p = match place_in(b, base) {
+    if is_slice(b, base) {
+        // The inner bounds run first. Pass on the same loan, not a
+        // second argument or a copy of what the inner slice views.
+        return slice_lent(g, src, b, mut cx, base, mut ps, mut earlier)
+    }
+    if static_text(b, base) {
+        return Ok(Pend.Static)
+    }
+    // `as_str()` exposes the String's storage. An indexed String still
+    // borrows its list, including while the bounds are computed.
+    const y = viewed(b, base)
+    const p = match place_in(b, y) {
         Some(p) => p,
-        None => return Err("oc: a slice of a computed value (not yet)".to_string()),
+        None => return computed(g, src, b, mut cx, y, mut ps),
     }
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     const sh = leaf_shape(g, src, t)?
     if !sliceable(g, t) || !(sh is .Int(_)) {
         return Err("oc: a slice of this kind of value (not yet)".to_string())
     }
+    hold_parent(mut cx, mut earlier, p, a)?
     ps.push((Passing.ByBorrow, Tree.Int(())))
     Ok(Pend.Lend(a, Mode.Shared))
+}
+
+/// A fresh owner, evaluated once before the bounds. Never manufacture
+/// an owner from a returned view or a projection through one.
+fn computed(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref x = b.exprs.get(y)
+    if x.kind is .Call(f, _) && g.sigs[f as usize].ret == x.ty {
+        if x.ty is .String || g.list_elem(x.ty) is Some(_) {
+            const t = evaluated(g, src, b, mut cx, y)?
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            return Ok(Pend.Lend(owner(t), Mode.Shared))
+        }
+    }
+    Err("oc: a slice of a computed value (not yet)".to_string())
 }
 
 /// What slice name `u` views, read now, with the slice's type: where an

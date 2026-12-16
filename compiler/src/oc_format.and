@@ -109,7 +109,8 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
     // Use the ordinary argument path, including index evaluation and
     // the temporary that owns a computed String.
     var ps = List[(Passing, Tree[()])].new()
-    const part = lent(g, src, b, mut cx, e, mut ps)?
+    var earlier = List[Pend].new()
+    const part = lent(g, src, b, mut cx, e, mut ps, mut earlier)?
     match part {
         .Static => {},
         .Lend(a, .Shared) | .Ready(.Lend(a)) => {

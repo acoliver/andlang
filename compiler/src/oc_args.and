@@ -12,6 +12,7 @@ import self.globals.{Globals, Sources, SigParam}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
+import self.og_rows.{access_eqb}
 import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
@@ -78,7 +79,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method, plain_read(g, src, b, a))?
         }
-        var p = operand(g, src, b, mut cx, a, mut ps)?
+        var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
         if p is .Static && callee is Some(f) {
             const k = pend.len()
             if !(g.sigs[f as usize].params[k].mode is .Borrow && g.sigs[f as usize].params[k].ty is .Str) {
@@ -163,14 +164,7 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
     if !lends {
         return Ok(())
     }
-    var reserved: Access? = None
-    if !pend.is_empty() && pend[0] is .Reserved(_, _) {
-        var first = std.mem.replace(mut pend[0], Pend.Static)
-        if first is .Reserved(a, h) {
-            unreserve(mut cx, h)?
-            reserved = Some(clone_access(a))
-        }
-    }
+    const reserved = suspend_receiver(mut cx, mut pend)?
     for k in 0..pend.len() {
         if held_now(pend[k], read) {
             var item = std.mem.replace(mut pend[k], Pend.Static)
@@ -180,9 +174,52 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
             }
         }
     }
+    restore_receiver(mut cx, mut pend, reserved)
+}
+
+/// Only the current call's reservation may move above a new operand
+/// loan. No expression may run until the reservation is restored.
+fn suspend_receiver(mut cx: Cx, mut pend: List[Pend]) -> Result[Access?, String] {
+    var reserved: Access? = None
+    if !pend.is_empty() && pend[0] is .Reserved(_, _) {
+        var first = std.mem.replace(mut pend[0], Pend.Static)
+        if first is .Reserved(a, h) {
+            unreserve(mut cx, h)?
+            reserved = Some(clone_access(a))
+        }
+    }
+    Ok(take reserved)
+}
+
+fn restore_receiver(mut cx: Cx, mut pend: List[Pend], reserved: Access?) -> Result[(), String] {
     if reserved is Some(a) {
         const h = hold(mut cx, Mode.Shared, clone_access(a), true)?
         pend[0] = Pend.Reserved(clone_access(a), h)
+    }
+    Ok(())
+}
+
+/// A projection can start borrowing during operand evaluation, before
+/// flush next sees it. Leave the receiver on top for activation.
+pub fn hold_operand(mut cx: Cx, mut earlier: List[Pend], take a: Access) -> Result[usize, String] {
+    const reserved = suspend_receiver(mut cx, mut earlier)?
+    const h = hold(mut cx, Mode.Shared, take a, false)?
+    restore_receiver(mut cx, mut earlier, reserved)?
+    Ok(h)
+}
+
+/// Lending a narrower projection must not end the alias's watch before
+/// the consumer runs. Shared grants and still slots already protect the
+/// parent. If the projection is the whole alias, its loan suffices.
+pub fn hold_parent(mut cx: Cx, mut earlier: List[Pend], p: Place, part: Access) -> Result[(), String] {
+    if p.root is .Local(u) && !cx.stills[u as usize] {
+        const parent = match cx.aliases[u as usize] {
+            Some(alias) if alias.0 is .Owner(_) && !access_eqb(alias.0, part) => Some(clone_access(alias.0)),
+            _ => None,
+        }
+        if take parent is Some(a) {
+            const _ = hold_operand(mut cx, mut earlier, take a)?
+        }
     }
     Ok(())
 }
@@ -325,7 +362,7 @@ pub fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
 
 /// One argument, evaluated now: a pending loan or move, or a finished
 /// argument. With the parameter it is passed as.
-pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     match a {
         .Mut(p, _) => {
             if is_indexed(b, p) {
@@ -338,7 +375,7 @@ pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps
             ps.push((Passing.ByMut, s))
             Ok(Pend.Lend(acc, Mode.Exclusive))
         },
-        .Borrow(e) => lent(g, src, b, mut cx, e, mut ps),
+        .Borrow(e) => lent(g, src, b, mut cx, e, mut ps, mut earlier),
         .Take(e) => given(g, src, b, mut cx, e, mut ps),
         .MutView(_, _, _) => Err("oc: a mutable view argument (not yet)".to_string()),
     }
@@ -347,7 +384,7 @@ pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps
 /// An argument lent to a borrow parameter. A non-copy place is lent at
 /// the call or held; a copy is taken now into a temporary, as is any
 /// computed value, and the temporary is lent.
-pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if static_text(b, e) {
         return Ok(Pend.Static)
     }
@@ -355,7 +392,7 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
         return lend(g, src, b, mut cx, u, mut ps)
     }
     if is_slice(b, e) {
-        return slice_lent(g, src, b, mut cx, e, mut ps)
+        return slice_lent(g, src, b, mut cx, e, mut ps, mut earlier)
     }
     if through_call(b, e) && !g.ir_is_copy(src, referent(g, b.exprs.get(e).ty)) {
         // Part of the view a call returns, lent through its loan, which
@@ -367,6 +404,7 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     if indexed_place(g, src, b, viewed(b, e)) {
         const p = place_in(b, viewed(b, e)).unwrap()
         const (acc, s) = element_lent(g, src, b, mut cx, p, true)?
+        hold_parent(mut cx, mut earlier, p, acc)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
     }
@@ -375,6 +413,7 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
         const (acc, ty) = shared_access(g, src, b, mut cx, p)?
         // A binding that stands for an element lends its list's leaf.
         const s = if collapsed(cx, p) { Tree.Int(()) } else { shape(g, src, ty)? }
+        hold_parent(mut cx, mut earlier, p, acc)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
     }
