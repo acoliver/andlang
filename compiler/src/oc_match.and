@@ -310,6 +310,26 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     Ok(())
 }
 
+/// Unlike a pattern, `ref u = p` aliases even a copy-type place.
+/// Evaluate the indices now and check the place even if `u` is unused.
+/// A shared parameter is already lent for the whole call; an owned
+/// place needs its own watch through the last read of `u`.
+pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    if !(l.kind is .Ref(false)) {
+        return Err("oc: a mutable `ref` binding (not yet)".to_string())
+    }
+    const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
+    if l.ty != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    if !watched(how) {
+        read_whole(mut cx, clone_access(part))?
+    }
+    alias(mut cx, u as usize, take part, how)
+}
+
 /// Binding `u` of `part`: a copy is copied; a moved part is moved into
 /// `u`; a borrowed part makes `u` its alias.
 pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take part: Access, how: Source) -> Result[(), String] {
@@ -352,10 +372,14 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
         add(mut cx, Op.Declare(u as usize))?
         return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Move(part))))
     }
+    alias(mut cx, u as usize, take part, how)
+}
+
+fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
     if watched(how) {
-        add(mut cx, Op.Watch(u as usize, clone_access(part)))?
+        add(mut cx, Op.Watch(u, clone_access(part)))?
     }
-    cx.aliases[u as usize] = Some((part, leaf(how)))
+    cx.aliases[u] = Some((part, leaf(how)))
     Ok(())
 }
 

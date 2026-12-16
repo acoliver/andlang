@@ -115,6 +115,11 @@ fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usi
         }
         j += 1
     }
+    // The list hold covers only the projection. An alias used to reach
+    // it can borrow a larger place, still needed through the last index.
+    if p.root is .Local(u) && cx.aliases[u as usize] is Some(_) {
+        add(mut cx, Op.Use(u as usize))?
+    }
     release_to(mut cx, before)
 }
 

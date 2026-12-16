@@ -410,3 +410,131 @@ fn text_comparisons() {
         compare_case(name, body, want, accepted);
     }
 }
+
+fn shared_ref_case(name: &str, body: &str, want: &str, accepted: bool) {
+    let helpers = r#"fn both(s: String, n: usize) -> usize { read(s) + n }
+struct Pair { a: String, b: String }
+fn eat(take s: String) {}
+fn read(s: String) -> usize { s.len() }
+fn grow(mut s: String) -> usize { s.push_str("!"); s.len() }
+fn main() {
+    var p = Pair { a: "a".to_string(), b: "b".to_string() }
+    var xs = List[String].new()
+    xs.push("hi".to_string())
+"#;
+    let name = format!("shared_ref_{name}");
+    let source = format!("{helpers}    {body}\n}}\n");
+    assert_eq!(verdict(&name, &source), want, "{name}");
+    assert_eq!(check_accepts(&name, &source), accepted, "{name}: check");
+}
+
+/// Binding reads the place now, even if the binding itself is unused.
+#[test]
+fn shared_ref_reads() {
+    shared_ref_case("uninit", r#"var t: String; ref r = t"#, "false", false);
+    shared_ref_case("unit", r#"var x: (); ref q = x"#, "false", false);
+    shared_ref_case("moved", r#"eat(take p.a); ref a = p.a"#, "false", false);
+    shared_ref_case("partial_whole", r#"eat(take p.b); ref a = p; println(a.a)"#, "false", false);
+    shared_ref_case("partial", r#"eat(take p.b); ref a = p.a; println(a)"#, "true", true);
+    shared_ref_case("list_bad_index", r#"var k: usize; ref a = xs[k]; println(a)"#, "false", false);
+    shared_ref_case(
+        "esc",
+        r#"const v = { const y = "a".to_string(); ref r = y; r.as_str() }"#,
+        "refused",
+        false,
+    );
+    shared_ref_case("varref", r#"mut ref a = p.a; a.clear()"#, "refused", true);
+}
+
+/// A shared ref aliases its place, including copy values and reborrows.
+#[test]
+fn shared_ref_lifetimes() {
+    shared_ref_case("field", r#"ref a = p.a; p.b.clear(); println(a); p.a.clear()"#, "true", true);
+    shared_ref_case("field_write", r#"ref a = p.a; p.a.clear(); println(a)"#, "false", false);
+    shared_ref_case("whole", r#"ref r = p; p.b.clear(); println(r.a)"#, "false", false);
+    shared_ref_case("child", r#"ref r = p; ref a = r.a; p.a.clear(); println(a)"#, "false", false);
+    shared_ref_case("whole_child", r#"ref r = p; ref a = r.a; p.b.clear(); println(a)"#, "true", true);
+    shared_ref_case("copy", r#"var i = 3; ref k = i; i = 5; println("{k}")"#, "false", false);
+    shared_ref_case("copy_used", r#"var i = 3; ref k = i; const j = k; i = 5; println("{j}")"#, "true", true);
+    shared_ref_case("arg", r#"ref a = p.a; const k = both(a, grow(mut p.a)); println("{k}")"#, "false", true);
+    shared_ref_case(
+        "arg_ok",
+        r#"ref a = p.a; const k = both(a, grow(mut p.b)); println("{k}")"#,
+        "true",
+        true,
+    );
+    shared_ref_case(
+        "pattern",
+        r#"const opt = Some(take p.a); if opt is Some(s) { ref r = s; println(r) }"#,
+        "true",
+        true,
+    );
+    shared_ref_case("view", r#"ref a = p.a; const s = a.as_str(); p.a.clear(); println(s)"#, "false", true);
+    shared_ref_case("view_ok", r#"ref a = p.a; const s = a.as_str(); println(s); p.a.clear()"#, "true", true);
+    shared_ref_case("subview", r#"const v = { ref r = p.a; r.as_str() }; println(v)"#, "true", true);
+}
+
+/// A later iteration or deferred block may still need the original place.
+#[test]
+fn shared_ref_control() {
+    shared_ref_case("deferred", r#"ref a = p.a; defer { println(a) }; p.a.clear()"#, "false", false);
+    shared_ref_case("list", r#"ref a = xs[0]; println(a); xs.clear()"#, "true", true);
+    shared_ref_case("list_changed", r#"ref a = xs[0]; xs.clear(); println(a)"#, "false", false);
+    shared_ref_case(
+        "list_branch",
+        r#"ref a = xs[0]; if p.a.len() > 0 { xs.clear() } else { println(a) }"#,
+        "true",
+        true,
+    );
+    shared_ref_case(
+        "list_loop",
+        r#"ref a = xs[0]; for i in 0..3 { println(a); xs.clear() }"#,
+        "false",
+        false,
+    );
+    shared_ref_case(
+        "per_turn",
+        r#"for i in 0..3 { ref a = xs[0]; println(a); xs.push(p.a.clone()) }"#,
+        "true",
+        true,
+    );
+    shared_ref_case(
+        "box",
+        r#"var b = Box.new(take p); ref a = b.a; b.a.clear(); println(a)"#,
+        "false",
+        false,
+    );
+}
+
+/// A projection must not end the parent reference before an inner index
+/// runs. Once the element is bound, only the list remains borrowed.
+#[test]
+fn shared_ref_nested_indices() {
+    for ty in ["String", "usize"] {
+        for (name, index, after, ok) in [
+            ("write", "change(mut p.s)", "", false),
+            ("move", "consume(take p.s)", "", false),
+            ("apart", "change(mut other)", "", true),
+            ("after", "0", "p.s.clear()", true),
+        ] {
+            let name = format!("ref_nested_{ty}_{name}");
+            let source = format!(
+                r#"struct T {{ xs: List[List[{ty}]], s: String }}
+fn change(mut s: String) -> usize {{ s.clear(); 0 }}
+fn consume(take s: String) -> usize {{ 0 }}
+fn probe(take input: T) {{
+    var p = take input
+    var other = String.new()
+    ref r = p
+    ref a = r.xs[0][{index}]
+    {after}
+    println("{{a}}")
+}}
+fn main() {{}}
+"#
+            );
+            assert_eq!(verdict(&name, &source), if ok { "true" } else { "false" }, "{name}");
+            assert_eq!(check_accepts(&name, &source), ok, "{name}: check");
+        }
+    }
+}
