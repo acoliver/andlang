@@ -127,7 +127,7 @@ it to the existing graph and `validate10`.
 The pilot runs in shadow, with production admission unchanged. It must
 decide the hard pairs (returned views, two-phase receivers, scoped
 aggregates, conditional origins, deferred cleanup) and every function of
-[lexer.and](../../compiler/src/lexer.and). It must also keep every
+[`lexer.and`](../../compiler/src/lexer.and). It must also keep every
 oracle verdict and the 22 pairs, matched by conflict site. If the emitter
 starts growing expression-shape planners again, the vocabulary is the
 problem, and the model slice comes next.
