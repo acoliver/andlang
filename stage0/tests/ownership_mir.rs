@@ -832,6 +832,68 @@ fn guard_flow_never_validates() {
     }
 }
 
+/// Patterns (oc_pat): alternatives, tuples, structs and nested variants,
+/// tested part by part and bound after; an arm whose alternatives bind
+/// is built once per alternative; a destructuring binding binds in the
+/// current region; a copy aggregate is copied through a stand-in that
+/// reads all of it. Each program is decided as `check` decides it.
+#[test]
+fn sub_pattern_pairs() {
+    for (name, source) in [
+        ("pt_copy_agg_good", "copy struct Sp { lo: i64, hi: i64 }\nstruct Hold { s: Sp, name: String }\nfn wipe(mut h: Hold) {}\nfn main() {\n    var h = Hold { s: Sp { lo: 1, hi: 2 }, name: \"n\".to_string() }\n    const c = h.s\n    wipe(mut h)\n    println(\"{c.lo}\")\n}\n"),
+        ("pt_copy_agg_moved_bad", "copy struct Sp { lo: i64, hi: i64 }\nstruct Hold { s: Sp, name: String }\nfn eat(take h: Hold) {}\nfn main() {\n    const h = Hold { s: Sp { lo: 1, hi: 2 }, name: \"n\".to_string() }\n    eat(take h)\n    const c = h.s\n}\n"),
+        ("pt_copy_agg_uninit_bad", "copy struct Sp { lo: i64, hi: i64 }\nfn main() {\n    var s: Sp\n    const c = s\n}\n"),
+        ("pt_int_tuple_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    const p = (1, 2)\n    const k = match p {\n        (1, x) => x,\n        (_, 2) => 7,\n        _ => 0,\n    }\n    println(\"{k}\")\n}\n"),
+        ("pt_nested_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nenum O { S(Sh), N }\nfn wipe(mut o: O) {}\nfn main() {\n    var o = O.S(mk())\n    match o {\n        .S(.Box(t)) => {\n            wipe(mut o)\n            println(t)\n        },\n        _ => {},\n    }\n}\n"),
+        ("pt_nested_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nenum O { S(Sh), N }\nfn main() {\n    var o = O.S(mk())\n    const k = match o {\n        .S(.Box(t)) => t.len() as! i64,\n        .S(.Line(n)) => n,\n        _ => 0,\n    }\n    println(\"{k}\")\n}\n"),
+        ("pt_or_borrow_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    match s {\n        .Box(t) | .Pair(_, t) => {\n            grow(mut s)\n            println(t)\n        },\n        _ => {},\n    }\n}\n"),
+        ("pt_or_borrow_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    match s {\n        .Box(t) | .Pair(t, _) => println(t),\n        _ => {},\n    }\n    grow(mut s)\n}\n"),
+        ("pt_or_copy_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn root(a: Arg) -> i64 {\n    match a {\n        .B(v) | .T(v) => v,\n        .P(v, s) => v + s.hi,\n        .M(_) => 0,\n    }\n}\nfn main() {\n    const a = Arg.P(1, Sp { lo: 0, hi: 5 })\n    var n = 0\n    if a is .B(x) | .T(x) {\n        n = x\n    }\n    println(\"{root(a)} {n}\")\n}\n"),
+        ("pt_or_nobind_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    const k = match s {\n        .Dot | .Line(_) => 1,\n        .Box(_) | .Pair(_, _) => 2,\n    }\n    if s is .Dot | .Line(_) {\n        grow(mut s)\n    }\n    println(\"{k}\")\n}\n"),
+        ("pt_struct_pat_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn split(take x: Named) -> i64 {\n    const Named { name, n } = x\n    name.len() as! i64 + n\n}\nfn main() {\n    const k = split(Named { name: \"a\".to_string(), n: 2 })\n    println(\"{k}\")\n}\n"),
+        ("pt_tuple_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn wide(s: i64) -> (Sp, Sp) { (Sp { lo: 0 - s, hi: s }, Sp { lo: 0, hi: 1 }) }\nfn main() {\n    const (lo, hi) = wide(2)\n    var pair = (\"ab\".to_string(), 3)\n    const (s, k) = take pair\n    println(\"{lo.lo} {hi.hi} {k}\")\n    eat(take s)\n}\n"),
+        ("pt_tuple_reuse_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var pair = (\"ab\".to_string(), 3)\n    const (s, k) = take pair\n    eat(take s)\n    eat(take pair.0)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Patterns the pilot does not build yet are refused (status 3); `check`
+/// rejects each of these.
+#[test]
+fn pattern_gaps_are_refused() {
+    for (name, source) in [
+        ("pt_or_moved_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    const s = mk()\n    match take s {\n        .Box(t) | .Pair(t, _) => eat(take t),\n        _ => {},\n    }\n    match s {\n        _ => {},\n    }\n}\n"),
+        ("pt_or_view_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    const v = match s {\n        .Box(t) => t.as_str(),\n        _ => \"none\",\n    }\n    match s {\n        .Dot | .Box(_) => grow(mut s),\n        _ => 0,\n    }\n    println(v)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// The source keeps both outcomes of an `is` test even where the pattern
+/// cannot fail (a struct or tuple of bindings), so what the block assigns
+/// is not assigned after it, and a guarded arm of such alternatives still
+/// leaves the next arm reachable without its guard. The MIR explores both
+/// outcomes too; these programs, each rejected by `check`, never validate.
+#[test]
+fn tests_that_cannot_fail_keep_both_outcomes() {
+    for (name, source) in [
+        ("pt_ref_or_guard", "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    match s {\n        S { x: 1 } | S { x: _ } if { n = 1; false } => {},\n        _ => println(\"{n}\"),\n    }\n}\n"),
+        ("pt_ref_struct_chain", "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    if (s is S { x }) && { n = x; true } {}\n    println(\"{n}\")\n}\n"),
+        ("pt_ref_struct_init", "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    if (s is S { x }) {\n        n = x\n    }\n    println(\"{n}\")\n}\n"),
+        ("pt_ref_struct_move", "struct S { x: i64 }\nfn main() {\n    var t = \"x\".to_string()\n    const old = take t\n    const s = S { x: 1 }\n    if (s is S { x }) {\n        t = \"y\".to_string()\n    }\n    println(t)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.
@@ -881,8 +943,8 @@ fn unfaithful_jumps_are_refused() {
 #[test]
 fn unbuilt_forms_are_refused() {
     let out = oc(
-        "or_pattern",
-        "fn main() {\n    const n = 1\n    match n {\n        1 | 2 => {},\n        _ => {},\n    }\n}\n",
+        "range_pattern",
+        "fn main() {\n    const n = 1\n    match n {\n        1..=3 => {},\n        _ => {},\n    }\n}\n",
     );
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));

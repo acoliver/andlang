@@ -32,7 +32,7 @@ import self.oc_flow.{is_control, control, contents}
 import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
 import self.oc_live.{end_names}
-import self.oc_match.{shared_access, binds}
+import self.oc_match.{shared_access, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
 import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
 import self.oc_args.{Pend, arguments, hold, plain_place, viewed, static_text, lent_place, evaluated, through_call}
@@ -262,7 +262,12 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             Ok(())
         },
         .Assign(p, e) => assign(g, src, b, mut cx, p, e),
-        .Expr(e) => effect(g, src, b, mut cx, e),
+        .Expr(e) => {
+            if destructures(b, e) {
+                return destructure(g, src, b, mut cx, e)
+            }
+            effect(g, src, b, mut cx, e)
+        },
         .LetRef(_, _) => Err("oc: a `ref` binding (not yet)".to_string()),
         .Defer(_) => Err("oc: a `defer` outside a block".to_string()),
         .CompoundAssign(p, _, e, _) => compound(g, src, b, mut cx, p, e),
@@ -793,10 +798,11 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
     // A move out of a pattern binding's part is refused by `access`.
     const (a, ty) = if g.ir_is_copy(src, b.exprs.get(e).ty) { shared_access(g, src, b, mut cx, p)? } else { place_access(g, src, b, cx, p)? }
     if g.ir_is_copy(src, ty) {
-        if shape(g, src, ty)? is .Int(_) {
+        const sh = shape(g, src, ty)?
+        if sh is .Int(_) {
             return Ok(Rv.Use(Value.Copy(a)))
         }
-        return Err("oc: a copy of a value that is not a scalar, read whole (not yet)".to_string())
+        return Ok(copied(mut cx, take a, take sh))
     }
     moved(a)
 }
@@ -891,6 +897,17 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
 /// their lent arguments and return an owned value.
 fn known_builtin(name: str) -> bool {
     name == "ToString" || name == "Clone" || name == "StringClone" || name == "StringPushStr" || name == "StringPush" || name == "StringClear" || name == "Len" || name == "IsEmpty"
+}
+
+/// A copy of the copy-type aggregate at `a`, of shape `sh`: a stand-in
+/// borrows it, reading every part, and returns a fresh value.
+pub fn copied(mut cx: Cx, take a: Access, take sh: Tree[()]) -> Rv {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, clone_ty(sh)))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(sh), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Lend(a))
+    Rv.Call(Callee.Stand(k), args)
 }
 
 /// The number of the stand-in with descriptor `d`, added on first use.

@@ -1,0 +1,228 @@
+// Patterns of the ownership MIR (oc_match): the tests a pattern makes and
+// the bindings it commits ([pat.bind]: test, then commit). A test reads
+// what it inspects, a variant's tag or a literal's scalar, and branches;
+// the graph keeps no tags, so both outcomes are explored. Tuples, structs
+// and variant payloads are tested part by part, left to right, and their
+// parts bound the same way. Alternatives (`A | B`) test each in turn; an
+// arm whose alternatives bind is built once per alternative (oc_match),
+// as each binds its own parts. Text and range patterns and `x @ p` are
+// refused.
+
+import self.ir.{Pat}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Field}
+import self.og_types.{variant_path, field_path, index_path}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Op, Region}
+import self.oc_build.{Cx, synth}
+import self.oc_flow.{label}
+import self.oc_cond.{either}
+import self.oc_match.{Source, bind_part, extend, binds}
+
+/// Whether pattern `p` can fail to match.
+pub fn refutable(p: Pat) -> bool {
+    match p {
+        .Wild | .Bind(_, None) => false,
+        .Tuple(ps) => {
+            for x in ps {
+                if refutable(x) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) => {
+            for f in fs {
+                if refutable(f.1) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => true,
+    }
+}
+
+/// Whether every part of pattern `p` is of a kind this module builds.
+fn supported(p: Pat) -> bool {
+    match p {
+        .Wild | .Bind(_, None) | .Bool(_) | .Int(_) => true,
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if !supported(x) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if !supported(f.1) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// The branch to `yes` where pattern `p` of `base` matches, else to `no`.
+/// A tuple or struct pattern that cannot fail still leaves both outcomes,
+/// as the source's flow does for an `is` test.
+pub fn test(g: Globals, base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    match p {
+        .Variant(en, v, fs) => {
+            var tag = List[Field].new()
+            tag.push(Field.Fst)
+            const mid = label(mut cx)
+            synth(mut cx, Op.Branch(extend(base, tag), mid, no))
+            synth(mut cx, Op.Label(mid))
+            var parts = List[(Access, usize)].new()
+            for k in 0..fs.len() {
+                var path = List[Field].new()
+                variant_path(g, en, v, fs[k].0, mut path)
+                parts.push((extend(base, path), k))
+            }
+            variant_parts(g, parts, fs[..], yes, no, mut cx)
+        },
+        .Tuple(ps) => {
+            var k = 0
+            var subs = List[(Access, usize)].new()
+            while k < ps.len() {
+                var path = List[Field].new()
+                index_path(k, ps.len(), mut path)
+                subs.push((extend(base, path), k))
+                k += 1
+            }
+            tuple_parts(g, subs, ps[..], yes, no, mut cx)
+        },
+        .Struct(s, fs) => {
+            // The source keeps both outcomes of a test that cannot fail.
+            if !refutable(p) {
+                return either(mut cx, yes, no)
+            }
+            var parts = List[(Access, usize)].new()
+            for k in 0..fs.len() {
+                var path = List[Field].new()
+                field_path(g, s, fs[k].0, mut path)
+                parts.push((extend(base, path), k))
+            }
+            variant_parts(g, parts, fs[..], yes, no, mut cx)
+        },
+        .Bool(_) | .Int(_) => {
+            synth(mut cx, Op.Branch(clone_access(base), yes, no))
+            Ok(())
+        },
+        .Or(alts) => {
+            for k in 0..alts.len() {
+                if k + 1 == alts.len() {
+                    return test(g, base, alts[k], yes, no, mut cx)
+                }
+                const next = label(mut cx)
+                test(g, base, alts[k], yes, next, mut cx)?
+                synth(mut cx, Op.Label(next))
+            }
+            Ok(())
+        },
+        .Wild | .Bind(_, None) => Err("oc: an arm after one that always matches (not yet)".to_string()),
+        _ => Err("oc: this kind of pattern (not yet)".to_string()),
+    }
+}
+
+/// The refutable parts of a struct or variant, tested in order; the
+/// pattern of part `k` is `fs[k].1`.
+fn variant_parts(g: Globals, parts: List[(Access, usize)], fs: [(u32, Pat)], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    var todo = List[usize].new()
+    for k in 0..parts.len() {
+        if refutable(fs[parts[k].1].1) {
+            todo.push(k)
+        }
+    }
+    for j in 0..todo.len() {
+        const (a, k) = (clone_access(parts[todo[j]].0), parts[todo[j]].1)
+        const ok = if j + 1 == todo.len() { yes } else { label(mut cx) }
+        test(g, a, fs[k].1, ok, no, mut cx)?
+        if j + 1 < todo.len() {
+            synth(mut cx, Op.Label(ok))
+        }
+    }
+    if todo.is_empty() {
+        return goto(mut cx, yes)
+    }
+    Ok(())
+}
+
+fn tuple_parts(g: Globals, parts: List[(Access, usize)], ps: [Pat], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    var todo = List[usize].new()
+    for k in 0..parts.len() {
+        if refutable(ps[parts[k].1]) {
+            todo.push(k)
+        }
+    }
+    if todo.is_empty() {
+        return either(mut cx, yes, no)
+    }
+    for j in 0..todo.len() {
+        const (a, k) = (clone_access(parts[todo[j]].0), parts[todo[j]].1)
+        const ok = if j + 1 == todo.len() { yes } else { label(mut cx) }
+        test(g, a, ps[k], ok, no, mut cx)?
+        if j + 1 < todo.len() {
+            synth(mut cx, Op.Label(ok))
+        }
+    }
+    Ok(())
+}
+
+/// A jump to label `l` of the current region.
+fn goto(mut cx: Cx, l: usize) -> Result[(), String] {
+    synth(mut cx, Op.Open(Region.Block))
+    synth(mut cx, Op.Fall(l))
+    Ok(())
+}
+
+/// The bindings of pattern `p` of `base`, once its tests have passed.
+pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
+    match p {
+        .Wild | .Bool(_) | .Int(_) => Ok(()),
+        .Bind(u, None) => bind_part(g, src, b, mut cx, u, clone_access(base), how),
+        .Variant(en, v, fs) => {
+            for f in fs {
+                var path = List[Field].new()
+                variant_path(g, en, v, f.0, mut path)
+                commit(g, src, b, mut cx, extend(base, path), how, f.1)?
+            }
+            Ok(())
+        },
+        .Struct(s, fs) => {
+            for f in fs {
+                var path = List[Field].new()
+                field_path(g, s, f.0, mut path)
+                commit(g, src, b, mut cx, extend(base, path), how, f.1)?
+            }
+            Ok(())
+        },
+        .Tuple(ps) => {
+            for k in 0..ps.len() {
+                var path = List[Field].new()
+                index_path(k, ps.len(), mut path)
+                commit(g, src, b, mut cx, extend(base, path), how, ps[k])?
+            }
+            Ok(())
+        },
+        // An arm whose alternatives bind is built once per alternative.
+        .Or(alts) => {
+            if binds(p) {
+                return Err("oc: alternatives that bind, nested (not yet)".to_string())
+            }
+            for a in alts {
+                if !supported(a) {
+                    return Err("oc: this kind of pattern (not yet)".to_string())
+                }
+            }
+            Ok(())
+        },
+        _ => Err("oc: this kind of pattern (not yet)".to_string()),
+    }
+}

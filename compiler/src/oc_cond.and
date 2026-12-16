@@ -20,7 +20,8 @@ import self.og_graph.{Tree}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, synth}
 import self.oc_flow.{label, contents, region, condition, clone_dest}
-import self.oc_match.{scrutinee, test, commit, binds}
+import self.oc_match.{scrutinee, binds}
+import self.oc_pat.{test, commit}
 
 /// Whether condition `e` has an `is` test that binds or moves, through
 /// `&&` and `||`: built as jumps here.
@@ -96,9 +97,12 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
         },
         .Is(s, pat, moves) => {
             if moves || binds(pat) {
+                if pat is .Or(_) && binds(pat) {
+                    return Err("oc: alternatives that bind, in a condition (not yet)".to_string())
+                }
                 const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
                 const hit = label(mut cx)
-                test(base, pat, hit, no, mut cx)?
+                test(g, base, pat, hit, no, mut cx)?
                 synth(mut cx, Op.Label(hit))
                 commit(g, src, b, mut cx, base, how, pat)?
                 return goto(mut cx, yes)
