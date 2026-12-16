@@ -97,7 +97,7 @@ pub struct Cx {
     /// For each local, whether it is a name whose binding is known only
     /// when the code runs: a `var` view, or a name for one (oc_view).
     pub dynamic: List[bool]
-    /// The slot a `var` view of text that cannot change watches.
+    /// One function-wide slot for text literals, lent only shared.
     pub lit: usize?
     /// For each dynamic name, its shadow names and the place each
     /// watches (oc_var).
@@ -224,6 +224,12 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     open_scope(mut cx)
     plan(g, src, b, mut cx)?
     contents(g, src, b, mut cx, root, Dest.Return)?
+    // A literal first needed inside a branch or loop is available on
+    // every path. The root declarations go before this initialization.
+    const lit = cx.lit
+    if lit is Some(t) {
+        cx.ops.insert(0, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(0)))))
+    }
     close_scope(mut cx)
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
     // Its callers end their paths at its calls (`never`).
@@ -665,9 +671,13 @@ pub fn owner(slot: usize) -> Access { Access.Owner(GPlace { slot, path: List.new
 /// outlives the loans of the call it serves, and leaving the region
 /// retires it, so a loop's next iteration starts without it.
 pub fn temp(mut cx: Cx, take t: Tree[()]) -> usize {
+    const n = cx.scopes.len()
+    temp_at(mut cx, take t, n)
+}
+
+pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {
     const slot = cx.first_temp + cx.temps.len()
     cx.temps.push(take t)
-    const n = cx.scopes.len()
     cx.depths.push(n)
     cx.scopes[n - 1].2.push(slot)
     slot
@@ -926,12 +936,7 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
             method = true
         }
     }
-    const (out, ps) = arguments(g, src, b, mut cx, args, method)?
-    // Text that cannot change is passed as nothing (`Pend.Static`); a
-    // function's `str` parameter still needs a grant to read through.
-    if out.len() != sig.params.len() {
-        return Err("oc: a text literal passed to a function's `str` parameter (not yet)".to_string())
-    }
+    const (out, ps) = arguments(g, src, b, mut cx, args, method, Some(callee))?
     const target = match cx.index[callee as usize] {
         Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
         // A stand-in only for a library function that runs no code the
@@ -949,7 +954,7 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
     if !(name == "" || known_builtin(name)) {
         return Err("oc: a built-in ({name}) (not yet)".to_string())
     }
-    const (out, ps) = arguments(g, src, b, mut cx, args, false)?
+    const (out, ps) = arguments(g, src, b, mut cx, args, false, None)?
     const r = shape(g, src, ty)?
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() })
     Ok(Rv.Call(Callee.Stand(k), out))

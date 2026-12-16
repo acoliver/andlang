@@ -114,6 +114,37 @@ fn check(name: &str) -> Output {
         .unwrap()
 }
 
+/// Static text has a grant in its argument position, even when first
+/// needed inside a branch. Other loans and moves are still checked.
+#[test]
+fn static_text_arguments() {
+    for (name, source, accepted) in [
+        ("lit_after_move", "fn eat(take x: String) {}\nfn f(x: str, s: String, y: str) {}\nfn main() { const s = \"n\".to_string(); eat(take s); f(\"first\", s, \"last\") }\n", false),
+        ("lit_drop", "fn show(a: str) { println(a) }\nfn main() { defer { show(\"end\") }; show(\"begin\") }\n", true),
+        ("lit_first", "fn f(x: str, take s: String, tag: str, n: i64) {}\nfn main() { const s = \"n\".to_string(); f(\"a\", take s, \"b\", s.len() as! i64) }\n", false),
+        ("lit_id", "fn id(a: str) -> str { a }\nfn main() { const x = id(\"hello\"); println(x) }\n", true),
+        ("lit_loop", "fn id(a: str) -> str { a }\nfn main() { for i in 0..2 { const v = id(\"text\"); println(v) }; const v = id(\"more\"); println(v) }\n", true),
+        ("lit_paths", "fn count(a: str, b: str) -> usize { a.len() + b.len() }\nfn f(flag: bool) -> usize {\n    var n: usize = 0\n    if flag { n = count(\"a\", \"b\") }\n    for i in 0..3 { n = n + count(\"c\", \"c\") }\n    const x = \"end\"\n    const y = x\n    n + count(y, \"!\")\n}\nfn main() {}\n", true),
+        ("lit_select", "fn pick(a: str, b: str) -> str { b }\nfn main() { var x = \"owner\".to_string(); const t = pick(\"a\", x.as_str()); x.clear(); println(t) }\n", false),
+        ("lit_select_good", "fn pick(a: str, b: str) -> str { b }\nfn main() { var x = \"owner\".to_string(); const t = pick(\"a\", x.as_str()); println(t); x.clear() }\n", true),
+        ("lit_var", "fn show(a: str) { println(a) }\nfn main() { var x = \"hi\"; show(\"begin\"); println(x); x = \"x\"; show(\"end\"); println(x) }\n", true),
+        ("lit_zero", "fn f(a: str) -> usize { a.len() }\nfn main() { const x = if true { \"hello\" } else { \"\" }; const n = f(x); println(\"{n}\") }\n", true),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), if accepted { "true" } else { "false" }, "{name}");
+        assert_eq!(check(name).status.success(), accepted, "{name}");
+    }
+    // A literal alongside a temporary does not extend the temporary.
+    let out = oc("lit_temp", "fn pick(a: str, b: String) -> str { b.as_str() }\nfn main() { const t = pick(\"a\", \"b\".to_string()); println(t) }\n");
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("borrows a temporary"));
+    assert!(String::from_utf8_lossy(&check("lit_temp").stderr).contains("E0614"));
+    // The shared loan across the intervening literal conflicts at bump.
+    let out = oc("lit_later", "fn bump(mut x: String) -> i64 { x.clear(); 0 }\nfn f(s: str, x: String, tag: str, n: i64) {}\nfn main() { var x = \"n\".to_string(); f(\"a\", x, \"b\", bump(mut x)) }\n");
+    assert_eq!(verdict(&out), "false");
+    assert!(rejected_node(&out).contains(NESTED_MUT));
+}
+
 /// Programs the source rejects, found in review. Each is rejected by the
 /// validator (`false`) or refused (status 3), as listed, and never
 /// accepted; `check` rejects each source.

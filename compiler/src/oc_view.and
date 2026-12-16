@@ -185,6 +185,11 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     if rv is .Call(_, args) {
         for k in 0..args.len() {
             if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, b, e, k) {
+                // Literal storage lasts for the function, not the statement.
+                const lit = cx.lit
+                if lit is Some(t) && t == q.slot {
+                    continue
+                }
                 return Err("oc: a view a call returned that borrows a temporary".to_string())
             }
         }

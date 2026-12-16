@@ -19,12 +19,13 @@
 import self.ir.{Expr, Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access}
+import self.og_graph.{Access}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access}
 import self.core_place.{place_in}
-import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, temp, owner, place_access}
+import self.oc_mir.{Op}
+import self.oc_build.{Cx, add, owner, place_access}
+import self.oc_args.{text_slot}
 import self.oc_index.{is_indexed}
 import self.oc_view.{is_name, fixed, touch, check_depth}
 
@@ -220,13 +221,9 @@ fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String
             todo.push(d as usize)
         }
     }
-    if cx.lit is None {
-        const t = temp(mut cx, Tree.Int(()))
-        add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(0)))))?
-        cx.lit = Some(t)
-    }
+    const t = text_slot(mut cx)
     var out = List[(usize, Access)].new()
-    out.push((cx.names, owner(cx.lit.unwrap())))
+    out.push((cx.names, owner(t)))
     cx.names += 1
     for a in places {
         out.push((cx.names, clone_access(a)))

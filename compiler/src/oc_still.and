@@ -149,10 +149,7 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[
         }
     }
     const before = cx.open.len()
-    const (out, ps) = arguments(g, src, b, mut cx, args, false)?
-    if out.len() != sig.params.len() {
-        return Err("oc: a text literal passed to a function's `str` parameter (not yet)".to_string())
-    }
+    const (out, ps) = arguments(g, src, b, mut cx, args, false, Some(callee))?
     // However an argument came to be lent, what it lends must be still.
     // One held while a later argument was computed is released once the
     // value is in its slot, which is no part of what was lent.
