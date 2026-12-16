@@ -619,3 +619,55 @@ fn main() {{}}
         assert!(check_accepts(name, &source), "{name}");
     }
 }
+
+/// An operand loan outlives every continuing arm and ends at the call.
+/// Terminal owned returns unwind instead, without executing the call.
+#[test]
+fn control_under_operand_loans() {
+    let prelude = r#"fn see(x: String, n: usize) -> usize { n }
+fn write(mut x: String, n: usize) -> usize { n }
+fn edit(mut x: String) -> usize { x.clear(); 0 }
+fn text(x: String) -> str { x.as_str() }
+"#;
+    for (name, body, want, checked) in [
+        ("flow_shared", "see(x, if c { x.len() } else { edit(mut y) })", "true", true),
+        ("flow_bad", "see(x, if c { edit(mut x) } else { 0 })", "false", false),
+        ("flow_exclusive", "write(mut x, if c { y.len() } else { 0 })", "true", true),
+        ("flow_match", "see(x, match n { Some(k) => k, None => y.len() })", "true", true),
+        ("flow_match_bad", "see(x, match n { Some(k) => k, None => edit(mut x) })", "false", false),
+        ("flow_local", "see(x, { const t = y.clone(); t.len() })", "true", true),
+        (
+            "flow_nested",
+            "see(x, if c { write(mut y, if c { x.len() } else { 1 }) } else { 0 })",
+            "true",
+            true,
+        ),
+        ("flow_release", "const a = see(x, if c { y.len() } else { 0 }); x.clear(); a", "true", true),
+        ("flow_return", "see(x, if c { return y.len() } else { 0 })", "true", true),
+        ("flow_return_bad", "see(x, if c { return edit(mut x) } else { 0 })", "false", true),
+        ("flow_defer", "see(x, { defer { x.clear() }; 1 })", "refused", false),
+        ("flow_view", "const v = text(x); if c { println(v) }; v.len()", "refused", true),
+        ("flow_continue", "loop { see(x, if c { continue } else { 0 }); break }; 0", "refused", true),
+    ] {
+        let source = format!("{prelude}fn f(mut x: String, mut y: String, c: bool, n: usize?) -> usize {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), checked, "{name}");
+    }
+}
+
+#[test]
+fn propagation_under_operand_loans() {
+    for (name, ret, body, want) in [
+        ("flow_option", "usize?", "Some(see(x, n?))", "true"),
+        ("flow_result", "Result[usize, String]", "Ok(see(x, result(y)?))", "true"),
+        ("flow_cleanup", "Result[usize, String]", "defer { y.clear() }; Ok(see(x, result(y)?))", "refused"),
+    ] {
+        let source = format!(
+            "fn see(x: String, n: usize) -> usize {{ n }}\n\
+             fn result(x: String) -> Result[usize, String] {{ Ok(x.len()) }}\n\
+             fn f(mut x: String, mut y: String, n: usize?) -> {ret} {{ {body} }}\nfn main() {{}}\n"
+        );
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert!(check_accepts(name, &source), "{name}");
+    }
+}

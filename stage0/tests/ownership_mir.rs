@@ -565,12 +565,12 @@ fn index_pairs() {
 }
 
 /// An element lent while a later argument writes the list through
-/// control flow is refused (status 3); `check` gives E0603.
+/// control flow must remain protected; `check` gives E0603.
 #[test]
-fn index_write_in_later_argument_is_refused() {
+fn index_write_in_later_argument_is_rejected() {
     let name = "index_arr_assign_bad";
     let out = oc(name, "fn f(a: [i64; 2], n: i64) {}\nfn h(mut xs: List[[i64; 2]]) {\n    f(xs[0], { xs[0][0] = 1; 0 })\n}\nfn main() {}\n");
-    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(verdict(&out), "false");
     assert!(!check(name).status.success());
 }
 

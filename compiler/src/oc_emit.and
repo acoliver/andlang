@@ -16,7 +16,7 @@ import self.og_trust.{trusted_fns, library_closed}
 import self.og_lower.{Lowered, included}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
 import self.oc_build.{Cx, build_fn}
-import self.oc_live.{runs_off}
+import self.oc_live.{flow_ok}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
 /// `dump`, also each function's MIR as text.
@@ -155,8 +155,8 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
     // Every path must stay among the function's own nodes: the validator
     // follows a graph wherever it leads, and past the last node is the
     // next function's code.
-    if runs_off(m.ops[..]) {
-        return Err("oc: a path that runs out of its function's graph".to_string())
+    if !flow_ok(m.ops[..]) {
+        return Err("oc: a path outside the function or unbalanced regions".to_string())
     }
     var labels = List[usize].new()
     var pc = code.len()
@@ -170,17 +170,18 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
         pc += node_count(op)
     }
     var open = List[usize].new()
-    // Lexical children form the bottom of the grant stack. An argument
-    // hold or returned view above them still precludes region changes.
-    var lexical = 0
+    // Blocks inside operand holds are balanced by flow_ok. A returned
+    // view (including an unnamed one) still cannot span a region change.
+    var view = 0
     for op in m.ops {
-        const leaves = op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)
-        if leaves && open.len() != lexical {
-            return Err("oc: a region entered or left while a loan is held".to_string())
+        if view != 0 && (op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)) {
+            return Err("oc: a region entered or left under a returned view".to_string())
         }
         emit_op(op, base, labels[..], mut open, mut code, mut recv)?
-        if leaves || open.len() < lexical {
-            lexical = open.len()
+        if view == 0 && op is .Assign(.View(_), _) {
+            view = open.len()
+        } else if open.len() < view {
+            view = 0
         }
     }
     if !open.is_empty() {

@@ -5,11 +5,9 @@
 // returning, retires its storage. A loop's body is a region the loop
 // reopens for each iteration. Both outcomes of every test are reachable.
 //
-// A region cannot begin or end inside a call's arguments while a loan
-// is held for the call (oc_build `Hold`): such an argument is refused.
-// `&&` and `||` only branch, inside one region, and are allowed there.
-// A value delivered out of a block is delivered before the block's
-// storage is retired, which only matters for `defer`, not yet built.
+// A block inside a held operand must rejoin under exactly the same
+// grants (oc_live.flow_ok). An owned return, including the failure arm
+// of `?`, unwinds through the holds without reaching the enclosing call.
 
 import self.ir.{Expr, ExprKind, Block}
 import self.ast.{BinOp}
@@ -52,7 +50,11 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
             if !cx.open.is_empty() {
-                return Err("oc: control flow in an argument after a held loan (not yet)".to_string())
+                const nested = x.kind is .Block(_) || x.kind is .If(_, _, _) || x.kind is .Match(_, _, _)
+                const terminal = x.kind is .Return(_) && cx.defers.is_empty()
+                if !cx.views.is_empty() || !(nested || terminal) {
+                    return Err("oc: control flow under a returned view or a jump across a held loan (not yet)".to_string())
+                }
             }
             regions(g, src, b, mut cx, e, take dest)?
         },
@@ -164,6 +166,9 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
     const mark = cx.defers.len()
     for k in 0..bl.stmts.len() {
         if bl.stmts[k] is .Defer(d) {
+            if !cx.open.is_empty() {
+                return Err("oc: a defer registered under a held loan (not yet)".to_string())
+            }
             if !cx.live {
                 return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
             }

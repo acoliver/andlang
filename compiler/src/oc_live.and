@@ -6,7 +6,7 @@
 // no path bound is harmless (the graph forgets it again), and a name kept
 // longer than it is live only rejects more.
 
-import self.oc_mir.{Op, Dest}
+import self.oc_mir.{Op, Dest, Region}
 
 /// One operation's part in the analysis: its successors, the names it
 /// reads and the name it binds.
@@ -65,62 +65,102 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
     out
 }
 
-/// Whether some path from the first operation goes on past the last one,
-/// or jumps to a label that was never placed. Operations no path reaches
-/// (a release after a `return`) do not count.
-pub fn runs_off(ops: [Op]) -> bool {
+/// Region stacks are persistent: zero is the function block and i+1 is
+/// the region opened at i. Its parent is the stack reaching i. Requiring
+/// identical tops at joins thus checks the entire stack, not just depth.
+/// The grant at each operation must also agree with linear emission.
+pub fn flow_ok(ops: [Op]) -> bool {
     var at = List[usize?].new()
-    var seen = List[bool].new()
+    var seen = List[usize?].new()
+    var grants = List[usize].new()
+    var grant = 0
     for i in 0..ops.len() {
-        seen.push(false)
+        seen.push(None)
+        grants.push(grant)
         if ops[i] is .Label(l) {
             while at.len() <= l {
                 at.push(None)
             }
+            if at[l] is Some(_) {
+                return false
+            }
             at[l] = Some(i)
         }
-    }
-    var todo = List[usize].new()
-    todo.push(0)
-    while !todo.is_empty() {
-        const i = todo.remove(todo.len() - 1)
-        if i >= ops.len() {
-            return true
-        }
-        if !seen[i] {
-            seen[i] = true
-            match ops[i] {
-                .Fall(l) | .Again(l) | .Break(l) => {
-                    if !target(at[..], l, mut todo) {
-                        return true
-                    }
-                },
-                .Branch(_, y, n) => {
-                    if !target(at[..], y, mut todo) {
-                        return true
-                    }
-                    if !target(at[..], n, mut todo) {
-                        return true
-                    }
-                },
-                .Assign(d, _) => if !(d is .Return) {
-                    todo.push(i + 1)
-                },
-                .ReturnView(_, _) | .Stop => {},
-                _ => todo.push(i + 1),
+        if child(ops[i]) {
+            grant = i + 1
+        } else if ops[i] is .Release(_) {
+            if grant == 0 {
+                return false
             }
+            grant = grants[grant - 1]
         }
     }
-    false
+    var todo = List[(usize, usize)].new()
+    todo.push((0, 0))
+    while !todo.is_empty() {
+        const (i, top) = todo.remove(todo.len() - 1)
+        if i >= ops.len() {
+            return false
+        }
+        if seen[i] is Some(old) {
+            if old != top {
+                return false
+            }
+            continue
+        }
+        seen[i] = Some(top)
+        const loan = if top == 0 || child(ops[top - 1]) { top } else { grants[top - 1] }
+        if grants[i] != loan || !edges(ops, at[..], seen[..], i, top, mut todo) {
+            return false
+        }
+    }
+    true
 }
 
-/// Adds where label `l` is to `todo`; `false` if it was never placed.
-fn target(at: [usize?], l: usize, mut todo: List[usize]) -> bool {
-    if l < at.len() {
-        if at[l] is Some(i) {
-            todo.push(i)
-            return true
-        }
+fn child(op: Op) -> bool {
+    op is .Hold(_, _, _, _) || op is .Assign(.View(_), _) || op is .Open(.Shared(_, _))
+}
+
+/// Fall leaves a block or iteration, never the surrounding child. A
+/// return has no successor: the graph unwinds all intervening regions.
+fn edges(ops: [Op], at: [usize?], seen: [usize?], i: usize, top: usize, mut todo: List[(usize, usize)]) -> bool {
+    ref op = ops[i]
+    if child(op) || op is .Open(_) {
+        todo.push((i + 1, i + 1))
+        return true
+    }
+    match op {
+        .Fall(l) => return top != 0 && !child(ops[top - 1]) && target(at, l, seen[top - 1].unwrap(), mut todo),
+        .Release(_) => {
+            if top == 0 || !child(ops[top - 1]) {
+                return false
+            }
+            todo.push((i + 1, seen[top - 1].unwrap()))
+        },
+        .Again(l) | .Break(l) => {
+            var t = top
+            while t != 0 && ops[t - 1] is .Open(.Block) {
+                t = seen[t - 1].unwrap()
+            }
+            return t != 0 && ops[t - 1] is .Open(.Loop(_, _)) && target(at, l, seen[t - 1].unwrap(), mut todo)
+        },
+        .Branch(_, y, n) => return target(at, y, top, mut todo) && target(at, n, top, mut todo),
+        .Assign(.Return, _) | .ReturnView(_, _) | .Stop => {},
+        _ => {
+            // A child must have no retirement jobs at EndChild.
+            if op is .Declare(_) && top != 0 && child(ops[top - 1]) {
+                return false
+            }
+            todo.push((i + 1, top))
+        },
+    }
+    true
+}
+
+fn target(at: [usize?], l: usize, top: usize, mut todo: List[(usize, usize)]) -> bool {
+    if l < at.len() && at[l] is Some(i) {
+        todo.push((i, top))
+        return true
     }
     false
 }
