@@ -334,3 +334,43 @@ fn eat(take x: String) {}
         }
     }
 }
+
+/// A text read can borrow the projected parameter grant. It cannot
+/// materialize a view or skip the evaluation of a byte index.
+#[test]
+fn shared_text_receiver() {
+    let prelude = r#"scoped struct Reader { pos: usize, src: str }
+fn index(take s: String) -> usize { s.len() }
+fn size(t: str) -> usize { t.len() }
+fn pass(t: str) -> str { t }
+"#;
+    for (name, function, want) in [
+        ("text_field_len", "fn f(r: Reader) -> usize { r.src.len() }", "true"),
+        ("text_field_computed", "fn f(r: Reader, take s: String) -> u8 { r.src.byte_at(index(take s)) }", "true"),
+        ("text_field_moved", "fn f(r: Reader, take s: String) -> usize { const _ = r.src.byte_at(index(take s)); s.len() }", "false"),
+        ("text_field_bad_before", "fn f(r: Reader, take s: String) -> u8 { const _ = index(take s); r.src.byte_at(index(take s)) }", "false"),
+        ("text_field_mut", "fn f(mut r: Reader) -> usize { r.src.len() }", "refused"),
+        ("text_field_take", "fn f(take r: Reader) -> usize { r.src.len() }", "refused"),
+        ("text_field_name", "fn f(r: Reader) -> usize { const v = r.src; v.len() }", "refused"),
+        ("text_field_return", "fn f(r: Reader) -> str { r.src }", "refused"),
+        ("text_field_view", "fn f(r: Reader) -> usize { pass(r.src).len() }", "refused"),
+        ("text_field_call", "fn f(r: Reader) -> usize { size(r.src) }", "refused"),
+        ("text_field_compare", "fn f(r: Reader) -> bool { r.src == \"x\" }", "refused"),
+        ("text_field_format", "fn f(r: Reader) { println(r.src) }", "refused"),
+        ("text_field_local", "fn f(t: str) -> usize { const r = Reader { pos: 0, src: t }; r.src.len() }", "refused"),
+        ("text_field_write", "fn f(mut r: Reader) -> usize { r.src = \"x\"; r.src.len() }", "refused"),
+        ("text_field_byte", "fn f(r: Reader, i: usize, b: u8) -> bool ensures result == (i < r.src.len() && r.src.byte_at(i) == b) { i < r.src.len() && r.src.byte_at(i) == b }", "true"),
+    ] {
+        let source = format!("{prelude}{function}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        if name == "text_field_computed" {
+            let out = run("oc-mir", name, &source);
+            assert!(out.status.success());
+            let mir = String::from_utf8(out.stdout).unwrap();
+            let (_, held) = mir.split_once("hold #0 shared p0.1").unwrap();
+            let (index, _) = held.split_once("release #0").unwrap();
+            assert_eq!(index.matches("call f0(move s1)").count(), 1);
+        }
+    }
+}

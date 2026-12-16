@@ -26,6 +26,7 @@ import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, exte
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
 import self.oc_elem.{collapsed}
+import self.og_scoped.{str_scoped}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -69,17 +70,32 @@ pub fn text_slot(mut cx: Cx) -> usize {
     t
 }
 
+/// Only a typed string read can borrow a projected text receiver here.
+pub enum Consumer {
+    Function(u32),
+    Builtin,
+    TextRead,
+}
+
 /// A function needs a grant for each argument, unlike a built-in whose
 /// stand-in may omit static text. A literal has no pending loan to flush:
 /// nothing in later arguments can change its storage.
-pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool, callee: u32?) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool, consumer: Consumer) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for a in args {
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method, plain_read(g, src, b, a))?
         }
-        if callee is Some(f) {
+        if consumer is .TextRead && pend.is_empty() && a is .Borrow(e) {
+            const field = text_field(g, src, b, cx, e)?
+            if field is Some(access) {
+                ps.push((Passing.ByBorrow, Tree.Int(())))
+                pend.push(Pend.Lend(clone_access(access), Mode.Shared))
+                continue
+            }
+        }
+        if consumer is .Function(f) {
             ref formal = g.sigs[f as usize].params[pend.len()]
             if formal.ty is .Ref(r) {
                 const loan = ref_input(g, src, b, mut cx, a, r, mut ps, mut pend)?
@@ -88,7 +104,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
             }
         }
         var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
-        if p is .Static && callee is Some(f) {
+        if p is .Static && consumer is .Function(f) {
             const k = pend.len()
             if !(g.sigs[f as usize].params[k].mode is .Borrow && g.sigs[f as usize].params[k].ty is .Str) {
                 return Err("oc: static text lent to other than a `str` parameter".to_string())
@@ -366,6 +382,44 @@ pub fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
         }
     }
     e
+}
+
+/// The descriptor has checked views_kept on this shared parameter.
+/// Its direct text field already has a borrowed leaf. Do not manufacture
+/// a view temporary, or infer the same protection through an alias.
+fn text_field(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Str) {
+        return Ok(None)
+    }
+    const (base, field) = match x.kind {
+        .Field(y, i) => (y, i),
+        _ => return Ok(None),
+    }
+    ref parent = b.exprs.get(base)
+    const k = match parent.kind {
+        .Local(u) => u as usize,
+        _ => return Ok(None),
+    }
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || !(l.kind is .Param(.Borrow)) {
+        return Ok(None)
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    if !(formal.mode is .Borrow && formal.ty == l.ty && parent.ty == l.ty && str_scoped(g, src, formal.mode, l.ty)) {
+        return Ok(None)
+    }
+    if l.ty is .Struct(s) {
+        ref f = g.structs[s as usize].fields[field as usize]
+        if f.ty is .Str && !f.static_ref {
+            const p = place_in(b, e).unwrap()
+            const (a, ty) = place_access(g, src, b, cx, p)?
+            if ty is .Str && a is .Via(n, _) && n == k {
+                return Ok(Some(a))
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// A shared `ref T` lends the original place even when `T` is a copy.
