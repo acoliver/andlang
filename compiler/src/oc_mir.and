@@ -69,8 +69,8 @@ pub enum Dest {
 pub enum Region {
     Block,
     Loop(usize, usize),
-    /// A shared child surrounding a loop, released at the common exit.
-    /// Unlike an argument hold it can contain other regions.
+    /// A shared child surrounding a loop or pattern arms. Normal exits
+    /// release it at the join; jumps out unwind through it.
     Shared(usize, Access),
 }
 

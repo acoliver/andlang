@@ -202,3 +202,39 @@ fn shared_iteration_through_a_mut_parameter() {
         assert_eq!(verdict(name, &source), want.to_string(), "{name}");
     }
 }
+
+/// The entire selection remains borrowed across guard failure. An arm
+/// leaving a loop must unwind its child, not the enclosing loop's loan.
+#[test]
+fn mutable_root_patterns() {
+    let prelude = r#"struct Pair { field: String?, other: String, items: List[String?] }
+fn see(s: String) {}
+fn reset(mut p: Pair) { p.field = None }
+fn clear(mut items: List[String?]) -> bool { items.clear(); false }
+fn step(mut s: String) -> usize { s.clear(); 0 }
+"#;
+    for (name, body, want, checked) in [
+        ("mp_direct", "if p.field is Some(s) { see(s); p.other.clear() }; p.field = None", "true", true),
+        ("mp_nested", "if p.field is Some(s) { if p.items[0] is Some(x) { see(s); see(x); p.other.clear() }; p.items.clear() }", "true", true),
+        ("mp_overlap", "if p.field is Some(s) { p.field = None; see(s) }", "false", false),
+        ("mp_whole", "if p.field is Some(s) { reset(mut p); see(s) }", "false", false),
+        ("mp_indexed", "match p.items[0] { Some(x) => see(x), None => () }; p.items.clear()", "true", true),
+        ("mp_guard", "match p.items[0] { Some(_) if clear(mut p.items) => (), Some(x) => see(x), None => () }", "false", true),
+        ("mp_arms", "match p.items[0] { Some(s) if s.is_empty() => p.other.clear(), Some(x) => see(x), None => () }; p.items.clear()", "true", true),
+        ("mp_jumps", "for k in 0..p.items.len() { match p.items[k] { Some(x) if x.is_empty() => break, _ => continue } }; p.items.clear()", "true", true),
+        ("mp_repeat", "for k in 0..p.items.len() { if p.items[k] is Some(x) { if x.is_empty() { continue }; see(x) }; p.items.clear() }", "true", true),
+        ("mp_return", "match p.field { Some(x) => { see(x); return }, None => return }", "true", true),
+        ("mp_defer", "if p.field is Some(s) { defer { see(s) }; p.other.clear() }", "true", true),
+        ("mp_defer_bad", "if p.field is Some(s) { defer { see(s) }; p.field = None }", "false", false),
+        ("mp_derive", "const v = match p.field { Some(s) => s.as_str(), None => \"\" }; p.field = None; println(v)", "refused", true),
+        ("mp_alias", "if p.field is Some(x) { ref a = x; see(a) }", "true", true),
+        ("mp_chain", "if p.field is Some(s) && s.is_empty() { see(s) }", "refused", true),
+        ("mp_mutref", "ref f = p.field; match f { Some(s) => see(s), _ => () }", "refused", true),
+        ("mp_index_effect", "match p.items[step(mut p.other)] { Some(s) => see(s), None => () }", "true", true),
+        ("mp_outer", "for x in p.items { if p.field is Some(s) { see(s); continue }; p.items.clear() }", "false", true),
+    ] {
+        let source = format!("{prelude}fn f(mut p: Pair) {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+    }
+}

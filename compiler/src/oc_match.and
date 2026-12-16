@@ -28,7 +28,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project}
 import self.og_facts.{clone_access, clone_path}
-import self.oc_mir.{Value, Rv, Dest, Op, Region}
+import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps}
@@ -77,7 +77,7 @@ enum Body2 {
 
 /// `match s { arms }`, its value delivered to `dest`.
 pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], arms: List[Arm], moves: bool, take dest: Dest) -> Result[(), String] {
-    const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
+    const (base, how, loan) = select(g, src, b, mut cx, s, moves, true)?
     const after = label(mut cx)
     for k in 0..arms.len() {
         ref arm = arms[k]
@@ -105,8 +105,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
             synth(mut cx, Op.Label(next))
         }
     }
-    synth(mut cx, Op.Label(after))
-    Ok(())
+    finish_arms(mut cx, after, loan)
 }
 
 /// One arm of a `match`: its test, unless it is the last, then its region.
@@ -167,7 +166,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
 
 /// `if s is pat { t } else { els }` where `pat` binds parts for `t`.
 pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
-    const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
+    const (base, how, loan) = select(g, src, b, mut cx, s, moves, true)?
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
@@ -202,8 +201,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
         },
         None => unit_to(mut cx, take dest)?,
     }
-    synth(mut cx, Op.Label(after))
-    Ok(())
+    finish_arms(mut cx, after, loan)
 }
 
 /// Whether pattern `p` binds anything.
@@ -230,10 +228,41 @@ pub fn binds(p: Pat) -> bool {
     }
 }
 
-/// The place the arms match, and how their bindings receive its parts.
+/// The linear emitter must see the release even if every arm unwinds
+/// past it. Only normal exits reach this join in the graph.
+fn finish_arms(mut cx: Cx, after: usize, loan: usize?) -> Result[(), String] {
+    synth(mut cx, Op.Label(after))
+    if loan is Some(h) {
+        cx.ops.push(Op.Release(h))
+    }
+    Ok(())
+}
+
+/// A condition or destructuring binding has no arm join at which to
+/// release a child, so it still requires a watch or an existing loan.
 pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
+    const (a, how, _) = select(g, src, b, mut cx, s, moves, false)?
+    Ok((a, how))
+}
+
+/// A parameter grant cannot be watched. Where the arms have a common
+/// exit, lend the selected part shared from the first test through every
+/// guard and body. An indexed part protects the whole list leaf.
+fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, arms: bool) -> Result[(Access, Source, usize?), String] {
     if !moves {
         if place_in(b, s) is Some(p) {
+            if arms && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
+                const whole = is_indexed(b, p)
+                const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+                if !(a is .Via(_, _)) {
+                    return Err("oc: a match without the parameter's grant".to_string())
+                }
+                const h = cx.holds
+                cx.holds += 1
+                add(mut cx, Op.Open(Region.Shared(h, a)))?
+                const how = if whole { Source.LentLeaf } else { Source.Lent }
+                return Ok((held(h, List.new()), how, Some(h)))
+            }
             const (a, how, _) = matched_place(g, src, b, mut cx, p)?
             read_whole(mut cx, clone_access(a))?
             // The element is found once and every arm tests it there, so
@@ -245,15 +274,15 @@ pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], mov
                 const n = cx.names
                 cx.names += 1
                 add(mut cx, Op.Watch(n, clone_access(a)))?
-                return Ok((a, Source.TestedLeaf(n)))
+                return Ok((a, Source.TestedLeaf(n), None))
             }
-            return Ok((a, how))
+            return Ok((a, how, None))
         }
     }
     var sh = shape(g, src, b.exprs.get(s).ty)?
     const t = temp(mut cx, take sh)
     deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
-    Ok((owner(t), Source.Owned))
+    Ok((owner(t), Source.Owned, None))
 }
 
 /// A matched place: an owned local's part is watched, a part of a
