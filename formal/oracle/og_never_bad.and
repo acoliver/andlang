@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgNeverBad.v: the path that
+// does not call `fail` goes on to lend `s` `mut` while `n` views it. The
+// candidate and Rocq's validate10 reject the `mut` lend.
+fn fail(code: i64) -> Never {
+    panic("failed with {code}")
+}
+
+fn main() {
+    var s = "ab".to_string()
+    const n = s.as_str()
+    if n == "zz" {
+        fail(1)
+    }
+    s.push_str("c")
+    println("{n}")
+}

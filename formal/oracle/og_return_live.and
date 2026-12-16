@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgReturnLive.v: the name `w`
+// is used by the returned sum after `replace_text` changes `s`, so `w` is
+// ended only once the sum is computed. The candidate and Rocq's
+// validate10 reject the change.
+fn replace_text(mut s: String) -> i64 {
+    s = "replacement".to_string()
+    1
+}
+
+fn shout(s: str) -> i64 {
+    s.len() as! i64
+}
+
+fn probe() -> i64 {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    replace_text(mut s) + shout(w)
+}
+
+fn main() {
+    println("{probe()}")
+}

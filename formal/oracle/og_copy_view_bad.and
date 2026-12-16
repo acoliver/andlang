@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgCopyViewBad.v: an
+// integer element lent after a `mut` argument to a call whose result
+// borrows from it, while a later argument moves the list. The element is
+// lent in place, not copied. The candidate and Rocq's validate10 reject
+// it; stage0 and the self-hosted compiler accept it and print a value
+// that is not 42 (#217).
+fn pick(mut dst: i64, x: i64, take xs: List[i64]) -> ref i64 {
+    x
+}
+
+fn main() {
+    var dst: i64 = 0
+    var xs = List[i64].new()
+    xs.push(42)
+    println("{pick(mut dst, xs[0], take xs)}")
+}

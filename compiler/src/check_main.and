@@ -26,8 +26,10 @@ import std.process
 import std.path
 import std.fs
 import self.og_lower.{lower_program}
+import self.oc_emit.{oc_program}
 import self.og_graph.{Request}
-import self.og_evidence.{evidence, validate10}
+import self.og_evidence.{evidence_each, first_failure, validate10}
+import self.og_census.{frames}
 import self.og_rocq
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
@@ -163,7 +165,7 @@ pub fn exec_command(o: Options) -> i32 {
     }
     if o.command.as_str() == "test" {
         const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
-        return match run_tests(exe.as_str(), [][..], filter) {
+        return match run_tests(exe.as_str(), [][..], filter, o.test_format) {
             Ok(status) => status,
             Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe.as_str()),
         }
@@ -433,13 +435,32 @@ pub fn og_command(o: Options) -> i32 {
         Ok(m) => m,
         Err(status) => return status,
     }
-    match lower_program(g, src, bodies, main) {
+    // `og-census` lowers every function it can, standing in for the rest.
+    const census = o.command == "og-census"
+    // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
+    // `oc-mir` prints that MIR.
+    var mir = String.new()
+    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir) } else { lower_program(g, src, bodies, main, census) }
+    if o.command == "oc-mir" {
+        print(mir.as_str())
+        match take lowered {
+            Ok(_) => return 0,
+            Err(why) => {
+                eprintln("not yet ported: {why}")
+                return 3
+            },
+        }
+    }
+    match take lowered {
         Ok(l) => {
             const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
             // The oracle records the admitting check's own answer on the
             // printed tables; why a table did not build is only reported.
-            const (ev, why) = evidence(l.program, req, 5000)
-            if why is Some(w) {
+            const (ev, built) = evidence_each(l.program, req, 5000)
+            if census {
+                frames(built[..])
+            }
+            if first_failure(built[..]) is Some(w) {
                 eprintln("ownership: {w}")
             }
             print(og_rocq.oracle_file(l.program, req, ev, validate10(l.program, ev, req)))

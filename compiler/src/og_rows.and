@@ -89,7 +89,7 @@ pub fn clone_row(r: Row) -> Row {
     Row { pc: r.pc, facts: clone_facts(r.facts), levels: clone_levels(r.levels), names: clone_names(r.names) }
 }
 
-fn access_eqb(a: Access, b: Access) -> bool {
+pub fn access_eqb(a: Access, b: Access) -> bool {
     match a {
         .Owner(p) => match b {
             .Owner(q) => place_eqb(p, q),
@@ -255,14 +255,40 @@ pub fn row_eqb(a: Row, b: Row) -> bool {
     a.pc == b.pc && facts_eqb(a.facts, b.facts) && levels_eqb(a.levels, b.levels) && names_eqb(a.names, b.names)
 }
 
-/// `GraphIndex.present8`.
-pub fn present(rows: [Row], r: Row) -> bool {
-    for x in rows {
-        if row_eqb(x, r) {
-            return true
+/// Per-frame index into an append-only row table. A PC may have many
+/// different rows. Never use a PC match alone as evidence. Index the
+/// rows actually seen, even for sparse or out-of-range PCs.
+pub struct RowIndex {
+    heads: Map[usize, usize]
+    prev: List[usize?]
+}
+
+pub fn row_index() -> RowIndex {
+    RowIndex { heads: Map.new(), prev: List.new() }
+}
+
+impl RowIndex {
+    /// Add the next row in table order. Link to the previous row at
+    /// this PC without borrowing the table across a push.
+    pub fn record(mut self, pc: usize) {
+        const n = self.prev.len()
+        const old = self.heads.insert(pc, n)
+        self.prev.push(old)
+    }
+
+    /// `GraphIndex.present8`. row_eqb requires equal PCs, so skipping
+    /// other PCs preserves even the partial equality on pending jobs.
+    pub fn present(self, rows: [Row], r: Row) -> bool {
+        const Some(head) = self.heads.get(r.pc) else { return false }
+        var i: usize = head
+        loop {
+            if row_eqb(rows[i], r) {
+                return true
+            }
+            const Some(next) = self.prev[i] else { return false }
+            i = next
         }
     }
-    false
 }
 
 /// `CallGraph.declare`: a declaration's retirement goes after the

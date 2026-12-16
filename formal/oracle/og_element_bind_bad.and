@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgElementBindBad.v: an `is`
+// binding a part of an element of `ss` after `ss` has moved. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 reject it.
+copy struct Id { index: u32, age: u32 }
+
+enum Stmt {
+    Let(Id, List[i64]),
+    Defer(Id),
+}
+
+fn first(take ss0: List[Stmt]) -> u32 {
+    var ss = ss0
+    const moved = ss
+    const z: usize = 0
+    if ss[z] is .Defer(d) {
+        return d.index + moved.len() as! u32
+    }
+    0
+}
+
+fn main() {
+    var ss = List[Stmt].new()
+    ss.push(Stmt.Defer(Id { index: 3, age: 1 }))
+    println("{first(take ss)}")
+}

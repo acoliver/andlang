@@ -1,0 +1,44 @@
+// `andlang og` lowers this into formal/theories/OgMatchText.v: matches on
+// a `str` parameter, a `str` literal and a `str` name viewing a list
+// element, with literal alternatives of text and of integers. stage0,
+// the self-hosted compiler, the candidate and Rocq's validate10 accept
+// it.
+fn arity(m: str) -> i64 {
+    match m {
+        "push" | "insert" => 1,
+        "clear" => 0,
+        _ => -1,
+    }
+}
+
+fn fixed() -> i64 {
+    match "push" {
+        "push" => 1,
+        _ => 0,
+    }
+}
+
+fn digit(n: i64) -> bool {
+    match n {
+        0 | 1 | 2 => true,
+        _ => false,
+    }
+}
+
+fn first() -> i64 {
+    var words = List[String].new()
+    words.push("b".to_string())
+    const w = words[0].as_str()
+    var n = match w {
+        "a" => 1,
+        "b" => 2,
+        _ => 3,
+    }
+    n += arity(w)
+    n
+}
+
+fn main() {
+    const a = arity("insert")
+    println("{a} {digit(2)} {first()} {fixed()}")
+}

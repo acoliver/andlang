@@ -72,11 +72,96 @@ Lemma completes_weaken r fuel budget fuel' budget' bit :
   completes r fuel' budget' bit.
 Proof. unfold completes; intros [[? ?]|?] ?; auto. Qed.
 
+(* Resolve proof cutpoints from the reflected operations. Only the
+   instruction shapes below are supported. Neither block order nor a
+   particular temporary number identifies a binding. An ambiguous match,
+   even an identical second occurrence, must stop replay. *)
+Local Fixpoint candidates {A : Type} (pick : nat -> block -> option A)
+    (pc : nat) (bs : list block) : list A :=
+  match bs with
+  | [] => []
+  | b :: rest =>
+      let tail := candidates pick (S pc) rest in
+      match pick pc b with Some x => x :: tail | None => tail end
+  end.
+
+Local Definition unique_binding {A : Type} (pick : nat -> block -> option A) bs :=
+  match candidates pick 0 bs with [x] => Some x | _ => None end.
+
+Local Definition loop_binding (pattern_slot pc : nat) (b : block) :=
+  match b with
+  | Block [ConstUsize z 0; Load p src; Len n arg;
+           Store counter init; Store limit bound;
+           Load x i; Load y stop; Lt test lhs rhs] (Branch cond body _) =>
+      if (src =? pattern_slot) && (arg =? p) && (init =? z) && (bound =? n)
+         && (counter =? i) && (limit =? stop) && negb (counter =? limit)
+         && (lhs =? x) && (rhs =? y) && (cond =? test)
+      then Some (pc, body, counter, limit) else None
+  | _ => None
+  end.
+
+Local Definition return_binding (pc : nat) (b : block) :=
+  match b with
+  | Block [Load x result; Store _ v; ContractsOn flag] (Branch test _ _) =>
+      if (v =? x) && (test =? flag) then Some (pc, result) else None
+  | _ => None
+  end.
+
+(* A failed search has no numeric fallback. The public theorems still
+   execute the original code, including every branch and slot read. *)
+Local Ltac resolve_binding t :=
+  let result := eval cbv in t in
+  lazymatch result with
+  | Some ?x => exact x
+  | None => fail "missing or ambiguous bytes_at proof binding"
+  end.
+
+Local Definition arguments_at : nat * nat * nat.
+Proof.
+  resolve_binding (match parameters bytes_at with
+                   | [s; i; p] => Some (s, i, p)
+                   | _ => None
+                   end).
+Defined.
+Local Definition receiver_slot := Eval cbv in fst (fst arguments_at).
+Local Definition index_slot := Eval cbv in snd (fst arguments_at).
+Local Definition pattern_slot := Eval cbv in snd arguments_at.
+
+Local Definition loop_sites : nat * nat * nat * nat.
+Proof. resolve_binding (unique_binding (loop_binding pattern_slot) (blocks bytes_at)). Defined.
+Local Definition return_site : nat * nat.
+Proof. resolve_binding (unique_binding return_binding (blocks bytes_at)). Defined.
+
+Local Definition init_pc := Eval cbv in fst (fst (fst loop_sites)).
+Local Definition body_pc := Eval cbv in snd (fst (fst loop_sites)).
+Local Definition offset_slot := Eval cbv in snd (fst loop_sites).
+Local Definition limit_slot := Eval cbv in snd loop_sites.
+Local Definition return_pc := Eval cbv in fst return_site.
+Local Definition result_slot := Eval cbv in snd return_site.
+
+(* Changing identifiers preserves the selected roles. A disconnected
+   operand or a second candidate must never silently select a site. *)
+Local Example binding_controls :
+  let pre := Block [] (Goto 1) in
+  let head := fun arg => Block
+    [ConstUsize 33 0; Load 21 4; Len 18 arg; Store 2 33; Store 9 18;
+     Load 3 2; Load 5 9; Lt 7 3 5] (Branch 7 6 8) in
+  let ret := Block [Load 31 13; Store 4 31; ContractsOn 8] (Branch 8 3 5) in
+  unique_binding (loop_binding 4) [pre; head 21] = Some (1, 6, 2, 9) /\
+  unique_binding (loop_binding 4) [head 22] = None /\
+  unique_binding (loop_binding 4) [head 21; head 21] = None /\
+  unique_binding return_binding [pre; pre; ret] = Some (2, 13) /\
+  unique_binding return_binding [pre] = None /\
+  unique_binding return_binding [ret; ret] = None.
+Proof. repeat split. Qed.
+
 Definition receiver_frame (slots : bank) s i p : Prop :=
-  slots 0 = Some (VLexer s) /\ slots 1 = Some (VInt i) /\ slots 2 = Some (VText p).
+  slots receiver_slot = Some (VLexer s) /\ slots index_slot = Some (VInt i) /\
+  slots pattern_slot = Some (VText p).
 
 Ltac reduce_bytes :=
-  cbn [start step_block bytes_at bytes_at_ensures_0 parameters slot_count value_count entry blocks length
+  cbn [receiver_slot index_slot pattern_slot init_pc body_pc return_pc offset_slot limit_slot result_slot
+       start step_block bytes_at bytes_at_ensures_0 parameters slot_count value_count entry blocks length
        forallb andb bind put empty nth_error exec eq_value option_map
        Nat.eqb Nat.ltb Nat.leb negb].
 
@@ -133,10 +218,12 @@ Qed.
 
 Lemma bytes_at_return checks s i p slots values fuel :
   bytes_at_wf s i p -> bytes_at_requires i p ->
-  receiver_frame slots s i p -> slots 5 = Some (VBool (window_bit s i p)) ->
-  completes (at_block fuel checks 8 slots values) fuel (10 + 15 * S (length p)) (window_bit s i p).
+  receiver_frame slots s i p -> slots result_slot = Some (VBool (window_bit s i p)) ->
+  completes (at_block fuel checks return_pc slots values) fuel (10 + 15 * S (length p)) (window_bit s i p).
 Proof.
   intros Hwf Hreq (H0 & H1 & H2) H5.
+  unfold receiver_slot in H0. unfold index_slot in H1. unfold pattern_slot in H2.
+  unfold result_slot in H5.
   destruct checks.
   - accept_bound 2 fuel.
     change (run_linked fuel true same_bytes bytes_at_ensures_0
@@ -152,33 +239,35 @@ Qed.
 
 Ltac use_return :=
   lazymatch goal with
-  | |- completes (at_block ?fuel ?checks 8 ?slots ?values) _ _ _ =>
+  | |- completes (at_block ?fuel ?checks ?pc ?slots ?values) _ _ _ =>
       eapply completes_weaken;
       [ eapply (bytes_at_return checks _ _ _ slots values fuel);
         [assumption | assumption | unfold receiver_frame; reduce_bytes; auto | reduce_bytes; congruence]
       | lia ]
   end.
 
-(* At the comparison block, s6 is the current offset and s7 the limit.
+(* At the comparison block, the current offset is below the limit.
    The receiver and arguments are unchanged. Every byte before k matched,
    and the remaining suffix bit is the initial window bit. Banks may otherwise contain arbitrary stale loop temporaries. *)
 Definition loop_invariant slots s i p k : Prop :=
   receiver_frame slots s i p /\
-  slots 6 = Some (VInt k) /\ slots 7 = Some (VInt (length p)) /\
+  slots offset_slot = Some (VInt k) /\ slots limit_slot = Some (VInt (length p)) /\
   k < length p /\ i + length p <= length s /\
   (forall j, j < k -> nth_error s (i + j) = nth_error p j) /\
   suffix_bit s i p k = window_bit s i p.
 
 Lemma bytes_at_loop checks s i p : bytes_at_wf s i p -> bytes_at_requires i p ->
   forall k slots values fuel, loop_invariant slots s i p k ->
-  completes (at_block fuel checks 12 slots values) fuel
+  completes (at_block fuel checks body_pc slots values) fuel
     (4 * (length p - k) + 11 + 15 * S (length p)) (window_bit s i p).
 Proof.
   intros Hwf Hreq k. remember (length p - k) as distance eqn:Hdistance.
   revert k Hdistance. induction distance as [|distance IH];
     intros k Hdistance slots values fuel ((H0 & H1 & H2) & H6 & H7 & Hlt & Hroom & Hprefix & Hbit).
   - lia.
-  - assert (Hindex : i + k < length s) by lia.
+  - unfold receiver_slot in H0. unfold index_slot in H1. unfold pattern_slot in H2.
+    unfold offset_slot in H6. unfold limit_slot in H7.
+    assert (Hindex : i + k < length s) by lia.
     pose proof (add_fits i k (usize64_down (i + k) (length s) ltac:(lia) (proj1 (proj1 Hwf)))) as Hadd.
     assert (Hnext : checked_add k (N.to_nat 1) = Some (S k)).
     { change (N.to_nat 1) with 1. replace (S k) with (k + 1) by lia.
@@ -208,10 +297,11 @@ Qed.
 Lemma bytes_at_init checks s i p slots values fuel :
   bytes_at_wf s i p -> bytes_at_requires i p -> receiver_frame slots s i p ->
   i + length p <= length s ->
-  completes (at_block fuel checks 11 slots values) fuel
+  completes (at_block fuel checks init_pc slots values) fuel
     (4 * length p + 12 + 15 * S (length p)) (window_bit s i p).
 Proof.
   intros Hwf Hreq (H0 & H1 & H2) Hroom.
+  unfold receiver_slot in H0. unfold index_slot in H1. unfold pattern_slot in H2.
   assert (Hconst : (0 <? usize_limit)%N = true) by reflexivity.
   pose proof (window_bit_suffix s i p Hroom) as Hbit.
   destruct (0 <? length p) eqn:Hmore; fold int_lt in Hmore.

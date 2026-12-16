@@ -1,0 +1,38 @@
+// `andlang og` lowers this into formal/theories/OgGuardLiveBad.v: the
+// binding `c` views `q` and is read by the inner match's guard only; the
+// block computing that match's scrutinee replaces `q` before the guard
+// runs. The scrutinee must keep the names guards use live, so the
+// replacement is caught. stage0 accepts it (#217); the self-hosted
+// compiler (E0603), the candidate and Rocq's validate10 reject it.
+enum Out { Text(String), Empty }
+
+fn render(n: i64) -> Out {
+    if n > 0 {
+        var t = "v".to_string()
+        t.push_str("1")
+        return Out.Text(t)
+    }
+    Out.Empty
+}
+
+fn count(k: i64) -> i64 {
+    var q = render(k)
+    match q {
+        .Text(c) => {
+            const r = match ({
+                const n = c.len() as! i64
+                q = Out.Empty
+                Out.Empty
+            }) {
+                .Empty if c.is_empty() => 1,
+                _ => 0,
+            }
+            r
+        },
+        .Empty => 0,
+    }
+}
+
+fn main() {
+    println("{count(1)}")
+}

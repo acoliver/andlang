@@ -402,10 +402,15 @@ pub fn check_output(out: &Output, h: &Headers) -> Result<(), String> {
     }
 }
 
-/// The self-hosted compiler built by stage0 with `--release`, as `name` in
-/// the test binary's temporary directory. Each test binary uses its own
-/// name, so binaries running at the same time do not write one file.
+/// The self-hosted compiler built by stage0 with `--release`. The CI
+/// test step can supply one fresh executable for the entire invocation.
+/// Standalone suites still build their own copy with a distinct name.
 pub fn build_stage1(name: &str) -> PathBuf {
+    if let Some(path) = std::env::var_os("ANDLANG_TEST_STAGE1") {
+        let exe = PathBuf::from(path);
+        assert!(exe.is_absolute() && exe.is_file(), "invalid ANDLANG_TEST_STAGE1: {}", exe.display());
+        return exe;
+    }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let exe = dir.join(name);
     // Not the default cache beside the source: an entry per change of

@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgIfKeepBad.v: `v`, a
+// view of `s`, is used by the condition `check(v)?` and again in the
+// block, so it stays live while the condition is computed into its
+// temporary, and `s` is lent `mut` in between. Every compiler rejects it
+// (E0601); so do the candidate and Rocq's validate10.
+fn check(t: str) -> Result[bool, String] {
+    if t.is_empty() {
+        return Err("empty".to_string())
+    }
+    Ok(t.len() > 1)
+}
+
+fn grow() -> Result[i64, String] {
+    var s = "ab".to_string()
+    const v = s.as_str()
+    if check(v)? {
+        s.push_str("x")
+        println(v)
+    }
+    Ok(0)
+}
+
+fn main() {
+    match grow() {
+        Ok(n) => println("{n}"),
+        Err(e) => println(e),
+    }
+}

@@ -1,13 +1,16 @@
 // Patterns in the ownership graph lowering (og_flow): the test of an
 // enum's variant, and the bindings of its payload. Following [pat.bind],
 // a plain binding of a place copies a copy value and otherwise borrows
-// the part. A copied integer or `bool` gets its own slot. A borrowing
+// the part. A copied value gets its own slot (copy_into). A borrowing
 // binding is a set of shared names (GraphNames), one per leaf of its
 // type, all anchored at the bound part, so a write of the matched place
 // while one is live is refused. A read of a field of the binding reads
 // through the names of the leaves below it. The names end at the end of
-// the arm, or earlier after their last use (og_live); a misplaced end can
-// only reject a program, never admit one.
+// the arm, or earlier after their last use (og_live). A shared lend or
+// copy of a binding of an owned local's part uses the part through its
+// owner (owner_alias), so its names must not end before a later use that
+// another operation could precede (a scalar returned at once may follow
+// them).
 import self.ir.{Expr, Pat, Place, LocalKind}
 import self.body.{Body}
 import self.types.{Ty}
@@ -16,42 +19,114 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Expression, Argument, Sink, Node, Descriptor, Access, Passing, Returns, Job, Field, Atom,
     Place as GPlace}
 import self.og_types.{shape, access, variant_path, index_path, field_path, project, leaves}
-import self.og_facts.{clone_access}
-import self.og_lower.{Fn, View, stand_in}
+import self.og_facts.{clone_access, clone_ty}
+import self.og_frozen.{faccess, collapses}
+import self.og_lower.{Fn, View, stand_in, expr}
+import self.og_let.{move_parts, moving_place, moving_match}
+import self.og_viewlist.{list_local, list_read}
 
 /// Which pattern a branch binds: none, an `is` test's, or a match arm's.
 pub copy enum Binding {
     Plain,
     Is(Id[Expr]),
     Arm(Id[Expr], usize),
+    /// Alternative `j` of arm `k`'s pattern, lowered as an arm of its own
+    /// (og_flow.alt_arms).
+    Alt(Id[Expr], usize, usize),
 }
 
 /// The test of `s is pat`, for a variant pattern of a place, as a
 /// stand-in reading the place: the graph keeps no tags, so both outcomes
 /// stay possible.
 pub fn is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], pat: Pat) -> Result[Expression, String] {
-    if !(pat is .Variant(_, _, _)) {
+    if !(pat is .Variant(_, _, _)) && !(arm_kind(pat) is Ok(.Variant)) {
         return Err("an `is` test of this kind of pattern".to_string())
+    }
+    if place_in(b, s) is None && !stored_scrutinee(f, s) {
+        return temp_is_test(g, src, mut f, b, s)
     }
     const acc = scrutinee_place(g, src, f, b, s)?
     Ok(read_place(g, src, mut f, b, s, take acc)?)
 }
 
-/// The place a pattern matches: a place expression, not a temporary.
+/// The test of `s is pat` (a variant pattern) of the value of a call
+/// that no binding reads, as callers that bind store the scrutinee first
+/// (`temp_scrutinee`): a stand-in that takes the value. The source keeps
+/// the temporary to the end of its statement; as nothing reads it and its
+/// shape excludes views and user destructors, consuming it at the test
+/// changes no ownership fact. A value with views is refused by its shape.
+fn temp_is_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr]) -> Result[Expression, String] {
+    ref x = b.exprs.get(s)
+    if !(x.kind is .Call(_, _) || x.kind is .Intrinsic(_, _)) || x.ty is .Ref(_) {
+        return Err("a pattern on a temporary".to_string())
+    }
+    const t = shape(g, src, x.ty)?
+    const value = expr(g, src, mut f, b, s, true)?
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByTake, t))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.TakeExpr(value))
+    Ok(Expression.Call(k, args))
+}
+
+/// Whether the scrutinee `s` was stored to a temporary (`temp_scrutinee`).
+fn stored_scrutinee(f: Fn, s: Id[Expr]) -> bool {
+    for x in f.scruts {
+        if x.0 == s {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether `s` is an element of a list, array or box of a copy type: the
+/// leaf it stands for has none of its parts, so a pattern matches a copy
+/// of it, read into a temporary (og_flow.temp_scrutinee) like a value,
+/// a fresh one each time the pattern is lowered.
+pub fn copied_scrutinee(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> bool {
+    ref x = b.exprs.get(s)
+    if x.ty is .Str || x.ty is .Ref(_) || !g.ir_is_copy(src, x.ty) {
+        return false
+    }
+    match place_in(b, s) {
+        Some(p) => collapses(g, f, b, p),
+        None => false,
+    }
+}
+
+/// The place a pattern matches: a place expression, or the temporary a
+/// scrutinee that is not one was stored to (og_flow.temp_scrutinee).
 pub fn scrutinee_place(g: Globals, src: Sources, f: Fn, b: Body, s: Id[Expr]) -> Result[Access, String] {
+    var k = f.scruts.len()
+    while k > 0 {
+        k -= 1
+        if f.scruts[k].0 == s {
+            return Ok(Access.Owner(GPlace { slot: f.scruts[k].1, path: List.new() }))
+        }
+    }
     match place_in(b, s) {
         Some(p) => {
-            const (acc, _) = access(g, src, f.i, b, p)?
+            const (acc, _) = faccess(g, src, f, b, p)?
             Ok(acc)
         },
         None => Err("a pattern on a temporary".to_string()),
     }
 }
 
-/// A stand-in that reads the place `s` names through `acc`.
+/// A stand-in that reads the place `s` names through `acc`, of the shape
+/// `acc` reaches: a list element stands for its list (og_types.access).
 pub fn read_place(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], take acc: Access) -> Result[Expression, String] {
+    var t = shape(g, src, b.exprs.get(s).ty)?
+    if !stored_scrutinee(f, s) {
+        if place_in(b, s) is Some(p) {
+            if collapses(g, f, b, p) {
+                t = Tree.Int(())
+            }
+        }
+    }
     var params = List[(Passing, Tree[()])].new()
-    params.push((Passing.ByBorrow, shape(g, src, b.exprs.get(s).ty)?))
+    params.push((Passing.ByBorrow, take t))
     const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
     var args = List[Argument].new()
     args.push(Argument.Lend(take acc))
@@ -64,26 +139,120 @@ pub fn bind_pattern(g: Globals, src: Sources, mut f: Fn, b: Body, bind: Binding,
     const at = match bind {
         .Plain => return Ok(()),
         .Is(c) => c,
-        .Arm(m, _) => m,
+        .Arm(m, _) | .Alt(m, _, _) => m,
     }
     ref x = b.exprs.get(at)
-    const s = match x.kind {
-        .Is(s, _, moves) | .Match(s, _, moves) => {
+    const (s, moving) = match x.kind {
+        .Is(s, _, moves) => {
             if moves {
                 return Err("a pattern that moves out of its scrutinee".to_string())
             }
-            s
+            (s, false)
         },
+        .Match(s, _, moves) => (s, moving_match(b, s, moves)),
         _ => return Ok(()),
     }
     const acc = scrutinee_place(g, src, f, b, s)?
+    if !moving && element_scrutinee(g, f, b, s) {
+        return match x.kind {
+            .Is(_, pat, _) => leaf_binds(g, src, mut f, b, acc, pat, mut code),
+            .Match(_, arms, _) => match bind {
+                .Arm(_, k) => leaf_binds(g, src, mut f, b, acc, arms[k].pat, mut code),
+                .Alt(_, k, j) => match arms[k].pat {
+                    .Or(ps) => leaf_binds(g, src, mut f, b, acc, ps[j], mut code),
+                    _ => Err("an alternative of a pattern that has none".to_string()),
+                },
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+    if moving {
+        // A moving `match` moves (or copies) each bound part into a local
+        // of its own (og_let), which owns it until the arm ends.
+        const k = match bind {
+            .Arm(_, k) => k,
+            .Alt(_, _, _) => return Err("alternatives binding parts in a moving match".to_string()),
+            _ => return Ok(()),
+        }
+        return match x.kind {
+            .Match(_, arms, _) => move_arm(g, src, mut f, b, s, acc, arms[k].pat, mut code),
+            _ => Ok(()),
+        }
+    }
     match x.kind {
         .Is(_, pat, _) => top(g, src, mut f, b, acc, pat, mut code),
         .Match(_, arms, _) => match bind {
             .Arm(_, k) => top(g, src, mut f, b, acc, arms[k].pat, mut code),
+            .Alt(_, k, j) => match arms[k].pat {
+                .Or(ps) => top(g, src, mut f, b, acc, ps[j], mut code),
+                _ => Err("an alternative of a pattern that has none".to_string()),
+            },
             _ => Ok(()),
         },
         _ => Ok(()),
+    }
+}
+
+/// Whether the scrutinee `s` is an element read in place as the leaf its
+/// list, array or box stands for (og_frozen.collapses), not a copy.
+fn element_scrutinee(g: Globals, f: Fn, b: Body, s: Id[Expr]) -> bool {
+    if stored_scrutinee(f, s) {
+        return false
+    }
+    match place_in(b, s) {
+        Some(p) => collapses(g, f, b, p),
+        None => false,
+    }
+}
+
+/// The bindings of pattern `pat` on such an element at the leaf `acc`:
+/// the leaf has no parts, so each bound local, a copy holding no view,
+/// is given a read of the whole leaf, of the local's shape. Each read
+/// asks the list to be readable, as the part's copy does in the source.
+fn leaf_binds(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, pat: Pat, mut code: List[Node]) -> Result[(), String] {
+    // `pattern_locals` does not see a binding's subpattern (`a @ b`).
+    if has_deref(pat) || has_at(pat) {
+        return Err("this kind of pattern".to_string())
+    }
+    var all = List[u32].new()
+    pattern_locals(pat, mut all)
+    var us = List[u32].new()
+    for u in all {
+        if !us.contains(u) {
+            us.push(u)
+        }
+    }
+    for u in us {
+        ref l = b.locals[u as usize]
+        if !g.ir_is_copy(src, l.ty) || g.is_scoped_in(src, l.ty) || l.kind is .Ref(_) || l.kind is .Param(_) {
+            return Err("a pattern binding a part of a list element that is not a copy".to_string())
+        }
+        const at = code.len()
+        code.push(Node.Declare(u as usize, at + 1))
+        copy_into(mut f, shape(g, src, l.ty)?, clone_access(acc), Access.Owner(GPlace { slot: u as usize, path: List.new() }), true, mut code)
+    }
+    Ok(())
+}
+
+/// The bindings of a moving `match` arm's variant pattern `pat` of the
+/// scrutinee `s` at `acc`: each bound part moved or copied into its local.
+fn move_arm(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], acc: Access, pat: Pat, mut code: List[Node]) -> Result[(), String] {
+    match pat {
+        .Variant(e, v, fields) => {
+            if !fields.is_empty() && place_in(b, s) is Some(p) {
+                moving_place(f, p)?
+            }
+            for fp in fields {
+                var path = List[Field].new()
+                variant_path(g, e, v, fp.0, mut path)
+                const ty = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                move_parts(g, src, mut f, b, acc, ty, fp.1, take path, mut code)?
+            }
+            Ok(())
+        },
+        .Wild => Ok(()),
+        _ => Err("this kind of pattern".to_string()),
     }
 }
 
@@ -98,14 +267,100 @@ fn top(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, pat: Pat, mut 
             }
             Ok(())
         },
-        .Wild => Ok(()),
+        // Alternatives that bind nothing have nothing to bind.
+        .Wild | .Or(_) if !binds(pat) && !has_deref(pat) => Ok(()),
+        .Or(ps) if !has_deref(pat) => or_copies(g, src, mut f, b, acc, ps[..], mut code),
         _ => Err("this kind of pattern".to_string()),
     }
 }
 
-/// The bindings of irrefutable pattern `pat` of a part of type `ty` at
-/// `path` below `acc`. A nested refutable pattern is refused: only the
-/// outer variant is tested.
+/// The bindings of alternatives `ps` of variants, when every bound local
+/// is a copy that holds no view. The graph keeps no tags, so it cannot
+/// tell which alternative matched: each local is declared once and then
+/// given a copy from every alternative in turn. Each copy reads the part
+/// it copies, so every part an alternative binds must be readable, which
+/// asks more than the source (one alternative's parts) and never less.
+/// The local's value is the last alternative's, which is sound only as
+/// the graph checks both outcomes of every test, whatever the values.
+fn or_copies(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ps: [Pat], mut code: List[Node]) -> Result[(), String] {
+    var us = List[u32].new()
+    for q in ps {
+        if !(q is .Variant(_, _, _)) {
+            return Err("an alternative pattern other than variants binding nothing".to_string())
+        }
+        var here = List[u32].new()
+        pattern_locals(q, mut here)
+        for u in here {
+            if !us.contains(u) {
+                us.push(u)
+            }
+        }
+    }
+    for u in us {
+        ref l = b.locals[u as usize]
+        if !g.ir_is_copy(src, l.ty) || g.is_scoped_in(src, l.ty) || l.kind is .Ref(_) || l.kind is .Param(_) {
+            return Err("an alternative pattern other than variants binding nothing".to_string())
+        }
+        const at = code.len()
+        code.push(Node.Declare(u as usize, at + 1))
+    }
+    for q in ps {
+        if q is .Variant(e, v, fields) {
+            for fp in fields {
+                var path = List[Field].new()
+                variant_path(g, e, v, fp.0, mut path)
+                const ty = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                copy_walk(g, src, mut f, acc, ty, fp.1, take path, mut code)?
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies each part pattern `pat` binds, of type `ty` at `path` below
+/// `acc`, into its already declared local.
+fn copy_walk(g: Globals, src: Sources, mut f: Fn, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
+    match pat {
+        .Wild => Ok(()),
+        .Bind(u, None) => {
+            const t = shape(g, src, ty)?
+            copy_into(mut f, t, extend(acc, path[..]), Access.Owner(GPlace { slot: u as usize, path: List.new() }), false, mut code)
+            Ok(())
+        },
+        .Tuple(parts) => {
+            for i in 0..parts.len() {
+                var p = clone_path(path[..])
+                const t = project(g, ty, i as! u32, mut p)?
+                copy_walk(g, src, mut f, acc, t, parts[i], take p, mut code)?
+            }
+            Ok(())
+        },
+        .Struct(_, fields) => {
+            for fp in fields {
+                var p = clone_path(path[..])
+                const t = project(g, ty, fp.0, mut p)?
+                copy_walk(g, src, mut f, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        .Variant(e, v, fields) => {
+            for fp in fields {
+                var p = clone_path(path[..])
+                variant_path(g, e, v, fp.0, mut p)
+                const t = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                copy_walk(g, src, mut f, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        _ if nothing_bound(pat) => Ok(()),
+        _ => Err("a nested pattern of this kind".to_string()),
+    }
+}
+
+/// The bindings of pattern `pat` of a part of type `ty` at `path` below
+/// `acc`. A nested variant, literal or alternative needs no test here: a
+/// read of the whole scrutinee comes before every arm (both outcomes of
+/// each test are checked), so only its bindings are emitted.
 fn walk(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: Pat, take path: List[Field], mut code: List[Node]) -> Result[(), String] {
     match pat {
         .Wild => Ok(()),
@@ -132,7 +387,30 @@ fn walk(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, ty: Ty, pat: 
             }
             Ok(())
         },
-        _ => Err("a nested pattern that can fail".to_string()),
+        // A nested variant binds its payload's parts. The graph keeps no
+        // tags: a read of the whole scrutinee before the arm (a test, or
+        // the first arm's read for an exhaustive last arm) covers it.
+        .Variant(e, v, fields) => {
+            for fp in fields {
+                var p = clone_path(path[..])
+                variant_path(g, e, v, fp.0, mut p)
+                const t = g.enums[e as usize].variants[v as usize].fields[fp.0 as usize].ty
+                walk(g, src, mut f, b, acc, t, fp.1, take p, mut code)?
+            }
+            Ok(())
+        },
+        _ if nothing_bound(pat) => Ok(()),
+        _ => Err("a nested pattern of this kind".to_string()),
+    }
+}
+
+/// A literal or alternatives that bind nothing: a nested part the
+/// scrutinee's test already read, with nothing to bind.
+fn nothing_bound(p: Pat) -> bool {
+    match p {
+        .Int(_) | .Bool(_) => true,
+        .Or(_) => !binds(p) && !has_deref(p),
+        _ => false,
     }
 }
 
@@ -143,20 +421,20 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
     }
     const part = extend(acc, path[..])
     if g.ir_is_copy(src, l.ty) {
-        if !(l.ty is .Int(_) || l.ty is .Bool) {
-            return Err("a copied pattern binding that is not an integer".to_string())
-        }
         const at = code.len()
         code.push(Node.Declare(u as usize, at + 1))
-        code.push(Node.Eval(Expression.Atom(Atom.CopyInt(take part)), Sink.Store(Access.Owner(GPlace { slot: u as usize, path: List.new() }), at + 2)))
+        copy_into(mut f, shape(g, src, l.ty)?, take part, Access.Owner(GPlace { slot: u as usize, path: List.new() }), false, mut code)
         return Ok(())
     }
     if l.kind is .Var {
         return Err("a `var` binding of a non-copy part".to_string())
     }
-    const anchor = match take part {
-        .Owner(gp) => gp,
-        .Via(_, _) => return Err("a pattern binding that borrows from a borrowed parameter".to_string()),
+    if part is .Via(_, _) {
+        return alias_view(g, src, mut f, u, take part)
+    }
+    const anchor = match part {
+        .Owner(gp) => GPlace { slot: gp.slot, path: clone_path(gp.path[..]) },
+        .Via(_, _) => return Err("a pattern binding".to_string()),
     }
     var ls = List[List[Field]].new()
     leaves(shape(g, src, l.ty)?, List[Field].new()[..], mut ls)
@@ -168,7 +446,7 @@ fn bind_local(g: Globals, src: Sources, mut f: Fn, b: Body, acc: Access, u: u32,
         code.push(Node.Perform(Job.Watch(n, GPlace { slot: anchor.slot, path: clone_path(anchor.path[..]) }, clone_path(lp[..])), next))
         named.push((clone_path(lp[..]), n))
     }
-    f.views.push(View { local: u, leaves: named })
+    f.views.push(View { local: u, leaves: named, alias: owner_alias(g, src, take part, l.ty)? })
     Ok(())
 }
 
@@ -179,7 +457,14 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
         .Local(u) => u,
         _ => return Ok(None),
     }
-    for v in f.views {
+    if list_local(g, b, p) is Some(_) {
+        return Ok(Some(list_read(b, f, u, p)?))
+    }
+    // The latest binding, as in view_names.
+    var k = f.views.len()
+    while k > 0 {
+        k -= 1
+        ref v = f.views[k]
         if v.local == u {
             var ty = b.locals[u as usize].ty
             var path = List[Field].new()
@@ -193,7 +478,9 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
             }
             var jobs = List[Job].new()
             for lv in v.leaves {
-                if prefix(path[..], lv.0[..]) {
+                // A leaf under the path, or (a `ref` binding's whole
+                // place) the leaf the path is under.
+                if prefix(path[..], lv.0[..]) || prefix(lv.0[..], path[..]) {
                     jobs.push(Job.Touch(lv.1))
                 }
             }
@@ -206,10 +493,13 @@ pub fn view_reads(g: Globals, b: Body, f: Fn, p: Place) -> Result[List[Job]?, St
 /// The names that end local `u`: its leaf names if it is a borrowing
 /// binding.
 pub fn view_names(f: Fn, u: u32) -> List[usize]? {
-    for v in f.views {
-        if v.local == u {
+    // The latest binding: a closure body is lowered at each call.
+    var i = f.views.len()
+    while i > 0 {
+        i -= 1
+        if f.views[i].local == u {
             var out = List[usize].new()
-            for lv in v.leaves {
+            for lv in f.views[i].leaves {
                 out.push(lv.1)
             }
             return Some(out)
@@ -218,21 +508,114 @@ pub fn view_names(f: Fn, u: u32) -> List[usize]? {
     None
 }
 
+/// A pattern or `ref` binding `u` of part `a` of a borrowed parameter.
+/// Of a shared parameter, it stands for that part: nothing changes the
+/// part while the function runs, so no names protect it. Of a `mut`
+/// parameter, which the function itself may change, it is refused.
+fn alias_view(g: Globals, src: Sources, mut f: Fn, u: u32, take a: Access) -> Result[(), String] {
+    const n = match a {
+        .Via(n, _) => n,
+        _ => return Err("a binding of an owned place".to_string()),
+    }
+    ref p = g.sigs[f.i].params[n]
+    if !(p.mode is .Borrow) {
+        return Err("a pattern or `ref` binding that borrows from a `mut` parameter".to_string())
+    }
+    const whole = shape(g, src, p.ty)?
+    var path = List[Field].new()
+    if a is .Via(_, q) {
+        path = clone_path(q[..])
+    }
+    const part = subtree(whole, path[..])
+    f.views.push(View { local: u, leaves: List.new(), alias: Some((a, part)) })
+    Ok(())
+}
+
+/// The part of shape `t` at `path`, or the leaf the path goes into.
+fn subtree(t: Tree[()], path: [Field]) -> Tree[()] {
+    var at = clone_ty(t)
+    for x in path {
+        const next = match at {
+            .Record(l, r) => if x is .Fst { clone_ty(l.get()) } else { clone_ty(r.get()) },
+            _ => return at,
+        }
+        at = next
+    }
+    at
+}
+
+/// The alias of a binding of `part` of an owned place, of type `ty`: its
+/// names protect the part while the binding lives, and a shared use of
+/// the binding is a use of the part. The part may be a temporary's, whose
+/// storage the source ends with the arm or statement, sooner than the
+/// graph's slot, so no view of it may be stored (og_views.viewed).
+fn owner_alias(g: Globals, src: Sources, take part: Access, ty: Ty) -> Result[(Access, Tree[()])?, String] {
+    Ok(Some((part, shape(g, src, ty)?)))
+}
+
+/// `ref u = p`: one shared name anchored at the place; a shared use of
+/// `u` is a use of the place (owner_alias), never a write, `mut` lend or
+/// move (og_frozen.unfrozen).
+pub fn ref_bind(g: Globals, src: Sources, mut f: Fn, b: Body, u: u32, p: Place, mut code: List[Node]) -> Result[(), String] {
+    if b.locals[u as usize].kind is .Ref(true) {
+        return Err("a `mut ref` binding".to_string())
+    }
+    var (acc, ty) = faccess(g, src, f, b, p)?
+    if acc is .Via(_, _) {
+        return alias_view(g, src, mut f, u, take acc)
+    }
+    const anchor = match take acc {
+        .Owner(gp) => gp,
+        .Via(_, _) => return Err("a `ref` binding".to_string()),
+    }
+    const n = f.next_name
+    f.next_name += 1
+    const next = code.len() + 1
+    const part = Access.Owner(GPlace { slot: anchor.slot, path: clone_path(anchor.path[..]) })
+    code.push(Node.Perform(Job.Watch(n, anchor, List.new()), next))
+    var named = List[(List[Field], usize)].new()
+    named.push((List.new(), n))
+    f.views.push(View { local: u, leaves: named, alias: owner_alias(g, src, take part, ty)? })
+    Ok(())
+}
+
 /// Ends every name the pattern of `bind` bound.
 pub fn end_pattern(g: Globals, b: Body, f: Fn, bind: Binding, mut code: List[Node]) {
+    const none = List[u32].new()
+    end_unused(g, b, f, bind, none[..], mut code)
+}
+
+/// Ends the names of each local `bind` binds that is not in `used`: at
+/// the start of the code the binding is in scope for, a local it never
+/// uses is dead (its region still ends it again, which is harmless).
+/// `og_live` does not look into the indices of assigned or `ref` places;
+/// a pattern binding cannot be read there, as an index must be inert
+/// (og_frozen.inert_part) or query the place's own root, which `og_live`
+/// counts, so it is not missed.
+pub fn end_unused(g: Globals, b: Body, f: Fn, bind: Binding, used: [u32], mut code: List[Node]) {
     var locals = List[u32].new()
     const at = match bind {
         .Plain => return,
         .Is(c) => c,
-        .Arm(m, _) => m,
+        .Arm(m, _) | .Alt(m, _, _) => m,
     }
     ref x = b.exprs.get(at)
     match x.kind {
         .Is(_, pat, _) => pattern_locals(pat, mut locals),
-        .Match(_, arms, _) => if bind is .Arm(_, k) { pattern_locals(arms[k].pat, mut locals) },
+        // Every alternative binds the same locals.
+        .Match(_, arms, _) => match bind {
+            .Arm(_, k) | .Alt(_, k, _) => pattern_locals(arms[k].pat, mut locals),
+            _ => {},
+        },
         _ => {},
     }
+    var done = List[u32].new()
     for u in locals {
+        // Alternatives name the same local once each.
+        if done.contains(u) || used.contains(u) {
+            continue
+        }
+        done.push(u)
         if view_names(f, u) is Some(ns) {
             for n in ns {
                 const next = code.len() + 1
@@ -248,6 +631,55 @@ fn pattern_locals(p: Pat, mut out: List[u32]) {
         .Tuple(ps) | .Or(ps) => for x in ps { pattern_locals(x, mut out) },
         .Struct(_, fs) | .Variant(_, _, fs) => for x in fs { pattern_locals(x.1, mut out) },
         _ => {},
+    }
+}
+
+/// Whether `p` holds a dereference pattern, whose bindings
+/// `pattern_locals` does not follow.
+/// Whether pattern `p` binds with a subpattern (`a @ b`).
+fn has_at(p: Pat) -> bool {
+    match p {
+        .Bind(_, sub) => sub is Some(_),
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if has_at(x) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for x in fs {
+                if has_at(x.1) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn has_deref(p: Pat) -> bool {
+    match p {
+        .Deref(_) => true,
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if has_deref(x) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for x in fs {
+                if has_deref(x.1) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
     }
 }
 
@@ -271,7 +703,59 @@ fn clone_path(p: [Field]) -> List[Field] {
     out
 }
 
-fn extend(acc: Access, fs: [Field]) -> Access {
+/// Copies the copy value at `from`, of shape `t`, to `to`: a single leaf
+/// by a read, a value with parts by lending the whole of it to a stand-in
+/// that returns a copy, so the copy reads every part, including parts
+/// with no integer in them, before anything is stored. `collapsed`: `from`
+/// is the list, array or box an element of it stands for, a leaf.
+pub fn copy_into(mut f: Fn, t: Tree[()], take from: Access, take to: Access, collapsed: bool, mut code: List[Node]) {
+    const next = code.len() + 1
+    if t is .Int(_) {
+        code.push(Node.Eval(Expression.Atom(Atom.CopyInt(from)), Sink.Store(to, next)))
+        return
+    }
+    code.push(Node.Eval(copy_value(mut f, t, take from, collapsed), Sink.Store(to, next)))
+}
+
+/// A read of a struct, enum or tuple of copy type `ty` at `from`: a copy
+/// by a stand-in lending the whole place, which checks every part. A view
+/// copied this way would lose what it views, so scoped types are refused.
+pub fn copy_read(g: Globals, src: Sources, mut f: Fn, ty: Ty, take from: Access, collapsed: bool) -> Result[Expression, String] {
+    if g.is_scoped_in(src, ty) {
+        return Err("a copy of a value that is not a scalar".to_string())
+    }
+    Ok(copy_value(mut f, shape(g, src, ty)?, take from, collapsed))
+}
+
+/// A copy of shape `t` of the whole place `from`, by a stand-in lending
+/// it: of shape `t` too, or, `collapsed`, the leaf an element stands for.
+pub fn copy_value(mut f: Fn, t: Tree[()], take from: Access, collapsed: bool) -> Expression {
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, if collapsed { Tree.Int(()) } else { clone_ty(t) }))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(clone_ty(t)), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.Lend(from))
+    Expression.Call(k, args)
+}
+
+/// The value an element of shape `t` in temporary `slot` stores into the
+/// leaf its list, array or box stands for (`og_frozen.collapses`): the
+/// temporary itself if it is an integer leaf, else a stand-in consuming
+/// it.
+pub fn leaf_value(mut f: Fn, t: Tree[()], slot: usize) -> Expression {
+    const from = GPlace { slot, path: List.new() }
+    if t is .Int(_) {
+        return Expression.Atom(Atom.Move(from))
+    }
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByTake, clone_ty(t)))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.TakeMove(from))
+    Expression.Call(k, args)
+}
+
+pub fn extend(acc: Access, fs: [Field]) -> Access {
     match acc {
         .Owner(gp) => {
             var path = clone_path(gp.path[..])
@@ -290,6 +774,35 @@ fn extend(acc: Access, fs: [Field]) -> Access {
     }
 }
 
+/// The number of alternatives of `p` when they must be lowered as arms
+/// of their own (og_flow.alt_arms): variants without dereferences that
+/// bind a part or_copies cannot copy (one that is not a copy, or is held
+/// as a view), which each alternative finds at a different place. Zero
+/// otherwise.
+pub fn split_alternatives(g: Globals, src: Sources, b: Body, p: Pat) -> usize {
+    if !(p is .Or(_)) || has_deref(p) {
+        return 0
+    }
+    var n: usize = 0
+    if p is .Or(ps) {
+        for q in ps {
+            if !(q is .Variant(_, _, _)) {
+                return 0
+            }
+            n += 1
+        }
+    }
+    var us = List[u32].new()
+    pattern_locals(p, mut us)
+    for u in us {
+        ref l = b.locals[u as usize]
+        if !g.ir_is_copy(src, l.ty) || g.is_scoped_in(src, l.ty) || l.kind is .Ref(_) || l.kind is .Param(_) {
+            return n
+        }
+    }
+    0
+}
+
 /// Whether pattern `p` binds a name.
 pub fn binds(p: Pat) -> bool {
     var locals = List[u32].new()
@@ -305,6 +818,15 @@ pub enum ArmKind {
     Variant,
 }
 
+fn literals(ps: [Pat]) -> bool {
+    for q in ps {
+        if !(q is .Int(_) || q is .Bool(_) || q is .Str(_)) {
+            return false
+        }
+    }
+    true
+}
+
 pub fn arm_kind(p: Pat) -> Result[ArmKind, String] {
     match p {
         .Wild => Ok(ArmKind.Always),
@@ -315,7 +837,29 @@ pub fn arm_kind(p: Pat) -> Result[ArmKind, String] {
             }
             Ok(ArmKind.Literal(Tree.Int(w.to_bits() as! i64)))
         },
+        // A `str` literal: the test lends the scrutinee and takes the
+        // literal, which views static text and owns nothing.
+        .Str(_) => Ok(ArmKind.Literal(Tree.Int(0))),
         .Variant(_, _, _) => Ok(ArmKind.Variant),
+        // Alternatives of variants: the arm is decided by the same read of
+        // the scrutinee as one variant. Their bindings are copies
+        // (or_copies) or refused there.
+        .Or(ps) => {
+            // Alternatives of literals: one test, as the graph checks both
+            // outcomes of a test whatever its value.
+            if literals(ps[..]) {
+                for q in ps {
+                    const _ = arm_kind(q)?
+                }
+                return Ok(ArmKind.Literal(Tree.Int(0)))
+            }
+            for q in ps {
+                if !(q is .Variant(_, _, _)) || has_deref(q) {
+                    return Err("an alternative pattern other than variants binding nothing".to_string())
+                }
+            }
+            Ok(ArmKind.Variant)
+        },
         _ => Err("this kind of pattern".to_string()),
     }
 }

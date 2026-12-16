@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgStrParam.v: a `str`
+// parameter is a borrowed parameter, and the caller lends the place the
+// argument views: the literal slot, `x` for `x.as_str()`, or the place a
+// `const` name views. The candidate and Rocq's validate10 accept it.
+fn shout(s: str, n: i64) -> i64 {
+    println("{s}")
+    s.len() as! i64 + n
+}
+
+fn main() {
+    var x = "abc".to_string()
+    const v = "lit"
+    println("{shout(v, 1)}")
+    println("{shout(x.as_str(), 2)}")
+    const n = shout("q", 3)
+    println("{n}")
+    x.push_str("d")
+    println("{shout(x.as_str(), 4)}")
+}

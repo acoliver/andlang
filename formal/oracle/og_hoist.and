@@ -1,0 +1,43 @@
+// `andlang og` lowers this into formal/theories/OgHoist.v: a computed
+// value lent, or a built value moved, after a shared argument and a `mut`
+// one, computed first since nothing it runs reaches the `mut` argument
+// (the shared one is held while it runs). stage0, the self-hosted
+// compiler, the candidate and Rocq's validate10 accept it.
+struct Item { n: i64, name: String }
+
+fn size(xs: List[Item]) -> i64 {
+    xs.len() as! i64
+}
+
+fn grown(mut xs: List[i64]) -> List[i64] {
+    xs.push(1)
+    var r = List[i64].new()
+    r.push(xs.len() as! i64)
+    r
+}
+
+fn put(g: i64, mut out: List[i64], n: i64) {
+    out.push(g + n)
+}
+
+fn put_list(g: i64, mut out: List[i64], n: List[i64]) {
+    out.push(g + n[0])
+}
+
+fn record(g: i64, mut out: List[Item], take it: Item) {
+    out.push(Item { n: g + it.n, name: it.name })
+}
+
+fn main() {
+    var out = List[i64].new()
+    var items = List[Item].new()
+    var src = List[i64].new()
+    items.push(Item { n: 2, name: "a".to_string() })
+    const g = 1
+    put(g, mut out, size(items))
+    put_list(g, mut out, grown(mut src))
+    var kept = List[Item].new()
+    record(g, mut kept, Item { n: size(items), name: "b".to_string() })
+    const k = kept[0].n
+    println("{out[0]} {out[1]} {k}")
+}

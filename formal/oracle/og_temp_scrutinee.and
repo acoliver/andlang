@@ -1,0 +1,33 @@
+// `andlang og` lowers this into formal/theories/OgTempScrutinee.v: each
+// `match` or `is` on a call result or a `take` stores it to a temporary
+// first, then tests and binds that. The candidate and Rocq's validate10
+// accept it.
+enum Shape { Dot, Named(String), Pair(i64, i64) }
+
+fn make(k: i64) -> Shape {
+    if k > 2 {
+        return Shape.Named("big".to_string())
+    }
+    Shape.Pair(k, k)
+}
+
+fn size(k: i64) -> i64 {
+    match make(k) {
+        .Dot => 0,
+        .Named(_) => 1,
+        .Pair(a, b) => a + b,
+    }
+}
+
+fn main() {
+    var t = size(3)
+    if make(1) is .Pair(a, _) {
+        t += a
+    }
+    const s = Shape.Dot
+    match take s {
+        .Dot => { t += 1 },
+        _ => {},
+    }
+    println("{t}")
+}

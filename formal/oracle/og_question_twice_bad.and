@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgQuestionTwiceBad.v: `r?`
+// consumes all of `r`, as the source does, so a second `r?` moves a value
+// already moved. The candidate and Rocq's validate10 reject the second
+// move.
+fn parse(s: String) -> Result[i64, String] {
+    if s.len() > 0 { Ok(s.len() as! i64) } else { Err("empty".to_string()) }
+}
+
+fn total(take a: String, take b: String) -> Result[i64, String] {
+    const x = parse(a)?
+    var r = parse(b)
+    const y = r?
+    const z = r?
+    Ok(x + y + z)
+}
+
+fn main() {
+    match total("ab".to_string(), "c".to_string()) {
+        Ok(n) => println("{n}"),
+        Err(e) => println(e),
+    }
+}

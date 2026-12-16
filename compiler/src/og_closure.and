@@ -27,10 +27,24 @@ import self.og_graph.{Tree, Atom, Expression, Sink, Node, Job, Access, Mode, Bou
 import self.og_types.{access}
 import self.og_facts.{clone_access}
 import self.og_live.{is_name}
+import self.og_frozen.{faccess}
 import self.og_lower.{Fn, Clo, lends_params}
 import self.og_values.{literal_value}
 import self.og_views.{bare}
 import self.og_flow.{Dest, deliver}
+
+/// Whether closure local `c` is called somewhere in the body.
+fn called(b: Body, c: u32) -> bool {
+    for (_, x) in b.exprs {
+        if x.kind is .CallValue(callee, _) {
+            ref cx = b.exprs.get(callee)
+            if cx.kind is .Local(u) && u == c {
+                return true
+            }
+        }
+    }
+    false
+}
 
 /// `const c = closure`: one name per capture.
 pub fn closure_def(g: Globals, src: Sources, mut f: Fn, b: Body, c: u32, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
@@ -51,6 +65,11 @@ pub fn closure_def(g: Globals, src: Sources, mut f: Fn, b: Body, c: u32, e: Id[E
     }
     if returns(b, body) {
         return Err("a `return` in a closure".to_string())
+    }
+    // Its body is lowered where it is called; the source checks it where
+    // it is defined.
+    if !called(b, c) {
+        return Err("a closure that is never called".to_string())
     }
     for p in params {
         ref l = b.locals[p as usize]
@@ -80,7 +99,7 @@ pub fn closure_def(g: Globals, src: Sources, mut f: Fn, b: Body, c: u32, e: Id[E
 /// The owner place of local `u`, which must not be a borrowed parameter.
 fn owner(g: Globals, src: Sources, f: Fn, b: Body, u: u32) -> Result[GPlace, String] {
     var p = Place { root: Root.Local(u), path: List.new() }
-    var (a, _) = access(g, src, f.i, b, p)?
+    var (a, _) = faccess(g, src, f, b, p)?
     match take a {
         .Owner(gp) => Ok(gp),
         .Via(_, _) => Err("a closure capturing a borrowed parameter".to_string()),
@@ -180,7 +199,11 @@ pub fn call_closure(g: Globals, src: Sources, mut f: Fn, b: Body, callee: Id[Exp
     code.push(Node.Open(Boundary.Block, first))
     store_params(mut f, k, mut code)
     const body = f.closures[k].body
-    const _ = deliver(g, src, mut f, b, take d, body, mut code)?
+    // Its cleanup after the body, and the caller's code, would not be
+    // reached.
+    if deliver(g, src, mut f, b, take d, body, mut code)? {
+        return Err("a closure whose body never completes".to_string())
+    }
     const at = code.len()
     code.push(Node.FallTo(at + 1))
     for _ in 0..held {
@@ -211,7 +234,7 @@ fn lend_arguments(g: Globals, src: Sources, mut f: Fn, b: Body, k: usize, args: 
             _ => return Err("a closure argument that is not borrowed".to_string()),
         }
         if place_in(b, e) is Some(p) {
-            const (acc, _) = access(g, src, f.i, b, p)?
+            const (acc, _) = faccess(g, src, f, b, p)?
             const next = code.len() + 1
             code.push(Node.Borrow(Mode.Shared, clone_access(acc), next))
             held += 1

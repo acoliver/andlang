@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgLogicBad.v: the `if`
+// block prints `w` after `wipe(mut s)` cleared `s` in the condition. The
+// candidate and Rocq's validate10 reject the call.
+fn shout(s: str) -> bool {
+    s.len() > 1
+}
+
+fn wipe(mut s: String) -> bool {
+    s.clear()
+    true
+}
+
+fn main() {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    if shout(w) && wipe(mut s) {
+        println(w)
+    }
+}

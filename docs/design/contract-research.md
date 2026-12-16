@@ -74,6 +74,18 @@ The [protocol design](protocols.md) combines these techniques. The [18 protocol 
 | G7 | [SPARK package contracts](https://docs.adacore.com/spark2014-docs/html/ug/en/source/package_contracts.html) | Publish abstract state, initialization and dependencies. Keep the representation relation local and checked. Replace a free list without invalidating consumers of the abstract state. |
 | G8 | [Dafny reference](https://dafny.org/dafny/DafnyRef/DafnyRef), [module exports](https://dafny.org/latest/OnlineTutorial/Modules) | Support predicate-constrained values, structured calculations, module refinement, private definitions and explicit reveals. Test a caller that can prove its goal only by depending on a private implementation detail. |
 
+## H. Proof maintenance
+
+[Zean 0.2.2](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0)
+is an implementation reference for the proposed
+[edit comparison](../evals/proof-maintenance.md). Replay Andlang evidence in Rocq.
+
+| ID | Source | Question and negative control |
+|---|---|---|
+| H1 | [Checked bindings](https://github.com/okcontract/zean/blob/786dc6bf87afe55f49877adf85d7b6c834c107a0/docs/verification.md#checked-local-bindings) | Does an unchanged proof survive renumbering and reject an ambiguous match? |
+| H2 | [Correspondence](https://github.com/okcontract/zean/blob/786dc6bf87afe55f49877adf85d7b6c834c107a0/docs/architecture.md) | Can a fresh export with swapped successors pass? State which capture and source facts remain trusted. |
+| H3 | [Proof cost](https://github.com/okcontract/zean/blob/786dc6bf87afe55f49877adf85d7b6c834c107a0/docs/automation-measurements.md) | Hold the contract and model fixed when comparing automation. Confirm that each variant still rejects a bad write. |
+
 ## Evaluation practice
 
 For each adopted technique record the exact source version, theorem used, applicability conditions, independent replay route, unsupported constructs, negative fixture and cost on real Andlang code. A paper, third-party verifier success, bounded exploration or benchmark is evidence about feasibility. Only D023-compatible replay earns an unconditional checked label within the declared model. See the [solver examples](contract-examples.smt2) for small discriminating queries.

@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgIsChainBad.v: `s` borrows
+// from `it`, and the next conjunct lends `it` `mut` while the block still
+// prints `s`. The candidate and Rocq's validate10 reject the call. stage0
+// accepts it (#210).
+enum Item { Text(String), Gone }
+
+fn wipe(mut it: Item) -> bool {
+    it = Item.Gone
+    true
+}
+
+fn main() {
+    var it = Item.Text("abc".to_string())
+    if it is .Text(s) && wipe(mut it) {
+        println("{s}")
+    }
+}

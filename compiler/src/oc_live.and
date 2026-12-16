@@ -1,0 +1,212 @@
+// When each view name ends (oc_view), from liveness over the MIR's
+// control-flow graph. A name is live where a later touch or alias may
+// still read it. It ends after the operation where it stops being live,
+// before a jump that leaves it dead at every target, and at the start of
+// a block it is dead in but some predecessor left it live. Ending a name
+// no path bound is harmless (the graph forgets it again), and a name kept
+// longer than it is live only rejects more.
+
+import self.oc_mir.{Op, Dest}
+
+/// One operation's part in the analysis: its successors, the names it
+/// reads and the name it binds.
+struct Step {
+    succs: List[usize]
+    uses: List[usize]
+    def: usize?
+}
+
+/// `ops` with the names among `count` locals ended where they die.
+pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
+    var any = false
+    for op in ops {
+        if op is .Watch(_, _) || op is .Alias(_, _) || op is .WatchMut(_, _) {
+            any = true
+        }
+    }
+    if !any {
+        return ops
+    }
+    const steps = analyse(ops)
+    const live = live_in(steps[..], count)
+    var writer = no_names(count)
+    for op in ops {
+        if op is .WatchMut(n, _) {
+            writer[n] = true
+        }
+    }
+    var out = List[Op].new()
+    var rest = take ops
+    var i = 0
+    while !rest.is_empty() {
+        const op = rest.remove(0)
+        const after = union_of(steps[i].succs[..], live[..], count)
+        if op is .Label(_) {
+            out.push(take op)
+            const before = preds_out(i, steps[..], live[..], count)
+            ends(mut out, before[..], live[i][..], writer[..])
+        } else if is_jump(op) {
+            ends(mut out, live[i][..], after[..], writer[..])
+            out.push(take op)
+        } else {
+            var before = clone_bits(live[i][..])
+            if steps[i].def is Some(d) {
+                before[d] = true
+            }
+            // A writer released here, by a closure call, already ends.
+            if op is .EndMut(n) {
+                before[n] = false
+            }
+            out.push(take op)
+            ends(mut out, before[..], after[..], writer[..])
+        }
+        i += 1
+    }
+    out
+}
+
+/// Whether `op` transfers control other than to the next operation.
+fn is_jump(op: Op) -> bool {
+    match op {
+        .Fall(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
+        .Assign(d, _) => d is .Return,
+        .ReturnView(_, _) => true,
+        _ => false,
+    }
+}
+
+fn analyse(ops: List[Op]) -> List[Step] {
+    var at = List[usize].new()
+    for i in 0..ops.len() {
+        if ops[i] is .Label(l) {
+            while at.len() <= l {
+                at.push(0)
+            }
+            at[l] = i
+        }
+    }
+    var steps = List[Step].new()
+    for i in 0..ops.len() {
+        var succs = List[usize].new()
+        var uses = List[usize].new()
+        var def: usize? = None
+        match ops[i] {
+            .Fall(l) | .Again(l) | .Break(l) => succs.push(at[l]),
+            .Branch(_, y, n) => {
+                succs.push(at[y])
+                succs.push(at[n])
+            },
+            .Assign(d, _) => if !(d is .Return) && i + 1 < ops.len() {
+                succs.push(i + 1)
+            },
+            .ReturnView(_, _) => {},
+            .Watch(n, _) | .WatchMut(n, _) => {
+                def = Some(n)
+                succs.push(i + 1)
+            },
+            .Alias(n, m) => {
+                def = Some(n)
+                uses.push(m)
+                succs.push(i + 1)
+            },
+            .Touch(n) | .Use(n) | .EndMut(n) => {
+                uses.push(n)
+                succs.push(i + 1)
+            },
+            _ => if i + 1 < ops.len() {
+                succs.push(i + 1)
+            },
+        }
+        steps.push(Step { succs, uses, def })
+    }
+    steps
+}
+
+/// The names live before each operation, to a fixed point.
+fn live_in(steps: [Step], count: usize) -> List[List[bool]] {
+    var live = List[List[bool]].new()
+    for _ in 0..steps.len() {
+        live.push(no_names(count))
+    }
+    var changed = true
+    while changed {
+        changed = false
+        var i = steps.len()
+        while i > 0 {
+            i -= 1
+            var now = union_of(steps[i].succs[..], live[..], count)
+            if steps[i].def is Some(d) {
+                now[d] = false
+            }
+            for u in steps[i].uses {
+                now[u] = true
+            }
+            for k in 0..count {
+                if now[k] && !live[i][k] {
+                    live[i][k] = true
+                    changed = true
+                }
+            }
+        }
+    }
+    live
+}
+
+fn no_names(count: usize) -> List[bool] {
+    var bits = List[bool].new()
+    for _ in 0..count {
+        bits.push(false)
+    }
+    bits
+}
+
+fn clone_bits(bits: [bool]) -> List[bool] {
+    var out = List[bool].new()
+    for x in bits {
+        out.push(x)
+    }
+    out
+}
+
+fn union_of(succs: [usize], live: [List[bool]], count: usize) -> List[bool] {
+    var bits = no_names(count)
+    for s in succs {
+        for k in 0..count {
+            if live[s][k] {
+                bits[k] = true
+            }
+        }
+    }
+    bits
+}
+
+/// The names live after some predecessor of operation `i`.
+fn preds_out(i: usize, steps: [Step], live: [List[bool]], count: usize) -> List[bool] {
+    var bits = no_names(count)
+    for p in 0..steps.len() {
+        var into = false
+        for s in steps[p].succs {
+            if s == i {
+                into = true
+            }
+        }
+        if into {
+            const out = union_of(steps[p].succs[..], live, count)
+            for k in 0..count {
+                if out[k] {
+                    bits[k] = true
+                }
+            }
+        }
+    }
+    bits
+}
+
+/// An `End` for each name in `before` not in `after`.
+fn ends(mut out: List[Op], before: [bool], after: [bool], writer: [bool]) {
+    for k in 0..before.len() {
+        if before[k] && !after[k] {
+            out.push(if writer[k] { Op.EndMut(k) } else { Op.End(k) })
+        }
+    }
+}

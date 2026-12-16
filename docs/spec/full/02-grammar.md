@@ -556,3 +556,40 @@ chained comparison (E0202).
 - The stage0 parser and the self-hosted parser are tested against the same
   corpus: every corpus file must be accepted or rejected by all parsers
   alike.
+
+## 2.15 Proposed extensions for #170 (inactive)
+
+This is a review grammar for the [staged proposal](../../design/albite.md).
+It does not extend the bootstrap profile or reserve any identifiers.
+On adoption, add `constant_assertion` and `proof_item` as alternatives to
+`item_kind`, and `region_stmt` to `statement`. Limit constant assertions
+to module scope initially. Use the existing attribute production for
+`@tailrec`, existing generic parameters for constant dimensions and
+existing clauses for refined values.
+
+```ebnf
+constant_assertion = "comptime" "assert" "(" expr ")" END ;
+proof_item         = "proof" "fn" identifier "(" [ param_list ] ")"
+                     { proof_pre } proof_post { proof_post } proof_block ;
+proof_pre          = "requires" cond_expr ;
+proof_post         = "ensures" cond_expr ;
+proof_block        = "{" proof_step { proof_step } "}" ;
+proof_step         = ( "exact" | "apply" | "rewrite" | "witness" ) expr END
+                   | ( "cases" | "induction" ) identifier END
+                   | "simp" "(" [ path { "," path } ] ")" END
+                   | ( "compute" | "ring" | "omega" ) END ;
+region_stmt        = "region" identifier block ;
+```
+
+`proof` is already reserved. Treat tactic names contextually only at the
+start of a step. Steps consume the first pending goal and prepend new
+goals in declaration order. Require an empty goal list at the closing brace.
+Only immutable value parameters are eligible. Proof calls have no
+executable result. Recognize `region` only in the statement prefix
+`region identifier {` and `assert` only after item-level `comptime` here.
+Keep `region(x)`, `comptime fn` and `comptime { ... }` unchanged.
+
+At activation add positive, malformed and identifier-collision cases to
+both compiler parsers, tree-sitter, formatter and diagnostics in one change.
+Include empty proof bodies, missing postconditions, unknown tactics,
+semicolon and newline endings, nested regions and raw identifiers.

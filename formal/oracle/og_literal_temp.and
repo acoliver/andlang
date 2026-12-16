@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgLiteralTemp.v: unit and
+// literal variants and a struct of literals lent after a `mut` argument,
+// each stored to a temporary before the call. The candidate and Rocq's
+// validate10 accept it.
+enum Rule { Place, Read, Write(i64) }
+
+struct Pair { a: i64, b: i64 }
+
+fn emit(mut out: List[i64], n: i64, r: Rule) {
+    var k = n
+    if r is .Read {
+        k += 1
+    }
+    out.push(k)
+}
+
+fn sum(mut out: List[i64], p: Pair) {
+    const t = p.a + p.b
+    out.push(t)
+}
+
+fn main() {
+    var out = List[i64].new()
+    emit(mut out, 1, Rule.Place)
+    emit(mut out, 2, Rule.Write(5))
+    sum(mut out, Pair { a: 3, b: 4 })
+    println("{out.len()} {out[0]} {out[1]} {out[2]}")
+}

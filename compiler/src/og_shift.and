@@ -1,0 +1,89 @@
+// Renumbering grant names under child loans, in the ownership graph
+// lowering (og_lower). A `Borrow` node extends the lexical grants with a
+// fresh name that comes first, so under `k` child loans the grant a
+// `Via n` named before them is `Via (n + k)` ([CallGraph] `extend`). The
+// lowering names grants as if no child loan were open; `og_views.close`
+// renumbers each node emitted after a child loan by the loans opened
+// before it, before ending them. A node whose grant names it cannot
+// renumber is refused.
+import self.og_graph.{Access, Atom, Expression, Argument, Sink, Job, Node}
+
+/// `n` renumbered past `k` child loans: None if it names something other
+/// than grants that it cannot follow. Every `Via` index is shifted, so a
+/// caller must not shift a node naming a grant made inside the region
+/// (a view call's `BindView`, og_viewret, is refused where that could be).
+pub fn shift_node(take n: Node, k: usize) -> Node? {
+    match take n {
+        .Eval(e, s) => Some(Node.Eval(shift_expr(take e, k), shift_sink(take s, k)?)),
+        .Borrow(m, a, next) => Some(Node.Borrow(m, shift_access(take a, k), next)),
+        .Perform(j, next) => Some(Node.Perform(shift_job(take j, k), next)),
+        .Defer(js, next) => {
+            var rest = js
+            var out = List[Job].new()
+            while !rest.is_empty() {
+                out.push(shift_job(rest.remove(0), k))
+            }
+            Some(Node.Defer(out, next))
+        },
+        .ReadMut(x, s) => Some(Node.ReadMut(x, shift_sink(take s, k)?)),
+        .ReadNamed(x, s) => Some(Node.ReadNamed(x, shift_sink(take s, k)?)),
+        .Open(bd, next) => Some(Node.Open(bd, next)),
+        .EndChild(next) => Some(Node.EndChild(next)),
+        .Declare(s, next) => Some(Node.Declare(s, next)),
+        .FallTo(next) => Some(Node.FallTo(next)),
+        .Continue => Some(Node.Continue),
+        _ => None,
+    }
+}
+
+fn shift_access(take a: Access, k: usize) -> Access {
+    match take a {
+        .Via(n, fs) => Access.Via(n + k, fs),
+        .Owner(p) => Access.Owner(p),
+    }
+}
+
+fn shift_atom(take a: Atom, k: usize) -> Atom {
+    match take a {
+        .CopyInt(acc) => Atom.CopyInt(shift_access(take acc, k)),
+        other => other,
+    }
+}
+
+fn shift_expr(take e: Expression, k: usize) -> Expression {
+    match take e {
+        .Atom(a) => Expression.Atom(shift_atom(take a, k)),
+        .Call(c, args) => {
+            var rest = args
+            var out = List[Argument].new()
+            while !rest.is_empty() {
+                out.push(shift_arg(rest.remove(0), k))
+            }
+            Expression.Call(c, out)
+        },
+    }
+}
+
+fn shift_arg(take a: Argument, k: usize) -> Argument {
+    match take a {
+        .Lend(acc) => Argument.Lend(shift_access(take acc, k)),
+        .TakeExpr(e) => Argument.TakeExpr(shift_expr(take e, k)),
+        other => other,
+    }
+}
+
+fn shift_sink(take s: Sink, k: usize) -> Sink? {
+    match take s {
+        .Store(a, next) => Some(Sink.Store(shift_access(take a, k), next)),
+        .Carry(_, _, _) => None,
+        other => Some(other),
+    }
+}
+
+fn shift_job(take j: Job, k: usize) -> Job {
+    match take j {
+        .Inspect(a) => Job.Inspect(shift_atom(take a, k)),
+        .Assign(acc, a) => Job.Assign(shift_access(take acc, k), shift_atom(take a, k)),
+        other => other,
+    }
+}

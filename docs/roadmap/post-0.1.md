@@ -9,10 +9,33 @@ The **proposed array work** below belongs to
 named feature. An unproved extension stays unavailable without moving
 the already approved gates. Experiments do not gate a release.
 
+## Proposed refinement work across milestones
+
+[Shared rules and acceptance cases](../design/refinements.md) for
+[#177](https://github.com/acoliver/andlang/issues/177). Each row belongs
+to the existing milestone owner and depends on evidence for the named
+feature. A failed prototype does not delay ownership soundness.
+
+| Earliest | Work to review |
+|---|---|
+| v0.2 | Exercise finite transfer rules independently. Reconcile existing optional layout (#178) and error propagation (#179) promises. Trial a scoped nonempty view (#181). |
+| v0.3 | Remaining variants on stable locals (#180), checked nonempty library API and declared interface dependencies before D022 freezes. |
+| v0.4 | Check representation, drops and residual bounds sites in LLVM lowering. Preserve fallback behavior. |
+| v0.5 | Use validated minimum lengths and equal lengths in #128 and #135. Compare to explicit checks, including stale descriptors. |
+| v0.6 | Evaluate tuple-shaped callback signatures with Fn, including parameter modes and return origins. Review variance at D025 boundaries. Reuse §13 reflection for derives. |
+| v0.7 | Review restricted predicates with #170 and outcome-sensitive facts with D028. Keep proof search optional. |
+| v0.8–0.9 | Validate cross-package claims, foreign reentry, non-exhaustive enums, same-layout generic sharing and private edit cost before promotion. |
+
 ## v0.2: safety complete and tooling basics
 
 The detailed plan, with acceptance evidence and the decisions that come
 first, is [`v0.2-plan.md`](v0.2-plan.md) (approved 2026-12-06).
+
+**Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
+The [Albite comparison and milestone deltas](../design/albite.md) keep
+0.2 limited to independent tooling and region design. They leave the
+approved gates and ordering intact. Earlier constant evaluation and
+const parameters are experiments pending cost measurements.
 
 The formal work of every milestone below, and what each owes to the
 requirements of [#11](https://github.com/acoliver/andlang/issues/11), is
@@ -59,6 +82,10 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - The panic-containment design (opt-in boundaries, D010 abort by default)
   settled before v0.4 fixes the ABI.
 - Compile-speed targets enforced in CI.
+- Executable Core lowered from the ownership MIR
+  ([one ownership MIR](../design/ownership-migration.md#one-ownership-mir-2026-12-15)),
+  so execution and ownership share one ordered operation list. The ownership
+  facts then travel with the operations into the backends.
 - **Proposed in #135.** Before freezing interfaces, review the
   [milestone schedule](goose.md) for validated positions and performance
   summaries. Keep the initial library change separate from v0.4 code

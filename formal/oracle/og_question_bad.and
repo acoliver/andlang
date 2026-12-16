@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgQuestionBad.v: `r?` moves
+// `r` while the closure `reset` still holds it `mut`. The candidate and
+// Rocq's validate10 reject the move.
+fn get() -> Result[i64, String] {
+    var r: Result[i64, String] = Ok(1)
+    var reset = () => { r = Ok(2) }
+    const n = r?
+    reset()
+    Ok(n)
+}
+
+fn main() {
+    match get() {
+        Ok(n) => println("{n}"),
+        Err(e) => println(e),
+    }
+}

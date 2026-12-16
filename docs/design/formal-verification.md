@@ -53,6 +53,29 @@ below are proposals, not results.
   artifact for each. Containment, unsafe and foreign interfaces get explicit effects and trust
   boundaries, not implied coverage.
 
+### Runtime cost of verification
+
+Run verification during an explicitly requested build or offline against
+saved artifacts bound to the exact build. Keep proof search, replay,
+certificates and ghost state outside the shipped program. A missing proof
+leaves the claim open or fails a build that requires it. Never substitute
+runtime monitoring for an unresolved obligation.
+
+Reuse type information and tests the program already performs only at
+zero incremental runtime cost. For example, an existing successful
+nonempty test establishes a length bound. Verification must introduce
+no second test, saved length, witness field, allocation or extra copy.
+Even a single extra comparison costs something.
+
+Select executable assertions and [contract modes][spec-contract] independently.
+Ordinary bounds checks and validation of external inputs retain their own
+semantics. Requesting verification never enables additional checks.
+For a fixed target, profile and contract mode, compare emitted code and
+data layouts with verification off and on. Require identical executable
+output after removing build identifiers and debug information, unless a
+separately validated optimization removes work. Offline replay leaves
+the submitted artifact unchanged.
+
 ## 1. Baseline and semantics
 
 ### 1.1 What exists today
@@ -696,6 +719,42 @@ tag; omit a CFG edge, edit a provider summary and swap a proof to verify rejecti
 real loop invariant; if the `for` elaboration is not proved, bind to explicit core and report the
 source gap. The pilot ends with Rocq replay of goals generated from that core, not a solver
 assertion, a hand-written Rust clone, or an executable theorem.
+
+### Proposed v0.3 experiment for #201 — check the model against the capture
+
+A fresh export can still put the wrong operand in a theorem. Try a second
+decoder on the [existing byte_is pilot](../../formal/pilot/README.md),
+following [Zean’s correspondence check](https://github.com/okcontract/zean/blob/786dc6bf87afe55f49877adf85d7b6c834c107a0/docs/architecture.md).
+Keep the approved ledger below unchanged. This experiment tests one link
+in the evidence chain before expanding the set of supported operations.
+
+1. Retain the original Core capture and identify the parent, linked
+   predicate, clause, check sites and selected target. Record which ABI
+   and receiver facts the dump omits. Keep them as explicit premises.
+2. Give Rocq the captured records before the exporter resolves operands
+   or translates instructions. Decode the two bodies independently of
+   the exporter. If a reader first lifts bytes to records, identify that
+   reader in the trusted base. Do not feed the generated block terms
+   back into the second decoder as its input.
+3. Check that decoding yields exactly the parent and helper used in the
+   theorem, including branch polarity, call arguments and failure edges.
+   Check the clause and site mapping separately where the executable terms
+   omit it. Reject missing, extra, duplicate or unsupported records in the
+   selected bodies. Retain the original freshness and assumption audits.
+4. Hold the capture fixed. In separate exports, swap branch successors,
+   change a byte index, omit a guard and redirect the predicate call.
+   Recompute file digests. Each mismatch must fail correspondence even
+   when the altered output is well formed. Also reject a changed capture
+   paired with the old model. Record which check caught each change.
+
+Report capture identity, correspondence and the contract theorem as
+separate results. For each audited theorem include its transitive
+assumptions and imported proof identities in the replay report. A changed
+import must invalidate that report. Unknown or disallowed assumptions
+cannot support a closed claim. Success here leaves source elaboration
+(`E`), ownership (`S`) and backend preservation (`L`) to their own
+checks. In particular, a defect shared by the capture and the exporter
+can still survive this experiment.
 
 ### 6.2 Milestone ledger (each row has a required theorem and evidence)
 

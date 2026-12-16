@@ -10,6 +10,13 @@ adopts, with the amendments in section 2, the designs merged from #36:
 [protocols and refinement](../design/protocols.md) and their
 [research corpus](../design/contract-research.md).
 
+
+**Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
+The [Albite comparison and milestone deltas](../design/albite.md) keep
+0.2 limited to independent tooling and region design. They leave the
+approved gates and ordering intact. Earlier constant evaluation and
+const parameters are experiments pending cost measurements.
+
 ## Why this matters more with agents
 
 An agent can produce a body, its tests and its contract in one patch. If
@@ -367,6 +374,22 @@ per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
 
+## Trust is temporary
+
+Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
+"Trusted" names a premise that has not yet been retired. It is not an
+exemption, and it applies to `std` and to the compiler as much as to
+foreign code (2.5). Each release states which of these rows are still
+premises. No report presents an unretired row as proved.
+
+| Trusted at 0.2 | Retired by | Target |
+|---|---|---|
+| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins) | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
+| `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
+| The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
+| The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |
+| Runtime host bindings (`and_rt_*`) | The trusted base of 2.5, with declared models where results depend on them | named premise at 0.9, minimised before 1.0 |
+
 ## 7. Evidence to collect beyond the lexer
 
 > **Proposed for 0.9** · [Sparquic #153](sparquic-protocols.md). Extend the two-package protocol exercise to independently specified application outcomes.
@@ -391,3 +414,47 @@ gaps 3 and 4. They do not change the release gates.
   provider in a test copy and require the old evidence to fail the
   freshness check. Report costs as above. The illustrative SMT queries
   are not evidence about an Andlang implementation.
+
+### Proposal for #202 — reuse proof rules outside the lexer
+
+The experiment below extends [#103](https://github.com/acoliver/andlang/issues/103)
+and the v0.4 measurement above. It uses the existing Core semantics and
+Rocq replay. No syntax, runtime work or v0.2 gate is added.
+
+**v0.3. Start with a guarded write and a client.** Use the
+[logical slice case](https://github.com/acoliver/andlang/issues/200).
+For a view starting at element 1 with length 2 in a four-element buffer,
+index 1 changes only the third element. Index 2 must be rejected even
+though the fourth element exists. Check a zero-length view too. Generalize
+to a valid subview and arbitrary index. Record the premises that establish
+liveness, write permission, extent and representable address arithmetic.
+
+Build small lemmas for the guard, checked offset and preservation of
+elements outside the write. Reuse ownership facts only where the checker
+provides the corresponding evidence. Give the client a helper contract
+and hide the helper body while replaying the caller, following
+[Zean’s call example](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0/examples/calls).
+A helper that always refuses satisfies a weak safety claim. Require success
+for every in-range index and unchanged contents on rejection. Change
+`<` to `<=` and require the in-allocation counterexample above.
+
+**v0.4. Try the same rules on a compiler function outside the lexer.**
+Select a real bounded read, write or helper call. Name the rule reused
+unchanged, any extra premises and each manual proof step. Record generation
+and replay costs under section 7. If the case needs bespoke reasoning,
+report why. Any automation must emit evidence checked against the same
+semantics. A proof on a hand-built model alone cannot cover compiler code.
+
+**Later controls, as the relevant operations enter the model**
+
+| Case | Required observation |
+|---|---|
+| Overlapping move in each direction | Compare against the source before the move. Prove that the surrounding words remain unchanged. |
+| Partially initialized storage | Preserve initialization on raw copies. Reject a typed read of an unwritten element. |
+| Recoverable allocation failure | Inject failure at each acquisition, including the first. Dispose of the acquired prefix exactly once and preserve caller storage. A simulated early return tests cleanup only. |
+| Loop or recursion | Separate safety of finite execution prefixes, the result on return and termination under a stated measure. |
+| v0.6 threads experiment | Follow [Zean’s publication example](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0/examples/atomic_publication). One writer initializes two slots before a release store. A reader observing that store via acquire must see initialized slots. Move publication before the second write or weaken either ordering and demand a counterexample under the stated model. Leave eventual visibility and machine-code preservation open. |
+
+Keep the sequential and concurrent results separate. Where the admitted
+fragment lacks an operation, record the missing rule and keep the
+executable regression. Give proof credit only to the replayed claim.

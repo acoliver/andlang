@@ -155,8 +155,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
-    assert_eq!(same + pending + slow.len(), 569, "applicable run fixtures");
-    assert_eq!(same, 563, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 572, "applicable run fixtures");
+    assert_eq!(same, 566, "run fixtures identical when interpreted");
     models::compare_refusals(&results, &cache);
 }
 
@@ -337,13 +337,16 @@ fn borrows_have_the_compiled_addresses() {
     );
 }
 
+#[path = "interpreter/uninitialized.rs"]
+mod uninitialized;
+
 /// Where the compiled program has undefined behavior, the interpreter
 /// stops and says so, where it can tell: it does not run on as if the
-/// program were defined. These two programs are not run fixtures, since
-/// the compiled program has no answer to compare; each compiles, and both
-/// compilers printed a stale value for it when this was written.
+/// program were defined. These are interpreter-only cases because the
+/// compiled program has no defined answer to compare.
 #[test]
 fn undefined_behavior_stops_the_interpreter() {
+    use uninitialized::{ARRAY_HOLE, COPIED_HOLE, UNWRITTEN};
     const STALE_PAYLOAD: &str = r#"// Not a defined program: it reads through a pointer into the payload of a
 // variant the value no longer is ([ub.deref]).
 fn main() {
@@ -368,10 +371,13 @@ fn main() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-undefined");
     std::fs::create_dir_all(&dir).unwrap();
     let cases = [
-        ("stale_payload", STALE_PAYLOAD, "an access to a part of a value that is no longer there"),
-        ("static_write", STATIC_WRITE, "a write to a static"),
+        ("stale_payload", STALE_PAYLOAD, "an access to a part of a value that is no longer there", ""),
+        ("static_write", STATIC_WRITE, "a write to a static", ""),
+        ("unwritten", UNWRITTEN, "a read of uninitialized memory", ""),
+        ("array_hole", ARRAY_HOLE, "a read of uninitialized memory", ""),
+        ("copied_hole", COPIED_HOLE, "a read of uninitialized memory", "7\n"),
     ];
-    for (name, text, what) in cases {
+    for (name, text, what, before_read) in cases {
         let program = dir.join(format!("{name}.and"));
         std::fs::write(&program, text).unwrap();
         let out = Command::new(compiler())
@@ -383,7 +389,7 @@ fn main() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(101), "{name}: {stderr}");
-        assert!(out.stdout.is_empty(), "{name}: {}", fixtures::show(&out.stdout));
+        assert_eq!(out.stdout, before_read.as_bytes(), "{name}");
         let expected = format!("panic: the interpreter met undefined behavior: {what}\n");
         assert!(stderr.starts_with(&expected), "{name}: {stderr}");
     }

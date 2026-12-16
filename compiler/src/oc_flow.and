@@ -1,0 +1,412 @@
+// Control flow in the ownership MIR (oc_build): blocks, `if`, `&&` and
+// `||`, `loop`, `while`, `for` over a range, `break`, `continue` and
+// `return`, as explicit regions and jumps (oc_mir.Op). A block or branch
+// is a region: leaving it, by falling out, breaking, continuing or
+// returning, retires its storage. A loop's body is a region the loop
+// reopens for each iteration. Both outcomes of every test are reachable.
+//
+// A region cannot begin or end inside a call's arguments while a loan
+// is held for the call (oc_build `Hold`): such an argument is refused.
+// `&&` and `||` only branch, inside one region, and are allowed there.
+// A value delivered out of a block is delivered before the block's
+// storage is retired, which only matters for `defer`, not yet built.
+
+import self.ir.{Expr, ExprKind, Block}
+import self.ast.{BinOp}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
+import self.og_types.{shape}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
+import self.oc_match.{match_expr, if_is, binds}
+import self.oc_cond.{chained, if_chain, chain_value}
+import self.oc_view.{end_views, close_views}
+import self.oc_each.{each}
+import self.oc_defer.{run, leave_loop}
+import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
+
+/// Whether `e` is control flow this module lowers.
+pub fn is_control(k: ExprKind) -> bool {
+    match k {
+        .Block(_) | .If(_, _, _) | .Loop(_, _) | .While(_, _, _) | .For(_, _, _, _, _, _) | .Match(_, _, _) => true,
+        .ForEach(_, _, _, _, _) => true,
+        .Break(_, _) | .Continue(_) | .Return(_) => true,
+        .Binary(op, _, _) => op is .And || op is .Or,
+        .Is(_, pat, moves) => moves || binds(pat),
+        _ => false,
+    }
+}
+
+/// Control-flow expression `e`, its value delivered to `dest`.
+pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(op, l, r) => {
+            if chained(b, e) {
+                chain_value(g, src, b, mut cx, e, take dest)?
+            } else {
+                logic(g, src, b, mut cx, op is .And, l, r, take dest)?
+            }
+        },
+        .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
+        _ => {
+            if !cx.open.is_empty() {
+                return Err("oc: control flow in an argument after a held loan (not yet)".to_string())
+            }
+            regions(g, src, b, mut cx, e, take dest)?
+        },
+    }
+    // The source's flow is dead after an expression of type `Never`, and
+    // what it checks can depend on that (a defer's registration state),
+    // so the MIR must reach no further either.
+    if x.ty is .Never && cx.live {
+        return Err("oc: an expression that never finishes but whose lowering does (not yet)".to_string())
+    }
+    Ok(())
+}
+
+fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Block(blk) => {
+            const after = label(mut cx)
+            region(g, src, b, mut cx, blk, take dest, after)?
+            synth(mut cx, Op.Label(after))
+            Ok(())
+        },
+        .If(c, t, els) => if_any(g, src, b, mut cx, c, t, els, take dest),
+        .Match(s, arms, moves) => match_expr(g, src, b, mut cx, s, arms, moves, take dest),
+        .Loop(id, body) => {
+            if !(dest is .Discard) && !(x.ty is .Never) && !(x.ty is .Unit) {
+                return Err("oc: a `loop` with a value (not yet)".to_string())
+            }
+            looped(g, src, b, mut cx, id, None, None, body)?
+            unit_to(mut cx, take dest)
+        },
+        .While(id, c, body) => {
+            looped(g, src, b, mut cx, id, Some(c), None, body)?
+            unit_to(mut cx, take dest)
+        },
+        .For(id, v, lo, hi, _, body) => {
+            range(g, src, b, mut cx, id, v, lo, hi, body)?
+            unit_to(mut cx, take dest)
+        },
+        .ForEach(id, idx, v, it, body) => {
+            each(g, src, b, mut cx, id, idx, v, it, body)?
+            unit_to(mut cx, take dest)
+        },
+        .Break(id, v) => {
+            if v is Some(_) {
+                return Err("oc: a `break` with a value (not yet)".to_string())
+            }
+            const l = innermost(cx, id)?
+            leave_loop(cx)?
+            add(mut cx, Op.Break(l.exit))
+        },
+        .Continue(id) => {
+            const l = innermost(cx, id)?
+            leave_loop(cx)?
+            if l.step is Some(v) {
+                step_counter(g, src, mut cx, v)?
+            }
+            add(mut cx, Op.Again(l.head))
+        },
+        .Return(v) => ret(g, src, b, mut cx, v),
+        _ => Err("oc: control flow".to_string()),
+    }
+}
+
+/// `return v`. One in a closure body built inline would return from the
+/// enclosing function.
+fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    if cx.bodies > 0 {
+        return Err("oc: a `return` in a closure (not yet)".to_string())
+    }
+    if cx.defers.is_empty() {
+        return match v {
+            Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
+            None => unit_to(mut cx, Dest.Return),
+        }
+    }
+    // The value is computed, then every defer runs, innermost first.
+    match v {
+        Some(r) => {
+            ref x = b.exprs.get(r)
+            if x.ty is .Str || x.ty is .Ref(_) {
+                return Err("oc: a view returned past a `defer` (not yet)".to_string())
+            }
+            const t = temp(mut cx, shape(g, src, x.ty)?)
+            deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+            run(g, src, b, mut cx, 0)?
+            if cx.live {
+                add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))?
+            }
+            Ok(())
+        },
+        None => {
+            run(g, src, b, mut cx, 0)?
+            unit_to(mut cx, Dest.Return)
+        },
+    }
+}
+
+pub fn label(mut cx: Cx) -> usize {
+    const l = cx.labels
+    cx.labels += 1
+    cx.targets.push(false)
+    l
+}
+
+/// The statements of `blk` and its tail delivered to `dest`.
+pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest) -> Result[(), String] {
+    ref bl = b.blocks.get(blk)
+    const mark = cx.defers.len()
+    for k in 0..bl.stmts.len() {
+        if bl.stmts[k] is .Defer(d) {
+            if !cx.live {
+                return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
+            }
+            cx.defers.push((d, cx.loops.len()))
+        } else {
+            stmt(g, src, b, mut cx, bl.stmts[k])?
+        }
+        end_views(b, mut cx, blk, k + 1)
+    }
+    if cx.defers.len() == mark {
+        match bl.tail {
+            Some(t) => deliver(g, src, b, mut cx, t, take dest)?,
+            None => unit_to(mut cx, take dest)?,
+        }
+    } else {
+        deferred_tail(g, src, b, mut cx, bl.tail, take dest, mark)?
+    }
+    close_views(mut cx)
+    Ok(())
+}
+
+/// The value of a block with defers: computed into a temporary, then the
+/// defers run, then the destination takes it.
+fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
+    if dest is .Name(_) {
+        return Err("oc: a view computed by a block with a `defer` (not yet)".to_string())
+    }
+    match tail {
+        Some(t) => {
+            if dest is .Discard {
+                deliver(g, src, b, mut cx, t, Dest.Discard)?
+                reached(cx)?
+                run(g, src, b, mut cx, mark)?
+            } else {
+                const v = temp(mut cx, shape(g, src, b.exprs.get(t).ty)?)
+                deliver(g, src, b, mut cx, t, Dest.Init(owner(v)))?
+                reached(cx)?
+                run(g, src, b, mut cx, mark)?
+                if cx.live {
+                    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(v)))))?
+                }
+            }
+        },
+        None => {
+            reached(cx)?
+            run(g, src, b, mut cx, mark)?
+            unit_to(mut cx, take dest)?
+        },
+    }
+    cx.defers.truncate(mark)
+    Ok(())
+}
+
+/// Where a block with defers cannot reach its end, the source also checks
+/// each deferred block in the state where it was registered, which the
+/// graph does not show.
+fn reached(cx: Cx) -> Result[(), String] {
+    if cx.live { Ok(()) } else { Err("oc: a block with a `defer` whose end is not reached (not yet)".to_string()) }
+}
+
+/// Block `blk` as a region, then on to label `after`.
+pub fn region(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest, after: usize) -> Result[(), String] {
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    contents(g, src, b, mut cx, blk, take dest)?
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(after))
+    Ok(())
+}
+
+fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const test = condition(g, src, b, mut cx, c)?
+    const yes = label(mut cx)
+    const no = label(mut cx)
+    const after = label(mut cx)
+    synth(mut cx, Op.Branch(owner(test), yes, no))
+    synth(mut cx, Op.Label(yes))
+    region(g, src, b, mut cx, t, clone_dest(dest), after)?
+    synth(mut cx, Op.Label(no))
+    match els {
+        Some(x) => region(g, src, b, mut cx, x, take dest, after)?,
+        None => unit_to(mut cx, take dest)?,
+    }
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// `if c { t } else { els }`: a condition with binding `is` tests is
+/// built as jumps (oc_cond, oc_match), any other as a value.
+fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(c)
+    if x.kind is .Is(s, pat, moves) {
+        if binds(pat) {
+            return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
+        }
+    }
+    if chained(b, c) {
+        return if_chain(g, src, b, mut cx, c, t, els, take dest)
+    }
+    if_expr(g, src, b, mut cx, c, t, els, take dest)
+}
+
+/// A condition's value, in a fresh temporary the branch tests.
+pub fn condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr]) -> Result[usize, String] {
+    var s = shape(g, src, b.exprs.get(c).ty)?
+    const t = temp(mut cx, take s)
+    deliver(g, src, b, mut cx, c, Dest.Init(owner(t)))?
+    Ok(t)
+}
+
+/// `l && r` (`and`) or `l || r`: `r` runs only on one outcome of `l`.
+fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], r: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const t = condition(g, src, b, mut cx, l)?
+    const rhs = label(mut cx)
+    const end = label(mut cx)
+    synth(mut cx, if and { Op.Branch(owner(t), rhs, end) } else { Op.Branch(owner(t), end, rhs) })
+    synth(mut cx, Op.Label(rhs))
+    deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+    // The source knows the value is then only that of `l`; the temporary
+    // the branch after it tests would give it both, adding a path the
+    // source does not have, where its checks of the paths it does have
+    // can depend on which are reachable (a defer's).
+    if !cx.live {
+        return Err("oc: a `&&` or `||` whose right side does not finish (not yet)".to_string())
+    }
+    synth(mut cx, Op.Label(end))
+    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Copy(owner(t)))))
+}
+
+/// A loop: its body region, entered while `c` holds (`while`) or always
+/// (`loop`); `step` is stepped after the body and before a `continue`.
+fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, step: usize?, body: Id[Block]) -> Result[(), String] {
+    const slot = temp(mut cx, Tree.Unit(()))
+    const exit = label(mut cx)
+    const head = label(mut cx)
+    synth(mut cx, Op.Label(head))
+    synth(mut cx, Op.Open(Region.Loop(slot, exit)))
+    open_scope(mut cx)
+    const leave = label(mut cx)
+    if c is Some(x) {
+        cx.loops.push(Loop { id: None, step: None, exit, head })
+        const t = condition(g, src, b, mut cx, x)
+        const _ = cx.loops.pop()
+        const test = t?
+        const run = label(mut cx)
+        synth(mut cx, Op.Branch(owner(test), run, leave))
+        synth(mut cx, Op.Label(run))
+    }
+    cx.loops.push(Loop { id: Some(id), step, exit, head })
+    const r = contents(g, src, b, mut cx, body, Dest.Discard)
+    const _ = cx.loops.pop()
+    r?
+    if step is Some(v) {
+        step_counter(g, src, mut cx, v)?
+    }
+    synth(mut cx, Op.Again(head))
+    synth(mut cx, Op.Label(leave))
+    synth(mut cx, Op.Fall(exit))
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(exit))
+    Ok(())
+}
+
+/// `for v in lo..hi { body }` (or `lo..=hi`): `v` starts at `lo`, `hi`
+/// is kept in a temporary, and each iteration compares them. Which
+/// bound is inclusive only changes how many iterations run.
+fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[Expr], hi: Id[Expr], body: Id[Block]) -> Result[(), String] {
+    if !(shape(g, src, b.locals[v as usize].ty)? is .Int(_)) {
+        return Err("oc: a `for` over a range that is not of integers".to_string())
+    }
+    const slot = v as usize
+    add(mut cx, Op.Declare(slot))?
+    deliver(g, src, b, mut cx, lo, Dest.Init(owner(slot)))?
+    const top = temp(mut cx, Tree.Int(()))
+    deliver(g, src, b, mut cx, hi, Dest.Init(owner(top)))?
+    const exit = label(mut cx)
+    const run = label(mut cx)
+    const leave = label(mut cx)
+    const lslot = temp(mut cx, Tree.Unit(()))
+    const head = label(mut cx)
+    synth(mut cx, Op.Label(head))
+    synth(mut cx, Op.Open(Region.Loop(lslot, exit)))
+    open_scope(mut cx)
+    const test = temp(mut cx, Tree.Int(()))
+    const cmp = int_op(mut cx, Passing.ByBorrow)
+    var args = List[Arg].new()
+    args.push(Arg.Lend(owner(slot)))
+    args.push(Arg.Lend(owner(top)))
+    add(mut cx, Op.Assign(Dest.Init(owner(test)), Rv.Call(Callee.Stand(cmp), args)))?
+    synth(mut cx, Op.Branch(owner(test), run, leave))
+    synth(mut cx, Op.Label(run))
+    cx.loops.push(Loop { id: Some(id), step: Some(slot), exit, head })
+    const r = contents(g, src, b, mut cx, body, Dest.Discard)
+    const _ = cx.loops.pop()
+    r?
+    step_counter(g, src, mut cx, slot)?
+    synth(mut cx, Op.Again(head))
+    synth(mut cx, Op.Label(leave))
+    synth(mut cx, Op.Fall(exit))
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(exit))
+    Ok(())
+}
+
+/// The stand-in for an operation of a lent integer and one passed as
+/// `second`, giving an integer: a comparison or an increment. It reads
+/// its arguments during the call; the result is stored after it.
+fn int_op(mut cx: Cx, second: Passing) -> usize {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    ps.push((second, Tree.Int(())))
+    stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+}
+
+/// `v += 1` for a range's counter.
+fn step_counter(g: Globals, src: Sources, mut cx: Cx, v: usize) -> Result[(), String] {
+    const k = int_op(mut cx, Passing.ByTake)
+    var args = List[Arg].new()
+    args.push(Arg.Lend(owner(v)))
+    args.push(Arg.Give(Value.Lit(Tree.Int(1))))
+    synth(mut cx, Op.Assign(Dest.To(owner(v)), Rv.Call(Callee.Stand(k), args)))
+    Ok(())
+}
+
+/// The step of the innermost loop, which must be loop `id`: a jump leaves
+/// the innermost loop's region only. A jump from a `while` condition is
+/// refused (`Loop.id`).
+fn innermost(cx: Cx, id: u32) -> Result[Loop, String] {
+    const n = cx.loops.len()
+    if n == 0 || !(cx.loops[n - 1].id == Some(id)) {
+        return Err("oc: a `break` or `continue` of a loop other than the innermost (not yet)".to_string())
+    }
+    ref l = cx.loops[n - 1]
+    Ok(Loop { id: l.id, step: l.step, exit: l.exit, head: l.head })
+}
+
+pub fn clone_dest(d: Dest) -> Dest {
+    match d {
+        .Discard => Dest.Discard,
+        .To(a) => Dest.To(clone_access(a)),
+        .Init(a) => Dest.Init(clone_access(a)),
+        .Return => Dest.Return,
+        .Name(n) => Dest.Name(n),
+        .View(h) => Dest.View(h),
+    }
+}

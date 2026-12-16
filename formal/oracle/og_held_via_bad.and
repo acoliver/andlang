@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgHeldViaBad.v: `a` (the
+// second parameter, `Via 1`) is lent shared and held as a child loan,
+// which comes first among the grant names, so `rename(mut a)` is
+// renumbered to `Via 2`. Without renumbering it would name `other` and
+// pass. The candidate and Rocq's validate10 reject the `mut` lend.
+struct Named { name: String, id: i64 }
+fn name_len(x: Named, n: usize) -> usize { x.name.len() + n }
+fn rename(mut a: Named) -> usize {
+    a.name = "longer".to_string()
+    1
+}
+fn probe(mut other: Named, mut a: Named) {
+    println("{name_len(a, rename(mut a))}")
+}
+fn main() {
+    var other = Named { name: "other".to_string(), id: 1 }
+    var a = Named { name: "abc".to_string(), id: 2 }
+    probe(mut other, mut a)
+}

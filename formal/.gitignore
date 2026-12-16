@@ -4,3 +4,6 @@
 *.vok
 *.vos
 .lia.cache
+
+.dev-tool*
+.dev-deps.mk*

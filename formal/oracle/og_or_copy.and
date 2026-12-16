@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgOrCopy.v: alternatives
+// of variants that bind copies, in `match` arms (`.Borrow(v) | .Take(v)`,
+// and `.Pair(v, s) | .Spanned(v, s)` with `s` a `copy` struct) and in an
+// `is` test. The graph keeps no tags, so each bound local is declared
+// once and given a copy from every alternative in turn, reading every
+// part an alternative binds. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 accept it.
+copy struct Span { lo: i64, hi: i64 }
+
+enum Arg { Borrow(i64), Take(i64), Pair(i64, Span), Spanned(i64, Span), Mut(String) }
+
+fn root(a: Arg) -> i64 {
+    match a {
+        .Borrow(v) | .Take(v) => v,
+        .Pair(v, s) | .Spanned(v, s) => v + s.hi,
+        .Mut(_) => 0,
+    }
+}
+
+fn wide(a: Arg) -> i64 {
+    if a is .Borrow(n) | .Take(n) {
+        return n * 2
+    }
+    -1
+}
+
+fn main() {
+    var t = "m".to_string()
+    t.push_str("x")
+    const a = Arg.Borrow(3)
+    const b = Arg.Take(4)
+    const c = Arg.Spanned(1, Span { lo: 0, hi: 5 })
+    const d = Arg.Mut(t)
+    var sum = root(a) + wide(a)
+    sum += root(b) + wide(b)
+    sum += root(c) + wide(c)
+    sum += root(d) + wide(d)
+    println("{sum}")
+}

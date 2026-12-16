@@ -1,0 +1,130 @@
+// View results in the ownership graph lowering (og_lower): a function
+// returning `ref T` or `str` and a caller printing such a call. The callee's tail
+// `&p` of a borrowed parameter's part becomes `ReturnView`; the machine
+// freezes the view's origins while the frame unwinds, so a defer that
+// touches a value is rejected. The caller binds the view (`BindView`),
+// reads it through the new child grant, and ends it at once. The grant
+// is `Via 0` only where no parameter is borrowed, so the call is refused
+// elsewhere. The source prints after every part is evaluated, so no
+// part computed later may run while the graph has already ended the view
+// (og_format.print_parts refuses one).
+import self.core_lower.{kind_name}
+import self.ir.{Expr, ExprKind, Place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Job, Field}
+import self.og_types.{access, shape, ref_lead, descriptor}
+import self.og_views_ok.{origin_indices, paths_of, selectorb}
+import self.og_return.{end_all}
+import self.og_frozen.{faccess}
+import self.og_lower.{Fn, expr, lends_params}
+import self.og_views.{bare, lent_place}
+
+fn refused_view(k: ExprKind) -> Result[(), String] {
+    const kind = kind_name(k)
+    Err("a view returned from this kind of expression ({kind})".to_string())
+}
+
+/// The tail `e` of a function returning a view.
+pub fn return_view(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .AddrOf(p, false) => view_of(g, src, mut f, b, p, mut code),
+        .Return(Some(r)) => return_view(g, src, mut f, b, r, mut code),
+        // Text in the program is static: the result may be returned as a
+        // view of any parameter it may come from, which callers protect
+        // anyway, so the graph claims more than is so, not less.
+        .Str(_) if b.ret is .Str => literal_view(g, src, mut f, b, mut code),
+        // A `str` view: a `str` parameter, or `s.as_str()` of a part of one.
+        _ if x.ty is .Str => match lent_place(b, e) {
+            Some(p) => view_of(g, src, mut f, b, p, mut code),
+            None => refused_view(x.kind),
+        },
+        _ => refused_view(x.kind),
+    }
+}
+
+/// A static `str` result, returned as a view of the first part of an
+/// origin parameter that has the result's shape.
+fn literal_view(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(), String] {
+    const d = descriptor(g, src, f.i, b)?
+    if d.returns is .View(m, t, o) {
+        for n in origin_indices(d.params[..], o) {
+            if n < d.params.len() {
+                for fs in paths_of(d.params[n].1) {
+                    if selectorb(d.params[..], m, t, o, n, fs[..]) {
+                        bare(mut f, mut code)?
+                        end_all(f, b, mut code)
+                        var path = List[Field].new()
+                        for x in fs {
+                            path.push(x)
+                        }
+                        code.push(Node.ReturnView(n, take path))
+                        return Ok(())
+                    }
+                }
+            }
+        }
+    }
+    Err("a static `str` returned with no parameter of its shape to stand for".to_string())
+}
+
+fn view_of(g: Globals, src: Sources, mut f: Fn, b: Body, p: Place, mut code: List[Node]) -> Result[(), String] {
+    var (a, ty) = access(g, src, f.i, b, p, f.trusted[..])?
+    // The graph has no place for one element: the view is of the whole
+    // list or box, an integer leaf, so only an element of that shape.
+    // A shared `ref` parameter's leading dereference names no part.
+    for k in ref_lead(g, f.i, b, p)..p.path.len() {
+        if p.path[k] is .Index(_, _) || p.path[k] is .Deref {
+            if !(shape(g, src, ty)? is .Int(_)) {
+                return Err("a view returned of a list element or a box's value that is not an integer leaf".to_string())
+            }
+        }
+    }
+    const (n, fs) = match take a {
+        .Via(n, fs) => (n, fs),
+        .Owner(_) => return Err("a view returned from a place that is not a borrowed parameter".to_string()),
+    }
+    bare(mut f, mut code)?
+    code.push(Node.ReturnView(n, fs))
+    Ok(())
+}
+
+/// A printed call `e` returning a view of a value that has an integer
+/// leaf (an integer, `bool` or `String`).
+pub fn view_print(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    if lends_params(g, f) {
+        return Err("a view call in a function with borrowed parameters".to_string())
+    }
+    // Its `Via 0` names the grant `BindView` adds: renumbering under a
+    // watched local's loans (og_refs) would make it name another.
+    if !f.refs.is_empty() {
+        return Err("a printed view under a watched `ref` local's loans".to_string())
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, _) => if f.index[callee as usize] is None {
+            return Err("a view from a function outside the graph".to_string())
+        },
+        _ => return Err("a view from this kind of expression".to_string()),
+    }
+    const leaf = match x.ty {
+        .Str => true,
+        .Ref(r) => {
+            const t = g.tables.refs[r as usize].0
+            t is .Int(_) || t is .Bool || t is .String
+        },
+        _ => false,
+    }
+    if !leaf {
+        return Err("a printed view that is not of an integer leaf".to_string())
+    }
+    const value = expr(g, src, mut f, b, e, false)?
+    bare(mut f, mut code)?
+    const at = code.len()
+    code.push(Node.Eval(value, Sink.BindView(at + 1)))
+    code.push(Node.Perform(Job.Inspect(Atom.CopyInt(Access.Via(0, List[Field].new()))), at + 2))
+    code.push(Node.EndChild(at + 3))
+    code.push(Node.FallTo(at + 4))
+    Ok(())
+}

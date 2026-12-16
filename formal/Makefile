@@ -1,3 +1,4 @@
+# Local edits only: make -j4 dev (see development.md). Keep check as the reference.
 ROCQ ?= rocq
 LOADPATH := $(shell grep '^-Q ' _CoqProject)
 SOURCES := $(shell grep -E '^(theories|pilot)/[^[:space:]]+\.v$$' _CoqProject)
@@ -51,3 +52,12 @@ pilot-census:
 pilot-cost:
 	@bash -c 'time -p "$$@"' _ "$(MAKE)" check-pilot
 	@wc -c $(patsubst %.v,%.vo,$(filter pilot/%,$(SOURCES)))
+
+# Development only. The reference check above always replays every source.
+.PHONY: dev dev-clean
+dev: source-audit
+	+$(MAKE) -f dev.mk ROCQ="$(ROCQ)" dev-all
+
+dev-clean:
+	rm -f .dev-deps.mk .dev-deps.mk.tmp .dev-tool .dev-tool.tmp
+	rm -f $(SOURCES:.v=.vo)
