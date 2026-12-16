@@ -8,7 +8,7 @@ import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
-import self.globals.{Globals, Sources, SigParam}
+import self.globals.{Globals, Sources, SigParam, fn_decl}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
@@ -72,7 +72,7 @@ pub fn text_slot(mut cx: Cx) -> usize {
 
 /// Only a typed string read can borrow a projected text receiver here.
 pub enum Consumer {
-    Function(u32),
+    Function(u32, Ty),
     Builtin,
     TextRead,
 }
@@ -81,13 +81,17 @@ pub enum Consumer {
 /// stand-in may omit static text. A literal has no pending loan to flush:
 /// nothing in later arguments can change its storage.
 pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool, consumer: Consumer) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+    const predicate = match consumer {
+        .Function(f, .Bool) => text_predicate(g, src, b, cx, f as usize, args[..]),
+        _ => false,
+    }
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for a in args {
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method, plain_read(g, src, b, a))?
         }
-        if consumer is .TextRead && pend.is_empty() && a is .Borrow(e) {
+        if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
             const field = text_field(g, src, b, cx, e)?
             if field is Some(access) {
                 ps.push((Passing.ByBorrow, Tree.Int(())))
@@ -95,7 +99,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
                 continue
             }
         }
-        if consumer is .Function(f) {
+        if consumer is .Function(f, _) {
             ref formal = g.sigs[f as usize].params[pend.len()]
             if formal.ty is .Ref(r) {
                 const loan = ref_input(g, src, b, mut cx, a, r, mut ps, mut pend)?
@@ -104,7 +108,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
             }
         }
         var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
-        if p is .Static && consumer is .Function(f) {
+        if p is .Static && consumer is .Function(f, _) {
             const k = pend.len()
             if !(g.sigs[f as usize].params[k].mode is .Borrow && g.sigs[f as usize].params[k].ty is .Str) {
                 return Err("oc: static text lent to other than a `str` parameter".to_string())
@@ -382,6 +386,38 @@ pub fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
         }
     }
     e
+}
+
+/// A projected text argument can also be read by a checked predicate.
+/// All parameters are borrowed leaves, so no element adapter is needed.
+/// The call still checks its actual graph callee, not a purity stand-in.
+fn text_predicate(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, args: [CallArg]) -> bool {
+    ref sig = g.sigs[f]
+    if cx.index[f] is None || !(sig.ret is .Bool) || sig.params.len() != args.len() {
+        return false
+    }
+    ref info = g.fns[f]
+    if info.owner is Some(_) || info.inst is Some(_) || !info.generics.is_empty() || info.invariant_of is Some(_) {
+        return false
+    }
+    ref decl = fn_decl(src, info.decl, info.member)
+    if !decl.pure_ || decl.body is None || decl.extern_c {
+        return false
+    }
+    for i in 0..args.len() {
+        ref p = sig.params[i]
+        if !(p.mode is .Borrow) || !(p.ty is .Str || p.ty is .Int(_) || p.ty is .Bool) {
+            return false
+        }
+        const e = match args[i] {
+            .Borrow(e) => e,
+            _ => return false,
+        }
+        if !(b.exprs.get(e).ty == p.ty) {
+            return false
+        }
+    }
+    true
 }
 
 /// The descriptor has checked views_kept on this shared parameter.

@@ -149,7 +149,7 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[
         return Err("oc: a call whose arguments do not match its function's parameters".to_string())
     }
     const before = cx.open.len()
-    const (out, ps) = arguments(g, src, b, mut cx, args, false, Consumer.Function(callee))?
+    const (out, ps) = arguments(g, src, b, mut cx, args, false, Consumer.Function(callee, sig.ret))?
     // However an argument came to be lent, what it lends must be still.
     // One held while a later argument was computed is released once the
     // value is in its slot, which is no part of what was lent.

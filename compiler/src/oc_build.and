@@ -120,7 +120,8 @@ pub struct Closure {
 /// range steps before each new iteration, and the label after the loop.
 pub struct Loop {
     pub id: u32?
-    pub step: usize?
+    /// Range counter and scope depth just outside its iteration.
+    pub step: (usize, usize)?
     /// An owned break value lives outside the iteration being left.
     pub output: (usize, Ty)?
     pub exit: usize
@@ -933,7 +934,7 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
             method = true
         }
     }
-    const (out, ps) = arguments(g, src, b, mut cx, args, method, Consumer.Function(callee))?
+    const (out, ps) = arguments(g, src, b, mut cx, args, method, Consumer.Function(callee, b.exprs.get(e).ty))?
     const target = match cx.index[callee as usize] {
         Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
         // A stand-in only for a library function that runs no code the

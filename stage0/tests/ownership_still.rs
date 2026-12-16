@@ -374,3 +374,43 @@ fn pass(t: str) -> str { t }
         }
     }
 }
+
+/// A predicate reads the existing field grant, even when a later
+/// argument has to run first. The graph must still call its real body.
+#[test]
+fn projected_text_predicate() {
+    let prelude = r#"scoped struct Reader { pos: usize, src: str }
+pure fn fits(s: str, n: usize) -> bool { s.len() >= n }
+fn other(s: str) -> bool { s.len() == 0 }
+fn index(take s: String) -> usize { s.len() }
+"#;
+    for (name, function, want) in [
+        ("pred_field", "fn f(r: Reader) -> bool { fits(r.src, r.pos) }", "true"),
+        ("pred_index", "fn f(r: Reader, take s: String) -> bool { fits(r.src, index(take s)) }", "true"),
+        (
+            "pred_index_bad",
+            "fn f(r: Reader, take s: String) -> bool { const _ = fits(r.src, index(take s)); s.len() > 0 }",
+            "false",
+        ),
+        ("pred_mut", "fn f(mut r: Reader) -> bool { fits(r.src, r.pos) }", "refused"),
+        ("pred_impure", "fn f(r: Reader) -> bool { other(r.src) }", "refused"),
+        (
+            "pred_local",
+            "fn f(t: str) -> bool { const r = Reader { pos: 0, src: t }; fits(r.src, 0) }",
+            "refused",
+        ),
+    ] {
+        let source = format!("{prelude}{function}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        if name == "pred_index" {
+            let out = run("oc-mir", name, &source);
+            assert!(out.status.success());
+            let mir = String::from_utf8(out.stdout).unwrap();
+            let (_, held) = mir.split_once("hold #0 shared p0.1").unwrap();
+            let (args, after) = held.split_once("call f0(held #0,").unwrap();
+            assert_eq!(args.matches("call f2(move s1)").count(), 1);
+            assert!(after.contains("release #0"));
+        }
+    }
+}

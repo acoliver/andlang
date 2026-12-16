@@ -96,8 +96,8 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
         .Break(id, v) => break_loop(g, src, b, mut cx, id, v),
         .Continue(id) => {
             const l = innermost(cx, id)?
-            leave_loop(cx)?
-            if l.step is Some(v) {
+            leave_loop(cx, cx.loops.len())?
+            if l.step is Some((v, _)) {
                 step_counter(g, src, mut cx, v)?
             }
             add(mut cx, Op.Again(l.head))
@@ -305,9 +305,23 @@ fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[B
 }
 
 fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr]?) -> Result[(), String] {
-    const l = innermost(cx, id)?
-    leave_loop(cx)?
-    if l.output is Some((t, ty)) {
+    var depth = cx.loops.len()
+    var outside = cx.scopes.len()
+    while depth > 0 && !(cx.loops[depth - 1].id == Some(id)) {
+        // Only range loops have an ordinary iteration to fall out of
+        // here. In particular, never cross a while-condition barrier.
+        outside = match cx.loops[depth - 1].step {
+            Some((_, d)) => d,
+            None => return Err("oc: a break across a non-range loop (not yet)".to_string()),
+        }
+        depth -= 1
+    }
+    if depth == 0 || (depth < cx.loops.len() && cx.loops[depth - 1].output is None) {
+        return Err("oc: a break without a matching value loop (not yet)".to_string())
+    }
+    leave_loop(cx, depth)?
+    const exit = cx.loops[depth - 1].exit
+    if cx.loops[depth - 1].output is Some((t, ty)) {
         const e = match v {
             Some(e) => e,
             None => return Err("oc: a missing loop result".to_string()),
@@ -319,7 +333,15 @@ fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr
     } else if v is Some(_) {
         return Err("oc: a `break` with a value (not yet)".to_string())
     }
-    add(mut cx, Op.Break(l.exit))
+    // Leave targets the nearest surviving iteration. Retire intervening
+    // scopes on this edge only, never via the range's normal continuation.
+    // flow_ok checks each pop and rejects a Fall across a loan.
+    for _ in outside..cx.scopes.len() {
+        const next = label(mut cx)
+        add(mut cx, Op.Fall(next))?
+        synth(mut cx, Op.Label(next))
+    }
+    add(mut cx, Op.Break(exit))
 }
 
 /// The body region, entered while `c` holds (`while`) or always (`loop`).
@@ -399,7 +421,8 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
     add(mut cx, Op.Assign(Dest.Init(owner(test)), Rv.Call(Callee.Stand(cmp), args)))?
     synth(mut cx, Op.Branch(owner(test), run, leave))
     synth(mut cx, Op.Label(run))
-    cx.loops.push(Loop { id: Some(id), step: Some(slot), output: None, exit, head })
+    const step = Some((slot, cx.scopes.len() - 1))
+    cx.loops.push(Loop { id: Some(id), step, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
@@ -432,8 +455,8 @@ fn step_counter(g: Globals, src: Sources, mut cx: Cx, v: usize) -> Result[(), St
     Ok(())
 }
 
-/// The step of the innermost loop, which must be loop `id`: a jump leaves
-/// the innermost loop's region only. A jump from a `while` condition is
+/// A continue steps only the innermost loop, which must be loop `id`.
+/// A jump from a `while` condition is
 /// refused (`Loop.id`).
 fn innermost(cx: Cx, id: u32) -> Result[Loop, String] {
     const n = cx.loops.len()

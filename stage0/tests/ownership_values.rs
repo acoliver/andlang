@@ -884,7 +884,7 @@ fn owned_loop_results() {
 }
 
 /// Early returns and the tail converge before the postcondition. A
-/// return through another loop cannot use the innermost Leave.
+/// return through a range must leave it before the result loop.
 #[test]
 fn postcondition_value_loop() {
     for (name, f, want) in [
@@ -897,10 +897,33 @@ fn postcondition_value_loop() {
         (
             "lv_cross_return",
             "fn f(n: i64) -> i64 ensures result == n { for k in 0..3 { if n == k { return k } }; n }",
-            "refused",
+            "true",
         ),
     ] {
         let source = format!("fn eat(take x: String) {{}}\n{f}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+    }
+}
+
+/// A valued break must skip the range's normal continuation, not just
+/// store the result and leave the nearest iteration. In particular the
+/// skipped code must not repair an uninitialized local or read a move.
+#[test]
+fn range_exit_paths() {
+    for (name, function, want) in [
+        ("rx_nested", "fn f(n: i64) -> i64 ensures result == n { for i in 0..3 { for j in 0..3 { if n == i + j { return n } } }; n }", "true"),
+        ("rx_moved", "fn f(take s: String) -> usize ensures result == s.len() { for i in 0..3 { if s.len() == i { eat(take s); return i } }; s.len() }", "false"),
+        ("rx_inner_defer", "fn f(n: i64) -> i64 ensures result == n { for k in 0..3 { defer { println(\"done\") }; if n == k { return k } }; n }", "refused"),
+        ("rx_outer_defer", "fn f(n: i64) -> i64 ensures result == n { defer { println(\"done\") }; for k in 0..3 { if n == k { return k } }; n }", "refused"),
+        ("rx_while", "fn f(n: i64) -> i64 ensures result == n { while n > 0 { return n }; n }", "refused"),
+        ("rx_label", "fn f(take s: String) -> usize { const v = top: loop { for i in 0..3 { if i == 1 { break top take s } }; break \"b\".to_string() }; v.len() }", "true"),
+        ("rx_label_bad", "fn f(take s: String) -> usize { const v = top: loop { for i in 0..3 { if i == 1 { break top take s } }; break \"b\".to_string() }; s.len() }", "false"),
+        ("rx_continue", "fn f(n: i64) -> i64 ensures result == n { for k in 0..3 { if k == 0 { continue }; if n == k { return k } }; n }", "true"),
+        ("rx_skip", "fn f(take s: String) -> usize { const n = top: loop { for i in 0..3 { if i == 1 { eat(take s); break top i } }; break s.len() }; n }", "true"),
+        ("rx_uninit", "fn f(c: bool) -> usize { var s: String; const n = top: loop { for i in 0..3 { if c { break top i } }; s = \"s\".to_string(); break 0 }; s.len() + n }", "false"),
+    ] {
+        let source = format!("fn eat(take s: String) {{}}\n{function}\nfn main() {{}}\n");
         assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
         assert_eq!(verdict(name, &source), want, "{name}");
     }
