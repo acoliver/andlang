@@ -671,3 +671,32 @@ fn propagation_under_operand_loans() {
         assert!(check_accepts(name, &source), "{name}");
     }
 }
+
+/// Discard the result, not the receiver mutation, argument transfers,
+/// calls in later arguments or their effects on deferred reads.
+#[test]
+fn discarded_owned_calls() {
+    let prelude = r#"struct Pair { s: String, n: usize }
+fn wrap(take s: String) -> Pair { Pair { s, n: 0 } }
+fn see(s: String) {}
+fn inspect(s: String, n: usize) -> Pair { Pair { s: s.clone(), n } }
+fn change(mut s: String) -> usize { s.clear(); 0 }
+"#;
+    for (name, body, want) in [
+        ("discard_pop", "const _ = xs.pop(); xs.clear()", "true"),
+        ("discard_loop", "while !xs.is_empty() { const _ = xs.pop() }", "true"),
+        ("discard_take", "const _ = wrap(take s); see(t)", "true"),
+        ("discard_after", "const _ = wrap(take s); see(s)", "false"),
+        ("discard_defer", "defer { see(s) }; const _ = wrap(take s)", "false"),
+        ("discard_release", "const _ = inspect(s, change(mut t)); s.clear()", "true"),
+        ("discard_loan", "const _ = inspect(s, change(mut s))", "false"),
+        ("discard_place", "const p = wrap(take s); const _ = p; see(p.s)", "refused"),
+    ] {
+        let source = format!(
+            "{prelude}fn f(mut xs: List[String]) {{\n    var s = \"s\".to_string()\n    var t = \"t\".to_string()\n    {body}\n}}\nfn main() {{}}\n"
+        );
+        assert_eq!(verdict(name, &source), want, "{name}");
+
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}");
+    }
+}

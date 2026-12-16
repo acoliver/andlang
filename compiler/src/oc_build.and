@@ -413,8 +413,13 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
             }
             const t = shape(g, src, x.ty)?
+            // Ignore discards the owned result, not the call's effects.
+            // A discarded place instead reads without moving.
             if t is .Record(_, _) {
-                return Err("oc: a discarded value that is not a scalar".to_string())
+                match x.kind {
+                    .Call(f, _) if g.sigs[f as usize].ret == x.ty => {},
+                    _ => return Err("oc: a discarded aggregate other than an owned call result".to_string()),
+                }
             }
             deliver(g, src, b, mut cx, e, Dest.Discard)
         },
