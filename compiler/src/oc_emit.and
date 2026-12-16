@@ -125,6 +125,9 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
                 if c is .Graph(k) {
                     calls.push(k)
                 }
+                if c is .Adapted(k, _) {
+                    calls.push(k)
+                }
             }
         }
     }
@@ -290,7 +293,7 @@ fn expression(rv: Rv, base: usize, open: [usize]) -> Result[Expression, String] 
         .Call(c, args) => {
             const k = match c {
                 .Graph(k) => k,
-                .Stand(n) => base + n,
+                .Stand(n) | .Adapted(_, n) => base + n,
             }
             var out = List[Argument].new()
             for a in args {
@@ -404,6 +407,7 @@ fn rv_text(rv: Rv) -> String {
             var out = match c {
                 .Graph(k) => "call f{k}(".to_string(),
                 .Stand(n) => "stand {n}(".to_string(),
+                .Adapted(k, n) => "call f{k} as stand {n}(".to_string(),
             }
             for k in 0..args.len() {
                 if k > 0 {

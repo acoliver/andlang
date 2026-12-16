@@ -24,6 +24,7 @@ import self.oc_match.{shared_access, binds}
 import self.oc_build.{Cx, add, temp, owner, deliver, place_access, extend, view_part}
 import self.oc_index.{is_indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
+import self.oc_elem.{collapsed}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -333,7 +334,8 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()
         const (acc, ty) = shared_access(g, src, b, mut cx, p)?
-        const s = shape(g, src, ty)?
+        // A binding that stands for an element lends its list's leaf.
+        const s = if collapsed(cx, p) { Tree.Int(()) } else { shape(g, src, ty)? }
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
     }
@@ -392,7 +394,13 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
     const s = shape(g, src, x.ty)?
     const t = temp(mut cx, clone_ty(s))
-    if plain_place(g, src, b, e, true) {
+    // A part of an element has no leaves of its own to copy from
+    // (oc_elem): it is read as a value below.
+    const direct = match place_in(b, e) {
+        Some(q) => !collapsed(cx, q),
+        None => false,
+    }
+    if direct && plain_place(g, src, b, e, true) {
         const p = place_in(b, e).unwrap()
         const (acc, _) = shared_access(g, src, b, mut cx, p)?
         var paths = List[List[Field]].new()

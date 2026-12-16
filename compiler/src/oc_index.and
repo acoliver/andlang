@@ -11,11 +11,12 @@ import self.ir.{Place, Proj, Root, Expr}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns}
+import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Mode}
 import self.og_types.{shape, project}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
-import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add}
+import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add, release_to}
+import self.oc_args.{hold}
 import self.oc_match.{shared_access}
 
 /// Whether reaching `p` goes through an element of a list, array or box
@@ -44,10 +45,11 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
     while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
         k += 1
     }
-    // The indices run first; the element, and with it the list or the
-    // pattern binding it is reached through, is used after them.
-    for j in k..p.path.len() {
-        if p.path[j] is .Index(x, _) {
+    // The first index runs before anything is selected; the element,
+    // and with it the list or the pattern binding it is reached through,
+    // is used after it.
+    if k < p.path.len() {
+        if p.path[k] is .Index(x, _) {
             index(g, src, b, mut cx, x)?
         }
     }
@@ -65,6 +67,7 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
         }
     }
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
+    inner_indices(g, src, b, mut cx, p, k, a)?
     for j in k..p.path.len() {
         ref pr = p.path[j]
         match pr {
@@ -81,6 +84,38 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
         }
     }
     Ok((a, ty))
+}
+
+/// The indices of `p` after its first element step `k`. That step has
+/// selected an element of the list at `a`, which a later index is then
+/// looked up in, so the list is held shared while a later index
+/// computes: it may read the list and may not change it. The source
+/// checkers allow a later index to replace the list, and the element is
+/// then read from storage that was freed (#217).
+fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usize, a: Access) -> Result[(), String] {
+    var computed = false
+    var j = k + 1
+    while j < p.path.len() {
+        if p.path[j] is .Index(x, _) {
+            if !literal(b, x) {
+                computed = true
+            }
+        }
+        j += 1
+    }
+    if !computed {
+        return Ok(())
+    }
+    const before = cx.open.len()
+    hold(mut cx, Mode.Shared, clone_access(a), false)?
+    j = k + 1
+    while j < p.path.len() {
+        if p.path[j] is .Index(x, _) {
+            index(g, src, b, mut cx, x)?
+        }
+        j += 1
+    }
+    release_to(mut cx, before)
 }
 
 /// The type a box of type `t` owns.
@@ -151,16 +186,13 @@ pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> 
     Ok(Rv.Call(Callee.Stand(k), args))
 }
 
-/// The list a non-copy element place `p` is lent from, at a parameter of
-/// the element's shape: only a leaf element (a `String`, a list), whose
-/// shape is the list's, is lent.
+/// The list a non-copy element place `p` is lent from, with the shape
+/// lent: the list's leaf, whatever the element's own shape (oc_elem).
 pub fn element_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Tree[()]), String] {
     const (a, ty) = indexed(g, src, b, mut cx, p, shared)?
-    const s = shape(g, src, ty)?
-    if !(s is .Int(_)) {
-        return Err("oc: a lent list element that is not a leaf (not yet)".to_string())
-    }
-    Ok((a, s))
+    // The element's type must still have a shape.
+    const _ = shape(g, src, ty)?
+    Ok((a, Tree.Int(())))
 }
 
 /// `p = e` where `p` is reached through an element: `e` runs into a

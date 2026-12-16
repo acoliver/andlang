@@ -25,6 +25,9 @@ import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project, signature}
 import self.og_views_ok.{selectable}
+import self.og_adapt.{matched}
+import self.oc_elem.{adapted, library, collapsed, leaf_copy}
+import self.oc_cond.{path_blind}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -181,6 +184,7 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
         Some(r) => r,
         None => return Err("oc: a function without a body".to_string()),
     }
+    path_blind(g, src, b)?
     cx.ops = List.new()
     cx.temps = List.new()
     cx.first_temp = b.locals.len()
@@ -563,7 +567,7 @@ fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv
     Ok(())
 }
 
-fn release_to(mut cx: Cx, before: usize) -> Result[(), String] {
+pub fn release_to(mut cx: Cx, before: usize) -> Result[(), String] {
     while cx.open.len() > before {
         const h = cx.open.remove(cx.open.len() - 1)
         add(mut cx, Op.Release(h))?
@@ -840,6 +844,9 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
         if sh is .Int(_) {
             return Ok(Rv.Use(Value.Copy(a)))
         }
+        if collapsed(cx, p) {
+            return Ok(leaf_copy(mut cx, take a, take sh))
+        }
         return Ok(copied(mut cx, take a, take sh))
     }
     moved(a)
@@ -888,6 +895,13 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
 
 fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
     ref sig = g.sigs[callee as usize]
+    // The graph lends by the callee's parameter modes. A trait's method
+    // may be implemented with another mode than it declares (#219), and
+    // the source checks the call by the trait's: `s.poke()` declared
+    // `mut self` and implemented `self` would be checked here as shared.
+    if matched(g, callee, args[..]) is Err(_) {
+        return Err("oc: a call whose arguments do not match its function's parameters".to_string())
+    }
     for p in sig.params {
         if p.ty is .Ref(_) {
             return Err("oc: a call with a `ref` parameter (not yet)".to_string())
@@ -899,31 +913,20 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
             method = true
         }
     }
-    const (out, _) = arguments(g, src, b, mut cx, args, method)?
+    const (out, ps) = arguments(g, src, b, mut cx, args, method)?
     // Text that cannot change is passed as nothing (`Pend.Static`); a
     // function's `str` parameter still needs a grant to read through.
     if out.len() != sig.params.len() {
         return Err("oc: a text literal passed to a function's `str` parameter (not yet)".to_string())
     }
     const target = match cx.index[callee as usize] {
-        Some(k) => Callee.Graph(k),
+        Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
         // A stand-in only for a library function that runs no code the
         // graph leaves out (og_trust).
-        None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, mut cx, sig.params[..], sig.ret)?),
+        None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
         None => return Err("oc: a call of a function outside the graph".to_string()),
     }
     Ok(Rv.Call(target, out))
-}
-
-/// A stand-in with the signature of library function `params -> ret`.
-fn library(g: Globals, src: Sources, mut cx: Cx, params: [SigParam], ret: Ty) -> Result[usize, String] {
-    var ps = List[(Passing, Tree[()])].new()
-    for p in params {
-        const s = param_shape(g, src, p.mode, p.ty)?
-        ps.push(take s)
-    }
-    const r = shape(g, src, ret)?
-    Ok(stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() }))
 }
 
 /// A built-in operation, an operator or a `str` method: a stand-in whose

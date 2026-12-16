@@ -36,6 +36,9 @@ pub enum Arg {
 pub enum Callee {
     Graph(usize),
     Stand(usize),
+    /// Graph function `k`, called through the stand-in that takes a
+    /// list's leaf where `k` takes an element (oc_elem).
+    Adapted(usize, usize),
 }
 
 /// What an operation computes.

@@ -35,6 +35,8 @@ import self.oc_cond.{branch_on, either, chained}
 import self.oc_pat.{test, commit, refutable}
 import self.oc_view.{is_name}
 import self.oc_slice.{slice_access}
+import self.oc_index.{is_indexed, indexed}
+import self.oc_elem.{collapsed, leaf_copy}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -44,6 +46,24 @@ pub copy enum Source {
     Watched,
     /// A part of a parameter the caller lent shared: borrowed as is.
     Lent,
+    /// An element of a watched list, or a part of one: all of it is the
+    /// list's leaf (oc_elem).
+    WatchedLeaf,
+    /// The same of a list lent shared.
+    LentLeaf,
+    /// A `WatchedLeaf` being matched: this name watches the list while
+    /// any arm may still test the element (`scrutinee`).
+    TestedLeaf(usize),
+}
+
+/// Whether the scrutinee is an element, which is its list's leaf.
+pub fn leaf(how: Source) -> bool {
+    how is .WatchedLeaf || how is .LentLeaf || how is .TestedLeaf(_)
+}
+
+/// Whether a binding of the scrutinee's part watches it.
+pub fn watched(how: Source) -> bool {
+    how is .Watched || how is .WatchedLeaf || how is .TestedLeaf(_)
 }
 
 /// What an arm runs once it has bound its parts.
@@ -89,7 +109,7 @@ fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Sou
         if guard is Some(_) && !refutable(pat) {
             either(mut cx, yes, n)?
         } else {
-            test(g, base, pat, yes, n, mut cx)?
+            test(g, base, how, pat, yes, n, mut cx)?
         }
         synth(mut cx, Op.Label(yes))
         no = Some(n)
@@ -144,7 +164,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
         for k in 0..alts.len() {
             const miss = if k + 1 == alts.len() { no } else { label(mut cx) }
             const hit = label(mut cx)
-            test(g, base, alts[k], hit, miss, mut cx)?
+            test(g, base, how, alts[k], hit, miss, mut cx)?
             synth(mut cx, Op.Label(hit))
             commit_region(g, src, b, mut cx, clone_access(base), how, alts[k], None, Body2.Then(t), clone_dest(dest), after)?
             if k + 1 < alts.len() {
@@ -152,7 +172,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
             }
         }
     } else {
-        test(g, base, pat, yes, no, mut cx)?
+        test(g, base, how, pat, yes, no, mut cx)?
         synth(mut cx, Op.Label(yes))
         commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after)?
     }
@@ -201,6 +221,17 @@ pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], mov
         if place_in(b, s) is Some(p) {
             const (a, how, _) = matched_place(g, src, b, mut cx, p)?
             read_whole(mut cx, clone_access(a))?
+            // The element is found once and every arm tests it there, so
+            // its list may not change while a test is still to come: a
+            // guard that replaces the list would leave the next arm
+            // testing freed storage. The source checkers allow that
+            // (#217). A name watches the list, used at each test.
+            if how is .WatchedLeaf {
+                const n = cx.names
+                cx.names += 1
+                add(mut cx, Op.Watch(n, clone_access(a)))?
+                return Ok((a, Source.TestedLeaf(n)))
+            }
             return Ok((a, how))
         }
     }
@@ -217,9 +248,15 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         .Local(u) => u,
         _ => return Err("oc: a match of a static (not yet)".to_string()),
     }
-    const (a, t) = shared_access(g, src, b, mut cx, p)?
+    // A binding of an element reached through a slice local would
+    // borrow from that local too (oc_view.of_place): refused.
+    if is_indexed(b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
+        return Err("oc: a match of an element of a slice local (not yet)".to_string())
+    }
+    const whole = is_indexed(b, p) || collapsed(cx, p)
+    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     const how = match a {
-        .Owner(_) => Source.Watched,
+        .Owner(_) => if whole { Source.WatchedLeaf } else { Source.Watched },
         .Via(_, _) => {
             // A name views a parameter's part only where it was lent
             // shared (oc_view.of_place).
@@ -227,7 +264,7 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
             if !lent {
                 return Err("oc: a match of a parameter passed `mut` (not yet)".to_string())
             }
-            Source.Lent
+            if whole { Source.LentLeaf } else { Source.Lent }
         },
     }
     Ok((a, how, t))
@@ -238,6 +275,12 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
 fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize) -> Result[(), String] {
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
+    // An arm reached without a test of its own (the last one, or one
+    // whose pattern always matches) still takes the element apart where
+    // it was found (`scrutinee`).
+    if how is .TestedLeaf(n) && !(p is .Wild) {
+        add(mut cx, Op.Use(n))?
+    }
     commit(g, src, b, mut cx, base, how, p)?
     if guard is Some((e, next)) {
         // A binding the guard makes is in scope in the body even where
@@ -274,11 +317,23 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     if !(l.kind is .Const || l.kind is .Var) {
         return Err("oc: a `ref` pattern binding (not yet)".to_string())
     }
+    // The element was found when the scrutinee was evaluated, and is
+    // bound where it was found: its list may not have changed since, by
+    // an earlier arm's guard (`scrutinee`).
+    if how is .TestedLeaf(n) {
+        add(mut cx, Op.Use(n))?
+    }
     if g.ir_is_copy(src, l.ty) {
         const sh = shape(g, src, l.ty)?
         cx.depths[u as usize] = cx.scopes.len()
         add(mut cx, Op.Declare(u as usize))?
-        const rv = if sh is .Int(_) { Rv.Use(Value.Copy(part)) } else { copied(mut cx, take part, take sh) }
+        const rv = if sh is .Int(_) {
+            Rv.Use(Value.Copy(part))
+        } else if leaf(how) {
+            leaf_copy(mut cx, take part, take sh)
+        } else {
+            copied(mut cx, take part, take sh)
+        }
         return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), rv))
     }
     // The function's descriptor gives a moved binding its own storage and
@@ -297,10 +352,10 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
         add(mut cx, Op.Declare(u as usize))?
         return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Move(part))))
     }
-    if how is .Watched {
+    if watched(how) {
         add(mut cx, Op.Watch(u as usize, clone_access(part)))?
     }
-    cx.aliases[u as usize] = Some((part, false))
+    cx.aliases[u as usize] = Some((part, leaf(how)))
     Ok(())
 }
 

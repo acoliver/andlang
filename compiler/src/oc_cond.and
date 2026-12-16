@@ -13,7 +13,8 @@
 // condition built inside the arm's region, after its bindings: a false
 // guard leaves the region for the next arm's test.
 
-import self.ir.{Expr, ExprKind, Block}
+import self.ir.{Expr, ExprKind, Block, Pat, Stmt}
+import self.finish_body.{children, place_kids}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree}
@@ -102,7 +103,7 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
                 }
                 const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
                 const hit = label(mut cx)
-                test(g, base, pat, hit, no, mut cx)?
+                test(g, base, how, pat, hit, no, mut cx)?
                 synth(mut cx, Op.Label(hit))
                 commit(g, src, b, mut cx, base, how, pat)?
                 return goto(mut cx, yes)
@@ -113,6 +114,134 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
     const t = condition(g, src, b, mut cx, e)?
     synth(mut cx, Op.Branch(owner(t), yes, no))
     Ok(())
+}
+
+/// Refuses a function in which the right operand of `&&` or `||` begins
+/// a borrow the source checks as live before the whole condition, or
+/// ends one the source checks as still live after it. The source's
+/// liveness does not know which operands ran (borrow_live: what the
+/// right operand reads is live before the left, and what it ends, a
+/// binding or a reassigned view, ends only on the right's own path). The
+/// MIR builds each operand where it runs, so it would accept:
+/// - `c && x is .A(s)`, with `x` written in `c`, in an earlier statement
+///   or in an earlier turn of a loop, where the source has `s` borrow `x`
+///   from before the condition;
+/// - `c && { v = "text"; true }`, with the place `v` viewed before
+///   written earlier, where the source still has `v` view it.
+pub fn path_blind(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+    for (_, x) in b.exprs {
+        if x.kind is .Binary(op, _, r) {
+            if op is .And || op is .Or {
+                if borrows(g, src, b, r) {
+                    return Err("oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)".to_string())
+                }
+                if rebinds(g, src, b, r) {
+                    return Err("oc: a view assigned on the right of `&&` or `||` (not yet)".to_string())
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether evaluating `e` may assign a whole local that holds a view: in
+/// `e` itself or in any block, deferred block or closure inside it.
+fn rebinds(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if rebinds(g, src, b, k) {
+            return true
+        }
+    }
+    for blk in blocks {
+        if block_rebinds(g, src, b, blk) {
+            return true
+        }
+    }
+    false
+}
+
+fn block_rebinds(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        var kids = List[Id[Expr]].new()
+        match st {
+            .Assign(p, v) => {
+                if p.path.is_empty() && p.root is .Local(u) && view_var(g, src, b, u) {
+                    return true
+                }
+                place_kids(p, mut kids)
+                kids.push(v)
+            },
+            .CompoundAssign(p, _, v, _) => {
+                place_kids(p, mut kids)
+                kids.push(v)
+            },
+            .Let(_, init) => if init is Some(v) { kids.push(v) },
+            .Expr(v) => kids.push(v),
+            .LetRef(_, p) => place_kids(p, mut kids),
+            .Defer(d) => if block_rebinds(g, src, b, d) { return true },
+        }
+        for k in kids {
+            if rebinds(g, src, b, k) {
+                return true
+            }
+        }
+    }
+    match bl.tail {
+        Some(t) => rebinds(g, src, b, t),
+        None => false,
+    }
+}
+
+/// Whether local `u` can be assigned and holds a view.
+fn view_var(g: Globals, src: Sources, b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.kind is .Var && (l.ty is .Str || l.ty is .Slice(_) || l.ty is .Ref(_) || g.is_scoped_in(src, l.ty))
+}
+
+/// Whether condition `e` has, through `&&`, `||` and `!`, an `is` test
+/// with a binding that may borrow.
+fn borrows(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(_, pat, moves) => !moves && keeps(g, src, b, pat),
+        .Binary(op, l, r) => (op is .And || op is .Or) && (borrows(g, src, b, l) || borrows(g, src, b, r)),
+        .Unary(_, y) => borrows(g, src, b, y),
+        _ => false,
+    }
+}
+
+/// Whether pattern `p` binds a local that may hold a borrow: anything
+/// but a copy of a value with no view in it.
+fn keeps(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
+    match p {
+        .Bind(u, sub) => {
+            const t = b.locals[u as usize].ty
+            sub is Some(_) || !g.ir_is_copy(src, t) || g.is_scoped_in(src, t) || t is .Str || t is .Slice(_) || t is .Ref(_)
+        },
+        .Tuple(ps) | .Or(ps) => {
+            for q in ps {
+                if keeps(g, src, b, q) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if keeps(g, src, b, f.1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Deref(_) => true,
+        _ => false,
+    }
 }
 
 /// A jump to `a` or to `b`, both explored: where the source's flow may

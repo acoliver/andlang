@@ -11,14 +11,14 @@
 import self.ir.{Pat}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Access, Field}
+import self.og_graph.{Tree, Access, Field}
 import self.og_types.{variant_path, field_path, index_path}
 import self.og_facts.{clone_access}
-import self.oc_mir.{Op, Region}
-import self.oc_build.{Cx, synth}
+import self.oc_mir.{Value, Rv, Dest, Op, Region}
+import self.oc_build.{Cx, synth, add, temp, owner}
 import self.oc_flow.{label}
 import self.oc_cond.{either}
-import self.oc_match.{Source, bind_part, extend, binds}
+import self.oc_match.{Source, bind_part, extend, binds, leaf}
 
 /// Whether pattern `p` can fail to match.
 pub fn refutable(p: Pat) -> bool {
@@ -68,10 +68,30 @@ fn supported(p: Pat) -> bool {
     }
 }
 
+/// The test of pattern `p` of an element, which is the list `base` it
+/// is in (oc_elem): its parts cannot be told apart, so the list is read
+/// once and both outcomes follow.
+fn leaf_test(base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    if !supported(p) {
+        return Err("oc: this kind of pattern (not yet)".to_string())
+    }
+    if how is .TestedLeaf(n) {
+        add(mut cx, Op.Use(n))?
+    }
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(clone_access(base)))))?
+    synth(mut cx, Op.Branch(owner(t), yes, no))
+    Ok(())
+}
+
 /// The branch to `yes` where pattern `p` of `base` matches, else to `no`.
 /// A tuple or struct pattern that cannot fail still leaves both outcomes,
-/// as the source's flow does for an `is` test.
-pub fn test(g: Globals, base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+/// as the source's flow does for an `is` test. `how` says whether `base`
+/// is an element; the parts of any other place are places themselves.
+pub fn test(g: Globals, base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    if leaf(how) && !(p is .Wild || p is .Bind(_, _)) {
+        return leaf_test(base, how, p, yes, no, mut cx)
+    }
     match p {
         .Variant(en, v, fs) => {
             var tag = List[Field].new()
@@ -85,7 +105,7 @@ pub fn test(g: Globals, base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx)
                 variant_path(g, en, v, fs[k].0, mut path)
                 parts.push((extend(base, path), k))
             }
-            variant_parts(g, parts, fs[..], yes, no, mut cx)
+            variant_parts(g, parts, how, fs[..], yes, no, mut cx)
         },
         .Tuple(ps) => {
             var k = 0
@@ -96,7 +116,7 @@ pub fn test(g: Globals, base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx)
                 subs.push((extend(base, path), k))
                 k += 1
             }
-            tuple_parts(g, subs, ps[..], yes, no, mut cx)
+            tuple_parts(g, subs, how, ps[..], yes, no, mut cx)
         },
         .Struct(s, fs) => {
             // The source keeps both outcomes of a test that cannot fail.
@@ -109,31 +129,35 @@ pub fn test(g: Globals, base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx)
                 field_path(g, s, fs[k].0, mut path)
                 parts.push((extend(base, path), k))
             }
-            variant_parts(g, parts, fs[..], yes, no, mut cx)
+            variant_parts(g, parts, how, fs[..], yes, no, mut cx)
         },
         .Bool(_) | .Int(_) => {
             synth(mut cx, Op.Branch(clone_access(base), yes, no))
             Ok(())
         },
-        .Or(alts) => {
-            for k in 0..alts.len() {
-                if k + 1 == alts.len() {
-                    return test(g, base, alts[k], yes, no, mut cx)
-                }
-                const next = label(mut cx)
-                test(g, base, alts[k], yes, next, mut cx)?
-                synth(mut cx, Op.Label(next))
-            }
-            Ok(())
-        },
+        .Or(alts) => any_of(g, base, how, alts[..], yes, no, mut cx),
         .Wild | .Bind(_, None) => Err("oc: an arm after one that always matches (not yet)".to_string()),
         _ => Err("oc: this kind of pattern (not yet)".to_string()),
     }
 }
 
+/// The alternatives of an or-pattern, tested in order: the first that
+/// matches goes to `yes`.
+fn any_of(g: Globals, base: Access, how: Source, alts: [Pat], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    for k in 0..alts.len() {
+        if k + 1 == alts.len() {
+            return test(g, base, how, alts[k], yes, no, mut cx)
+        }
+        const next = label(mut cx)
+        test(g, base, how, alts[k], yes, next, mut cx)?
+        synth(mut cx, Op.Label(next))
+    }
+    Ok(())
+}
+
 /// The refutable parts of a struct or variant, tested in order; the
 /// pattern of part `k` is `fs[k].1`.
-fn variant_parts(g: Globals, parts: List[(Access, usize)], fs: [(u32, Pat)], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+fn variant_parts(g: Globals, parts: List[(Access, usize)], how: Source, fs: [(u32, Pat)], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
     var todo = List[usize].new()
     for k in 0..parts.len() {
         if refutable(fs[parts[k].1].1) {
@@ -143,7 +167,7 @@ fn variant_parts(g: Globals, parts: List[(Access, usize)], fs: [(u32, Pat)], yes
     for j in 0..todo.len() {
         const (a, k) = (clone_access(parts[todo[j]].0), parts[todo[j]].1)
         const ok = if j + 1 == todo.len() { yes } else { label(mut cx) }
-        test(g, a, fs[k].1, ok, no, mut cx)?
+        test(g, a, how, fs[k].1, ok, no, mut cx)?
         if j + 1 < todo.len() {
             synth(mut cx, Op.Label(ok))
         }
@@ -154,7 +178,7 @@ fn variant_parts(g: Globals, parts: List[(Access, usize)], fs: [(u32, Pat)], yes
     Ok(())
 }
 
-fn tuple_parts(g: Globals, parts: List[(Access, usize)], ps: [Pat], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+fn tuple_parts(g: Globals, parts: List[(Access, usize)], how: Source, ps: [Pat], yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
     var todo = List[usize].new()
     for k in 0..parts.len() {
         if refutable(ps[parts[k].1]) {
@@ -167,7 +191,7 @@ fn tuple_parts(g: Globals, parts: List[(Access, usize)], ps: [Pat], yes: usize, 
     for j in 0..todo.len() {
         const (a, k) = (clone_access(parts[todo[j]].0), parts[todo[j]].1)
         const ok = if j + 1 == todo.len() { yes } else { label(mut cx) }
-        test(g, a, ps[k], ok, no, mut cx)?
+        test(g, a, how, ps[k], ok, no, mut cx)?
         if j + 1 < todo.len() {
             synth(mut cx, Op.Label(ok))
         }
@@ -182,6 +206,15 @@ fn goto(mut cx: Cx, l: usize) -> Result[(), String] {
     Ok(())
 }
 
+/// Part `path` of `base`; of an element, which is its list's leaf, the
+/// leaf again.
+fn part(base: Access, take path: List[Field], how: Source) -> Access {
+    if leaf(how) {
+        return clone_access(base)
+    }
+    extend(base, take path)
+}
+
 /// The bindings of pattern `p` of `base`, once its tests have passed.
 pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
     match p {
@@ -191,7 +224,7 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
             for f in fs {
                 var path = List[Field].new()
                 variant_path(g, en, v, f.0, mut path)
-                commit(g, src, b, mut cx, extend(base, path), how, f.1)?
+                commit(g, src, b, mut cx, part(base, take path, how), how, f.1)?
             }
             Ok(())
         },
@@ -199,7 +232,7 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
             for f in fs {
                 var path = List[Field].new()
                 field_path(g, s, f.0, mut path)
-                commit(g, src, b, mut cx, extend(base, path), how, f.1)?
+                commit(g, src, b, mut cx, part(base, take path, how), how, f.1)?
             }
             Ok(())
         },
@@ -207,7 +240,7 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
             for k in 0..ps.len() {
                 var path = List[Field].new()
                 index_path(k, ps.len(), mut path)
-                commit(g, src, b, mut cx, extend(base, path), how, ps[k])?
+                commit(g, src, b, mut cx, part(base, take path, how), how, ps[k])?
             }
             Ok(())
         },
