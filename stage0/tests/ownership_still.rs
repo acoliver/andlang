@@ -237,12 +237,63 @@ fn count(xs: [String]) -> usize { xs.len() }
         (
             "rp_caller",
             "fn f(r: ref Row) -> usize { r.name.len() }\nfn g(r: Row) -> usize { f(r) }",
-            "refused",
+            "true",
             true,
         ),
     ] {
         let source = format!("{prelude}{function}\nfn main() {{}}\n");
         assert_eq!(verdict(name, &source), want, "{name}");
         assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+    }
+}
+
+/// Even a copy referent is lent in place. Forwarding that loan does not
+/// copy the referent or shorten the caller's obligation to keep it live.
+#[test]
+fn shared_reference_inputs() {
+    let prelude = r#"struct Pair { a: i64, b: String }
+fn pick(n: ref i64, x: i64) -> i64 { n + x }
+fn before(x: i64, n: ref i64) -> i64 { pick(n, x) }
+fn get(p: ref Pair, x: i64) -> i64 { p.a + x }
+fn bump(mut n: i64) -> i64 { n += 1; n }
+fn edit(mut s: String) -> i64 { s.clear(); 0 }
+fn consume(take s: String) -> usize { s.len() }
+fn clear(mut xs: List[Pair]) -> i64 { xs.clear(); 0 }
+fn view(p: ref Pair) -> ref String { p.b }
+fn alias(p: Pair) -> ref Pair { p }
+impl Pair { fn add(mut self, n: ref i64, x: i64) { self.a += pick(n, x) } }
+"#;
+    for (name, body, want) in [
+        ("ri_copy", "pick(p.a, bump(mut p.a))", "false"),
+        ("ri_before", "before(bump(mut p.a), p.a)", "true"),
+        ("ri_release", "const _ = pick(p.a, 1); bump(mut p.a)", "true"),
+        ("ri_disjoint", "pick(p.a, edit(mut p.b))", "true"),
+        ("ri_overlap", "get(p, edit(mut p.b))", "false"),
+        ("ri_index", "get(xs[consume(take s)], 0)", "true"),
+        ("ri_move", "const _ = get(xs[consume(take s)], 0); s.len() as! i64", "false"),
+        ("ri_clear", "get(xs[0], clear(mut xs))", "false"),
+        ("ri_element", "for x in xs { const _ = get(x, 0) }; 0", "true"),
+        ("ri_receiver", "q.add(p.a, q.a); 0", "true"),
+        ("ri_later", "q.add(p.a, bump(mut p.a)); 0", "false"),
+        ("ri_uninit", "var n: i64; pick(n, 0)", "false"),
+        ("ri_local", "const v = alias(p); get(v, 0)", "refused"),
+        ("ri_computed", "get(alias(p), 0)", "refused"),
+        ("ri_view", "view(p).len() as! i64", "refused"),
+    ] {
+        let source = format!("{prelude}fn f(mut p: Pair, mut q: Pair, mut xs: List[Pair], take s: String) -> i64 {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+    }
+    for (name, body, ok) in [
+        ("ri_parent", "ref r = p; pick(r.a, edit(mut p.b))", false),
+        ("ri_parent_ok", "ref r = p; pick(r.a, edit(mut q.b))", true),
+        ("ri_parent_move", "ref r = p; pick(r.a, consume(take p.b) as! i64)", false),
+        ("ri_parent_end", "ref r = p; const _ = pick(r.a, 1); edit(mut p.b)", true),
+        ("ri_parent_receiver", "ref r = p; q.add(r.a, edit(mut p.b)); 0", false),
+        ("ri_index_effect", "get(p, get(xs[consume(take p.b)], 0))", false),
+    ] {
+        let source = format!("{prelude}fn f(mut q: Pair, mut xs: List[Pair]) -> i64 {{ var p = Pair {{ a: 1, b: \"s\".to_string() }}; {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), ok.to_string(), "{name}");
+        assert_eq!(check_accepts(name, &source), ok, "{name}: check");
     }
 }

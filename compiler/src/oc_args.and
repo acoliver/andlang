@@ -13,7 +13,7 @@ import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_rows.{access_eqb}
-import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project}
+import self.og_types.{shape, access, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -23,7 +23,7 @@ import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, g
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, extend, view_part}
-import self.oc_index.{is_indexed, literal_indices, element_lent}
+import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
 import self.oc_elem.{collapsed}
 
@@ -78,6 +78,14 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
     for a in args {
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method, plain_read(g, src, b, a))?
+        }
+        if callee is Some(f) {
+            ref formal = g.sigs[f as usize].params[pend.len()]
+            if formal.ty is .Ref(r) {
+                const loan = ref_input(g, src, b, mut cx, a, r, mut ps, mut pend)?
+                pend.push(take loan)
+                continue
+            }
         }
         var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
         if p is .Static && callee is Some(f) {
@@ -358,6 +366,42 @@ pub fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
         }
     }
     e
+}
+
+/// A shared `ref T` lends the original place even when `T` is a copy.
+/// Forward a parameter through its grant, never through a local slot.
+fn ref_input(g: Globals, src: Sources, b: Body, mut cx: Cx, arg: CallArg, r: u32, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    const e = match arg {
+        .Borrow(e) => e,
+        _ => return Err("oc: a `ref` input not passed by borrow".to_string()),
+    }
+    ref x = b.exprs.get(e)
+    const (inner, mutable) = g.tables.refs[r as usize]
+    if mutable || !(x.ty == Ty.Ref(r)) {
+        return Err("oc: a mutable or mismatched `ref` argument".to_string())
+    }
+    const sh = shape(g, src, inner)?
+    match x.kind {
+        .AddrOf(p, false) => {
+            const element = is_indexed(b, p)
+            const (a, t) = if element { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+            if !(t == inner) {
+                return Err("oc: a `ref` argument of a different referent type".to_string())
+            }
+            hold_parent(mut cx, mut earlier, p, a)?
+            const actual = if element || collapsed(cx, p) { Tree.Int(()) } else { sh }
+            ps.push((Passing.ByBorrow, actual))
+            Ok(Pend.Lend(a, Mode.Shared))
+        },
+        .Local(u) => {
+            if ref_param(g, cx.i, b, u) is Some(t) && t == inner {
+                ps.push((Passing.ByBorrow, sh))
+                return Ok(Pend.Lend(Access.Via(u as usize, List.new()), Mode.Shared))
+            }
+            Err("oc: forwarding a local `ref` (not yet)".to_string())
+        },
+        _ => Err("oc: a computed `ref` argument (not yet)".to_string()),
+    }
 }
 
 /// One argument, evaluated now: a pending loan or move, or a finished

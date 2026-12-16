@@ -902,7 +902,11 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
     }
     for p in sig.params {
         if p.ty is .Ref(_) {
-            return Err("oc: a call with a `ref` parameter (not yet)".to_string())
+            // Lending the referent here establishes no provenance for
+            // a view returned by the call. Check the resolved result too.
+            if cx.index[callee as usize] is None || !(sig.ret == b.exprs.get(e).ty) || g.is_scoped_in(src, sig.ret) || g.bw_scoped(src, sig.ret) {
+                return Err("oc: a `ref` input without a matching owned graph result".to_string())
+            }
         }
     }
     var method = false
