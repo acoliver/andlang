@@ -162,8 +162,18 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
         pc += node_count(op)
     }
     var open = List[usize].new()
+    // Lexical children form the bottom of the grant stack. An argument
+    // hold or returned view above them still precludes region changes.
+    var lexical = 0
     for op in m.ops {
+        const leaves = op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)
+        if leaves && open.len() != lexical {
+            return Err("oc: a region entered or left while a loan is held".to_string())
+        }
         emit_op(op, base, labels[..], mut open, mut code, mut recv)?
+        if leaves || open.len() < lexical {
+            lexical = open.len()
+        }
     }
     if !open.is_empty() {
         return Err("oc: a hold open at the end of a function".to_string())
@@ -181,16 +191,14 @@ fn node_count(op: Op) -> usize {
 
 fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
-    // A held loan is a region of its own: only branches inside it, which
-    // leave no region, may come before its release.
-    const leaves = op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)
-    if leaves && !open.is_empty() {
-        return Err("oc: a region entered or left while a loan is held".to_string())
-    }
     match op {
         .Label(_) => {},
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
+            .Shared(h, a) => {
+                code.push(Node.Borrow(Mode.Shared, shifted(a, open[..])?, next))
+                open.push(h)
+            },
             .Loop(slot, exit) => {
                 const head = code.len()
                 recv.push((head, Access.Owner(GPlace { slot, path: List.new() }), labels[exit]))
@@ -358,6 +366,10 @@ fn op_text(op: Op) -> String {
         .Release(h) => "release #{h}".to_string(),
         .Open(r) => match r {
             .Block => "open block".to_string(),
+            .Shared(h, a) => {
+                const at = access_text(a)
+                "open shared #{h} {at}".to_string()
+            },
             .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
         },
         .Fall(l) => "fall L{l}".to_string(),

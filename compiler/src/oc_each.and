@@ -11,18 +11,19 @@
 // (`break`, `return`). The binding's name watches a list the function
 // owns from before the loop, and the head of every iteration uses it, so
 // liveness (oc_live) keeps the watch exactly on those paths. A list that
-// is a part of a parameter lent shared cannot change at all. A list
-// reached through a `mut` parameter, a `mut` loop, and the other
-// iteration sources (characters, lines, ...) are refused.
+// is a part of a parameter lent shared cannot change at all. For a
+// `mut` parameter the list is lent shared for the whole loop, even on
+// paths about to break or return. A `mut` loop is still refused.
 
-import self.ir.{IterSrc, Block, Place}
+import self.ir.{IterSrc, Block, Place, LocalKind}
+import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, Loop, temp, owner, stand, open_scope, close_scope, add, synth}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held}
+import self.oc_build.{Cx, Loop, temp, owner, stand, place_access, open_scope, close_scope, add, synth}
 import self.oc_flow.{label, contents}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape}
@@ -37,15 +38,33 @@ pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
 }
 
 fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
+    // A watch can name only an owner. For a direct mutable parameter
+    // or field, borrow before the head so every back edge stays inside
+    // the child. This is a region, not a pending operand in cx.open.
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) {
+        const (a, ty) = place_access(g, src, b, cx, p)?
+        if !(a is .Via(_, _)) {
+            return Err("oc: iteration without the parameter's grant".to_string())
+        }
+        const h = cx.holds
+        cx.holds += 1
+        add(mut cx, Op.Open(Region.Shared(h, a)))?
+        iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), leaf_shape(g, src, ty)?, false, body)?
+        return add(mut cx, Op.Release(h))
+    }
     const (list, how, ty) = matched_place(g, src, b, mut cx, p)?
+    iterate(g, src, b, mut cx, id, idx, v, take list, leaf_shape(g, src, ty)?, watched(how), body)
+}
+
+fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, take list: Access, take sh: Tree[()], watch: bool, body: Id[Block]) -> Result[(), String] {
     var ps = List[(Passing, Tree[()])].new()
-    ps.push((Passing.ByBorrow, leaf_shape(g, src, ty)?))
+    ps.push((Passing.ByBorrow, sh))
     const next = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
     const u = v as usize
     if !(b.locals[u].kind is .Ref(false) || b.locals[u].kind is .Const) {
         return Err("oc: a `for` binding other than a shared one (not yet)".to_string())
     }
-    if watched(how) {
+    if watch {
         add(mut cx, Op.Watch(u, clone_access(list)))?
     }
     cx.aliases[u] = Some((clone_access(list), true))

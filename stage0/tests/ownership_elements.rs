@@ -163,3 +163,42 @@ fn unbuilt_element_forms_are_refused() {
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
 }
+
+/// A shared loop child protects just the iterated place until the common
+/// exit. Inner jumps must neither drop the outer child nor retain the inner.
+#[test]
+fn shared_iteration_through_a_mut_parameter() {
+    for (name, source, want) in [
+        ("iter_param", include_str!("../../formal/oracle/og_for_mut_param.and"), true),
+        ("iter_param_push", include_str!("../../formal/oracle/og_for_mut_param_bad.and"), false),
+    ] {
+        assert_eq!(check_accepts(name, source), want, "{name}");
+        assert_eq!(verdict(name, source), want.to_string(), "{name}");
+    }
+    // `check` misses changes to the list field itself (#217). Require
+    // the graph to reject those too, not just changes to the whole pair.
+    for (name, body, checked, want) in [
+        ("iter_nested", "for y in p.b { use_pair(x, y); break }; p.b.clear()", true, true),
+        ("iter_inner_released", "for y in p.b { use_pair(y, x); continue }; p.a.clear()", true, false),
+        ("iter_outer_conflict", "for y in p.b { p.a.clear(); use_pair(x, y) }", true, false),
+        ("iter_nested_read", "for y in p.a { use_pair(x, y) }", true, true),
+        ("iter_defer", "defer { use_pair(x, x) }; p.b.clear()", true, true),
+        ("iter_return", "if x.len() == 0 { return }; break", true, true),
+        ("iter_overwrite", "p.a = List[String].new()", true, false),
+        ("iter_whole", "reset(mut p)", false, false),
+        ("iter_argument", "consume(x, clear(mut p.a))", true, false),
+        ("iter_disjoint", "consume(x, clear(mut p.b))", true, true),
+    ] {
+        let source = format!(
+            "struct Pair {{ a: List[String], b: List[String] }}\n\
+             fn use_pair(x: String, y: String) {{}}\n\
+             fn clear(mut xs: List[String]) -> usize {{ xs.clear(); 0 }}\n\
+             fn reset(mut p: Pair) {{ p.a.clear() }}\n\
+             fn consume(x: String, n: usize) {{}}\n\
+             fn f(mut p: Pair) {{ for x in p.a {{ {body} }}; p.a.clear() }}\n\
+             fn main() {{}}\n"
+        );
+        assert_eq!(check_accepts(name, &source), checked, "{name}");
+        assert_eq!(verdict(name, &source), want.to_string(), "{name}");
+    }
+}

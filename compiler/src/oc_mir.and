@@ -69,6 +69,9 @@ pub enum Dest {
 pub enum Region {
     Block,
     Loop(usize, usize),
+    /// A shared child surrounding a loop, released at the common exit.
+    /// Unlike an argument hold it can contain other regions.
+    Shared(usize, Access),
 }
 
 /// One ownership operation. Control is explicit: the operations form a
