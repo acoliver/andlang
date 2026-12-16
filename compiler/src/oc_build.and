@@ -40,7 +40,7 @@ import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
 import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
-import self.oc_args.{Pend, arguments, hold, plain_place, viewed, static_text, lent_place, evaluated, through_call}
+import self.oc_args.{Pend, arguments, known_builtin, hold, plain_place, viewed, static_text, lent_place, evaluated, through_call}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -706,7 +706,7 @@ pub fn close_scope(mut cx: Cx) {
 fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Int(_) | .Bool(_) | .Unit => match literal_value(g, src, b, e)? {
+        .Int(_) | .Bool(_) | .Char(_) | .Unit => match literal_value(g, src, b, e)? {
             Some(v) => Ok(Rv.Use(Value.Lit(v))),
             None => Err("oc: a literal".to_string()),
         },
@@ -958,12 +958,6 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
     const r = shape(g, src, ty)?
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() })
     Ok(Rv.Call(Callee.Stand(k), out))
-}
-
-/// The built-ins the pilot passes through as stand-ins: those that read
-/// their lent arguments and return an owned value.
-fn known_builtin(name: str) -> bool {
-    name == "ToString" || name == "Clone" || name == "StringClone" || name == "StringPushStr" || name == "StringPush" || name == "StringClear" || name == "Len" || name == "IsEmpty" || name == "SliceLen" || name == "SliceIsEmpty" || name == "SliceContains"
 }
 
 /// A copy of the copy-type aggregate at `a`, of shape `sh`: a stand-in

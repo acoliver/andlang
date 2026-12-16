@@ -39,6 +39,23 @@ pub enum Pend {
     Reserved(Access, usize),
 }
 
+/// Built-ins whose ownership effects are exactly their argument modes
+/// and an owned result. In particular, a box consumes its input, and
+/// exchange requires initialized exclusive places and leaves them full.
+/// No operation here returns a loan or invokes a user callback.
+pub fn known_builtin(name: str) -> bool {
+    match name {
+        "Clone" | "ToString" | "StringNew" | "StringWithCapacity" | "StringFrom" | "StringClone" => true,
+        "StringPushStr" | "StringPush" | "StringClear" | "StringTruncate" => true,
+        "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
+        "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
+        "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "LenUtf8" => true,
+        "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
+        "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
+        _ => false,
+    }
+}
+
 /// Literal text can share one immutable slot, including the text watched
 /// by dynamic names (oc_var). Only the ownership graph needs this slot.
 pub fn text_slot(mut cx: Cx) -> usize {
@@ -263,7 +280,7 @@ pub fn moves_place(b: Body, e: Id[Expr]) -> bool {
 
 pub fn literal_arg(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
-    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Unit
+    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Char(_) || x.kind is .Unit
 }
 
 /// Whether `e` names a place of a non-copy type (`copy`: of a copy type)
@@ -361,8 +378,15 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
     }
-    const t = evaluated(g, src, b, mut cx, e)?
-    const s = shape(g, src, b.exprs.get(e).ty)?
+    // A computed String lent as str is the owner, not a slot containing
+    // a view. Its evaluation runs now, under the earlier arguments' holds.
+    // A place has already been lent above: never move one to make a view.
+    const y = viewed(b, e)
+    if y.index() != e.index() && place_in(b, y) is Some(_) {
+        return Err("oc: a `String` place not lent as a view".to_string())
+    }
+    const t = evaluated(g, src, b, mut cx, y)?
+    const s = shape(g, src, b.exprs.get(y).ty)?
     ps.push((Passing.ByBorrow, s))
     Ok(Pend.Ready(Arg.Lend(owner(t))))
 }

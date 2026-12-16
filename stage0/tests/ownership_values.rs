@@ -121,3 +121,31 @@ fn unbuilt_value_forms_are_refused() {
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
 }
+
+/// An owned built-in result does not shorten the loans of earlier
+/// arguments. In `computed_later` the validator rejects the write during
+/// the second operand, even though the production checker accepts it.
+#[test]
+fn owned_builtin_arguments() {
+    for (name, source, want, accepted) in [
+        ("box", "fn main() { const s = String.from(\"hello\"); const b = Box.new(take s); const x = Box.into_inner(take b); println(x) }\n", "true", true),
+        ("box_moved", "fn main() { const s = String.from(\"hello\"); const b = Box.new(take s); println(s) }\n", "false", false),
+        ("box_twice", "fn main() { const b = Box.new(String.new()); const x = Box.into_inner(take b); const y = Box.into_inner(take b); println(x); println(y) }\n", "false", false),
+        ("box_unmarked", "fn main() { const s = String.new(); const b = Box.new(s) }\n", "refused", false),
+        ("chars", "fn f(k: u32) -> bool { match char.from_u32(k) { Some(c) => c.is_ascii_digit() || c.is_ascii_alphabetic(), None => false } }\nfn main() { const ok = f(99); println(\"{ok}\") }\n", "true", true),
+        ("computed", "fn text() -> String { String.from(\"x\") }\nfn main() { const s = String.from(\"xyz\"); const yes = s.starts_with(text().as_str()); println(\"{yes}\") }\n", "true", true),
+        ("computed_escape", "fn id(x: str) -> str { x }\nfn main() { const v = id(String.new().as_str()); println(v) }\n", "refused", false),
+        ("computed_later", "fn part(mut s: String) -> String { s.clear(); String.new() }\nfn main() { var s = String.from(\"xyz\"); const yes = s.starts_with(part(mut s).as_str()); println(\"{yes}\") }\n", "false", true),
+        ("construct", "fn main() {\n    var s = String.new()\n    s.push('x')\n    s.push_str(String.from(\"yz\").as_str())\n    const v = s.as_str()\n    const ok = v.starts_with(\"x\") && v.ends_with(\"z\") && v.contains(\"y\")\n    const i = v.find(\"z\")\n    println(\"{ok} {i is Some(_)}\")\n}\n", "true", true),
+        ("exchange", "fn main() { var a = String.new(); var b = String.from(\"b\"); std.mem.swap(mut a, mut b); const old = std.mem.replace(mut a, take b); println(a); println(old) }\n", "true", true),
+        ("exchange_moved", "fn main() { var a = String.new(); const b = String.from(\"b\"); const old = std.mem.replace(mut a, take b); println(b) }\n", "false", false),
+        ("exchange_uninit", "fn main() { var a: String; const old = std.mem.replace(mut a, String.new()); println(old) }\n", "false", false),
+        ("exchange_view", "fn main() { var a = String.from(\"a\"); const v = a.as_str(); const old = std.mem.replace(mut a, String.new()); println(v); println(old) }\n", "false", false),
+        ("int_methods", "fn f(k: usize) -> bool { k.wrapping_mul(2).checked_add(1) is Some(_) }\nfn main() {}\n", "true", true),
+        ("moved_text", "fn eat(take s: String) {}\nfn main() { const s = String.from(\"x\"); eat(take s); const b = s.ends_with(\"x\"); println(\"{b}\") }\n", "false", false),
+        ("swap_view", "fn main() { var a = String.new(); var b = String.from(\"b\"); const v = b.as_str(); std.mem.swap(mut a, mut b); println(v) }\n", "false", false),
+    ] {
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(check_accepts(name, source), accepted, "{name}: check");
+    }
+}
