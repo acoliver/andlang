@@ -781,3 +781,44 @@ fn panic_defer_registration() {
     assert_eq!(out.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&out.stderr).contains("whose end is not reached"));
 }
+
+/// Contract mode must leave both edges to the validator: a read inside
+/// the check and a move that reaches the body are both observable.
+#[test]
+fn contract_edges() {
+    let prelude = "fn eat(take s: String) {}\nfn consume(take s: String) -> bool { true }\n";
+    for (name, function, want) in [
+        ("requires", "fn f(s: String) -> usize requires s.len() > 0 { s.len() }", "true"),
+        ("safety", "unsafe fn f(n: i64) -> i64 requires(safety) n > 0 { n }", "true"),
+        (
+            "requires_body",
+            "fn f(take s: String) -> usize requires s.len() > 0 { eat(take s); s.len() }",
+            "false",
+        ),
+        ("debug_read", "fn f(take s: String) { eat(take s); debug_assert(s.len() > 0) }", "false"),
+        ("debug_move", "fn f(take s: String) { debug_assert(consume(take s)); println(s) }", "false"),
+        ("debug_then_move", "fn f(take s: String) { debug_assert(s.len() > 0); eat(take s) }", "true"),
+        ("ensures_value", "fn f(n: i64) -> i64 ensures result == n { n }", "refused"),
+        ("ensures_old", "fn f(mut n: i64) ensures n == old(n) + 1 { n += 1 }", "refused"),
+    ] {
+        let source = format!("{prelude}{function}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+    }
+}
+
+/// The predicate is an ordinary graph call on the enabled path, not
+/// part of the failure diagnostic or an unchecked stand-in.
+#[test]
+fn contract_predicate_call() {
+    let source = "pure fn ok(s: str) -> bool { s.len() > 0 }\n\
+                  fn f(s: str) -> usize requires ok(s) { s.len() }\nfn main() {}\n";
+    assert_eq!(verdict("predicate", source), "true");
+    let out = run("oc-mir", "predicate", source);
+    assert!(out.status.success());
+    let mir = String::from_utf8(out.stdout).unwrap();
+    let body = mir.split_once("fn 1 f\n").unwrap().1.split_once("fn 2 main").unwrap().0;
+    let (gate, check) = body.split_once("call f0(lend p0)").unwrap();
+    let (test, continuation) = check.split_once("  stop\n").unwrap();
+    assert!(gate.contains("  branch ") && test.contains("  branch ") && continuation.contains("  return = "));
+}

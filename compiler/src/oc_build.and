@@ -440,6 +440,14 @@ pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    if x.kind is .ContractFail(..) {
+        // The predicate ran in the enclosing branch. The failure carries
+        // only diagnostic metadata and never reaches normal cleanup.
+        if !(x.ty is .Never) || b.clause_check(e) is None {
+            return Err("oc: a contract failure without its terminal clause".to_string())
+        }
+        return add(mut cx, Op.Stop)
+    }
     if x.kind is .Panic(parts) {
         // The message is read before termination. No destination receives
         // a value and no deferred block runs on this edge.
@@ -667,6 +675,9 @@ pub fn close_scope(mut cx: Cx) {
 fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     ref x = b.exprs.get(e)
     match x.kind {
+        // The mode reads no program storage. The graph checks both
+        // branches, including the one that evaluates the predicate.
+        .ContractsOn(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
         .Int(_) | .Bool(_) | .Char(_) | .Unit => match literal_value(g, src, b, e)? {
             Some(v) => Ok(Rv.Use(Value.Lit(v))),
             None => Err("oc: a literal".to_string()),
@@ -700,19 +711,14 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             wrapped.push(operand_arg(g, src, b, r))
             builtin(g, src, b, mut cx, "", wrapped, x.ty)
         },
-        .Unary(op, y) => {
-            if op is .Deref {
-                return Err("oc: a dereference (not yet)".to_string())
-            }
-            var wrapped = List[CallArg].new()
-            wrapped.push(CallArg.Take(y))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
-        },
-        // A conversion between integers reads one copy and makes another.
-        .Convert(_, y) => {
-            ref t = b.exprs.get(y).ty
-            if !((x.ty is .Int(_) || x.ty is .Bool) && (t is .Int(_) || t is .Bool)) {
-                return Err("oc: a conversion of other than integers (not yet)".to_string())
+        .Unary(.Deref, _) => Err("oc: a dereference (not yet)".to_string()),
+        .Unary(_, y) | .Convert(_, y) => {
+            // A conversion between integers reads one copy and makes another.
+            if x.kind is .Convert(_, _) {
+                ref t = b.exprs.get(y).ty
+                if !((x.ty is .Int(_) || x.ty is .Bool) && (t is .Int(_) || t is .Bool)) {
+                    return Err("oc: a conversion of other than integers (not yet)".to_string())
+                }
             }
             var wrapped = List[CallArg].new()
             wrapped.push(CallArg.Take(y))
