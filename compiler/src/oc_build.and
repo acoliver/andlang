@@ -435,10 +435,16 @@ pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
 
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Panic(parts) {
+        // The message is read before termination. No destination receives
+        // a value and no deferred block runs on this edge.
+        format_parts(g, src, b, mut cx, parts)?
+        return add(mut cx, Op.Stop)
+    }
     if dest is .Name(u) {
         return bind(g, src, b, mut cx, u, e)
     }
-    ref x = b.exprs.get(e)
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
     }

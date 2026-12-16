@@ -700,3 +700,84 @@ fn change(mut s: String) -> usize { s.clear(); 0 }
         assert_eq!(check_accepts(name, &source), want != "false", "{name}");
     }
 }
+
+/// A panic still reads the completed message, including the original
+/// backing of text rebound while evaluating a later operand.
+#[test]
+fn panic_messages() {
+    format_case("panic_literal", r#"panic("bad")"#, "true", true);
+    format_case("panic_direct", r#"panic(x.as_str())"#, "true", true);
+    format_case("panic_moved", r#"const _ = eat(take x); panic(x.as_str())"#, "false", false);
+    format_case("panic_later", r#"panic("{x} {bump(mut x)}")"#, "false", true);
+    format_case("panic_other", r#"panic("{x} {bump(mut y)}")"#, "true", true);
+    format_case("panic_late_move", r#"panic("{x.as_str()} {eat(take x)}")"#, "false", false);
+    format_case("panic_scalar", r#"panic("{x.len()} {bump(mut x)}")"#, "true", true);
+    format_case("panic_returned", r#"panic("{first(x.as_str(), y.as_str())} {bump(mut y)}")"#, "false", true);
+    format_case(
+        "panic_rebind",
+        r#"var v = x.as_str(); panic("{v} {({ v = y.as_str(); x.clear(); 0 })}")"#,
+        "false",
+        true,
+    );
+    format_case("panic_slice", r#"panic("{x.as_str()[..]} {bump(mut x)}")"#, "false", false);
+    format_case("panic_unreached", r#"defer { println(x) }; panic("stop")"#, "refused", true);
+    format_case("panic_deferred", r#"defer { panic("stop") }; println(x)"#, "refused", true);
+    format_case(
+        "panic_branch",
+        r#"if x.is_empty() { const _ = eat(take x); panic("stop") }; println(x)"#,
+        "true",
+        true,
+    );
+    format_case(
+        "panic_join",
+        r#"if x.is_empty() { panic("stop") } else { const _ = eat(take x) }; println(x)"#,
+        "false",
+        false,
+    );
+    format_case(
+        "panic_conditional",
+        r#"defer { println(x) }; if y.is_empty() { const _ = eat(take x); panic("stop") }; println(y)"#,
+        "true",
+        true,
+    );
+    format_case("panic_unreachable", r#"unreachable()"#, "true", true);
+    format_case("panic_todo", r#"todo()"#, "true", true);
+}
+
+/// Only the continuing arm reaches the call. The earlier argument is
+/// still borrowed while the other arm evaluates the panic message.
+#[test]
+fn panic_under_operand_loan() {
+    for (name, target, want) in [("panic_overlap", "s", "false"), ("panic_disjoint", "t", "true")] {
+        let source = format!(
+            r#"fn bump(mut s: String) -> usize {{ s.clear(); 0 }}
+fn both(x: String, n: usize) -> usize {{ n }}
+fn f(mut s: String, mut t: String, c: bool) -> usize {{
+    both(s, if c {{ panic("{{bump(mut {target})}}") }} else {{ 1 }})
+}}
+fn main() {{}}
+"#
+        );
+        assert!(check_accepts(name, &source), "{name}");
+        assert_eq!(verdict(name, &source), want, "{name}");
+    }
+}
+
+/// With no normal exit the source checks the defer at registration,
+/// before the assignment. The pilot must not skip that obligation.
+#[test]
+fn panic_defer_registration() {
+    let source = r#"fn main() {
+    var x: String
+    defer { println(x) }
+    x = "ready".to_string()
+    panic("stop");
+}
+"#;
+    let check = run("check", "panic_registration", source);
+    assert!(!check.status.success());
+    assert!(String::from_utf8_lossy(&check.stderr).contains("E0510"));
+    let out = run("oc", "panic_registration", source);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("whose end is not reached"));
+}
