@@ -385,8 +385,8 @@ pub fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
     }
 }
 
-/// `e` evaluated now into a fresh temporary: a copy-type place copied
-/// leaf by leaf, anything else delivered.
+/// `e` evaluated now into a fresh temporary: a copy-type place of
+/// integer leaves copied leaf by leaf, anything else delivered.
 pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
     ref x = b.exprs.get(e)
     if x.ty is .Str || x.ty is .Ref(_) || x.ty is .Slice(_) {
@@ -401,22 +401,28 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         None => false,
     }
     if direct && plain_place(g, src, b, e, true) {
-        const p = place_in(b, e).unwrap()
-        const (acc, _) = shared_access(g, src, b, mut cx, p)?
         var paths = List[List[Field]].new()
         leaves(s, List[Field].new()[..], mut paths)
+        // A unit part is still a read of the place: it must hold a value
+        // the copy may read. Only integer leaves have a checked copy
+        // (`CopyInt`), so a value with a unit part is read whole below,
+        // by a stand-in that borrows all of it (oc_build.copied).
+        var unit = false
         for path in paths {
-            // A unit part is still a read of the place: it must hold a
-            // value the copy may read. Only integer leaves have a checked
-            // copy (`CopyInt`) so far.
             if get_fields_ty(s, path[..]) is Some(.Unit(_)) {
-                return Err("oc: a copy of a value with a unit part (not yet)".to_string())
+                unit = true
             }
-            const from = extend(acc, clone_path(path))
-            const into = extend(owner(t), clone_path(path))
-            add(mut cx, Op.Assign(Dest.Init(into), Rv.Use(Value.Copy(from))))?
         }
-        return Ok(t)
+        if !unit {
+            const p = place_in(b, e).unwrap()
+            const (acc, _) = shared_access(g, src, b, mut cx, p)?
+            for path in paths {
+                const from = extend(acc, clone_path(path))
+                const into = extend(owner(t), clone_path(path))
+                add(mut cx, Op.Assign(Dest.Init(into), Rv.Use(Value.Copy(from))))?
+            }
+            return Ok(t)
+        }
     }
     deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
     Ok(t)

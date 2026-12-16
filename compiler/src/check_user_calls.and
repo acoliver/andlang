@@ -70,14 +70,17 @@ impl Globals {
             return self.error_expr(span)
         }
         const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
-        if generic {
+        const two_phase = self.two_phase(f, first)
+        // A generic call keeps its expression when it is resolved to an
+        // instance (check_calls), so it is recorded here as well.
+        const e = if generic {
             self.unify_assoc_args(src, f, tys[..])
             const k = self.body.call_tys.len() as! u32
             self.body.call_tys.push(take tys)
-            return self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+            self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+        } else {
+            self.add_expr(ExprKind.Call(f, out), ret, span)
         }
-        const two_phase = self.two_phase(f, first)
-        const e = self.add_expr(ExprKind.Call(f, out), ret, span)
         if two_phase {
             self.body.two_phase.push(e)
         }

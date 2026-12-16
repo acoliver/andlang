@@ -126,8 +126,8 @@ fn review_counterexamples_never_validate() {
         // value stays until every field is evaluated.
         ("double_move", format!("{s}fn main() {{\n    var x = S {{ a: \"one\".to_string(), b: \"two\".to_string() }}\n    x = S {{ a: take x.a, b: take x.a }}\n}}\n"), "false"),
         // A unit part of a moved value is not readable.
-        ("unit_part", "struct U { a: (), b: String }\n\nfn f(a: ()) {}\n\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n".to_string(), "3"),
-        ("unit_uninit", "fn f(a: ()) {}\n\nfn main() {\n    var x: ()\n    f(x)\n}\n".to_string(), "3"),
+        ("unit_part", "struct U { a: (), b: String }\n\nfn f(a: ()) {}\n\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n".to_string(), "false"),
+        ("unit_uninit", "fn f(a: ()) {}\n\nfn main() {\n    var x: ()\n    f(x)\n}\n".to_string(), "false"),
         // A field of a wholly moved local cannot be assigned.
         ("moved_parent", "struct T { a: String, b: i64 }\n\nfn main() {\n    var x = T { a: \"one\".to_string(), b: 1 }\n    const old = take x\n    x.b = 2\n    println(\"{x.b}\")\n}\n".to_string(), "false"),
         // E0507: a named move needs `take`.
