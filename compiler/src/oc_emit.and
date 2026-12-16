@@ -69,7 +69,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]) -> Cx {
     Cx {
         i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, shadows: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, shadows: List.new(), stills: List.new(),
     }
 }
 

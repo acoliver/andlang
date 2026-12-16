@@ -24,7 +24,8 @@ import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
-import self.oc_build.{Cx, add, place_access, view_call, stand}
+import self.oc_build.{Cx, add, place_access, view_call, stand, owner}
+import self.oc_still.{still_call}
 import self.oc_args.{Pend}
 import self.oc_index.{is_indexed, indexed}
 import self.og_live.{stmt_uses, expr_uses}
@@ -110,7 +111,7 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
             var k = 0
             while k < cx.origins[w as usize].len() {
                 const o = copy_origin(cx.origins[w as usize][k])
-                outlives(b, cx, u, o)?
+                outlives(cx, u, o)?
                 note(mut cx, u, take o)
                 k += 1
             }
@@ -145,7 +146,7 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
 /// parameter lent shared needs no watch.
 fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
     const o = of_place(g, src, b, mut cx, y)?
-    outlives(b, cx, u, o)?
+    outlives(cx, u, o)?
     if o is .Place(a) {
         add(mut cx, Op.Watch(u, clone_access(a)))?
     }
@@ -159,6 +160,14 @@ fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -
 /// a region while it lasts (oc_flow refuses control flow under a held
 /// loan). It ends after the last statement that mentions `u` (end_views).
 pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    // A `ref` of what cannot change needs no loan: `u` is the slot
+    // holding it (oc_still).
+    const still = still_call(g, src, b, mut cx, e)?
+    if still is Some(slot) {
+        cx.aliases[u] = Some((owner(slot), false))
+        cx.stills[u] = true
+        return Ok(())
+    }
     if cx.depths[u] != cx.scopes.len() {
         return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
     }
@@ -349,13 +358,19 @@ fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Resul
     }
 }
 
-/// A view bound to name `u` may not be of a local declared in a region
-/// `u` outlives (E0614), whether or not the view is used later.
-fn outlives(b: Body, cx: Cx, u: usize, o: Origin) -> Result[(), String] {
+fn outlives(cx: Cx, u: usize, o: Origin) -> Result[(), String] {
     if o is .Place(a) {
-        if a is .Owner(p) && p.slot < b.locals.len() && cx.depths[p.slot] > cx.depths[u] {
-            return Err("oc: a view of a local that ends before the view".to_string())
-        }
+        return check_depth(cx, u, a)
+    }
+    Ok(())
+}
+
+/// Check storage at the binding, even if the watch ends immediately
+/// (E0614). A still `ref` is represented by a temporary in its block,
+/// so the depth of its slot matters just as a local's does.
+pub fn check_depth(cx: Cx, u: usize, a: Access) -> Result[(), String] {
+    if a is .Owner(p) && cx.depths[p.slot] > cx.depths[u] {
+        return Err("oc: a view of a local that ends before the view".to_string())
     }
     Ok(())
 }

@@ -379,6 +379,18 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     }
     add(mut cx, Op.Use(u as usize))?
     var ty = b.locals[u as usize].ty
+    // A still `ref` (oc_still) is read through: its place starts by
+    // dereferencing it. The `ref` itself is not a value the slot holds.
+    var first = 0
+    if cx.stills[u as usize] {
+        if p.path.is_empty() || !(p.path[0] is .Deref) {
+            return Err("oc: a `ref` local used as a value (not yet)".to_string())
+        }
+        if ty is .Ref(r) {
+            ty = g.tables.refs[r as usize].0
+        }
+        first = 1
+    }
     // Every part of an element is the list it is in.
     if whole {
         for pr in p.path {
@@ -392,7 +404,8 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         return Ok((base, ty))
     }
     var path = List[Field].new()
-    for pr in p.path {
+    for k in first..p.path.len() {
+        ref pr = p.path[k]
         match pr {
             .Field(f) => {
                 ty = project(g, ty, f, mut path)?

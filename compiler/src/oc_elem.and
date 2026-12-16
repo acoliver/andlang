@@ -84,7 +84,7 @@ pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam]
 /// Puts the leaf in `shapes` wherever argument `i` lent a list's leaf
 /// (`lent`) and parameter `i` takes a value of another shape, which is
 /// then an element or a part of one. Whether any was put.
-fn leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
+pub fn leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
     if lent.len() != params.len() || args.len() != params.len() || shapes.len() != params.len() {
         return Ok(false)
     }

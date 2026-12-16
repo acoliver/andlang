@@ -113,6 +113,22 @@ it to the existing graph and `validate10`.
   conditional origin is a different watch on each path. A view is lent by
   its origin, which needs the name's one definition to fix every place it
   may view, so only names that cannot be reassigned are lent.
+- **An element is its list.** The graph keeps a list, an array or a box
+  as one leaf. An element, a part of one and a `for` or pattern binding of
+  one are the whole list. Lent to a function, the list is lent to a
+  stand-in with the function's signature and the leaf at that parameter;
+  the function itself is checked with its own parameters. Once an element
+  has been found, its list may not change while the element is still to
+  be used where it was found: across a match guard, or while a later
+  index of the same place computes.
+- **A shared parameter already protects its owned storage.** Where a
+  returned `ref` derives only from such storage, the MIR represents the
+  referent by a read-only slot. For example, `arena.get(id)` needs no
+  additional loan across control flow when `arena` is lent shared.
+  The slot belongs to the binding's block: a view of it may not outlive
+  that block, even if never used. This rule does not cover storage
+  reached through a raw pointer or an independent `mut ref` in a scoped
+  value. Where the origin may change, the pilot still requires a loan.
 - **One representation.** At cutover the MIR is the only ownership
   analysis. The `og_*` expression lowering and the old planner (`borrow_*`)
   are removed with the old admission path. Executable Core stays the

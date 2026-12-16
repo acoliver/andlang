@@ -26,7 +26,7 @@ import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp, owner, place_access}
 import self.oc_index.{is_indexed}
-import self.oc_view.{is_name, fixed, touch}
+import self.oc_view.{is_name, fixed, touch, check_depth}
 
 /// One `str` local's assignments, flow-insensitively: the places they
 /// view directly and the names they copy.
@@ -252,9 +252,7 @@ pub fn bind_leaf(b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), Strin
     var k = 0
     while k < cx.shadows[u].len() {
         const (n, a) = (cx.shadows[u][k].0, clone_access(cx.shadows[u][k].1))
-        if a is .Owner(q) && q.slot < b.locals.len() && cx.depths[q.slot] > cx.depths[u] {
-            return Err("oc: a view of a local that ends before the view".to_string())
-        }
+        check_depth(cx, u, a)?
         add(mut cx, Op.Watch(n, a))?
         k += 1
     }

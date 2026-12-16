@@ -1,0 +1,220 @@
+// A shared parameter protects its ordinary owned storage throughout the
+// function. This does not extend through a raw pointer or an independent
+// `mut ref` in a scoped value: these paths are not lowered here.
+// A `ref` derived only from such protected storage ([own.ref.return])
+// needs no additional loan. Its slot still has the lexical lifetime of
+// the binding (oc_view.check_depth). The call is built with a stand-in that
+// returns the value itself into a slot of the function's own, and the
+// `ref` local, or the part of the result read or lent, is that slot.
+// Nothing writes or moves the slot: a write, a `mut` loan or a move
+// through a `ref` goes through `place_access`, which refuses it, and
+// `add` refuses any move out of the slot. The old lowering has the same
+// device (og_frozen).
+//
+// The function called is still checked with its own parameters and
+// result, and a library function's stand-in assumes, as everywhere,
+// that it runs no code of the program (og_trust).
+
+import self.ir.{Expr, ExprKind, CallArg, Place}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
+import self.og_types.{signature, shape, param_shape}
+import self.og_facts.{clone_ty}
+import self.og_adapt.{matched}
+import self.oc_mir.{Arg, Callee, Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add, temp, owner, stand, release_to}
+import self.oc_args.{arguments}
+import self.oc_view.{names, Origin}
+import self.oc_elem.{leaves}
+
+/// The slot holding what the `ref` call `e` returns, where that stands
+/// still; `None`, with nothing built, where it may not.
+pub fn still_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize?, String] {
+    ref x = b.exprs.get(e)
+    const referent = match x.ty {
+        .Ref(r) => {
+            if g.tables.refs[r as usize].1 {
+                return Ok(None)
+            }
+            g.tables.refs[r as usize].0
+        },
+        _ => return Ok(None),
+    }
+    match x.kind {
+        .Call(callee, args) => {
+            // The resolved implementation must return the declared view
+            // before we replace its result by the referent (#219).
+            if g.sigs[callee as usize].ret != x.ty {
+                return Err("oc: a view call with a different resolved result".to_string())
+            }
+            if !all_still(g, src, b, cx, callee, args[..], referent) {
+                return Ok(None)
+            }
+            const slot = build(g, src, b, mut cx, callee, args, referent)?
+            Ok(Some(slot))
+        },
+        _ => Ok(None),
+    }
+}
+
+/// Whether every argument the result may derive from stands still.
+fn all_still(g: Globals, src: Sources, b: Body, cx: Cx, callee: u32, args: [CallArg], referent: Ty) -> bool {
+    ref sig = g.sigs[callee as usize]
+    if args.len() != sig.params.len() {
+        return false
+    }
+    for k in 0..args.len() {
+        const ok = match args[k] {
+            .Borrow(y) => still_arg(g, src, b, cx, y, sig.params[k].ty, referent),
+            // A `take` parameter is not one a result borrows from.
+            .Take(_) => true,
+            .Mut(_, _) | .MutView(_, _, _) => false,
+        }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether borrowed argument `y`, for a parameter of type `pty`, stands
+/// still: a place of a parameter lent shared or of another still view; a
+/// name viewing only such parameters; or a copy, which is lent from a
+/// temporary the result cannot be inside, since a value of `pty` owns no
+/// storage and the referent does (as oc_view.returned allows).
+fn still_arg(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr], pty: Ty, referent: Ty) -> bool {
+    ref x = b.exprs.get(y)
+    if x.ty is .Str || x.ty is .Slice(_) {
+        return match names(b, y) {
+            Some(u) => param_view(cx, u as usize),
+            None => false,
+        }
+    }
+    if g.ir_is_copy(src, x.ty) {
+        return !g.can_lend(pty) && g.can_lend(referent)
+    }
+    match place_in(b, y) {
+        Some(p) => still_place(g, b, cx, p),
+        None => false,
+    }
+}
+
+/// Whether name `u` views parts of parameters only.
+fn param_view(cx: Cx, u: usize) -> bool {
+    if cx.dynamic[u] || cx.origins[u].is_empty() {
+        return false
+    }
+    for o in cx.origins[u] {
+        if !(o is .Param(_)) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `p` is a part, by fields only, of a parameter of the function
+/// lent shared, or of what a still `ref` local views.
+fn still_place(g: Globals, b: Body, cx: Cx, p: Place) -> bool {
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    ref l = b.locals[u]
+    const through = l.ty is .Ref(_)
+    for k in 0..p.path.len() {
+        if !(p.path[k] is .Field(_) || (through && k == 0 && p.path[k] is .Deref)) {
+            return false
+        }
+    }
+    if cx.stills[u] {
+        return true
+    }
+    // A closure's parameter is a local of the function, not a parameter.
+    u < g.sigs[cx.i].params.len() && g.sigs[cx.i].params[u].mode is .Borrow && !through && !(l.ty is .Str) && !(l.ty is .Slice(_))
+}
+
+/// The call of `callee`, with a stand-in that returns the value its
+/// `ref` views, into a fresh slot nothing may move from.
+fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg], referent: Ty) -> Result[usize, String] {
+    ref sig = g.sigs[callee as usize]
+    if matched(g, callee, args[..]) is Err(_) {
+        return Err("oc: a call whose arguments do not match its function's parameters".to_string())
+    }
+    for p in sig.params {
+        if p.ty is .Ref(_) {
+            return Err("oc: a call with a `ref` parameter (not yet)".to_string())
+        }
+    }
+    const before = cx.open.len()
+    const (out, ps) = arguments(g, src, b, mut cx, args, false)?
+    if out.len() != sig.params.len() {
+        return Err("oc: a text literal passed to a function's `str` parameter (not yet)".to_string())
+    }
+    // However an argument came to be lent, what it lends must be still.
+    // One held while a later argument was computed is released once the
+    // value is in its slot, which is no part of what was lent.
+    for a in out {
+        if !stays(g, cx, a) {
+            return Err("oc: a view from a call lent a value that may change (not yet)".to_string())
+        }
+    }
+    const known = cx.index[callee as usize]
+    var params = List[(Passing, Tree[()])].new()
+    if known is Some(_) {
+        var d = signature(g, src, callee as usize)?
+        params = take d.params
+    } else {
+        if !cx.trusted[callee as usize] {
+            return Err("oc: a call of a function outside the graph".to_string())
+        }
+        for p in sig.params {
+            const s = param_shape(g, src, p.mode, p.ty)?
+            params.push(take s)
+        }
+    }
+    const _ = leaves(g, b, sig.params[..], mut params, args[..], ps[..])?
+    const r = shape(g, src, referent)?
+    const slot = temp(mut cx, clone_ty(r))
+    const n = stand(mut cx, Descriptor { params, returns: Returns.Owned(r), locals: List.new() })
+    const target = match known {
+        Some(k) => Callee.Adapted(k, n),
+        None => Callee.Stand(n),
+    }
+    while cx.frozen.len() <= slot {
+        cx.frozen.push(false)
+    }
+    cx.frozen[slot] = true
+    add(mut cx, Op.Assign(Dest.Init(owner(slot)), Rv.Call(target, out)))?
+    release_to(mut cx, before)?
+    Ok(slot)
+}
+
+/// Whether what argument `a` lends cannot change while the function
+/// runs: a part of a parameter lent shared, or a temporary or still slot.
+fn stays(g: Globals, cx: Cx, a: Arg) -> bool {
+    match a {
+        .Lend(acc) => still_access(g, cx, acc),
+        .Give(_) => true,
+        // A shared hold of such a place, opened for this call.
+        .Held(h) => {
+            for op in cx.ops {
+                if op is .Hold(k, m, acc, _) {
+                    if k == h {
+                        return m is .Shared && still_access(g, cx, acc)
+                    }
+                }
+            }
+            false
+        },
+    }
+}
+
+fn still_access(g: Globals, cx: Cx, acc: Access) -> bool {
+    match acc {
+        .Via(n, _) => held_of(n) is None && n < g.sigs[cx.i].params.len() && g.sigs[cx.i].params[n].mode is .Borrow,
+        .Owner(q) => q.slot >= cx.first_temp,
+    }
+}

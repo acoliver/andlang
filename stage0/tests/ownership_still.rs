@@ -1,0 +1,142 @@
+//! Views that stand still in the ownership MIR pilot (`andlang oc`,
+//! compiler/src/oc_still.and), in shadow: production admission is
+//! unchanged. A `ref` a call returns from parameters lent shared views
+//! what the function cannot change, so it is a slot holding the value and
+//! no loan.
+
+mod fixtures;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+fn compiler() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| fixtures::build_stage1("andlang-oc-still-stage1"))
+}
+
+fn run(command: &str, name: &str, source: &str) -> Output {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ocs_{name}.and"));
+    std::fs::write(&file, source).unwrap();
+    Command::new(compiler())
+        .args([command, "--error-format=short"])
+        .arg(&file)
+        .current_dir(fixtures::root())
+        .output()
+        .unwrap()
+}
+
+/// The validator's verdict on the graph the MIR emits: "true", "false",
+/// or "refused" where the pilot does not build the program (status 3).
+fn verdict(name: &str, source: &str) -> String {
+    let out = run("oc", name, source);
+    let graph = String::from_utf8_lossy(&out.stdout);
+    if graph.contains("main_rows result after = true.") {
+        "true".to_string()
+    } else if graph.contains("main_rows result after = false.") {
+        "false".to_string()
+    } else if out.status.code() == Some(3) {
+        "refused".to_string()
+    } else {
+        panic!("{name}: no verdict: {}", String::from_utf8_lossy(&out.stderr))
+    }
+}
+
+fn check_accepts(name: &str, source: &str) -> bool {
+    run("check", name, source).status.success()
+}
+
+/// Each program is decided as the self-hosted `check` decides it.
+/// `ref x = t.nodes.get(id)` with `t` lent shared, from a library
+/// function or one of the program: `x` is read, lent, matched, indexed
+/// and viewed under control flow that a held loan would forbid. A view
+/// from an argument that may change (a local, a `take` parameter) is
+/// still a loan.
+#[test]
+fn still_pairs() {
+    for (name, source) in [
+        ("depth_control", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nfn f(a: Arena[N], i: Id[N]) { ref x = a.get(i); const s = { x.name.as_str() }; println(s) }\nfn main() {}\n"),
+        ("depth_inner_alias", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nenum E { A(String), B }\nfn f(a: Arena[E], i: Id[E]) { ref x = a.get(i); const s = match x { .A(w) => w.as_str(), .B => \"\" } }\nfn main() {}\n"),
+        ("arena_direct", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree, id: Id[Node]) -> i64 {\n    t.nodes.get(id).n + weigh(t.nodes.get(id))\n}\nfn main() {}\n"),
+        ("arena_ref", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn kind_of(t: Tree, id: Id[Node]) -> i64 {\n    ref x = t.nodes.get(id)\n    x.n + weigh(x) + (x.name.len() as! i64)\n}\nfn main() {}\n"),
+        ("other_param_written", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, mut o: Tree) -> i64 {\n    ref x = pick(t, 0)\n    o.head.n = 3\n    o.head.name.push_str(\"x\")\n    x.n + (x.name.len() as! i64)\n}\nfn main() {}\n"),
+        ("ref_inner", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree, ids: List[Id[Node]]) -> i64 {\n    var n = 0\n    for id in ids {\n        ref x = t.nodes.get(id)\n        n = n + x.n\n    }\n    n\n}\nfn main() {}\n"),
+        ("ref_of_ref", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nstruct Forest { tree: Tree, n: i64 }\nfn tree_of(f: Forest) -> ref Tree { f.tree }\nfn f(fo: Forest, id: Id[Node]) -> i64 {\n    ref t = tree_of(fo)\n    ref x = t.nodes.get(id)\n    ref y = pick(t, 1)\n    x.n + y.n + x.kids[0] + (x.kids.len() as! i64)\n}\nfn main() {}\n"),
+        ("ref_try", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn g(n: Node) -> Result[i64, String] { Ok(n.n) }\nfn f(t: Tree, id: Id[Node]) -> Result[i64, String] {\n    ref x = t.nodes.get(id)\n    const a = g(x)?\n    Ok(a + x.n)\n}\nfn main() {}\n"),
+        ("second_origin_local", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree) -> i64 {\n    const o = mk()\n    ref x = either(t, o)\n    const k = x.n\n    eat_tree(take o)\n    k\n}\nfn main() {}\n"),
+        ("still_arg_side_effect", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn next(mut c: i64) -> i64 { c = c + 1; c }\nfn f(t: Tree) -> i64 {\n    var c = 0\n    ref x = pick(t, next(mut c))\n    ref y = pick(t, next(mut c))\n    x.n + y.n + c\n}\nfn main() {}\n"),
+        ("still_match_binding", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, id: Id[Node]) -> i64 {\n    ref x = t.nodes.get(id)\n    var n = 0\n    if x.kind is .Word(s) {\n        show(s)\n        n = 1\n    }\n    for k in x.kids {\n        n = n + k\n    }\n    while x.kind is .Num(v) {\n        n = n + v\n        break\n    }\n    n\n}\nfn main() {}\n"),
+        ("user_ref_control", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree) -> i64 {\n    ref x = pick(t, 0)\n    if x.n > 3 {\n        return 1\n    }\n    var n = 0\n    for i in 0..3 {\n        if x.n > i {\n            continue\n        }\n        n = n + weigh(x)\n    }\n    match x.kind {\n        .Num(k) => n + k,\n        .Word(s) => { show(s); n },\n        .End => 0,\n    }\n}\nfn main() {}\n"),
+        ("view_of_still", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, id: Id[Node]) -> usize {\n    ref x = t.nodes.get(id)\n    const s = x.name.as_str()\n    const ks = x.kids[..]\n    show(x.name)\n    s.len() + ks.len()\n}\nfn main() {}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "true", "{name}");
+        assert!(check_accepts(name, source), "{name}: check rejects it");
+    }
+    for (name, source) in [
+        ("second_origin_local_moved", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree) {\n    const o = mk()\n    ref x = either(t, o)\n    eat_tree(take o)\n    show(x.name)\n}\nfn main() {}\n"),
+        ("take_param_moved", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(take t: Tree) {\n    ref x = pick(t, 0)\n    eat_tree(take t)\n    show(x.name)\n}\nfn main() {}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "false", "{name}");
+        assert!(!check_accepts(name, source), "{name}: check accepts it");
+    }
+}
+
+/// A temporary holding a still referent belongs to its binding's block.
+/// Check that at the store, before liveness ends an unused view's watch.
+#[test]
+fn still_slot_depth_is_checked_even_without_a_use() {
+    for (name, source) in [
+        ("depth_alias", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nenum E { A(String), B }\nfn f(a: Arena[E], i: Id[E]) { const s = { ref x = a.get(i); match x { .A(w) => w.as_str(), .B => \"\" } } }\nfn main() {}\n"),
+        ("depth_arena", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nfn f(a: Arena[N], i: Id[N]) { const s = { ref x = a.get(i); x.name.as_str() } }\nfn main() {}\n"),
+        ("depth_copies", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nfn f(n: N) { const s = { const x = get(n); const a = x.as_str(); const b = a; b } }\nfn main() {}\n"),
+        ("depth_graph", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nfn f(n: N) { const s = { ref x = get(n); x.as_str() } }\nfn main() {}\n"),
+        ("depth_slice", "struct N { name: String, kids: List[i64] }\nfn get(n: N) -> ref String { n.name }\nfn f(a: Arena[N], i: Id[N]) { const s = { ref x = a.get(i); x.kids[..] } }\nfn main() {}\n"),
+    ] {
+        let reference = run("check", name, source);
+        assert!(String::from_utf8_lossy(&reference.stderr).contains("E0614"), "{name}");
+        let pilot = run("oc", name, source);
+        assert_eq!(pilot.status.code(), Some(3), "{name}");
+        assert!(String::from_utf8_lossy(&pilot.stderr).contains("ends before the view"), "{name}");
+    }
+}
+
+/// A view a call returned whose origin is then written: [own.ref.return]
+/// keeps the origin borrowed while the view is used, `check` accepts
+/// these (#217), and the MIR rejects them. None is a still view: the
+/// origin is a local or a `mut` parameter.
+#[test]
+fn a_view_of_what_may_change_is_a_loan() {
+    for (name, source) in [
+        ("local_origin_write", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree) {\n    var t2 = mk()\n    ref x = pick(t2, 0)\n    t2.head.name.push_str(\"x\")\n    show(x.name)\n    show(t.head.name)\n}\nfn main() {}\n"),
+        ("mut_param_origin_write", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(mut t: Tree) {\n    ref x = pick(t, 0)\n    t.head.name.push_str(\"x\")\n    show(x.name)\n}\nfn main() {}\n"),
+        ("owned_origin_write", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn main() {\n    var t = mk()\n    ref x = pick(t, 0)\n    t.head.name.push_str(\"x\")\n    show(x.name)\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "false", "{name}");
+        assert!(check_accepts(name, source), "{name}: check now rejects it; move it to `still_pairs`");
+    }
+}
+
+/// Refused, never approximated: a move out of what a `ref` views, a view
+/// of a temporary, a still `ref` or a view of one returned, and a view of
+/// one carried out of its block.
+#[test]
+fn unbuilt_still_forms_are_refused() {
+    // With whether `check` accepts the program.
+    for (name, source, accepted) in [
+        ("esc_binding", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node]) {\n    var s = \"none\"\n    {\n        ref x = t.nodes.get(id)\n        if x.kind is .Word(w) {\n            s = w.as_str()\n        }\n    }\n    show(s)\n}\nfn main() {}\n", false),
+        ("esc_block_value", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node]) {\n    const s = {\n        ref x = t.nodes.get(id)\n        x.name.as_str()\n    }\n    show(s)\n}\nfn main() {}\n", false),
+        ("esc_slice", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node]) -> usize {\n    const ks = {\n        ref x = pick(t, 0)\n        x.kids[..]\n    }\n    n(ks)\n}\nfn main() {}\n", false),
+        ("esc_direct", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node]) {\n    const s = t.nodes.get(id).name.as_str()\n    show(s)\n    const ks = pick(t, 0).kids[..]\n    show(s)\n    const k = n(ks)\n}\nfn main() {}\n", false),
+        ("esc_if_value", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node], c: bool) {\n    const s = if c {\n        ref x = t.nodes.get(id)\n        x.name.as_str()\n    } else {\n        \"none\"\n    }\n    show(s)\n}\nfn main() {}\n", false),
+        ("esc_loop_carry", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, ids: List[Id[Node]]) {\n    var s = \"none\"\n    for id in ids {\n        show(s)\n        ref x = t.nodes.get(id)\n        s = x.name.as_str()\n    }\n    show(s)\n}\nfn main() {}\n", false),
+        ("esc_var_view", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node]) {\n    var s = \"none\"\n    {\n        ref x = t.nodes.get(id)\n        s = x.name.as_str()\n    }\n    show(s)\n}\nfn main() {}\n", false),
+        ("ref_move_out", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree, id: Id[Node]) {\n    ref x = t.nodes.get(id)\n    show(take x.name)\n}\nfn main() {}\n", false),
+        ("ref_take_whole", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree) {\n    ref x = pick(t, 0)\n    eat(take x)\n}\nfn main() {}\n", false),
+        ("still_part_returned", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, id: Id[Node]) -> str {\n    ref x = t.nodes.get(id)\n    x.name.as_str()\n}\nfn main() {}\n", false),
+        ("temp_origin", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn main() {\n    ref x = pick(mk(), 0)\n    show(x.name)\n}\n", false),
+        ("still_returned", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, id: Id[Node]) -> ref Node {\n    ref x = t.nodes.get(id)\n    x\n}\nfn main() {}\n", true),
+    ] {
+        assert_eq!(verdict(name, source), "refused", "{name}");
+        assert_eq!(check_accepts(name, source), accepted, "{name}: check");
+    }
+}

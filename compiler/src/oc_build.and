@@ -28,6 +28,7 @@ import self.og_views_ok.{selectable}
 import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
+import self.oc_still.{still_call}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -67,7 +68,7 @@ pub struct Cx {
     pub targets: List[bool]
     /// For each local that is a view name, what it may view (oc_view).
     pub origins: List[List[Origin]]
-    /// For each local, how many regions enclose its declaration.
+    /// For each slot (locals, then temporaries), its declaration depth.
     pub depths: List[usize]
     /// For each local that is a borrowing pattern binding, the part it
     /// borrows (oc_match), and whether that part is a list the binding is
@@ -84,7 +85,12 @@ pub struct Cx {
     pub bodies: usize
     /// For each local, whether a closure captures it or has it as a
     /// parameter: nothing in the function may move it (oc_closure.frozen).
+    /// Also, past the locals, for each slot a still view stands for
+    /// (oc_still).
     pub frozen: List[bool]
+    /// For each local, whether it is a `ref` standing still (oc_still):
+    /// an alias of a slot holding what it views.
+    pub stills: List[bool]
     /// The defers registered in the blocks being built, innermost last,
     /// with how many loops enclose each (oc_defer).
     pub defers: List[(Id[Block], usize)]
@@ -128,7 +134,7 @@ pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
         return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
     }
     if moves_frozen(cx.frozen[..], op) {
-        return Err("oc: a move of a local a closure captures or borrows (not yet)".to_string())
+        return Err("oc: a move of a local a closure captures or borrows, or out of what a `ref` views (not yet)".to_string())
     }
     jumps(mut cx, op)
     cx.ops.push(take op)
@@ -207,7 +213,9 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     cx.dynamic = List.new()
     cx.lit = None
     cx.shadows = List.new()
+    cx.stills = List.new()
     for _ in 0..b.locals.len() {
+        cx.stills.push(false)
         cx.depths.push(0)
         cx.aliases.push(None)
         cx.dynamic.push(false)
@@ -660,6 +668,7 @@ pub fn temp(mut cx: Cx, take t: Tree[()]) -> usize {
     const slot = cx.first_temp + cx.temps.len()
     cx.temps.push(take t)
     const n = cx.scopes.len()
+    cx.depths.push(n)
     cx.scopes[n - 1].2.push(slot)
     slot
 }
@@ -815,6 +824,10 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             return Err("oc: a part of a part of a view a call returned (not yet)".to_string())
         }
         ty = project(g, ty, fields[k], mut path)?
+    }
+    const still = still_call(g, src, b, mut cx, y)?
+    if still is Some(slot) {
+        return Ok((extend(owner(slot), take path), ty))
     }
     const before = cx.open.len()
     const rv = view_call(g, src, b, mut cx, y)?
