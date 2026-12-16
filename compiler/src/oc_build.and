@@ -732,16 +732,22 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     builtin(g, src, b, mut cx, "", wrapped, ty)
 }
 
-/// A copy of a scalar part of the view a call returns (`pick(p, 1).tag`,
-/// `{f(x)}`): the call's loan is held only while the part is copied.
+/// Copy a part of a returned view before releasing its loan. As for a
+/// local, a record or unit must be read whole, not as an integer leaf.
 pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     const before = cx.open.len()
     const (a, ty) = view_part(g, src, b, mut cx, e)?
-    if !g.ir_is_copy(src, ty) || !(shape(g, src, ty)? is .Int(_)) {
-        return Err("oc: a read of a part of a view a call returned that is not a scalar (not yet)".to_string())
+    if !g.ir_is_copy(src, ty) {
+        return Err("oc: a move out of a view a call returned".to_string())
     }
-    const t = temp(mut cx, Tree.Int(()))
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(a))))?
+    const sh = shape(g, src, ty)?
+    // A bare `ref` in formatting is not a by-value aggregate read.
+    if !(sh is .Int(_)) && !(b.exprs.get(e).ty == ty) {
+        return Err("oc: a non-scalar view used without a copy".to_string())
+    }
+    const t = temp(mut cx, clone_ty(sh))
+    const rv = if sh is .Int(_) { Rv.Use(Value.Copy(a)) } else { copied(mut cx, take a, take sh) }
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
     release_to(mut cx, before)?
     Ok(Rv.Use(Value.Move(owner(t))))
 }

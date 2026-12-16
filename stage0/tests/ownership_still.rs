@@ -140,3 +140,58 @@ fn unbuilt_still_forms_are_refused() {
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
 }
+
+/// A copied field is independent of the view, but copying it must read
+/// the owner before the view loan is released. Earlier holds stay live.
+#[test]
+fn copy_through_returned_view() {
+    let prelude = r#"copy struct Span { lo: i64, hi: i64 }
+copy enum Mark { At(Span), End }
+struct Row { span: Span, mark: Mark, text: String }
+fn pick(r: Row) -> ref Row { r }
+fn either(a: Row, b: Row) -> ref Row { a }
+fn eat(take r: Row) {}
+fn change(mut r: Row) -> i64 { r.text.clear(); 1 }
+fn both(s: Span, k: i64) -> i64 { s.lo + k }
+fn held(a: Row, s: Span, k: i64) -> i64 { a.span.hi + s.hi + k }
+"#;
+    for (name, params, body, want) in [
+        ("vc_arg", "mut r: Row", "both(pick(r).span, change(mut r))", "true"),
+        ("vc_outer", "mut r: Row, mut a: Row", "held(a, pick(r).span, change(mut a))", "false"),
+        ("vc_release", "mut r: Row, mut a: Row", "held(a, pick(r).span, change(mut r))", "true"),
+        ("vc_still", "r: Row", "const s = pick(r).span; s.lo", "true"),
+        ("vc_copy", "take r: Row", "const s = pick(r).span; eat(take r); s.hi", "true"),
+        ("vc_moved", "take r: Row", "eat(take r); const s = pick(r).span; s.hi", "false"),
+        ("vc_after", "take r: Row", "const s = pick(r).span; eat(take r); eat(take r); s.lo", "false"),
+        ("vc_enum", "r: Row", "match pick(r).mark { .At(s) => s.lo, .End => 0 }", "true"),
+        (
+            "vc_origins",
+            "take a: Row, take b: Row",
+            "const s = either(a, b).span; eat(take a); eat(take b); s.lo",
+            "true",
+        ),
+        (
+            "vc_bad_origin",
+            "take a: Row, take b: Row",
+            "eat(take b); const s = either(a, b).span; s.lo",
+            "false",
+        ),
+        ("vc_noncopy", "take r: Row", "const t = pick(r).text; t.len() as! i64", "refused"),
+    ] {
+        let source = format!("{prelude}fn f({params}) -> i64 {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        // `check` releases the first argument of held too soon (#217).
+        assert_eq!(check_accepts(name, &source), want == "true" || name == "vc_outer", "{name}");
+    }
+}
+
+#[test]
+fn returned_view_copy_boundaries() {
+    let unit = "struct Row { marker: (), text: String }\n\
+                fn pick(r: Row) -> ref Row { r }\n\
+                fn f(take r: Row) { const u = pick(r).marker; u }\nfn main() {}\n";
+    let scoped = "fn pick(r: Option[str]) -> ref Option[str] { r }\n\
+                  fn f(r: Option[str]) { const u = pick(r); println(\"ok\") }\nfn main() {}\n";
+    assert_eq!(verdict("vc_unit", unit), "true");
+    assert_eq!(verdict("vc_scoped", scoped), "refused");
+}
