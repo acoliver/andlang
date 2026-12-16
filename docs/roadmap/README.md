@@ -18,7 +18,7 @@ v0.5   C interop and SIMD        import c, C export, toolchain, Simd/std.arch, C
 v0.6   Full language, graphics   closures, dyn, Rc/Arc, comptime, threads, GPU/Metal/hardware
 v0.7   Beachheads                Python, JS/TS (Node-API, WASM, bun:ffi)
 v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async, Windows
-0.9    FIRST PUBLIC RELEASE      targets met; certified (verified) build mode (D016, D019)
+0.9    ADOPTION MILESTONE        targets met; certified (verified) build mode (D016, D019)
 1.0    Stable                    language frozen after public feedback
 ```
 
@@ -29,7 +29,7 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 | [`v0.1-mvp.md`](v0.1-mvp.md) | The self-hosting milestone and its acceptance criteria |
 | [`v0.2-plan.md`](v0.2-plan.md) | The v0.2 plan (approved): decisions before the ownership checker, release gates, order |
 | [`formal-plan.md`](formal-plan.md) | The formal plan (D028): three judgments, evidence rules, protected intent, and the coverage matrix for #11 from v0.2 to 1.0 |
-| [`post-0.1.md`](post-0.1.md) | Milestones to the first public release (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
+| [`post-0.1.md`](post-0.1.md) | Milestones to the broader adoption milestone (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
 | [Sparquic 0.9 proposal](sparquic-target.md) | C-free application proof target and twelve component decisions for review (#143) |
 
 ## Proposed array work across milestones

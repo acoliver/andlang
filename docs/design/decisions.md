@@ -177,10 +177,13 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 - **Later:** Objective-C header import (`import objc "Metal/Metal.h"`) after
   0.9.
 
-## D016. First public release is 0.9
+<a id="d016-first-public-release-is-09"></a>
 
-- **Decision:** the first public release is **0.9**, not 1.0, to signal that
-  the language is usable but not mature. Domains and package names are
+## D016. Public previews and the 0.9 milestone
+
+- **Decision:** public development builds, nightly downloads and packaged
+  prereleases are welcome before **0.9**. They do not imply stability.
+  **0.9** remains the target for broader adoption and feedback. Domains and package names are
   registered shortly before 0.9. 1.0 (language freeze, editions) comes after
   public feedback.
 - Performance and compile-speed targets previously keyed to 1.0 are now

@@ -8,8 +8,8 @@ The name comes from Norse mythology. In Snorri's *Prose Edda*, Andlang
 (Old Norse *Ǫndlangr*, "extended, far-reaching") is the second heaven above
 Asgard: the refuge that survives Ragnarök.
 
-> Status: pre-alpha, local development. The first public release will be
-> 0.9. This repository contains the language specification, design
+> Status: pre-alpha. Public preview builds may change incompatibly before
+> the 0.9 milestone. This repository contains the language specification, design
 > documents, roadmap and evaluation plans, and stage0, the bootstrap
 > compiler, at milestone v0.08 (integers, floats, loops, functions, structs,
 > methods, tuples, enums, pattern matching, `Option` and `Result`, arrays,

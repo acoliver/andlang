@@ -1,7 +1,7 @@
-# After v0.1: toward the first public release (0.9)
+# After v0.1: toward the broader adoption milestone (0.9)
 
-The first public release is **0.9** (decision D016). Everything before it is
-developed locally and shared privately. Order is indicative; each milestone
+Public previews are welcome before **0.9** (decision D016).
+Order is indicative; each milestone
 gets a detailed plan when it starts.
 
 The **proposed array work** below belongs to
@@ -195,7 +195,7 @@ round trip, early return and refusal of an escaping child. Tie the
 lifetime to its owner and pin layout and panic assumptions. Keep
 adapter costs separate from the pure Andlang measurements.
 
-## 0.9: first public release
+## 0.9: broader adoption milestone
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.
