@@ -297,3 +297,40 @@ impl Pair { fn add(mut self, n: ref i64, x: i64) { self.a += pick(n, x) } }
         assert_eq!(check_accepts(name, &source), ok, "{name}: check");
     }
 }
+
+/// Forward the shared parameter's grant, not a frozen copy of the
+/// returned storage. The continuation must still check later moves.
+#[test]
+fn forwarded_reference_views() {
+    let good = include_str!("../../formal/oracle/og_ref_param.and");
+    let bad = include_str!("../../formal/oracle/og_ref_param_bad.and");
+    assert_eq!(verdict("rf_good", good), "true");
+    assert_eq!(verdict("rf_bad", bad), "false");
+    let prelude = r#"struct Pair { a: i64, b: String }
+fn text(p: ref Pair) -> ref String { p.b }
+fn number(p: ref Pair) -> ref i64 { p.a }
+fn either(p: ref Pair, q: ref Pair) -> ref String { p.b }
+fn alias(p: Pair) -> ref Pair { p }
+fn eat(take x: String) {}
+"#;
+    for (name, body, want) in [
+        ("rf_named", "const v = text(p); v.len()", "true"),
+        ("rf_copy", "const n = number(p) as! usize; eat(take s); n", "true"),
+        ("rf_after", "const v = text(p); const n = v.len(); eat(take s); n + s.len()", "false"),
+        ("rf_copy_after", "const n = number(p) as! usize; eat(take s); n + s.len()", "false"),
+        ("rf_other", "const v = text(q); q.b.clear(); v.len()", "refused"),
+        ("rf_two", "const v = either(p, p); v.len()", "refused"),
+        ("rf_held", "const v = alias(q); const r = text(v); r.len()", "refused"),
+    ] {
+        let source = format!(
+            "{prelude}fn f(p: ref Pair, mut q: Pair, take s: String) -> usize {{ {body} }}\nfn main() {{}}\n"
+        );
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        if name == "rf_named" {
+            let out = run("oc-mir", name, &source);
+            assert!(out.status.success());
+            assert!(String::from_utf8_lossy(&out.stdout).contains("view #0 = call f0(lend p0)"));
+        }
+    }
+}

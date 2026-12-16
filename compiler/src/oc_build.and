@@ -902,10 +902,20 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
     }
     for p in sig.params {
         if p.ty is .Ref(_) {
-            // Lending the referent here establishes no provenance for
-            // a view returned by the call. Check the resolved result too.
-            if cx.index[callee as usize] is None || !(sig.ret == b.exprs.get(e).ty) || g.is_scoped_in(src, sig.ret) || g.bw_scoped(src, sig.ret) {
-                return Err("oc: a `ref` input without a matching owned graph result".to_string())
+            if cx.index[callee as usize] is None || !(sig.ret == b.exprs.get(e).ty) {
+                return Err("oc: a `ref` input without a matching graph result".to_string())
+            }
+            if g.is_scoped_in(src, sig.ret) || g.bw_scoped(src, sig.ret) {
+                // Only forward a single existing parameter grant. ref_input
+                // checks the local and referent; view_call checks that the
+                // shared result has a selectable origin before binding it.
+                if sig.ret is .Ref(_) && args.len() == 1 && args[0] is .Borrow(y) {
+                    ref actual = b.exprs.get(y)
+                    if actual.kind is .Local(_) {
+                        continue
+                    }
+                }
+                return Err("oc: a view through other than a forwarded `ref` parameter (not yet)".to_string())
             }
         }
     }

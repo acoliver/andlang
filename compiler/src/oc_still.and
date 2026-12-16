@@ -67,6 +67,11 @@ fn all_still(g: Globals, src: Sources, b: Body, cx: Cx, callee: u32, args: [Call
         return false
     }
     for k in 0..args.len() {
+        // Copying a `ref` does not copy its storage. Keep the actual
+        // call and its result loan instead of freezing the referent.
+        if sig.params[k].ty is .Ref(_) {
+            return false
+        }
         const ok = match args[k] {
             .Borrow(y) => still_arg(g, src, b, cx, y, sig.params[k].ty, referent),
             // A `take` parameter is not one a result borrows from.
@@ -142,11 +147,6 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[
     ref sig = g.sigs[callee as usize]
     if matched(g, callee, args[..]) is Err(_) {
         return Err("oc: a call whose arguments do not match its function's parameters".to_string())
-    }
-    for p in sig.params {
-        if p.ty is .Ref(_) {
-            return Err("oc: a call with a `ref` parameter (not yet)".to_string())
-        }
     }
     const before = cx.open.len()
     const (out, ps) = arguments(g, src, b, mut cx, args, false, Some(callee))?
