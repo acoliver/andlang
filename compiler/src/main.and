@@ -224,6 +224,7 @@ import self.oc_live
 import self.oc_match
 import self.oc_each
 import self.oc_args
+import self.oc_format
 import self.oc_index
 import self.oc_closure
 import self.oc_defer

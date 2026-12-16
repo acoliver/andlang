@@ -1,0 +1,103 @@
+// Printing and building an owned format string evaluate their operands
+// in the same order (core_lower.parts). Formatting reads text after the
+// last operand, so a later operand must not invalidate earlier text.
+// The result, if any, is delivered only after these loans have ended.
+
+import self.ir.{Expr, FmtPart}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Mode, Passing}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Arg, Dest, Op}
+import self.oc_build.{Cx, add, deliver, read_through, release_to, view_call}
+import self.oc_args.{Pend, hold, lent}
+import self.oc_view.{names, touch}
+
+/// End only this format's holds. It may itself be an operand of another
+/// format or a call whose earlier arguments are still borrowed.
+pub fn format_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[FmtPart]) -> Result[(), String] {
+    const before = cx.open.len()
+    var touched = List[usize].new()
+    for p in parts {
+        match p {
+            .Text(_) => {},
+            .Value(e) | .Debug(e) | .Spec(e, _) => value_part(g, src, b, mut cx, e, mut touched)?,
+            .User(_, _, _) => return Err("oc: a user formatting method (not yet)".to_string()),
+        }
+    }
+    for u in touched {
+        if u < b.locals.len() {
+            touch(b, mut cx, u as! u32)?
+        } else {
+            add(mut cx, Op.Touch(u))?
+        }
+    }
+    release_to(mut cx, before)
+}
+
+/// Scalars are copied when evaluated. Only text needs storage kept
+/// through later operands.
+fn value_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[usize]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str || x.ty is .String {
+        return text_part(g, src, b, mut cx, e, mut touched)
+    }
+    if x.ty is .Int(_) || x.ty is .Bool || x.ty is .Char || x.ty is .Float(_) {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
+    if x.ty is .Ref(_) {
+        const rv = read_through(g, src, b, mut cx, e)?
+        return add(mut cx, Op.Assign(Dest.Discard, rv))
+    }
+    Err("oc: formatting a non-scalar value (not yet)".to_string())
+}
+
+/// A name can watch a different place on each path. Keep it live through
+/// formatting rather than picking one place. A returned `str` already
+/// holds its origins through the grant that binds the result.
+fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[usize]) -> Result[(), String] {
+    if names(b, e) is Some(u) {
+        // Rebinding a dynamic name in a later operand replaces its
+        // watches. Keep independent aliases of the watches in force
+        // when this operand was evaluated, not the replacement ones.
+        if cx.dynamic[u as usize] {
+            touch(b, mut cx, u)?
+            var k = 0
+            while k < cx.shadows[u as usize].len() {
+                const prior = cx.shadows[u as usize][k].0
+                const snapshot = cx.names
+                cx.names += 1
+                add(mut cx, Op.Alias(snapshot, prior))?
+                touched.push(snapshot)
+                k += 1
+            }
+        } else {
+            touched.push(u as usize)
+        }
+        return Ok(())
+    }
+    ref x = b.exprs.get(e)
+    if x.ty is .Str && x.kind is .Call(f, _) {
+        if !(g.sigs[f as usize].ret is .Str) {
+            return Err("oc: a formatted view with a different resolved result".to_string())
+        }
+        const rv = view_call(g, src, b, mut cx, e)?
+        const h = cx.holds
+        cx.holds += 1
+        add(mut cx, Op.Assign(Dest.View(h), rv))?
+        cx.open.push(h)
+        return Ok(())
+    }
+    // Use the ordinary argument path, including index evaluation and
+    // the temporary that owns a computed String.
+    var ps = List[(Passing, Tree[()])].new()
+    const part = lent(g, src, b, mut cx, e, mut ps)?
+    match part {
+        .Static => {},
+        .Lend(a, .Shared) | .Ready(.Lend(a)) => {
+            const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
+        },
+        _ => return Err("oc: a format operand other than shared text".to_string()),
+    }
+    Ok(())
+}

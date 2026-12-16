@@ -149,3 +149,171 @@ fn owned_builtin_arguments() {
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
 }
+
+fn format_case(name: &str, body: &str, want: &str, accepted: bool) {
+    let helpers = r#"fn eat(take x: String) -> usize { x.len() }
+fn bump(mut s: String) -> usize { s.push_str("!"); s.len() }
+fn label(s: String) -> String { "[{s}]" }
+fn first(a: str, b: str) -> str { a }
+fn both(s: String, v: str) -> usize { s.len() + v.len() }
+struct Pair { x: String, y: String }
+fn clear(mut v: List[String]) -> usize { v.clear(); 0 }
+fn main() {
+    var x = "hi".to_string()
+    var y = "yo".to_string()
+"#;
+    let name = format!("format_{name}");
+    let source = format!("{helpers}    {body}\n}}\n");
+    assert_eq!(verdict(&name, &source), want, "{name}");
+    assert_eq!(check_accepts(&name, &source), accepted, "{name}: check");
+}
+
+/// The finished string owns its text, independent of the inputs.
+#[test]
+fn format_values() {
+    format_case("computed", r#"const m = "{label(x)} {label(y)}"; println(m)"#, "true", true);
+    format_case("computed_then_move", r#"const m = "{label(x)} {eat(take x)}"; println(m)"#, "true", true);
+    format_case(
+        "cond",
+        r#"const v = if x.len() > 1 { x.as_str() } else { y.as_str() }; const m = "v {v}"; x.clear(); y.clear(); println(m)"#,
+        "true",
+        true,
+    );
+    format_case("deferred", r#"defer { const m = "deferred {x}"; println(m) }; x = take y"#, "true", true);
+    format_case(
+        "field",
+        r#"var a = Pair { x: take x, y: take y }; const m = "{a.x} {bump(mut a.y)}"; println(m)"#,
+        "true",
+        true,
+    );
+    format_case(
+        "index",
+        r#"var v = List[String].new(); v.push(take x); const m = "{v[0]}"; v.clear(); println(m)"#,
+        "true",
+        true,
+    );
+    format_case(
+        "loop",
+        r#"for i in 0..3 { const m = "item {i}: {x}"; println(m); x.clear() }"#,
+        "true",
+        true,
+    );
+    format_case("order", r#"const m = "{bump(mut x)} {x}"; println(m)"#, "true", true);
+    format_case("outer_good", r#"const n = both(x, "{bump(mut y)}".as_str()); println("{n}")"#, "true", true);
+    format_case("owned", r#"const m = "{x}/{label(y)}"; x.clear(); y.clear(); println(m)"#, "true", true);
+    format_case(
+        "returned",
+        r#"const m = "{first(x.as_str(), y.as_str())} {x}"; y.clear(); println(m)"#,
+        "true",
+        true,
+    );
+    format_case("self", r#"x = "[{x}]"; println(x)"#, "true", true);
+    format_case("sibling", r#"const m = "{x} {bump(mut y)}"; println(m)"#, "true", true);
+    format_case(
+        "spec",
+        r#"const n = 9; const c = 'x'; const m = "{n:04x} {c} {x:?}"; println(m)"#,
+        "true",
+        true,
+    );
+}
+
+/// The source and the pilot both require initialized, live inputs.
+#[test]
+fn format_conflicts() {
+    format_case(
+        "bad_view",
+        r#"const v = x.as_str(); x.clear(); const m = "{v}"; println(m)"#,
+        "false",
+        false,
+    );
+    format_case(
+        "cond_bad",
+        r#"const v = if x.len() > 1 { x.as_str() } else { y.as_str() }; y.clear(); const m = "v {v}"; println(m)"#,
+        "false",
+        false,
+    );
+    format_case("early_move", r#"const m = "{eat(take x)} {x}"; println(m)"#, "false", false);
+    format_case("escaped", r#"const v = "label {x}".as_str(); println(v)"#, "refused", false);
+    format_case(
+        "late_view",
+        r#"const v = x.as_str(); const m = "{v} {bump(mut x)}"; println(m)"#,
+        "false",
+        false,
+    );
+    format_case(
+        "moved_field",
+        r#"const a = Pair { x: take x, y: take y }; const k = eat(take a.x); const m = "{a.x}"; println(m)"#,
+        "false",
+        false,
+    );
+}
+
+/// A later operand can change earlier text without a source diagnostic
+/// (#217). The validator must still reject those calls.
+#[test]
+fn format_holds() {
+    format_case("computed_before", r#"const m = "{x} {label(y)} {bump(mut x)}"; println(m)"#, "false", true);
+    format_case(
+        "field_bad",
+        r#"var a = Pair { x: take x, y: take y }; const m = "{a.x} {bump(mut a.x)}"; println(m)"#,
+        "false",
+        true,
+    );
+    format_case(
+        "index_bad",
+        r#"var v = List[String].new(); v.push(take x); const m = "{v[0]} {clear(mut v)}"; println(m)"#,
+        "false",
+        true,
+    );
+    format_case("late", r#"const m = "{x} {bump(mut x)}"; println(m)"#, "false", true);
+    format_case("late_move", r#"const m = "{x} {eat(take x)}"; println(m)"#, "false", true);
+    format_case("outer", r#"const n = both(x, "{bump(mut x)}".as_str()); println("{n}")"#, "false", true);
+    format_case(
+        "returned_late",
+        r#"const m = "{first(x.as_str(), y.as_str())} {bump(mut y)}"; println(m)"#,
+        "false",
+        true,
+    );
+}
+
+/// Rebinding the name is legal. Changing the original owner while the
+/// first operand still needs it is not, whether printing or storing.
+#[test]
+fn format_rebinding() {
+    format_case(
+        "rebind_after_format",
+        r#"var v = x.as_str(); const m = "{v} {({ v = y.as_str(); x.clear(); 0 })}"; println(m)"#,
+        "false",
+        true,
+    );
+    format_case(
+        "rebind_after_print",
+        r#"var v = x.as_str(); println("{v} {({ v = y.as_str(); x.clear(); 0 })}")"#,
+        "false",
+        true,
+    );
+    format_case(
+        "rebind_before_format",
+        r#"var v = x.as_str(); const m = "{v} {({ x = take y; v = x.as_str(); 0 })}"; println(m)"#,
+        "false",
+        true,
+    );
+    format_case(
+        "rebind_before_print",
+        r#"var v = x.as_str(); println("{v} {({ x = take y; v = x.as_str(); 0 })}")"#,
+        "false",
+        true,
+    );
+    format_case(
+        "rebind_only_format",
+        r#"var v = x.as_str(); const m = "{v} {({ v = y.as_str(); 0 })}"; println(m)"#,
+        "true",
+        true,
+    );
+    format_case(
+        "rebind_only_print",
+        r#"var v = x.as_str(); println("{v} {({ v = y.as_str(); 0 })}")"#,
+        "true",
+        true,
+    );
+}

@@ -10,12 +10,12 @@
 // call releases its holds right after it returns.
 //
 // The pilot covers `let`, assignment, calls, built-ins, integer
-// operators, struct literals, `println`, and the control flow of oc_flow.
+// operators, struct literals, formatting, and the control flow of oc_flow.
 // Anything else is refused with its name, never lowered approximately.
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
-import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart, Block, Pat}
+import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, Block, Pat}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
@@ -35,12 +35,13 @@ import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
 import self.oc_var.{plan}
-import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
+import self.oc_view.{Origin, is_name, param_origins, bind, give_view, granted, returned}
+import self.oc_format.{format_parts}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
 import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
-import self.oc_args.{Pend, arguments, known_builtin, hold, plain_place, viewed, static_text, lent_place, evaluated, through_call}
+import self.oc_args.{arguments, known_builtin, hold, through_call}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -402,7 +403,7 @@ fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty) -> Result[(Access, Ty
 fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Print(_, parts) => print_parts(g, src, b, mut cx, parts),
+        .Print(_, parts) => format_parts(g, src, b, mut cx, parts),
         _ => {
             if is_control(x.kind) || x.ty is .Never || x.kind is .CallValue(_, _) {
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
@@ -414,65 +415,6 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
             deliver(g, src, b, mut cx, e, Dest.Discard)
         },
     }
-}
-
-/// `println` and the like read each value part in order.
-///
-/// The text is formatted after every part is evaluated, so a text part
-/// is read then: a `String` place, or the view `s.as_str()` of one, is
-/// held shared from its evaluation until then, and a view name is
-/// touched then.
-fn print_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[FmtPart]) -> Result[(), String] {
-    const before = cx.open.len()
-    var touched = List[u32].new()
-    for p in parts {
-        match p {
-            .Text(_) => {},
-            .Value(e) | .Debug(e) => {
-                ref x = b.exprs.get(e)
-                if x.ty is .Str || x.ty is .String {
-                    text_part(g, src, b, mut cx, e, mut touched)?
-                } else if x.ty is .Int(_) || x.ty is .Bool {
-                    deliver(g, src, b, mut cx, e, Dest.Discard)?
-                } else if x.ty is .Ref(_) {
-                    // `{f(x)}` of a `ref` to a scalar prints what it views.
-                    const rv = read_through(g, src, b, mut cx, e)?
-                    add(mut cx, Op.Assign(Dest.Discard, rv))?
-                } else {
-                    return Err("oc: a formatted value that is not an integer or text (not yet)".to_string())
-                }
-            },
-            _ => return Err("oc: a formatted value with a specification (not yet)".to_string()),
-        }
-    }
-    for u in touched {
-        touch(b, mut cx, u)?
-    }
-    release_to(mut cx, before)
-}
-
-/// A printed text part: a view name is touched when the text is
-/// formatted (`touched`), a `String` place or the view `s.as_str()` of
-/// one is held shared until then, a literal reads nothing.
-fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[u32]) -> Result[(), String] {
-    if static_text(b, e) {
-        return Ok(())
-    }
-    if names(b, e) is Some(u) {
-        // A `var` view is read now too: a later part may bind it again.
-        if cx.dynamic[u as usize] {
-            touch(b, mut cx, u)?
-        }
-        touched.push(u)
-        return Ok(())
-    }
-    if !plain_place(g, src, b, e, false) {
-        return Err("oc: a printed text computed by an expression (not yet)".to_string())
-    }
-    const p = place_in(b, viewed(b, e)).unwrap()
-    const (a, _) = shared_access(g, src, b, mut cx, p)?
-    hold(mut cx, Mode.Shared, take a, false)?
-    Ok(())
 }
 
 /// Reads place `a` whole: a shared loan of it begins and ends at once.
@@ -495,7 +437,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         return give_view(g, src, b, mut cx, e)
     }
     if x.kind is .Print(_, parts) {
-        print_parts(g, src, b, mut cx, parts)?
+        format_parts(g, src, b, mut cx, parts)?
         return unit_to(mut cx, take dest)
     }
     if x.kind is .CallValue(callee, args) {
@@ -718,6 +660,11 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         },
         .Call(callee, args) => call(g, src, b, mut cx, e, callee, args),
         .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
+        .Format(parts) => {
+            // Once the inputs have been read the result owns its text.
+            format_parts(g, src, b, mut cx, parts)?
+            Ok(Rv.Use(Value.Lit(Tree.Int(0))))
+        },
         .StrCall(_, args) => {
             var wrapped = List[CallArg].new()
             for y in args {
@@ -780,7 +727,7 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
 
 /// A copy of a scalar part of the view a call returns (`pick(p, 1).tag`,
 /// `{f(x)}`): the call's loan is held only while the part is copied.
-fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     const before = cx.open.len()
     const (a, ty) = view_part(g, src, b, mut cx, e)?
     if !g.ir_is_copy(src, ty) || !(shape(g, src, ty)? is .Int(_)) {
