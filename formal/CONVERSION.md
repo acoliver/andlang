@@ -6,6 +6,52 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `21455ca1ba6600b7c4e09dcf975802a9d4dde4f4`
+on 2026-12-15. Since `135bf9e`, the shadow MIR handles chained binding
+conditions and match guards. Conditions with binding tests branch
+through their conjuncts, committing bindings on successful tests; match
+guards run inside the arm's region and may continue to the next arm.
+The conservative graph also preserves the source checker's independent
+scrutinee-state path into subsequent arms. No upstream Rocq proof sources,
+validator definitions, release gates or assumption-audit commands changed.
+The upstream documentation link correction is preserved.
+
+The manifest mirrors 17 new upstream programs (including the replacement
+unsupported or-pattern fixture). Fifteen emit graphs, six accepting
+and nine rejecting. The retained former `guard` refusal now also emits
+an accepting graph. Rocq and Lean checked all 16 additional concrete
+verdicts (seven accepted, nine refused), nine rejection locations and
+adjacent-PC negative controls. Lean independently replayed the graphs
+in its kernel using the unchanged extracted validator. All new
+upstream source-check assertions matched. The additional failing-guard
+ownership case associated with #217 is rejected by the MIR although the
+source checker admits it; this observation is not pinned as a required
+source-checker behavior. No negative program was executed.
+
+Two new unsupported exports (a binding test in a match guard and an
+or-pattern) return status 3 without graphs and receive no proof credit.
+
+All seven new or newly enabled accepting programs ran in the actual
+interpreter with the expected outputs; all 53 previous pinned interpreter
+controls also matched. The rebuilt compiler reproduced all 248 ordinary
+checked-in graphs, five separately generated ordinary graphs and all
+215 previously emitted MIR graphs byte for byte. Other previous
+unsupported diagnostics were unchanged. There are now 294 manifest
+programs (291 upstream and three retained), 231 kernel-replayed
+MIR verdicts (104 accepted, 127 refused), and 63 unsupported exports.
+
+The audit inventory remains 462 sources, 88 audit files, 34 mapped
+Print Assumptions commands including aliases, 70 pending. The inventory
+tests and existing Z3 4.14.0 regression runner passed, including real
+interpreter witness replays. No new solver obligations, new axioms or
+solver proof credit.
+
+The checks establish concrete shadow graph verdicts, not general
+binding-condition lowering correctness, full match coverage or full
+GraphApply certification. The existing conversion backlog is unchanged.
+
+### Previous MIR delta (through 135bf9e)
+
 Upstream synchronized through `135bf9e9cd22848bb2405cb51a91a5d4fa9cd9f5`
 on 2026-12-15. Since `fda333c`, the shadow MIR handles immediate reads
 and loans of parts of returned views, assignments to a part of an owned

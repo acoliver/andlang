@@ -2,7 +2,8 @@
 
 The case manifest mirrors the source strings and verdicts of the upstream
 ownership_mir.rs tests at the synchronized upstream revision, retaining
-the formerly unsupported foreach and defer cases as positive regressions.
+the formerly unsupported foreach, defer and guard cases as positive
+regressions.
 Hash the test source so fixture changes cannot silently leave this replay
 behind. The rejection PCs and operations
 are pinned separately from compiler diagnostics. Status 3 has no graph

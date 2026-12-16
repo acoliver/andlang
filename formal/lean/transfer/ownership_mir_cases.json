@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "8d4ca08d7ffeb9e93e38451a90993a2d04c8d8bae7dfaed81173d456fe0e1ff4",
+  "fixture_sha256": "755ce1782a14bf17b563d7eb36f1fb3fba10e58a13ef8b7deeb6be8382f590db",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -1723,8 +1723,9 @@
     },
     "guard": {
       "source": "fn main() {\n    const n = 1\n    match n {\n        k if k > 0 => {},\n        _ => {},\n    }\n}\n",
-      "want": "3",
-      "diagnostic": "not yet ported: oc: a `match` arm with a guard (not yet) (in function 0)"
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": ""
     },
     "vr_later_write_good": {
       "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    var p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    const n = pick(p, 0).tag + bump(mut p) as! i64\n    println(\"{n}\")\n}\n",
@@ -2062,6 +2063,142 @@
         29
       ],
       "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 30));"
+    },
+    "ic_chain_good": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && s.len() > 0 {\n        println(s)\n    } else {\n        println(\"no\")\n    }\n    wipe(mut it)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "ab\n"
+    },
+    "ic_chain_bad_bad": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && wipe(mut it) {\n        println(s)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        22
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 23));"
+    },
+    "ic_guard_bad": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"x\".to_string())\n    match it {\n        .Name(s) if wipe(mut it) => println(s),\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        21
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 22));"
+    },
+    "ic_guard_good": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Num(5)\n    const k = match it {\n        .Num(n) if big(n) => n,\n        .Name(s) if s.len() > 1 => 2,\n        _ => 0,\n    }\n    wipe(mut it)\n    println(\"{k}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "5\n"
+    },
+    "ic_guard_wild_good": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var k = 3\n    const it = It.Num(5)\n    const r = match it {\n        _ if k > 2 => 1,\n        .Num(n) => n,\n        _ => 0,\n    }\n    println(\"{r}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "1\n"
+    },
+    "ic_later_conj_good": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && s.len() > 0 && { wipe(mut it); true } {\n        println(\"y\")\n    }\n    println(\"{it is .Empty}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "y\nfalse\n"
+    },
+    "ic_moved_after_bad": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    if it is .Name(s) && s.len() > 0 {\n        eat(take it)\n        println(s)\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        26
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 27));"
+    },
+    "ic_or_good": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Num(5)\n    if it is .Num(n) && big(n) || it is .Empty {\n        println(\"y\")\n    }\n    wipe(mut it)\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "y\n"
+    },
+    "ic_value_bad": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    const has = it is .Name(s) && wipe(mut it) && s.len() == 2\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        3,
+        25
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (3, [])) 26));"
+    },
+    "ic_value_good": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Name(\"ab\".to_string())\n    const has = it is .Name(s) && s.len() == 2\n    wipe(mut it)\n    println(\"{has}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "true\n"
+    },
+    "ic_ref_assign_guard": {
+      "source": "fn main() {\n    var n: i64\n    match 1 {\n        _ if { n = 1; false } => {},\n        _ => println(\"{n}\"),\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        22
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [])))) (CallGraph.Ignore 23));"
+    },
+    "ic_ref_guard_assign_join": {
+      "source": "fn main() {\n    var n: i64\n    match 1 {\n        1 if true && { n = 1; true } => println(\"{n}\"),\n        _ => {},\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [])))) (CallGraph.Ignore 21));"
+    },
+    "ic_ref_guard_bind_join": {
+      "source": "enum It { Name(String), Empty }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match 1 {\n        1 if true && it is .Name(s) => println(s),\n        _ => {},\n    }\n}\n",
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a guard with an `is` test that binds (not yet) (in function 0)"
+    },
+    "ic_ref_restore": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var x = \"old\".to_string()\n    eat(take x)\n    match 1 {\n        _ if { x = \"new\".to_string(); false } => {},\n        _ => println(x),\n    }\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        26
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 27);"
+    },
+    "ic_ref_restore_after": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var x = \"old\".to_string()\n    eat(take x)\n    match 1 {\n        k if { x = \"new\".to_string(); k > 5 } => {},\n        _ => {},\n    }\n    println(x)\n}\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        34
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 35);"
+    },
+    "ic_guard_move_bad": {
+      "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match it {\n        _ if { eat(take it); false } => {},\n        _ => eat(take it),\n    }\n}\n",
+      "want": "false",
+      "location": [
+        3,
+        33
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+    },
+    "or_pattern": {
+      "source": "fn main() {\n    const n = 1\n    match n {\n        1 | 2 => {},\n        _ => {},\n    }\n}\n",
+      "want": "3",
+      "diagnostic": "not yet ported: oc: this kind of pattern (not yet) (in function 0)"
     }
   }
 }
