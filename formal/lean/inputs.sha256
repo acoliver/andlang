@@ -38,3 +38,8 @@ c6c45f3457b5dbb4937e554599a65a375aeabf6b4ba14e2af768663a8715b999  ../theories/Wi
 6cd65576d74dc79c784564c8c0b03ff16c9ba53cadd64c9f3aa373827a8e6fa5  ../theories/WitnessAssumptions.v
 b9ea31862f137a61a237919d958302b8622dbf21caf6968f1f382f115d5746b1  ../theories/Validator.v
 f54b1a0925aa0f5d563f68b16c17038b52a3adcbbeeef8f5cbe92705358c2a81  ../theories/ValidatorAssumptions.v
+1658338003de58b971e83acdaa069131d00327d28ae0b7b39bb797b72ec95a9d  ../theories/CleanupRuns.v
+b33ba075a17d01d0260fb9463df632b183d784371a4081777a314a6887794674  ../theories/CleanupRunsAssumptions.v
+622af3048990620c8be5f6467a2f02b8ea326639b645822588377df2580824cc  ../theories/OgPairDeferOrder.v
+78029756fce8555d601f60dfb37a302b7a2c3cddf258f2fba72376681a0d6972  ../theories/OgPairDeferOrderBad.v
+57d9f1645303284f85d098600411dac50cecfc48deb0020f305eef79341ab110  ../theories/OgClosureLoopBad.v

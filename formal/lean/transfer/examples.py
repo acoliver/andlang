@@ -62,7 +62,21 @@ def extract(work):
                     continue
                 names[name] = q
                 source.append(f"Definition {name} := ltac:(operands {q}).\n")
-    source.append('Extraction "auto.json" ' + " ".join(names) + ".\n")
+    # Keep the new cleanup-run operands executable, including the universal
+    # integer argument. The propositions and certificate proofs are NOT
+    # extracted; Lean must prove their executable counterparts.
+    source.append("""From Stdlib Require Import ZArith.
+From Core0 Require CleanupRuns OgClosureLoopBad CallGraph.
+Definition cleanup_entry := CleanupRuns.Loop.comparison_entry.
+Definition cleanup_code (pc : nat) := CallGraph.code OgClosureLoopBad.g pc.
+Definition cleanup_literal := CleanupRuns.Loop.literal.
+Definition cleanup_entered (z : Z) := CleanupRuns.run (CleanupRuns.Loop.with_result z).
+Definition cleanup_rejected (z : Z) :=
+  ltac:(let T := type of (CleanupRuns.Loop.rejected z) in
+         lazymatch T with | ?lhs = ?rhs => exact lhs end).
+""")
+    roots = ["cleanup_entry", "cleanup_code", "cleanup_literal", "cleanup_entered", "cleanup_rejected"]
+    source.append('Extraction "auto.json" ' + " ".join([*names, *roots]) + ".\n")
     (work / "Auto.v").write_text("".join(source))
     subprocess.run(["rocq", "compile", "-q", "-Q", ROOT / "theories", "Core0", "Auto.v"],
                    cwd=work, check=True)

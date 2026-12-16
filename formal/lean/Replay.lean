@@ -17,7 +17,7 @@ def main : IO Unit := do
     delta := delta.insert n ci
     if let .thmInfo _ := ci then goals := goals.push n
   let eqs := goals.filter fun n => n.toString.startsWith "Machine.test_"
-  if eqs.size != 326 then throw (IO.userError s!"changed equation count {eqs.size}")
+  if eqs.size != 329 then throw (IO.userError s!"changed equation count {eqs.size}")
   let checked ← Lean.Environment.replay delta base
   let mut state : CollectAxioms.State := {}
   for n in goals do
@@ -29,6 +29,8 @@ def main : IO Unit := do
   for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
       `Machine.test_Core1Examples_lookup_executes_0, `Machine.test_Core2Examples_push_len_executes_0,
       `Machine.test_GraphJoin_branch_traces_0, `Machine.test_GraphJoin_branch_traces_1,
+      `Machine.test_CleanupRuns_read_first_0, `Machine.test_CleanupRuns_write_first_0,
+      `Machine.test_CleanupRuns_Loop_printed_0, `CleanupRuns.printed, `CleanupRuns.entered, `CleanupRuns.rejected,
       `Machine.test_GraphApply_Controls_callback_accepted_0, `Machine.test_GraphApply_Controls_callback_runs_0,
       `Core0.Exit.exitSafety, `Core0.Exit.exitsExact, `Core0.Exit.noIteration,
       `Core0.Exit.routeExact, `Core0.Deferred.deferSafety, `Core0.Destruction.destructionOrder,

@@ -6,6 +6,54 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `f499262dbcbba04432422fff265f9bc84faf427c`
+on 2026-12-15. The delta since `21455ca` adds
+`CleanupRuns.v`, its assumption audit and project entries, and a
+roadmap documentation link. No compiler, existing oracles, MIR fixtures,
+validator definitions, solver obligations or upstream release gates changed.
+
+**Cleanup runs:** Rocq compiled both new modules; the combined audit
+is closed under the global context. The Lean transfer now extracts the
+actual graph-machine operands from the upstream definitions, including
+the comparison entry, graph code, literal, and parameterized run and
+validation expressions. All prior equations were retained; three new
+closed graph-run equations are in `Pilot/Equations.lean`. The reviewed
+snapshot was regenerated mechanically and the fresh extraction matched it.
+
+Five of the eight newly audited claims have executable Lean counterparts:
+`read_first`, `write_first`, `Loop.printed` (including its existential
+entry and literal check), `Loop.entered` for every nonzero extracted
+signed integer, and `Loop.rejected` for every extracted signed integer.
+The latter two are universal kernel-checked proofs, not sampled solver
+queries. The original closed loop run and the rejected-evidence result
+are distinct claims. These checks execute the abstract graph machine;
+they do not model source strings or prove source lowering correctness.
+
+`lake build`, fresh snapshot comparison, input hash checks, inventory
+tests, and full Lean kernel replay passed. Replay checked 7,307
+declarations and 2,614 theorem constants (including generated lemmas);
+the equation tally rose from 326 to 329. Its transitive assumptions
+are the standard Lean assumptions only: propext, Quot.sound and
+Classical.choice. No new axioms, holes or solver proof credit.
+
+**Unconverted upstream delta:** `wrong_excludes_certificate`,
+`write_first_uncertified`, and `Loop.entered_uncertified` depend on
+the general `CallGraph.graph_safety` / `CallGraph.certified` relationship,
+which is not yet ported. Retry these three when the existing general
+graph-safety conversion is available. The new combined
+`CleanupRunsAssumptions.v` command remains pending in the inventory,
+rather than claiming credit for a partial tuple. The inventory is now
+464 sources, 89 audit files, 34 mapped Print Assumptions commands
+including aliases, and 71 pending.
+
+The earlier results remain unchanged: 231 concrete MIR graph verdicts,
+63 unsupported exports, and 60 pinned interpreter controls. No new
+compiler-generated cases or solver witnesses were introduced; the
+previous compiler/interpreter/Z3 evidence was retained, not rerun.
+The preexisting migration backlog and release gates remain untouched.
+
+### Previous MIR delta (through 21455ca)
+
 Upstream synchronized through `21455ca1ba6600b7c4e09dcf975802a9d4dde4f4`
 on 2026-12-15. Since `135bf9e`, the shadow MIR handles chained binding
 conditions and match guards. Conditions with binding tests branch

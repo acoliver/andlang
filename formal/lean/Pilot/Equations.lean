@@ -656,4 +656,10 @@ theorem test_GraphJoin_branch_traces_0 :
     ((r_run1 (r_graph12 1 2) r_never (List.cons (r_tree.r_Int (Option.some (r_z.r_Zpos r_positive.r_XH))) List.nil)) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XO (r_positive.r_XO r_positive.r_XH))))) (List.cons (r_tree.r_Int (Option.some (r_z.r_Zpos r_positive.r_XH))) List.nil) (List.cons (r_event.r_User 1) List.nil))) := by rfl
 theorem test_GraphJoin_branch_traces_1 :
     ((r_run1 (r_graph12 1 2) r_never (List.cons (r_tree.r_Int (Option.some r_z.r_Z0)) List.nil)) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XO (r_positive.r_XO r_positive.r_XH))))) (List.cons (r_tree.r_Int (Option.some r_z.r_Z0)) List.nil) (List.cons (r_event.r_User 2) List.nil))) := by rfl
+theorem test_CleanupRuns_read_first_0 :
+    ((r_run4 r_g1) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 r_unit_val List.nil List.nil)) := by rfl
+theorem test_CleanupRuns_write_first_0 :
+    ((r_run4 r_g2) : (Option (r_outcome4 r_control2))) = (Option.some r_outcome4.r_Wrong4) := by rfl
+theorem test_CleanupRuns_Loop_printed_0 :
+    ((r_run4 r_g3) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 r_unit_val List.nil List.nil)) := by rfl
 end Machine
