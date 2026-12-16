@@ -27,6 +27,7 @@ import self.oc_build.{Cx, Loop, temp, owner, stand, place_access, open_scope, cl
 import self.oc_flow.{label, contents}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape}
+import self.oc_index.{is_indexed, indexed}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
@@ -38,11 +39,11 @@ pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
 }
 
 fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
-    // A watch can name only an owner. For a direct mutable parameter
-    // or field, borrow before the head so every back edge stays inside
-    // the child. This is a region, not a pending operand in cx.open.
+    // A watch can name only an owner. Evaluate indices once before the
+    // head, then borrow the enclosing leaf so every back edge stays
+    // inside the child, even when the selected list is a field of an element.
     if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) {
-        const (a, ty) = place_access(g, src, b, cx, p)?
+        const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
         if !(a is .Via(_, _)) {
             return Err("oc: iteration without the parameter's grant".to_string())
         }

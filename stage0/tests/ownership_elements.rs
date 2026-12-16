@@ -320,3 +320,64 @@ fn eat(take x: String) {}
         assert_eq!(check_accepts(name, &source), checked, "{name}: check");
     }
 }
+
+/// Select once, before the loop. The selected elements depend on the
+/// enclosing list through later indices, back edges and deferred reads.
+#[test]
+fn indexed_iteration_through_mut_parameter() {
+    let prelude = r#"struct Row { items: List[String], groups: List[List[String]] }
+struct Data { rows: List[Row], other: List[String] }
+fn see(x: String) {}
+fn choose(take key: String) -> usize { key.len() }
+fn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }
+fn touch(mut data: Data) { data.other.clear() }
+"#;
+    for (name, body, want, checked) in [
+        ("each_idx_select", "for x in d.rows[k].items { see(x) }; d.rows.clear()", "true", true),
+        ("each_idx_once", "for x in d.rows[choose(take key)].items { see(x); continue }", "true", true),
+        ("each_idx_moved", "for x in d.rows[choose(take key)].items { see(x) }; see(key)", "false", false),
+        (
+            "each_idx_moved_before",
+            "see(key); const _ = choose(take key); for x in d.rows[choose(take key)].items { see(x) }",
+            "false",
+            false,
+        ),
+        ("each_idx_overwrite", "for x in d.rows[k].items { d.rows[k].items.clear(); see(x) }", "false", true),
+        ("each_idx_whole", "for x in d.rows[k].items { touch(mut d); see(x) }", "false", false),
+        ("each_idx_back", "for x in d.rows[k].items { see(x); d.rows.clear(); continue }", "false", true),
+        ("each_idx_inner", "for x in d.rows[k].groups[reset(mut d.rows)] { see(x) }", "false", true),
+        ("each_idx_inner_ok", "for x in d.rows[k].groups[choose(take key)] { see(x) }", "true", true),
+        ("each_idx_disjoint", "for x in d.rows[k].items { d.other.clear(); see(x) }", "true", true),
+        (
+            "each_idx_enumerate",
+            "for (i, x) in d.rows[k].items.enumerate() { if i == k { break }; see(x) }; d.rows.clear()",
+            "true",
+            true,
+        ),
+        (
+            "each_idx_nested",
+            "for x in d.rows[k].items { for y in d.other { see(y); break }; d.other.clear(); see(x) }",
+            "true",
+            true,
+        ),
+        (
+            "each_idx_nested_bad",
+            "for x in d.rows[k].items { for y in d.other { see(y); break }; d.rows.clear(); see(x) }",
+            "false",
+            true,
+        ),
+        ("each_idx_deferred", "for x in d.rows[k].items { defer { see(x) }; d.rows.clear() }", "false", true),
+        ("each_idx_mutable", "for x in mut d.rows[k].items { x.clear() }", "refused", true),
+        (
+            "each_idx_return",
+            "for x in d.rows[k].items { if x.is_empty() { return }; see(x) }; d.rows.clear()",
+            "true",
+            true,
+        ),
+    ] {
+        let source =
+            format!("{prelude}fn f(mut d: Data, k: usize, take key: String) {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+    }
+}
