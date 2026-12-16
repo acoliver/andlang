@@ -195,3 +195,54 @@ fn returned_view_copy_boundaries() {
     assert_eq!(verdict("vc_unit", unit), "true");
     assert_eq!(verdict("vc_scoped", scoped), "refused");
 }
+
+/// The grant names the referent. An index still runs, and a returned
+/// reference must select a real part of the parameter, not a list element.
+#[test]
+fn shared_reference_parameter_places() {
+    let prelude = r#"enum Item { Num(i64), Text(String), End }
+struct Row { count: i64, name: String, names: List[String], item: Item }
+fn see(s: String) -> usize { s.len() }
+fn consume(take s: String) -> usize { 0 }
+fn count(xs: [String]) -> usize { xs.len() }
+"#;
+    for (name, function, want, checked) in [
+        ("rp_copy", "fn f(r: ref Row) -> i64 { r.count }", "true", true),
+        ("rp_lend", "fn f(r: ref Row) -> usize { see(r.name) }", "true", true),
+        ("rp_slice", "fn f(r: ref Row) -> usize { count(r.names[..]) }", "true", true),
+        ("rp_match", "fn f(i: ref Item) -> usize { match i { .Text(x) => see(x), _ => 0 } }", "true", true),
+        (
+            "rp_part",
+            "fn f(r: ref Row) -> usize { match r.item { .Text(x) => see(x), _ => 0 } }",
+            "true",
+            true,
+        ),
+        ("rp_project", "fn f(r: ref Row) -> ref String { r.name }", "true", true),
+        (
+            "rp_index",
+            "fn f(r: ref Row, take x: String) -> usize { ref a = r.names[consume(take x)]; see(a) }",
+            "true",
+            true,
+        ),
+        (
+            "rp_index_move",
+            "fn f(r: ref Row, take x: String) -> usize { ref a = r.names[consume(take x)]; see(x) + see(a) }",
+            "false",
+            false,
+        ),
+        ("rp_escape", "fn f(r: ref Row) -> ref String { r.names[0] }", "refused", true),
+        ("rp_move", "fn f(r: ref Row) -> String { r.name }", "refused", false),
+        ("rp_mut", "fn f(r: mut ref Row) -> usize { r.name.len() }", "refused", true),
+        ("rp_take", "fn f(take r: ref Row) -> usize { r.name.len() }", "refused", true),
+        (
+            "rp_caller",
+            "fn f(r: ref Row) -> usize { r.name.len() }\nfn g(r: Row) -> usize { f(r) }",
+            "refused",
+            true,
+        ),
+    ] {
+        let source = format!("{prelude}{function}\nfn main() {{}}\n");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+    }
+}
