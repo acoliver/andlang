@@ -1,0 +1,151 @@
+// The ownership MIR (docs/design/ownership-migration.md, "One ownership
+// MIR"): one function's ownership-relevant operations in source
+// evaluation order, built once from the elaborated body (oc_build) and
+// emitted to the graph the gate 1 validator checks (oc_emit). Every
+// operand is evaluated once, left to right, into a value, a place or a
+// loan. A loan that must outlast later evaluation is an explicit `Hold`
+// with its mode and is ended by `Release`. Nothing here is executed; the
+// operations only say who may touch which storage, and when.
+//
+// Storage is named by `Access` as og_types gives it: a borrowed
+// parameter through its grant, named by parameter position, and a local
+// or temporary slot through its owner. Positions count from the
+// function's own grants; the emitter adds the holds open at each point.
+
+import self.og_graph.{Tree, Access, Mode, Field}
+
+/// A value an operation consumes: a literal, a copy of an integer leaf,
+/// or a move out of an owned place.
+pub enum Value {
+    Lit(Tree[i64]),
+    Copy(Access),
+    Move(Access),
+}
+
+/// What an argument passes: a loan made at the call (`Lend`), a loan held
+/// since its operand was evaluated (`Held`, by hold number), or a value.
+pub enum Arg {
+    Lend(Access),
+    Held(usize),
+    Give(Value),
+}
+
+/// The function an operation calls: one of the graph (its index), or a
+/// library function or built-in operation standing in for its signature
+/// (the stand-in's number).
+pub enum Callee {
+    Graph(usize),
+    Stand(usize),
+    /// Graph function `k`, called through the stand-in that takes a
+    /// list's leaf where `k` takes an element (oc_elem).
+    Adapted(usize, usize),
+}
+
+/// What an operation computes.
+pub enum Rv {
+    Use(Value),
+    Call(Callee, List[Arg]),
+}
+
+/// Where a computed value goes: discarded, stored to a place that may
+/// already hold a value, stored to storage the value's evaluation cannot
+/// reach (a local being declared or a temporary, built in place), or
+/// returned.
+pub enum Dest {
+    Discard,
+    To(Access),
+    Init(Access),
+    Return,
+    /// The view the value is becomes the view named by this `str` local
+    /// (oc_view); only a view is delivered here.
+    Name(usize),
+    /// The view a call returns, held as loan `h` until `Release(h)`.
+    View(usize),
+}
+
+/// A region of the function: a block, whose storage it retires when left,
+/// or a loop's body, which `Again` reopens and `Break` leaves; a break
+/// writes unit to the loop's slot and goes to the loop's exit label.
+pub enum Region {
+    Block,
+    Loop(usize, usize),
+}
+
+/// One ownership operation. Control is explicit: the operations form a
+/// control-flow graph laid out in order, its blocks starting at labels.
+/// `Return`, `Fall`, `Again`, `Break` and `Branch` end their block; the
+/// next block is reached only through its label.
+pub enum Op {
+    /// The storage of a local or temporary slot begins; the innermost
+    /// region retires it.
+    Declare(usize),
+    /// Loan `n` of a place in this mode begins and lasts until `Release`.
+    /// `true`: a receiver's reservation, shared until the call makes it
+    /// exclusive (not yet emitted).
+    Hold(usize, Mode, Access, bool),
+    Release(usize),
+    Assign(Dest, Rv),
+    /// A region begins; it lasts until control leaves it.
+    Open(Region),
+    /// Leave the innermost region, running its cleanup, then go to the
+    /// label.
+    Fall(usize),
+    /// Leave every region up to the innermost loop's and start it again
+    /// at its head, the label before its region.
+    Again(usize),
+    /// Leave every region up to and including the innermost loop's, then
+    /// go on at its exit label.
+    Break(usize),
+    /// Name `n` views place `a`, shared: the place may not be written,
+    /// moved or lent exclusively while the name lives.
+    Watch(usize, Access),
+    /// Name `n` views what name `m` views.
+    Alias(usize, usize),
+    /// The view named `n` is used: what it views is read now.
+    Touch(usize),
+    /// The view named `n` is no longer used (oc_live places these).
+    End(usize),
+    /// Name `n` holds place `a` exclusively (a closure's `mut` capture):
+    /// nothing else may read, write, move or lend it while the name lives.
+    WatchMut(usize, Access),
+    /// Writer `n` is released: by liveness, or around a call of the
+    /// closure that holds it, whose body then writes the place.
+    EndMut(usize),
+    /// Pattern binding `n`, an alias of the part its name watches, is
+    /// read through that part here (oc_match); only liveness sees it.
+    Use(usize),
+    /// Return the view of part `fs` of parameter `n`.
+    ReturnView(usize, List[Field]),
+    /// The path ends here: the call before it never returns.
+    Stop,
+    /// Go to the first label if the integer leaf is nonzero, otherwise to
+    /// the second. Both are reachable as far as ownership is concerned.
+    Branch(Access, usize, usize),
+    /// The start of a block.
+    Label(usize),
+}
+
+/// One function: its source index, its operations, and the shapes of the
+/// temporaries it adds after its locals, each declared where the
+/// innermost region it was made in begins.
+pub struct MFn {
+    pub index: usize
+    pub first_temp: usize
+    pub ops: List[Op]
+    pub temps: List[Tree[()]]
+}
+
+/// Grant numbers from `HELD` on name the MIR's holds: `Via(HELD + h, fs)`
+/// is part `fs` of what hold `h` lends, which the emitter renumbers to
+/// the hold's grant where it is used (oc_emit.shifted). A part of a value
+/// a `ref` local views is reached this way.
+const HELD: usize = 1 << 40
+
+pub fn held(h: usize, take fs: List[Field]) -> Access {
+    Access.Via(HELD + h, fs)
+}
+
+/// The hold a grant number names, if it names one.
+pub fn held_of(k: usize) -> usize? {
+    if k >= HELD { Some(k - HELD) } else { None }
+}

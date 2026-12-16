@@ -1,0 +1,29 @@
+// `andlang og` lowers this into formal/theories/OgBuiltTake.v: struct and
+// variant values built from moves, reads and calls, passed to `take`
+// parameters through a temporary. The candidate and Rocq's validate10
+// accept it.
+enum Tok { Ident(String, i64), Num(i64), End }
+
+struct Span { lo: i64, hi: i64 }
+
+fn sum(take t: Tok, take s: Span) -> i64 {
+    match t {
+        .Num(n) => n + s.lo,
+        _ => s.hi,
+    }
+}
+
+fn len(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn main() {
+    var out = List[Tok].new()
+    const name = "ab".to_string()
+    const k = 4
+    out.push(Tok.Ident(take name, k + 1))
+    out.push(Tok.Num(k))
+    const word = "xyz".to_string()
+    const n = sum(Tok.Num(len(word)), Span { lo: k, hi: k * 2 })
+    println("{n} {out.len()}")
+}

@@ -1,0 +1,165 @@
+//! Elements of lists in the ownership MIR pilot (`andlang oc`,
+//! compiler/src/oc_elem.and), in shadow: production admission is
+//! unchanged. The graph keeps a list as one leaf, so an element lent,
+//! copied or matched is the whole list.
+
+mod fixtures;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+fn compiler() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| fixtures::build_stage1("andlang-oc-elements-stage1"))
+}
+
+fn run(command: &str, name: &str, source: &str) -> Output {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("oce_{name}.and"));
+    std::fs::write(&file, source).unwrap();
+    Command::new(compiler())
+        .args([command, "--error-format=short"])
+        .arg(&file)
+        .current_dir(fixtures::root())
+        .output()
+        .unwrap()
+}
+
+/// The validator's verdict on the graph the MIR emits: "true", "false",
+/// or "refused" where the pilot does not build the program (status 3).
+fn verdict(name: &str, source: &str) -> String {
+    let out = run("oc", name, source);
+    let graph = String::from_utf8_lossy(&out.stdout);
+    if graph.contains("main_rows result after = true.") {
+        "true".to_string()
+    } else if graph.contains("main_rows result after = false.") {
+        "false".to_string()
+    } else if out.status.code() == Some(3) {
+        "refused".to_string()
+    } else {
+        panic!("{name}: no verdict: {}", String::from_utf8_lossy(&out.stderr))
+    }
+}
+
+fn check_accepts(name: &str, source: &str) -> bool {
+    run("check", name, source).status.success()
+}
+
+/// An element, a `for` binding or a pattern binding of an element, lent
+/// to a function taking the element whole, copied, or matched: each
+/// program is decided as `check` decides it. The list stays borrowed
+/// while the element is used.
+#[test]
+fn element_pairs() {
+    for (name, source) in [
+        ("clone_loop", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn clone_item(it: Item) -> Item { Item { kind: it.kind, name: it.name.clone() } }\nfn clone_all(xs: [Item]) -> List[Item] {\n    var out = List[Item].new()\n    for x in xs {\n        out.push(clone_item(x))\n    }\n    out\n}\nfn main() {\n    const v = mk()\n    println(\"{clone_all(v[..]).len()}\")\n}\n"),
+        ("copy_elem", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ps = List[Pt].new()\n    ps.push(Pt { x: 1, y: 2 })\n    var n = 0\n    for p in ps {\n        n = n + norm(p)\n        const q = p\n        n = n + q.x\n    }\n    const r = ps[0]\n    println(\"{n + norm(ps[0]) + r.y}\")\n}\n"),
+        ("field_of_elem", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn len(s: String) -> usize { s.len() }\nfn main() {\n    const v = mk()\n    var n = 0\n    for it in v {\n        n = n + len(it.name)\n    }\n    println(\"{n + len(v[0].name)}\")\n}\n"),
+        ("for_call", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    const v = mk()\n    var n = 0\n    for it in v {\n        n = n + weigh(it)\n    }\n    println(\"{n}\")\n}\n"),
+        ("for_slice_call", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn all(ts: [Item]) -> i64 {\n    var n = 0\n    for t in ts {\n        n = n + weigh(t)\n    }\n    n\n}\nfn main() {\n    const v = mk()\n    println(\"{all(v[..])}\")\n}\n"),
+        ("guard_reads_list", "fn long(xs: List[i64]) -> bool { xs.len() > 3 }\nfn classify(xs: List[i64]) -> i64 {\n    match xs[0] {\n        _ if long(xs) => 0,\n        1 => 1,\n        _ => 2,\n    }\n}\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    println(\"{classify(xs)}\")\n}\n"),
+        ("guard_reads_then_bind", "fn long(xs: List[String]) -> bool { xs.len() > 3 }\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"hi\".to_string())\n    match xs[0] {\n        _ if long(xs) => {},\n        s => println(s),\n    }\n    xs.push(\"more\".to_string())\n}\n"),
+        ("guard_then_wild", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var xs = mk()\n    match xs[0] {\n        .B(_) => {},\n        _ if replace(mut xs) => {},\n        _ => println(\"other\"),\n    }\n}\n"),
+        ("index_call", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var v = mk()\n    const a = weigh(v[0])\n    rename(mut v[0])\n    println(\"{a}\")\n}\n"),
+        ("inner_index_reads", "fn len(s: String) -> usize { s.len() }\nfn main() {\n    var vs = List[List[String]].new()\n    var row = List[String].new()\n    row.push(\"s\".to_string())\n    vs.push(take row)\n    const j: usize = 0\n    println(\"{len(vs[0][j])} {len(vs[0][vs[0].len() - 1])}\")\n}\n"),
+        ("inner_index_write", "fn pos(mut n: usize) -> usize {\n    n = n + 1\n    0\n}\nfn main() {\n    var vs = List[List[i64]].new()\n    var row = List[i64].new()\n    row.push(1)\n    vs.push(take row)\n    var calls: usize = 0\n    vs[0][pos(mut calls)] = 5\n    println(\"{vs[0][pos(mut calls)]} {calls}\")\n}\n"),
+        ("lib_elem", "struct Item { kind: i64, name: String }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn eat_item(take it: Item) -> i64 { it.kind }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var vs = List[List[i64]].new()\n    vs.push(List[i64].new())\n    var n: usize = 0\n    for xs in vs {\n        n = n + xs.len()\n    }\n    println(\"{n + vs[0].len()}\")\n}\n"),
+        ("logic_copy_binding", "enum T { A(String), N(i64), B }\nfn g(mut o: T) -> bool {\n    o = T.B\n    true\n}\nfn main() {\n    var o = T.N(1)\n    o = T.N(2)\n    if g(mut o) && o is .N(k) {\n        println(\"{k}\")\n    }\n    o = T.B\n}\n"),
+        ("logic_or_then_is", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var o = T.A(\"text\".to_string())\n    const k = 3\n    if k > 5 || o is .A(_) {\n        println(\"yes\")\n    }\n    o = T.B(\"n\".to_string())\n}\n"),
+        ("logic_value_put_back", "enum T { N(i64), B }\nfn eat(take s: String) {}\nfn show(s: String) {}\nfn main() {\n    const o = T.N(1)\n    var t = \"a\".to_string()\n    eat(take t)\n    if o is .N(k) && { t = \"b\".to_string(); true } {\n        show(t)\n    }\n}\n"),
+        ("match_elem", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Num(1))\n    ts.push(Tok.Word(\"w\".to_string()))\n    var n = 0\n    for t in ts {\n        match t {\n            .Num(k) => { n = n + k },\n            .Word(s) => { n = n + (s.len() as! i64) },\n            .End => {},\n        }\n        if t is .Num(k) {\n            n = n + k\n        }\n    }\n    println(\"{n}\")\n}\n"),
+        ("match_index", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Word(\"w\".to_string()))\n    match ts[0] {\n        .Word(s) => println(s),\n        _ => {},\n    }\n    ts.push(Tok.End)\n}\n"),
+        ("match_then_write", "enum Tok { Num(i64), Word(String), End }\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Num(1))\n    var n = 0\n    match ts[0] {\n        .Num(k) => { n = k },\n        .Word(_) => { n = 2 },\n        .End => {},\n    }\n    ts.push(Tok.End)\n    match ts[0] {\n        .Num(_) => { ts.push(Tok.End) },\n        _ => {},\n    }\n    println(\"{n}\")\n}\n"),
+        ("tuple_elem", "fn main() {\n    var ps = List[(String, i64)].new()\n    ps.push((\"a\".to_string(), 1))\n    var n = 0\n    for p in ps {\n        match p {\n            (s, k) => { n = n + k + (s.len() as! i64) },\n        }\n    }\n    println(\"{n}\")\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "true", "{name}");
+        assert!(check_accepts(name, source), "{name}: check rejects it");
+    }
+    for (name, source) in [
+        ("for_call_moved", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    const v = mk()\n    const k = eat(take v)\n    for it in v {\n        println(\"{weigh(it) + k}\")\n    }\n}\n"),
+        ("for_grow_arg", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn two(it: Item, k: i64) -> i64 { it.kind + k }\nfn main() {\n    var v = mk()\n    for it in v {\n        println(\"{two(it, grow(mut v))}\")\n    }\n}\n"),
+        ("for_push", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var v = mk()\n    for it in v {\n        const k = weigh(it)\n        v.push(Item { kind: k, name: \"b\".to_string() })\n    }\n}\n"),
+        ("index_call_later_mut", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn two(it: Item, k: i64) -> i64 { it.kind + k }\nfn main() {\n    var v = mk()\n    println(\"{two(v[0], grow(mut v))}\")\n}\n"),
+        ("is_elem_write", "struct Item { kind: i64, name: String }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn eat_item(take it: Item) -> i64 { it.kind }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Word(\"w\".to_string()))\n    if ts[0] is .Word(s) {\n        ts[0] = Tok.End\n        println(s)\n    }\n}\n"),
+        ("logic_value_moved", "enum T { N(i64), B }\nfn eat(take s: String) {}\nfn show(s: String) {}\nfn gone(take s: String) -> bool { true }\nfn main() {\n    const o = T.N(1)\n    var t = \"a\".to_string()\n    if o is .N(k) && gone(take t) {\n        println(\"{k}\")\n    } else {\n        show(t)\n    }\n}\n"),
+        ("match_elem_push", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Word(\"w\".to_string()))\n    match ts[0] {\n        .Word(s) => {\n            ts.push(Tok.End)\n            println(s)\n        },\n        _ => {},\n    }\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "false", "{name}");
+        assert!(!check_accepts(name, source), "{name}: check accepts it");
+    }
+}
+
+/// Once an element has been found, its list may not change while the
+/// element is still to be used where it was found. `check` accepts each
+/// of these (#217) and the MIR rejects them:
+/// - `match xs[z] { _ if reset(mut xs) => .., 1 => .., .. }`: the element
+///   is found once, and a later arm tests it, binds it or takes it apart
+///   after a guard replaced the list. The list is watched from the
+///   scrutinee to the last arm that looks at the element; an arm that is
+///   only `_` does not.
+/// - `vs[0][wipe(mut vs)]`: the first index has selected a row, which the
+///   second index is looked up in after it replaced the list. The list
+///   is held shared while a later index computes. Built and run, the
+///   program fails with an index out of bounds.
+#[test]
+fn a_found_element_keeps_its_list() {
+    for (name, source) in [
+        ("guard_replaces_list", "fn reset(mut xs: List[i64]) -> bool {\n    xs = List[i64].new()\n    false\n}\nfn classify(take xs0: List[i64]) -> i64 {\n    var xs = xs0\n    const z: usize = 0\n    match xs[z] {\n        _ if reset(mut xs) => 0,\n        1 => 1,\n        _ => 2,\n    }\n}\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    println(\"{classify(take xs)}\")\n}\n"),
+        ("guard_then_bind", "fn reset(mut xs: List[String]) -> bool {\n    xs = List[String].new()\n    false\n}\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"hi, a string long enough to live on the heap\".to_string())\n    match xs[0] {\n        _ if reset(mut xs) => {},\n        s => println(s),\n    }\n}\n"),
+        ("guard_then_guarded_bind", "fn reset(mut xs: List[String]) -> bool {\n    xs = List[String].new()\n    false\n}\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"hi\".to_string())\n    match xs[0] {\n        _ if reset(mut xs) => {},\n        s if s.len() > 0 => println(s),\n        _ => {},\n    }\n}\n"),
+        ("guard_then_last_test", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var xs = mk()\n    match xs[0] {\n        .B(_) => {},\n        _ if replace(mut xs) => {},\n        .A(_) => println(\"yes\"),\n    }\n}\n"),
+        ("guard_then_unbound_tuple", "fn clear(mut xs: List[(String, i64)]) -> bool {\n    xs = List[(String, i64)].new()\n    false\n}\nfn main() {\n    var xs = List[(String, i64)].new()\n    xs.push((\"text\".to_string(), 1))\n    match xs[0] {\n        _ if clear(mut xs) => {},\n        (_, _) if true => println(\"yes\"),\n        _ => {},\n    }\n}\n"),
+        ("inner_index_replaces", "struct I { n: usize, s: String }\nfn read(i: I) -> usize { i.n }\nfn wipe(mut vs: List[List[I]]) -> usize {\n    vs = List[List[I]].new()\n    0\n}\nfn main() {\n    var vs = List[List[I]].new()\n    var row = List[I].new()\n    row.push(I { n: 0, s: \"s\".to_string() })\n    vs.push(take row)\n    println(\"{read(vs[0][wipe(mut vs)])}\")\n}\n"),
+        ("inner_index_replaces_leaf", "fn len(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[List[String]]) -> usize {\n    vs = List[List[String]].new()\n    0\n}\nfn main() {\n    var vs = List[List[String]].new()\n    var row = List[String].new()\n    row.push(\"s\".to_string())\n    vs.push(take row)\n    println(\"{len(vs[0][wipe(mut vs)])}\")\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "false", "{name}");
+        assert!(check_accepts(name, source), "{name}: check now rejects it; move it to `element_pairs`");
+    }
+}
+
+/// Refused, never approximated. A call is lent by the parameter modes of
+/// the function it resolves to. A trait's method may be implemented with
+/// another mode than the trait declares (#219), and `check` decides the
+/// call by the trait's: `s.poke()` declared `mut self` and implemented
+/// `self` is rejected by `check` while a view of `s` is live, and was
+/// accepted by the MIR as a shared loan. Such a call is now refused,
+/// whichever way the modes differ. So is an element lent to a function
+/// returning a view, which would be of the element.
+///
+/// And `c && x is .A(s)`, where `s` borrows: the source checks `s` as
+/// live before the whole condition, so a write of `x` in `c`
+/// (`logic_then_is`), in an earlier statement (`logic_before_stmt`) or
+/// in an earlier turn of a loop (`logic_before_loop`) is rejected,
+/// though `x` is matched after it. The MIR builds the test where it runs
+/// and accepted all three, the first two already before this change. A
+/// function with such a test is now refused. A binding that is a copy
+/// borrows nothing and is built (`logic_copy_binding`).
+///
+/// The other side of the same rule: `c && { v = "text"; true }`, where
+/// `v` is a view. The source checks `v` as still viewing what it did,
+/// since the assignment may not have run, and rejects an earlier write
+/// of that place (`logic_view_assigned`, in a guard, in a `defer`). The
+/// MIR, which knows the assignment ran on the path that reads `v`,
+/// accepted them. A function assigning a view on the right of `&&` or
+/// `||` is refused. A value moved or put back there is not a view: the
+/// two agree (`logic_value_moved`, `logic_value_put_back`).
+#[test]
+fn unbuilt_element_forms_are_refused() {
+    // With whether `check` accepts the program.
+    for (name, source, accepted) in [
+        ("logic_before_loop", "enum T { A(String), N(i64), B }\nfn g(mut o: T) -> bool {\n    o = T.B\n    true\n}\nfn main() {\n    var o = T.A(\"hi\".to_string())\n    loop {\n        if true && o is .A(s) {\n            println(s)\n        } else {\n            break\n        }\n        o = T.B\n    }\n}\n", false),
+        ("logic_before_stmt", "enum T { A(String), N(i64), B }\nfn g(mut o: T) -> bool {\n    o = T.B\n    true\n}\nfn main() {\n    var o = T.A(\"hi\".to_string())\n    o = T.A(\"ok\".to_string())\n    if true && o is .A(s) {\n        println(s)\n    }\n}\n", false),
+        ("logic_then_is", "enum T { A(String), B(String) }\n\nfn g(mut o: T) -> bool {\n    o = T.B(\"b\".to_string())\n    true\n}\n\nfn main() {\n    var o = T.A(\"text\".to_string())\n    if g(mut o) && o is .A(s) {\n        println(s)\n    }\n}\n", false),
+        ("logic_then_is_elem", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var xs = mk()\n    if grow(mut xs) && xs[0] is .A(s) {\n        println(s)\n    }\n}\n", false),
+        ("logic_view_assigned", "enum T { N(i64), B }\nfn main() {\n    const o = T.N(1)\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    if o is .N(k) && { v = \"static\"; true } {\n        println(v)\n    }\n}\n", false),
+        ("logic_view_assigned_defer", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    if true && { defer { v = \"a\" }; true } {\n        println(v)\n    }\n}\n", false),
+        ("logic_view_assigned_guard", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    match true {\n        _ if true && { v = \"static\"; true } && { println(v); true } => {},\n        _ => {},\n    }\n}\n", false),
+        ("trait_mode", "trait Poke {\n    fn poke(mut self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(self) {\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    const v = s.name.as_str()\n    s.poke()\n    println(v)\n}\n", false),
+        ("elem_trait_mode", "trait Poke {\n    fn poke(self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(mut self) {\n        self.n = 2\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    s.poke()\n    println(\"{s.n}\")\n}\n", true),
+        ("elem_view_result", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn name_of(it: Item) -> str { it.name.as_str() }\nfn main() {\n    const v = mk()\n    for it in v {\n        const s = name_of(it)\n        println(s)\n    }\n}\n", true),
+        ("logic_reads_then_is", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var xs = mk()\n    if any(xs) && xs[0] is .A(s) {\n        println(s)\n    }\n    xs.push(T.B(\"z\".to_string()))\n}\n", true),
+    ] {
+        assert_eq!(verdict(name, source), "refused", "{name}");
+        assert_eq!(check_accepts(name, source), accepted, "{name}: check");
+    }
+}

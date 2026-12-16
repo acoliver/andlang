@@ -1,0 +1,23 @@
+// `andlang og` lowers this into formal/theories/OgHoldParamsBad.v: `c` is
+// lent shared to `pair` and then, while that lend is held, lent `mut` to
+// `bump` for the second argument. The candidate and Rocq's validate10
+// reject the `mut` lend.
+struct Ctx { base: i64 }
+
+fn bump(mut c: Ctx) -> i64 {
+    c.base += 1
+    c.base
+}
+
+fn pair(a: Ctx, n: i64) -> i64 {
+    a.base + n
+}
+
+fn both(mut c: Ctx) -> i64 {
+    pair(c, bump(mut c))
+}
+
+fn main() {
+    var c = Ctx { base: 3 }
+    println("{both(mut c)}")
+}

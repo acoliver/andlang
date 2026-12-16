@@ -85,3 +85,18 @@ gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -ffp-contract=off '-Wa,-mbig-ob
 Use forward slashes in package paths. This host port targets local drives,
 pure Andlang programs and the C backend. MSVC, cross compilation, UNC paths
 and Windows stack overflow diagnostics remain outside this check.
+
+## Temporary bridge for phantom parameters
+
+The C seed reads `stage0/std/arena.and` by name. It predates the
+[phantom parameter rule](../docs/spec/full/08-generics-traits.md)
+and requires a physical field to mention T. That file contains only
+the old compiler's handle declaration and constructor, with a null
+pointer as a tag. Both current compilers load `arena_id.and` instead.
+The shared operations are in `list.and` and use identical native
+positions and 64-bit generations on both paths. Values never cross
+between the two executables.
+
+At the next C seed regeneration, remove the old declaration file once
+the regenerated compiler reads `arena_id.and`. Repeat the bootstrap
+fixed-point check above. No alternate build command is required.

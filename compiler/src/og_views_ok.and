@@ -1,0 +1,136 @@
+// The view-result predicates of the gate 1 validator, ported
+// (formal/theories GraphView.v: valid_originb, selectorb, paths_of;
+// GraphView.view_ok; Core1.origin_indices).
+import self.og_graph.{Tree, Mode, Passing, Returns, Descriptor, Origins, Field}
+import self.og_facts.{shape_eqb, get_fields_ty, may_use}
+import self.og_scope.{loan_mode}
+
+/// `Core1.origin_indices`: the parameters a view may come from.
+pub fn origin_indices(ps: [(Passing, Tree[()])], o: Origins) -> List[usize] {
+    var out = List[usize].new()
+    match o {
+        .Default(true) => out.push(0),
+        .Default(false) => {
+            for i in 0..ps.len() {
+                if !(ps[i].0 is .ByTake) {
+                    out.push(i)
+                }
+            }
+        },
+        .Named(ns) => {
+            for n in ns {
+                out.push(n)
+            }
+        },
+    }
+    out
+}
+
+/// `GraphView.borrowed_with`.
+fn borrowed_with(ps: [(Passing, Tree[()])], m: Mode, i: usize) -> bool {
+    if i >= ps.len() {
+        return false
+    }
+    match loan_mode(ps[i].0) {
+        Some(source) => may_use(m, source),
+        None => false,
+    }
+}
+
+/// `GraphView.valid_originb`.
+pub fn valid_originb(ps: [(Passing, Tree[()])], r: Returns) -> bool {
+    match r {
+        .Owned(_) => true,
+        .View(m, _, o) => origins_ok(ps, m, o),
+    }
+}
+
+fn origins_ok(ps: [(Passing, Tree[()])], m: Mode, o: Origins) -> bool {
+    const ns = origin_indices(ps, o)
+    if ns.is_empty() {
+        return false
+    }
+    for i in 0..ns.len() {
+        for j in i + 1..ns.len() {
+            if ns[i] == ns[j] {
+                return false
+            }
+        }
+        if !borrowed_with(ps, m, ns[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// `GraphView.selectorb`: parameter n at path fs may be selected.
+pub fn selectorb(ps: [(Passing, Tree[()])], m: Mode, t: Tree[()], o: Origins, n: usize, fs: [Field]) -> bool {
+    var found = false
+    for k in origin_indices(ps, o) {
+        found = found || k == n
+    }
+    if !found || n >= ps.len() {
+        return false
+    }
+    match loan_mode(ps[n].0) {
+        Some(source) => may_use(m, source) && match get_fields_ty(ps[n].1, fs) {
+            Some(u) => shape_eqb(u, t),
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// `GraphView.view_ok` for function `d`.
+pub fn view_ok(d: Descriptor, n: usize, fs: [Field]) -> bool {
+    match d.returns {
+        .View(m, t, o) => selectorb(d.params[..], m, t, o, n, fs) && valid_originb(d.params[..], d.returns),
+        .Owned(_) => false,
+    }
+}
+
+/// `GraphView.paths_of`: every path into a value of shape `t`.
+pub fn paths_of(t: Tree[()]) -> List[List[Field]] {
+    var out = List[List[Field]].new()
+    out.push(List.new())
+    if t is .Record(l, r) {
+        for p in paths_of(l.get()) {
+            var q = List[Field].new()
+            q.push(Field.Fst)
+            for f in p {
+                q.push(f)
+            }
+            out.push(take q)
+        }
+        for p in paths_of(r.get()) {
+            var q = List[Field].new()
+            q.push(Field.Snd)
+            for f in p {
+                q.push(f)
+            }
+            out.push(take q)
+        }
+    }
+    out
+}
+
+/// Whether some part of a parameter `d`'s view result may come from can
+/// hold it: otherwise a caller's binding of the view has no successor,
+/// and nothing after the call would be checked.
+pub fn selectable(d: Descriptor) -> bool {
+    match d.returns {
+        .Owned(_) => true,
+        .View(m, t, o) => {
+            for n in origin_indices(d.params[..], o) {
+                if n < d.params.len() {
+                    for fs in paths_of(d.params[n].1) {
+                        if selectorb(d.params[..], m, t, o, n, fs[..]) {
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        },
+    }
+}

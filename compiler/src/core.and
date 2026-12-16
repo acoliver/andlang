@@ -33,16 +33,16 @@ pub copy enum HostFn {
     ProcessId, CpuCount, TargetFact,
     FsReadUtf8, FsWrite, FsCopy, FsOp, FsExists, FsReadBytes, FsReadDir,
     CommandRun, CommandRunEx, CommandSpawn, CommandSpawnEx, CommandWait,
-    ArgCount, Arg, EnvVar, Utf8String,
+    ArgCount, Arg, EnvVar, Utf8String, ArenaGeneration,
 }
 
 /// Every `HostFn`.
-const HOST_FNS: [HostFn; 25] = [
+const HOST_FNS: [HostFn; 26] = [
     HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage,
     HostFn.CstrLen, HostFn.ProcessId, HostFn.CpuCount, HostFn.TargetFact, HostFn.FsReadUtf8, HostFn.FsWrite,
     HostFn.FsCopy, HostFn.FsOp, HostFn.FsExists, HostFn.FsReadBytes, HostFn.FsReadDir, HostFn.CommandRun,
     HostFn.CommandRunEx, HostFn.CommandSpawn, HostFn.CommandSpawnEx, HostFn.CommandWait, HostFn.ArgCount,
-    HostFn.Arg, HostFn.EnvVar, HostFn.Utf8String,
+    HostFn.Arg, HostFn.EnvVar, HostFn.Utf8String, HostFn.ArenaGeneration,
 ]
 
 impl HostFn {
@@ -55,6 +55,7 @@ impl HostFn {
             .StreamFlush => "and_rt_stream_flush",
             .OsErrorMessage => "and_rt_os_error_message",
             .CstrLen => "and_rt_cstr_len",
+            .ArenaGeneration => "and_rt_arena_generation",
             .ProcessId => "and_rt_process_id",
             .CpuCount => "and_rt_cpu_count",
             .TargetFact => "and_rt_target_fact",
@@ -89,7 +90,7 @@ impl HostFn {
             .StreamWrite | .FsReadUtf8 | .FsExists | .FsReadDir | .EnvVar | .Utf8String => 3,
             .StdinReadLine | .StdinReadToString | .OsErrorMessage | .TargetFact | .CommandWait | .Arg => 2,
             .StreamFlush | .CstrLen => 1,
-            .ProcessId | .CpuCount | .ArgCount => 0,
+            .ProcessId | .CpuCount | .ArgCount | .ArenaGeneration => 0,
         }
     }
 }

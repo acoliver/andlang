@@ -42,7 +42,11 @@ pub struct Options {
     pub test: bool
     /// `test --interp`: run the generated test harness in the interpreter.
     pub test_interp: bool
+    /// Output for a completed suite, separate from diagnostic formatting.
+    pub test_format: TestFormat
 }
+
+pub copy enum TestFormat { Text, Json, Junit }
 
 /// An explicit provider assumption, not a proof, used by the interpreter.
 pub copy enum Model { LibcAbsI32 }
@@ -51,11 +55,11 @@ pub copy enum Model { LibcAbsI32 }
 /// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
 pub copy enum LibKind { Static, Shared }
 
-const COMMANDS: [str; 12] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts"]
+const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census", "oc", "oc-mir", "oc-census"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -77,6 +81,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.lib = Some(LibKind.Shared)
         } else if a == "--fix" {
             o.fix = true
+        } else if a.starts_with("--test-format=") {
+            test_format_option(mut o, a)?
         } else if a == "--interp" {
             o.test_interp = true
         } else if a == "--units" {
@@ -110,6 +116,18 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         Some(msg) => Err(msg),
         None => Ok(o),
     }
+}
+
+fn test_format_option(mut o: Options, arg: str) -> Result[(), String] {
+    if !(o.test_format is .Text) {
+        return Err("duplicate --test-format".to_string())
+    }
+    o.test_format = match arg {
+        "--test-format=json" => TestFormat.Json,
+        "--test-format=junit" => TestFormat.Junit,
+        _ => return Err("expected --test-format=json or --test-format=junit".to_string()),
+    }
+    Ok(())
 }
 
 fn output_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
@@ -247,6 +265,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     }
     if o.test && c != "emit-c" && c != "check" && c != "interp" {
         return Some("`--test` applies to emit-c and check, not `{c}`")
+    }
+    if !(o.test_format is .Text) && c != "test" {
+        return Some("--test-format applies only to test".to_string())
     }
     if o.test_interp && c != "test" {
         return Some("`--interp` applies only to test, not `{c}`")

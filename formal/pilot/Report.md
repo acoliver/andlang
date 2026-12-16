@@ -104,3 +104,32 @@ The report is not a proof of source lowering, dump or interpreter
 correctness, a proof for arbitrary packages or target widths, or a general
 verification or termination claim. A weak witness establishes only what
 happened at one observed entry under the executable clauses.
+
+## Optional inventory and cost measurements
+
+Inspired by [Albite's proof census and size commands](https://github.com/albite-lang/albite/tree/01d1024/bootstrap/src/doctor/checks)
+(Spinning Cat Studios, 2.0 beta 3). Run independently from the repository root.
+
+```sh
+make -C formal pilot-census ANDC="$PWD/andlang2"
+./andlang2 test --error-format=short formal/pilot/census.and
+make -C formal pilot-cost
+```
+
+The first command compares a new Core export and the generated Rocq
+bindings against both checked-in artifacts using the existing D030
+report generator. It stops on any difference. The Andlang reader handles
+only the generator's canonical sorted, indented v1 layout. Use the Make
+target for freshness. A direct run reads the saved snapshot only. It
+counts rows by judgment and status, premise occurrences, source gaps and
+report bytes. A shared theorem may cover several rows. A gap can overlap
+a row. These counts never grant proof credit.
+
+The last command needs Bash and the normal Rocq environment. It times
+the existing forced `check-pilot` replay (including compilation, audits,
+Make overhead and kernel checking) in seconds on stderr. Record samples
+only for exit zero. On success it also lists logical bytes per project
+pilot `.vo` and the total. These compiled modules include definitions and
+metadata, so their size is only a proxy for proof storage. There is no
+solver search here. Missing measurements are unavailable, never zero.
+Keep timing and sizes out of `report.json` and all cache keys.

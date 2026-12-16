@@ -30,6 +30,22 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 | [`v0.2-plan.md`](v0.2-plan.md) | The v0.2 plan (approved): decisions before the ownership checker, release gates, order |
 | [`formal-plan.md`](formal-plan.md) | The formal plan (D028): three judgments, evidence rules, protected intent, and the coverage matrix for #11 from v0.2 to 1.0 |
 | [`post-0.1.md`](post-0.1.md) | Milestones to the first public release (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
+| [Build conformance and results](https://github.com/acoliver/andlang-build/blob/main/docs/results/README.md) | andlang-build's checked index of measured workloads and pass/fail suites, with a status per platform and workload, and its [Cargo-equivalence table](https://github.com/acoliver/andlang-build/blob/main/docs/design/cargo-matrix.md); release rows stay "not run" until pinned reference runs (#24) |
+| [Sparquic 0.9 proposal](sparquic-target.md) | C-free application proof target and twelve component decisions for review (#143) |
+
+## Proposed array work across milestones
+
+[Design and rationale](../design/array-pipelines.md) ·
+[Milestone acceptance criteria](post-0.1.md) ·
+[Proof obligations](formal-plan.md#proposed-array-evidence).
+
+Prioritize stable Rust slice operations and sequential iteration before
+parallel packages and kernel research. Review the ownership extension
+during v0.2. Target the first library operations in v0.3, measure
+one-pass execution in v0.4 and carry checked length facts into SIMD in
+v0.5. From v0.6, parallelism and multidimensional views are experiments.
+Only promote features with conformance and evidence for their claimed
+scope. Keep the approved v0.2 gates and D023 assurance boundary intact.
 
 ## Rules for every milestone
 
@@ -44,3 +60,6 @@ v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async
 5. Performance and compile-speed numbers are recorded from v0.03 onward so
    regressions are visible early ([`../evals/performance.md`](../evals/performance.md),
    [`../evals/compile-speed.md`](../evals/compile-speed.md)).
+6. **Proposed in #135.** Apply the [feature cost rule](../design/goals.md)
+   before promoting a feature. See the [milestone deltas](goose.md) for
+   arena identity, validated positions, performance audits and storage.

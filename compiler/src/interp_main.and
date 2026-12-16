@@ -25,7 +25,7 @@ pub fn interp_test_command(o: Options) -> i32 {
     }
     const prefix = test_prefix(o)
     const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
-    match run_tests(args[0].as_str(), prefix[..], filter) {
+    match run_tests(args[0].as_str(), prefix[..], filter, o.test_format) {
         Ok(status) => status,
         Err(msg) => {
             eprintln("andlang: {msg}")

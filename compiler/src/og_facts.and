@@ -1,0 +1,309 @@
+// The symbolic facts of the gate 1 validator (formal/theories Syntax.v,
+// Memory.v, GraphCheck.v): a frame's facts are one readiness tree per
+// slot, of the slot's shape. Each function here is the Rocq function of
+// the same name, in direct style, so that the ported checker (og_check)
+// computes what `GraphApply.validate10` computes; the oracle files
+// (og_rocq.oracle_file) test that agreement in Rocq.
+import self.og_graph.{Tree, Field, Place, Mode, Access}
+
+pub fn clone_ty(t: Tree[()]) -> Tree[()] {
+    match t {
+        .Int(_) => Tree.Int(()),
+        .Unit(_) => Tree.Unit(()),
+        .Record(l, r) => {
+            var a = clone_ty(l.get())
+            var b = clone_ty(r.get())
+            Tree.Record(Box.new(take a), Box.new(take b))
+        },
+    }
+}
+
+pub fn clone_fact(t: Tree[bool]) -> Tree[bool] {
+    match t {
+        .Int(b) => Tree.Int(b),
+        .Unit(b) => Tree.Unit(b),
+        .Record(l, r) => {
+            var a = clone_fact(l.get())
+            var b = clone_fact(r.get())
+            Tree.Record(Box.new(take a), Box.new(take b))
+        },
+    }
+}
+
+pub fn clone_value(t: Tree[i64]) -> Tree[i64] {
+    match t {
+        .Int(n) => Tree.Int(n),
+        .Unit(n) => Tree.Unit(n),
+        .Record(l, r) => {
+            var a = clone_value(l.get())
+            var b = clone_value(r.get())
+            Tree.Record(Box.new(take a), Box.new(take b))
+        },
+    }
+}
+
+pub fn clone_facts(fs: List[Tree[bool]]) -> List[Tree[bool]] {
+    var out = List[Tree[bool]].new()
+    for f in fs {
+        out.push(clone_fact(f))
+    }
+    out
+}
+
+pub fn clone_path(p: List[Field]) -> List[Field] {
+    var out = List[Field].new()
+    for f in p {
+        out.push(f)
+    }
+    out
+}
+
+pub fn clone_place(p: Place) -> Place { Place { slot: p.slot, path: clone_path(p.path) } }
+
+pub fn clone_access(a: Access) -> Access {
+    match a {
+        .Owner(p) => Access.Owner(clone_place(p)),
+        .Via(n, fs) => Access.Via(n, clone_path(fs)),
+    }
+}
+
+/// `Memory.shape` of a readiness tree.
+pub fn fact_shape(t: Tree[bool]) -> Tree[()] {
+    match t {
+        .Int(_) => Tree.Int(()),
+        .Unit(_) => Tree.Unit(()),
+        .Record(l, r) => {
+            var a = fact_shape(l.get())
+            var b = fact_shape(r.get())
+            Tree.Record(Box.new(take a), Box.new(take b))
+        },
+    }
+}
+
+/// `Memory.shape` of a value.
+pub fn value_shape(t: Tree[i64]) -> Tree[()] {
+    match t {
+        .Int(_) => Tree.Int(()),
+        .Unit(_) => Tree.Unit(()),
+        .Record(l, r) => {
+            var a = value_shape(l.get())
+            var b = value_shape(r.get())
+            Tree.Record(Box.new(take a), Box.new(take b))
+        },
+    }
+}
+
+/// `Memory.mark`: a tree of shape `t` with every leaf `b`.
+pub fn mark(b: bool, t: Tree[()]) -> Tree[bool] {
+    match t {
+        .Int(_) => Tree.Int(b),
+        .Unit(_) => Tree.Unit(b),
+        .Record(l, r) => {
+            var x = mark(b, l.get())
+            var y = mark(b, r.get())
+            Tree.Record(Box.new(take x), Box.new(take y))
+        },
+    }
+}
+
+pub fn shape_eqb(a: Tree[()], b: Tree[()]) -> bool {
+    match a {
+        .Int(_) => b is .Int(_),
+        .Unit(_) => b is .Unit(_),
+        .Record(l, r) => match b {
+            .Record(l2, r2) => shape_eqb(l.get(), l2.get()) && shape_eqb(r.get(), r2.get()),
+            _ => false,
+        },
+    }
+}
+
+pub fn fact_eqb(a: Tree[bool], b: Tree[bool]) -> bool {
+    match a {
+        .Int(x) => match b {
+            .Int(y) => x == y,
+            _ => false,
+        },
+        .Unit(x) => match b {
+            .Unit(y) => x == y,
+            _ => false,
+        },
+        .Record(l, r) => match b {
+            .Record(l2, r2) => fact_eqb(l.get(), l2.get()) && fact_eqb(r.get(), r2.get()),
+            _ => false,
+        },
+    }
+}
+
+pub fn facts_eqb(f: List[Tree[bool]], g: List[Tree[bool]]) -> bool {
+    if f.len() != g.len() {
+        return false
+    }
+    for i in 0..f.len() {
+        if !fact_eqb(f[i], g[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// `GraphJobs.value_eqb`.
+pub fn value_eqb(a: Tree[i64], b: Tree[i64]) -> bool {
+    match a {
+        .Int(x) => match b {
+            .Int(y) => x == y,
+            _ => false,
+        },
+        .Unit(_) => b is .Unit(_),
+        .Record(l, r) => match b {
+            .Record(l2, r2) => value_eqb(l.get(), l2.get()) && value_eqb(r.get(), r2.get()),
+            _ => false,
+        },
+    }
+}
+
+pub fn field_eqb(a: Field, b: Field) -> bool {
+    match (a, b) {
+        (.Fst, .Fst) | (.Snd, .Snd) => true,
+        _ => false,
+    }
+}
+
+pub fn path_eqb(a: List[Field], b: List[Field]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if !field_eqb(a[i], b[i]) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn place_eqb(a: Place, b: Place) -> bool { a.slot == b.slot && path_eqb(a.path, b.path) }
+
+pub fn mode_eqb(a: Mode, b: Mode) -> bool {
+    match (a, b) {
+        (.Shared, .Shared) | (.Exclusive, .Exclusive) => true,
+        _ => false,
+    }
+}
+
+/// `GraphCheck.ready_treeb`.
+pub fn ready_treeb(t: Tree[bool]) -> bool {
+    match t {
+        .Int(b) | .Unit(b) => b,
+        .Record(l, r) => ready_treeb(l.get()) && ready_treeb(r.get()),
+    }
+}
+
+/// `Memory.get_fields`.
+pub fn get_fields_ty(t: Tree[()], p: [Field]) -> Tree[()]? {
+    if p.is_empty() {
+        return Some(clone_ty(t))
+    }
+    match t {
+        .Record(l, r) => match p[0] {
+            .Fst => get_fields_ty(l.get(), p[1..]),
+            .Snd => get_fields_ty(r.get(), p[1..]),
+        },
+        _ => None,
+    }
+}
+
+pub fn get_fields_fact(t: Tree[bool], p: [Field]) -> Tree[bool]? {
+    if p.is_empty() {
+        return Some(clone_fact(t))
+    }
+    match t {
+        .Record(l, r) => match p[0] {
+            .Fst => get_fields_fact(l.get(), p[1..]),
+            .Snd => get_fields_fact(r.get(), p[1..]),
+        },
+        _ => None,
+    }
+}
+
+/// `Memory.set_fields`: `t` with the subtree at `p` replaced by `new`.
+pub fn set_fields(p: [Field], t: Tree[bool], take new: Tree[bool]) -> Tree[bool]? {
+    if p.is_empty() {
+        return Some(new)
+    }
+    match t {
+        .Record(l, r) => match p[0] {
+            .Fst => {
+                var l2 = set_fields(p[1..], l.get(), take new)?
+                var r2 = clone_fact(r.get())
+                Some(Tree.Record(Box.new(take l2), Box.new(take r2)))
+            },
+            .Snd => {
+                var l2 = clone_fact(l.get())
+                var r2 = set_fields(p[1..], r.get(), take new)?
+                Some(Tree.Record(Box.new(take l2), Box.new(take r2)))
+            },
+        },
+        _ => None,
+    }
+}
+
+/// `Memory.get` on facts.
+pub fn get(g: List[Tree[bool]], q: Place) -> Tree[bool]? {
+    if q.slot >= g.len() {
+        return None
+    }
+    get_fields_fact(g[q.slot], q.path[..])
+}
+
+/// `Memory.put` on facts.
+pub fn put(g: List[Tree[bool]], q: Place, take new: Tree[bool]) -> List[Tree[bool]]? {
+    if q.slot >= g.len() {
+        return None
+    }
+    var t = set_fields(q.path[..], g[q.slot], take new)?
+    var out = List[Tree[bool]].new()
+    for i in 0..g.len() {
+        if i == q.slot {
+            out.push(clone_fact(t))
+        } else {
+            out.push(clone_fact(g[i]))
+        }
+    }
+    Some(out)
+}
+
+/// `Effects.clear_facts`.
+pub fn clear_facts(g: List[Tree[bool]], q: Place) -> List[Tree[bool]]? {
+    const old = get(g, q)?
+    put(g, q, mark(false, fact_shape(old)))
+}
+
+/// `GraphCall.ready_b`.
+pub fn ready_b(g: List[Tree[bool]], q: Place, t: Tree[()]) -> bool {
+    match get(g, q) {
+        Some(x) => ready_treeb(x) && shape_eqb(fact_shape(x), t),
+        None => false,
+    }
+}
+
+/// `Syntax.path_overlap`.
+pub fn path_overlap(p: [Field], q: [Field]) -> bool {
+    if p.is_empty() || q.is_empty() {
+        return true
+    }
+    field_eqb(p[0], q[0]) && path_overlap(p[1..], q[1..])
+}
+
+pub fn overlaps(p: Place, q: Place) -> bool { p.slot == q.slot && path_overlap(p.path[..], q.path[..]) }
+
+/// `Syntax.clear_of`, with the intent as `change` (Change) or not (Read).
+pub fn clear_of(change: bool, p: Place, loans: [(Mode, Place)]) -> bool {
+    for l in loans {
+        if (change || l.0 is .Exclusive) && overlaps(p, l.1) {
+            return false
+        }
+    }
+    true
+}
+
+/// `Syntax.may_use (borrow_intent m) cap`.
+pub fn may_use(m: Mode, cap: Mode) -> bool { !(m is .Exclusive && cap is .Shared) }

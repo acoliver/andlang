@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgIsChain.v: `if` conditions
+// that chain `is` tests that bind with other conjuncts by `&&`; each
+// binding is in scope in the later conjuncts and the block. The candidate
+// and Rocq's validate10 accept it.
+enum Item { Num(i64), Text(String), Gone }
+
+fn big(n: i64) -> bool {
+    n > 3
+}
+
+fn score(k: i64) -> i64 {
+    const it = Item.Num(k + 2)
+    if it is .Num(n) && big(n) && k > 0 {
+        return n
+    } else if it is .Text(s) && k == 1 {
+        println("{s}")
+    }
+    var t = 0
+    if k > 0 && it is .Num(m) && m > k {
+        t = m
+    }
+    t
+}
+
+fn main() {
+    println("{score(3)}")
+}

@@ -1,0 +1,463 @@
+// Emits the ownership MIR (oc_mir) as the graph the gate 1 validator
+// checks (og_graph), one node per operation in order. A hold is a child
+// loan (`Borrow`) and its release is `EndChild`. Grants are resolved
+// here, against the holds open at each operation: the innermost hold is
+// `Via 0`, and a borrowed parameter's position moves out by one for each
+// open hold. Nothing renumbers the graph afterwards.
+
+import self.body.{Body}
+import self.globals.{Globals, Sources, fn_decl}
+import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
+import self.og_types.{shape, described}
+import self.og_views_ok.{selectable}
+import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
+import self.og_values.{default_value}
+import self.og_trust.{trusted_fns, library_closed}
+import self.og_lower.{Lowered, included}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
+import self.oc_build.{Cx, build_fn}
+import self.oc_live.{runs_off}
+
+/// The graph of the program through the MIR; PC 0 calls main. With
+/// `dump`, also each function's MIR as text.
+pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String) -> Result[Lowered, String] {
+    library_closed(g)?
+    var index = List[usize?].new()
+    var order = List[usize].new()
+    for i in 0..g.fns.len() {
+        // A generic definition's body is checked as written, for every
+        // type: its instances' graphs assume what their types allow (a
+        // copy of `T = i64`) and stand in for none of it.
+        if generic_definition(g, bodies, i) {
+            return Err("oc: a generic definition (in function {i}) (not yet)")
+        }
+        if included(g, src, bodies, i) {
+            index.push(Some(order.len()))
+            order.push(i)
+        } else {
+            index.push(None)
+        }
+    }
+    const entry = match index[main as usize] {
+        Some(k) => k,
+        None => return Err("a `main` outside the graph".to_string()),
+    }
+    var code = List[Node].new()
+    code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
+    var cx = context(g, src, bodies, take index)
+    var functions = List[(Descriptor, usize)].new()
+    var recv = List[(usize, Access, usize)].new()
+    var calls = List[usize].new()
+    const base = order.len()
+    for i in order {
+        if bodies[i] is Some(b) {
+            cx.i = i
+            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut dump, mut calls)
+            match take d {
+                Ok(pair) => functions.push(take pair),
+                Err(why) => return Err("{why} (in function {i})"),
+            }
+        }
+    }
+    stand_ins(mut cx, mut functions, mut code)
+    var receive = receive_table(code.len(), take recv)
+    const result = shape(g, src, g.sigs[main as usize].ret)?
+    Ok(Lowered { program: Program { functions, code, receive }, result })
+}
+
+/// The builder's state for a program whose graph functions are `index`.
+pub fn context(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]) -> Cx {
+    Cx {
+        i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, shadows: List.new(),
+    }
+}
+
+/// The library stand-ins the functions built so far use, after them.
+pub fn stand_ins(mut cx: Cx, mut functions: List[(Descriptor, usize)], mut code: List[Node]) {
+    while !cx.stands.is_empty() {
+        var d = cx.stands.remove(0)
+        const value = match d.returns {
+            .Owned(t) => default_value(t),
+            _ => Tree.Unit(0),
+        }
+        functions.push((take d, code.len()))
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
+    }
+}
+
+pub fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
+    ref f = g.fns[i]
+    bodies[i] is Some(_) && !g.is_std(f.decl.file) && !f.generics.is_empty() && f.inst is None
+}
+
+/// For each PC, the slot and continuation of the loop region opened there.
+pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Access, usize)?] {
+    var receive = List[(Access, usize)?].new()
+    for _ in 0..n {
+        receive.push(None)
+    }
+    var rest = take recv
+    while !rest.is_empty() {
+        const (pc, a, q) = rest.remove(0)
+        receive[pc] = Some((a, q))
+    }
+    receive
+}
+
+/// Function `cx.i`: its MIR emitted at the end of `code`, with its
+/// descriptor (the temporaries after its locals) and entry PC. `calls`
+/// becomes the graph functions it calls.
+pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+    var d = described(g, src, cx.i, b, true)?
+    // As its callers require (oc_build.view_call).
+    if !selectable(d) {
+        return Err("oc: a view result no part of a parameter it may come from can hold".to_string())
+    }
+    const m = build_fn(g, src, b, mut cx)?
+    for t in m.temps {
+        d.locals.push(clone_ty(t))
+    }
+    calls.clear()
+    for op in m.ops {
+        if op is .Assign(_, rv) {
+            if rv is .Call(c, _) {
+                if c is .Graph(k) {
+                    calls.push(k)
+                }
+                if c is .Adapted(k, _) {
+                    calls.push(k)
+                }
+            }
+        }
+    }
+    const text = mir_text(g, src, m)
+    dump.push_str(text.as_str())
+    const entry = emit_fn(m, base, mut code, mut recv)?
+    Ok((take d, entry))
+}
+
+/// The graph of `m` at the end of `code`, entering at a block that
+/// declares its temporaries. Labels are placed first, from the number of
+/// nodes each operation emits, so every jump is known when emitted. A
+/// loop's region names, for its breaks, its unit slot and exit (`recv`).
+fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
+    const entry = code.len()
+    code.push(Node.Open(Boundary.Block, entry + 1))
+    // Every path must stay among the function's own nodes: the validator
+    // follows a graph wherever it leads, and past the last node is the
+    // next function's code.
+    if runs_off(m.ops[..]) {
+        return Err("oc: a path that runs out of its function's graph".to_string())
+    }
+    var labels = List[usize].new()
+    var pc = code.len()
+    for op in m.ops {
+        if op is .Label(n) {
+            while labels.len() <= n {
+                labels.push(0)
+            }
+            labels[n] = pc
+        }
+        pc += node_count(op)
+    }
+    var open = List[usize].new()
+    for op in m.ops {
+        emit_op(op, base, labels[..], mut open, mut code, mut recv)?
+    }
+    if !open.is_empty() {
+        return Err("oc: a hold open at the end of a function".to_string())
+    }
+    Ok(entry)
+}
+
+fn node_count(op: Op) -> usize {
+    match op {
+        .Label(_) | .Use(_) => 0,
+        .Release(_) => 2,
+        _ => 1,
+    }
+}
+
+fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
+    const next = code.len() + 1
+    // A held loan is a region of its own: only branches inside it, which
+    // leave no region, may come before its release.
+    const leaves = op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)
+    if leaves && !open.is_empty() {
+        return Err("oc: a region entered or left while a loan is held".to_string())
+    }
+    match op {
+        .Label(_) => {},
+        .Open(r) => match r {
+            .Block => code.push(Node.Open(Boundary.Block, next)),
+            .Loop(slot, exit) => {
+                const head = code.len()
+                recv.push((head, Access.Owner(GPlace { slot, path: List.new() }), labels[exit]))
+                code.push(Node.Open(Boundary.Iter(head, head), next))
+            },
+        },
+        .Fall(l) => code.push(Node.FallTo(labels[l])),
+        .Again(_) => code.push(Node.Continue),
+        .Stop => code.push(Node.Perform(Job.Raise, next)),
+        .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
+        .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) | .WatchMut(_, _) | .EndMut(_) => names(op, open[..], mut code)?,
+        .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open[..])?)), Sink.Test(labels[yes], labels[no]))),
+        .Declare(s) => code.push(Node.Declare(s, next)),
+        // A reservation is a shared hold (oc_build.flush).
+        .Hold(h, m, a, _) => {
+            code.push(Node.Borrow(m, shifted(a, open[..])?, next))
+            open.push(h)
+        },
+        .Release(h) => {
+            if open.is_empty() || open[open.len() - 1] != h {
+                return Err("oc: a release out of order".to_string())
+            }
+            // The loan ends and its name stays vacant (CallGraph.end_child);
+            // leaving the loan's region then restores the enclosing grants.
+            open.remove(open.len() - 1)
+            code.push(Node.EndChild(next))
+            code.push(Node.FallTo(next + 1))
+        },
+        .Assign(d, rv) => {
+            const e = expression(rv, base, open[..])?
+            const sink = match d {
+                .Discard => Sink.Ignore(next),
+                .To(a) | .Init(a) => Sink.Store(shifted(a, open[..])?, next),
+                .Return => Sink.Give,
+                .Name(_) => return Err("oc: a view stored".to_string()),
+                .View(_) => Sink.BindView(next),
+            }
+            code.push(Node.Eval(e, sink))
+            // A returned view opens a region with its grant (CallGraph
+            // return_step), as a hold does.
+            if d is .View(h) {
+                open.push(h)
+            }
+        },
+    }
+    Ok(())
+}
+
+/// An operation on view names, or the return of a view.
+fn names(op: Op, open: [usize], mut code: List[Node]) -> Result[(), String] {
+    const next = code.len() + 1
+    match op {
+        .Watch(n, a) => match a {
+            .Owner(p) => code.push(Node.Perform(Job.Watch(n, clone_place(p), List.new()), next)),
+            .Via(_, _) => return Err("oc: a watch of a parameter's part".to_string()),
+        },
+        .Alias(n, m) => code.push(Node.Perform(Job.Alias(n, m), next)),
+        .Touch(n) => code.push(Node.Perform(Job.Touch(n), next)),
+        .End(n) => code.push(Node.Perform(Job.Last(n), next)),
+        .WatchMut(n, a) => match a {
+            .Owner(p) => code.push(Node.Perform(Job.WatchMut(n, clone_place(p), List.new()), next)),
+            .Via(_, _) => return Err("oc: a writer of a parameter's part".to_string()),
+        },
+        .EndMut(n) => code.push(Node.Perform(Job.LastMut(n), next)),
+        .ReturnView(n, fs) => {
+            if !open.is_empty() {
+                return Err("oc: a view returned while a loan is held".to_string())
+            }
+            code.push(Node.ReturnView(n, clone_path(fs)))
+        },
+        _ => {},
+    }
+    Ok(())
+}
+
+/// `a` seen from under `n` open holds.
+fn shifted(a: Access, open: [usize]) -> Result[Access, String] {
+    match a {
+        .Owner(p) => Ok(Access.Owner(clone_place(p))),
+        .Via(k, p) => match held_of(k) {
+            None => Ok(Access.Via(k + open.len(), clone_path(p))),
+            Some(h) => {
+                for j in 0..open.len() {
+                    if open[j] == h {
+                        return Ok(Access.Via(open.len() - 1 - j, clone_path(p)))
+                    }
+                }
+                Err("oc: a place reached through a released loan".to_string())
+            },
+        },
+    }
+}
+
+fn expression(rv: Rv, base: usize, open: [usize]) -> Result[Expression, String] {
+    match rv {
+        .Use(v) => {
+            const a = atom(v, open)?
+            Ok(Expression.Atom(a))
+        },
+        .Call(c, args) => {
+            const k = match c {
+                .Graph(k) => k,
+                .Stand(n) | .Adapted(_, n) => base + n,
+            }
+            var out = List[Argument].new()
+            for a in args {
+                const x = argument(a, open)?
+                out.push(take x)
+            }
+            Ok(Expression.Call(k, out))
+        },
+    }
+}
+
+fn atom(v: Value, open: [usize]) -> Result[Atom, String] {
+    match v {
+        .Lit(t) => Ok(Atom.Lit(clone_value(t))),
+        .Copy(a) => Ok(Atom.CopyInt(shifted(a, open)?)),
+        .Move(a) => match a {
+            .Owner(p) => Ok(Atom.Move(clone_place(p))),
+            .Via(_, _) => Err("oc: a move through a grant".to_string()),
+        },
+    }
+}
+
+fn argument(a: Arg, open: [usize]) -> Result[Argument, String] {
+    match a {
+        .Lend(x) => Ok(Argument.Lend(shifted(x, open)?)),
+        .Held(h) => Ok(Argument.Lend(shifted(held(h, List.new()), open)?)),
+        .Give(v) => match v {
+            .Lit(t) => Ok(Argument.TakeLiteral(clone_value(t))),
+            .Move(x) => match x {
+                .Owner(p) => Ok(Argument.TakeMove(clone_place(p))),
+                .Via(_, _) => Err("oc: a move through a grant".to_string()),
+            },
+            .Copy(x) => Ok(Argument.TakeExpr(Expression.Atom(Atom.CopyInt(shifted(x, open)?)))),
+        },
+    }
+}
+
+/// The MIR of one function as text, one operation a line.
+pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
+    ref d = fn_decl(src, g.fns[m.index].decl, g.fns[m.index].member)
+    ref name = d.name.name
+    const idx = m.index
+    var out = "fn {idx} {name}\n".to_string()
+    for op in m.ops {
+        const line = op_text(op)
+        out.push_str(if op is .Label(_) { "" } else { "  " })
+        out.push_str(line.as_str())
+        out.push_str("\n")
+    }
+    out
+}
+
+fn op_text(op: Op) -> String {
+    match op {
+        .Declare(s) => "declare s{s}".to_string(),
+        .Hold(h, m, a, r) => {
+            const mode = if m is .Shared { "shared" } else { "exclusive" }
+            const at = access_text(a)
+            const kind = if r { "reserve" } else { "hold" }
+            "{kind} #{h} {mode} {at}".to_string()
+        },
+        .Release(h) => "release #{h}".to_string(),
+        .Open(r) => match r {
+            .Block => "open block".to_string(),
+            .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
+        },
+        .Fall(l) => "fall L{l}".to_string(),
+        .Again(l) => "again L{l}".to_string(),
+        .Break(l) => "break L{l}".to_string(),
+        .Watch(n, a) => {
+            const t = access_text(a)
+            "watch n{n} {t}".to_string()
+        },
+        .Alias(n, m) => "alias n{n} = n{m}".to_string(),
+        .Touch(n) => "touch n{n}".to_string(),
+        .End(n) => "end n{n}".to_string(),
+        .WatchMut(n, a) => {
+            const t = access_text(a)
+            "watch mut n{n} {t}".to_string()
+        },
+        .EndMut(n) => "end mut n{n}".to_string(),
+        .Use(n) => "use n{n}".to_string(),
+        .Stop => "stop".to_string(),
+        .ReturnView(n, fs) => {
+            const t = access_text(Access.Via(n, clone_path(fs)))
+            "return view {t}".to_string()
+        },
+        .Branch(a, yes, no) => {
+            const t = access_text(a)
+            "branch {t} L{yes} L{no}".to_string()
+        },
+        .Label(l) => "L{l}:".to_string(),
+        .Assign(d, rv) => {
+            const to = match d {
+                .Discard => "_".to_string(),
+                .To(a) | .Init(a) => access_text(a),
+                .Return => "return".to_string(),
+                .Name(n) => "n{n}".to_string(),
+                .View(h) => "view #{h}".to_string(),
+            }
+            const what = rv_text(rv)
+            "{to} = {what}".to_string()
+        },
+    }
+}
+
+fn rv_text(rv: Rv) -> String {
+    match rv {
+        .Use(v) => value_text(v),
+        .Call(c, args) => {
+            var out = match c {
+                .Graph(k) => "call f{k}(".to_string(),
+                .Stand(n) => "stand {n}(".to_string(),
+                .Adapted(k, n) => "call f{k} as stand {n}(".to_string(),
+            }
+            for k in 0..args.len() {
+                if k > 0 {
+                    out.push_str(", ")
+                }
+                const a = arg_text(args[k])
+                out.push_str(a.as_str())
+            }
+            out.push_str(")")
+            out
+        },
+    }
+}
+
+fn arg_text(a: Arg) -> String {
+    match a {
+        .Lend(x) => {
+            const t = access_text(x)
+            "lend {t}".to_string()
+        },
+        .Held(h) => "held #{h}".to_string(),
+        .Give(v) => value_text(v),
+    }
+}
+
+fn value_text(v: Value) -> String {
+    match v {
+        .Lit(_) => "lit".to_string(),
+        .Copy(a) => {
+            const t = access_text(a)
+            "copy {t}".to_string()
+        },
+        .Move(a) => {
+            const t = access_text(a)
+            "move {t}".to_string()
+        },
+    }
+}
+
+/// `sN` for a slot's owner, `pN` for borrowed parameter N, then fields.
+fn access_text(a: Access) -> String {
+    var (out, path) = match a {
+        .Owner(p) => {
+            const slot = p.slot
+            ("s{slot}".to_string(), clone_path(p.path))
+        },
+        .Via(k, p) => ("p{k}".to_string(), clone_path(p)),
+    }
+    for f in path {
+        out.push_str(if f is .Fst { ".0" } else { ".1" })
+    }
+    out
+}

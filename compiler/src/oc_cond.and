@@ -1,0 +1,262 @@
+// Conditions as jumps in the ownership MIR (oc_flow, oc_match). A
+// condition whose `is` tests bind or move parts (`it is .Name(s) &&
+// s.len() > 0`) is built as a branch to a true and a false label rather
+// than as a value: each conjunct is tested in turn, an `is` test commits
+// its bindings where it succeeds, and the later conjuncts and the
+// `then` block see them. The source's flow follows the same two
+// outcomes ([expr.is]), and no path is added that it does not have.
+//
+// The bindings live in a region opened before the condition, which the
+// `then` block ends: a moved binding is retired there, a borrowing one
+// is a name liveness ends. A value (`const has = it is .Name(s) && ..`)
+// is the same, storing `true` or `false`. A match arm's guard is a
+// condition built inside the arm's region, after its bindings: a false
+// guard leaves the region for the next arm's test.
+
+import self.ir.{Expr, ExprKind, Block, Pat, Stmt}
+import self.finish_body.{children, place_kids}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree}
+import self.oc_mir.{Value, Rv, Dest, Op, Region}
+import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, synth}
+import self.oc_flow.{label, contents, region, condition, clone_dest}
+import self.oc_match.{scrutinee, binds}
+import self.oc_pat.{test, commit}
+
+/// Whether condition `e` has an `is` test that binds or moves, through
+/// `&&` and `||`: built as jumps here.
+pub fn chained(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(_, pat, moves) => moves || binds(pat),
+        .Binary(op, l, r) => (op is .And || op is .Or) && (chained(b, l) || chained(b, r)),
+        _ => false,
+    }
+}
+
+/// `if c { t } else { els }` with a chained condition.
+pub fn if_chain(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const yes = label(mut cx)
+    const no = label(mut cx)
+    const other = label(mut cx)
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    branch_on(g, src, b, mut cx, c, yes, no)?
+    synth(mut cx, Op.Label(yes))
+    contents(g, src, b, mut cx, t, clone_dest(dest))?
+    synth(mut cx, Op.Fall(after))
+    synth(mut cx, Op.Label(no))
+    synth(mut cx, Op.Fall(other))
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(other))
+    match els {
+        Some(z) => region(g, src, b, mut cx, z, take dest, after)?,
+        None => unit_to(mut cx, take dest)?,
+    }
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// The value of a chained condition, `true` or `false`, put at `dest`;
+/// its bindings end with it.
+pub fn chain_value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const yes = label(mut cx)
+    const no = label(mut cx)
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    branch_on(g, src, b, mut cx, e, yes, no)?
+    synth(mut cx, Op.Label(yes))
+    add(mut cx, Op.Assign(clone_dest(dest), Rv.Use(Value.Lit(Tree.Int(1)))))?
+    synth(mut cx, Op.Fall(after))
+    synth(mut cx, Op.Label(no))
+    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))?
+    synth(mut cx, Op.Fall(after))
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// Condition `e`, built as a jump to `yes` where it holds and to `no`
+/// where it does not, both in the current region.
+pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(op, l, r) => {
+            if op is .And || op is .Or {
+                const mid = label(mut cx)
+                if op is .And {
+                    branch_on(g, src, b, mut cx, l, mid, no)?
+                } else {
+                    branch_on(g, src, b, mut cx, l, yes, mid)?
+                }
+                synth(mut cx, Op.Label(mid))
+                return branch_on(g, src, b, mut cx, r, yes, no)
+            }
+        },
+        .Is(s, pat, moves) => {
+            if moves || binds(pat) {
+                if pat is .Or(_) && binds(pat) {
+                    return Err("oc: alternatives that bind, in a condition (not yet)".to_string())
+                }
+                const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
+                const hit = label(mut cx)
+                test(g, base, how, pat, hit, no, mut cx)?
+                synth(mut cx, Op.Label(hit))
+                commit(g, src, b, mut cx, base, how, pat)?
+                return goto(mut cx, yes)
+            }
+        },
+        _ => {},
+    }
+    const t = condition(g, src, b, mut cx, e)?
+    synth(mut cx, Op.Branch(owner(t), yes, no))
+    Ok(())
+}
+
+/// Refuses a function in which the right operand of `&&` or `||` begins
+/// a borrow the source checks as live before the whole condition, or
+/// ends one the source checks as still live after it. The source's
+/// liveness does not know which operands ran (borrow_live: what the
+/// right operand reads is live before the left, and what it ends, a
+/// binding or a reassigned view, ends only on the right's own path). The
+/// MIR builds each operand where it runs, so it would accept:
+/// - `c && x is .A(s)`, with `x` written in `c`, in an earlier statement
+///   or in an earlier turn of a loop, where the source has `s` borrow `x`
+///   from before the condition;
+/// - `c && { v = "text"; true }`, with the place `v` viewed before
+///   written earlier, where the source still has `v` view it.
+pub fn path_blind(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+    for (_, x) in b.exprs {
+        if x.kind is .Binary(op, _, r) {
+            if op is .And || op is .Or {
+                if borrows(g, src, b, r) {
+                    return Err("oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)".to_string())
+                }
+                if rebinds(g, src, b, r) {
+                    return Err("oc: a view assigned on the right of `&&` or `||` (not yet)".to_string())
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether evaluating `e` may assign a whole local that holds a view: in
+/// `e` itself or in any block, deferred block or closure inside it.
+fn rebinds(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if rebinds(g, src, b, k) {
+            return true
+        }
+    }
+    for blk in blocks {
+        if block_rebinds(g, src, b, blk) {
+            return true
+        }
+    }
+    false
+}
+
+fn block_rebinds(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        var kids = List[Id[Expr]].new()
+        match st {
+            .Assign(p, v) => {
+                if p.path.is_empty() && p.root is .Local(u) && view_var(g, src, b, u) {
+                    return true
+                }
+                place_kids(p, mut kids)
+                kids.push(v)
+            },
+            .CompoundAssign(p, _, v, _) => {
+                place_kids(p, mut kids)
+                kids.push(v)
+            },
+            .Let(_, init) => if init is Some(v) { kids.push(v) },
+            .Expr(v) => kids.push(v),
+            .LetRef(_, p) => place_kids(p, mut kids),
+            .Defer(d) => if block_rebinds(g, src, b, d) { return true },
+        }
+        for k in kids {
+            if rebinds(g, src, b, k) {
+                return true
+            }
+        }
+    }
+    match bl.tail {
+        Some(t) => rebinds(g, src, b, t),
+        None => false,
+    }
+}
+
+/// Whether local `u` can be assigned and holds a view.
+fn view_var(g: Globals, src: Sources, b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.kind is .Var && (l.ty is .Str || l.ty is .Slice(_) || l.ty is .Ref(_) || g.is_scoped_in(src, l.ty))
+}
+
+/// Whether condition `e` has, through `&&`, `||` and `!`, an `is` test
+/// with a binding that may borrow.
+fn borrows(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(_, pat, moves) => !moves && keeps(g, src, b, pat),
+        .Binary(op, l, r) => (op is .And || op is .Or) && (borrows(g, src, b, l) || borrows(g, src, b, r)),
+        .Unary(_, y) => borrows(g, src, b, y),
+        _ => false,
+    }
+}
+
+/// Whether pattern `p` binds a local that may hold a borrow: anything
+/// but a copy of a value with no view in it.
+fn keeps(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
+    match p {
+        .Bind(u, sub) => {
+            const t = b.locals[u as usize].ty
+            sub is Some(_) || !g.ir_is_copy(src, t) || g.is_scoped_in(src, t) || t is .Str || t is .Slice(_) || t is .Ref(_)
+        },
+        .Tuple(ps) | .Or(ps) => {
+            for q in ps {
+                if keeps(g, src, b, q) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if keeps(g, src, b, f.1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Deref(_) => true,
+        _ => false,
+    }
+}
+
+/// A jump to `a` or to `b`, both explored: where the source's flow may
+/// take either path.
+pub fn either(mut cx: Cx, a: usize, b: usize) -> Result[(), String] {
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(1)))))?
+    synth(mut cx, Op.Branch(owner(t), a, b))
+    Ok(())
+}
+
+/// A jump to label `l` of the current region: into a block that is left
+/// for `l` at once.
+fn goto(mut cx: Cx, l: usize) -> Result[(), String] {
+    synth(mut cx, Op.Open(Region.Block))
+    synth(mut cx, Op.Fall(l))
+    Ok(())
+}

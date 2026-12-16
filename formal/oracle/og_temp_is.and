@@ -1,0 +1,41 @@
+// `andlang og` lowers this into formal/theories/OgTempIs.v: `is` tests of
+// a call's value inside an expression (returned, under `&&`, under `!`).
+// The value is taken by a stand-in: the source keeps the temporary to the
+// end of the statement, but nothing reads it and it holds no view, so
+// consuming it at the test changes no ownership fact. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+enum Kind { Name(String), Num(i64), Gap }
+
+fn find(xs: [i64], k: i64) -> usize? {
+    for i in 0..xs.len() {
+        if xs[i] == k {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn kind(n: i64) -> Kind {
+    if n > 0 {
+        return Kind.Num(n)
+    }
+    Kind.Gap
+}
+
+fn has(xs: [i64], k: i64) -> bool {
+    find(xs, k) is Some(_)
+}
+
+fn both(xs: [i64], a: i64, b: i64) -> bool {
+    find(xs, a) is Some(_) && kind(b) is .Num(_)
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(3)
+    xs.push(5)
+    const h = has(xs[..], 5)
+    const g = both(xs[..], 3, 1)
+    const m = !(kind(0) is .Gap)
+    println("{h} {g} {m}")
+}

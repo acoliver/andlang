@@ -1,0 +1,12 @@
+// `andlang og` lowers this into formal/theories/OgClosureField.v: `f`
+// captures all of `p` mutably, so lending `p.b` to the call while `f`
+// holds `p` is rejected (OgRejected.v pins the node).
+struct Pair { a: String, b: String }
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    const f = (x: String) => {
+        p.a.clear()
+        x.len()
+    }
+    println("{f(p.b)}") // conflict: f borrows all of p
+}

@@ -1,0 +1,123 @@
+// The ownership graph: a call lending an element of a list, array or box
+// whose shape is not the integer leaf it stands for (og_frozen.collapses).
+// The graph lends the leaf, the whole list, so the call is of a stand-in
+// whose parameter is that leaf (`adapted`), with the callee's other
+// parameters and result. The callee itself is checked with its own
+// parameters; the caller lends it more than the element, never less.
+// So is a call lending the view another call returns as that call's
+// first borrowed place (og_slice).
+
+import self.og_scoped.{str_scoped}
+import self.ir.{CallArg}
+import self.body.{Body}
+import self.types.{Ty}
+import self.core_mem.{place_type}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Descriptor, Returns, Passing}
+import self.og_types.{param_shape, result}
+import self.og_facts.{clone_ty}
+import self.og_frozen.{collapses}
+import self.og_lower.{Fn, stand_in}
+import self.og_views.{lent_place, element_copy}
+import self.og_slice.{view_base}
+
+/// Refuses a call whose arguments are not of the kinds of its resolved
+/// function's parameters: the graph lends by the parameter's mode, so
+/// a `mut` argument lent to a shared parameter (an implementation whose
+/// receiver differs from its trait's) would be checked as shared.
+pub fn matched(g: Globals, callee: u32, args: [CallArg]) -> Result[(), String] {
+    ref ps = g.sigs[callee as usize].params
+    if ps.len() != args.len() {
+        return Err("a call whose arguments do not match its function's parameters".to_string())
+    }
+    for i in 0..args.len() {
+        const ok = match args[i] {
+            .Borrow(_) => ps[i].mode is .Borrow,
+            .Mut(_, _) | .MutView(_, _, _) => ps[i].mode is .Mut,
+            .Take(_) => ps[i].mode is .Take,
+        }
+        if !ok {
+            return Err("a call whose arguments do not match its function's parameters".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// The function a call of `callee`, lowered as graph function `k`, calls
+/// with arguments `args`: `k`, or, if one of them lends an element whose
+/// shape is not a leaf, a stand-in lending the leaf there. Not for a call
+/// whose result may hold a borrow: its view would be of the element.
+pub fn adapted(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, k: usize, args: [CallArg]) -> Result[usize, String] {
+    ref sig = g.sigs[callee as usize]
+    if sig.params.len() != args.len() || g.is_scoped_in(src, sig.ret) {
+        return Ok(k)
+    }
+    var params = List[(Passing, Tree[()])].new()
+    var any = false
+    for i in 0..args.len() {
+        // A scoped parameter of a function of the graph (og_scoped).
+        if str_scoped(g, src, sig.params[i].mode, sig.params[i].ty) {
+            return Ok(k)
+        }
+        var (m, t) = param_shape(g, src, sig.params[i].mode, sig.params[i].ty)?
+        // A call's view lent as its call's first place (og_slice).
+        if args[i] is .Borrow(e) {
+            if view_base(g, src, f, b, e) is Some(bt) {
+                const (_, base) = param_shape(g, src, sig.params[i].mode, bt)?
+                t = base
+                any = true
+            }
+        }
+        if !(t is .Int(_)) && lends_element(g, src, f, b, args[i]) {
+            // Its own type, not only its shape, is the parameter's.
+            if arg_ty(g, b, args[i]) != sig.params[i].ty {
+                return Ok(k)
+            }
+            t = Tree.Int(())
+            any = true
+        }
+        params.push((m, take t))
+    }
+    if !any {
+        return Ok(k)
+    }
+    const returns = if k >= f.base {
+        match f.extra[k - f.base].returns {
+            .Owned(t) => Returns.Owned(clone_ty(t)),
+            .View(_, _, _) => return Ok(k),
+        }
+    } else {
+        const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+        result(g, src, sig.ret, method)?
+    }
+    if returns is .View(_, _, _) {
+        return Ok(k)
+    }
+    Ok(stand_in(mut f, Descriptor { params, returns, locals: List.new() }))
+}
+
+fn arg_ty(g: Globals, b: Body, a: CallArg) -> Ty {
+    match a {
+        .Borrow(e) | .Take(e) => b.exprs.get(e).ty,
+        .Mut(p, _) | .MutView(_, p, _) => place_type(g, b, p),
+    }
+}
+
+/// Whether argument `a` lends an element as its list's leaf: lent in
+/// place (og_lower.argument), not copied (og_views.element_copy).
+fn lends_element(g: Globals, src: Sources, f: Fn, b: Body, a: CallArg) -> bool {
+    match a {
+        .Borrow(e) => {
+            ref x = b.exprs.get(e)
+            if x.ty is .Str || x.ty is .Ref(_) || element_copy(g, src, f, b, e) {
+                return false
+            }
+            match lent_place(b, e) {
+                Some(p) => collapses(g, f, b, p),
+                None => false,
+            }
+        },
+        .Mut(p, _) => collapses(g, f, b, p),
+        _ => false,
+    }
+}

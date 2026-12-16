@@ -230,6 +230,14 @@ pub fn host_call(h: HostFn, args: [Value], given: [String], mut heap: Heap) -> V
         .ArgCount | .Arg | .EnvVar | .Utf8String => host_env(h, args, given, mut heap),
         .FsReadUtf8 | .FsWrite | .FsCopy | .FsOp | .FsExists | .FsReadBytes | .FsReadDir => host_fs(h, args, mut heap),
         .CommandRun | .CommandRunEx | .CommandSpawn | .CommandSpawnEx | .CommandWait => host_command(h, args, mut heap),
+        // Mirror the runtime's saturating counter in the guest's own heap.
+        .ArenaGeneration => {
+            if heap.last_arena == u64.MAX {
+                return code(0)
+            }
+            heap.last_arena += 1
+            Value.Int(wide(false, heap.last_arena))
+        },
         // The interpreted program is this process, on this machine.
         .ProcessId => Value.Int(wide(false, unsafe { and_rt_process_id() } as u64)),
         .CpuCount => Value.Int(wide(false, unsafe { and_rt_cpu_count() } as u64)),

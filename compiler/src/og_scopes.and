@@ -1,0 +1,89 @@
+// Declaration scopes for the ownership graph lowering (og_lower). The
+// graph ends a `str` name at its last use, so it does not see the rule
+// that a borrow stored in a binding may not outlive what it borrows
+// (E0614): assigning to a name declared in an outer block a view of a
+// local of an inner block. This finds each local's block, so that such
+// an assignment can be refused.
+import self.ir.{Expr, Stmt, Block}
+import self.body.{Body}
+import self.finish_body.{children}
+
+/// For each local, the blocks enclosing its declaration, outermost
+/// first (empty for a parameter); None for a local not declared by a
+/// statement, such as a pattern binding.
+pub fn decl_scopes(b: Body) -> List[List[u32]?] {
+    var scopes = List[List[u32]?].new()
+    for l in b.locals {
+        if l.kind is .Param(_) {
+            scopes.push(Some(List.new()))
+        } else {
+            scopes.push(None)
+        }
+    }
+    var count = 0u32
+    var path = List[u32].new()
+    if b.root is Some(r) {
+        walk_block(b, r, mut path, mut count, mut scopes)
+    }
+    scopes
+}
+
+fn walk_block(b: Body, blk: Id[Block], mut path: List[u32], mut count: u32, mut scopes: List[List[u32]?]) {
+    path.push(count)
+    count += 1
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        match st {
+            .Let(id, init) => {
+                scopes[id as usize] = Some(path.clone())
+                if init is Some(e) {
+                    walk_expr(b, e, mut path, mut count, mut scopes)
+                }
+            },
+            .LetRef(id, _) => {
+                scopes[id as usize] = Some(path.clone())
+            },
+            .Defer(d) => walk_block(b, d, mut path, mut count, mut scopes),
+            .Assign(_, e) | .CompoundAssign(_, _, e, _) | .Expr(e) => walk_expr(b, e, mut path, mut count, mut scopes),
+        }
+    }
+    if bl.tail is Some(e) {
+        walk_expr(b, e, mut path, mut count, mut scopes)
+    }
+    const _ = path.pop()
+}
+
+fn walk_expr(b: Body, e: Id[Expr], mut path: List[u32], mut count: u32, mut scopes: List[List[u32]?]) {
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    ref x = b.exprs.get(e)
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        walk_expr(b, k, mut path, mut count, mut scopes)
+    }
+    for blk in blocks {
+        walk_block(b, blk, mut path, mut count, mut scopes)
+    }
+}
+
+/// Whether local `outer`'s declaration is in a block enclosing (or the
+/// same as) the declaration of local `inner`; false if either is unknown.
+pub fn encloses(scopes: List[List[u32]?], outer: u32, inner: u32) -> bool {
+    match scopes[outer as usize] {
+        Some(o) => match scopes[inner as usize] {
+            Some(i) => {
+                if o.len() > i.len() {
+                    return false
+                }
+                for k in 0..o.len() {
+                    if o[k] != i[k] {
+                        return false
+                    }
+                }
+                true
+            },
+            None => false,
+        },
+        None => false,
+    }
+}

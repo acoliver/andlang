@@ -1,0 +1,123 @@
+//! Copies of values with a unit part, `while` loops whose condition
+//! binds, and two-phase receivers of generic methods, in the ownership
+//! MIR pilot (`andlang oc`), in shadow: production admission is unchanged.
+
+mod fixtures;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+fn compiler() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| fixtures::build_stage1("andlang-oc-values-stage1"))
+}
+
+fn run(command: &str, name: &str, source: &str) -> Output {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ocv_{name}.and"));
+    std::fs::write(&file, source).unwrap();
+    Command::new(compiler())
+        .args([command, "--error-format=short"])
+        .arg(&file)
+        .current_dir(fixtures::root())
+        .output()
+        .unwrap()
+}
+
+/// The validator's verdict on the graph the MIR emits: "true", "false",
+/// or "refused" where the pilot does not build the program (status 3).
+fn verdict(name: &str, source: &str) -> String {
+    let out = run("oc", name, source);
+    let graph = String::from_utf8_lossy(&out.stdout);
+    if graph.contains("main_rows result after = true.") {
+        "true".to_string()
+    } else if graph.contains("main_rows result after = false.") {
+        "false".to_string()
+    } else if out.status.code() == Some(3) {
+        "refused".to_string()
+    } else {
+        panic!("{name}: no verdict: {}", String::from_utf8_lossy(&out.stderr))
+    }
+}
+
+fn check_accepts(name: &str, source: &str) -> bool {
+    run("check", name, source).status.success()
+}
+
+/// Each program is decided as the self-hosted `check` decides it.
+/// - A copy-type value with a unit part (an enum with a variant that
+///   carries nothing) passed to a function: it is read whole, so the
+///   place must hold a value and be free of exclusive loans.
+/// - `while x is P(n) { .. }`: the binding is in scope in the body, and
+///   the two are one region each turn of the loop opens.
+/// - `xs.remove(xs.len() - 1)`: a generic method with a `mut self`
+///   receiver is two-phase like any other, so its arguments may read the
+///   receiver.
+#[test]
+fn value_pairs() {
+    for (name, source) in [
+        ("copy_arg", "copy enum Dir { Up, Down, Step(i64) }\ncopy struct Mark { d: Dir, n: i64 }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn score(m: Mark) -> i64 { m.n }\nfn eat(take h: Holder) {}\nfn nothing(u: ()) {}\nfn main() {\n    const d = Dir.Step(3)\n    const m = Mark { d: Dir.Up, n: 4 }\n    var h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    const k = weight(d) + weight(m.d) + score(m) + weight(h.d)\n    h.name = \"b\".to_string()\n    println(\"{k} {weight(d)}\")\n}\n"),
+        ("copy_before_mut_arg", "copy enum Dir { Up, Down, Step(i64) }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn eat_name(take s: String) {}\nfn rename(mut h: Holder) -> i64 { h.d = Dir.Up; 1 }\nfn two(d: Dir, k: i64) -> i64 { weight(d) + k }\nfn main() {\n    var h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    println(\"{two(h.d, rename(mut h))}\")\n}\n"),
+        ("copy_field_assign", "copy enum Dir { Up, Down, Step(i64) }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn eat_name(take s: String) {}\nfn rename(mut h: Holder) -> i64 { h.d = Dir.Up; 1 }\nfn main() {\n    var h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    const d = h.d\n    h.d = Dir.Step(2)\n    println(\"{weight(d) + weight(h.d)}\")\n}\n"),
+        ("copy_part_after_sibling_moved", "copy enum Dir { Up, Down, Step(i64) }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn eat_name(take s: String) {}\nfn rename(mut h: Holder) -> i64 { h.d = Dir.Up; 1 }\nfn main() {\n    const h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    eat_name(take h.name)\n    println(\"{weight(h.d)}\")\n}\n"),
+        ("copy_then_mut", "copy enum Dir { Up, Down, Step(i64) }\ncopy struct Mark { d: Dir, n: i64 }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn score(m: Mark) -> i64 { m.n }\nfn eat(take h: Holder) {}\nfn nothing(u: ()) {}\nfn bump(mut h: Holder) -> i64 { 1 }\nfn two(d: Dir, k: i64) -> i64 { weight(d) + k }\nfn main() {\n    var h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    println(\"{two(h.d, bump(mut h))}\")\n}\n"),
+        ("copy_viewed", "copy enum Dir { Up, Down, Step(i64) }\ncopy struct Mark { d: Dir, n: i64 }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn score(m: Mark) -> i64 { m.n }\nfn eat(take h: Holder) {}\nfn nothing(u: ()) {}\nfn main() {\n    var h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    const v = h.name.as_str()\n    const k = weight(h.d)\n    println(\"{k} {v}\")\n}\n"),
+        ("generic_receiver_field", "struct Cx { open: List[usize], n: usize }\nfn pop_last(mut cx: Cx) -> usize {\n    const h = cx.open.remove(cx.open.len() - 1)\n    cx.n = cx.n + h\n    h\n}\nfn main() {\n    var cx = Cx { open: List[usize].new(), n: 0 }\n    cx.open.push(3)\n    println(\"{pop_last(mut cx)}\")\n}\n"),
+        ("generic_receiver_reads", "fn pop_last(mut xs: List[usize]) -> usize {\n    xs.remove(xs.len() - 1)\n}\nfn pop_at(mut xs: List[usize], k: usize) -> usize {\n    xs.remove(k)\n}\nfn main() {\n    var v = List[usize].new()\n    v.push(1)\n    const a = v.remove(v.len() - 1)\n    v.push(a)\n    println(\"{pop_last(mut v)}\")\n}\n"),
+        ("loop_if_binding", "fn next(k: i64) -> i64? {\n    if k > 3 { None } else { Some(k + 1) }\n}\nfn last(start: i64) -> i64 {\n    var cur = start\n    loop {\n        if next(cur) is Some(n) {\n            cur = n\n        } else {\n            break\n        }\n    }\n    cur\n}\nfn main() {\n    println(\"{last(0)}\")\n}\n"),
+        ("unit_arg", "copy enum Dir { Up, Down, Step(i64) }\ncopy struct Mark { d: Dir, n: i64 }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn score(m: Mark) -> i64 { m.n }\nfn eat(take h: Holder) {}\nfn nothing(u: ()) {}\nfn main() {\n    const u = ()\n    nothing(u)\n    nothing(())\n}\n"),
+        ("while_binding_continue_break", "fn next(k: i64) -> i64? {\n    if k > 9 { None } else { Some(k + 1) }\n}\nfn main() {\n    var cur = 0\n    var odd = 0\n    while next(cur) is Some(n) {\n        cur = n\n        if n == 2 {\n            continue\n        }\n        if n > 6 {\n            break\n        }\n        odd = odd + 1\n    }\n    println(\"{cur} {odd}\")\n}\n"),
+        ("while_binding_unused", "fn next(k: i64) -> i64? {\n    if k > 3 { None } else { Some(k + 1) }\n}\nfn count(start: i64) -> i64 {\n    var t = 0\n    while next(start + t) is Some(n) {\n        t = t + 1\n    }\n    t\n}\nfn main() {\n    println(\"{count(0)}\")\n}\n"),
+        ("while_chain_binding", "fn next(k: i64) -> i64? {\n    if k > 3 { None } else { Some(k + 1) }\n}\nfn main() {\n    var cur = 0\n    var steps = 0\n    while next(cur) is Some(n) && n < 3 {\n        cur = n\n        steps = steps + 1\n    }\n    println(\"{cur} {steps}\")\n}\n"),
+        ("while_copy_binding", "fn next(k: i64) -> i64? {\n    if k > 3 { None } else { Some(k + 1) }\n}\nfn last(start: i64) -> i64 {\n    var cur = start\n    while next(cur) is Some(n) {\n        cur = n\n    }\n    cur\n}\nfn main() {\n    println(\"{last(0)}\")\n}\n"),
+        ("while_elem_borrow_then_push", "enum E { W(String), C }\nfn show(s: String) {}\nfn main() {\n    var es = List[E].new()\n    es.push(E.W(\"w\".to_string()))\n    var n = 0\n    while es[0] is .W(s) {\n        show(s)\n        es.push(E.C)\n        n = n + 1\n        if n > 2 {\n            break\n        }\n    }\n}\n"),
+        ("while_elem_copy_binding_push", "enum E { A(i64), C }\nfn usei(i: i64) {}\nfn main() {\n    var es = List[E].new()\n    es.push(E.A(1))\n    var n = 0\n    while es[0] is .A(i) {\n        usei(i)\n        es.push(E.C)\n        n = n + 1\n        if n > 2 {\n            break\n        }\n    }\n}\n"),
+        ("while_place_borrow_then_assign", "enum E { W(String), C }\nfn show(s: String) {}\nfn main() {\n    var e = E.W(\"w\".to_string())\n    while e is .W(s) {\n        show(s)\n        e = E.C\n    }\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "true", "{name}");
+        assert!(check_accepts(name, source), "{name}: check rejects it");
+    }
+    for (name, source) in [
+        ("copy_after_move", "copy enum Dir { Up, Down, Step(i64) }\ncopy struct Mark { d: Dir, n: i64 }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn score(m: Mark) -> i64 { m.n }\nfn eat(take h: Holder) {}\nfn nothing(u: ()) {}\nfn main() {\n    const h = Holder { d: Dir.Down, name: \"a\".to_string() }\n    eat(take h)\n    println(\"{weight(h.d)}\")\n}\n"),
+        ("copy_uninit", "copy enum Dir { Up, Down, Step(i64) }\ncopy struct Mark { d: Dir, n: i64 }\nstruct Holder { d: Dir, name: String }\nfn weight(d: Dir) -> i64 {\n    match d {\n        .Up => 1,\n        .Down => 2,\n        .Step(k) => k,\n    }\n}\nfn score(m: Mark) -> i64 { m.n }\nfn eat(take h: Holder) {}\nfn nothing(u: ()) {}\nfn main() {\n    var d: Dir\n    println(\"{weight(d)}\")\n}\n"),
+        ("generic_receiver_viewed", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn n(xs: [usize]) -> usize { xs.len() }\nfn main() {\n    var v = mk()\n    const s = v[..]\n    const a = v.remove(v.len() - 1)\n    println(\"{a} {n(s)}\")\n}\n"),
+        ("unit_after_move", "struct U { a: (), b: String }\nfn f(a: ()) {}\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n"),
+        ("unit_uninit", "fn f(a: ()) {}\nfn main() {\n    var x: ()\n    f(x)\n}\n"),
+        ("while_binding_move_in_body", "fn next(k: i64) -> i64? {\n    if k > 3 { None } else { Some(k + 1) }\n}\nfn eat(take s: String) {}\nfn main() {\n    var cur = 0\n    const t = \"t\".to_string()\n    while next(cur) is Some(n) {\n        cur = n\n        eat(take t)\n    }\n}\n"),
+        ("while_elem_push_then_borrow", "enum E { W(String), C }\nfn show(s: String) {}\nfn main() {\n    var es = List[E].new()\n    es.push(E.W(\"w\".to_string()))\n    while es[0] is .W(s) {\n        es.push(E.C)\n        show(s)\n        break\n    }\n}\n"),
+        ("while_place_borrow_assign", "enum E { W(String), C }\nfn show(s: String) {}\nfn main() {\n    var e = E.W(\"w\".to_string())\n    while e is .W(s) {\n        e = E.C\n        show(s)\n    }\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "false", "{name}");
+        assert!(!check_accepts(name, source), "{name}: check accepts it");
+    }
+}
+
+/// An argument of a two-phase call that writes or moves the receiver:
+/// `check` accepts both and the MIR rejects them (#217), for a generic
+/// method as for any other.
+#[test]
+fn a_reserved_generic_receiver_is_not_changed() {
+    for (name, source) in [
+        ("generic_receiver_arg_moves", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(eat(take v))\n    println(\"{a}\")\n}\n"),
+        ("generic_receiver_arg_writes", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(grow(mut v))\n    println(\"{a}\")\n}\n"),
+    ] {
+        assert_eq!(verdict(name, source), "false", "{name}");
+        assert!(check_accepts(name, source), "{name}: check now rejects it; move it to `value_pairs`");
+    }
+}
+
+/// A non-copy value a `while` condition binds from a temporary is moved
+/// into the binding, which the function's descriptor does not store yet:
+/// refused, whether or not `check` accepts the program.
+#[test]
+fn unbuilt_value_forms_are_refused() {
+    // With whether `check` accepts the program.
+    for (name, source, accepted) in [
+        ("while_binding_after", "fn eat(take s: String) {}\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    const t = \"t\".to_string()\n    eat(take t)\n    while v.pop() is Some(s) {\n        eat(take s)\n    }\n    eat(take t)\n}\n", false),
+        ("while_binding_twice", "fn eat(take s: String) {}\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    while v.pop() is Some(s) {\n        eat(take s)\n        eat(take s)\n    }\n}\n", false),
+        ("while_moved_binding", "fn eat(take s: String) {}\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    v.push(\"b\".to_string())\n    var n = 0\n    while v.pop() is Some(s) {\n        if s.len() > 5 {\n            continue\n        }\n        n = n + 1\n        eat(take s)\n        if n > 9 {\n            break\n        }\n    }\n    println(\"{n}\")\n}\n", true),
+    ] {
+        assert_eq!(verdict(name, source), "refused", "{name}");
+        assert_eq!(check_accepts(name, source), accepted, "{name}: check");
+    }
+}

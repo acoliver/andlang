@@ -143,7 +143,7 @@ import self.emit_match
 import self.emit_for
 import self.emit_closure
 import self.emit_unit
-import self.check_main.{types_command, decls_command, ir_command, flow_command, check_command, emit_c_command, exec_command}
+import self.check_main.{types_command, decls_command, ir_command, flow_command, og_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
 import self.emit_split
 import self.core
@@ -175,8 +175,67 @@ import self.interp_evidence
 import self.suggest
 import self.interp_main.{interp_command, interp_test_command}
 import self.facts.{facts_command}
+import self.og_graph
+import self.og_types
+import self.og_lower
+import self.og_rocq
+import self.og_facts
+import self.og_scope
+import self.og_atoms
+import self.og_rows
+import self.og_names
+import self.og_live
+import self.og_flow
+import self.og_views
+import self.og_apart
+import self.og_adapt
+import self.og_hoist
+import self.og_format
+import self.og_match
+import self.og_defer
+import self.og_closure
+import self.og_loop
+import self.og_viewlist
+import self.og_views_ok
+import self.og_viewret
+import self.og_census
+import self.og_scoped
+import self.og_slice
+import self.og_ops
+import self.og_trust
+import self.og_scopes
+import self.og_frozen
+import self.og_return
+import self.og_never
+import self.og_refs
+import self.og_foreach
+import self.og_logic
+import self.og_chain
+import self.og_let
+import self.og_shift
+import self.og_values
+import self.og_check
+import self.og_evidence
+import self.oc_mir
+import self.oc_build
+import self.oc_flow
+import self.oc_view
+import self.oc_live
+import self.oc_match
+import self.oc_each
+import self.oc_args
+import self.oc_index
+import self.oc_closure
+import self.oc_defer
+import self.oc_var
+import self.oc_cond
+import self.oc_pat
+import self.oc_census
+import self.oc_slice
+import self.oc_elem
+import self.oc_emit
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
+const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -234,20 +293,29 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
     status
 }
 
-fn has_model_option(args: [String]) -> bool {
-    for a in args {
-        if a.as_str() == "--model" || a.as_str().starts_with("--model=") {
-            return true
+fn usage_error(message: str) -> Never {
+    eprintln("andlang: {message}\n\n{USAGE}\nTest report options: --test-format=json|junit")
+    process.exit(2)
+}
+
+// These commands bypass parse_options. Validate the whole list before
+// opening any file, including when the option follows a writable path.
+fn check_file_options(args: [String]) {
+    for arg in args {
+        const a = arg.as_str()
+        if a == "--model" || a.starts_with("--model=") {
+            usage_error("`--model=libc.abs.i32` applies only to interp and core")
+        }
+        if a == "--test-format" || a.starts_with("--test-format=") {
+            usage_error("--test-format applies only to test")
         }
     }
-    false
 }
 
 fn main() {
     const args = env.args()
-    if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") && has_model_option(args[2..args.len()]) {
-        eprintln("andlang: `--model=libc.abs.i32` applies only to interp and core\n\n{USAGE}")
-        process.exit(2)
+    if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") {
+        check_file_options(args[2..args.len()])
     }
     if args.len() >= 2 && args[1].as_str() == "fmt" {
         process.exit(fmt.fmt_command(args[2..args.len()]))
@@ -261,16 +329,14 @@ fn main() {
     }
     const o = match parse_options(args[1..args.len()]) {
         Ok(o) => o,
-        Err(e) => {
-            eprintln("andlang: {e}\n\n{USAGE}")
-            process.exit(2)
-        },
+        Err(e) => usage_error(e.as_str()),
     }
     process.exit(match o.command.as_str() {
         "types" => types_command(o),
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
+        "og" | "og-census" | "oc" | "oc-mir" | "oc-census" => og_command(o),
         "check" => check_command(o),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),

@@ -1,0 +1,10 @@
+// `andlang og` lowers this into formal/theories/OgFormatValueBad.v: `name`
+// is replaced while `w` views it and a later format string reads `w`. The
+// candidate and Rocq's validate10 reject the store.
+fn main() {
+    var name = "ann".to_string()
+    const w = name.as_str()
+    name = "bo".to_string()
+    const msg = "{w}"
+    println(msg)
+}

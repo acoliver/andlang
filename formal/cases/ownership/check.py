@@ -18,15 +18,15 @@ def invoke(binary, command, path):
     return subprocess.run(args + [str(path)], capture_output=True, text=True, timeout=60)
 
 
-def check(args, name, spec):
-    good = HERE / (name + ".good.and")
-    bad = HERE / (name + ".bad.and")
+def check(args, directory, name, spec):
+    good = directory / (name + ".good.and")
+    bad = directory / (name + ".bad.and")
     lines = [i for i, line in enumerate(bad.read_text().splitlines(), 1)
              if "// conflict" in line]
     if len(lines) != 1:
         return "FAIL missing or ambiguous conflict marker"
     result = invoke(args.compiler, "check", good)
-    if result.returncode:
+    if result.returncode or "error[" in result.stderr + result.stdout:
         return "FAIL legal neighbor rejected " + result.stderr + result.stdout
     if args.positive:
         run = invoke(args.compiler, args.positive, good)
@@ -50,18 +50,25 @@ def main():
     parser.add_argument("--positive", choices=["run", "interp"])
     parser.add_argument("--baseline", action="store_true",
                         help="tolerate only the documented accepted negatives")
+    parser.add_argument("--challenges", action="store_true",
+                        help="check only the extra candidate pairs, without a baseline or execution")
     args = parser.parse_args()
-    cases = json.loads((HERE / "cases.json").read_text())
+    if args.challenges and (args.baseline or args.positive):
+        parser.error("--challenges is strict and check-only")
+    directory = HERE / "challenges" if args.challenges else HERE
+    cases = json.loads((directory / "cases.json").read_text())
     expected = {f"{name}.{side}.and" for name in cases for side in ("good", "bad")}
-    if not cases or not GAPS <= cases.keys() or expected != {p.name for p in HERE.glob("*.and")}:
+    if not args.challenges and not GAPS <= cases.keys():
+        parser.error("historical gap missing from case manifest")
+    if not cases or expected != {p.name for p in directory.glob("*.and")}:
         parser.error("case manifest and fixture inventory disagree")
     results = []
     for name, spec in cases.items():
-        status = check(args, name, spec)
+        status = check(args, directory, name, spec)
         print(name, status)
         results.append(status.split()[0])
-    print(f"{len(results)} pairs, {results.count('GAP')} known gaps, "
-          f"{results.count('FAIL')} failures")
+    gaps = "" if args.challenges else f"{results.count('GAP')} known gaps, "
+    print(f"{len(results)} pairs, {gaps}{results.count('FAIL')} failures")
     return int("FAIL" in results)
 
 

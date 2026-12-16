@@ -341,6 +341,31 @@ This models the ownership choices in the [three-argument case](cases/ownership/R
 It does not translate `String` operations, infer the lend or prove the
 compiler selects this plan.
 
+### Nested calls and validator evidence
+
+[NestedLoans.v](theories/NestedLoans.v) checks the same conflict in
+[GraphNested.validate4](theories/GraphNested.v). For an expression
+accepted under pending loans, `descendant_compatible` proves that
+each grant planned for a call anywhere inside its expression arguments
+is compatible with every original pending loan. The proof follows
+argument evaluation through any number of nested calls. It does not
+descend into function bodies.
+
+In `ThreeSlots`, the graph evaluates `read(&x, e, 9)` with two initialized
+integer slots. If `e` contains `change(mut x)` anywhere along that path,
+`no_table` rules out acceptance for every choice of function tables,
+entry rows, result shape and final facts. This includes wrapping the
+writer in any number of identity calls, even zero. Changing the target
+to `y` admits the same fixed tables at every wrapper depth and yields
+a graph certificate. With one wrapper, replay from any `(a,b)` returns
+`a` and leaves `(a,8)`.
+
+The graph, entry point and initial facts are fixed independently of
+the evidence. This checks symbolic loans in the validator. It assumes
+the frontend supplied the right calls and passing modes. The integer
+literal stands for an unrelated owned operand, with no string conversion
+or source-checker claim.
+
 ## Indexed loans ([#38](https://github.com/acoliver/andlang/issues/38))
 
 [Core for indexing](theories/Index.v) separates the address used to load
@@ -1227,8 +1252,10 @@ behavior for `FnBuilder.here`. The record examples are graph observations.
 [GraphCheck](theories/GraphCheck.v) is a decidable checker for evidence
 tables over `CallGraph`. `validated_certified` proves that acceptance
 implies `certified`. With `graph_safety`, a run from a store matching the
-entry facts never reaches `Wrong`; no termination is claimed. Gate 1's remaining proof is this theorem for the whole
-graph language. This module covers its first slice only.
+entry facts never reaches `Wrong`; no termination is claimed. Gate 1
+required this theorem for the whole graph language; this module covered
+its first slice, and `validated10_certified` completes it (see the end of
+this section).
 
 Each table row is a PC paired with the facts for the function's own
 locals and parameters. The caller prefix, scope and grants are never
@@ -1249,6 +1276,266 @@ checked too. Reading before initialization, writing through a shared
 parameter, a missing function table, wrong final facts and a wrong
 result shape are each rejected by computation. Calls, regions and borrows, cleanup and early exits,
 indexing, private names and callbacks remain to be added.
+
+[GraphCall](theories/GraphCall.v) adds calls whose arguments lend the
+caller's own locals or pass owned literals and moved locals.
+`validated2_certified` replaces the first theorem for this larger
+fragment. `reserve_shift` shows that the symbolic plan, computed with
+places relative to the frame, is the actual reservation in every caller
+context satisfying `inputs_ok`. `sym_inputs_sound` derives the callee's
+`inputs_ok` from a decidable check that each lend is initialized, has
+the formal's mode and shape, and is compatible with every other lend.
+Owned arguments are checked while the planned lends are pending. One
+invariant covers the reservation, each argument, the callee activation
+and the resumed caller. Lending a borrowed parameter onward, nested
+calls as arguments and view results are not yet accepted.
+
+In the controls, the entry body lends a local exclusively with a literal
+argument, and the callee moves that argument through its parameter. The
+run finishes with the result shape and initialization facts the table
+declares. Moving a lent local, lending an uninitialized local, lending
+one local exclusively twice and a callee writing through a shared
+parameter are each rejected. With identical tables, lending two
+distinct locals exclusively is accepted while lending one local twice
+is not, and moving another local during the call is accepted while
+moving the lent one is not.
+
+[GraphForward](theories/GraphForward.v) also accepts lending a borrowed
+parameter, or a field of it, onward. `validated3_certified` covers this
+fragment. Its functions are certified under the added assumption that
+their incoming grants are pairwise compatible. `reserve_disjoint` shows
+that every successful reservation establishes this, so each call
+discharges it for its callee. With that assumption, two lends of
+different parameters cannot conflict, and two lends of one parameter
+conflict exactly when their paths overlap and at least one is exclusive. A forwarded lend cannot ask for
+more than its parameter holds, so a shared parameter cannot be lent
+exclusively. `reserve_real` shows that the symbolic plan equals the
+actual reservation in every valid caller context. Nested calls as
+arguments and view results are still not accepted.
+
+In the controls, a function lends its two exclusive parameters to a
+second function that writes through both; the run ends with those
+writes. With identical tables, lending one exclusive parameter twice is
+rejected while lending it twice as shared is accepted, and a shared
+parameter can be lent onward as shared but not exclusively.
+
+[GraphNested](theories/GraphNested.v) also accepts calls as owned
+arguments of other calls, nested to any depth. `validated4_certified`
+covers this fragment. While a call's arguments run, its own lends are
+pending. A lend in the first argument slot is pending as shared, and
+every other lend at its own mode. The validator checks
+each nested call's lends, and the owned arguments it evaluates, against
+every pending layer. The proof keeps the layers apart, so each nested
+frame is exactly the protected frame of the call around it.
+`reserve_protect` and `inputs_protect` show that pending loans can only
+deny a reservation or an input authorization, never change their
+results.
+
+In the controls, `put(mut y, mut x, get(&y))` runs and stores `y`'s
+value into `x`. With identical tables, `get(&x)` is rejected, because
+`x` is pending as exclusive. The slice-2b validator rejects the same
+graph. View results are still not accepted.
+
+[GraphScope](theories/GraphScope.v) and
+[GraphRegion](theories/GraphRegion.v) add lexical regions and borrows
+inside a function: `Open` of a block, `Borrow`, `EndChild` and `FallTo`.
+A table row now also lists the open regions, innermost first: a plain
+region, a live child borrow, or a child that was ended early. Each child
+records its resolved source, a caller local or a borrowed parameter, and
+the chain of children it was borrowed through. `sauth_sound` shows that
+when the decidable symbolic authorization over that list succeeds, the
+machine's `authorize` on the realized scope succeeds with the same place
+and delegation chain: names resolve through the regions, and each live
+child's footprint is checked except along the chain. The
+atom, write, reservation and argument checks of the earlier slices are
+restated over it, so calls, nested calls and stores work inside regions
+and can lend a live child onward. `validated5_certified` states that an
+accepted table implies `certified`.
+
+In the controls, main borrows `x` mutably inside a block, passes the
+child to a call that stores through it, ends the child and leaves both
+regions; the run returns the stored value. With identical tables,
+lending `x` through its owner while the child is live is rejected. A
+table that drops the child at the call, or keeps it after `EndChild`,
+is rejected. The slice-2c validator rejects the same graph. `Iter`
+regions, `Continue`, `Leave` (break), deferred jobs and view results are
+still not accepted.
+
+[GraphView](theories/GraphView.v) adds view results: a callee ending in
+`ReturnView` and a caller binding the call with `BindView`. On the
+callee side the validator checks that the selected origin and path are
+allowed by the declared signature and that every advertised origin is a
+borrowed parameter; given the callee's checked call inputs, the
+machine's origin locks and return scope then exist. On the caller side the view becomes one more child level whose
+footprint is the advertised origins. The callee may select any allowed
+origin and path, so the caller's table must have a successor row for
+each of them, not only for the one a particular callee makes; the
+validator enumerates them from the declared types. View calls are
+accepted as statements bound by `BindView`, not as arguments of other
+calls. `validated6_certified` states that an accepted table implies
+`certified`.
+
+In the controls, `pick(mut x)` returns a mutable view of `x.Snd`; main
+writes 7 through it, leaves the view's region and returns `x.Snd`, and
+the run ends with `x = (3,7)`. With identical tables, writing `x.Snd`
+through its owner while the view is live is rejected. Dropping the rows
+for the `Fst` selection, which this callee never makes, is rejected, as
+is a callee that selects the whole pair. The slice-3a validator rejects
+the same graph.
+
+[ReturnedOrigin](theories/ReturnedOrigin.v) tests the shared result case
+with `validate7`. Both callees select the first integer of the same pair.
+One receives the pair and the other receives only its first field.
+Before the caller reads the returned view, it tries to store 7 through
+the owner. For the whole argument, `no_table` rules out either field
+write for **every** function table, caller table, result shape and final
+facts. For the projected argument it rules out the first-field write.
+The second-field write has a table, a certificate and a replay returning
+the original first integer for arbitrary initial integers. Both writes
+validate after reading the whole-argument view and leaving its region.
+
+The [source cases](cases/ownership/README.md#check-a-candidate-against-the-remaining-failures)
+also exercise reassignment. The graph starts at the call with initialized
+fields and binds the result directly. It abstracts away string storage,
+reassignment, last-use inference and source lowering. Rejection by this
+validator alone does not prove absence of every semantic certificate.
+
+[GraphJobs](theories/GraphJobs.v) and [GraphLoop](theories/GraphLoop.v)
+add deferred jobs and loops. Each table level now also lists the jobs
+pending in its region: `Defer` prepends ordinary jobs, `Declare` adds the
+retirement of a local, and `Perform` runs one job at once. Leaving a
+region by any route (`FallTo`, `Continue`, a returned value, a `Leave`
+break or a view result) runs its pending jobs, until one of them panics,
+and is checked level by level. `Iter` regions are accepted: `Continue` goes back to the loop
+header and a `Leave` break writes its value through the loop's break
+receiver before continuing. Jobs follow the same borrow rules as other
+reads and writes. While a view result is unwinding, under the origin
+locks, only jobs that touch no memory (hooks, assertions and panics) are
+accepted. A retired local's facts are cleared, so reads of it are
+rejected until it is written again. `validated7_certified` states that an accepted table implies
+`certified`.
+
+The controls include a two-iteration loop with a deferred hook,
+`Continue` and a `Leave` break whose value 9 is received into `y`; it
+runs to 9 with both hooks emitted in order. The table must list the
+deferred job, and the slice-3b validator rejects the graph. With
+identical tables, reading a local after its declaring block retires it
+is rejected while reading another local is accepted, and an assignment
+job performed while `x` is lent exclusively is accepted through the loan
+and rejected through the owner.
+
+[GraphNames](theories/GraphNames.v), [GraphIndex](theories/GraphIndex.v),
+[GraphPrivate](theories/GraphPrivate.v) and
+[GraphSelect](theories/GraphSelect.v) add a frame's private names and
+literal indexing. Each table row also records the frame's names: shared
+named views over its own locals with their selected paths, and exclusive
+writers. Places are local to the frame, so rows still do not depend on
+the caller, and a callee starts with no names. `Watch`, `WatchMut`,
+`Alias`, `Last`, `LastMut`, `Touch` and `SetMut` jobs and the `ReadNamed`
+and `ReadMut` nodes are checked. A shared name protects its whole anchor,
+and a writer protects its root from every access except through that
+writer. Every other read, write, borrow and call argument is checked
+clear of these protections. `IndexInto` and `IndexMut` are accepted only
+for a nonnegative literal index into a place addressed through a local
+owner (the whole local or one of its fields). An index past the end
+panics, which is a defined outcome; the facts carry no integer values,
+so a computed index is still rejected. While a view result is
+unwinding, the validator conservatively accepts only hooks, assertions,
+panics and the name-only jobs `Alias`, `Last` and `LastMut`, even where
+the machine could run a disjoint memory job. `validated8_certified` states that an accepted
+table implies `certified`.
+
+The controls bind element 1 of a pair to a shared name, read it, release
+it and then write the pair; the run returns 4. With an identical table,
+writing the pair before the release is rejected, and that graph goes
+wrong at run time, so no certificate exists for it. A second pair
+differs at one program point only: reading the live name is accepted,
+writing `x.Fst` in its place is rejected and goes wrong. A private writer
+obtained by `IndexMut` is written and read through and then released;
+reading the other field while it is live is rejected with the same
+table and also goes wrong. Index 2 into the pair is accepted and panics
+with `BadIndex 2 2`; index -1 is rejected. The slice-3c validator
+rejects that indexing graph. Closures (`WithClosure`) and callbacks remain.
+
+[GraphClosure](theories/GraphClosure.v) and
+[GraphCapture](theories/GraphCapture.v) add nonescaping closures
+(`WithClosure`). A closure row is checked in three stages: capture
+installation, body validation and execution of the generated jobs. Each
+capture, in the machine's order, is authorized clear of the frame's
+names and of earlier captures and becomes a fresh child grant in the
+table's scope, without opening a region. The body's accesses are then
+validated through those grants, and the jobs generated by the closure's
+uses (calls of the body and reads or writes by owner) are checked under
+the captures. After them the scope returns to the one before the closure.
+A closure that is saved (`SaveClosure`) or whose body names a capture
+that does not exist is rejected, as the machine rejects it. Every row the
+slice-4a validator accepts is still accepted with the same obligations,
+which carry over because a larger invariant preserves them
+(`obligation_mono`). `validated9_certified` states that an accepted
+table implies `certified`.
+
+The controls capture `x` exclusively for a body that sets it to 5, call
+it and then read `y`; the graph is certified and returns 5. With the
+same table, reading `x` by its owner instead of `y` is rejected, and so
+is capturing `x` shared for the writing body; both graphs go wrong. With
+two captures, `x` exclusive and `y` shared, writing name 0 sets `x` to 5,
+while writing name 1 is rejected and goes wrong, so the capture order is
+observable. The slice-4a validator rejects the closure. Callbacks (`PassCallback` and
+`ApplyCallback`) and computed indices remain.
+
+[GraphCallback](theories/GraphCallback.v) and
+[GraphApply](theories/GraphApply.v) add callbacks. The evidence adds an
+interface for each receiver entry: the capture count and the target's
+parameters and owned result. The link domain `D10` requires that a
+receiver is entered only with an incoming target of that interface which
+is not itself a receiver, so `ApplyCallback` never runs without a
+callback. The rows are checked against an instantiated graph in which
+`PassCallback` is an ordinary call of the receiver and each
+`ApplyCallback` is an ordinary call of a stand-in function, named by the
+evidence, with the target's signature. The unchanged slice-4b function
+and row checks validate the original functions and main against this
+instantiated graph; appended stand-ins need no body evidence, since only
+their signatures are used. Separate per-row checks keep the machine's
+`PassCallback` guards, require the declared interface at both ends and
+reject an ordinary call of a receiver. A simulation (`lift`) transfers
+local checking obligations from the instantiated graph to the real one.
+Related states have the same current activation, caller stack and facts;
+pending calls may differ in their callee descriptors and entry PCs, and
+the real receiver's return carries a `Carry` wrapper. At a push, the
+proof uses the real callee's entry and the shared signature. It is not an
+execution equivalence: a stand-in's body need not behave like the target.
+`validated10_certified` states that an accepted
+table implies `certified` for the real graph, whatever interface and
+stand-ins the evidence names.
+
+The controls pass `x` exclusively to a receiver that applies the callback
+with an owned 7. The target writes 7 through the capture and returns 9;
+the graph is certified, returns 9 and leaves `x` at 7. With the same
+table, passing the receiver as its own target, or entering the receiver
+by an ordinary call, is rejected, and both graphs go wrong. The slice-4b
+validator rejects the callback graph.
+
+With this slice the validator covers every `CallGraph` node constructor, and
+`validated10_certified` closes gate 1 of the v0.2 plan. The validator is
+sound for every graph but not complete. It rejects an index computed at
+run time and accepts only a nonnegative literal index. The facts carry
+no integer values, and a raw negative index is a malformed graph input
+on which the machine is stuck ([unsigned
+indices](#use-one-bounds-panic-for-unsigned-indices)), so accepting a
+computed index needs a nonnegativity fact that the tables cannot yet
+state.
+
+[GraphJoin](theories/GraphJoin.v) gives the [gate 3 worklist](../docs/design/ownership-migration.md)
+a case where keeping one row per program point loses a cleanup. Two
+branches defer different hooks and meet at PC 4. `both_required` proves
+that every table accepted by `validate10` for this graph contains the
+row for each branch, even with arbitrary callback evidence. The rows
+differ only in their pending jobs. Either row order works. Dropping
+one, duplicating the other in its place or combining the hooks into one
+list fails. The two runs each execute just their own hook. When both
+branches defer the same hook, one row suffices. These results concern
+the Rocq graph and validator. They do not establish that the compiler
+lowers a source branch correctly or that the Andlang port agrees.
 
 ## Not modeled yet
 

@@ -79,6 +79,26 @@ and `--contracts` apply to the test program. An unsupported operation
 stops the run with status 3 and names the test and the refusal, rather
 than counting it as a test failure or an expected panic.
 
+The self-hosted `test` command also accepts `--test-format=json` or
+`--test-format=junit` with either runner. The existing `--format=json`
+alias for `--error-format=json` continues to select diagnostics on stderr.
+With no report option the transcript is unchanged.
+
+- JSON emits one object per line with `version` 1. A `test` record has
+  `name` and boolean `passed`. Failures include `reason`, `stdout` and
+  `stderr`. The final `summary` record has integer `passed`, `failed` and
+  `filtered_out`. The discriminator is `type`.
+- JUnit emits one XML `testsuite` with counts for selected cases only.
+  Each failing `testcase` includes a `failure` with its reason and captured
+  output. XML 1.0 forbidden characters become U+FFFD.
+
+A machine report is written to stdout only after all selected tests
+finish. A failed test still produces a report and exit 1. A filter miss
+or interpreter refusal has no machine report and keeps its usual status.
+Run `./andlang3 run tools/test_reports/check.and -- ./andlang3` to exercise
+both runners. Inspired by [Albite's test reporting](https://github.com/albite-lang/albite/blob/01d1024/CHANGELOG.md)
+from Spinning Cat Studios.
+
 The self-hosted `andlang interp --model=libc.abs.i32 FILE` assumes that
 eligible direct calls resolve to ISO C `abs` with a 32-bit `int`.
 `andlang core --model=libc.abs.i32 FILE` shows the named operation.
@@ -107,9 +127,9 @@ if there are no diagnostics. Version 1 fields:
 | `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
 | `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
 
-The self-hosted compiler accepts the same two options. On the 921
+The self-hosted compiler accepts the same two options. On the 922
 programs in `tests/compile_fail` and `tests/check` that apply to both
-compilers, the exit statuses and all 1,906 JSON diagnostic lines match
+compilers, the exit statuses and all 1,909 JSON diagnostic lines match
 stage0 byte for byte, including `help`, `borrow`, `related` and `fixes`.
 `stage0/tests/module_parity.rs` compares the complete output and pins
 both counts. It also checks a missing file (a driver error with a null

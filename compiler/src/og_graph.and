@@ -1,0 +1,248 @@
+// The ownership graph: the input of the gate 1 validator, as
+// `formal/theories/CallGraph.v` defines it, with the evidence tables of
+// `GraphApply.validate10` (docs/design/ownership-migration.md). Each type
+// mirrors one Rocq type constructor for constructor, under the same name,
+// so the graph a lowering builds can be printed as the Rocq term the
+// proved validator checks (`og_rocq`). Only the source form is here: the
+// `Argument` sink, the `Break`/`Return` exits and the store exist only
+// while the machine runs and never appear in a graph.
+
+/// `Syntax.tree`: an integer leaf, a unit leaf or a binary record. The
+/// same shape is a value (`Tree[i64]`), a type (`Tree[()]`) or the facts
+/// of one slot (`Tree[bool]`, each leaf's readiness).
+pub enum Tree[T] {
+    Int(T),
+    Unit(T),
+    Record(Box[Tree[T]], Box[Tree[T]]),
+}
+
+pub copy enum Field { Fst, Snd }
+
+/// `Syntax.place`: a local slot and a field path into it.
+pub struct Place {
+    pub slot: usize
+    pub path: List[Field]
+}
+
+pub copy enum Mode { Shared, Exclusive }
+
+/// `Syntax.access`: through the owner, or through borrow name `.0`
+/// (de Bruijn, 0 innermost) and a field path.
+pub enum Access {
+    Owner(Place),
+    Via(usize, List[Field]),
+}
+
+/// `Syntax.expr`, without `ViewAsValue`, which is rejected input.
+pub enum Atom {
+    Lit(Tree[i64]),
+    CopyInt(Access),
+    Move(Place),
+}
+
+/// `Core2.expression`.
+pub enum Expression {
+    Atom(Atom),
+    Call(usize, List[Argument]),
+}
+
+/// `Core2.argument`.
+pub enum Argument {
+    Lend(Access),
+    TakeMove(Place),
+    TakeLiteral(Tree[i64]),
+    TakeExpr(Expression),
+}
+
+/// `Core1.passing`.
+pub copy enum Passing { ByBorrow, ByMut, ByTake }
+
+/// `Core1.origins`.
+pub enum Origins {
+    Default(bool),
+    Named(List[usize]),
+}
+
+/// `Core1.result`.
+pub enum Returns {
+    Owned(Tree[()]),
+    View(Mode, Tree[()], Origins),
+}
+
+/// The part of `Core2.definition` the graph uses: parameters, result and
+/// local layout. Its structured body is never executed.
+pub struct Descriptor {
+    pub params: List[(Passing, Tree[()])]
+    pub returns: Returns
+    pub locals: List[Tree[()]]
+}
+
+/// `CallGraph.job`.
+pub enum Job {
+    WatchMut(usize, Place, List[Field]),
+    SetMut(usize, Tree[i64]),
+    LastMut(usize),
+    Watch(usize, Place, List[Field]),
+    Alias(usize, usize),
+    Last(usize),
+    Touch(usize),
+    Inspect(Atom),
+    Assign(Access, Atom),
+    RetireLocal(usize),
+    Raise,
+    Assert(bool),
+    Hook(usize),
+}
+
+/// `CallGraph.sink`, without the run-time `Argument`.
+pub enum Sink {
+    Carry(usize, usize, Box[Sink]),
+    IndexMut(usize, Place, usize),
+    IndexInto(usize, Place, usize),
+    Ignore(usize),
+    Store(Access, usize),
+    Test(usize, usize),
+    Give,
+    Leave,
+    BindView(usize),
+}
+
+/// `Exit.boundary`.
+pub enum Boundary {
+    Block,
+    Iter(usize, usize),
+}
+
+/// `Captures.body`.
+pub enum CaptureBody {
+    Inspect(usize, List[Field]),
+    ChangeTo(usize, List[Field], i64),
+    Both(Box[CaptureBody], Box[CaptureBody]),
+}
+
+/// `Captures.use`.
+pub enum Use {
+    Call,
+    ReadOwner(Place),
+    WriteOwner(Place, i64),
+    SaveClosure,
+}
+
+/// `CallGraph.node`.
+pub enum Node {
+    PassCallback(List[usize], usize, usize, List[Access], List[Argument], Sink),
+    ApplyCallback(List[Argument], Sink),
+    WithClosure(List[(Mode, Place)], CaptureBody?, List[Use], usize),
+    ReadMut(usize, Sink),
+    ReadNamed(usize, Sink),
+    Eval(Expression, Sink),
+    Open(Boundary, usize),
+    Borrow(Mode, Access, usize),
+    EndChild(usize),
+    Declare(usize, usize),
+    Defer(List[Job], usize),
+    Perform(Job, usize),
+    FallTo(usize),
+    Continue,
+    ReturnView(usize, List[Field]),
+}
+
+/// `CallGraph.program`, with dense PCs: `code[pc]` is the node at `pc`,
+/// and `receive[pc]`, where present, is where a `Leave` from the loop
+/// headed at `pc` stores its value and continues.
+pub struct Program {
+    pub functions: List[(Descriptor, usize)]
+    pub code: List[Node]
+    pub receive: List[(Access, usize)?]
+}
+
+/// `GraphForward.src`.
+pub enum Src {
+    Loc(Place),
+    Par(usize, List[Field]),
+}
+
+/// `GraphScope.chain`.
+pub struct Chain {
+    pub kids: List[usize]
+    pub root: Src
+}
+
+/// `GraphScope.level`.
+pub enum Level {
+    LOpen(Boundary),
+    LChild(Mode, Src, Chain, List[(Mode, Src)]),
+    LHidden,
+}
+
+/// `Origins.origin`.
+pub enum Origin {
+    Scalar,
+    Loan(Place),
+}
+
+/// `Live.writer`.
+pub struct Writer {
+    pub key: usize
+    pub root: Place
+    pub fields: List[Field]
+}
+
+/// `GraphNames.snm`: the frame's private names.
+pub struct Names {
+    pub env: List[(usize, Origin)]
+    pub suffix: List[(usize, List[Field])]
+    pub writers: List[Writer]
+}
+
+/// `GraphIndex.row8`: one state the evidence claims at `pc`.
+pub struct Row {
+    pub pc: usize
+    pub facts: List[Tree[bool]]
+    pub levels: List[(Level, List[Job])]
+    pub names: Names
+}
+
+/// The callback evidence of `validate10`: each receiver's entry PC with
+/// its capture count, the target's parameters and its owned result
+/// (`ifc`); each `ApplyCallback` PC with its count and stand-in function
+/// (`own`); and the stand-in descriptors appended to the functions (`ph`).
+pub struct Callbacks {
+    pub ifc: List[(usize, usize, List[(Passing, Tree[()])], Tree[()])]
+    pub own: List[(usize, usize, usize)]
+    pub ph: List[(Descriptor, usize)]
+}
+
+/// What the validator is asked, supplied apart from the evidence: the
+/// top-level entry PC and facts, the result shape and the exact final
+/// facts of a normal return.
+pub struct Request {
+    pub pc: usize
+    pub start: List[Tree[bool]]
+    pub result: Tree[()]
+    pub after: List[Tree[bool]]
+}
+
+/// The evidence: a table per function, in descriptor order, and one for
+/// the top-level body.
+pub struct Evidence {
+    pub functions: List[List[Row]]
+    pub main_rows: List[Row]
+    pub callbacks: Callbacks
+}
+
+pub fn no_names() -> Names {
+    Names { env: List[(usize, Origin)].new(), suffix: List[(usize, List[Field])].new(), writers: List[Writer].new() }
+}
+
+pub fn no_callbacks() -> Callbacks {
+    Callbacks {
+        ifc: List[(usize, usize, List[(Passing, Tree[()])], Tree[()])].new(),
+        own: List[(usize, usize, usize)].new(),
+        ph: List[(Descriptor, usize)].new(),
+    }
+}
+
+pub fn int_ty() -> Tree[()] { Tree.Int(()) }
+
+pub fn local(slot: usize) -> Place { Place { slot, path: List[Field].new() } }

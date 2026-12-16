@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgSettledTestBad.v: an
+// `if` condition lends `xs` to `big`, then computes its second argument
+// with `bump(mut xs)` while that lend is held. The self-hosted compiler
+// (E0601), the candidate and Rocq's validate10 reject it; stage0 accepts
+// it (#217).
+fn bump(mut xs: List[i64]) -> i64 {
+    xs.push(1)
+    xs.len() as! i64
+}
+
+fn big(xs: List[i64], n: i64) -> bool {
+    const k = xs.len() as! i64
+    k + n > 1
+}
+
+fn main() {
+    var xs = List[i64].new()
+    if big(xs, bump(mut xs)) {
+        println("big")
+    }
+}

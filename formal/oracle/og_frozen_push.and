@@ -1,0 +1,44 @@
+// `andlang og` lowers this into formal/theories/OgFrozenPush.v: elements of
+// shared slice parameters, read through the loop's frozen element or
+// directly, pushed to a local list lent `mut` first. The read is moved
+// before the lend, which is faithful as the element cannot change. The
+// candidate and Rocq's validate10 accept it.
+fn copy_ids(xs: [i64]) -> List[i64] {
+    var out = List[i64].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn field_values(fs: [(u32, i64)]) -> List[i64] {
+    var out = List[i64].new()
+    for f in fs {
+        out.push(f.1)
+    }
+    out
+}
+
+fn first(xs: [i64]) -> List[i64] {
+    var out = List[i64].new()
+    out.push(xs[0])
+    out
+}
+
+fn both(a: [i64], ps: [(u32, i64)]) -> i64 {
+    const l = copy_ids(a)
+    const m = field_values(ps)
+    const k = first(a)
+    (l.len() + m.len() + k.len()) as! i64
+}
+
+fn main() {
+    var a = List[i64].new()
+    a.push(1)
+    a.push(2)
+    var ps = List[(u32, i64)].new()
+    const t: (u32, i64) = (1, 4)
+    ps.push(t)
+    const n = both(a[..], ps[..])
+    println("{n}")
+}

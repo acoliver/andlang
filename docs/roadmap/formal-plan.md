@@ -10,6 +10,13 @@ adopts, with the amendments in section 2, the designs merged from #36:
 [protocols and refinement](../design/protocols.md) and their
 [research corpus](../design/contract-research.md).
 
+
+**Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
+The [Albite comparison and milestone deltas](../design/albite.md) keep
+0.2 limited to independent tooling and region design. They leave the
+approved gates and ordering intact. Earlier constant evaluation and
+const parameters are experiments pending cost measurements.
+
 ## Why this matters more with agents
 
 An agent can produce a body, its tests and its contract in one patch. If
@@ -31,7 +38,7 @@ tests in that setting, and the plan is organised around them:
 | Piece | State |
 |---|---|
 | Ownership model | Core0, Core1 and Core2, the rule fragments and the composed graph machine replay in Rocq ([proofs](../../formal/README.md)). `Modular.link` links per-function graph proofs; the loop example uses a header invariant. Separate drop-flag proofs cover moving a hooked record on one or both paths. The graph has checked last use for local owners and can pass a nonescaping callback. These are not yet one checker for source programs. The remaining obligations are in [gate 1](v0.2-plan.md) and [#38](https://github.com/acoliver/andlang/issues/38). For view origins, a boolean validator accepts exactly the certificates and a search finds the least one. |
-| Reference interpreter | 561 of the 567 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. All 6 `andlang test` fixtures match `test --interp`. All 6 default refusals name a foreign function. One additional fixture matches under the explicit `libc.abs.i32` premise (tested, not proved). A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 23 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
+| Reference interpreter | 563 of the 569 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. All 6 `andlang test` fixtures match `test --interp`. All 6 default refusals name a foreign function. One additional fixture matches under the explicit `libc.abs.i32` premise (tested, not proved). A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 24 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
 | Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `stage0/std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
 | Static verification | Manual Rocq replay of generated Core for `Lexer.byte_is`, `same_bytes`, and the [`Lexer.bytes_at` implementation and adequacy (I and A)](../../formal/pilot/BytesAt.md); there is no `verify` command. |
 | Borrow checker | The self-hosted live-borrow pass rejects all 22 marked conflicts in the [ownership pairs](../../formal/cases/ownership/README.md) and accepts their legal neighbors. This is regression coverage, not a proof or the replacement checker. Stage0 retains 15 known gaps. The broader issues remain open: [#15](https://github.com/acoliver/andlang/issues/15), [#16](https://github.com/acoliver/andlang/issues/16), [#35](https://github.com/acoliver/andlang/issues/35) and [#99](https://github.com/acoliver/andlang/issues/99). |
@@ -100,6 +107,8 @@ correct answer, a different result is not.
 
 ### 2.4 Outcomes, identities and duties are in the core
 
+> **Proposed for 0.9** · [Sparquic #149](sparquic-bounds.md). Tie resource duties to finite pool capacity, stack and per-event work bounds.
+
 Three things are fixed in the executable core before the `.andi`
 formats freeze in v0.3, because proofs, coverage and interfaces all
 refer to them:
@@ -125,6 +134,8 @@ refer to them:
   rule can be added without a redesign.
 
 ### 2.5 Foreign code: bindings, models and premises
+
+> **Proposed for 0.9** · [Sparquic #145](sparquic-platform.md). Distinguish verified Andlang OS adapters from the external host operations they invoke.
 
 A call the compiler cannot see into is one of three things, and reports
 say which:
@@ -204,6 +215,8 @@ evidence about the toolchain's test suite and is labelled so.
 
 ## 3. Coverage matrix for #11
 
+> **Proposed for 0.9** · [Sparquic #152](sparquic-secrets.md). Review a 0.9 exception for secret-dependent leakage and erasure in the application.
+
 One row per requirement Andrew added. "First evidence" is the earliest
 milestone at which a real artifact, not an example query, shows the
 capability; "Stable" is where it is part of the shipped `verify`.
@@ -215,7 +228,7 @@ capability; "Stable" is where it is part of the shipped `verify`.
 | 3 | Proof coverage | Clause and site identities (2.4); dependencies of the replayed proof | v0.5 with `verify --aorte` | v0.7 | pilot ledger accounts for in-scope Core sites and clauses, with joint function-level evidence; no general proof coverage is claimed |
 | 4 | Composition across calls and revisions | Contract projections in `.andi`; summaries; claim sets (2.6); requirement modules | v0.3: claim set and its diff | v0.7 | contracts are in the interface by spec only |
 | 5 | Errors and resources | Outcome dispositions; must-settle duties in the ownership checker (2.4) | v0.6 | v0.7: lease example | ignoring a `Result` is a warning |
-| 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 23 runtime functions bound; one opt-in model (`libc.abs.i32`); no provider proof |
+| 6 | Foreign proof boundaries | Bindings, models, premises (2.5); foreign records in `.andi` | v0.2: interpreter runs bindings and models | v0.8: SQLite case | all 24 runtime functions bound; one opt-in model (`libc.abs.i32`); no provider proof |
 | 7 | End-to-end proofs of demanding code | `proof` blocks and lemmas; goals exported for manual Rocq proof | v0.2: pilot goals are replayed by hand-off to Rocq | after 0.9 for relational and probabilistic claims | `byte_is`, `same_bytes`, and `bytes_at` (I and A for `bytes_at`): fresh Core exports and kernel replay |
 | 8 | Concurrency | Data-race freedom from `Send`/`Sync` in the ownership model; lock-order ranks; then histories | v0.6 with threads | lock order v0.8; the rest after 0.9 | sequential only |
 | 9 | Separate, incremental, schedulable | Search, replay and certification as driver actions with their own cache keys (D022, D023 §6.3) | v0.3: actions and keys specified | v0.5 | ordinary builds run no solver |
@@ -288,6 +301,8 @@ depend on formats v0.3 freezes.
 
 ## 5. Who does what next
 
+> **Proposed for 0.9** · [Sparquic #155](sparquic-scheduling.md). Decide whether 0.9 can support conditional service proofs for a restricted task profile.
+
 | Work | Owner |
 |---|---|
 | Interpreter: host bindings for the runtime primitives, then declared models; remaining refusals | compiler lead |
@@ -300,7 +315,28 @@ This plan is reviewed when v0.2's gates close and before each later
 milestone starts; a row that slips is moved in the open, with its
 reason.
 
+## Proposed array evidence
+
+[The proposal for #128](../design/array-pipelines.md) applies this plan
+without adding a judgment or changing §6. Keep the lexer pilot and
+the first #103 unit first.
+
+| When | What must be distinguished |
+|---|---|
+| v0.2 review | Existing indexed exclusion and single-child restoration versus a proposed atomic sibling group. No new theorem claimed. |
+| Before mutable exposure | Replay S preservation and progress for the scoped split, visitor transfer and retirement. Check source correspondence for the admitted form. Reject forged parent, overlapping children, premature restore and stale capabilities. |
+| v0.3 interfaces | Diff a changed strict-zip outcome against the merge base. Recheck a private body edit without invalidating unchanged client summary proofs. Include observer dependencies and named assumptions. |
+| v0.4–0.5 | Compare the reference loop and candidate lowering, retaining panic sites and callback order. Distinguish differential runs and bounded checks from E, V and L replay. |
+| v0.6–0.8 | Keep worker claims under C and foreign premises under F. A sequential proof discharges neither. |
+| By 0.9 if selected | Replay I, A and R for the byte client. Include a weak result witness, a lost mismatch case and a wrong-body failure. Publish assumptions, scope and replay cost. |
+
+Only issue proof statuses for exact supported goals. In particular a
+passing invocation log is a test, and a replayed pointer-free interval
+lemma covers only its mathematical statement.
+
 ## 6. The v0.9 specification subset
+
+> **Proposed for 0.9** · [Sparquic #147](sparquic-frames.md). Use a QUIC byte codec for the proposed cross-package buffer preservation test.
 
 Decided 2026-12-11 on [#102](https://github.com/acoliver/andlang/issues/102).
 None of it starts ahead of v0.2's gates 1 to 3.
@@ -338,7 +374,25 @@ per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
 
+## Trust is temporary
+
+Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
+"Trusted" names a premise that has not yet been retired. It is not an
+exemption, and it applies to `std` and to the compiler as much as to
+foreign code (2.5). Each release states which of these rows are still
+premises. No report presents an unretired row as proved.
+
+| Trusted at 0.2 | Retired by | Target |
+|---|---|---|
+| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins) | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
+| `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
+| The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
+| The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |
+| Runtime host bindings (`and_rt_*`) | The trusted base of 2.5, with declared models where results depend on them | named premise at 0.9, minimised before 1.0 |
+
 ## 7. Evidence to collect beyond the lexer
+
+> **Proposed for 0.9** · [Sparquic #153](sparquic-protocols.md). Extend the two-package protocol exercise to independently specified application outcomes.
 
 These experiments track [#97](https://github.com/acoliver/andlang/issues/97),
 gaps 3 and 4. They do not change the release gates.
@@ -360,3 +414,47 @@ gaps 3 and 4. They do not change the release gates.
   provider in a test copy and require the old evidence to fail the
   freshness check. Report costs as above. The illustrative SMT queries
   are not evidence about an Andlang implementation.
+
+### Proposal for #202 — reuse proof rules outside the lexer
+
+The experiment below extends [#103](https://github.com/acoliver/andlang/issues/103)
+and the v0.4 measurement above. It uses the existing Core semantics and
+Rocq replay. No syntax, runtime work or v0.2 gate is added.
+
+**v0.3. Start with a guarded write and a client.** Use the
+[logical slice case](https://github.com/acoliver/andlang/issues/200).
+For a view starting at element 1 with length 2 in a four-element buffer,
+index 1 changes only the third element. Index 2 must be rejected even
+though the fourth element exists. Check a zero-length view too. Generalize
+to a valid subview and arbitrary index. Record the premises that establish
+liveness, write permission, extent and representable address arithmetic.
+
+Build small lemmas for the guard, checked offset and preservation of
+elements outside the write. Reuse ownership facts only where the checker
+provides the corresponding evidence. Give the client a helper contract
+and hide the helper body while replaying the caller, following
+[Zean’s call example](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0/examples/calls).
+A helper that always refuses satisfies a weak safety claim. Require success
+for every in-range index and unchanged contents on rejection. Change
+`<` to `<=` and require the in-allocation counterexample above.
+
+**v0.4. Try the same rules on a compiler function outside the lexer.**
+Select a real bounded read, write or helper call. Name the rule reused
+unchanged, any extra premises and each manual proof step. Record generation
+and replay costs under section 7. If the case needs bespoke reasoning,
+report why. Any automation must emit evidence checked against the same
+semantics. A proof on a hand-built model alone cannot cover compiler code.
+
+**Later controls, as the relevant operations enter the model**
+
+| Case | Required observation |
+|---|---|
+| Overlapping move in each direction | Compare against the source before the move. Prove that the surrounding words remain unchanged. |
+| Partially initialized storage | Preserve initialization on raw copies. Reject a typed read of an unwritten element. |
+| Recoverable allocation failure | Inject failure at each acquisition, including the first. Dispose of the acquired prefix exactly once and preserve caller storage. A simulated early return tests cleanup only. |
+| Loop or recursion | Separate safety of finite execution prefixes, the result on return and termination under a stated measure. |
+| v0.6 threads experiment | Follow [Zean’s publication example](https://github.com/okcontract/zean/tree/786dc6bf87afe55f49877adf85d7b6c834c107a0/examples/atomic_publication). One writer initializes two slots before a release store. A reader observing that store via acquire must see initialized slots. Move publication before the second write or weaken either ordering and demand a counterexample under the stated model. Leave eventual visibility and machine-code preservation open. |
+
+Keep the sequential and concurrent results separate. Where the admitted
+fragment lacks an operation, record the missing rule and keep the
+executable regression. Give proof credit only to the replayed claim.

@@ -4,6 +4,10 @@ The formal work is spread over several documents because they answer different
 questions and change at different times. This page is the map. It adds no new
 claims; it says where to look.
 
+For the proposed library extension in #128 see
+[Scoped slice partitions and array pipelines](array-pipelines.md).
+Its proof obligations are proposals, separate from the adopted ledger.
+
 ## Reading order
 
 1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.
@@ -33,6 +37,7 @@ claims; it says where to look.
 | What are we trying to prove? | Theorem ledger, `formal-verification.md` §1.3; coverage matrix, `formal-plan.md` §3 |
 | What can be proved, and when? | The First evidence / Stable columns of the coverage matrix; the claims ruled out for 1.0 in `formal-plan.md` §3 |
 | What is proved today? | `formal/README.md` (per theory, with exact theorems); `formal/pilot/Report.md` (the lexer pilot's rows) |
+| How could the compiler represent ownership tables? | [Andlang evidence prototype](ownership-evidence.md) |
 | What is the evidence rule? | D028 §2.3 in `formal-plan.md`: proved only by independent replay; refuted/weak only by a run witness |
 | What is the report vocabulary? | D028 §2.7 in `formal-plan.md`; the pilot fixes its machine-readable spelling in `formal/pilot/Report.md` |
 | What precedes exist for each property? | [`contract-research.md`](contract-research.md), and the survey table below |
@@ -42,6 +47,8 @@ claims; it says where to look.
 | What is deferred, and why? | `formal-plan.md` §3 (not credible for 1.0 as composed claims) and §4 (changes to v0.2) |
 | What will the specification logic be at 0.9? | `formal-plan.md` §6 |
 | Which illegal programs must the v0.2 checker reject? | [`formal/cases/ownership`](../../formal/cases/ownership/README.md): paired illegal and legal programs, with the ones still accepted named |
+| Where should the replacement ownership checker run? | [Proposed integration and cutover](ownership-migration.md) |
+| How do I choose and test the next checker change? | [Gate 3 development loop](ownership-workflow.md) |
 
 ## The survey: the precedent for each target property
 
@@ -72,3 +79,10 @@ The rule from the corpus applies to every row: a paper, third-party verifier
 success, bounded exploration or benchmark is evidence about feasibility. Only
 D023-compatible replay earns an unconditional checked label within the declared
 model. A citation supplies precedent, never proof credit.
+
+## Proposals for review
+
+[Collection identity, storage and performance requirements](goose.md)
+maps the relevant Goose sources to Andlang's ownership model, build
+policy and verification obligations. See the
+[proposed schedule](../roadmap/goose.md) for feature-level gates.

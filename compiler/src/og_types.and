@@ -1,0 +1,464 @@
+// Types, places and signatures of the checked program as the ownership
+// graph shapes them (og_graph). An integer or `bool` is an integer leaf;
+// `()` is a unit leaf; `String` is an opaque owned integer leaf, which
+// models who owns the text and not its contents or destructor; a struct is the
+// right-nested binary record of its fields in declaration order, a
+// one-field struct is its field and an empty one is unit; a tuple nests
+// its elements the same way. An enum is a record of its tag and the
+// nested payloads of all its variants, each nested like a struct: a sum
+// kept as a product, so a write of the whole value meets a loan of any
+// payload. A `List` is, like `String`, an opaque owned integer leaf: it
+// models who owns the buffer, not its elements, so any access to an
+// element is an access to the whole list (indexing collapses the path;
+// only literal indices are lowered) and a borrow of an element protects
+// the whole list. Its elements must have a shape themselves.
+// A struct or enum with a destructor of its own is refused,
+// since the graph runs no destructors; so is any other type, so no form
+// is shaped approximately.
+import self.og_let.{moved_binding}
+import self.types.{Ty}
+import self.ast.{ParamMode}
+import self.ir.{Place, Proj, Root}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
+import self.ir_types.{decode_variant_field}
+import self.og_frozen.{inert_index}
+import self.og_scoped.{str_scoped, views_kept}
+
+/// The shape of a value of type `t`.
+pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    var seen = List[Ty].new()
+    shape_in(g, src, t, mut seen)
+}
+
+/// `shape`; `seen` holds the lists and boxes already checked (`owning`).
+fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    match t {
+        // A float, character or raw pointer is a copy scalar like an
+        // integer, and text is opaque: the graph tracks where each is, not
+        // what it is (what a pointer reaches is unchecked, [own.excl]).
+        .Int(_) | .Bool | .Float(_) | .Char | .String | .Ptr(_) => Ok(Tree.Int(())),
+        .Unit => Ok(Tree.Unit(())),
+        .Struct(s) => {
+            // A scoped struct is a borrow in the source; the graph would
+            // treat it as an owned value free to escape.
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            if g.list_elem(t) is Some(e) {
+                return owning(g, src, t, e, mut seen)
+            }
+            if g.structs[s as usize].drop_fn is Some(_) {
+                return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+            }
+            fields_shape(g, src, s, 0, mut seen)
+        },
+        .Tuple(id) => {
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            var parts = List[Tree[()]].new()
+            for e in g.tables.tuples[id as usize] {
+                parts.push(shape_in(g, src, e, mut seen)?)
+            }
+            Ok(nest(take parts))
+        },
+        .Enum(e) => enum_shape(g, src, t, e, mut seen),
+        .Boxed(x) => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
+        // A fixed array is an opaque leaf like a list.
+        .Array(a) => {
+            if g.is_scoped_in(src, t) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            owning(g, src, t, g.tables.arrays[a as usize].0, mut seen)
+        },
+        _ => Err("a value of type `{g.ty_name(src, t)}`".to_string()),
+    }
+}
+
+/// The shape of a value of enum type `t`, enum `e`: its tag and payloads.
+fn enum_shape(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    // The source also counts an instance of a generic enum with a
+    // payload of a scoped type, `ref(static) str` included, as a
+    // borrow (borrow.bw_scoped).
+    if g.is_scoped_in(src, t) || g.bw_scoped(src, t) {
+        return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+    }
+    if g.enums[e as usize].drop_fn is Some(_) {
+        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+    }
+    var payloads = List[Tree[()]].new()
+    for v in g.enums[e as usize].variants {
+        var fs = List[Tree[()]].new()
+        for x in v.fields {
+            fs.push(part_shape(g, src, x.ty, mut seen)?)
+        }
+        payloads.push(nest(take fs))
+    }
+    Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
+}
+
+/// The type of a list or array element, or of the value a box owns:
+/// each collapses to the list, array or box, so which element an index
+/// selects does not matter. The graph does not evaluate the index, so it
+/// must be inert (og_frozen.inert_index): nothing in it the graph would
+/// need to see. `pr` is projection `k` of place `p`.
+pub fn owned_part(g: Globals, b: Body, ty: Ty, p: Place, k: usize, trusted: [bool]) -> Result[Ty, String] {
+    ref pr = p.path[k]
+    match pr {
+        .Index(_, _) => {
+            if !inert_index(b, p, k, trusted) {
+                return Err("a place indexed by a computed value".to_string())
+            }
+            if ty is .Array(a) {
+                return Ok(g.tables.arrays[a as usize].0)
+            }
+            if ty is .Slice(s) {
+                return Ok(g.tables.slices[s as usize])
+            }
+            match g.list_elem(ty) {
+                Some(e) => Ok(e),
+                None => Err("an indexed place that is not a list element".to_string()),
+            }
+        },
+        _ => match ty {
+            .Boxed(x) => Ok(g.tables.boxes[x as usize]),
+            _ => Err("a dereferenced place that is not a box".to_string()),
+        },
+    }
+}
+
+/// A list or box `t` owning values of type `e`: an opaque leaf, as long
+/// as `e` has a shape. Only that is checked, so `seen` keeps every such
+/// type already checked during this shape, and one met again is accepted:
+/// it was checked once, or is being checked further up, where anything
+/// it would refuse is reached anyway.
+fn owning(g: Globals, src: Sources, t: Ty, e: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    for x in seen {
+        if x == t {
+            return Ok(Tree.Int(()))
+        }
+    }
+    seen.push(t)
+    const _ = shape_in(g, src, e, mut seen)?
+    Ok(Tree.Int(()))
+}
+
+/// Shapes nested as a struct's fields: none is unit, one is itself.
+pub fn nest(take parts: List[Tree[()]]) -> Tree[()] {
+    var rest = take parts
+    if rest.is_empty() {
+        return Tree.Unit(())
+    }
+    var last: Tree[()] = rest.pop().unwrap()
+    while !rest.is_empty() {
+        var here: Tree[()] = rest.pop().unwrap()
+        last = Tree.Record(Box.new(take here), Box.new(take last))
+    }
+    last
+}
+
+/// Appends the path of part `i` of `n` nested parts: `i` steps right,
+/// then left unless it is the last.
+pub fn index_path(i: usize, n: usize, mut path: List[Field]) {
+    for _ in 0..i {
+        path.push(Field.Snd)
+    }
+    if i + 1 < n {
+        path.push(Field.Fst)
+    }
+}
+
+/// Appends the path of field `f` of variant `v` of enum `e`.
+pub fn variant_path(g: Globals, e: u32, v: u32, f: u32, mut path: List[Field]) {
+    ref info = g.enums[e as usize]
+    path.push(Field.Snd)
+    index_path(v as usize, info.variants.len(), mut path)
+    index_path(f as usize, info.variants[v as usize].fields.len(), mut path)
+}
+
+/// The type and path step of projection `i` of type `ty`.
+pub fn project(g: Globals, ty: Ty, i: u32, mut path: List[Field]) -> Result[Ty, String] {
+    match ty {
+        .Struct(s) => {
+            field_path(g, s, i, mut path)
+            Ok(g.structs[s as usize].fields[i as usize].ty)
+        },
+        .Tuple(id) => {
+            ref elems = g.tables.tuples[id as usize]
+            index_path(i as usize, elems.len(), mut path)
+            Ok(elems[i as usize])
+        },
+        .Enum(e) => {
+            const (v, f) = decode_variant_field(i)
+            variant_path(g, e, v, f, mut path)
+            Ok(g.enums[e as usize].variants[v as usize].fields[f as usize].ty)
+        },
+        _ => Err("a field of a type without fields".to_string()),
+    }
+}
+
+/// The paths of the leaves of shape `t`, under `at`.
+pub fn leaves(t: Tree[()], at: [Field], mut out: List[List[Field]]) {
+    match t {
+        .Record(l, r) => {
+            var left = List[Field].new()
+            var right = List[Field].new()
+            for x in at {
+                left.push(x)
+                right.push(x)
+            }
+            left.push(Field.Fst)
+            right.push(Field.Snd)
+            leaves(l.get(), left[..], mut out)
+            leaves(r.get(), right[..], mut out)
+        },
+        _ => {
+            var p = List[Field].new()
+            for x in at {
+                p.push(x)
+            }
+            out.push(take p)
+        },
+    }
+}
+
+/// Whether local `u` is bound by a pattern to a part of a place it
+/// borrows ([pat.bind]): such a binding is a set of shared names, never
+/// a slot of its own.
+pub fn is_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    (l.pattern && !g.ir_is_copy(src, l.ty) && !moved_binding(b, u)) || l.kind is .Ref(_)
+}
+
+/// The shape of a field or payload of a struct or enum that is not
+/// scoped: a `str` there is a `ref(static) str`, a view of text that is
+/// never freed, so an opaque leaf like any copied scalar.
+fn part_shape(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    if t is .Str {
+        return Ok(Tree.Int(()))
+    }
+    shape_in(g, src, t, mut seen)
+}
+
+/// The shape of the fields of struct `s` from field `from` on.
+fn fields_shape(g: Globals, src: Sources, s: u32, from: usize, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    const n = g.structs[s as usize].fields.len()
+    if n == 0 {
+        return Ok(Tree.Unit(()))
+    }
+    var here = part_shape(g, src, g.structs[s as usize].fields[from].ty, mut seen)?
+    if from + 1 == n {
+        return Ok(here)
+    }
+    var rest = fields_shape(g, src, s, from + 1, mut seen)?
+    Ok(Tree.Record(Box.new(take here), Box.new(take rest)))
+}
+
+/// Appends the path of field `i` of struct `s` to `path`: `i` steps
+/// right, then left unless it is the last field.
+pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
+    const n = g.structs[s as usize].fields.len()
+    for _ in 0..i {
+        path.push(Field.Snd)
+    }
+    if (i as usize) + 1 < n {
+        path.push(Field.Fst)
+    }
+}
+
+/// A parameter's passing and shape. A `str` parameter borrows the text
+/// it views, an opaque leaf; the caller lends the place the view is of.
+pub fn param_shape(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
+    // A slice parameter borrows the list or array it is of, a leaf.
+    if t is .Str || t is .Slice(_) {
+        if !(m is .Borrow) {
+            return Err("a `mut` or `take` `str` or slice parameter".to_string())
+        }
+        return Ok((Passing.ByBorrow, Tree.Int(())))
+    }
+    // A shared `ref T` parameter borrows the `T` it refers to (ref_param).
+    if t is .Ref(r) {
+        if g.tables.refs[r as usize].1 || !(m is .Borrow) {
+            return Err("a `mut ref` parameter, or a `ref` parameter passed `mut` or `take`".to_string())
+        }
+        return Ok((Passing.ByBorrow, shape(g, src, g.tables.refs[r as usize].0)?))
+    }
+    Ok((passing(m), shape(g, src, t)?))
+}
+
+pub fn passing(m: ParamMode) -> Passing {
+    match m {
+        .Borrow => Passing.ByBorrow,
+        .Mut => Passing.ByMut,
+        .Take => Passing.ByTake,
+    }
+}
+
+/// How a function of the graph takes a parameter of type `t` passed as
+/// `m`. A scoped struct with `str` fields is its fields, each a borrowed
+/// leaf (og_scoped); stand-ins for library functions use `param_shape`,
+/// which refuses it.
+fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
+    if str_scoped(g, src, m, t) && t is .Struct(s) {
+        var seen = List[Ty].new()
+        return Ok((passing(m), fields_shape(g, src, s, 0, mut seen)?))
+    }
+    param_shape(g, src, m, t)
+}
+
+/// What a caller of function `i` needs of it, whatever its body does:
+/// its parameters and result, with no locals.
+pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, String] {
+    ref sig = g.sigs[i]
+    var params = List[(Passing, Tree[()])].new()
+    for p in sig.params {
+        params.push(graph_param(g, src, p.mode, p.ty)?)
+    }
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    Ok(Descriptor { params, returns: result(g, src, sig.ret, method)?, locals: List.new() })
+}
+
+/// The descriptor of function `i` with body `b`: its parameters, result
+/// and the shapes of the locals after the parameters.
+pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
+    described(g, src, i, b, false)
+}
+
+/// `descriptor`; with `slices`, a slice local is a name with an empty
+/// slot, as a `str` local is (oc_slice), where otherwise it is refused.
+pub fn described(g: Globals, src: Sources, i: usize, b: Body, slices: bool) -> Result[Descriptor, String] {
+    ref sig = g.sigs[i]
+    var params = List[(Passing, Tree[()])].new()
+    for k in 0..sig.params.len() {
+        ref p = sig.params[k]
+        if str_scoped(g, src, p.mode, p.ty) && p.ty is .Struct(_) {
+            views_kept(g, b, k as! u32, p.ty)?
+        }
+        params.push(graph_param(g, src, p.mode, p.ty)?)
+    }
+    var locals = List[Tree[()]].new()
+    for k in sig.params.len()..b.locals.len() {
+        // A `str` local, a borrowing pattern binding or a closure is a
+        // name or a set of names, never stored; its slot stays empty.
+        // A `const` of type `ref T` is frozen, with a slot of its own
+        // (og_frozen), or refused.
+        const named = b.locals[k].ty is .Str || (slices && b.locals[k].ty is .Slice(_))
+        if named || b.locals[k].ty is .Fn(_) || b.locals[k].ty is .Ref(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
+            locals.push(Tree.Unit(()))
+        } else {
+            locals.push(shape(g, src, b.locals[k].ty)?)
+        }
+    }
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    Ok(Descriptor { params, returns: result(g, src, sig.ret, method)?, locals })
+}
+
+/// How code in function `i` reaches place `p`: a borrowed parameter
+/// through its grant (`Via`, named by parameter position), anything else
+/// through its owner. With the place's type.
+pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
+    const id = match p.root {
+        .Local(l) => l,
+        .Static(_) => return Err("a static".to_string()),
+    }
+    if is_view(g, src, b, id) {
+        return Err("a returned view of a pattern or `ref` binding".to_string())
+    }
+    if b.locals[id as usize].ty is .Fn(_) {
+        return Err("a closure used other than by calling it".to_string())
+    }
+    if held(g, b.locals[id as usize].ty) {
+        return Err("a list of views used other than by adding views and reading them".to_string())
+    }
+    var ty = b.locals[id as usize].ty
+    var path = List[Field].new()
+    // After an index the list leaf stands for its elements: the type
+    // follows the projections, the path stops.
+    var whole = List[Field].new()
+    var collapsed = false
+    // The referent of a shared `ref T` parameter is the place the
+    // parameter's grant names.
+    const start = ref_lead(g, i, b, p)
+    if start == 1 {
+        ty = ref_param(g, i, b, id).unwrap()
+    }
+    for k in start..p.path.len() {
+        ref pr = p.path[k]
+        match pr {
+            .Field(f) => {
+                ty = project(g, ty, f, mut path)?
+            },
+            .Index(_, _) | .Deref => {
+                ty = owned_part(g, b, ty, p, k, trusted)?
+                if !collapsed {
+                    whole = path
+                    path = List.new()
+                    collapsed = true
+                }
+            },
+        }
+    }
+    if collapsed {
+        path = whole
+    }
+    ref params = g.sigs[i].params
+    if (id as usize) < params.len() && !(params[id as usize].mode is .Take) {
+        return Ok((Access.Via(id as usize, path), ty))
+    }
+    Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
+}
+
+/// The referent type of local `u` of function `i` if it is a parameter of
+/// type shared `ref T` passed by borrow: the caller lends the `T` for the
+/// call, as for a borrowed `T` parameter ([own.param]).
+pub fn ref_param(g: Globals, i: usize, b: Body, u: u32) -> Ty? {
+    ref params = g.sigs[i].params
+    if (u as usize) >= params.len() || !(params[u as usize].mode is .Borrow) {
+        return None
+    }
+    match b.locals[u as usize].ty {
+        .Ref(r) => if g.tables.refs[r as usize].1 { None } else { Some(g.tables.refs[r as usize].0) },
+        _ => None,
+    }
+}
+
+/// 1 if place `p` of function `i` starts by dereferencing a shared `ref`
+/// parameter (ref_param), whose grant already names the referent;
+/// otherwise 0. Where its path starts to name parts.
+pub fn ref_lead(g: Globals, i: usize, b: Body, p: Place) -> usize {
+    if p.path.is_empty() || !(p.path[0] is .Deref) {
+        return 0
+    }
+    match p.root {
+        .Local(u) => if ref_param(g, i, b, u) is Some(_) { 1 } else { 0 },
+        _ => 0,
+    }
+}
+
+/// A list of `str` views, held as names (og_viewlist), never stored.
+fn held(g: Globals, t: Ty) -> bool {
+    if g.list_elem(t) is Some(e) { e is .Str } else { false }
+}
+
+/// A function's result: owned, or a shared view (`-> ref T`). A method's
+/// view comes from `self`, as the source requires; a function's may come
+/// from any borrowed parameter, which makes callers protect them all and
+/// is at least as strict as the origins the source declares.
+pub fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
+    match t {
+        .Str => Ok(Returns.View(Mode.Shared, Tree.Int(()), Origins.Default(method))),
+        .Ref(r) => {
+            const (inner, mutable) = g.tables.refs[r as usize]
+            if mutable {
+                return Err("a function returning `mut ref`".to_string())
+            }
+            Ok(Returns.View(Mode.Shared, shape(g, src, inner)?, Origins.Default(method)))
+        },
+        // A function that never returns is checked as returning a unit;
+        // og_lower.lower_fn refuses its body if any path returns.
+        .Never => Ok(Returns.Owned(Tree.Unit(()))),
+        _ => Ok(Returns.Owned(shape(g, src, t)?)),
+    }
+}

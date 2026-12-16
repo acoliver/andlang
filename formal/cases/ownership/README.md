@@ -87,9 +87,44 @@ Two known gaps remain outside the pairs. **Check only; do not run.**
   `const n = change(mut a)` before `read(a, n, "extra".to_string())` is
   legal. [ArgumentThird.v](../../theories/ArgumentThird.v) covers the
   modeled conflict, not the source checker.
-- If `view(p: Pair) -> str` returns `p.a.as_str()`, assigning `view(p)`
-  to a mutable view can lose the field path. The checker can miss a
-  write to `p.a` before the view's last use.
+- The checker can accept a write within the origin of a returned view
+  before its last use. The cases below distinguish a call borrowing a
+  pair from one borrowing a field.
 
 Passing these tests does not establish the replacement checker's
 correspondence to the ownership model or discharge its proof obligations.
+
+### Check a candidate against the remaining failures
+
+From the repository root, pass the executable built with the checker you
+want to test. Run the ordinary gate above as well.
+
+```sh
+python3 formal/cases/ownership/check.py ./andlang --challenges
+```
+
+The [extra pairs](challenges/cases.json) are strict and check-only.
+This mode refuses both `--baseline` and `--positive`. Any accepted
+negative, rejected neighbor or misplaced error makes it exit nonzero.
+The original 22 pairs and their CI expectations stay unchanged.
+
+For each of the implicit and explicit borrows, compare the direct call
+with the same call plus a trailing owned temporary. Each legal neighbor
+moves the mutation ahead of the call.
+
+For a returned view, [own.ref.return](../../../docs/spec/full/07-ownership.md#762-returning-borrows-ownrefreturn-core)
+keeps the borrowed **argument** live. The function body selecting `p.a`
+does not narrow a call that lent all of `p`. The
+[graph proof](../../theories/ReturnedOrigin.v) checks this distinction
+for two integer fields. It makes no claim about source lowering.
+
+| Pair | Argument | Write before last use to reject | Legal neighbor |
+| --- | --- | --- | --- |
+| `assigned_field` | `p` | Clear `p.a` | Clear it after last use |
+| `assigned_sibling` | `p` | Clear `p.b` | Clear it after last use |
+| `assigned_projection` | `p.a` | Clear `p.a` | Clear `p.b` before last use |
+
+At `090d1f96` the self-hosted compiler accepts all seven legal neighbors
+and rejects both direct conflicts. It misses both trailing-argument
+conflicts and all three returned-view conflicts. The runner reports five
+failures. Promote the pairs when fixed.

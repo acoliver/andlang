@@ -1,0 +1,12 @@
+// Use after move, which `andlang og` lowers from the checked bodies before
+// move checking: the candidate rejects it, and formal/theories/OgMoved.v
+// asserts that GraphApply.validate10 rejects the same table.
+struct Pair { a: i64, b: i64 }
+
+fn eat(take q: Pair) -> i64 { q.b }
+
+fn main() {
+    const p = Pair { a: 1, b: 2 }
+    const x = eat(take p)
+    const y = eat(take p)
+}

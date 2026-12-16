@@ -1,0 +1,37 @@
+// `andlang og` lowers this into formal/theories/OgReceiverRead.v: calls
+// on a `mut self` receiver whose next argument is computed by reading
+// the receiver, as in `p.add(p.size())`. The receiver's exclusive
+// borrow begins after the arguments are evaluated (two-phase), so the
+// value is computed before the call. stage0, the self-hosted compiler,
+// the candidate and Rocq's validate10 accept it.
+struct Pad {
+    items: List[i64],
+    total: i64,
+}
+
+impl Pad {
+    fn size(self) -> i64 {
+        self.items.len() as! i64
+    }
+
+    fn sum(self, k: i64) -> i64 {
+        self.total + k
+    }
+
+    fn add(mut self, n: i64) {
+        self.items.push(n)
+        self.total += n
+    }
+
+    fn put(mut self, n: i64, k: i64) {
+        self.items.push(n + k)
+    }
+}
+
+fn main() {
+    var p = Pad { items: List[i64].new(), total: 0 }
+    p.add(p.size())
+    p.add(p.sum(2))
+    p.put(p.size(), 3)
+    println("{p.total} {p.size()}")
+}

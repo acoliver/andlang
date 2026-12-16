@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgReturnNames.v: the name
+// `w` is used on one branch of the returned `if` only, so it is ended
+// before the function returns and retires `s`. The candidate and Rocq's
+// validate10 accept it.
+fn shout(s: str) -> i64 {
+    s.len() as! i64
+}
+
+fn pick(k: i64) -> i64 {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    if k > 0 {
+        k
+    } else {
+        shout(w)
+    }
+}
+
+fn main() {
+    println("{pick(1)}")
+}

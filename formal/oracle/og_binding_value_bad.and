@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgBindingValueBad.v: `it` is
+// lent `mut` in a later conjunct while `s`, bound by the first, is still
+// to be read. The candidate and Rocq's validate10 reject the lend
+// (stage0 accepts the program).
+enum Item { Name(String), Num(i64) }
+
+fn wipe(mut it: Item) -> bool {
+    it = Item.Num(0)
+    true
+}
+
+fn main() {
+    var it = Item.Name("ab".to_string())
+    const has = it is .Name(s) && wipe(mut it) && s.len() == 2
+    println("{has}")
+}

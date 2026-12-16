@@ -100,6 +100,10 @@ pub struct Body {
     /// with the span of each argument as written: move checking requires
     /// the marker on those that move a named place (D027, E0507).
     pub unmarked_takes: List[(Id[Expr], Span)]
+    /// Calls whose `mut self` receiver is written before the method name
+    /// (`p.add(p.size())`): the receiver is borrowed two-phase, reserved
+    /// while the other arguments are evaluated (unlike `Pad.add(mut p, …)`).
+    pub two_phase: List[Id[Expr]]
     /// Checked consuming method receivers, keyed by their moved place and span.
     pub receiver_moves: List[(u32, List[u32], Span, String)]
 }
@@ -158,6 +162,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         uninferred: List.new(),
         huge_literals: List.new(),
         unmarked_takes: List.new(),
+        two_phase: List.new(),
         receiver_moves: List.new(),
     }
 }

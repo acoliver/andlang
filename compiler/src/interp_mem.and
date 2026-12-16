@@ -31,6 +31,8 @@ pub struct Heap {
     pub allocs: List[List[Value]]
     pub kinds: List[AllocKind]
     pub live: i64
+    /// Fresh arena identities belong to the guest, independent of host allocations.
+    pub last_arena: u64
     pub observation: Observation?
     pub samples: List[Sample]
     pub observed_texts: List[String]
@@ -53,7 +55,7 @@ pub fn new_heap(statics: [Value]) -> Heap {
         allocs.push(take cell)
         kinds.push(AllocKind.Static)
     }
-    Heap { allocs, kinds, live: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false }
+    Heap { allocs, kinds, live: 0, last_arena: 0, observation: None, samples: List.new(), observed_texts: List.new(), probe: None, test_case: false }
 }
 
 /// The address of static `k` of the program: allocation 0 is the null
@@ -191,7 +193,7 @@ fn path_of(at: Value) -> [Part] {
 /// A copy of the value at address `at`.
 pub fn load(heap: ref Heap, at: Value) -> Value {
     const (a, k) = target(heap, at)
-    part_of(heap.allocs[a][k], path_of(at))
+    part_of(heap.allocs[a][k], path_of(at), true)
 }
 
 /// Sets the value at address `at`.
@@ -228,12 +230,15 @@ fn members(v: Value) -> [Value] {
 }
 
 /// A copy of the part of `v` at `path`.
-fn part_of(v: Value, path: [Part]) -> Value {
+fn part_of(v: Value, path: [Part], typed: bool) -> Value {
+    if v is .Unwritten && (typed || !path.is_empty()) {
+        undefined("a read of uninitialized memory")
+    }
     if path.is_empty() {
         return v.clone()
     }
     const items = members(v)
-    part_of(items[position(path[0], items.len())], path[1..])
+    part_of(items[position(path[0], items.len())], path[1..], typed)
 }
 
 /// Replaces the part of `v` at `path` with `x`.
@@ -398,7 +403,11 @@ fn view_op(name: str, inputs: [Input], vals: [Value], mut heap: Heap) -> Value {
 fn copy_cells(mut heap: Heap, take from: Value, take to: Value, n: u64) {
     var moved = List[Value].with_capacity(n as! usize)
     for k in 0..n {
-        moved.push(cell(heap, from, k as! i64))
+        // A whole-cell copy transfers initialization state without
+        // interpreting the source as a typed value ([ub.uninit]).
+        const at = offset(heap, from.clone(), k as! i64)
+        const (a, i) = target(heap, at)
+        moved.push(part_of(heap.allocs[a][i], path_of(at), false))
     }
     for k in 0..n {
         set_cell(mut heap, to, k as! i64, moved[k as! usize].clone())
@@ -440,7 +449,7 @@ fn allocate(mut heap: Heap, take old: Value, n: u64) -> Value {
     }
     heap.allocs[a].truncate(n as! usize)
     while (heap.allocs[a].len() as u64) < n {
-        heap.allocs[a].push(Value.Unit)
+        heap.allocs[a].push(Value.Unwritten)
     }
     Value.Ptr(a as! u32, 0, List.new())
 }

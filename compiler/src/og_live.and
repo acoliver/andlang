@@ -1,0 +1,231 @@
+// Where the ownership graph ends each name (og_lower): the `str` locals
+// a statement reads or binds, so a `Last` can follow a name's last use.
+// This only decides where names end. The validator still checks every
+// read through a name: a `Last` too early makes a later read fail, one
+// too late keeps a protection longer. A shared lend or copy of a
+// pattern or `ref` binding of an owned local reads the part through its
+// owner instead (og_match.owner_alias), so for those every use of the
+// binding must be counted here, including places that are not
+// expressions of their own (moved, addressed or iterated). A closure's body reads its
+// captures directly, not through their names, so its names must not end
+// before its last call; a closure local is followed like a name.
+import self.ir.{Expr, Stmt, Block, CallArg, Place}
+import self.body.{Body}
+import self.finish_body.{children}
+
+/// Whether local `u` holds a `str`, which the graph keeps as a name.
+/// A `str` local other than a parameter: a name, never stored. A `str`
+/// parameter is a borrowed parameter like any other.
+pub fn is_name(b: Body, u: u32) -> bool {
+    b.locals[u as usize].ty is .Str && !(b.locals[u as usize].kind is .Param(_))
+}
+
+/// Whether liveness follows local `u`: a `str` name, a pattern binding,
+/// which may be a set of names (og_match), or a local holding a borrow,
+/// which may keep a watched local's loans (og_refs).
+fn tracked(b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    holder(b, u) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || l.ty is .Slice(_)
+}
+
+/// Whether a declared local may hold names: a `str`, a closure, or a
+/// struct, which may be a list of views (og_viewlist). Following more
+/// locals than hold names changes nothing.
+fn holder(b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    is_name(b, u) || l.ty is .Fn(_) || l.ty is .Struct(_)
+}
+
+pub fn has(set: [u32], u: u32) -> bool {
+    for x in set {
+        if x == u {
+            return true
+        }
+    }
+    false
+}
+
+pub fn add(mut set: List[u32], u: u32) {
+    if !has(set[..], u) {
+        set.push(u)
+    }
+}
+
+/// The names `e` may read, including in nested blocks.
+pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) {
+        if tracked(b, u) {
+            add(mut set, u)
+        }
+    }
+    // A place lent `mut` or moved is a use of its local too, though it
+    // is not an expression of its own (a library call may read a list of
+    // views it changes).
+    match x.kind {
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => arg_places(b, args, mut set),
+        .Take(p) | .Move(p) | .AddrOf(p, _) => place_use(b, p, mut set),
+        .ForEach(_, _, _, src, _) => if src is .Elems(p, _, _) { place_use(b, p, mut set) },
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        expr_uses(b, k, mut set)
+    }
+    for bl in blocks {
+        block_uses(b, bl, mut set)
+    }
+}
+
+pub fn stmt_uses(b: Body, st: Stmt, mut set: List[u32]) {
+    match st {
+        .Let(_, init) => if init is Some(x) { expr_uses(b, x, mut set) },
+        .Assign(p, x) | .CompoundAssign(p, _, x, _) => {
+            // Assigning a whole `str` binds it (stmt_binds); a part of a
+            // place, such as an element of a list of views, uses it.
+            if !p.path.is_empty() {
+                place_use(b, p, mut set)
+            }
+            expr_uses(b, x, mut set)
+        },
+        .Expr(x) => expr_uses(b, x, mut set),
+        .Defer(d) => block_uses(b, d, mut set),
+        .LetRef(_, p) => place_use(b, p, mut set),
+    }
+}
+
+fn arg_places(b: Body, args: List[CallArg], mut set: List[u32]) {
+    for a in args {
+        match a {
+            .Mut(p, _) | .MutView(_, p, _) => place_use(b, p, mut set),
+            _ => {},
+        }
+    }
+}
+
+fn place_use(b: Body, p: Place, mut set: List[u32]) {
+    if p.root is .Local(u) {
+        if tracked(b, u) {
+            add(mut set, u)
+        }
+    }
+}
+
+pub fn block_uses(b: Body, blk: Id[Block], mut set: List[u32]) {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        stmt_uses(b, st, mut set)
+    }
+    if bl.tail is Some(t) {
+        expr_uses(b, t, mut set)
+    }
+}
+
+/// The names declared anywhere in `blk`, nested blocks included: fresh
+/// on each iteration of a loop whose body this is.
+pub fn block_decls(b: Body, blk: Id[Block], mut set: List[u32]) {
+    ref bl = b.blocks.get(blk)
+    var exprs = List[Id[Expr]].new()
+    for st in bl.stmts {
+        match st {
+            .Let(id, init) => {
+                if tracked(b, id) {
+                    add(mut set, id)
+                }
+                if init is Some(x) {
+                    exprs.push(x)
+                }
+            },
+            .Assign(_, x) | .CompoundAssign(_, _, x, _) | .Expr(x) => exprs.push(x),
+            .Defer(d) => block_decls(b, d, mut set),
+            .LetRef(id, _) => add(mut set, id),
+        }
+    }
+    if bl.tail is Some(t) {
+        exprs.push(t)
+    }
+    for x in exprs {
+        expr_decls(b, x, mut set)
+    }
+}
+
+fn expr_decls(b: Body, e: Id[Expr], mut set: List[u32]) {
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(b.exprs.get(e).kind, mut kids, mut blocks)
+    for k in kids {
+        expr_decls(b, k, mut set)
+    }
+    for bl in blocks {
+        block_decls(b, bl, mut set)
+    }
+}
+
+/// The names `st` binds: a `str` local declared, or assigned as a whole,
+/// or a closure declared.
+pub fn stmt_binds(b: Body, st: Stmt, mut set: List[u32]) {
+    match st {
+        .Let(id, _) => if holder(b, id) { add(mut set, id) },
+        .LetRef(id, _) => add(mut set, id),
+        .Assign(p, _) => {
+            if p.root is .Local(l) {
+                if p.path.is_empty() && is_name(b, l) {
+                    add(mut set, l)
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+/// Visit each following statement once, backwards. A name read by the
+/// tail or an enclosing block stays live throughout. Every other name
+/// gets just its last statement index, in descending order. Statement
+/// zero is never in a suffix. The forward pass still handles reached
+/// defers and emits Last in statement order.
+pub fn last_reads(b: Body, blk: Id[Block], later: [u32]) -> List[(usize, u32)] {
+    ref bl = b.blocks.get(blk)
+    var ends = List[(usize, u32)].new()
+    var seen = Set[u32].new()
+    for u in later {
+        if seen.insert(u) {
+            ends.push((bl.stmts.len(), u))
+        }
+    }
+    if bl.tail is Some(t) {
+        var tail = List[u32].new()
+        expr_uses(b, t, mut tail)
+        for u in tail {
+            if seen.insert(u) {
+                ends.push((bl.stmts.len(), u))
+            }
+        }
+    }
+    var i = bl.stmts.len()
+    while i > 1 {
+        i -= 1
+        var uses = List[u32].new()
+        stmt_uses(b, bl.stmts[i], mut uses)
+        for u in uses {
+            if seen.insert(u) {
+                ends.push((i, u))
+            }
+        }
+    }
+    ends
+}
+
+/// Called in increasing statement order. Only membership matters here.
+/// Keep one entry per name instead of a snapshot per statement.
+pub fn live_after(mut ends: List[(usize, u32)], i: usize) -> List[u32] {
+    while !ends.is_empty() && ends[ends.len() - 1].0 <= i {
+        const _ = ends.pop()
+    }
+    var out = List[u32].new()
+    for pair in ends {
+        out.push(pair.1)
+    }
+    out
+}

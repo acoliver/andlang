@@ -1,0 +1,310 @@
+// Rows of the evidence tables (formal/theories GraphIndex.row8): copies,
+// and the equalities `present8` compares rows by (GraphJobs.lj_eqb,
+// job_eqb, GraphRegion.level_eqb, GraphNames.snm_eqb, GraphCheck.facts_eqb).
+// `job_eqb` is partial in Rocq: only the jobs a declaration, `defer` or
+// `perform` may leave pending compare equal, so a row holding any other
+// job is never present. This port keeps that.
+import self.og_graph.{Tree, Field, Place, Mode, Access, Atom, Src, Chain, Level, Boundary, Job, Origin, Writer, Names, Row}
+import self.og_facts.{clone_facts, clone_path, clone_place, clone_access, clone_value, facts_eqb, value_eqb,
+    path_eqb, place_eqb, mode_eqb}
+import self.og_scope.{Levels, clone_src, clone_chain, clone_ms}
+
+pub fn clone_atom(e: Atom) -> Atom {
+    match e {
+        .Lit(v) => Atom.Lit(clone_value(v)),
+        .CopyInt(a) => Atom.CopyInt(clone_access(a)),
+        .Move(q) => Atom.Move(clone_place(q)),
+    }
+}
+
+pub fn clone_job(j: Job) -> Job {
+    match j {
+        .WatchMut(n, p, fs) => Job.WatchMut(n, clone_place(p), clone_path(fs)),
+        .SetMut(n, v) => Job.SetMut(n, clone_value(v)),
+        .LastMut(n) => Job.LastMut(n),
+        .Watch(n, p, fs) => Job.Watch(n, clone_place(p), clone_path(fs)),
+        .Alias(a, b) => Job.Alias(a, b),
+        .Last(n) => Job.Last(n),
+        .Touch(n) => Job.Touch(n),
+        .Inspect(e) => Job.Inspect(clone_atom(e)),
+        .Assign(a, e) => Job.Assign(clone_access(a), clone_atom(e)),
+        .RetireLocal(n) => Job.RetireLocal(n),
+        .Raise => Job.Raise,
+        .Assert(b) => Job.Assert(b),
+        .Hook(n) => Job.Hook(n),
+    }
+}
+
+pub fn clone_jobs(js: [Job]) -> List[Job] {
+    var out = List[Job].new()
+    for j in js {
+        out.push(clone_job(j))
+    }
+    out
+}
+
+pub fn clone_boundary(b: Boundary) -> Boundary {
+    match b {
+        .Block => Boundary.Block,
+        .Iter(h, a) => Boundary.Iter(h, a),
+    }
+}
+
+pub fn clone_level(l: Level) -> Level {
+    match l {
+        .LOpen(b) => Level.LOpen(clone_boundary(b)),
+        .LChild(m, s, ch, fp) => Level.LChild(m, clone_src(s), clone_chain(ch), clone_ms(fp[..])),
+        .LHidden => Level.LHidden,
+    }
+}
+
+pub fn clone_levels(ls: Levels) -> Levels {
+    var out = Levels.new()
+    for l in ls {
+        out.push((clone_level(l.0), clone_jobs(l.1[..])))
+    }
+    out
+}
+
+pub fn clone_names(nm: Names) -> Names {
+    var env = List[(usize, Origin)].new()
+    for e in nm.env {
+        env.push((e.0, match e.1 {
+            .Scalar => Origin.Scalar,
+            .Loan(q) => Origin.Loan(clone_place(q)),
+        }))
+    }
+    var suffix = List[(usize, List[Field])].new()
+    for x in nm.suffix {
+        suffix.push((x.0, clone_path(x.1)))
+    }
+    var writers = List[Writer].new()
+    for w in nm.writers {
+        writers.push(Writer { key: w.key, root: clone_place(w.root), fields: clone_path(w.fields) })
+    }
+    Names { env, suffix, writers }
+}
+
+pub fn clone_row(r: Row) -> Row {
+    Row { pc: r.pc, facts: clone_facts(r.facts), levels: clone_levels(r.levels), names: clone_names(r.names) }
+}
+
+pub fn access_eqb(a: Access, b: Access) -> bool {
+    match a {
+        .Owner(p) => match b {
+            .Owner(q) => place_eqb(p, q),
+            _ => false,
+        },
+        .Via(n, fs) => match b {
+            .Via(m, gs) => n == m && path_eqb(fs, gs),
+            _ => false,
+        },
+    }
+}
+
+fn atom_eqb(a: Atom, b: Atom) -> bool {
+    match a {
+        .Lit(v) => match b {
+            .Lit(w) => value_eqb(v, w),
+            _ => false,
+        },
+        .CopyInt(x) => match b {
+            .CopyInt(y) => access_eqb(x, y),
+            _ => false,
+        },
+        .Move(p) => match b {
+            .Move(q) => place_eqb(p, q),
+            _ => false,
+        },
+    }
+}
+
+/// `GraphJobs.job_eqb`.
+fn job_eqb(a: Job, b: Job) -> bool {
+    match a {
+        .Inspect(e) => match b {
+            .Inspect(e2) => atom_eqb(e, e2),
+            _ => false,
+        },
+        .Assign(x, e) => match b {
+            .Assign(x2, e2) => access_eqb(x, x2) && atom_eqb(e, e2),
+            _ => false,
+        },
+        .RetireLocal(n) => b is .RetireLocal(m) && n == m,
+        .Raise => b is .Raise,
+        .Assert(x) => b is .Assert(y) && x == y,
+        .Hook(n) => b is .Hook(m) && n == m,
+        // Shared-name jobs, which deferred reads of `str` views leave
+        // pending (GraphJobs.job_eqb).
+        .Watch(n, q, fs) => match b {
+            .Watch(n2, q2, fs2) => n == n2 && q.slot == q2.slot && path_eqb(q.path, q2.path) && path_eqb(fs, fs2),
+            _ => false,
+        },
+        .Alias(d, s2) => b is .Alias(d2, t2) && d == d2 && s2 == t2,
+        .Last(n) => b is .Last(m) && n == m,
+        .Touch(n) => b is .Touch(m) && n == m,
+        _ => false,
+    }
+}
+
+fn src_eqb(a: Src, b: Src) -> bool {
+    match a {
+        .Loc(p) => match b {
+            .Loc(q) => place_eqb(p, q),
+            _ => false,
+        },
+        .Par(n, fs) => match b {
+            .Par(m, gs) => n == m && path_eqb(fs, gs),
+            _ => false,
+        },
+    }
+}
+
+fn ms_list_eqb(a: [(Mode, Src)], b: [(Mode, Src)]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if !mode_eqb(a[i].0, b[i].0) || !src_eqb(a[i].1, b[i].1) {
+            return false
+        }
+    }
+    true
+}
+
+fn chain_eqb(a: Chain, b: Chain) -> bool {
+    if a.kids.len() != b.kids.len() {
+        return false
+    }
+    for i in 0..a.kids.len() {
+        if a.kids[i] != b.kids[i] {
+            return false
+        }
+    }
+    src_eqb(a.root, b.root)
+}
+
+/// `GraphRegion.level_eqb`.
+fn level_eqb(a: Level, b: Level) -> bool {
+    match a {
+        .LOpen(x) => match b {
+            .LOpen(y) => match x {
+                .Block => y is .Block,
+                .Iter(h, t) => y is .Iter(h2, t2) && h == h2 && t == t2,
+            },
+            _ => false,
+        },
+        .LChild(m, s, ch, fp) => match b {
+            .LChild(m2, s2, ch2, fp2) => mode_eqb(m, m2) && src_eqb(s, s2) && chain_eqb(ch, ch2) && ms_list_eqb(fp[..], fp2[..]),
+            _ => false,
+        },
+        .LHidden => b is .LHidden,
+    }
+}
+
+pub fn levels_eqb(a: Levels, b: Levels) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if !level_eqb(a[i].0, b[i].0) || a[i].1.len() != b[i].1.len() {
+            return false
+        }
+        for j in 0..a[i].1.len() {
+            if !job_eqb(a[i].1[j], b[i].1[j]) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// `GraphNames.snm_eqb`.
+fn names_eqb(a: Names, b: Names) -> bool {
+    if a.env.len() != b.env.len() || a.suffix.len() != b.suffix.len() || a.writers.len() != b.writers.len() {
+        return false
+    }
+    for i in 0..a.env.len() {
+        const same = a.env[i].0 == b.env[i].0 && match a.env[i].1 {
+            .Scalar => b.env[i].1 is .Scalar,
+            .Loan(p) => match b.env[i].1 {
+                .Loan(q) => place_eqb(p, q),
+                _ => false,
+            },
+        }
+        if !same {
+            return false
+        }
+    }
+    for i in 0..a.suffix.len() {
+        if a.suffix[i].0 != b.suffix[i].0 || !path_eqb(a.suffix[i].1, b.suffix[i].1) {
+            return false
+        }
+    }
+    for i in 0..a.writers.len() {
+        ref x = a.writers[i]
+        ref y = b.writers[i]
+        if x.key != y.key || !place_eqb(x.root, y.root) || !path_eqb(x.fields, y.fields) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn row_eqb(a: Row, b: Row) -> bool {
+    a.pc == b.pc && facts_eqb(a.facts, b.facts) && levels_eqb(a.levels, b.levels) && names_eqb(a.names, b.names)
+}
+
+/// Per-frame index into an append-only row table. A PC may have many
+/// different rows. Never use a PC match alone as evidence. Index the
+/// rows actually seen, even for sparse or out-of-range PCs.
+pub struct RowIndex {
+    heads: Map[usize, usize]
+    prev: List[usize?]
+}
+
+pub fn row_index() -> RowIndex {
+    RowIndex { heads: Map.new(), prev: List.new() }
+}
+
+impl RowIndex {
+    /// Add the next row in table order. Link to the previous row at
+    /// this PC without borrowing the table across a push.
+    pub fn record(mut self, pc: usize) {
+        const n = self.prev.len()
+        const old = self.heads.insert(pc, n)
+        self.prev.push(old)
+    }
+
+    /// `GraphIndex.present8`. row_eqb requires equal PCs, so skipping
+    /// other PCs preserves even the partial equality on pending jobs.
+    pub fn present(self, rows: [Row], r: Row) -> bool {
+        const Some(head) = self.heads.get(r.pc) else { return false }
+        var i: usize = head
+        loop {
+            if row_eqb(rows[i], r) {
+                return true
+            }
+            const Some(next) = self.prev[i] else { return false }
+            i = next
+        }
+    }
+}
+
+/// `CallGraph.declare`: a declaration's retirement goes after the
+/// region's defers and before its older declarations.
+pub fn declare(slot: usize, work: [Job]) -> List[Job] {
+    var out = List[Job].new()
+    var placed = false
+    for j in work {
+        if !placed && j is .RetireLocal(_) {
+            out.push(Job.RetireLocal(slot))
+            placed = true
+        }
+        out.push(clone_job(j))
+    }
+    if !placed {
+        out.push(Job.RetireLocal(slot))
+    }
+    out
+}

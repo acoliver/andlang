@@ -1,0 +1,49 @@
+// `andlang og` lowers this into formal/theories/OgElementBind.v: `is` and
+// `match`, alternatives included, binding copy parts of list elements of
+// an enum type that is not copy. The element stands for its list, a leaf
+// with no parts, so each bound local is given a read of that leaf of the
+// local's shape. stage0, the self-hosted compiler, the candidate and
+// Rocq's validate10 accept it.
+copy struct Id { index: u32, age: u32 }
+
+enum Stmt {
+    Let(Id, List[i64]),
+    Defer(Id),
+    Expr(i64),
+}
+
+struct Block { stmts: List[Stmt] }
+
+fn defers(take blk0: Block) -> u32 {
+    var blk = blk0
+    var n: u32 = 0
+    for k in 0..blk.stmts.len() {
+        if blk.stmts[k] is .Defer(d) {
+            n += d.index
+        }
+    }
+    n
+}
+
+fn lets(take b0: Block) -> u32 {
+    var b = b0
+    var n: u32 = 0
+    const z: usize = 0
+    match b.stmts[z] {
+        .Let(id, _) | .Defer(id) => { n += id.age },
+        .Expr(_) => {},
+    }
+    n
+}
+
+fn main() {
+    var ss = List[Stmt].new()
+    ss.push(Stmt.Defer(Id { index: 3, age: 1 }))
+    var xs = List[i64].new()
+    xs.push(1)
+    ss.push(Stmt.Let(Id { index: 4, age: 2 }, take xs))
+    const blk = Block { stmts: take ss }
+    const blk2 = Block { stmts: List[Stmt].new() }
+    const a = defers(take blk2)
+    println("{a} {lets(take blk)}")
+}

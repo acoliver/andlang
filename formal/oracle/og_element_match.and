@@ -1,0 +1,67 @@
+// `andlang og` lowers this into formal/theories/OgElementMatch.v: `is`
+// and `match` on list elements of a copy enum type, binding parts of
+// them, in an `if`, a `match` and an `&&` chain. The element is copied
+// into a temporary, from the list it stands for, and the pattern
+// matches the copy. stage0, the self-hosted compiler, the candidate and
+// Rocq's validate10 accept it.
+copy struct Id { index: usize, age: u64 }
+
+copy enum Stmt {
+    Defer(Id),
+    Expr(i64),
+    Let(Id, i64),
+}
+
+struct Block { stmts: List[Stmt] }
+
+fn defers(blocks: List[Block], b: usize, start: usize, end: usize) -> List[Id] {
+    var out = List[Id].new()
+    ref blk = blocks[b]
+    for k in start..end {
+        if blk.stmts[k] is .Defer(d) {
+            out.push(d)
+        }
+    }
+    out
+}
+
+fn sum(take stmts0: List[Stmt]) -> i64 {
+    var stmts = stmts0
+    var n = 0
+    var k: usize = 0
+    while k < stmts.len() {
+        match stmts[k] {
+            .Expr(v) => { n += v },
+            .Let(id, v) => { n += v + id.index as! i64 },
+            .Defer(_) => {},
+        }
+        k += 1
+    }
+    n
+}
+
+fn lets(stmts: List[Stmt]) -> i64 {
+    var owned = List[Stmt].new()
+    owned.push(Stmt.Let(Id { index: 3, age: 0 }, 1))
+    var n = 0
+    const z: usize = 0
+    if stmts.len() > 1 && owned[z] is .Let(id, v) && v > 0 {
+        n += id.index as! i64
+    }
+    n
+}
+
+fn main() {
+    var ss = List[Stmt].new()
+    ss.push(Stmt.Defer(Id { index: 1, age: 0 }))
+    ss.push(Stmt.Expr(4))
+    ss.push(Stmt.Let(Id { index: 2, age: 0 }, 5))
+    var copy2 = List[Stmt].new()
+    copy2.push(Stmt.Expr(4))
+    copy2.push(Stmt.Let(Id { index: 2, age: 0 }, 5))
+    const n = sum(take copy2) + lets(ss)
+    var bs = List[Block].new()
+    bs.push(Block { stmts: ss })
+    const ds = defers(bs, 0, 0, 3)
+    println("{ds.len()} {n}")
+}

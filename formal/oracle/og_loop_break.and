@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgLoopBreak.v: a `loop`
+// iterates, then breaks with a view of a list element into a fresh `str`;
+// the list is changed only after the view's last use, so the candidate and
+// Rocq's validate10 accept (docs/design/ownership-migration.md).
+fn main() {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    var n = 0
+    const v = loop {
+        n += 1
+        if n == 2 {
+            break xs[0].as_str()
+        }
+    }
+    println(v)
+    xs.clear()
+}

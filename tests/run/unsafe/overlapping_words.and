@@ -1,0 +1,22 @@
+// spec: mem.manual, unsafe.ptr, unsafe.ops
+// since: v0.09
+// stdout: 1 2 2 3 4 6\n1 2 3 4 4 6\n
+// Both directions must use the original source words, including when
+// source and destination overlap. Keep a sentinel at each end.
+fn main() {
+    unsafe {
+        const p = std.mem.alloc[i64](6)
+        for i in 0..6 {
+            std.ptr.write(p.add(i), (i + 1) as! i64)
+        }
+        std.ptr.copy_overlapping(p.add(1), p.add(2), 3)
+        show(p)
+        std.ptr.copy_overlapping(p.add(2), p.add(1), 3)
+        show(p)
+        std.mem.free(p)
+    }
+}
+
+unsafe fn show(p: *i64) {
+    println("{*p} {*p.add(1)} {*p.add(2)} {*p.add(3)} {*p.add(4)} {*p.add(5)}")
+}

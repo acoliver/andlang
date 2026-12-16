@@ -39,6 +39,9 @@ impl Globals {
         for k in 0..params.len() {
             if k < decl.generics.len() && !self.field_uses(fields[..], params[k]) {
                 ref g = decl.generics[k].name
+                if g.name.as_str().starts_with("_") {
+                    continue
+                }
                 const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
                 self.error_help("E0701", d.file, g.span, take msg, "use it in a field, or remove it")
             }
@@ -119,6 +122,9 @@ impl Globals {
         for k in 0..params.len() {
             if k < decl.generics.len() && !self.variants_use(eid, params[k]) {
                 ref g = decl.generics[k].name
+                if g.name.as_str().starts_with("_") {
+                    continue
+                }
                 const msg = "the generic parameter `{g.name}` is not used by `{decl.name.name}`"
                 self.error_help("E0701", d.file, g.span, take msg, "use it in a variant, or remove it")
             }

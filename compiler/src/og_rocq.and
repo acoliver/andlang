@@ -1,0 +1,678 @@
+// Prints an ownership graph, its request and its evidence as the Rocq
+// terms of `formal/theories` (docs/design/ownership-migration.md, "Tie to
+// Rocq by oracle"). Constructors are fully qualified and tree leaves name
+// their instance, so the output does not depend on which modules a
+// reader has imported. The file `oracle_file` writes asserts that
+// `GraphApply.validate10` gives the expected verdict, checked by
+// `vm_compute` when Rocq compiles it.
+import self.og_graph.{Tree, Field, Place, Mode, Access, Atom, Expression, Argument, Passing, Origins, Returns,
+    Descriptor, Job, Sink, Boundary, CaptureBody, Use, Node, Program, Src, Chain, Level, Origin, Writer, Names,
+    Row, Callbacks, Request, Evidence}
+
+fn z(n: i64, mut out: String) {
+    out.push_str("({n})%Z")
+}
+
+fn value(t: Tree[i64], mut out: String) {
+    match t {
+        .Int(n) => {
+            out.push_str("(@Syntax.Int Syntax.carrier ")
+            z(n, mut out)
+            out.push_str(")")
+        },
+        .Unit(_) => out.push_str("(@Syntax.Unit Syntax.carrier tt)"),
+        .Record(l, r) => {
+            out.push_str("(@Syntax.Record Syntax.carrier ")
+            value(l.get(), mut out)
+            out.push_str(" ")
+            value(r.get(), mut out)
+            out.push_str(")")
+        },
+    }
+}
+
+fn ty(t: Tree[()], mut out: String) {
+    match t {
+        .Int(_) => out.push_str("(@Syntax.Int Syntax.erased tt)"),
+        .Unit(_) => out.push_str("(@Syntax.Unit Syntax.erased tt)"),
+        .Record(l, r) => {
+            out.push_str("(@Syntax.Record Syntax.erased ")
+            ty(l.get(), mut out)
+            out.push_str(" ")
+            ty(r.get(), mut out)
+            out.push_str(")")
+        },
+    }
+}
+
+fn fact(t: Tree[bool], mut out: String) {
+    match t {
+        .Int(b) => out.push_str("(@Syntax.Int Syntax.bit {b})"),
+        .Unit(b) => out.push_str("(@Syntax.Unit Syntax.bit {b})"),
+        .Record(l, r) => {
+            out.push_str("(@Syntax.Record Syntax.bit ")
+            fact(l.get(), mut out)
+            out.push_str(" ")
+            fact(r.get(), mut out)
+            out.push_str(")")
+        },
+    }
+}
+
+fn facts(fs: List[Tree[bool]], mut out: String) {
+    out.push_str("[")
+    for i in 0..fs.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        fact(fs[i], mut out)
+    }
+    out.push_str("]")
+}
+
+fn nats(ns: List[usize], mut out: String) {
+    out.push_str("[")
+    for i in 0..ns.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("{ns[i]}")
+    }
+    out.push_str("]")
+}
+
+fn path(fs: List[Field], mut out: String) {
+    out.push_str("[")
+    for i in 0..fs.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str(match fs[i] { .Fst => "Syntax.Fst", .Snd => "Syntax.Snd" })
+    }
+    out.push_str("]")
+}
+
+fn place(p: Place, mut out: String) {
+    out.push_str("({p.slot}, ")
+    path(p.path, mut out)
+    out.push_str(")")
+}
+
+fn mode(m: Mode) -> str {
+    match m { .Shared => "Syntax.Shared", .Exclusive => "Syntax.Exclusive" }
+}
+
+fn access(a: Access, mut out: String) {
+    match a {
+        .Owner(p) => {
+            out.push_str("(Syntax.Owner ")
+            place(p, mut out)
+            out.push_str(")")
+        },
+        .Via(n, fs) => {
+            out.push_str("(Syntax.Via {n} ")
+            path(fs, mut out)
+            out.push_str(")")
+        },
+    }
+}
+
+fn atom(e: Atom, mut out: String) {
+    match e {
+        .Lit(v) => {
+            out.push_str("(Syntax.Lit ")
+            value(v, mut out)
+        },
+        .CopyInt(a) => {
+            out.push_str("(Syntax.CopyInt ")
+            access(a, mut out)
+        },
+        .Move(p) => {
+            out.push_str("(Syntax.Move ")
+            place(p, mut out)
+        },
+    }
+    out.push_str(")")
+}
+
+fn expression(e: Expression, mut out: String) {
+    match e {
+        .Atom(a) => {
+            out.push_str("(Core2.Atom ")
+            atom(a, mut out)
+        },
+        .Call(f, args) => {
+            out.push_str("(Core2.Call {f} ")
+            arguments(args, mut out)
+        },
+    }
+    out.push_str(")")
+}
+
+fn argument(a: Argument, mut out: String) {
+    match a {
+        .Lend(x) => {
+            out.push_str("(Core2.Lend ")
+            access(x, mut out)
+        },
+        .TakeMove(p) => {
+            out.push_str("(Core2.TakeMove ")
+            place(p, mut out)
+        },
+        .TakeLiteral(v) => {
+            out.push_str("(Core2.TakeLiteral ")
+            value(v, mut out)
+        },
+        .TakeExpr(e) => {
+            out.push_str("(Core2.TakeExpr ")
+            expression(e, mut out)
+        },
+    }
+    out.push_str(")")
+}
+
+fn arguments(args: List[Argument], mut out: String) {
+    out.push_str("[")
+    for i in 0..args.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        argument(args[i], mut out)
+    }
+    out.push_str("]")
+}
+
+fn formals(ps: List[(Passing, Tree[()])], mut out: String) {
+    out.push_str("[")
+    for i in 0..ps.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str(match ps[i].0 { .ByBorrow => "(Core1.ByBorrow, ", .ByMut => "(Core1.ByMut, ", .ByTake => "(Core1.ByTake, " })
+        ty(ps[i].1, mut out)
+        out.push_str(")")
+    }
+    out.push_str("]")
+}
+
+fn returns(r: Returns, mut out: String) {
+    match r {
+        .Owned(t) => {
+            out.push_str("(Core1.Owned ")
+            ty(t, mut out)
+        },
+        .View(m, t, o) => {
+            out.push_str("(Core1.View {mode(m)} ")
+            ty(t, mut out)
+            match o {
+                .Default(b) => out.push_str(" (Core1.Default {b})"),
+                .Named(ns) => {
+                    out.push_str(" (Core1.Named ")
+                    nats(ns, mut out)
+                    out.push_str(")")
+                },
+            }
+        },
+    }
+    out.push_str(")")
+}
+
+/// The structured body and tail are placeholders: the graph never runs them.
+fn descriptor(d: Descriptor, mut out: String) {
+    out.push_str("(Core2.Def ")
+    formals(d.params, mut out)
+    out.push_str(" ")
+    returns(d.returns, mut out)
+    out.push_str(" [")
+    for i in 0..d.locals.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        ty(d.locals[i], mut out)
+    }
+    out.push_str("] Core2.Skip1 (Core2.ReturnOwned (Core2.Atom (Syntax.Lit Syntax.unit_val))))")
+}
+
+fn functions(fs: List[(Descriptor, usize)], mut out: String) {
+    out.push_str("[")
+    for i in 0..fs.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("(")
+        descriptor(fs[i].0, mut out)
+        out.push_str(", {fs[i].1})")
+    }
+    out.push_str("]")
+}
+
+fn job(j: Job, mut out: String) {
+    match j {
+        .WatchMut(n, p, fs) => {
+            out.push_str("(CallGraph.WatchMut {n} ")
+            place(p, mut out)
+            out.push_str(" ")
+            path(fs, mut out)
+        },
+        .SetMut(n, v) => {
+            out.push_str("(CallGraph.SetMut {n} ")
+            value(v, mut out)
+        },
+        .LastMut(n) => out.push_str("(CallGraph.LastMut {n}"),
+        .Watch(n, p, fs) => {
+            out.push_str("(CallGraph.Watch {n} ")
+            place(p, mut out)
+            out.push_str(" ")
+            path(fs, mut out)
+        },
+        .Alias(a, b) => out.push_str("(CallGraph.Alias {a} {b}"),
+        .Last(n) => out.push_str("(CallGraph.Last {n}"),
+        .Touch(n) => out.push_str("(CallGraph.Touch {n}"),
+        .Inspect(e) => {
+            out.push_str("(CallGraph.Inspect ")
+            atom(e, mut out)
+        },
+        .Assign(a, e) => {
+            out.push_str("(CallGraph.Assign ")
+            access(a, mut out)
+            out.push_str(" ")
+            atom(e, mut out)
+        },
+        .RetireLocal(n) => out.push_str("(CallGraph.RetireLocal {n}"),
+        .Raise => out.push_str("(CallGraph.Raise"),
+        .Assert(b) => out.push_str("(CallGraph.Assert {b}"),
+        .Hook(n) => out.push_str("(CallGraph.Hook {n}"),
+    }
+    out.push_str(")")
+}
+
+fn jobs(js: List[Job], mut out: String) {
+    out.push_str("[")
+    for i in 0..js.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        job(js[i], mut out)
+    }
+    out.push_str("]")
+}
+
+fn sink(k: Sink, mut out: String) {
+    match k {
+        .Carry(f, n, after) => {
+            out.push_str("(CallGraph.Carry {f} {n} ")
+            sink(after.get(), mut out)
+            out.push_str(")")
+        },
+        .IndexMut(n, p, q) => {
+            out.push_str("(CallGraph.IndexMut {n} ")
+            place(p, mut out)
+            out.push_str(" {q})")
+        },
+        .IndexInto(n, p, q) => {
+            out.push_str("(CallGraph.IndexInto {n} ")
+            place(p, mut out)
+            out.push_str(" {q})")
+        },
+        .Ignore(q) => out.push_str("(CallGraph.Ignore {q})"),
+        .Store(a, q) => {
+            out.push_str("(CallGraph.Store ")
+            access(a, mut out)
+            out.push_str(" {q})")
+        },
+        .Test(y, n) => out.push_str("(CallGraph.Test {y} {n})"),
+        .Give => out.push_str("CallGraph.Give"),
+        .Leave => out.push_str("CallGraph.Leave"),
+        .BindView(q) => out.push_str("(CallGraph.BindView {q})"),
+    }
+}
+
+fn boundary(b: Boundary, mut out: String) {
+    match b {
+        .Block => out.push_str("Exit.Block"),
+        .Iter(h, a) => out.push_str("(Exit.Iter {h} {a})"),
+    }
+}
+
+fn capture_body(b: CaptureBody, mut out: String) {
+    match b {
+        .Inspect(n, fs) => {
+            out.push_str("(Captures.Inspect {n} ")
+            path(fs, mut out)
+        },
+        .ChangeTo(n, fs, v) => {
+            out.push_str("(Captures.ChangeTo {n} ")
+            path(fs, mut out)
+            out.push_str(" ")
+            z(v, mut out)
+        },
+        .Both(a, b2) => {
+            out.push_str("(Captures.Both ")
+            capture_body(a.get(), mut out)
+            out.push_str(" ")
+            capture_body(b2.get(), mut out)
+        },
+    }
+    out.push_str(")")
+}
+
+fn uses(us: List[Use], mut out: String) {
+    out.push_str("[")
+    for i in 0..us.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        match us[i] {
+            .Call => out.push_str("Captures.Call"),
+            .ReadOwner(p) => {
+                out.push_str("(Captures.ReadOwner ")
+                place(p, mut out)
+                out.push_str(")")
+            },
+            .WriteOwner(p, v) => {
+                out.push_str("(Captures.WriteOwner ")
+                place(p, mut out)
+                out.push_str(" ")
+                z(v, mut out)
+                out.push_str(")")
+            },
+            .SaveClosure => out.push_str("Captures.SaveClosure"),
+        }
+    }
+    out.push_str("]")
+}
+
+fn loans(ls: List[(Mode, Place)], mut out: String) {
+    out.push_str("[")
+    for i in 0..ls.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("({mode(ls[i].0)}, ")
+        place(ls[i].1, mut out)
+        out.push_str(")")
+    }
+    out.push_str("]")
+}
+
+fn accesses(xs: List[Access], mut out: String) {
+    out.push_str("[")
+    for i in 0..xs.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        access(xs[i], mut out)
+    }
+    out.push_str("]")
+}
+
+fn node(n: Node, mut out: String) {
+    match n {
+        .PassCallback(body, r, f, caps, args, k) => {
+            out.push_str("(CallGraph.PassCallback ")
+            nats(body, mut out)
+            out.push_str(" {r} {f} ")
+            accesses(caps, mut out)
+            out.push_str(" ")
+            arguments(args, mut out)
+            out.push_str(" ")
+            sink(k, mut out)
+        },
+        .ApplyCallback(args, k) => {
+            out.push_str("(CallGraph.ApplyCallback ")
+            arguments(args, mut out)
+            out.push_str(" ")
+            sink(k, mut out)
+        },
+        .WithClosure(caps, body, us, q) => {
+            out.push_str("(CallGraph.WithClosure ")
+            loans(caps, mut out)
+            match body {
+                Some(b) => {
+                    out.push_str(" (Some ")
+                    capture_body(b, mut out)
+                    out.push_str(") ")
+                },
+                None => out.push_str(" None "),
+            }
+            uses(us, mut out)
+            out.push_str(" {q}")
+        },
+        _ => plain_node(n, mut out),
+    }
+    out.push_str(")")
+}
+
+/// The nodes other than callbacks and closures.
+fn plain_node(n: Node, mut out: String) {
+    match n {
+        .ReadMut(n2, k) => {
+            out.push_str("(CallGraph.ReadMut {n2} ")
+            sink(k, mut out)
+        },
+        .ReadNamed(n2, k) => {
+            out.push_str("(CallGraph.ReadNamed {n2} ")
+            sink(k, mut out)
+        },
+        .Eval(e, k) => {
+            out.push_str("(CallGraph.Eval ")
+            expression(e, mut out)
+            out.push_str(" ")
+            sink(k, mut out)
+        },
+        .Open(b, q) => {
+            out.push_str("(CallGraph.Open ")
+            boundary(b, mut out)
+            out.push_str(" {q}")
+        },
+        .Borrow(m, a, q) => {
+            out.push_str("(CallGraph.Borrow {mode(m)} ")
+            access(a, mut out)
+            out.push_str(" {q}")
+        },
+        .EndChild(q) => out.push_str("(CallGraph.EndChild {q}"),
+        .Declare(s, q) => out.push_str("(CallGraph.Declare {s} {q}"),
+        .Defer(body, q) => {
+            out.push_str("(CallGraph.Defer ")
+            jobs(body, mut out)
+            out.push_str(" {q}")
+        },
+        .Perform(j, q) => {
+            out.push_str("(CallGraph.Perform ")
+            job(j, mut out)
+            out.push_str(" {q}")
+        },
+        .FallTo(q) => out.push_str("(CallGraph.FallTo {q}"),
+        .Continue => out.push_str("(CallGraph.Continue"),
+        .ReturnView(n2, fs) => {
+            out.push_str("(CallGraph.ReturnView {n2} ")
+            path(fs, mut out)
+        },
+        _ => {},
+    }
+}
+
+/// `CallGraph.Program`, with `code` and `receive` as list lookups.
+pub fn program(g: Program, mut out: String) {
+    out.push_str("(CallGraph.Program ")
+    functions(g.functions, mut out)
+    out.push_str("\n  (fun pc => List.nth_error [")
+    for i in 0..g.code.len() {
+        out.push_str(if i > 0 { ";\n    " } else { "\n    " })
+        node(g.code[i], mut out)
+    }
+    out.push_str("] pc)\n  (fun pc => match List.nth_error [")
+    for i in 0..g.receive.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        match g.receive[i] {
+            Some(r) => {
+                out.push_str("Some (")
+                access(r.0, mut out)
+                out.push_str(", {r.1})")
+            },
+            None => out.push_str("None"),
+        }
+    }
+    out.push_str("] pc with Some r => r | None => None end))")
+}
+
+fn src(s: Src, mut out: String) {
+    match s {
+        .Loc(p) => {
+            out.push_str("(GraphForward.Loc ")
+            place(p, mut out)
+        },
+        .Par(n, fs) => {
+            out.push_str("(GraphForward.Par {n} ")
+            path(fs, mut out)
+        },
+    }
+    out.push_str(")")
+}
+
+fn level(l: Level, mut out: String) {
+    match l {
+        .LOpen(b) => {
+            out.push_str("(GraphScope.LOpen ")
+            boundary(b, mut out)
+            out.push_str(")")
+        },
+        .LChild(m, s, ch, fp) => {
+            out.push_str("(GraphScope.LChild {mode(m)} ")
+            src(s, mut out)
+            out.push_str(" (GraphScope.Chain ")
+            nats(ch.kids, mut out)
+            out.push_str(" ")
+            src(ch.root, mut out)
+            out.push_str(") [")
+            for i in 0..fp.len() {
+                if i > 0 {
+                    out.push_str("; ")
+                }
+                out.push_str("({mode(fp[i].0)}, ")
+                src(fp[i].1, mut out)
+                out.push_str(")")
+            }
+            out.push_str("])")
+        },
+        .LHidden => out.push_str("GraphScope.LHidden"),
+    }
+}
+
+fn names(nm: Names, mut out: String) {
+    out.push_str("([")
+    for i in 0..nm.env.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("({nm.env[i].0}, ")
+        match nm.env[i].1 {
+            .Scalar => out.push_str("Origins.Scalar"),
+            .Loan(p) => {
+                out.push_str("(Origins.Loan ")
+                place(p, mut out)
+                out.push_str(")")
+            },
+        }
+        out.push_str(")")
+    }
+    out.push_str("], [")
+    for i in 0..nm.suffix.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("({nm.suffix[i].0}, ")
+        path(nm.suffix[i].1, mut out)
+        out.push_str(")")
+    }
+    out.push_str("], [")
+    for i in 0..nm.writers.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("(Live.Writer {nm.writers[i].key} ")
+        place(nm.writers[i].root, mut out)
+        out.push_str(" ")
+        path(nm.writers[i].fields, mut out)
+        out.push_str(")")
+    }
+    out.push_str("])")
+}
+
+fn row(r: Row, mut out: String) {
+    out.push_str("({r.pc}, ")
+    facts(r.facts, mut out)
+    out.push_str(", [")
+    for i in 0..r.levels.len() {
+        if i > 0 {
+            out.push_str("; ")
+        }
+        out.push_str("(")
+        level(r.levels[i].0, mut out)
+        out.push_str(", ")
+        jobs(r.levels[i].1, mut out)
+        out.push_str(")")
+    }
+    out.push_str("], ")
+    names(r.names, mut out)
+    out.push_str(")")
+}
+
+fn rows(rs: List[Row], mut out: String) {
+    out.push_str("[")
+    for i in 0..rs.len() {
+        out.push_str(if i > 0 { ";\n    " } else { "\n    " })
+        row(rs[i], mut out)
+    }
+    out.push_str("]")
+}
+
+fn callbacks(cb: Callbacks, mut out: String) {
+    out.push_str("Definition ifc : GraphCallback.iface := fun pc =>\n  ")
+    for e in cb.ifc {
+        out.push_str("if Nat.eqb pc {e.0} then Some ({e.1}, ")
+        formals(e.2, mut out)
+        out.push_str(", ")
+        ty(e.3, mut out)
+        out.push_str(") else ")
+    }
+    out.push_str("None.\nDefinition own (pc : nat) : option (nat * nat) :=\n  ")
+    for e in cb.own {
+        out.push_str("if Nat.eqb pc {e.0} then Some ({e.1}, {e.2}) else ")
+    }
+    out.push_str("None.\nDefinition ph : list (Core2.definition * nat) := ")
+    functions(cb.ph, mut out)
+    out.push_str(".\n")
+}
+
+/// A Rocq file defining `g`, the request and the evidence, and asserting
+/// that `validate10` returns `accepted` on them.
+pub fn oracle_file(g: Program, req: Request, ev: Evidence, accepted: bool) -> String {
+    var out = String.new()
+    out.push_str("(* Generated by the Andlang compiler (og_rocq). *)\n")
+    out.push_str("From Stdlib Require Import List ZArith.\n")
+    out.push_str("From Core0 Require Syntax Core1 Core2 Exit Captures Origins Live CallGraph GraphForward GraphScope GraphIndex GraphCallback GraphApply.\n")
+    out.push_str("Import ListNotations.\n\n")
+    out.push_str("Definition g : CallGraph.program :=\n  ")
+    program(g, mut out)
+    out.push_str(".\n")
+    callbacks(ev.callbacks, mut out)
+    out.push_str("Definition evidence : list (list GraphIndex.row8) := [")
+    for i in 0..ev.functions.len() {
+        out.push_str(if i > 0 { ";\n  " } else { "\n  " })
+        rows(ev.functions[i], mut out)
+    }
+    out.push_str("].\nDefinition main_rows : list GraphIndex.row8 := ")
+    rows(ev.main_rows, mut out)
+    out.push_str(".\nDefinition start : Syntax.facts := ")
+    facts(req.start, mut out)
+    out.push_str(".\nDefinition result : Syntax.ty := ")
+    ty(req.result, mut out)
+    out.push_str(".\nDefinition after : Syntax.facts := ")
+    facts(req.after, mut out)
+    out.push_str(".\n\nExample verdict :\n  GraphApply.validate10 g ifc own ph evidence {req.pc} start main_rows result after = {accepted}.\n")
+    out.push_str("Proof. vm_compute. reflexivity. Qed.\n")
+    out
+}

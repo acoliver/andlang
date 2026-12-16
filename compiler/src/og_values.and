@@ -1,0 +1,140 @@
+// Literal values in the ownership graph lowering (og_lower): the value of
+// a literal, or of a struct, tuple or variant built only from literals,
+// in the shape og_types gives its type. A variant's payloads other than
+// its own hold the default value of their shape: the graph keeps a sum as
+// a product, and only who owns each part matters to it.
+import self.ir.{Expr}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Field}
+import self.og_types.{shape, field_path, index_path, variant_path}
+import self.og_facts.{clone_value}
+
+/// The value of shape `t` that a fresh part holds before it is written.
+pub fn default_value(t: Tree[()]) -> Tree[i64] {
+    match t {
+        .Int(_) => Tree.Int(0),
+        .Unit(_) => Tree.Unit(0),
+        .Record(l, r) => {
+            var a = default_value(l.get())
+            var c = default_value(r.get())
+            Tree.Record(Box.new(take a), Box.new(take c))
+        },
+    }
+}
+
+/// Whether `e` is a literal, or a struct, tuple or variant of literals:
+/// a form whose lowering adds no node or temporary.
+pub fn literal_only(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Unit | .Char(_) => true,
+        .Struct(_, fields) | .Variant(_, _, fields) => {
+            for fe in fields {
+                if !literal_part(b, fe.1) {
+                    return false
+                }
+            }
+            true
+        },
+        .Tuple(parts) => {
+            for p in parts {
+                if !literal_part(b, p) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// `literal_only`, or a text literal as a part of a value: a `str` field
+/// or payload of a value with a shape (og_types.part_shape) holds static
+/// text, an integer leaf the graph does not follow.
+fn literal_part(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    x.kind is .Str(_) || literal_only(b, e)
+}
+
+/// The value of `e` if it is `literal_only`; None otherwise.
+pub fn literal_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64]?, String] {
+    if !literal_only(b, e) {
+        return Ok(None)
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(w) => {
+            if !w.neg && w.mag > 9223372036854775807 {
+                return Err("an integer literal above the largest `i64`".to_string())
+            }
+            return Ok(Some(Tree.Int(w.to_bits() as! i64)))
+        },
+        .Bool(v) => return Ok(Some(Tree.Int(if v { 1 } else { 0 }))),
+        .Char(c) => return Ok(Some(Tree.Int(c as i64))),
+        .Unit => return Ok(Some(Tree.Unit(0))),
+        _ => {},
+    }
+    var value = default_value(shape(g, src, x.ty)?)
+    match x.kind {
+        .Struct(s, fields) => {
+            for fe in fields {
+                var path = List[Field].new()
+                field_path(g, s, fe.0, mut path)
+                value = put(value, path[..], part(g, src, b, fe.1)?)
+            }
+        },
+        .Tuple(parts) => {
+            for i in 0..parts.len() {
+                var path = List[Field].new()
+                index_path(i, parts.len(), mut path)
+                value = put(value, path[..], part(g, src, b, parts[i])?)
+            }
+        },
+        .Variant(en, v, fields) => {
+            var tag = List[Field].new()
+            tag.push(Field.Fst)
+            value = put(value, tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
+            for fe in fields {
+                var path = List[Field].new()
+                variant_path(g, en, v, fe.0, mut path)
+                value = put(value, path[..], part(g, src, b, fe.1)?)
+            }
+        },
+        _ => {},
+    }
+    Ok(Some(value))
+}
+
+/// `t` with the part at `path` replaced by `v`.
+pub fn put(t: Tree[i64], path: [Field], take v: Tree[i64]) -> Tree[i64] {
+    if path.is_empty() {
+        return v
+    }
+    match t {
+        .Record(l, r) => {
+            if path[0] is .Fst {
+                var left = put(l.get(), path[1..], take v)
+                var right = clone_value(r.get())
+                Tree.Record(Box.new(take left), Box.new(take right))
+            } else {
+                var left = clone_value(l.get())
+                var right = put(r.get(), path[1..], take v)
+                Tree.Record(Box.new(take left), Box.new(take right))
+            }
+        },
+        _ => clone_value(t),
+    }
+}
+
+fn part(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64], String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Str(_) {
+        return Ok(Tree.Int(0))
+    }
+    match literal_value(g, src, b, e)? {
+        Some(v) => Ok(v),
+        None => Err("a literal".to_string()),
+    }
+}

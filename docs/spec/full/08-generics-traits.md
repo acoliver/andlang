@@ -23,7 +23,19 @@ impl[K: Hash + Eq, V] Map[K, V] {
 ```
 
 - Bounds are written inline (`T: Ord + Clone`) or in a `where` clause.
-- Generic parameters must be used (E0701).
+- Generic parameters must be used (E0701), except that a struct or enum
+  may intentionally omit a parameter from its stored fields when its
+  name starts with an underscore. For example, in
+  `struct Ticket[_Tag] { slot: usize }` the parameter is phantom.
+  `Ticket[Node]` and `Ticket[Edge]` are distinct types with the same
+  single field. No value, pointer, allocation or destructor is added for
+  the tag. The marker contributes zero bytes to its enclosing value.
+- This exception concerns only unused parameters. An underscore does
+  not erase a field that actually uses the parameter. Normal bounds,
+  type identity, scope propagation ([own.scoped.types]) and impl rules
+  still apply. Provide the argument explicitly or through the expected
+  type if it cannot be inferred from fields. A phantom tag alone gives
+  no authority to borrow or access a particular object.
 - Generic code is type-checked **once**, against its bounds, not per
   instantiation. Using an operation not provided by the bounds is an error at
   the definition (E0702), never at instantiation. This is what makes
@@ -225,3 +237,26 @@ pub trait Iterable {
 `for x in take coll` uses `IntoIterator.into_iter(take self)`.
 
 **[full]** Generators (`gen fn`) produce iterators without writing a struct.
+
+## 8.14 Lazy iteration (proposed) [trait.adapters] [full]
+
+Proposed extension to [trait.iter]. Calling map or filter on an iterator
+creates a lazy adapter. Existing list and slice map calls and list filter
+remain eager. A pull evaluates upstream in order only until it can yield
+one item or report exhaustion. No adapter reads ahead past a satisfied
+request. Dropping the chain makes no further pulls.
+
+Start with map, filter, enumerate, zip and ordered fold. A fold threads
+its initial value left to right and returns it unchanged for empty input.
+Add filter_map, chain, skip, take_n (the word take is reserved), scan
+and reduce next. A stateful scan advances state once per consumed item
+and stops at its first absent output. An unseeded reduce starts with the
+first element and returns None for an empty source. For general iterator
+zip, pull left first, then right. If right ends, the last left item may
+already have been consumed. Strict zip in [std.array_ops] requires slices.
+
+A chain borrowing a source or environment remains scoped to all such
+origins. [expr.closure] still prohibits escaping a borrowed callback.
+Consumption, short circuit and destruction follow [own.drop]. Intermediate
+collections require explicit materialization. See [the evaluation
+plan](../../evals/performance.md).

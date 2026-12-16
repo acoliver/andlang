@@ -1,0 +1,41 @@
+// `andlang og` lowers this into formal/theories/OgBuiltLend.v: structs and
+// variants built from computed values and lent to a call's borrowed
+// parameter, alone or after a shared lend. Each is built into a
+// temporary just before the call, as one passed to a `take` parameter
+// is, and the temporary is lent. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 accept it.
+struct P { slot: i64, path: List[i64] }
+
+enum U {
+    Local(i64),
+    Other,
+}
+
+fn mk() -> List[i64] {
+    List[i64].new()
+}
+
+fn use_p(p: P) -> i64 {
+    p.slot + p.path.len() as! i64
+}
+
+fn sum_u(u: U) -> i64 {
+    match u {
+        .Local(i) => i,
+        .Other => 0,
+    }
+}
+
+fn both(xs: List[i64], p: P) -> i64 {
+    xs.len() as! i64 + p.slot
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(3)
+    const i = 4
+    const a = sum_u(U.Local(i + 1))
+    const c = use_p(P { slot: i, path: mk() })
+    const d = both(xs, P { slot: xs.len() as! i64, path: mk() })
+    println("{a} {c} {d}")
+}

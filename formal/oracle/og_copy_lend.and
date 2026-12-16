@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgCopyLend.v: copy values
+// of `self` lent to a method that takes `self` as `mut`. The receiver's
+// exclusive borrow begins after the arguments are evaluated, and a copy
+// passed by borrow is passed by value, so each is copied into a
+// temporary before the call and the copy is lent. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+struct Body { file: u32, size: i64 }
+
+struct Checker { body: Body, errors: List[String], count: i64 }
+
+impl Checker {
+    fn report(mut self, code: str, file: u32, n: i64) {
+        self.errors.push(code.to_string())
+        self.count += n + file as i64
+    }
+
+    fn not_iterable(mut self, n: i64) {
+        self.report("E0401", self.body.file, n)
+        self.report("E0402", self.body.file, self.body.size)
+    }
+}
+
+fn main() {
+    var c = Checker { body: Body { file: 3, size: 4 }, errors: List.new(), count: 0 }
+    c.not_iterable(2)
+    println("{c.count} {c.errors.len()}")
+}

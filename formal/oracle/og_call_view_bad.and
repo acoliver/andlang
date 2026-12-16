@@ -1,0 +1,36 @@
+// `andlang og` lowers this into formal/theories/OgCallViewBad.v: `add`
+// captures `pool` `mut` until its last call, and in between the view
+// `pick(pool, 1)` is lent, which lends `pool`. The candidate and Rocq's
+// validate10 reject it; stage0 and the self-hosted compiler accept it
+// (#217).
+struct Node {
+    tag: i64,
+    name: String,
+}
+
+struct Pool {
+    head: Node,
+    nodes: List[Node],
+    extra: List[i64],
+}
+
+fn pick(p: Pool, i: usize) -> ref Node {
+    p.head
+}
+
+fn tag_of(n: Node) -> i64 {
+    n.tag
+}
+
+fn main() {
+    var nodes = List[Node].new()
+    nodes.push(Node { tag: 1, name: "ab".to_string() })
+    const head = Node { tag: 7, name: "h".to_string() }
+    var pool = Pool { head, nodes, extra: List[i64].new() }
+    var add = (v: i64) => {
+        pool.head.tag = v
+    }
+    const t = tag_of(pick(pool, 1))
+    add(3)
+    println("{t}")
+}

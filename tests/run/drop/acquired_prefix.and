@@ -1,0 +1,28 @@
+// spec: own.drop, mem.collections, expr.loop
+// since: v0.09
+// stdout: stopped\ndrop 0\nstopped\ndrop 1\ndrop 0\nstopped\ndrop 2\ndrop 1\ndrop 0\ncomplete\n
+// Refuse acquisition at each position, then succeed. Only the initialized
+// prefix is owned, even though storage for all three elements exists.
+// This models a recoverable refusal without trying to exhaust the host.
+struct Resource { index: i64 }
+
+impl Drop for Resource {
+    fn drop(mut self) {
+        println("drop {self.index}")
+    }
+}
+
+fn acquire(stop: i64) -> bool {
+    var held = List[Resource].with_capacity(3)
+    for i in 0..3 {
+        if i == stop { return false }
+        held.push(Resource { index: i })
+    }
+    true
+}
+
+fn main() {
+    for i in 0..4 {
+        if acquire(i) { println("complete") } else { println("stopped") }
+    }
+}

@@ -1,0 +1,548 @@
+// The gate 1 validator's transfer, ported (formal/theories GraphIndex.node8_ok,
+// eval8, sink8, unw8; GraphRegion.eval5, args5; GraphNames.jobs8) in direct
+// style: Rocq's continuations are each called at most once, so each
+// becomes an optional result. Instead of looking successor rows up, a node
+// reports the rows it requires (`needs`); `node8_ok` holds exactly when the
+// node succeeds and every required row is in the table. The worklist that
+// builds the tables and the check that admits them run this one function
+// (docs/design/ownership-migration.md, "One transfer, two uses").
+//
+// Ported so far: the nodes of straight-line code, child borrows, defers,
+// `perform` and the jobs they hold, including shared names. A form not ported yet is rejected,
+// which keeps the port no more permissive than the Rocq validator.
+import self.og_graph.{Tree, Origins, Place, Mode, Access, Atom, Expression, Argument, Passing, Returns, Descriptor, Src,
+    Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row, Field, Writer}
+import self.og_facts.{clone_value, clone_ty, clone_facts, clone_place, clone_path, clone_access, shape_eqb, facts_eqb,
+    clear_facts}
+import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, sauth, src_ready, wflb, sext}
+import self.og_views_ok.{view_ok, valid_originb, origin_indices, selectorb, paths_of}
+import self.og_atoms.{Facts, Layers, Plan, atom_in5, nclear, top_atom, top_write, sym_reserve3, ready5}
+import self.og_rows.{clone_boundary, clone_level, clone_levels, clone_names, clone_jobs, clone_job, declare}
+import self.og_names.{sbind, salias, slast, snamed, place_readyb}
+
+/// What a normal return must give: an owned value of a function's result
+/// shape (`give3_fn`), or main's shape with its exact final facts
+/// (`give3_main`).
+pub enum Give {
+    Fn(Tree[()]?),
+    Main(Tree[()], Facts),
+}
+
+fn gives(give: Give, t: Tree[()], g: Facts) -> bool {
+    match give {
+        .Fn(Some(u)) => shape_eqb(t, u),
+        .Fn(None) => false,
+        .Main(t0, g0) => shape_eqb(t, t0) && facts_eqb(g, g0),
+    }
+}
+
+/// `GraphJobs.swhy`, without views.
+enum Why {
+    Fall(usize),
+    Again,
+    Break(Tree[()]),
+    Return(Tree[()]),
+    /// `WView`: a view of parameter n at path fs is returned.
+    View(usize, List[Field]),
+}
+
+/// `GraphNames.nl`: the protections a frame's names add.
+pub fn nl(nm: Names) -> List[(Mode, Src)] {
+    var out = List[(Mode, Src)].new()
+    for e in nm.env {
+        if e.1 is .Loan(q) {
+            out.push((Mode.Shared, Src.Loc(clone_place(q))))
+        }
+    }
+    for w in nm.writers {
+        out.push((Mode.Exclusive, Src.Loc(clone_place(w.root))))
+    }
+    out
+}
+
+/// A required row: `pc` with these facts, levels and names.
+fn need(pc: usize, g: Facts, ls: [(Level, List[Job])], nm: Names, mut needs: List[Row]) {
+    var levels = Levels.new()
+    for l in ls {
+        levels.push((clone_level(l.0), clone_jobs(l.1[..])))
+    }
+    needs.push(Row { pc, facts: clone_facts(g), levels, names: clone_names(nm) })
+}
+
+/// The result of `GraphNames.jobs8`: its continuation's arguments, or
+/// the answer it gives without running it.
+enum JobsOut {
+    Go(Names, Facts),
+    Accept,
+    Reject,
+}
+
+/// `jobs8`: Go with the names and facts the continuation receives, Accept
+/// where Rocq succeeds without it, Reject where it fails. SetMut, which
+/// writes through a name, is not ported.
+fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Names, g0: Facts) -> JobsOut {
+    var g = clone_facts(g0)
+    var names = clone_names(nm)
+    for j in js {
+        const n = nl(names)
+        match j {
+            .Hook(_) => {},
+            .Assert(b) => if !b { return JobsOut.Accept },
+            .Raise => return JobsOut.Accept,
+            .Inspect(e) => {
+                if free { return JobsOut.Reject }
+                match top_atom(d, ls, n[..], g, e) {
+                    Some((_, g2)) => {
+                        g = g2
+                    },
+                    None => return JobsOut.Reject,
+                }
+            },
+            .Assign(x, e) => {
+                if free { return JobsOut.Reject }
+                const (t, g1) = match top_atom(d, ls, n[..], g, e) {
+                    Some(r) => r,
+                    None => return JobsOut.Reject,
+                }
+                match top_write(d, ls, n[..], g1, x, t) {
+                    Some(g2) => {
+                        g = g2
+                    },
+                    None => return JobsOut.Reject,
+                }
+            },
+            .RetireLocal(slot) => {
+                if free { return JobsOut.Reject }
+                match retire(d, ls, n[..], g, slot) {
+                    Some(g2) => {
+                        g = g2
+                    },
+                    None => return JobsOut.Reject,
+                }
+            },
+            .Watch(_, _, _) | .Alias(_, _) | .Last(_) | .Touch(_) | .WatchMut(_, _, _) | .LastMut(_) => match name_job(d, ls, n[..], free, j, names, g) {
+                Some((n2, g2)) => {
+                    names = n2
+                    g = g2
+                },
+                None => return JobsOut.Reject,
+            },
+            _ => return JobsOut.Reject,
+        }
+    }
+    JobsOut.Go(names, g)
+}
+
+/// The jobs on shared names: `Watch` binds one, `Alias` copies one,
+/// `Last` ends one and `Touch` reads through one.
+fn name_job(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], free: bool, j: Job, names: Names, g: Facts) -> (Names, Facts)? {
+    match j {
+        .Watch(k, q, fs) => {
+            if free || !watch(d, ls, n, g, q, fs[..]) {
+                return None
+            }
+            Some((sbind(names, k, q, fs[..]), clone_facts(g)))
+        },
+        .Alias(dst, src) => Some((salias(names, dst, src)?, clone_facts(g))),
+        .Last(k) => Some((slast(names, k), clone_facts(g))),
+        .Touch(k) => {
+            if free {
+                return None
+            }
+            const (_, g2) = top_atom(d, ls, n, g, snamed(names, k)?)?
+            Some((clone_names(names), g2))
+        },
+        .WatchMut(k, q, fs) => {
+            if free || writer_at(names, k) is Some(_) || !watch_mut(d, ls, n, g, q, fs[..]) {
+                return None
+            }
+            var out = clone_names(names)
+            out.writers.insert(0, Writer { key: k, root: clone_place(q), fields: clone_path(fs) })
+            Some((out, clone_facts(g)))
+        },
+        .LastMut(k) => {
+            const i = writer_at(names, k)?
+            var out = clone_names(names)
+            const _ = out.writers.remove(i)
+            Some((out, clone_facts(g)))
+        },
+        _ => None,
+    }
+}
+
+/// `Live.extract`: the position of the first writer named `k`.
+fn writer_at(nm: Names, k: usize) -> usize? {
+    for i in 0..nm.writers.len() {
+        if nm.writers[i].key == k {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// The checks of `WatchMut`: `q` authorized exclusively, clear of the
+/// names, and ready with its selected part.
+fn watch_mut(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, q: Place, fs: [Field]) -> bool {
+    if sauth(d, ls, Mode.Exclusive, Access.Owner(clone_place(q))) is None {
+        return false
+    }
+    var full = clone_place(q)
+    for x in fs {
+        full.path.push(x)
+    }
+    nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n) && place_readyb(g, q) && place_readyb(g, full)
+}
+
+/// `RetireLocal`: the slot authorized exclusively, clear of the names,
+/// and cleared.
+fn retire(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, slot: usize) -> Facts? {
+    const q = Place { slot, path: List.new() }
+    sauth(d, ls, Mode.Exclusive, Access.Owner(clone_place(q)))?
+    if !nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n) {
+        return None
+    }
+    clear_facts(g, q)
+}
+
+/// `Watch`'s conditions: the anchor authorized for reading, clear of the
+/// names' protections, and both it and the watched place ready.
+fn watch(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, q: Place, fs: [Field]) -> bool {
+    if sauth(d, ls, Mode.Shared, Access.Owner(clone_place(q))) is None {
+        return false
+    }
+    var full = clone_place(q)
+    for x in fs {
+        full.path.push(x)
+    }
+    nclear(Mode.Shared, Src.Loc(clone_place(q)), n) && place_readyb(g, q) && place_readyb(g, full)
+}
+
+fn unw8(p: Program, d: Descriptor, give: Give, ls: Levels, i: usize, nm: Names, g: Facts, w: Why, mut needs: List[Row]) -> bool {
+    if i == ls.len() {
+        return match w {
+            .Return(t) => gives(give, t, g),
+            .View(n, fs) => view_ok(d, n, fs[..]),
+            _ => false,
+        }
+    }
+    // While a view is returned its origins are frozen: no job may touch
+    // a value (`is_view`).
+    const (nm2, g2) = match jobs8(d, ls[i..], w is .View(_, _), ls[i].1[..], nm, g) {
+        .Go(n2, g2) => (n2, g2),
+        .Accept => return true,
+        .Reject => return false,
+    }
+    const rest = ls[i + 1..]
+    const iter = match ls[i].0 {
+        .LOpen(.Iter(h, dest)) => Some((h, dest)),
+        _ => None,
+    }
+    match w {
+        .Fall(q) => need(q, g2, rest, nm2, mut needs),
+        .Again if iter is Some(_) => need(iter.unwrap().0, g2, rest, nm2, mut needs),
+        .Break(t) if iter is Some(_) => {
+            const dest = iter.unwrap().1
+            if dest >= p.receive.len() {
+                return false
+            }
+            const (a, q) = match p.receive[dest] {
+                Some(r) => (clone_access(r.0), r.1),
+                None => return false,
+            }
+            const n2 = nl(nm2)
+            match top_write(d, rest, n2[..], g2, a, t) {
+                Some(g3) => need(q, g3, rest, nm2, mut needs),
+                None => return false,
+            }
+        },
+        _ => return unw8(p, d, give, ls, i + 1, nm2, g2, w, mut needs),
+    }
+    true
+}
+
+/// `GraphRegion.eval5` under the pending layers `ss`.
+fn eval5(p: Program, d: Descriptor, ls: [(Level, List[Job])], ss: Layers, g: Facts, e: Expression) -> (Tree[()], Facts)? {
+    match e {
+        .Atom(a) => atom_in5(d, ls, ss, g, a),
+        .Call(f, args) => {
+            if f >= p.functions.len() {
+                return None
+            }
+            ref callee = p.functions[f].0
+            const tr = match callee.returns {
+                .Owned(t) => clone_ty(t),
+                _ => return None,
+            }
+            var (layer, plans) = sym_reserve3(d, ls, callee, args[..])?
+            if !ready5(d, ls, ss, callee, plans[..], g) {
+                return None
+            }
+            var inner = Layers.new()
+            inner.push(take layer)
+            for l in ss {
+                inner.push(clone_ms(l[..]))
+            }
+            const g2 = args5(p, d, ls, inner, callee, args[..], g)?
+            if !ready5(d, ls, ss, callee, plans[..], g2) {
+                return None
+            }
+            Some((tr, g2))
+        },
+    }
+}
+
+/// `GraphRegion.args5`: the owned arguments, left to right.
+fn args5(p: Program, d: Descriptor, ls: [(Level, List[Job])], ss: Layers, callee: Descriptor, args: [Argument], g0: Facts) -> Facts? {
+    if callee.params.len() != args.len() {
+        return None
+    }
+    var g = clone_facts(g0)
+    for i in 0..args.len() {
+        ref t = callee.params[i].1
+        if !(callee.params[i].0 is .ByTake) {
+            if !(args[i] is .Lend(_)) {
+                return None
+            }
+            continue
+        }
+        const (u, g2) = match args[i] {
+            .TakeExpr(e) => eval5(p, d, ls, ss, g, e)?,
+            .TakeMove(q) => atom_in5(d, ls, ss, g, Atom.Move(clone_place(q)))?,
+            .TakeLiteral(v) => atom_in5(d, ls, ss, g, Atom.Lit(clone_value(v)))?,
+            .Lend(_) => return None,
+        }
+        if !shape_eqb(u, t) {
+            return None
+        }
+        g = g2
+    }
+    Some(g)
+}
+
+/// `GraphIndex.eval8`: a node's own expression.
+fn eval8(p: Program, d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, e: Expression) -> (Tree[()], Facts)? {
+    match e {
+        .Atom(a) => top_atom(d, ls, n, g, a),
+        .Call(_, _) => {
+            var ss = Layers.new()
+            ss.push(clone_ms(n))
+            eval5(p, d, ls, ss, g, e)
+        },
+    }
+}
+
+/// `GraphIndex.sink8`.
+fn sink8(p: Program, d: Descriptor, give: Give, r: Row, k: Sink, t: Tree[()], g: Facts, mut needs: List[Row]) -> bool {
+    match k {
+        .Ignore(q) => need(q, g, r.levels[..], r.names, mut needs),
+        .Store(a, q) => {
+            const n = nl(r.names)
+            match top_write(d, r.levels[..], n[..], g, a, t) {
+                Some(g2) => need(q, g2, r.levels[..], r.names, mut needs),
+                None => return false,
+            }
+        },
+        .Test(y, n) => {
+            if !(t is .Int(_)) {
+                return false
+            }
+            need(y, g, r.levels[..], r.names, mut needs)
+            need(n, g, r.levels[..], r.names, mut needs)
+        },
+        .Give => return unw8(p, d, give, r.levels, 0, r.names, g, Why.Return(clone_ty(t)), mut needs),
+        .Leave => return unw8(p, d, give, r.levels, 0, r.names, g, Why.Break(clone_ty(t)), mut needs),
+        _ => return false,
+    }
+    true
+}
+
+/// The levels of `r` with `l` and its jobs pushed innermost.
+fn pushed(take l: Level, take js: List[Job], rest: [(Level, List[Job])]) -> Levels {
+    var out = Levels.new()
+    out.push((l, js))
+    for x in rest {
+        out.push((clone_level(x.0), clone_jobs(x.1[..])))
+    }
+    out
+}
+
+/// The Eval case of `GraphIndex.node8_ok`; indexing and callbacks are
+/// not ported.
+fn eval_node(p: Program, d: Descriptor, give: Give, r: Row, e: Expression, k: Sink, mut needs: List[Row]) -> bool {
+    match k {
+        .BindView(q) => return match e {
+            .Call(f, args) => view_call8(p, d, r, f, args[..], q, mut needs),
+            _ => false,
+        },
+        .IndexInto(_, _, _) | .IndexMut(_, _, _) | .Carry(_, _, _) => return false,
+        _ => {},
+    }
+    const n = nl(r.names)
+    match eval8(p, d, r.levels[..], n[..], r.facts, e) {
+        Some((t, g2)) => sink8(p, d, give, r, k, t, g2, mut needs),
+        None => false,
+    }
+}
+
+/// The scope cases of `GraphIndex.node8_ok`.
+fn scope_node(d: Descriptor, r: Row, op: Node, mut needs: List[Row]) -> bool {
+    match op {
+        .Open(b, q) => {
+            const ls = pushed(Level.LOpen(clone_boundary(b)), List.new(), r.levels[..])
+            need(q, r.facts, ls[..], r.names, mut needs)
+        },
+        .Borrow(m, a, q) => {
+            const (s, ch) = match sauth(d, r.levels[..], m, a) {
+                Some(x) => x,
+                None => return false,
+            }
+            const n = nl(r.names)
+            if !nclear(m, s, n[..]) || !src_ready(d, r.facts, s) {
+                return false
+            }
+            var fp = List[(Mode, Src)].new()
+            fp.push((m, clone_src(s)))
+            const ls = pushed(Level.LChild(m, s, ch, fp), List.new(), r.levels[..])
+            need(q, r.facts, ls[..], r.names, mut needs)
+        },
+        .EndChild(q) => {
+            if r.levels.is_empty() || !(r.levels[0].0 is .LChild(_, _, _, _)) || !r.levels[0].1.is_empty() {
+                return false
+            }
+            const ls = pushed(Level.LHidden, List.new(), r.levels[1..])
+            need(q, r.facts, ls[..], r.names, mut needs)
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// The work cases of `GraphIndex.node8_ok`.
+fn work_node(p: Program, d: Descriptor, give: Give, r: Row, op: Node, mut needs: List[Row]) -> bool {
+    match op {
+        .Declare(_, q) | .Defer(_, q) => {
+            if r.levels.is_empty() {
+                return false
+            }
+            var js = match op {
+                .Declare(slot2, _) => declare(slot2, r.levels[0].1[..]),
+                .Defer(body, _) => {
+                    for j in body {
+                        if j is .RetireLocal(_) {
+                            return false
+                        }
+                    }
+                    var all = clone_jobs(body[..])
+                    for j in r.levels[0].1 {
+                        all.push(clone_job(j))
+                    }
+                    all
+                },
+                _ => return false,
+            }
+            const ls = pushed(clone_level(r.levels[0].0), take js, r.levels[1..])
+            need(q, r.facts, ls[..], r.names, mut needs)
+        },
+        .Perform(a, q) => {
+            if a is .RetireLocal(_) {
+                return false
+            }
+            var one = List[Job].new()
+            one.push(clone_job(a))
+            match jobs8(d, r.levels[..], false, one[..], r.names, r.facts) {
+                .Go(n2, g2) => need(q, g2, r.levels[..], n2, mut needs),
+                .Accept => {},
+                .Reject => return false,
+            }
+        },
+        .FallTo(q) => return unw8(p, d, give, r.levels, 0, r.names, r.facts, Why.Fall(q), mut needs),
+        .Continue => return unw8(p, d, give, r.levels, 0, r.names, r.facts, Why.Again, mut needs),
+        .ReturnView(n, fs) => {
+            return view_ok(d, n, fs[..]) && unw8(p, d, give, r.levels, 0, r.names, r.facts, Why.View(n, clone_path(fs)), mut needs)
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// `GraphIndex.node8_ok` of row `r` of function `d`, except that the
+/// successor rows it requires are added to `needs`.
+pub fn node8(p: Program, d: Descriptor, give: Give, r: Row, mut needs: List[Row]) -> bool {
+    if !wflb(d, r.levels[..]) || r.pc >= p.code.len() {
+        return false
+    }
+    ref op = p.code[r.pc]
+    match op {
+        .Eval(e, k) => eval_node(p, d, give, r, e, k, mut needs),
+        .Open(_, _) | .Borrow(_, _, _) | .EndChild(_) => scope_node(d, r, op, mut needs),
+        _ => work_node(p, d, give, r, op, mut needs),
+    }
+}
+
+/// `GraphIndex.view_call8`: a call whose view result is bound at `q`.
+/// Every selection the callee may make needs a row at `q` whose innermost
+/// level is the view, with all of its origins as its footprint.
+fn view_call8(p: Program, d: Descriptor, r: Row, f: usize, args: [Argument], q: usize, mut needs: List[Row]) -> bool {
+    if f >= p.functions.len() {
+        return false
+    }
+    ref callee = p.functions[f].0
+    if !(callee.returns is .View(_, _, _)) || !valid_originb(callee.params[..], callee.returns) {
+        return false
+    }
+    const (layer, plans) = match sym_reserve3(d, r.levels[..], callee, args) {
+        Some(x) => x,
+        None => return false,
+    }
+    const n = nl(r.names)
+    var outer = Layers.new()
+    outer.push(clone_ms(n[..]))
+    if !ready5(d, r.levels[..], outer, callee, plans[..], r.facts) {
+        return false
+    }
+    var inner = Layers.new()
+    inner.push(take layer)
+    inner.push(clone_ms(n[..]))
+    const g2 = match args5(p, d, r.levels[..], inner, callee, args, r.facts) {
+        Some(g2) => g2,
+        None => return false,
+    }
+    ready5(d, r.levels[..], outer, callee, plans[..], g2) && view_cont8(callee, plans[..], r, g2, q, mut needs)
+}
+
+/// `GraphIndex.view_cont8`.
+fn view_cont8(callee: Descriptor, plans: [Plan?], r: Row, g: Facts, q: usize, mut needs: List[Row]) -> bool {
+    match callee.returns {
+        .View(m, t, o) => view_sel(callee, m, t, o, plans, r, g, q, mut needs),
+        .Owned(_) => false,
+    }
+}
+
+fn view_sel(callee: Descriptor, m: Mode, t: Tree[()], o: Origins, plans: [Plan?], r: Row, g: Facts, q: usize, mut needs: List[Row]) -> bool {
+    const ns = origin_indices(callee.params[..], o)
+    var fp = List[(Mode, Src)].new()
+    for n in ns {
+        if n >= plans.len() || n >= callee.params.len() {
+            return false
+        }
+        match plans[n] {
+            Some(pl) => fp.push((m, clone_src(pl.1))),
+            None => return false,
+        }
+    }
+    for n in ns {
+        match plans[n] {
+            Some(pl) => {
+                for fs in paths_of(callee.params[n].1) {
+                    if selectorb(callee.params[..], m, t, o, n, fs[..]) {
+                        const l = Level.LChild(m, sext(pl.1, fs[..]), clone_chain(pl.2), clone_ms(fp[..]))
+                        const ls = pushed(take l, List.new(), r.levels[..])
+                        need(q, clone_facts(g), ls[..], r.names, mut needs)
+                    }
+                }
+            },
+            None => return false,
+        }
+    }
+    true
+}

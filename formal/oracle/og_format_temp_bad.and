@@ -1,0 +1,18 @@
+// `andlang og` lowers this into formal/theories/OgFormatTempBad.v: a format
+// part lends `s` `mut` while the name `n`, printed later, views it. The
+// candidate and Rocq's validate10 reject the `mut` lend.
+fn bump(mut s: String) -> String {
+    s.push_str("c")
+    "done".to_string()
+}
+
+fn show(text: str) -> i64 {
+    text.len() as! i64
+}
+
+fn main() {
+    var s = "ab".to_string()
+    const n = s.as_str()
+    const k = show("{bump(mut s)}".as_str())
+    println("{n} {k}")
+}

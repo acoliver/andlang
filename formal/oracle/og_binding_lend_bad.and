@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgBindingLendBad.v: `x` is
+// lent `mut` while `s`, bound to its payload, is lent again later. The
+// candidate and Rocq's validate10 reject the `mut` lend.
+fn width(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn wipe(mut s: String?) {
+    s = None
+}
+
+fn main() {
+    var x: String? = Some("ab".to_string())
+    if x is Some(s) {
+        const n = width(s)
+        wipe(mut x)
+        println("{n} {width(s)}")
+    }
+}

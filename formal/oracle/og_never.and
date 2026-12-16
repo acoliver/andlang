@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgNever.v: a function that
+// never returns, called as a statement and as a `match` arm's value; each
+// call ends its path as a panic does. The candidate and Rocq's validate10
+// accept it.
+fn fail(code: i64) -> Never {
+    println("failing with {code}")
+    panic("failed with {code}")
+}
+
+fn check(n: i64) -> i64 {
+    if n < 0 {
+        fail(2)
+    }
+    n + 1
+}
+
+fn pick(n: i64) -> i64 {
+    match n {
+        0 => 10,
+        1 => 11,
+        _ => fail(3),
+    }
+}
+
+fn main() {
+    println("{check(4)} {pick(1)}")
+}

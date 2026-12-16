@@ -1,0 +1,55 @@
+// og_never: calls of functions that never return (type `Never`) in the
+// ownership graph. A call whose callee's own signature returns `Never`
+// ends its path as a panic does (`Raise`); the function itself is checked
+// as returning a unit, and its graph must show no path that returns.
+
+import self.ir.{Expr, ExprKind}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals}
+import self.og_graph.{Node, Sink, Job}
+
+/// After the call `e` of type `Never`: its path ends as a panic's does.
+/// The callee's own signature must return `Never`, so that `lower_fn`
+/// has checked no path through it returns (or it is a library function
+/// declared so, a premise); a trait method's call takes its type from
+/// the trait (#219), so an implementation that returns is refused.
+pub fn never_call(g: Globals, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, _) if g.sigs[callee as usize].ret is .Never => {},
+        _ => return Err("a `Never` value from a call whose callee may return".to_string()),
+    }
+    const at = code.len() + 1
+    code.push(Node.Perform(Job.Raise, at))
+    Ok(true)
+}
+
+/// Refused if a node of a function's graph returns from it: the function
+/// is declared `-> Never`, and its callers end their paths at its calls.
+pub fn never_returns(code: [Node]) -> Result[(), String] {
+    for n in code {
+        if gives(n) {
+            return Err("a function returning `Never` with a path that returns".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// Whether node `n` returns from its function.
+fn gives(n: Node) -> bool {
+    match n {
+        .Eval(_, s) | .ReadMut(_, s) | .ReadNamed(_, s) | .ApplyCallback(_, s) => sink_gives(s),
+        .PassCallback(_, _, _, _, _, s) => sink_gives(s),
+        .ReturnView(_, _) => true,
+        _ => false,
+    }
+}
+
+fn sink_gives(s: Sink) -> bool {
+    match s {
+        .Give => true,
+        .Carry(_, _, inner) => sink_gives(inner.get()),
+        _ => false,
+    }
+}

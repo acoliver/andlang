@@ -1,0 +1,110 @@
+// Returns in the ownership graph lowering (og_lower): the value a
+// function gives back, through a temporary when it branches, with every
+// shared name ended first.
+import self.core_place.{place_in}
+import self.ir.{Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Job, Place as GPlace}
+import self.og_types.{shape}
+import self.og_live.{is_name, has, block_uses}
+import self.og_flow.{Dest, deliver}
+import self.og_match.{view_names}
+import self.og_closure.{closure_names}
+import self.og_views.{bare, fresh}
+import self.og_lower.{Fn, expr}
+
+/// Returns the value of `e`, a block's value or `return`. Unless it is a
+/// literal or a place, it is delivered to a temporary of its own, which
+/// is moved out and returned once the names have ended (`end_all`).
+pub fn give_value(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    const inner = match x.kind {
+        .Return(Some(r)) => r,
+        _ => e,
+    }
+    // Only a literal or a place read runs no code that a name might
+    // still protect against: anything else is computed first, while the
+    // names are live, and its value returned after they end.
+    ref y = b.exprs.get(inner)
+    const direct = match y.kind {
+        .Int(_) | .Bool(_) | .Unit | .Local(_) | .Return(None) => true,
+        // A field of a call's view (og_frozen.view_read) runs the call.
+        .Field(_, _) => place_in(b, inner) is Some(_),
+        _ => false,
+    }
+    if direct {
+        const value = returned(g, src, mut f, b, e)?
+        bare(mut f, mut code)?
+        end_all(f, b, mut code)
+        code.push(Node.Eval(value, Sink.Give))
+        return Ok(())
+    }
+    const t = fresh(mut f, shape(g, src, y.ty)?)
+    const at = code.len()
+    code.push(Node.Declare(t, at + 1))
+    const slot = GPlace { slot: t, path: List.new() }
+    if deliver(g, src, mut f, b, Dest.Store(Access.Owner(slot), true), inner, mut code)? {
+        return Ok(())
+    }
+    bare(mut f, mut code)?
+    end_all(f, b, mut code)
+    code.push(Node.Eval(Expression.Atom(Atom.Move(GPlace { slot: t, path: List.new() })), Sink.Give))
+    Ok(())
+}
+
+/// Ends every shared name before the function returns: nothing after
+/// reads them, and the values the return computes lend the places they
+/// view themselves (a name is only ever touched, before). Otherwise a
+/// name of a branch not taken would still watch a local the return
+/// retires. `Last` of a name already ended does nothing; an exclusive
+/// closure name is left, as ending one twice is wrong, and so is a name
+/// a `defer` may still touch.
+pub fn end_all(f: Fn, b: Body, mut code: List[Node]) {
+    var deferred = List[u32].new()
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Defer(d) {
+                block_uses(b, d, mut deferred)
+            }
+        }
+    }
+    var ns = List[usize].new()
+    for k in 0..b.locals.len() {
+        const u = k as! u32
+        if has(deferred[..], u) {
+            continue
+        }
+        // A view list's names are its leaves in `f.views` too.
+        match view_names(f, u) {
+            Some(vs) => for n in vs {
+                ns.push(n)
+            },
+            None => if is_name(b, u) { ns.push(k) },
+        }
+        if closure_names(f, u) is Some(cs) {
+            for c in cs {
+                if !c.1 {
+                    ns.push(c.0)
+                }
+            }
+        }
+    }
+    for n in f.iters {
+        ns.push(n)
+    }
+    for n in ns {
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Last(n), next))
+    }
+}
+
+/// The value a function returns from `e`, a block's value or `return`.
+pub fn returned(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Expression, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Return(Some(r)) => expr(g, src, mut f, b, r, true),
+        .Return(None) => Ok(Expression.Atom(Atom.Lit(Tree.Unit(0)))),
+        _ => expr(g, src, mut f, b, e, true),
+    }
+}

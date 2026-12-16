@@ -1,0 +1,14 @@
+// `andlang og` lowers this into formal/theories/OgFormatCallBad.v: a format
+// string calls `bump(mut name)` while `w` views `name`. The candidate and
+// Rocq's validate10 reject the call.
+fn bump(mut s: String) -> i64 {
+    s.push_str("!")
+    1
+}
+
+fn main() {
+    var name = "ann".to_string()
+    const w = name.as_str()
+    const msg = "{bump(mut name)} {w}"
+    println(msg)
+}

@@ -1,0 +1,11 @@
+// `andlang og` lowers this into formal/theories/OgClosureLoopBad.v: the
+// closure `f` still reads `s` on the next iteration, so changing `s` in the
+// loop is rejected (OgRejected.v pins the node).
+fn main() {
+    var s = "abc".to_string()
+    const f = () => s.len()
+    while s.len() < 5 {
+        println("{f()}")
+        s.push_str("d") // conflict: f, called again, still borrows s
+    }
+}

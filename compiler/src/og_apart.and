@@ -1,0 +1,292 @@
+// The ownership graph: whether a value an argument computes may be
+// computed before the node's earlier `mut` lends (`hoist_ok`), as
+// nothing it runs could reach them (`apart`).
+
+import self.ir.{Expr, Block, CallArg, Place}
+import self.finish_body.{children}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Access}
+import self.og_types.{is_view}
+import self.og_live.{is_name}
+import self.og_frozen.{slot_of, alias_of, deref_addr}
+import self.og_lower.{Fn}
+import self.og_values.{literal_only}
+import self.og_viewlist.{is_view_list}
+import self.og_views.{name_source, copied_value}
+
+/// Whether `e`, a scalar place lent at position `upto` after a `mut`
+/// argument, may be copied before the node and the copy lent (a copy
+/// passed by borrow is observably passed by value, [own.param]): every
+/// earlier argument is lent, and each `mut` one is either a `mut self`
+/// receiver, whose exclusive borrow begins after the arguments are
+/// evaluated (two-phase, [own.excl]), or apart from `e`.
+pub fn copy_hoist(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, e: Id[Expr], args: [CallArg], upto: usize) -> bool {
+    // A scalar: an array is lent by address, and so is any argument of a
+    // call whose result holds a borrow, so its storage matters. A scoped
+    // result is refused, which covers that and more (`str`, `Fn`).
+    ref x = b.exprs.get(e)
+    const scalar = x.ty is .Int(_) || x.ty is .Bool || x.ty is .Char || x.ty is .Float(_)
+    if f.nest != 1 || !scalar || !copied_value(g, src, b, e) || g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+        return false
+    }
+    var any = false
+    for i in 0..upto {
+        match args[i] {
+            .Take(_) | .MutView(_, _, _) => return false,
+            .Mut(_, _) => {
+                any = true
+                const receiver = i == 0 && g.sigs[callee as usize].params[0].name.as_str() == "self"
+                if !receiver && !apart(g, src, f, b, e, args[i]) {
+                    return false
+                }
+            },
+            // A literal, text or not, or a named place; a computed value
+            // is held instead.
+            .Borrow(x) => {
+                ref xx = b.exprs.get(x)
+                if place_in(b, x) is None && !literal_only(b, x) && !(xx.kind is .Str(_)) {
+                    return false
+                }
+            },
+        }
+    }
+    any
+}
+
+/// Whether value `e` may be computed before the call although an earlier
+/// argument, `first`, lends a place `mut`: whatever it runs names no
+/// local `first` lends, and no view, name, reference, closure or pattern
+/// binding through which it could reach that place, and it contains no
+/// block. The `mut` lend protects that place alone, so computing the
+/// value before it or after it is the same.
+pub fn apart(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], first: CallArg) -> bool {
+    apart_but(g, src, f, b, e, arg_root(b, first), false)
+}
+
+/// `apart`, for the local `root` of a `mut` argument; when `read` is
+/// true, `e` may name `root` itself, which the caller has checked `e`
+/// only reads (`receiver_first`).
+fn apart_but(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], root: u32?, read: bool) -> bool {
+    var ls = List[u32].new()
+    if !reach(b, e, mut ls) {
+        return false
+    }
+    for u in ls {
+        if root is Some(r) {
+            if r == u {
+                if read {
+                    continue
+                }
+                return false
+            }
+        }
+        ref l = b.locals[u as usize]
+        // A view held by a local might view the `mut` argument; a
+        // parameter's view is of the caller's place, disjoint from every
+        // local and, being shared, from any exclusive parameter grant.
+        const viewing = l.ty is .Str || l.ty is .Ref(_) || l.ty is .Slice(_)
+        const param = l.kind is .Param(_)
+        // A frozen local views only what cannot change during the call,
+        // or a place its loop's name protects through the whole body
+        // (og_frozen, og_foreach); reading it early reads the same value.
+        if slot_of(f.frozen, u) is Some(_) {
+            continue
+        }
+        // A pattern binding that owns its value (a copy, or one moved
+        // into its own slot) is a local like any other (og_types.is_view).
+        if (l.pattern && is_view(g, src, b, u)) || l.kind is .Ref(_) || l.ty is .Fn(_) || (viewing && !param) || is_view_list(g, l.ty) {
+            if !(root is Some(r) && views_apart(f, b, u, r)) || l.ty is .Fn(_) || is_view_list(g, l.ty) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Whether `e`, a computed value lent after a `mut self` receiver and
+/// only shared arguments, may be computed before the call: the
+/// receiver's exclusive borrow begins after the arguments are evaluated
+/// (two-phase, [own.excl], as in `v.push(v.len())`). The shared
+/// arguments before `e` are held as child loans while it is computed
+/// (og_lower.call). `e` may read the receiver's local, but not lend it
+/// `mut`, move it or take its address `mut`, and is otherwise apart from
+/// it; the call's result must not borrow.
+pub fn receiver_first(g: Globals, src: Sources, f: Fn, b: Body, callee: u32, e: Id[Expr], args: [CallArg], upto: usize) -> bool {
+    if upto == 0 || !(args[0] is .Mut(_, _)) || !g.has_self(callee) || g.is_scoped_in(src, g.sigs[callee as usize].ret) {
+        return false
+    }
+    for i in 1..upto {
+        if !(args[i] is .Borrow(_)) {
+            return false
+        }
+    }
+    const root = match arg_root(b, args[0]) {
+        Some(r) => r,
+        None => return false,
+    }
+    reads_only(b, e, root) && apart_but(g, src, f, b, e, Some(root), true)
+}
+
+/// Whether nothing `e` runs lends local `r` `mut`, moves it or passes it
+/// to a `take` parameter, takes its address `mut` or runs a closure.
+fn reads_only(b: Body, e: Id[Expr], r: u32) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Take(p) | .Move(p) | .AddrOf(p, true) => if place_root(p) == Some(r) {
+            return false
+        },
+        .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => {
+            for a in args {
+                match a {
+                    .Mut(p, _) | .MutView(_, p, _) => if place_root(p) == Some(r) {
+                        return false
+                    },
+                    // A `take` parameter consumes its argument, which may be
+                    // an ordinary place (a `take self` receiver).
+                    .Take(_) => if arg_root(b, a) == Some(r) {
+                        return false
+                    },
+                    _ => {},
+                }
+            }
+        },
+        .Closure(_, _, _, _, _) | .CallValue(_, _) => return false,
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    if !blocks.is_empty() {
+        return false
+    }
+    for k in kids {
+        if !reads_only(b, k, r) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `e`, an argument at position `upto`, may be computed before the
+/// node's lends: no earlier argument is owned, and nothing `e` runs could
+/// reach the local of an earlier `mut` argument (`apart`), nor, when
+/// `all`, of an earlier shared one, which must name its place (otherwise
+/// it is held as a child loan while `e` is computed).
+pub fn hoist_ok(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], args: [CallArg], upto: usize, all: bool) -> bool {
+    var any = false
+    for i in 0..upto {
+        match args[i] {
+            .Take(_) | .MutView(_, _, _) => return false,
+            .Mut(_, _) => {
+                any = true
+                if !apart(g, src, f, b, e, args[i]) {
+                    return false
+                }
+            },
+            // `apart` compares against the argument's root place; a lend
+            // with none of its own (`s.as_str()`, a slice) protects a place
+            // it cannot name, so it stops the hoist.
+            .Borrow(x) => if all && (place_in(b, x) is None || !apart(g, src, f, b, e, args[i])) {
+                return false
+            },
+        }
+    }
+    any
+}
+
+/// Whether the binding or `str` name `u` views a place disjoint from
+/// local `r`'s: a part of another owned local or of a temporary, or of a
+/// parameter other than `r` (an exclusive parameter grant is disjoint
+/// from every other parameter). Not a frozen slot, which stands for what
+/// it views.
+fn views_apart(f: Fn, b: Body, u: u32, r: u32) -> bool {
+    var anchor: Access? = None
+    if alias_of(f, u) is Some((a, _)) {
+        anchor = Some(a)
+    } else if is_name(b, u) {
+        anchor = name_source(f, u)
+    }
+    match anchor {
+        Some(.Owner(gp)) => {
+            if gp.slot == r as usize {
+                return false
+            }
+            for z in f.frozen {
+                if z.slot == gp.slot {
+                    return false
+                }
+            }
+            for z in f.elems {
+                if z.slot == gp.slot {
+                    return false
+                }
+            }
+            true
+        },
+        Some(.Via(n, _)) => n != r as usize,
+        None => false,
+    }
+}
+
+/// Collects the locals `e` names, as values, moved places or places lent
+/// `mut` to calls in it; false if it holds a block or a closure call.
+fn reach(b: Body, e: Id[Expr], mut ls: List[u32]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => ls.push(u),
+        .Take(p) | .Move(p) | .AddrOf(p, _) => if place_root(p) is Some(u) {
+            ls.push(u)
+        },
+        .Call(_, args) | .Intrinsic(_, args) | .GenericCall(_, _, args) => {
+            for a in args {
+                if arg_root(b, a) is Some(u) {
+                    ls.push(u)
+                }
+            }
+        },
+        .CallValue(_, _) => return false,
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    if !blocks.is_empty() {
+        return false
+    }
+    for k in kids {
+        if !reach(b, k, mut ls) {
+            return false
+        }
+    }
+    true
+}
+
+/// The local whose place argument `a` lends or moves, if it is one.
+pub fn arg_root(b: Body, a: CallArg) -> u32? {
+    match a {
+        .Mut(p, _) | .MutView(_, p, _) => place_root(p),
+        .Borrow(e) | .Take(e) => {
+            ref y = b.exprs.get(e)
+            if y.kind is .Take(q) {
+                place_root(q)
+            } else if y.kind is .AddrOf(q, false) {
+                place_root(q)
+            } else if place_in(b, e) is Some(q) {
+                place_root(q)
+            } else if deref_addr(b, e) is Some(q) {
+                place_root(q)
+            } else {
+                None
+            }
+        },
+    }
+}
+
+pub fn place_root(p: Place) -> u32? {
+    match p.root {
+        .Local(l) => Some(l),
+        _ => None,
+    }
+}

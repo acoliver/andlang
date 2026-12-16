@@ -1,0 +1,26 @@
+// `andlang og` lowers this into formal/theories/OgBindingValue.v: `is` tests
+// that bind, alone or in `&&` chains, used as `bool` values (returned,
+// stored, assigned), each lowered as an `if` with literal outcomes. The
+// candidate and Rocq's validate10 accept it.
+enum Root { Local(i64), Static(i64) }
+
+enum Item { Name(String), Num(i64) }
+
+fn root_eq(a: Root, b: Root) -> bool {
+    match a {
+        .Local(x) => b is .Local(y) && x == y,
+        .Static(x) => b is .Static(y) && x == y,
+    }
+}
+
+fn named(it: Item) -> bool {
+    it is .Name(s) && s.len() > 0
+}
+
+fn main() {
+    var it = Item.Name("ab".to_string())
+    var ok = root_eq(Root.Local(1), Root.Local(1))
+    ok = ok && named(it)
+    const has = it is .Name(s) && s.len() == 2
+    println("{ok} {has}")
+}

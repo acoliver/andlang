@@ -1,0 +1,29 @@
+// `andlang og` lowers this into formal/theories/OgDestructure.v:
+// destructuring statements of a call's result, of a moved parameter and
+// of a `take`, each binding copied or moved into a local of its own. The
+// candidate and Rocq's validate10 accept it.
+copy struct Wide { v: i64 }
+
+struct Named { name: String, n: i64 }
+
+fn widest(s: i64) -> (Wide, Wide) {
+    (Wide { v: 0 - s }, Wide { v: s })
+}
+
+fn lossless(s: i64, t: i64) -> bool {
+    const (lo, hi) = widest(s)
+    const (tlo, thi) = widest(t)
+    tlo.v <= lo.v && hi.v <= thi.v
+}
+
+fn split(take x: Named) -> i64 {
+    const Named { name, n } = x
+    const k = name.len() as! i64
+    k + n
+}
+
+fn main() {
+    var pair = ("ab".to_string(), 3)
+    const (s, k) = take pair
+    println("{lossless(2, 5)} {split(Named { name: s, n: k })}")
+}

@@ -1,0 +1,232 @@
+// `if a && b && ... { t } else { e }` where some conjunct is an `is`
+// test that binds, in the ownership graph lowering (og_flow): the
+// bindings are in scope in the later conjuncts and in `t`. Each conjunct
+// is tested in turn, only if the earlier ones held. A binding conjunct
+// opens a region of its own after its test and binds its pattern there;
+// a later conjunct that fails ends the bindings and leaves each open
+// region in turn before going to `e`, and `t` leaves them the same way
+// before the join.
+import self.ir.{Expr, Block}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Access, Boundary, Place as GPlace}
+import self.og_lower.{Fn, expr}
+import self.og_live.{expr_uses, block_uses}
+import self.og_flow.{Dest, inner_block, temp_scrutinee, clone_dest, settle}
+import self.og_logic.{effectful_logic, logic_temp}
+import self.og_match.{Binding, is_test, bind_pattern, end_pattern, end_unused, binds, copied_scrutinee}
+
+/// Whether `c` is a chain of `&&` with a conjunct that is an `is` test
+/// that binds (a single such test is if_stmt's own case).
+pub fn bound_chain(b: Body, c: Id[Expr]) -> bool {
+    ref x = b.exprs.get(c)
+    if !(x.kind is .Binary(.And, _, _)) {
+        return false
+    }
+    var cs = List[Id[Expr]].new()
+    conjuncts(b, c, mut cs)
+    for k in cs {
+        if binding_is(b, k) {
+            return true
+        }
+    }
+    false
+}
+
+fn binding_is(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(_, pat, _) => binds(pat),
+        _ => false,
+    }
+}
+
+fn conjuncts(b: Body, e: Id[Expr], mut out: List[Id[Expr]]) {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(.And, l, r) => {
+            conjuncts(b, l, mut out)
+            conjuncts(b, r, mut out)
+        },
+        _ => out.push(e),
+    }
+}
+
+/// Where a chain goes when it holds or fails: a block, or (for a chain
+/// used as a `bool` value) a literal.
+pub enum Outcome {
+    Run(Id[Block]),
+    Value(bool),
+}
+
+/// Whether `e`, used as a value, binds: an `is` test that binds, or a
+/// chain with one (bound_chain).
+pub fn bound_value(b: Body, e: Id[Expr]) -> bool {
+    binding_is(b, e) || bound_chain(b, e)
+}
+
+/// A binding test or chain `c` used as a `bool` value sent to `d`, as
+/// `if c { true } else { false }`.
+pub fn chain_value(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    var keep = List[u32].new()
+    expr_uses(b, c, mut keep)
+    const _ = chain(g, src, mut f, b, c, Outcome.Value(true), Some(Outcome.Value(false)), keep, take d, mut code)?
+    Ok(())
+}
+
+/// Lowers `if c { t } else { els }` for a chain `c` (bound_chain).
+pub fn chain_if(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    const keep = chain_uses(b, c, t, els)
+    const no = match els {
+        Some(e) => Some(Outcome.Run(e)),
+        None => None,
+    }
+    chain(g, src, mut f, b, c, Outcome.Run(t), no, keep, take d, mut code)
+}
+
+/// Sends outcome `o`, then falls on: the PC of its final `FallTo`, or
+/// None if every path returned.
+fn outcome(g: Globals, src: Sources, mut f: Fn, b: Body, o: Outcome, take d: Dest, mut code: List[Node]) -> Result[usize?, String] {
+    match o {
+        .Run(blk) => inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code),
+        .Value(v) => {
+            // A region of its own, as a block's, for the `FallTo` to leave.
+            const first = code.len() + 1
+            code.push(Node.Open(Boundary.Block, first))
+            match take d {
+                .Drop => {},
+                .Store(a, _) => {
+                    const next = code.len() + 1
+                    code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Int(if v { 1 } else { 0 }))), Sink.Store(take a, next)))
+                },
+                .Name(_, _) | .Ret => return Err("a `bool` bound to a `str` name or returned as a view".to_string()),
+            }
+            const at = code.len()
+            code.push(Node.FallTo(at + 1))
+            Ok(Some(at))
+        },
+    }
+}
+
+/// Whether neither outcome falls to the node after it.
+fn chain(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Outcome, els: Outcome?, keep: List[u32], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    if els is None && !(d is .Drop) {
+        return Err("an `if` value without `else`".to_string())
+    }
+    var cs = List[Id[Expr]].new()
+    conjuncts(b, c, mut cs)
+    var opened = List[Id[Expr]].new()
+    var tests = List[(usize, usize, Expression)].new()
+    for k in cs {
+        // A conjunct that leaves on every path would leave the earlier
+        // tests' nodes unpatched.
+        var test = match conjunct(g, src, mut f, b, k, keep[..], mut code)? {
+            Some(x) => x,
+            None => return Err("an `if` condition chain with a conjunct that never completes".to_string()),
+        }
+        test = settle(mut f, take test, mut code)?
+        const at = code.len()
+        code.push(Node.Continue)
+        tests.push((at, opened.len(), take test))
+        if binding_is(b, k) {
+            const open = code.len()
+            code.push(Node.Open(Boundary.Block, open + 1))
+            bind_pattern(g, src, mut f, b, Binding.Is(k), mut code)?
+            opened.push(k)
+        }
+    }
+    end_unopened(g, b, f, t, opened[..], mut code)
+    const then_end = outcome(g, src, mut f, b, t, clone_dest(d), mut code)?
+    if then_end is Some(e) {
+        code[e] = Node.FallTo(code.len())
+    }
+    const last = leave(g, b, f, opened[..], mut code)
+    // Failure at depth n enters the chain of stubs at its level n.
+    var stubs = List[usize].new()
+    var n = opened.len()
+    while n > 0 {
+        stubs.push(code.len())
+        end_pattern(g, b, f, Binding.Is(opened[n - 1]), mut code)
+        const at = code.len()
+        code.push(Node.FallTo(at + 1))
+        n -= 1
+    }
+    const no = code.len()
+    var else_left = false
+    if els is Some(e) {
+        else_left = outcome(g, src, mut f, b, e, take d, mut code)? is None
+    }
+    const join = code.len()
+    if last is Some(k) {
+        code[k] = Node.FallTo(join)
+    }
+    while !tests.is_empty() {
+        const (at, depth, test) = tests.remove(0)
+        const fail = if depth == 0 { no } else { stubs[opened.len() - depth] }
+        code[at] = Node.Eval(test, Sink.Test(at + 1, fail))
+    }
+    Ok(then_end is None && else_left)
+}
+
+/// Ends the names of each binding of the chain's `is` tests `opened`
+/// that the `then` code `t` never uses, where that code starts.
+fn end_unopened(g: Globals, b: Body, f: Fn, t: Outcome, opened: [Id[Expr]], mut code: List[Node]) {
+    var used = List[u32].new()
+    if t is .Run(blk) {
+        block_uses(b, blk, mut used)
+    }
+    for k in opened {
+        end_unused(g, b, f, Binding.Is(k), used[..], mut code)
+    }
+}
+
+/// Every name the condition or either block uses.
+fn chain_uses(b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?) -> List[u32] {
+    var keep = List[u32].new()
+    block_uses(b, t, mut keep)
+    if els is Some(x) {
+        block_uses(b, x, mut keep)
+    }
+    expr_uses(b, c, mut keep)
+    keep
+}
+
+/// One conjunct's test expression, after any work it needs: None if
+/// every path returned.
+fn conjunct(g: Globals, src: Sources, mut f: Fn, b: Body, k: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Expression?, String] {
+    ref x = b.exprs.get(k)
+    if x.kind is .Is(s, pat, moves) {
+        if binds(pat) {
+            if moves {
+                return Err("an `is` test that moves its scrutinee".to_string())
+            }
+            if place_in(b, s) is None || copied_scrutinee(g, src, f, b, s) {
+                const _ = temp_scrutinee(g, src, mut f, b, s, keep, mut code)?
+            }
+            return Ok(Some(is_test(g, src, mut f, b, s, pat)?))
+        }
+    }
+    if effectful_logic(b, k) {
+        return match logic_temp(g, src, mut f, b, k, keep, mut code)? {
+            Some(t) => Ok(Some(Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() }))))),
+            None => Ok(None),
+        }
+    }
+    Ok(Some(expr(g, src, mut f, b, k, true)?))
+}
+
+/// After `t`: ends each binding region's names and leaves it, innermost
+/// first. The last exit's index, to be pointed at the join.
+fn leave(g: Globals, b: Body, f: Fn, opened: [Id[Expr]], mut code: List[Node]) -> usize? {
+    var last: usize? = None
+    var n = opened.len()
+    while n > 0 {
+        end_pattern(g, b, f, Binding.Is(opened[n - 1]), mut code)
+        const at = code.len()
+        code.push(Node.FallTo(at + 1))
+        last = Some(at)
+        n -= 1
+    }
+    last
+}
