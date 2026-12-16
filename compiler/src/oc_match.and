@@ -10,7 +10,7 @@
 // alias of the part, which a name watches while the binding is used
 // (`Use`, oc_live), so the part cannot be written, moved or lent `mut`
 // meanwhile. An alias is only read: anything else through it is refused
-// (og_types.access refuses the binding as a place of its own).
+// (oc_build.place_access refuses the binding as a place of its own).
 //
 // The graph keeps no tags, so both outcomes of every test are explored.
 // The last arm is not tested: the source checked that the arms cover
@@ -26,12 +26,12 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
-import self.og_types.{shape, project, is_view}
+import self.og_types.{shape, project}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, clone_dest}
-import self.oc_cond.{branch_on, either, chained}
+import self.oc_cond.{branch_on, either, chained, keeps}
 import self.oc_pat.{test, commit, refutable}
 import self.oc_view.{is_name}
 import self.oc_slice.{slice_access}
@@ -42,6 +42,9 @@ import self.oc_elem.{collapsed, leaf_copy}
 pub copy enum Source {
     /// A temporary the match owns: parts are moved out.
     Owned,
+    /// Transfer the non-copy parts after a successful guard. Copies
+    /// already have their slots, initialized before the guard.
+    Transfer,
     /// An owned place: parts are borrowed under a watching name.
     Watched,
     /// A part of a parameter the caller lent shared: borrowed as is.
@@ -79,14 +82,27 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
     for k in 0..arms.len() {
         ref arm = arms[k]
         const last = k + 1 == arms.len()
+        // Failing a test tries the next alternative; failing a guard
+        // skips the rest of this source arm, preserving the guard's effects.
+        const guard = match arm.guard {
+            Some(e) => Some((e, label(mut cx))),
+            None => None,
+        }
         // Alternatives that bind are an arm each, binding its own parts.
         if arm.pat is .Or(alts) && binds(arm.pat) {
+            // Owned alternatives need the selected path for cleanup.
+            if how is .Owned && keeps(g, src, b, arm.pat) {
+                return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
+            }
             for j in 0..alts.len() {
                 const end = last && j + 1 == alts.len()
-                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], arm.guard, arm.body, end, clone_dest(dest), after)?
+                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after)?
             }
         } else {
-            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, arm.guard, arm.body, last, clone_dest(dest), after)?
+            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after)?
+        }
+        if guard is Some((_, next)) {
+            synth(mut cx, Op.Label(next))
         }
     }
     synth(mut cx, Op.Label(after))
@@ -94,7 +110,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
 }
 
 /// One arm of a `match`: its test, unless it is the last, then its region.
-fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, pat: Pat, guard: Id[Expr]?, body: Id[Expr], last: bool, take dest: Dest, after: usize) -> Result[(), String] {
+fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, pat: Pat, guard: (Id[Expr], usize)?, body: Id[Expr], last: bool, take dest: Dest, after: usize) -> Result[(), String] {
     if last && guard is Some(_) {
         return Err("oc: a guard on the last `match` arm (not yet)".to_string())
     }
@@ -114,11 +130,7 @@ fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Sou
         synth(mut cx, Op.Label(yes))
         no = Some(n)
     }
-    const gd = match guard {
-        Some(e) => Some((e, no.unwrap())),
-        None => None,
-    }
-    commit_region(g, src, b, mut cx, base, how, pat, gd, Body2.Value(body), take dest, after)?
+    commit_region(g, src, b, mut cx, base, how, pat, guard, Body2.Value(body), take dest, after)?
     if no is Some(n) {
         synth(mut cx, Op.Label(n))
     }
@@ -161,6 +173,9 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
     const after = label(mut cx)
     // Alternatives that bind each run the block with their own parts.
     if pat is .Or(alts) {
+        if how is .Owned && keeps(g, src, b, pat) {
+            return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
+        }
         for k in 0..alts.len() {
             const miss = if k + 1 == alts.len() { no } else { label(mut cx) }
             const hit = label(mut cx)
@@ -281,7 +296,12 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     if how is .TestedLeaf(n) && !(p is .Wild) {
         add(mut cx, Op.Use(n))?
     }
-    commit(g, src, b, mut cx, base, how, p)?
+    // A failed guard leaves the temporary owning its parts (em_match).
+    // Lend them to the guard, so a tentative binding cannot consume or
+    // change one. Transfer only on the edge entering the body.
+    const tentative = how is .Owned && guard is Some(_)
+    const initial = if tentative { Source.Watched } else { how }
+    commit(g, src, b, mut cx, base, initial, p)?
     if guard is Some((e, next)) {
         // A binding the guard makes is in scope in the body even where
         // the guard failed before making it (the source joins the guard's
@@ -300,6 +320,9 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         synth(mut cx, Op.Label(out))
         synth(mut cx, Op.Fall(next))
         synth(mut cx, Op.Label(ok))
+        if tentative {
+            commit(g, src, b, mut cx, base, Source.Transfer, p)?
+        }
     }
     match body {
         .Value(e) => deliver(g, src, b, mut cx, e, take dest)?,
@@ -344,6 +367,9 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
         add(mut cx, Op.Use(n))?
     }
     if g.ir_is_copy(src, l.ty) {
+        if how is .Transfer {
+            return Ok(())
+        }
         const sh = shape(g, src, l.ty)?
         cx.depths[u as usize] = cx.scopes.len()
         add(mut cx, Op.Declare(u as usize))?
@@ -356,18 +382,18 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
         }
         return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), rv))
     }
-    // The function's descriptor gives a moved binding its own storage and
-    // a borrowing one none (og_types.is_view); both must agree.
-    const moves = how is .Owned
-    if moves == is_view(g, src, b, u) || l.ty is .Str {
-        return Err("oc: a pattern binding the descriptor stores otherwise".to_string())
+    const moves = how is .Owned || how is .Transfer
+    if l.ty is .Str {
+        return Err("oc: a `str` pattern binding (not yet)".to_string())
     }
     // A `var` binding of a borrowed place would move its part (E0531).
     if !moves && l.kind is .Var {
         return Err("oc: a `var` binding of a borrowed place".to_string())
     }
     if moves {
-        // Storage of the arm: a view of it may not outlive it (oc_view).
+        // Storage of the arm replaces any tentative alias. A view of
+        // the binding may not outlive this storage (oc_view).
+        cx.aliases[u as usize] = None
         cx.depths[u as usize] = cx.scopes.len()
         add(mut cx, Op.Declare(u as usize))?
         return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Move(part))))

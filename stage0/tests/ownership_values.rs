@@ -106,18 +106,16 @@ fn a_reserved_generic_receiver_is_not_changed() {
     }
 }
 
-/// A non-copy value a `while` condition binds from a temporary is moved
-/// into the binding, which the function's descriptor does not store yet:
-/// refused, whether or not `check` accepts the program.
+/// A non-copy payload of a temporary belongs to the binding for this
+/// iteration. Track moves of both that payload and unrelated locals.
 #[test]
-fn unbuilt_value_forms_are_refused() {
-    // With whether `check` accepts the program.
+fn while_bindings_own_temporary_payloads() {
     for (name, source, accepted) in [
         ("while_binding_after", "fn eat(take s: String) {}\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    const t = \"t\".to_string()\n    eat(take t)\n    while v.pop() is Some(s) {\n        eat(take s)\n    }\n    eat(take t)\n}\n", false),
         ("while_binding_twice", "fn eat(take s: String) {}\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    while v.pop() is Some(s) {\n        eat(take s)\n        eat(take s)\n    }\n}\n", false),
         ("while_moved_binding", "fn eat(take s: String) {}\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    v.push(\"b\".to_string())\n    var n = 0\n    while v.pop() is Some(s) {\n        if s.len() > 5 {\n            continue\n        }\n        n = n + 1\n        eat(take s)\n        if n > 9 {\n            break\n        }\n    }\n    println(\"{n}\")\n}\n", true),
     ] {
-        assert_eq!(verdict(name, source), "refused", "{name}");
+        assert_eq!(verdict(name, source), accepted.to_string(), "{name}");
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
 }
@@ -536,5 +534,88 @@ fn main() {{}}
             assert_eq!(verdict(&name, &source), if ok { "true" } else { "false" }, "{name}");
             assert_eq!(check_accepts(&name, &source), ok, "{name}: check");
         }
+    }
+}
+
+/// A successful test owns its temporary's payload. A place instead lends
+/// its part. Each trip around the loop gets fresh storage for the binding.
+#[test]
+fn owned_pattern_slots() {
+    let prelude = "fn eat(take s: String) {}\n\
+                   fn see(s: String) {}\n\
+                   fn pair() -> (String, String) { (\"a\".to_string(), \"b\".to_string()) }\n";
+    for (name, body, want) in [
+        ("pat_pop", "while xs.pop() is Some(x) { out.push(take x) }", true),
+        ("pat_continue", "while xs.pop() is Some(x) { eat(take x); continue }", true),
+        ("pat_twice", "while xs.pop() is Some(x) { eat(take x); see(x) }", false),
+        ("pat_if", "if xs.pop() is Some(x) { out.push(take x) }", true),
+        ("pat_nested", "if Some(pair()) is Some((x, y)) { eat(take x); see(y) }", true),
+        ("pat_taken_part", "if Some(pair()) is Some((x, y)) { eat(take x); see(x) }", false),
+        (
+            "pat_guard_read",
+            "match xs.pop() { Some(x) if !x.is_empty() => eat(take x), Some(y) => eat(take y), None => () }",
+            true,
+        ),
+        ("pat_guard_mixed", "match (xs.pop(), 1) { (Some(x), n) if n > 0 => eat(take x), _ => () }", true),
+        (
+            "pat_guard_twice",
+            "match xs.pop() { Some(x) if !x.is_empty() => { eat(take x); see(x) }, _ => () }",
+            false,
+        ),
+        ("pat_chain", "if xs.pop() is Some(x) && !x.is_empty() { eat(take x) }", true),
+        ("pat_deferred", "if xs.pop() is Some(x) { defer { see(x) }; eat(take x) }", false),
+        ("pat_ref", "if xs.pop() is Some(x) { ref r = x; eat(take x); see(r) }", false),
+        ("pat_tuple", "match pair() { (x, y) => { eat(take x); eat(take y) } }", true),
+        ("pat_whole", "match pair() { p => { eat(take p.0); see(p.1) } }", true),
+        ("pat_partial", "match pair() { p => { eat(take p.0); see(p.0) } }", false),
+        ("pat_borrowed", "var p = xs.pop(); if p is Some(x) { p = None; see(x) }", false),
+    ] {
+        let source = format!(
+            "{prelude}fn f(mut xs: List[String]) {{\n    var out = List[String].new()\n    {body}\n}}\nfn main() {{}}\n"
+        );
+        assert_eq!(verdict(name, &source), want.to_string(), "{name}");
+        assert_eq!(check_accepts(name, &source), want, "{name}: check");
+    }
+}
+
+/// A guard may fail after using a binding. Do not transfer its payload
+/// before that outcome is known, or retry a different alternative.
+#[test]
+fn tentative_bindings_are_refused() {
+    for (name, arm) in [
+        ("pat_guard_move", "Some(x) if consume(take x) => ()"),
+        ("pat_guard_alt", "Some(x) | Some(x) if !x.is_empty() => ()"),
+    ] {
+        let source = format!(
+            "fn consume(take x: String) -> bool {{ false }}\n\
+             fn f(mut xs: List[String]) {{ match xs.pop() {{ {arm}, _ => (), }} }}\n\
+             fn main() {{}}\n"
+        );
+        assert_eq!(verdict(name, &source), "refused", "{name}");
+    }
+}
+
+/// The guard consumes s once, whichever alternative matched. Failure
+/// reaches the next arm with s gone, even though `check` restarts it.
+#[test]
+fn guard_failure_skips_remaining_alternatives() {
+    for (name, fallback, want) in
+        [("pat_guard_once", "()", "true"), ("pat_guard_again", "eat(take s)", "false")]
+    {
+        let source = format!(
+            r#"enum E {{ A(i64), B(i64) }}
+fn eat(take s: String) {{}}
+fn f(e: E) {{
+    const s = "v".to_string()
+    match e {{
+        .A(n) | .B(n) if {{ eat(take s); n > 0 }} => (),
+        _ => {fallback},
+    }}
+}}
+fn main() {{}}
+"#
+        );
+        assert_eq!(verdict(name, &source), want, "{name}");
+        assert!(check_accepts(name, &source), "{name}");
     }
 }

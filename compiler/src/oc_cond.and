@@ -217,7 +217,7 @@ fn borrows(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
 
 /// Whether pattern `p` binds a local that may hold a borrow: anything
 /// but a copy of a value with no view in it.
-fn keeps(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
+pub fn keeps(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
     match p {
         .Bind(u, sub) => {
             const t = b.locals[u as usize].ty

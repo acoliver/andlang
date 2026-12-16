@@ -23,7 +23,7 @@ import self.globals.{Globals, Sources, SigParam}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project, signature}
+import self.og_types.{shape, stored_access, param_shape, field_path, leaves, index_path, variant_path, project, signature}
 import self.og_views_ok.{selectable}
 import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, collapsed, leaf_copy}
@@ -361,11 +361,15 @@ fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]
     add(mut cx, Op.Assign(Dest.To(a), Rv.Call(Callee.Stand(k), args)))
 }
 
-/// How the function reaches place `p`, with its type. Indexing evaluates
-/// an expression, and is not yet part of the pilot.
+/// How the function reaches place `p`, with its type. A pattern has
+/// storage only if its commit declared it. Read aliases via shared_access.
 pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Result[(Access, Ty), String] {
     if p.root is .Local(u) {
-        if b.locals[u as usize].ty is .Ref(r) {
+        ref l = b.locals[u as usize]
+        if l.kind is .Ref(_) || (l.pattern && (cx.depths[u as usize] == 0 || cx.aliases[u as usize] is Some(_))) {
+            return Err("oc: a pattern or `ref` alias used as its own storage".to_string())
+        }
+        if l.ty is .Ref(r) {
             if granted(cx, u as usize) is Some(h) {
                 return through(g, b, p, h, g.tables.refs[r as usize].0)
             }
@@ -376,7 +380,7 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
             return Err("oc: an indexed or dereferenced place (not yet)".to_string())
         }
     }
-    access(g, src, cx.i, b, p, cx.trusted[..])
+    stored_access(g, cx.i, b, p, cx.trusted[..])
 }
 
 /// Place `p` of a `ref` local whose loan is hold `h`: a part of the `t`
@@ -810,7 +814,7 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
     if is_indexed(b, p) {
         return element_read(g, src, b, mut cx, p)
     }
-    // A move out of a pattern binding's part is refused by `access`.
+    // Only a stored binding can be moved; a copy can read an alias.
     const (a, ty) = if g.ir_is_copy(src, b.exprs.get(e).ty) { shared_access(g, src, b, mut cx, p)? } else { place_access(g, src, b, cx, p)? }
     if g.ir_is_copy(src, ty) {
         const sh = shape(g, src, ty)?

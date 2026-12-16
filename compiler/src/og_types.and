@@ -326,9 +326,9 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     described(g, src, i, b, false)
 }
 
-/// `descriptor`; with `slices`, a slice local is a name with an empty
-/// slot, as a `str` local is (oc_slice), where otherwise it is refused.
-pub fn described(g: Globals, src: Sources, i: usize, b: Body, slices: bool) -> Result[Descriptor, String] {
+/// The MIR also names slices, and fills pattern slots from its own
+/// declarations (oc_emit), not the old lowering's `moved_binding` scan.
+pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
     for k in 0..sig.params.len() {
@@ -344,8 +344,10 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, slices: bool) -> R
         // name or a set of names, never stored; its slot stays empty.
         // A `const` of type `ref T` is frozen, with a slot of its own
         // (og_frozen), or refused.
-        const named = b.locals[k].ty is .Str || (slices && b.locals[k].ty is .Slice(_))
-        if named || b.locals[k].ty is .Fn(_) || b.locals[k].ty is .Ref(_) || is_view(g, src, b, k as! u32) || held(g, b.locals[k].ty) {
+        ref l = b.locals[k]
+        const named = l.ty is .Str || (mir && l.ty is .Slice(_))
+        const binding = if mir { l.pattern || l.kind is .Ref(_) } else { is_view(g, src, b, k as! u32) }
+        if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) {
             locals.push(Tree.Unit(()))
         } else {
             locals.push(shape(g, src, b.locals[k].ty)?)
@@ -359,12 +361,18 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, slices: bool) -> R
 /// through its grant (`Via`, named by parameter position), anything else
 /// through its owner. With the place's type.
 pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
+    if p.root is .Local(id) && is_view(g, src, b, id) {
+        return Err("a returned view of a pattern or `ref` binding".to_string())
+    }
+    stored_access(g, i, b, p, trusted)
+}
+
+/// Both lowerings resolve a place the same way once they have ruled
+/// out a binding that aliases another place instead of owning a slot.
+pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
     const id = match p.root {
         .Local(l) => l,
         .Static(_) => return Err("a static".to_string()),
-    }
-    if is_view(g, src, b, id) {
-        return Err("a returned view of a pattern or `ref` binding".to_string())
     }
     if b.locals[id as usize].ty is .Fn(_) {
         return Err("a closure used other than by calling it".to_string())

@@ -115,6 +115,14 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
         return Err("oc: a view result no part of a parameter it may come from can hold".to_string())
     }
     const m = build_fn(g, src, b, mut cx)?
+    // Each alternative declares the same local on its own path. Give it
+    // one slot shape, leaving aliases (no declaration) empty.
+    const first = d.params.len()
+    for u in first..m.first_temp {
+        if b.locals[u].pattern && cx.depths[u] != 0 {
+            d.locals[u - first] = shape(g, src, b.locals[u].ty)?
+        }
+    }
     for t in m.temps {
         d.locals.push(clone_ty(t))
     }
