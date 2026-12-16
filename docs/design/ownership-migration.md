@@ -156,6 +156,38 @@ signatures of what it calls, so a function's verdict there is the one it
 would get in the whole program. A function is counted as decided only
 when everything it reaches is valid too. The census is never a verdict.
 
+### Scoped result handoff
+
+`first(xs) -> Option[str]` needs protection **before** the caller matches
+`Some(s)`. Otherwise `xs.clear()` between the call and the match could
+invalidate the text. `Owned` describes storage without a loan; `View`
+selects one borrowed place without returning owned storage. Adding a
+watch in the emitter would leave the connection between the result and
+its loan unchecked. The pilot therefore needs a model extension.
+
+[GraphScoped](../../formal/theories/GraphScoped.v) proves the caller's
+part of the handoff for one immutable result and one declared shared
+origin. Given a checked reservation, a matching caller store after
+cleanup and a value of the declared shape, `scoped_back_frame` shows
+that if `scoped_cont` accepts, the corresponding `bind_scoped` succeeds.
+One successor row must contain both the initialized slot and its
+association with the source. The saved grant identifies the whole
+argument lent, even if it is a projection. Pending protections keep
+that argument and the new slot from being moved or changed, including
+through another grant. They do not replace the caller's existing
+protections.
+
+This is not an admission rule. The result contract is still separate
+from the function signature. Construction must prove where every view
+comes from, and unwinding must protect those origins through cleanup.
+Moves, copies, pattern bindings and projections must preserve each live
+dependency. Release requires the last dependent use on every path,
+including loop edges and deferred reads. Modular linking must check
+every return against the contract and establish `validated11_certified`
+before the compiler can rely on this rule. Scoped enums and independent
+mutable capabilities stay restricted. In particular the immutable slot
+does not model updating a lexer's position or taking its token list.
+
 ## Decisions for the candidate (2026-12-14)
 
 Gate 1 closed on [`validated10_certified`](../../formal/theories/GraphApply.v).
