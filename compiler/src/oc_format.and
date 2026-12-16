@@ -1,14 +1,15 @@
-// Printing and building an owned format string evaluate their operands
-// in the same order (core_lower.parts). Formatting reads text after the
-// last operand, so a later operand must not invalidate earlier text.
+// Formatting and text comparisons read their inputs after evaluating
+// the last operand (core_lower.parts and binary). A later operand must
+// not invalidate earlier text, even when the view itself is a copy.
 // The result, if any, is delivered only after these loans have ended.
 
 import self.ir.{Expr, FmtPart}
 import self.body.{Body}
+import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing}
 import self.og_facts.{clone_access}
-import self.oc_mir.{Arg, Dest, Op}
+import self.oc_mir.{Arg, Dest, Op, Rv, Value}
 import self.oc_build.{Cx, add, deliver, read_through, release_to, view_call}
 import self.oc_args.{Pend, hold, lent}
 import self.oc_view.{names, touch}
@@ -25,6 +26,23 @@ pub fn format_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[F
             .User(_, _, _) => return Err("oc: a user formatting method (not yet)".to_string()),
         }
     }
+    finish_text(b, mut cx, before, touched[..])
+}
+
+pub fn text(t: Ty) -> bool { t is .Str || t is .String }
+
+/// A comparison reads both texts, not the two view descriptors. The
+/// result is a scalar; the graph explores either outcome.
+pub fn compare_text(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr], r: Id[Expr]) -> Result[Rv, String] {
+    const before = cx.open.len()
+    var touched = List[usize].new()
+    text_part(g, src, b, mut cx, l, mut touched)?
+    text_part(g, src, b, mut cx, r, mut touched)?
+    finish_text(b, mut cx, before, touched[..])?
+    Ok(Rv.Use(Value.Lit(Tree.Int(0))))
+}
+
+fn finish_text(b: Body, mut cx: Cx, before: usize, touched: [usize]) -> Result[(), String] {
     for u in touched {
         if u < b.locals.len() {
             touch(b, mut cx, u as! u32)?
@@ -39,7 +57,7 @@ pub fn format_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[F
 /// through later operands.
 fn value_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[usize]) -> Result[(), String] {
     ref x = b.exprs.get(e)
-    if x.ty is .Str || x.ty is .String {
+    if text(x.ty) {
         return text_part(g, src, b, mut cx, e, mut touched)
     }
     if x.ty is .Int(_) || x.ty is .Bool || x.ty is .Char || x.ty is .Float(_) {
@@ -53,7 +71,7 @@ fn value_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut to
 }
 
 /// A name can watch a different place on each path. Keep it live through
-/// formatting rather than picking one place. A returned `str` already
+/// the read rather than picking one place. A returned `str` already
 /// holds its origins through the grant that binds the result.
 fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[usize]) -> Result[(), String] {
     if names(b, e) is Some(u) {
@@ -79,7 +97,7 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
     ref x = b.exprs.get(e)
     if x.ty is .Str && x.kind is .Call(f, _) {
         if !(g.sigs[f as usize].ret is .Str) {
-            return Err("oc: a formatted view with a different resolved result".to_string())
+            return Err("oc: a text view with a different resolved result".to_string())
         }
         const rv = view_call(g, src, b, mut cx, e)?
         const h = cx.holds
@@ -97,7 +115,7 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         .Lend(a, .Shared) | .Ready(.Lend(a)) => {
             const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
         },
-        _ => return Err("oc: a format operand other than shared text".to_string()),
+        _ => return Err("oc: a text operand other than shared text".to_string()),
     }
     Ok(())
 }

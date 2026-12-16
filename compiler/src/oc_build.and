@@ -36,7 +36,7 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
 import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, param_origins, bind, give_view, granted, returned}
-import self.oc_format.{format_parts}
+import self.oc_format.{format_parts, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
@@ -673,6 +673,9 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             builtin(g, src, b, mut cx, "", wrapped, x.ty)
         },
         .Binary(op, l, r) if !(op is .And || op is .Or) => {
+            if x.ty is .Bool && text(b.exprs.get(l).ty) && text(b.exprs.get(r).ty) {
+                return compare_text(g, src, b, mut cx, l, r)
+            }
             var wrapped = List[CallArg].new()
             wrapped.push(operand_arg(g, src, b, l))
             wrapped.push(operand_arg(g, src, b, r))

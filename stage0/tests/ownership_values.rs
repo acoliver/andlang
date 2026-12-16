@@ -317,3 +317,96 @@ fn format_rebinding() {
         true,
     );
 }
+
+fn compare_case(name: &str, body: &str, want: &str, accepted: bool) {
+    let helpers = r#"fn eq(a: str, b: str) -> bool { a == b }
+fn clear(mut x: String) -> String { x.clear(); String.new() }
+fn first(a: str, b: str) -> str { a }
+fn eat(take x: String) -> String { String.new() }
+fn main() {
+    var x = "hi".to_string()
+    var y = "yo".to_string()
+"#;
+    let name = format!("compare_{name}");
+    let source = format!("{helpers}    {body}\n}}\n");
+    assert_eq!(verdict(&name, &source), want, "{name}");
+    assert_eq!(check_accepts(&name, &source), accepted, "{name}: check");
+}
+
+/// A comparison reads the original text only after both operands run.
+/// In particular, a copied view must not lose its owner to the right
+/// operand, even where the source checker allows the change (#217).
+#[test]
+fn text_comparisons() {
+    for (name, body, want, accepted) in [
+        (
+            "all",
+            r#"const a = x.as_str(); const b = y.as_str(); const m = (a == b || a != b) && (a < b || a >= b) && (a > b || a <= b); println("{m}")"#,
+            "true",
+            true,
+        ),
+        ("bad_move", r#"const m = x.as_str() >= eat(take x); println("{m}")"#, "false", true),
+        (
+            "compare",
+            r#"const v = x.as_str(); const m = eq(v, "hi") && v != "yo"; x.clear(); println("{m}")"#,
+            "true",
+            true,
+        ),
+        (
+            "cond_bad",
+            r#"const v = if x.len() > 0 { x.as_str() } else { y.as_str() }; y.clear(); const m = "hi" == v; println("{m}")"#,
+            "false",
+            false,
+        ),
+        (
+            "conditional",
+            r#"const v = if x.len() > 0 { x.as_str() } else { y.as_str() }; const m = v == "hi"; x.clear(); println("{m}")"#,
+            "true",
+            true,
+        ),
+        (
+            "dynamic",
+            r#"var v = x.as_str(); const m = v == ({ v = y.as_str(); y.clone() }); println("{m}")"#,
+            "true",
+            true,
+        ),
+        (
+            "elements",
+            r#"var xs = List[String].new(); xs.push(take x); xs.push(take y); const m = xs[0].as_str() < xs[1].as_str(); xs.clear(); println("{m}")"#,
+            "true",
+            true,
+        ),
+        ("lhs", r#"const m = x.as_str() == clear(mut x); println("{m}")"#, "false", true),
+        ("literals", r#"const m = "a" < "b"; println("{m}")"#, "true", true),
+        ("moved_first", r#"const m = eat(take x) <= x.as_str(); println("{m}")"#, "false", false),
+        ("other", r#"const m = x.as_str() < clear(mut y); println("{m}")"#, "true", true),
+        (
+            "rebound",
+            r#"var v = x.as_str(); const m = v == ({ x = take y; v = x.as_str(); x.clone() }); println("{m}")"#,
+            "false",
+            true,
+        ),
+        (
+            "returned",
+            r#"const m = first(x.as_str(), y.as_str()) != "yes"; y.clear(); println("{m}")"#,
+            "true",
+            true,
+        ),
+        (
+            "returned_bad",
+            r#"const m = first(x.as_str(), y.as_str()) != clear(mut y); println("{m}")"#,
+            "false",
+            true,
+        ),
+        ("rhs", r#"const m = clear(mut x) == x.as_str(); println("{m}")"#, "true", true),
+        ("temporary", r#"const m = x.clone().as_str() == clear(mut x); println("{m}")"#, "true", true),
+        (
+            "view_bad",
+            r#"const v = x.as_str(); x.clear(); const m = v == "hi"; println("{m}")"#,
+            "false",
+            false,
+        ),
+    ] {
+        compare_case(name, body, want, accepted);
+    }
+}
