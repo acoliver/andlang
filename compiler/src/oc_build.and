@@ -121,6 +121,8 @@ pub struct Closure {
 pub struct Loop {
     pub id: u32?
     pub step: usize?
+    /// An owned break value lives outside the iteration being left.
+    pub output: (usize, Ty)?
     pub exit: usize
     pub head: usize
 }

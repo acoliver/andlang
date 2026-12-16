@@ -86,7 +86,7 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     if idx is Some(i) {
         element(mut cx, i as usize, next, list)?
     }
-    cx.loops.push(Loop { id: Some(id), step: None, exit, head })
+    cx.loops.push(Loop { id: Some(id), step: None, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?

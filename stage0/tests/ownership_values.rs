@@ -798,7 +798,7 @@ fn contract_edges() {
         ("debug_read", "fn f(take s: String) { eat(take s); debug_assert(s.len() > 0) }", "false"),
         ("debug_move", "fn f(take s: String) { debug_assert(consume(take s)); println(s) }", "false"),
         ("debug_then_move", "fn f(take s: String) { debug_assert(s.len() > 0); eat(take s) }", "true"),
-        ("ensures_value", "fn f(n: i64) -> i64 ensures result == n { n }", "refused"),
+        ("ensures_value", "fn f(n: i64) -> i64 ensures result == n { n }", "true"),
         ("ensures_old", "fn f(mut n: i64) ensures n == old(n) + 1 { n += 1 }", "refused"),
     ] {
         let source = format!("{prelude}{function}\nfn main() {{}}\n");
@@ -849,5 +849,59 @@ fn unsigned_literal_bits() {
         let graph = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && graph.contains(bits), "{name}");
         assert!(graph.contains(&format!("main_rows result after = {ok}.")), "{name}");
+    }
+}
+
+/// An owned value leaves its iteration before being delivered to the
+/// destination. Even a discarded result must consume its operand.
+#[test]
+fn owned_loop_results() {
+    for (name, body, want) in [
+        ("lv_taken", "const z = loop { break take x }; z.len()", "true"),
+        ("lv_moved", "const z = loop { break take x }; x.len()", "false"),
+        ("lv_discard", "const _ = loop { break take x }; x.len()", "false"),
+        ("lv_back", "const z = loop { if c { continue }; break take x }; z.len()", "true"),
+        ("lv_many", "const z = loop { if c { break take x }; break \"b\".to_string() }; z.len()", "true"),
+        (
+            "lv_many_bad",
+            "const z = loop { if c { break take x }; break \"b\".to_string() }; x.len()",
+            "false",
+        ),
+        ("lv_old_dest", "var y = x.len(); y = loop { break y + 1 }; y", "true"),
+        ("lv_nested", "loop { const z = loop { break x.len() }; break z }", "true"),
+        ("lv_diverge", "loop { break if c { panic(\"no\") } else { x.len() } }", "true"),
+        ("lv_ret", "loop { if c { return 0 }; break x.len() }", "true"),
+        ("lv_cross", "loop { defer { println(x) }; break x.len() }", "refused"),
+        ("lv_outer", "defer { println(x) }; loop { break x.len() }", "true"),
+        ("lv_outer_bad", "defer { println(x) }; const y = loop { break take x }; y.len()", "false"),
+        ("lv_view", "const v = loop { break x.as_str() }; v.len()", "refused"),
+        ("lv_move_inside", "const z = loop { eat(take x); break x.len() }; z", "false"),
+    ] {
+        let source = format!("fn eat(take x: String) {{}}\nfn f(take x: String, c: bool) -> usize {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+    }
+}
+
+/// Early returns and the tail converge before the postcondition. A
+/// return through another loop cannot use the innermost Leave.
+#[test]
+fn postcondition_value_loop() {
+    for (name, f, want) in [
+        ("lv_post", "fn f(n: i64) -> i64 ensures result == n { if n == 0 { return 0 }; n }", "true"),
+        (
+            "lv_post_move",
+            "fn f(take x: String) -> usize ensures result == x.len() { eat(take x); 0 }",
+            "false",
+        ),
+        (
+            "lv_cross_return",
+            "fn f(n: i64) -> i64 ensures result == n { for k in 0..3 { if n == k { return k } }; n }",
+            "refused",
+        ),
+    ] {
+        let source = format!("fn eat(take x: String) {{}}\n{f}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
     }
 }

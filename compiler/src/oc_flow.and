@@ -12,6 +12,7 @@
 import self.ir.{Expr, ExprKind, Block}
 import self.ast.{BinOp}
 import self.body.{Body}
+import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{shape}
@@ -79,13 +80,7 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
         },
         .If(c, t, els) => if_any(g, src, b, mut cx, c, t, els, take dest),
         .Match(s, arms, moves) => match_expr(g, src, b, mut cx, s, arms, moves, take dest),
-        .Loop(id, body) => {
-            if !(dest is .Discard) && !(x.ty is .Never) && !(x.ty is .Unit) {
-                return Err("oc: a `loop` with a value (not yet)".to_string())
-            }
-            looped(g, src, b, mut cx, id, None, None, body)?
-            unit_to(mut cx, take dest)
-        },
+        .Loop(id, body) => loop_value(g, src, b, mut cx, id, body, x.ty, take dest),
         .While(id, c, body) => {
             looped(g, src, b, mut cx, id, Some(c), None, body)?
             unit_to(mut cx, take dest)
@@ -98,14 +93,7 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
             each(g, src, b, mut cx, id, idx, v, it, body)?
             unit_to(mut cx, take dest)
         },
-        .Break(id, v) => {
-            if v is Some(_) {
-                return Err("oc: a `break` with a value (not yet)".to_string())
-            }
-            const l = innermost(cx, id)?
-            leave_loop(cx)?
-            add(mut cx, Op.Break(l.exit))
-        },
+        .Break(id, v) => break_loop(g, src, b, mut cx, id, v),
         .Continue(id) => {
             const l = innermost(cx, id)?
             leave_loop(cx)?
@@ -298,9 +286,44 @@ fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], 
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Copy(owner(t)))))
 }
 
-/// A loop: its body region, entered while `c` holds (`while`) or always
-/// (`loop`); `step` is stepped after the body and before a `continue`.
-fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, step: usize?, body: Id[Block]) -> Result[(), String] {
+/// Do not write the destination while evaluating the break expression.
+/// The graph's unit Leave slot is separate from the value carried out.
+fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[Block], ty: Ty, take dest: Dest) -> Result[(), String] {
+    if ty is .Never || ty is .Unit {
+        looped(g, src, b, mut cx, id, None, None, body)?
+        return unit_to(mut cx, take dest)
+    }
+    if !(ty is .Int(_) || ty is .Bool || ty is .Char || ty is .String) || dest is .Name(_) || dest is .View(_) {
+        return Err("oc: a loop result other than an owned scalar (not yet)".to_string())
+    }
+    const t = temp(mut cx, shape(g, src, ty)?)
+    looped(g, src, b, mut cx, id, None, Some((t, ty)), body)?
+    if cx.live {
+        add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
+    }
+    Ok(())
+}
+
+fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr]?) -> Result[(), String] {
+    const l = innermost(cx, id)?
+    leave_loop(cx)?
+    if l.output is Some((t, ty)) {
+        const e = match v {
+            Some(e) => e,
+            None => return Err("oc: a missing loop result".to_string()),
+        }
+        if !(b.exprs.get(e).ty == ty) {
+            return Err("oc: a break operand of another type (not yet)".to_string())
+        }
+        deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    } else if v is Some(_) {
+        return Err("oc: a `break` with a value (not yet)".to_string())
+    }
+    add(mut cx, Op.Break(l.exit))
+}
+
+/// The body region, entered while `c` holds (`while`) or always (`loop`).
+fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, output: (usize, Ty)?, body: Id[Block]) -> Result[(), String] {
     const slot = temp(mut cx, Tree.Unit(()))
     const exit = label(mut cx)
     const head = label(mut cx)
@@ -312,7 +335,7 @@ fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, 
     var binds = false
     if c is Some(x) {
         const run = label(mut cx)
-        cx.loops.push(Loop { id: None, step: None, exit, head })
+        cx.loops.push(Loop { id: None, step: None, output: None, exit, head })
         // What an `is` test of the condition binds is in scope in the
         // body: both are built in one region, which each turn opens and
         // which is left where the condition fails.
@@ -331,13 +354,10 @@ fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, 
         }
         synth(mut cx, Op.Label(run))
     }
-    cx.loops.push(Loop { id: Some(id), step, exit, head })
+    cx.loops.push(Loop { id: Some(id), step: None, output, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
-    if step is Some(v) {
-        step_counter(g, src, mut cx, v)?
-    }
     synth(mut cx, Op.Again(head))
     if binds {
         synth(mut cx, Op.Label(miss))
@@ -379,7 +399,7 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
     add(mut cx, Op.Assign(Dest.Init(owner(test)), Rv.Call(Callee.Stand(cmp), args)))?
     synth(mut cx, Op.Branch(owner(test), run, leave))
     synth(mut cx, Op.Label(run))
-    cx.loops.push(Loop { id: Some(id), step: Some(slot), exit, head })
+    cx.loops.push(Loop { id: Some(id), step: Some(slot), output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
@@ -421,7 +441,7 @@ fn innermost(cx: Cx, id: u32) -> Result[Loop, String] {
         return Err("oc: a `break` or `continue` of a loop other than the innermost (not yet)".to_string())
     }
     ref l = cx.loops[n - 1]
-    Ok(Loop { id: l.id, step: l.step, exit: l.exit, head: l.head })
+    Ok(Loop { id: l.id, step: l.step, output: l.output, exit: l.exit, head: l.head })
 }
 
 pub fn clone_dest(d: Dest) -> Dest {
