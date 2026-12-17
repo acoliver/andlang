@@ -8,6 +8,9 @@ For the proposed library extension in #128 see
 [Scoped slice partitions and array pipelines](array-pipelines.md).
 Its proof obligations are proposals, separate from the adopted ledger.
 
+See also the [informal intent RFC](informal-intents.md) for a proposed review
+workflow alongside D028.
+
 ## Reading order
 
 1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.
