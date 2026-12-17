@@ -538,3 +538,47 @@ fn space(take x: String) -> char { ' ' }
         }
     }
 }
+
+/// `b.get()` lent to a graph function lends the box's leaf through the
+/// checked reference path: indices run once, a wider alias stays held,
+/// and a later argument may not replace or move the box. Both source
+/// checkers accept several of the `false` rows (#217).
+#[test]
+fn boxed_contents_lent() {
+    let prelude = r#"struct Item { tag: i64, text: String }
+struct Pair { left: Box[Item], right: Box[Item] }
+fn read(x: Item, n: i64) -> i64 { x.tag + n }
+fn replace(mut x: Box[Item]) -> i64 { x = Box.new(Item { tag: 1, text: "a".to_string() }); 0 }
+fn drop_box(take x: Box[Item]) -> i64 { 0 }
+fn choose(take key: String) -> usize { key.len() }
+"#;
+    for (name, function, want, checked) in [
+        ("box_direct", "fn f(x: Box[Item]) -> i64 { read(x.get(), 0) }", "true", true),
+        ("box_post", "fn f(mut x: Box[Item]) -> i64 { const v = read(x.get(), 0); replace(mut x) + v }", "true", true),
+        ("box_siblings", "fn f(mut p: Pair) -> i64 { read(p.left.get(), replace(mut p.right)) }", "true", true),
+        ("box_alias_ok", "fn f(take p: Pair) -> i64 { ref a = p; const n = read(a.left.get(), 0); drop_box(take p.right) + n }", "true", true),
+        ("box_index", "fn f(xs: List[Box[Item]], take key: String) -> i64 { read(xs[choose(take key)].get(), 0) }", "true", true),
+        ("box_twice", "fn f(x: Box[Item]) -> i64 { read(x.get(), read(x.get(), 0)) }", "true", true),
+        ("box_leaf", "fn size(x: String) -> usize { x.len() }\nfn f(x: Box[String]) -> usize { size(x.get()) }", "true", true),
+        ("box_unit", "struct Empty {}\nfn use_it(x: Empty) {}\nfn f(x: Box[Empty]) { use_it(x.get()) }", "true", true),
+        ("box_replace", "fn f(mut x: Box[Item]) -> i64 { read(x.get(), replace(mut x)) }", "false", true),
+        ("box_move", "fn f(take x: Box[Item]) -> i64 { read(x.get(), drop_box(take x)) }", "false", true),
+        ("box_alias", "fn f(take p: Pair) -> i64 { ref a = p; read(a.left.get(), drop_box(take p.right)) }", "false", true),
+        ("box_alias_mut", "fn f() -> i64 { var p = Pair { left: Box.new(Item { tag: 1, text: \"a\".to_string() }), right: Box.new(Item { tag: 2, text: \"b\".to_string() }) }; ref a = p; read(a.left.get(), replace(mut p.right)) }", "false", true),
+        ("box_index_clear", "fn f(mut xs: List[Box[Item]]) -> i64 { read(xs[0].get(), { xs.clear(); 0 }) }", "false", true),
+        ("box_prior", "fn f(take x: Box[Item]) -> i64 { const _ = drop_box(take x); read(x.get(), 0) }", "false", false),
+        ("box_earlier", "fn both(n: i64, x: Item) -> i64 { x.tag + n }\nfn f(take x: Box[Item]) -> i64 { both(drop_box(take x), x.get()) }", "false", false),
+        ("box_deferred", "fn f(take x: Box[Item]) { defer { const _ = read(x.get(), 0) }; const _ = drop_box(take x) }", "false", false),
+        ("box_index_bad", "fn f(xs: List[Box[Item]], take key: String) -> usize { const _ = read(xs[choose(take key)].get(), 0); key.len() }", "false", false),
+        ("box_callee_bad", "fn bad(x: Item) -> i64 { var n: i64; n + x.tag }\nfn f(x: Box[Item]) -> i64 { bad(x.get()) }", "false", false),
+        ("box_copy", "fn same(n: i64) -> i64 { n }\nfn f(x: Box[i64]) -> i64 { same(x.get()) }", "refused", true),
+        ("box_mutable", "fn f(mut x: Box[Item]) -> i64 { read(x.get_mut(), 0) }", "refused", true),
+        ("box_take", "fn eat(take x: Item) {}\nfn f(x: Box[Item]) { eat(x.get()) }", "refused", false),
+        ("box_view", "fn label(x: Item) -> str { x.text.as_str() }\nfn f(x: Box[Item]) -> str { label(x.get()) }", "refused", false),
+        ("box_view_use", "fn first(x: Item) -> str { x.text.as_str() }\nfn f(x: Box[Item]) -> usize { first(x.get()).len() }", "refused", true),
+    ] {
+        let source = format!("{prelude}{function}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+    }
+}

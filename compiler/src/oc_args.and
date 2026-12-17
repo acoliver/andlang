@@ -111,6 +111,15 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
                 pend.push(take loan)
                 continue
             }
+            if box_input(g, src, b, a, formal) is Some((base, r)) {
+                ref sig = g.sigs[f as usize]
+                if cx.index[f as usize] is None || !(result == sig.ret) || g.is_scoped_in(src, result) || g.bw_scoped(src, result) {
+                    return Err("oc: a boxed input without an owned graph result (not yet)".to_string())
+                }
+                const loan = ref_input(g, src, b, mut cx, CallArg.Borrow(base), r, mut ps, mut pend)?
+                pend.push(take loan)
+                continue
+            }
         }
         var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
         if p is .Static && consumer is .Function(f, _) {
@@ -516,6 +525,35 @@ fn shared_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, ty: Ty) -> usize?
     }
     if matches && caller.ty == ty && l.ty == ty && x.ty == ty {
         return Some(k)
+    }
+    None
+}
+
+/// A shared box access is elaborated as a dereference of the address
+/// of its contents. For a non-copy argument lend that address directly:
+/// ref_input validates the place, evaluates its indices and keeps the
+/// enclosing leaf and any wider parent alias borrowed through the call.
+fn box_input(g: Globals, src: Sources, b: Body, arg: CallArg, formal: SigParam) -> (Id[Expr], u32)? {
+    const e = match arg {
+        .Borrow(e) => e,
+        _ => return None,
+    }
+    ref x = b.exprs.get(e)
+    const base = match x.kind {
+        .Deref(y) => y,
+        _ => return None,
+    }
+    ref addr = b.exprs.get(base)
+    if addr.kind is .AddrOf(p, false) {
+        if p.path.is_empty() || !(p.path[p.path.len() - 1] is .Deref) || !is_indexed(b, p) {
+            return None
+        }
+        if addr.ty is .Ref(r) {
+            const (inner, mutable) = g.tables.refs[r as usize]
+            if !mutable && formal.mode is .Borrow && inner == x.ty && inner == formal.ty && !g.ir_is_copy(src, inner) {
+                return Some((base, r))
+            }
+        }
     }
     None
 }
