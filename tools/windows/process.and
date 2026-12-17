@@ -60,5 +60,17 @@ fn main() {
     assert(with_env.status.code().unwrap() == 37)
     assert(with_env.stdout.as_str() == "env\nniño 東京\nleft=middle=right\n")
     assert(env.get("ANDLANG_PROBE").is_none())
+
+    // Other paths stay the parent's with `cwd`: `./andlang-path-probe` is the
+    // copy of hello beside the parent, not the probe in `selected child`.
+    const relative = Command.new("./andlang-path-probe").arg("relative").cwd("selected child").output().unwrap()
+    assert(relative.stdout.as_str() == "Hello, world!\n")
+    fs.write_file(log, "preserve").unwrap()
+    const moved = Command.new(name).arg("moved").cwd("selected child").stderr_to(log).spawn().unwrap()
+    assert(moved.wait().unwrap().code().unwrap() == 37)
+    assert(fs.read_to_string(log).unwrap().as_str() == "child stderr\n")
+    assert(!fs.exists("selected child/redirected stderr.txt").unwrap())
+    const searched = Command.new(name).arg("path").env("PATH", "C:/nonexistent").output().unwrap()
+    assert(searched.status.code().unwrap() == 37)
     println("Windows process and link checks passed")
 }

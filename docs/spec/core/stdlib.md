@@ -264,6 +264,7 @@ fn process.exit(code: i32) -> Never
 struct process.Command
 fn Command.new(program: str) -> Command
 fn arg(take self, a: str) -> Command
+fn stderr_to(take self, path: str) -> Command  // for spawn
 fn cwd(take self, path: str) -> Command
 fn env(take self, name: str, value: str) -> Command
 fn spawn(self) -> Result[Child, io.Error]
@@ -280,6 +281,13 @@ in the child, leaving the others inherited. The last setting wins. An empty
 value sets an empty string. Launch returns `io.Error` for an empty or
 inaccessible directory path, a path that is not a directory, an empty name,
 a name containing `=`, or a NUL in any path, name or value.
+
+Paths other than `cwd`'s are the parent's, whether or not `cwd` is set. A
+relative program path with a separator (`./tool`) and a relative `stderr_to`
+path are resolved against the parent's working directory. A program name
+without a separator is searched for on the parent's `PATH`, even when `env`
+sets `PATH` for the child. A relative `cwd` path is resolved against the
+parent's working directory.
 
 `cwd` uses a spawn file action on macOS (10.15 or later) and Linux
 (glibc 2.29 or later, or a libc with `posix_spawn_file_actions_addchdir_np`).

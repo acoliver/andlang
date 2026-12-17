@@ -855,6 +855,50 @@ static bool and_env_has(char **env, size_t count, const char *entry) {
     return false;
 }
 
+/* The child's environment: `over` ("NAME=value", the last setting of a
+ * name winning) followed by the rest of this process's. Sets *env NULL when
+ * there are no overrides. The first *owned entries are ours to free. */
+static int and_spawn_env(char ***env, size_t *owned, and_string *over, size_t count) {
+    *env = NULL;
+    *owned = 0;
+    if (!count) return 0;
+    size_t parent = 0;
+    while (environ && environ[parent]) parent++;
+    char **made = (char **)and_alloc((parent + count + 1) * sizeof(char *));
+    *env = made;
+    /* Walk backwards so the last setting wins. Check even shadowed values. */
+    while (count) {
+        and_string item = over[--count];
+        char *entry = and_c_string(item.ptr, item.len);
+        if (!entry) return EINVAL;
+        if (and_env_has(made, *owned, entry)) and_free(entry);
+        else made[(*owned)++] = entry;
+    }
+    size_t n = *owned;
+    for (size_t i = 0; i < parent; i++) {
+        if (!and_env_has(made, *owned, environ[i])) made[n++] = environ[i];
+    }
+    made[n] = NULL;
+    return 0;
+}
+
+/* A relative program path with a '/' names a file in this process's
+ * directory, as on Windows: posix_spawnp would look for it after the
+ * child's directory change. Sets *file to argv[0] or an owned path. */
+static int and_spawn_program(char **file, char *program, bool moved) {
+    *file = program;
+    if (!moved || program[0] == '/' || !strchr(program, '/')) return 0;
+    char *here = getcwd(NULL, 0);
+    if (!here) return errno;
+    size_t a = strlen(here), b = strlen(program);
+    *file = (char *)and_alloc(a + b + 2);
+    memcpy(*file, here, a);
+    (*file)[a] = '/';
+    memcpy(*file + a + 1, program, b + 1);
+    free(here);
+    return 0;
+}
+
 static int and_spawn_with_options(pid_t *pid, char **argv, posix_spawn_file_actions_t *actions,
                                   uint8_t *cwd, size_t cwd_length, and_string *over, size_t count) {
     if (cwd_length != 0) {
@@ -868,31 +912,15 @@ static int and_spawn_with_options(pid_t *pid, char **argv, posix_spawn_file_acti
         return ENOTSUP;
 #endif
     }
-    if (!count) return posix_spawnp(pid, argv[0], actions, NULL, argv, environ);
-
-    size_t parent = 0;
-    while (environ && environ[parent]) parent++;
-    char **env = (char **)and_alloc((parent + count + 1) * sizeof(char *));
+    char *file = NULL;
+    char **env = NULL;
     size_t owned = 0;
-    int code = 0;
-    /* Walk backwards so the last setting wins. Check even shadowed values. */
-    while (count) {
-        and_string item = over[--count];
-        char *entry = and_c_string(item.ptr, item.len);
-        if (!entry) { code = EINVAL; break; }
-        if (and_env_has(env, owned, entry)) and_free(entry);
-        else env[owned++] = entry;
-    }
-    if (!code) {
-        size_t n = owned;
-        for (size_t i = 0; i < parent; i++) {
-            if (!and_env_has(env, owned, environ[i])) env[n++] = environ[i];
-        }
-        env[n] = NULL;
-        code = posix_spawnp(pid, argv[0], actions, NULL, argv, env);
-    }
+    int code = and_spawn_program(&file, argv[0], cwd_length != 0);
+    if (!code) code = and_spawn_env(&env, &owned, over, count);
+    if (!code) code = posix_spawnp(pid, file, actions, NULL, argv, env ? env : environ);
     for (size_t i = 0; i < owned; i++) and_free(env[i]);
-    and_free(env);
+    if (env) and_free(env);
+    if (file && file != argv[0]) and_free(file);
     return code;
 }
 
@@ -2347,7 +2375,17 @@ static int and_win_program(uint8_t *p, size_t n, wchar_t **out) {
             and_free(name);
             name = exe;
         }
-        *out = name;
+        /* Resolve against this process's directory, not the child's. */
+        DWORD full = GetFullPathNameW(name, 0, NULL, NULL);
+        wchar_t *path = full ? and_alloc(full * sizeof *path) : NULL;
+        if (!path || !GetFullPathNameW(name, full, path, NULL)) {
+            int err = and_win_error(GetLastError());
+            and_free(path);
+            and_free(name);
+            return err ? err : EINVAL;
+        }
+        and_free(name);
+        *out = path;
         return 0;
     }
     DWORD size = GetEnvironmentVariableW(L"PATH", NULL, 0);

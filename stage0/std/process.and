@@ -110,7 +110,8 @@ impl Command {
     }
 
     /// Sends the program's stderr to the file at `path` (created, or
-    /// truncated) when it is spawned.
+    /// truncated) when it is spawned. A relative `path` is in this
+    /// process's directory, even with `cwd`.
     pub fn stderr_to(take self, path: str) -> Command {
         var c = self
         c.stderr_file = Some(path.to_string())
@@ -119,7 +120,9 @@ impl Command {
 
     /// Runs the program in the directory at `path`, instead of this
     /// process's. A path that does not name a directory is an error when
-    /// the program starts.
+    /// the program starts. The program itself is still found from this
+    /// process: a relative path such as `./tool` in its directory, and a
+    /// bare name on its `PATH`.
     pub fn cwd(take self, path: str) -> Command {
         var c = self
         c.cwd = Some(path.to_string())
