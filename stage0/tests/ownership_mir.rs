@@ -974,8 +974,8 @@ fn unfaithful_jumps_are_refused() {
 #[test]
 fn unbuilt_forms_are_refused() {
     let out = oc(
-        "range_pattern",
-        "fn main() {\n    const n = 1\n    match n {\n        1..=3 => {},\n        _ => {},\n    }\n}\n",
+        "bound_pattern",
+        "fn main() {\n    const n = 1\n    match n {\n        k @ 1..=3 => {},\n        _ => {},\n    }\n}\n",
     );
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));

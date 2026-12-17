@@ -646,7 +646,8 @@ fn text(x: String) -> str { x.as_str() }
         ("flow_return", "see(x, if c { return y.len() } else { 0 })", "true", true),
         ("flow_return_bad", "see(x, if c { return edit(mut x) } else { 0 })", "false", true),
         ("flow_defer", "see(x, { defer { x.clear() }; 1 })", "refused", false),
-        ("flow_view", "const v = text(x); if c { println(v) }; v.len()", "refused", true),
+        ("flow_view", "const v = text(x); if c { println(v) }; v.len()", "true", true),
+        ("flow_view_bad", "const v = text(x); if c { x.clear() }; v.len()", "false", false),
         ("flow_continue", "loop { see(x, if c { continue } else { 0 }); break }; 0", "refused", true),
     ] {
         let source = format!("{prelude}fn f(mut x: String, mut y: String, c: bool, n: usize?) -> usize {{ {body} }}\nfn main() {{}}\n");
@@ -926,5 +927,48 @@ fn range_exit_paths() {
         let source = format!("fn eat(take s: String) {{}}\n{function}\nfn main() {{}}\n");
         assert_eq!(check_accepts(name, &source), want != "false", "{name}: check");
         assert_eq!(verdict(name, &source), want, "{name}");
+    }
+}
+
+/// Text and range patterns read the scrutinee; a text matched against
+/// literals only is read once; copy-only `is` tests on a `mut` parameter
+/// read in place; array literals own their elements; and a named
+/// returned view is a child region that branches, loops and jumps may
+/// cross (og_check view_sel, unw8). A write to the view's origin while it
+/// is held is rejected even inside a nested block, which both source
+/// checkers miss (#217). `check` is the self-hosted checker.
+#[test]
+fn batch_two_rules() {
+    for (name, source, want, checked) in [
+        ("pat_c1", "struct R { pos: (usize, usize)?, n: usize }\nfn f(mut r: R) -> usize { if r.n > 0 && r.pos is Some((a, b)) { r.n = a; return b }; 0 }\nfn main() {}\n", "true", true),
+        ("pat_c2", "struct R { pos: (usize, usize)?, n: usize }\nfn f(mut r: R) -> usize { if r.pos is Some((a, b)) && a == b { r.pos = None; return a }; 0 }\nfn main() {}\n", "true", true),
+        ("pat_c4", "struct R { pair: (usize, usize), n: usize }\nfn f(mut r: R) -> usize { const (a, b) = r.pair; r.pair = (0, 0); a + b }\nfn main() {}\n", "true", true),
+        ("pat_c5", "struct R { pos: (usize, usize)?, n: usize }\nfn bump(mut r: R) -> bool { r.pos = None; true }\nfn f(mut r: R) -> usize { if r.pos is Some((a, b)) && bump(mut r) { return a + b }; 0 }\nfn main() {}\n", "true", true),
+        ("pat_s1", "fn f(m: str) -> i64 { match m { \"a\" => 1, \"bc\" => 2, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_s2", "fn f(n: i64) -> i64 { match n { 1..=3 => 1, 4..=9 => 2, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_s3", "fn eat(take s: String) {}\nfn f(take s: String) -> i64 { match s.as_str() { \"a\" => { eat(take s); 1 }, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_s5", "fn f(mut s: String) -> i64 { match s.as_str() { \"a\" => { s.clear(); 1 }, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_t1", "fn f(m: str) -> i64 { match m { \"a\" => 1, \"bc\" | \"d\" => 2, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_t2", "fn f(mut s: String) -> i64 { match s.as_str() { \"a\" => { s.clear(); 1 }, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_t3", "fn eat(take s: String) {}\nfn f(take s: String) -> i64 { match s.as_str() { \"a\" => { eat(take s); 1 }, _ => 0 } }\nfn main() {}\n", "true", true),
+        ("pat_t4", "fn eat(take s: String) {}\nfn f(take s: String) -> i64 { const v = s.as_str(); eat(take s); match v { \"a\" => 1, _ => 0 } }\nfn main() {}\n", "false", false),
+        ("hold_arm_clear_then_use", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(mut p: P, c: bool) -> usize { ref t = tok(p); if c { p.toks.clear(); see(t.text) } else { 0 } }\nfn main() {}\n", "false", true),
+        ("hold_arm_mut_then_use", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(mut p: P, c: bool) -> usize { ref t = tok(p); if c { p.n = 2; see(t.text) } else { 0 } }\nfn main() {}\n", "false", true),
+        ("hold_arm_use_other_mut", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(mut p: P, c: bool) -> usize { ref t = tok(p); if c { see(t.text) } else { p.n = 2; 0 } }\nfn main() {}\n", "false", true),
+        ("hold_array_move", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn count(xs: [String]) -> usize { xs.len() }\nfn f(take s: String) -> usize { const n = count([s][..]); see(s) + n }\nfn main() {}\n", "false", false),
+        ("hold_array_owned", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(take s: String) -> usize { const xs = [s]; xs.len() }\nfn main() {}\n", "true", true),
+        ("hold_array_slice", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn count(xs: [i64]) -> usize { xs.len() }\nfn f(a: i64, b: i64) -> usize { count([a, b][..]) }\nfn main() {}\n", "true", true),
+        ("hold_early_return", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { ref t = tok(p); if t.kind == 0 { return 1 }; see(t.text) }\nfn main() {}\n", "true", true),
+        ("hold_is_text", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { ref t = tok(p); if t.kind == 1 && t.text.len() > 0 { see(t.text) } else { 0 } }\nfn main() {}\n", "true", true),
+        ("hold_loop_bind_break", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { var k = 0; loop { ref t = tok(p); if t.kind == 0 { break }; k += 1; if k > 3 { break } }; k }\nfn main() {}\n", "true", true),
+        ("hold_loop_bind_continue", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { var k = 0; while k < 3 { k += 1; ref t = tok(p); if t.kind == 0 { continue }; k += see(t.text) }; k }\nfn main() {}\n", "true", true),
+        ("hold_match_kind", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { ref t = tok(p); match t.kind { 0 => see(t.text), _ => 2 } }\nfn main() {}\n", "true", true),
+        ("hold_outside_mut_break", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(mut p: P) -> usize { ref t = tok(p); loop { p.toks.clear(); break }; see(t.text) }\nfn main() {}\n", "false", true),
+        ("hold_static_text", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nstruct M { name: ref(static) str, n: i64 }\nfn f() -> i64 { const m = M { name: \"x\", n: 2 }; m.n }\nfn main() {}\n", "true", true),
+        ("hold_while_mut", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(mut p: P) -> usize { ref t = tok(p); var k = 0; while k < 3 { p.toks.clear(); k += see(t.text) }; k }\nfn main() {}\n", "false", true),
+        ("hold_while_read", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { ref t = tok(p); var k = 0; while k < 3 { k += see(t.text) }; k }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
     }
 }

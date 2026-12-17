@@ -194,19 +194,9 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
         pc += node_count(op)
     }
     var open = List[usize].new()
-    // Blocks inside operand holds are balanced by flow_ok. A returned
-    // view (including an unnamed one) still cannot span a region change.
-    var view = 0
+    // Regions inside holds and returned views are balanced by flow_ok.
     for op in m.ops {
-        if view != 0 && (op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)) {
-            return Err("oc: a region entered or left under a returned view".to_string())
-        }
         emit_op(op, base, labels[..], mut open, mut code, mut recv)?
-        if view == 0 && op is .Assign(.View(_), _) {
-            view = open.len()
-        } else if open.len() < view {
-            view = 0
-        }
     }
     if !open.is_empty() {
         return Err("oc: a hold open at the end of a function".to_string())

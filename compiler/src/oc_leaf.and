@@ -4,6 +4,7 @@
 // way; reads, copies and lends through such a view stop at that leaf.
 
 import self.body.{Body}
+import self.types.{Ty}
 import self.ir.{Expr, CallArg}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
@@ -130,4 +131,22 @@ fn inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
         }
     }
     None
+}
+
+/// Whether a function returning `t` returns a shared view.
+pub fn viewing(g: Globals, t: Ty) -> bool {
+    match t {
+        .Str => true,
+        .Ref(r) => !g.tables.refs[r as usize].1,
+        _ => false,
+    }
+}
+
+/// An array literal's elements, each taken, in order, into the array.
+pub fn taken(es: [Id[Expr]]) -> List[CallArg] {
+    var out = List[CallArg].new()
+    for y in es {
+        out.push(CallArg.Take(y))
+    }
+    out
 }

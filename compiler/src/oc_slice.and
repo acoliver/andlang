@@ -156,6 +156,11 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
 /// an owner from a returned view or a projection through one.
 fn computed(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
     ref x = b.exprs.get(y)
+    if x.kind is .Array(_) {
+        const t = evaluated(g, src, b, mut cx, y)?
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(owner(t), Mode.Shared))
+    }
     if x.kind is .Call(f, _) && g.sigs[f as usize].ret == x.ty {
         if x.ty is .String || g.list_elem(x.ty) is Some(_) {
             const t = evaluated(g, src, b, mut cx, y)?

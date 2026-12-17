@@ -47,7 +47,7 @@ pub fn refutable(p: Pat) -> bool {
 /// Whether every part of pattern `p` is of a kind this module builds.
 fn supported(p: Pat) -> bool {
     match p {
-        .Wild | .Bind(_, None) | .Bool(_) | .Int(_) => true,
+        .Wild | .Bind(_, None) | .Bool(_) | .Int(_) | .Str(_) | .Range(_, _) => true,
         .Tuple(ps) | .Or(ps) => {
             for x in ps {
                 if !supported(x) {
@@ -131,7 +131,8 @@ pub fn test(g: Globals, base: Access, how: Source, p: Pat, yes: usize, no: usize
             }
             variant_parts(g, parts, how, fs[..], yes, no, mut cx)
         },
-        .Bool(_) | .Int(_) => {
+        // A literal or range test reads the scrutinee, as a comparison does.
+        .Bool(_) | .Int(_) | .Str(_) | .Range(_, _) => {
             synth(mut cx, Op.Branch(clone_access(base), yes, no))
             Ok(())
         },
@@ -218,7 +219,7 @@ fn part(base: Access, take path: List[Field], how: Source) -> Access {
 /// The bindings of pattern `p` of `base`, once its tests have passed.
 pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
     match p {
-        .Wild | .Bool(_) | .Int(_) => Ok(()),
+        .Wild | .Bool(_) | .Int(_) | .Str(_) | .Range(_, _) => Ok(()),
         .Bind(u, None) => bind_part(g, src, b, mut cx, u, clone_access(base), how),
         .Variant(en, v, fs) => {
             for f in fs {

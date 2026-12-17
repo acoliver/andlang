@@ -25,7 +25,7 @@ import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_types.{shape, stored_access, ref_lead, param_shape, field_path, leaves, index_path, variant_path, project, signature}
 import self.og_views_ok.{selectable}
-import self.oc_leaf.{held_leaf, leafy, leaf_view}
+import self.oc_leaf.{held_leaf, leafy, leaf_view, viewing, taken}
 import self.oc_state.{reset, seal}
 import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, library_view, collapsed, leaf_copy}
@@ -38,7 +38,7 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, held, held_of
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
-import self.oc_format.{format_parts, text, compare_text}
+import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
@@ -670,6 +670,9 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         // branches, including the one that evaluates the predicate.
         .ContractsOn(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
         .Int(_) | .Bool(_) | .Char(_) | .Unit => Ok(Rv.Use(scalar_literal(g, src, b, e)?)),
+        // Static text, owned by nothing: only a static `str` slot takes it.
+        .Str(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
+        .Array(es) => builtin(g, src, b, mut cx, "", taken(es[..]), x.ty),
         .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
         .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
         .Take(p) => {
@@ -678,11 +681,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         },
         .Call(callee, args) => call(g, src, b, mut cx, e, callee, args),
         .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
-        .Format(parts) => {
-            // Once the inputs have been read the result owns its text.
-            format_parts(g, src, b, mut cx, parts)?
-            Ok(Rv.Use(Value.Lit(Tree.Int(0))))
-        },
+        .Format(parts) => formatted(g, src, b, mut cx, parts),
         .StrCall(name, args) => {
             const len = name == "Len" && args.len() == 1 && x.ty is .Int(.Usize)
             const byte = name == "ByteAt" && args.len() == 2 && x.ty is .Int(.U8) && b.exprs.get(args[1]).ty is .Int(.Usize)
@@ -964,15 +963,6 @@ pub fn copied(mut cx: Cx, take a: Access, take sh: Tree[()]) -> Rv {
     var args = List[Arg].new()
     args.push(Arg.Lend(a))
     Rv.Call(Callee.Stand(k), args)
-}
-
-/// Whether a function returning `t` returns a shared view.
-pub fn viewing(g: Globals, t: Ty) -> bool {
-    match t {
-        .Str => true,
-        .Ref(r) => !g.tables.refs[r as usize].1,
-        _ => false,
-    }
 }
 
 /// The number of the stand-in with descriptor `d`, added on first use.

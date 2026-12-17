@@ -244,7 +244,8 @@ pub fn granted(cx: Cx, u: usize) -> usize? {
 pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
-        if cx.open[cx.open.len() - 1] != h || mentioned(b, blk, next, u) {
+        // A view of an outer region ends there, not above an open block.
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) {
             return
         }
         cx.views.remove(cx.views.len() - 1)

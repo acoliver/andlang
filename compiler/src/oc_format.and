@@ -33,6 +33,24 @@ pub fn text(t: Ty) -> bool { t is .Str || t is .String }
 
 /// A comparison reads both texts, not the two view descriptors. The
 /// result is a scalar; the graph explores either outcome.
+/// The text a `match` on `e` compares with each literal arm, read once
+/// after `e` is evaluated. A scalar standing for the outcome, which the
+/// graph explores both ways at every arm.
+pub fn match_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    const before = cx.open.len()
+    var touched = List[usize].new()
+    text_part(g, src, b, mut cx, e, mut touched)?
+    finish_text(b, mut cx, before, touched[..])?
+    Ok(Rv.Use(Value.Lit(Tree.Int(0))))
+}
+
+/// A formatted string: once the inputs have been read the result owns
+/// its text.
+pub fn formatted(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[FmtPart]) -> Result[Rv, String] {
+    format_parts(g, src, b, mut cx, parts)?
+    Ok(Rv.Use(Value.Lit(Tree.Int(0))))
+}
+
 pub fn compare_text(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr], r: Id[Expr]) -> Result[Rv, String] {
     const before = cx.open.len()
     var touched = List[usize].new()

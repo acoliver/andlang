@@ -139,9 +139,10 @@ fn edges(ops: [Op], at: [usize?], seen: [usize?], i: usize, top: usize, mut todo
         },
         .Again(l) | .Break(l) => {
             var t = top
-            // Unwinding restores lexical children inside the loop, but
-            // may not skip operand holds or returned-view loans.
-            while t != 0 && (ops[t - 1] is .Open(.Block) || ops[t - 1] is .Open(.Shared(_, _))) {
+            // Unwinding restores lexical children and ends returned-view
+            // loans inside the loop (og_check unw8 pops child levels),
+            // but may not skip an operand hold.
+            while t != 0 && (ops[t - 1] is .Open(.Block) || ops[t - 1] is .Open(.Shared(_, _)) || ops[t - 1] is .Assign(.View(_), _)) {
                 t = seen[t - 1].unwrap()
             }
             return t != 0 && ops[t - 1] is .Open(.Loop(_, _)) && target(at, l, seen[t - 1].unwrap(), mut todo)

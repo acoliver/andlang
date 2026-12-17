@@ -51,9 +51,13 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
             if !cx.open.is_empty() {
+                // A returned view is a child region like an operand hold
+                // (og_check view_sel). A jump may unwind it (oc_live.edges);
+                // an operand hold must be released where it was taken.
                 const nested = x.kind is .Block(_) || x.kind is .If(_, _, _) || x.kind is .Match(_, _, _)
                 const terminal = x.kind is .Return(_) && cx.defers.is_empty()
-                if !cx.views.is_empty() || !(nested || terminal) {
+                const crossed = x.kind is .Return(_) && !cx.defers.is_empty()
+                if crossed || (operand_held(cx) && !(nested || terminal)) {
                     return Err("oc: control flow under a returned view or a jump across a held loan (not yet)".to_string())
                 }
             }
@@ -67,6 +71,20 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         return Err("oc: an expression that never finishes but whose lowering does (not yet)".to_string())
     }
     Ok(())
+}
+
+/// Whether a hold other than a named returned view is open.
+fn operand_held(cx: Cx) -> bool {
+    for h in cx.open {
+        var named = false
+        for v in cx.views {
+            named = named || v.0 == h
+        }
+        if !named {
+            return true
+        }
+    }
+    false
 }
 
 fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {

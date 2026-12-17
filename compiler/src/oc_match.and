@@ -32,8 +32,10 @@ import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps}
+import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_view.{is_name}
+import self.oc_view.{is_name, granted, names}
+import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
@@ -77,7 +79,17 @@ enum Body2 {
 
 /// `match s { arms }`, its value delivered to `dest`.
 pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], arms: List[Arm], moves: bool, take dest: Dest) -> Result[(), String] {
-    const (base, how, loan) = select(g, src, b, mut cx, s, moves, Selection.Arms)?
+    // A text compared with literal arms binds nothing: its text is read
+    // once, and each arm's test branches on that read.
+    const text_arms = !moves && text(b.exprs.get(s).ty) && literal_arms(arms[..])
+    const (base, how, loan) = if text_arms {
+        const rv = match_text(g, src, b, mut cx, s)?
+        const t = temp(mut cx, Tree.Int(()))
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
+        (owner(t), Source.Owned, None)
+    } else {
+        select(g, src, b, mut cx, s, moves, Selection.Arms)?
+    }
     const after = label(mut cx)
     for k in 0..arms.len() {
         ref arm = arms[k]
@@ -157,7 +169,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
             if !cx.views.is_empty() {
                 return Err("oc: a destructuring binding under a returned view (not yet)".to_string())
             }
-            const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
+            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
             commit(g, src, b, mut cx, base, how, pat)
         },
         _ => Err("oc: a destructuring binding".to_string()),
@@ -241,6 +253,17 @@ fn finish_arms(mut cx: Cx, after: usize, loan: usize?) -> Result[(), String] {
 
 /// A condition or destructuring binding has no arm join at which to
 /// release a child, so it still requires a watch or an existing loan.
+/// The scrutinee of an `is` test whose bindings are all copies, tested
+/// and committed with nothing run between: a `mut` parameter's part is
+/// read in place, as `if_is` does, with no alias left behind.
+pub fn copy_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, pat: Pat) -> Result[(Access, Source), String] {
+    if moves || keeps(g, src, b, pat) {
+        return scrutinee(g, src, b, mut cx, s, moves)
+    }
+    const (a, how, _) = select(g, src, b, mut cx, s, false, Selection.Copies)?
+    Ok((a, how))
+}
+
 pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
     const (a, how, _) = select(g, src, b, mut cx, s, moves, Selection.Existing)?
     Ok((a, how))
@@ -257,6 +280,11 @@ copy enum Selection {
 /// A parameter grant cannot be watched. A borrowing arm or a guard
 /// needs a shared child through the join, over the whole leaf if indexed.
 fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, mode: Selection) -> Result[(Access, Source, usize?), String] {
+    // A local name's slot holds no text: what it views is read only
+    // through its watches (oc_format.text_part, via match_text).
+    if names(b, s) is Some(u) && !(b.locals[u as usize].kind is .Param(_)) {
+        return Err("oc: a match of a text name with other than literal arms (not yet)".to_string())
+    }
     if !moves {
         if place_in(b, s) is Some(p) {
             if !(mode is .Existing) && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
@@ -312,14 +340,14 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     if is_indexed(b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
         return Err("oc: a match of an element of a slice local (not yet)".to_string())
     }
-    const whole = is_indexed(b, p) || collapsed(cx, p)
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const whole = is_indexed(b, p) || collapsed(cx, p) || leafy(cx, a)
     const how = match a {
         .Owner(_) => if whole { Source.WatchedLeaf } else { Source.Watched },
         .Via(_, _) => {
             // A name views a parameter's part only where it was lent
             // shared (oc_view.of_place).
-            const lent = b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root)
+            const lent = b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root) || granted(cx, root as usize) is Some(_)
             if !lent {
                 return Err("oc: a match of a parameter passed `mut` (not yet)".to_string())
             }
@@ -327,6 +355,27 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         },
     }
     Ok((a, how, t))
+}
+
+/// Arms whose patterns are text literals or a wildcard, unguarded.
+fn literal_arms(arms: [Arm]) -> bool {
+    for a in arms {
+        if a.guard is Some(_) {
+            return false
+        }
+        match a.pat {
+            .Str(_) | .Wild => {},
+            .Or(alts) => {
+                for x in alts {
+                    if !(x is .Str(_)) {
+                        return false
+                    }
+                }
+            },
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// The region of one arm: its bindings, its guard, which leaves the
