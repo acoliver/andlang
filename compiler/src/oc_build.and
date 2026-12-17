@@ -113,6 +113,10 @@ pub struct Cx {
     /// The statement being built in each enclosing block: the block, the
     /// index after it, and the expression it is (oc_view.release_dead).
     pub at: List[(Id[Block], usize, Id[Expr]?)]
+    /// For each binding `is` test of a chain on a `mut` parameter's place:
+    /// its scrutinee, the shared hold opened before the chain, and
+    /// whether the place is an element (oc_cond.chain_holds).
+    pub chain: List[(usize, usize, bool)]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
