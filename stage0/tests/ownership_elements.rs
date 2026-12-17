@@ -410,7 +410,7 @@ fn use_char(c: char) {}
         ("text_iter_uninit", "var c: char; c as u32", "false"),
         ("text_iter_local", "const t = s; for c in t.chars() { use_char(c) }; 0", "refused"),
         ("text_iter_owned", "for c in x.chars() { use_char(c) }; 0", "true"),
-        ("text_iter_slice", "for b in s[..].bytes() { return b as u32 }; 0", "refused"),
+        ("text_iter_slice", "for b in s[..].bytes() { return b as u32 }; 0", "true"),
         ("text_iter_enum", "for (i, c) in s.chars().enumerate() { use_char(c) }; 0", "true"),
         ("text_iter_lines", "for line in s.lines() { println(line) }; 0", "refused"),
         ("text_iter_wide", "for c in s.chars() { const _ = c as u64 }; 0", "refused"),
@@ -484,5 +484,57 @@ fn main() {
         let source = format!("{prelude}    {body}\n}}\n");
         assert_eq!(check_accepts(name, &source), checked, "{name}: check");
         assert_eq!(verdict(name, &source), want, "{name}");
+    }
+}
+
+/// Both bounds run before the first iteration, even if the slice is
+/// empty. Only the original shared parameter protects the base here.
+#[test]
+fn shared_text_slice_bounds() {
+    let prelude = r#"fn low(x: String) -> usize { x.len() }
+fn high(take x: String) -> usize { x.len() }
+fn space(take x: String) -> char { ' ' }
+"#;
+    for (name, body, want, checked) in [
+        (
+            "bounds_order",
+            "for c in s[low(x)..high(take x)].chars() { if c.is_whitespace() { continue } }",
+            "true",
+            true,
+        ),
+        ("bounds_reverse", "for b in s[high(take x)..low(x)].bytes() { break }", "false", false),
+        ("bounds_before", "const _ = high(take x); for c in s[..low(x)].chars() {}", "false", false),
+        ("bounds_after", "for c in s[high(take x)..].chars() {}; println(x)", "false", false),
+        (
+            "bounds_once",
+            "for (i, c) in s[high(take x)..s.len()].char_indices() { if i == 0 { continue } }",
+            "true",
+            true,
+        ),
+        ("bounds_lower", "for b in s[1..s.len()].bytes() { if b == 0 { break } }", "true", true),
+        ("bounds_upper", "for c in s[..2].chars() { if c.is_whitespace() { break } }", "true", true),
+        ("bounds_defer", "defer { println(x) }; for c in s[..high(take x)].chars() {}", "false", false),
+        ("bounds_white", "const _ = space(take x).is_whitespace(); println(x)", "false", false),
+        ("bounds_uninit", "var c: char; const _ = c.is_whitespace()", "false", false),
+        ("bounds_owner", "for c in x[..].chars() {}", "refused", true),
+        ("bounds_local", "const v = s; for c in v[..].chars() {}", "refused", true),
+        ("bounds_nested", "for c in s[..][..].chars() {}", "refused", true),
+        ("bounds_named_owner", "const v = x.as_str(); for c in v[..].chars() {}", "refused", true),
+        ("bounds_computed", "for b in x.as_str()[..high(take x)].bytes() {}", "refused", false),
+    ] {
+        let source = format!("{prelude}fn f(s: str, take x: String) {{ {body} }}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        if name == "bounds_order" {
+            let out = run("oc-mir", name, &source);
+            assert!(out.status.success());
+            let mir = String::from_utf8(out.stdout).unwrap();
+            let (setup, body) = mir.split_once("open loop").unwrap();
+            let (_, high) = setup.split_once("call f0(lend s1)").unwrap();
+            assert!(high.contains("call f1(move s1)"));
+            assert_eq!(mir.matches("call f0(").count(), 1);
+            assert_eq!(mir.matches("call f1(").count(), 1);
+            assert!(body.contains("lend p0"));
+        }
     }
 }

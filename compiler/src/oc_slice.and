@@ -102,13 +102,23 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
         },
         other => other,
     }
-    for bound in [lo, hi] {
-        if bound is Some(x) && !literal(b, bound) {
-            const t = temp(mut cx, Tree.Int(()))
-            deliver(g, src, b, mut cx, x, Dest.Init(owner(t)))?
-        }
-    }
+    bounds(g, src, b, mut cx, lo, hi)?
     Ok(take held)
+}
+
+/// The caller already protects the base. Bounds have effects even when
+/// the graph needs only the leaf, not the selected range.
+pub fn bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    bound(g, src, b, mut cx, lo)?
+    bound(g, src, b, mut cx, hi)
+}
+
+fn bound(g: Globals, src: Sources, b: Body, mut cx: Cx, limit: Id[Expr]?) -> Result[(), String] {
+    if limit is Some(x) && !literal(b, limit) {
+        const t = temp(mut cx, Tree.Int(()))
+        deliver(g, src, b, mut cx, x, Dest.Init(owner(t)))?
+    }
+    Ok(())
 }
 
 /// The base of a slice, lent: a view name lends what it views, and a

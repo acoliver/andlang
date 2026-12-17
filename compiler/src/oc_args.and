@@ -51,7 +51,7 @@ pub fn known_builtin(name: str) -> bool {
         "StringPushStr" | "StringPush" | "StringClear" | "StringTruncate" => true,
         "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
         "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
-        "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "LenUtf8" => true,
+        "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
         "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
         "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
         _ => false,

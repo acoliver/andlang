@@ -27,7 +27,7 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, Loop, temp, owner, stand, place_access, open_scope, close_scope, add, synth}
 import self.oc_flow.{label, contents}
 import self.oc_match.{matched_place, watched}
-import self.oc_slice.{leaf_shape}
+import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_args.{viewed}
 import self.oc_view.{names, touch, fixed}
@@ -36,11 +36,7 @@ import self.oc_view.{names, touch, fixed}
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
     match it {
         .Chars(e) | .Bytes(e) | .CharIndices(e) => {
-            const a = text_source(g, src, b, cx, e)?
-            // A named view must remain live until the iterator takes over.
-            if names(b, e) is Some(u) {
-                touch(b, mut cx, u)?
-            }
+            const a = iteration_text(g, src, b, mut cx, e)?
             // Both an ordinal and a byte offset are independent copies.
             if idx is Some(i) {
                 ref index = b.locals[i as usize]
@@ -66,6 +62,30 @@ pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
 enum Binding {
     Alias(bool),
     Scalar,
+}
+
+/// Evaluate the source once, outside the loop. Only a shared parameter
+/// already protects the base throughout both bounds and every iteration.
+fn iteration_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Access, String] {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str && x.kind is .Slice(base, lo, hi, _) {
+        ref y = b.exprs.get(base)
+        if y.ty is .Str && y.kind is .Local(u) {
+            if named_text(g, b, cx, u) is Some(a) {
+                if a is .Via(_, _) {
+                    bounds(g, src, b, mut cx, lo, hi)?
+                    return Ok(a)
+                }
+            }
+        }
+        return Err("oc: iteration over a slice of other than a shared text parameter (not yet)".to_string())
+    }
+    const a = text_source(g, src, b, cx, e)?
+    // A named view must remain live until the iterator takes over.
+    if names(b, e) is Some(u) {
+        touch(b, mut cx, u)?
+    }
+    Ok(a)
 }
 
 /// The iterator reads the original storage. StringAsStr (explicit or
