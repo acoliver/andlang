@@ -415,7 +415,7 @@ fn index(take s: String) -> usize { s.len() }
     }
 }
 
-/// Forward only the original shared parameter. The caller neither copies
+/// Lend only the original parameter grant. The caller neither copies
 /// the scoped struct into a slot nor substitutes a stand-in for the callee.
 #[test]
 fn shared_scoped_grants() {
@@ -433,7 +433,7 @@ fn index(take s: String) -> usize { s.len() }
         ("grant_chain", "impl Reader { fn one(self) -> u8? { Some(read(self, self.pos)) } fn first(self) -> u8? { self.one() } }", "true", true),
         ("grant_arg2", "fn pick(i: usize, r: Reader) -> u8 { read(r, i) }\nfn f(r: Reader) -> u8 { pick(0, r) }", "true", true),
         ("grant_double", "fn both(r: Reader, q: Reader) -> bool { r.pos == q.pos }\nfn f(r: Reader) -> bool { both(r, r) }", "true", true),
-        ("grant_mut", "fn f(mut r: Reader) -> u8 { read(r, r.pos) }", "refused", true),
+        ("grant_mut", "fn f(mut r: Reader) -> u8 { read(r, r.pos) }", "true", true),
         ("grant_local", "fn f(s: str) -> u8 { const r = Reader { pos: 0, src: s }; read(r, 0) }", "refused", true),
         ("grant_alias", "fn f(r: Reader) -> u8 { ref q = r; read(q, 0) }", "refused", true),
         ("grant_take", "fn f(take r: Reader) -> u8 { read(r, 0) }", "refused", true),
@@ -457,6 +457,49 @@ fn index(take s: String) -> usize { s.len() }
             assert_eq!(mir.matches("call f1(").count(), 1);
             assert!(!setup.contains("release #0"));
             assert!(rest.contains("release #0"));
+        }
+    }
+}
+
+/// The callee borrows the entire parameter shared. A later argument
+/// cannot change even an ordinary field, but the caller may do so once
+/// the call returns. Check the hold with a nonzero parameter index.
+#[test]
+fn shared_read_from_mutable_grant() {
+    let prelude = r#"scoped struct Reader { pos: usize, src: str }
+fn read(r: Reader, i: usize) -> u8 { r.src.byte_at(i) }
+fn index(take s: String) -> usize { s.len() }
+fn change(mut i: usize) -> usize { i += 1; i }
+"#;
+    for (name, function, want, checked) in [
+        ("mut_grant_after", "fn f(mut r: Reader) -> u8 { const b = read(r, r.pos); r.pos += 1; b }", "true", true),
+        ("mut_grant_nonzero", "fn f(take s: String, mut r: Reader) -> u8 { const b = read(r, index(take s)); r.pos += 1; b }", "true", true),
+        ("mut_grant_moved", "fn f(take s: String, mut r: Reader) -> usize { const _ = read(r, index(take s)); s.len() }", "false", false),
+        ("mut_grant_conflict", "fn f(mut r: Reader) -> u8 { read(r, change(mut r.pos)) }", "false", true),
+        ("mut_grant_assign", "fn f(mut r: Reader) -> u8 { read(r, { r.pos += 1; r.pos }) }", "false", true),
+        ("mut_grant_disjoint", "fn f(mut r: Reader, mut i: usize) -> u8 { read(r, change(mut i)) }", "true", true),
+        ("mut_grant_double", "fn both(r: Reader, q: Reader) -> bool { r.pos == q.pos }\nfn f(mut r: Reader) -> bool { both(r, r) }", "true", true),
+        ("mut_grant_nested", "fn f(mut r: Reader) -> u8 { read(r, read(r, 0) as usize) }", "true", true),
+        ("mut_grant_field", "fn f(mut r: Reader) -> u8 { r.src = \"x\"; read(r, 0) }", "refused", true),
+        ("mut_grant_many", "scoped struct Two { first: str, second: str }\nfn size(x: Two) -> usize { x.first.len() + x.second.len() }\nfn f(mut x: Two) -> usize { size(x) }", "true", true),
+        ("mut_grant_many_bad", "scoped struct Two { first: str, second: str }\nfn size(x: Two) -> usize { x.first.len() + x.second.len() }\nfn f(mut x: Two) -> usize { x.second = \"x\"; size(x) }", "refused", true),
+        ("mut_grant_alias", "fn f(mut r: Reader) -> u8 { ref q = r; read(q, 0) }", "refused", true),
+        ("mut_grant_adapter", "struct Pair { x: usize, y: usize }\nfn by(r: Reader, p: Pair) -> u8 { read(r, p.x) }\nfn f(mut r: Reader, xs: List[Pair]) -> u8 { by(r, xs[0]) }", "refused", true),
+        ("mut_grant_view", "fn label(r: Reader) -> str { r.src }\nfn f(mut r: Reader) -> str { label(r) }", "refused", true),
+    ] {
+        let source = format!("{prelude}{function}\nfn main() {{}}\n");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
+        if name == "mut_grant_nonzero" {
+            let out = run("oc-mir", name, &source);
+            assert!(out.status.success());
+            let mir = String::from_utf8(out.stdout).unwrap();
+            let (_, held) = mir.split_once("hold #0 shared p1\n").unwrap();
+            let (during, after) = held.split_once("release #0").unwrap();
+            let (setup, _) = during.split_once("call f0(held #0,").unwrap();
+            assert!(setup.contains("call f1(move s0)"));
+            assert_eq!(mir.matches("call f1(").count(), 1);
+            assert!(after.contains("p1.0 ="));
         }
     }
 }

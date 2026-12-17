@@ -503,11 +503,18 @@ fn shared_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, ty: Ty) -> usize?
         _ => return None,
     }
     ref l = b.locals[k]
-    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) || !(l.kind is .Param(.Borrow)) {
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
         return None
     }
     ref caller = g.sigs[cx.i].params[k]
-    if caller.mode is .Borrow && caller.ty == ty && l.ty == ty && x.ty == ty {
+    // A mutable parent can lend shared too. Only the original grant
+    // differs; the callee and any intervening hold still borrow shared.
+    const matches = match l.kind {
+        .Param(.Borrow) => caller.mode is .Borrow,
+        .Param(.Mut) => caller.mode is .Mut,
+        _ => false,
+    }
+    if matches && caller.ty == ty && l.ty == ty && x.ty == ty {
         return Some(k)
     }
     None
