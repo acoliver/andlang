@@ -114,20 +114,85 @@ fn normalize(dir: str, rel: str) -> String {
 }
 
 /// A package being visited: its directory, manifest, and the next
-/// dependency to follow.
+/// dependency to follow. Its dependency paths have been resolved.
 struct Frame {
     dir: String
     m: Manifest
     next: usize
 }
 
+fn mapped_dir(alias: str, mappings: [(String, String)]) -> Result[String, String] {
+    for mapping in mappings {
+        if mapping.0.as_str() == alias {
+            // Use the CLI path as given, relative to the process cwd. On
+            // failure the manifest read will report that same path.
+            return Ok(canonical(mapping.1.as_str()))
+        }
+    }
+    Err("error[E0203]: missing `--package-dir` mapping for generate dependency `{alias}`")
+}
+
+fn mapped_dependencies(generated: [String], mappings: [(String, String)]) -> Result[List[(String, String)], String] {
+    for mapping in mappings {
+        var found = false
+        for alias in generated {
+            found = found || alias.as_str() == mapping.0.as_str()
+        }
+        if !found {
+            return Err("error[E0203]: `--package-dir` alias `{mapping.0}` is not a generate dependency")
+        }
+    }
+    var deps = List[(String, String)].new()
+    for alias in generated {
+        deps.push((alias.clone(), mapped_dir(alias.as_str(), mappings)?))
+    }
+    Ok(deps)
+}
+
+/// With mappings, use the same filesystem identity for ordinary and CLI
+/// paths so a package reached by both kinds of edge is only read once.
+fn resolve_paths(dir: str, use_realpath: bool, mut m: Manifest) {
+    for i in 0..m.deps.len() {
+        const target = if use_realpath {
+            canonical(path.join(dir, m.deps[i].1.as_str()).as_str())
+        } else {
+            normalize(dir, m.deps[i].1.as_str())
+        }
+        m.deps[i].1 = target
+    }
+}
+
+fn validate_mapped(dir: str, m: Manifest, mapped: [(String, String)]) -> Result[(), String] {
+    for dep in mapped {
+        if dep.1.as_str() == dir {
+            if !m.deps.is_empty() || !m.generated.is_empty() || !m.providers.is_empty() {
+                return Err("error[E0203]: generated dependency `{dep.0}` must be a leaf package")
+            }
+            if !is_library(dir, m) {
+                return Err("error[E0203]: generated dependency `{dep.0}` must be a library package")
+            }
+            break
+        }
+    }
+    Ok(())
+}
+
 /// The packages reachable from the root package in `root`, numbered by
 /// reverse depth-first postorder (stage0's `DependencyGraph::load` and
-/// `PackageScope`).
-pub fn packages(root: str) -> Result[List[Package], String] {
+/// `PackageScope`). Only the root's generate aliases have CLI mappings.
+pub fn packages(root: str, mappings: [(String, String)]) -> Result[List[Package], String] {
+    var root_manifest = manifest(root)?
+    const mapped = mapped_dependencies(root_manifest.generated[..], mappings)?
+    const use_realpath = !mapped.is_empty()
+    const root_dir = if use_realpath { canonical(root) } else { normalize(root, ".") }
+    validate_mapped(root_dir.as_str(), root_manifest, mapped[..])?
+    resolve_paths(root_dir.as_str(), use_realpath, mut root_manifest)
+    for dep in mapped {
+        root_manifest.deps.push((dep.0.clone(), dep.1.clone()))
+    }
     var order = List[(String, Manifest)].new()
     var stack = List[Frame].new()
-    stack.push(Frame { dir: normalize(root, "."), m: manifest(root)?, next: 0 })
+    stack.push(Frame { dir: root_dir, m: take root_manifest, next: 0 })
     while !stack.is_empty() {
         const top = stack.len() - 1
         if stack[top].next == stack[top].m.deps.len() {
@@ -135,7 +200,7 @@ pub fn packages(root: str) -> Result[List[Package], String] {
             order.push((f.dir, f.m))
             continue
         }
-        const target = normalize(stack[top].dir.as_str(), stack[top].m.deps[stack[top].next].1.as_str())
+        const target = stack[top].m.deps[stack[top].next].1.clone()
         stack[top].next += 1
         var done = false
         for o in order {
@@ -149,7 +214,13 @@ pub fn packages(root: str) -> Result[List[Package], String] {
                 return Err(cycle_error(stack[..], target.as_str()))
             }
         }
-        stack.push(Frame { dir: target.clone(), m: manifest(target.as_str())?, next: 0 })
+        var child_manifest = manifest(target.as_str())?
+        validate_mapped(target.as_str(), child_manifest, mapped[..])?
+        if !child_manifest.generated.is_empty() {
+            return Err("error[E0203]: transitive generate dependencies are not supported".to_string())
+        }
+        resolve_paths(target.as_str(), use_realpath, mut child_manifest)
+        stack.push(Frame { dir: target, m: take child_manifest, next: 0 })
     }
     numbered(take order)
 }
@@ -163,9 +234,8 @@ fn numbered(take order: List[(String, Manifest)]) -> Result[List[Package], Strin
         ref e = order[n - 1 - k]
         var deps = List[(String, u32)].new()
         for d in e.1.deps {
-            const target = normalize(e.0.as_str(), d.1.as_str())
             for j in 0..n {
-                if order[j].0 == target {
+                if order[j].0 == d.1 {
                     deps.push((d.0.clone(), (n - 1 - j) as! u32))
                 }
             }

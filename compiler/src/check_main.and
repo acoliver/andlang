@@ -75,7 +75,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
     var fixes = syntax_edits(o.fix && o.lib is None)
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, mut fixes) {
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], mut fixes) {
         Ok(s) => {
             var s = s
             s.library = o.lib is Some(_)

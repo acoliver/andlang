@@ -58,6 +58,8 @@ jobs:
         run: cargo test --test size_limits
       - name: Build
         run: cargo build
+      - name: Generated package mappings (stage0)
+        run: sh tests/package-dir.sh "$PWD/target/debug/andlang"
       - name: Tests (unit, conformance, determinism, syntax corpus)
         shell: bash
         run: |
@@ -97,6 +99,8 @@ jobs:
           ./andlang2 emit-c compiler -o stage2.c
           ./andlang3 emit-c compiler -o stage3.c
           cmp stage2.c stage3.c
+      - name: Generated package mappings (stage3)
+        run: sh tests/package-dir.sh "$PWD/andlang3"
       - name: Hello world
         run: ./andlang3 run --error-format=short tests/run/hello.and
       # Keep the independent C-seed check above. Build just the driver
