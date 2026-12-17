@@ -51,7 +51,10 @@ pub enum Origin {
 /// by `const`, `var` or as a borrowed parameter.
 pub fn is_name(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    (l.ty is .Str || l.ty is .Slice(_)) && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow))
+    // A shared `for` binding of text is a name too; only text-array
+    // iteration (oc_each) binds one, to static text.
+    const each = l.ty is .Str && l.kind is .Ref(false) && !l.pattern
+    each || ((l.ty is .Str || l.ty is .Slice(_)) && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow)))
 }
 
 /// Whether name `u` cannot be reassigned.
@@ -597,6 +600,11 @@ fn copy_origin(o: Origin) -> Origin {
         .Place(a) => Origin.Place(clone_access(a)),
         .Grant(h) => Origin.Grant(h),
     }
+}
+
+/// Name `u` as static text, which no loan protects.
+pub fn static_name(mut cx: Cx, u: usize) {
+    note(mut cx, u, Origin.Text)
 }
 
 fn note(mut cx: Cx, u: usize, take o: Origin) {

@@ -5,7 +5,7 @@
 
 import self.body.{Body}
 import self.types.{Ty}
-import self.ir.{Expr, CallArg}
+import self.ir.{Expr, CallArg, Stmt}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
 import self.og_types.{shape, signature, param_shape}
@@ -14,7 +14,8 @@ import self.og_facts.{clone_path, get_fields_ty}
 import self.core_place.{place_in}
 import self.borrow_shape.{copy_args}
 import self.oc_mir.{Rv, Dest, Op, Callee, Arg, held_of}
-import self.oc_build.{Cx, add, stand, release_to, read_through, temp, owner}
+import self.oc_build.{Cx, add, stand, release_to, read_through, temp, owner, stmt, deliver}
+import self.oc_view.{touch}
 import self.oc_args.{Consumer, arguments}
 import self.oc_index.{is_indexed}
 import self.oc_match.{shared_access}
@@ -169,4 +170,158 @@ pub fn copied_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], t
     var args = List[Arg].new()
     args.push(Arg.Lend(owner(t)))
     Ok(Rv.Call(Callee.Stand(k), args))
+}
+
+/// `const (a, _) = (x, y)`: each element is bound as its own `const` (or
+/// discarded), left to right, as the tuple would be built and then taken
+/// apart. No tuple value is made, so one element may be a view.
+pub fn split_tuple(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    if !(x.kind is .Is(_, _, true)) {
+        return Ok(false)
+    }
+    const (s, n) = match x.kind {
+        .Is(s, .Tuple(ps), _) => (s, ps.len()),
+        _ => return Ok(false),
+    }
+    ref t = b.exprs.get(s)
+    if !(t.kind is .Tuple(es) && es.len() == n) {
+        return Ok(false)
+    }
+    if !splittable(g, src, b, e, s, n) {
+        return Ok(false)
+    }
+    // The tuple holds every element's loan until it is built: a view
+    // bound early is read once more after the last element is evaluated.
+    var held: u32? = None
+    for k in 0..n {
+        const y = element(b, s, k)
+        const ty = b.exprs.get(y).ty
+        const loan = (g.is_scoped_in(src, ty) || g.bw_scoped(src, ty)) && !fixed_text(b, y)
+        match part(b, e, k) {
+            Some(Some(u)) => {
+                stmt(g, src, b, mut cx, Stmt.Let(u, Some(y)))?
+                if loan {
+                    held = Some(u)
+                }
+            },
+            _ => {
+                if loan {
+                    return Err("oc: a discarded view in a tuple (not yet)".to_string())
+                }
+                deliver(g, src, b, mut cx, y, Dest.Discard)?
+            },
+        }
+    }
+    if held is Some(u) {
+        touch(b, mut cx, u)?
+    }
+    Ok(true)
+}
+
+/// The source gives every view binding all the loans the tuple holds.
+/// Several views may be split only when none holds a loan the function
+/// could conflict with: text literals and shared `str` parameters.
+fn splittable(g: Globals, src: Sources, b: Body, e: Id[Expr], s: Id[Expr], n: usize) -> bool {
+    var views = 0
+    var loans = 0
+    for k in 0..n {
+        const y = element(b, s, k)
+        const ty = b.exprs.get(y).ty
+        if g.is_scoped_in(src, ty) || g.bw_scoped(src, ty) {
+            views += 1
+            if !fixed_text(b, y) {
+                loans += 1
+            }
+        }
+        // A `var` binding of a view is built from the planner's scan of
+        // `let` statements (oc_var), which does not see this binding.
+        match part(b, e, k) {
+            None => return false,
+            Some(Some(u)) => if !(b.locals[u as usize].kind is .Const) {
+                return false
+            },
+            _ => {},
+        }
+    }
+    views <= 1 || loans == 0
+}
+
+/// Element `k` of the tuple pattern of `e`: `Some(Some(u))` binds `u`,
+/// `Some(None)` is a wildcard, `None` any other pattern.
+fn part(b: Body, e: Id[Expr], k: usize) -> Option[u32?] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Is(_, .Tuple(ps), _) {
+        return match ps[k] {
+            .Bind(u, None) => Some(Some(u)),
+            .Wild => Some(None),
+            _ => None,
+        }
+    }
+    None
+}
+
+fn element(b: Body, s: Id[Expr], k: usize) -> Id[Expr] {
+    ref t = b.exprs.get(s)
+    match t.kind {
+        .Tuple(es) => es[k],
+        _ => s,
+    }
+}
+
+/// `const ops = ["+", "-"]`: an array of text literals, which has no
+/// storage of its own in the graph (og_types.text_array). Any other text
+/// array is refused, and so is any use but iterating it (oc_each).
+pub fn literal_texts(b: Body, u: u32, init: Id[Expr]?) -> Result[(), String] {
+    if !(b.locals[u as usize].kind is .Const) {
+        return Err("oc: a text array other than a `const` (not yet)".to_string())
+    }
+    const e = match init {
+        Some(e) => e,
+        None => return Err("oc: a text array without a value".to_string()),
+    }
+    ref x = b.exprs.get(e)
+    if x.kind is .Array(es) {
+        for y in es {
+            ref item = b.exprs.get(y)
+            if !(item.kind is .Str(_)) {
+                return Err("oc: a text array of other than literals (not yet)".to_string())
+            }
+        }
+        return Ok(())
+    }
+    Err("oc: a text array of other than literals (not yet)".to_string())
+}
+
+/// A text literal or a `str` parameter lent shared.
+fn fixed_text(b: Body, y: Id[Expr]) -> bool {
+    ref x = b.exprs.get(y)
+    match x.kind {
+        .Str(_) => true,
+        .Local(u) => x.ty is .Str && b.locals[u as usize].kind is .Param(.Borrow),
+        _ => false,
+    }
+}
+
+/// The locals a tuple destructuring `const (a, b) = (x, y)` binds, each
+/// with its element: what split_tuple binds when it splits. oc_var's
+/// planner reads these as `let`s, so a `var` assigned from one sees its
+/// places.
+pub fn tuple_lets(b: Body, e: Id[Expr]) -> List[(u32, Id[Expr])] {
+    var out = List[(u32, Id[Expr])].new()
+    ref x = b.exprs.get(e)
+    const (s, n) = match x.kind {
+        .Is(s, .Tuple(ps), true) => (s, ps.len()),
+        _ => return out,
+    }
+    ref t = b.exprs.get(s)
+    if !(t.kind is .Tuple(es) && es.len() == n) {
+        return out
+    }
+    for k in 0..n {
+        if part(b, e, k) is Some(Some(u)) {
+            out.push((u, element(b, s, k)))
+        }
+    }
+    out
 }

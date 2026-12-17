@@ -424,6 +424,12 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
 
 /// The MIR also names slices, and fills pattern slots from its own
 /// declarations (oc_emit), not the old lowering's `moved_binding` scan.
+/// An array of `str`. The MIR keeps only an array of text literals,
+/// and only to iterate it (oc_each.texts); it has no slot.
+pub fn text_array(g: Globals, t: Ty) -> bool {
+    t is .Array(a) && g.tables.arrays[a as usize].0 is .Str
+}
+
 pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
@@ -441,7 +447,7 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
         // A `const` of type `ref T` is frozen, with a slot of its own
         // (og_frozen), or refused.
         ref l = b.locals[k]
-        const named = l.ty is .Str || (mir && l.ty is .Slice(_))
+        const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
         const binding = if mir { l.pattern || l.kind is .Ref(_) } else { is_view(g, src, b, k as! u32) }
         if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) {
             locals.push(Tree.Unit(()))

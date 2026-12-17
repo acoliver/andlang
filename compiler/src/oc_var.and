@@ -28,6 +28,7 @@ import self.oc_build.{Cx, add, owner, place_access}
 import self.oc_args.{text_slot}
 import self.oc_index.{is_indexed}
 import self.oc_view.{is_name, fixed, touch, check_depth}
+import self.oc_leaf.{tuple_lets}
 
 /// One `str` local's assignments, flow-insensitively: the places they
 /// view directly and the names they copy.
@@ -51,6 +52,13 @@ pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String]
                 },
                 .Assign(p, e) => if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
                     assigned(g, src, b, cx, u, e, mut info)
+                },
+                // A destructuring split into `const`s (oc_leaf.split_tuple)
+                // binds each element as a `let` would.
+                .Expr(e) => for (u, y) in tuple_lets(b, e) {
+                    if is_name(b, u) {
+                        assigned(g, src, b, cx, u, y, mut info)
+                    }
                 },
                 _ => {},
             }

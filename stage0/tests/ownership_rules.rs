@@ -237,3 +237,79 @@ fn batch_six_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// `const (a, b) = (x, y)` binds each element where the tuple is built,
+/// unless several elements are views and one holds a loan: the source
+/// gives every view binding all the loans of the tuple (`b7_t_shadow`).
+/// A view that holds a loan stays live until the last element has been
+/// evaluated, as in the tuple (`b7_m_a04`), and may not be discarded.
+/// `var` bindings are not split (`b7_v_move`), and a `var` assigned from
+/// a split view keeps that view's places (`b7_w01`). A `const` array of
+/// text literals, or a static one, is iterated with each element as
+/// static text; it has no other use. `check` is the self-hosted checker.
+#[test]
+fn batch_seven_rules() {
+    for (name, source, want, checked) in [
+        ("b7_a_break", "fn f(w: str) -> usize { var r = 0; for o in [\"+\", \"-\"] { if o == w { break }; r += o.len() }; r }\nfn main() {}\n", "true", true),
+        ("b7_a_enum", "fn f() -> usize { var n = 0; for (i, o) in [\"+\", \"-\"].enumerate() { n += i }; n }\nfn main() {}\n", "refused", true),
+        ("b7_a_escape", "fn f(mut v: List[str]) { for o in [\"+\", \"-\"] { v.push(o) } }\nfn main() {}\n", "refused", true),
+        ("b7_a_index", "fn f() -> usize { const ops = [\"+\", \"-\"]; ops[0].len() }\nfn main() {}\n", "refused", true),
+        ("b7_a_inline", "fn f(w: str) -> usize { var n = 0; for x in [\"x\", \"y\"] { n += x.len() }; n }\nfn main() {}\n", "true", true),
+        ("b7_a_keep", "fn f() -> usize { var s = \"\".to_string(); for x in [\"x\", \"y\"] { s.push_str(x) }; s.len() }\nfn main() {}\n", "true", true),
+        ("b7_a_local", "fn f(w: str) -> bool { const ops = [\"+\", \"-\"]; for o in ops { if o == w { return true } }; false }\nfn main() {}\n", "true", true),
+        ("b7_a_mutate", "fn f(mut s: String) -> usize { const v = s.as_str(); for o in [\"+\", \"-\"] { s.push_str(o) }; v.len() }\nfn main() {}\n", "false", false),
+        ("b7_a_mutate_ok", "fn f(mut s: String) -> usize { for o in [\"+\", \"-\"] { s.push_str(o) }; s.len() }\nfn main() {}\n", "true", true),
+        ("b7_a_nested", "fn f(w: str) -> usize { var n = 0; for a in [\"x\", \"y\"] { for b in [\"p\", \"q\"] { n += a.len() + b.len() } }; n }\nfn main() {}\n", "true", true),
+        ("b7_a_nonlit", "fn f(w: str) -> usize { const xs = [w, \"y\"]; var n = 0; for x in xs { n += x.len() }; n }\nfn main() {}\n", "refused", true),
+        ("b7_a_return", "fn f(w: str) -> usize { for o in [\"+\", \"-\"] { if o == w { return o.len() } }; 0 }\nfn main() {}\n", "true", true),
+        ("b7_a_static", "static RES: [str; 2] = [\"a\", \"b\"]\nfn f(w: str) -> bool { for k in RES { if k == w { return true } }; false }\nfn main() {}\n", "true", true),
+        ("b7_a_store", "struct K { k: ref(static) str }\nfn f() -> usize { var n = 0; for o in [\"+\", \"-\"] { const k = K { k: o }; n += k.k.len() }; n }\nfn main() {}\n", "refused", false),
+        ("b7_a_var", "fn f() -> usize { var ops = [\"+\", \"-\"]; ops = [\"*\", \"/\"]; var n = 0; for o in ops { n += o.len() }; n }\nfn main() {}\n", "refused", true),
+        ("b7_a_view_out", "fn f() -> str { var r = \"\"; for o in [\"+\", \"-\"] { r = o }; r }\nfn main() {}\n", "refused", false),
+        ("b7_m_a04", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String) -> usize { const (x, n) = (s.as_str(), eat(take s)); n }\nfn main() {}\n", "false", false),
+        ("b7_m_after_ok", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String) -> usize { const (x, n) = (s.as_str(), 1); const m = see(x); m + eat(take s) + n }\nfn main() {}\n", "true", true),
+        ("b7_m_b04", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String) -> usize { const (x, n, m) = (s.as_str(), 1, eat(take s)); n + m }\nfn main() {}\n", "false", false),
+        ("b7_m_b05", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String) -> usize { const (n, x, m) = (1, s.as_str(), eat(take s)); n + m }\nfn main() {}\n", "false", false),
+        ("b7_m_b11", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nstruct P { a: String, b: String }\nfn f(take p: P) -> usize { const (x, n) = (p.a.as_str(), eat(take p.a)); n }\nfn main() {}\n", "false", false),
+        ("b7_m_b14", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String, c: bool) -> usize { const (x, n) = (s.as_str(), if c { eat(take s) } else { 0 }); n }\nfn main() {}\n", "false", false),
+        ("b7_m_k11", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String) -> usize { const (x, n) = (s[0..1], eat(take s)); n }\nfn main() {}\n", "false", false),
+        ("b7_m_k14", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String) -> usize { const (x, n) = (s.as_str(), eat(take s)); const k = 2; n + k }\nfn main() {}\n", "false", false),
+        ("b7_m_other", "fn eat(take s: String) -> usize { s.len() }\nfn see(s: str) -> usize { s.len() }\nfn f(take s: String, take t: String) -> usize { const (x, n) = (s.as_str(), eat(take t)); see(x) + n }\nfn main() {}\n", "true", true),
+        ("b7_t_calls", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn first(s: str) -> str { s }\nfn f(a: str, b: str) -> usize { const (x, y) = (first(a), first(b)); see(x) + see(y) }\nfn main() {}\n", "refused", true),
+        ("b7_t_copy_view", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (k, y) = (s.len(), s.as_str()); const n = see(y); wipe(mut s); k + n }\nfn main() {}\n", "true", true),
+        ("b7_t_defer", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (x, k) = (s.as_str(), 1); defer { println(x) }; k }\nfn main() {}\n", "refused", true),
+        ("b7_t_defer_bad", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (x, k) = (s.as_str(), 1); defer { println(x) }; wipe(mut s) + k }\nfn main() {}\n", "refused", false),
+        ("b7_t_loop", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { var n = 0; while n < 3 { const (x, k) = (s.as_str(), n); n += see(x) + k + 1 }; wipe(mut s); n }\nfn main() {}\n", "true", true),
+        ("b7_t_loop_bad", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { var n = 0; const (x, k) = (s.as_str(), 1); while n < 3 { wipe(mut s); n += see(x) + k }; n }\nfn main() {}\n", "false", false),
+        ("b7_t_move_elem", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(take a: String, b: str) -> usize { const (x, y) = (a, b); eat(take x) + see(y) }\nfn main() {}\n", "true", true),
+        ("b7_t_move_then", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(take a: String, b: str) -> usize { const (x, y) = (a, b); const n = eat(take x); n + a.len() }\nfn main() {}\n", "false", false),
+        ("b7_t_moved", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(take a: String) -> usize { const (x, y) = (a.as_str(), eat(take a)); see(x) + y }\nfn main() {}\n", "false", false),
+        ("b7_t_nested", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: str, b: str) -> usize { const (x, y) = ((a, b), a); see(y) }\nfn main() {}\n", "refused", true),
+        ("b7_t_order", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (n, x) = (wipe(mut s), s.as_str()); see(x) + n }\nfn main() {}\n", "true", true),
+        ("b7_t_owned_view", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, take a: String) -> usize { const (x, y) = (a, s.as_str()); const n = see(y); wipe(mut s); eat(take x) + n }\nfn main() {}\n", "true", true),
+        ("b7_t_shadow", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, t: str) -> usize { const (x, y) = (t, s.as_str()); const n = see(y); wipe(mut s); see(x) + n }\nfn main() {}\n", "refused", false),
+        ("b7_t_two_mixed", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, t: str) -> usize { const (x, y) = (t, s.as_str()); see(x) + see(y) }\nfn main() {}\n", "refused", true),
+        ("b7_t_two_params", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: str, b: str) -> usize { const (x, y) = (a, b); see(x) + see(y) }\nfn main() {}\n", "true", true),
+        ("b7_t_view_ok", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (x, n) = (s.as_str(), 1); const m = see(x); wipe(mut s); m + n }\nfn main() {}\n", "true", true),
+        ("b7_t_view_write", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (x, n) = (s.as_str(), 1); wipe(mut s); see(x) + n }\nfn main() {}\n", "false", false),
+        ("b7_t_views", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: str, b: str) -> usize { const (x, y) = (a, b); x.len() + y.len() }\nfn main() {}\n", "true", true),
+        ("b7_t_wild", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: str, b: str) -> usize { const (x, _) = (a, b); see(x) }\nfn main() {}\n", "refused", true),
+        ("b7_v_after", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(take s: String) -> usize { var (x, n) = (s.as_str(), 1); const m = eat(take s); if x == \"a\" { m } else { n } }\nfn main() {}\n", "refused", false),
+        ("b7_v_clear", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { var (x, n) = (s.as_str(), 1); s.clear(); if x == \"a\" { 1 } else { n } }\nfn main() {}\n", "refused", false),
+        ("b7_v_copy_only", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: i64, b: i64) -> i64 { var (x, y) = (a, b); x = x + 1; x + y }\nfn main() {}\n", "true", true),
+        ("b7_v_move", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(take s: String) -> usize { var (x, n) = (s.as_str(), eat(take s)); n }\nfn main() {}\n", "refused", false),
+        ("b7_v_wipe", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { var (x, n) = (s.as_str(), wipe(mut s)); n }\nfn main() {}\n", "refused", false),
+        ("b7_w01", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); var w = \"\"; const (x, n) = (s.as_str(), 1); w = x; s.clear(); if w == \"a\" { 1 } else { n } }\nfn main() {}\n", "false", false),
+        ("b7_w02", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); var w = \"\"; const x = s.as_str(); const n = 1; w = x; s.clear(); if w == \"a\" { 1 } else { n } }\nfn main() {}\n", "false", false),
+        ("b7_w03", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); const (x, n) = (s.as_str(), 1); var w = x; s.clear(); if w == \"a\" { 1 } else { n } }\nfn main() {}\n", "false", false),
+        ("b7_w05", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { const s = \"ab\".to_string(); const (x, n) = (s.as_str(), 1); var w = x; const m = eat(take s); if w == \"a\" { m } else { n } }\nfn main() {}\n", "false", false),
+        ("b7_w_ok", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); const (x, n) = (s.as_str(), 1); var w = x; const r = if w == \"a\" { 1 } else { n }; s.clear(); r }\nfn main() {}\n", "true", true),
+        ("b7_w_x02", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); const (x, n) = (s.as_str(), 1); var w1 = x; var w2 = w1; s.clear(); if w2 == \"a\" { 1 } else { n } }\nfn main() {}\n", "false", false),
+        ("b7_w_x03", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f(c: bool) -> usize { var s = \"ab\".to_string(); const (x, n) = (s.as_str(), 1); var w = if c { x } else { \"z\" }; s.clear(); if w == \"a\" { 1 } else { n } }\nfn main() {}\n", "false", false),
+        ("b7_w_y03", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var k = K { a: \"ab\".to_string(), n: 1 }; const (x, n) = (k.a.as_str(), 1); var w = x; k.a.clear(); if w == \"a\" { 1 } else { n } }\nfn main() {}\n", "false", true),
+        ("b7_w_z02", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); var w = \"\"; var k = 0; while k < 2 { const (x, n) = (s.as_str(), k); w = x; s.push_str(\"c\"); k += n + 1 }; if w == \"a\" { 1 } else { 0 } }\nfn main() {}\n", "false", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

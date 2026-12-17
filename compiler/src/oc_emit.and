@@ -128,7 +128,9 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
     // one slot shape, leaving aliases (no declaration) empty.
     const first = d.params.len()
     for u in first..m.first_temp {
-        if b.locals[u].pattern && cx.depths[u] != 0 {
+        // A text, slice or `ref` binding is a name, never stored.
+        const named = b.locals[u].ty is .Str || b.locals[u].ty is .Slice(_) || b.locals[u].ty is .Ref(_)
+        if b.locals[u].pattern && cx.depths[u] != 0 && !named {
             d.locals[u - first] = shape(g, src, b.locals[u].ty)?
         }
     }
