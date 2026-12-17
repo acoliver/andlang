@@ -29,14 +29,29 @@ import self.oc_flow.{label, contents}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape}
 import self.oc_index.{is_indexed, indexed}
+import self.oc_args.{viewed}
+import self.oc_view.{names, touch, fixed}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
     match it {
-        .Chars(e) | .Bytes(e) if idx is None => {
+        .Chars(e) | .Bytes(e) | .CharIndices(e) => {
             const a = text_source(g, src, b, cx, e)?
+            // A named view must remain live until the iterator takes over.
+            if names(b, e) is Some(u) {
+                touch(b, mut cx, u)?
+            }
+            // Both an ordinal and a byte offset are independent copies.
+            if idx is Some(i) {
+                ref index = b.locals[i as usize]
+                if !(index.kind is .Const && index.ty is .Int(.Usize)) {
+                    return Err("oc: invalid text iteration index".to_string())
+                }
+            } else if it is .CharIndices(_) {
+                return Err("oc: missing character offset".to_string())
+            }
             ref item = b.locals[v as usize]
-            const valid = if it is .Chars(_) { item.ty is .Char } else { item.ty is .Int(.U8) }
+            const valid = if it is .Bytes(_) { item.ty is .Int(.U8) } else { item.ty is .Char }
             if !valid || !(item.kind is .Const) {
                 return Err("oc: a text iterator without a scalar binding".to_string())
             }
@@ -53,24 +68,56 @@ enum Binding {
     Scalar,
 }
 
-/// The original parameter grant protects the text on every back edge.
-/// A computed receiver or a local view would need its own lifetime.
+/// The iterator reads the original storage. StringAsStr (explicit or
+/// implicit) exposes a place, not a new owner. Never skip an index or
+/// computed receiver, or use a reference alias's placeholder slot.
 fn text_source(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Access, String] {
     ref x = b.exprs.get(e)
-    if x.ty is .Str && x.kind is .Local(u) {
-        const k = u as usize
-        ref l = b.locals[k]
-        if k < g.sigs[cx.i].params.len() && l.kind is .Param(.Borrow) && l.ty is .Str {
-            ref formal = g.sigs[cx.i].params[k]
-            if formal.mode is .Borrow && formal.ty is .Str {
-                const (a, _) = place_access(g, src, b, cx, place_in(b, e).unwrap())?
-                if a is .Via(n, _) && n == k {
-                    return Ok(a)
-                }
+    const y = viewed(b, e)
+    ref base = b.exprs.get(y)
+    if x.ty is .Str && base.ty is .String {
+        if place_in(b, y) is Some(p) {
+            const (a, t) = place_access(g, src, b, cx, p)?
+            if t is .String && a is .Owner(_) {
+                return Ok(a)
             }
         }
     }
-    Err("oc: text iteration over other than a shared `str` parameter (not yet)".to_string())
+    if x.ty is .Str && x.kind is .Local(u) {
+        if named_text(g, b, cx, u) is Some(a) {
+            return Ok(a)
+        }
+    }
+    Err("oc: text iteration without a shared parameter or fixed owner (not yet)".to_string())
+}
+
+/// Use the origin recorded when the name was bound. A parameter must
+/// have its own original grant; a local view must watch one whole String.
+fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
+    const k = u as usize
+    ref l = b.locals[k]
+    if !(l.ty is .Str) || !fixed(b, u) || cx.dynamic[k] || cx.origins[k].len() != 1 {
+        return None
+    }
+    match cx.origins[k][0] {
+        .Place(a) => {
+            if a is .Owner(q) && q.path.is_empty() && q.slot < b.locals.len() && b.locals[q.slot].ty is .String {
+                return Some(clone_access(a))
+            }
+        },
+        .Param(a) => {
+            if k < g.sigs[cx.i].params.len() && l.kind is .Param(.Borrow) {
+                ref formal = g.sigs[cx.i].params[k]
+                if formal.mode is .Borrow && formal.ty is .Str {
+                    if a is .Via(n, path) && n == k && path.is_empty() {
+                        return Some(clone_access(a))
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    None
 }
 
 fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
@@ -100,6 +147,15 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     if !(b.locals[u].kind is .Ref(false) || b.locals[u].kind is .Const) {
         return Err("oc: a `for` binding other than a shared one (not yet)".to_string())
     }
+    // A character or byte is independent of the iterator. Only another
+    // visit to the head keeps its backing storage borrowed.
+    var iterator: usize? = None
+    if binding is .Scalar && list is .Owner(_) {
+        const n = cx.names
+        cx.names += 1
+        add(mut cx, Op.Watch(n, clone_access(list)))?
+        iterator = Some(n)
+    }
     if binding is .Alias(watch) {
         if watch {
             add(mut cx, Op.Watch(u, clone_access(list)))?
@@ -115,7 +171,9 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     synth(mut cx, Op.Open(Region.Loop(lslot, exit)))
     open_scope(mut cx)
     // The head reads the source even on the exhaustion path.
-    if binding is .Alias(_) {
+    if iterator is Some(n) {
+        add(mut cx, Op.Touch(n))?
+    } else if binding is .Alias(_) {
         add(mut cx, Op.Use(u))?
     }
     const more = temp(mut cx, Tree.Int(()))

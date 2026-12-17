@@ -409,9 +409,9 @@ fn use_char(c: char) {}
         ("text_iter_convert_bad", "const n = consume(take x) as u32; x.len() as! u32 + n", "false"),
         ("text_iter_uninit", "var c: char; c as u32", "false"),
         ("text_iter_local", "const t = s; for c in t.chars() { use_char(c) }; 0", "refused"),
-        ("text_iter_owned", "for c in x.chars() { use_char(c) }; 0", "refused"),
+        ("text_iter_owned", "for c in x.chars() { use_char(c) }; 0", "true"),
         ("text_iter_slice", "for b in s[..].bytes() { return b as u32 }; 0", "refused"),
-        ("text_iter_enum", "for (i, c) in s.chars().enumerate() { use_char(c) }; 0", "refused"),
+        ("text_iter_enum", "for (i, c) in s.chars().enumerate() { use_char(c) }; 0", "true"),
         ("text_iter_lines", "for line in s.lines() { println(line) }; 0", "refused"),
         ("text_iter_wide", "for c in s.chars() { const _ = c as u64 }; 0", "refused"),
         (
@@ -430,5 +430,59 @@ fn use_char(c: char) {}
             let (_, trip) = mir.split_once("declare s3\n  s3 = stand 0(lend p1)").unwrap();
             assert!(trip.contains("copy s3"));
         }
+    }
+}
+
+/// The iterator, not the copied character, borrows the text. A path
+/// that exits need not preserve the iterator, but other live views and
+/// enclosing loops still constrain writes to the same owner.
+#[test]
+fn owned_text_iteration() {
+    for (name, source, ok) in [
+        ("text_ok", include_str!("../../formal/oracle/og_text_iter.and"), true),
+        ("text_bad", include_str!("../../formal/oracle/og_text_iter_bad.and"), false),
+    ] {
+        assert_eq!(check_accepts(name, source), ok, "{name}: check");
+        assert_eq!(verdict(name, source), ok.to_string(), "{name}");
+    }
+    let prelude = r#"struct Pair { a: String, b: String }
+fn eat(take s: String) {}
+fn use_char(c: char) {}
+fn main() {
+    var t = "abc".to_string()
+    var p = Pair { a: "a".to_string(), b: "b".to_string() }
+"#;
+    for (name, body, want, checked) in [
+        ("owner_implicit", "for c in t.chars() { use_char(c) }; t.clear()", "true", true),
+        ("owner_branch", "for c in t.chars() { if c == 'a' { t.clear(); break }; use_char(c) }", "true", true),
+        ("owner_break", "for c in t.chars() { t.clear(); use_char(c); break }", "true", true),
+        ("owner_back", "for c in t.chars() { t.clear(); continue }", "false", false),
+        ("owner_move", "for b in t.bytes() { eat(take t) }", "false", false),
+        ("owner_prior_move", "eat(take t); for c in t.chars() { use_char(c) }", "false", false),
+        ("owner_replace", "for b in t.bytes() { t = \"next\".to_string() }", "false", false),
+        ("owner_nested", "for c in t.chars() { for b in t.bytes() { break }; t.clear() }", "false", false),
+        ("owner_nested_ok", "for c in t.chars() { for b in p.a.bytes() { break }; p.a.clear() }", "true", true),
+        ("owner_defer", "for c in t.chars() { defer { t.clear() }; use_char(c) }", "false", false),
+        ("owner_named_prior", "const s = t.as_str(); t.clear(); for c in s.chars() { use_char(c) }", "false", false),
+        ("owner_named_after", "const s = t.as_str(); for c in s.chars() { t.clear(); break }; println(s)", "false", false),
+        ("owner_named_back", "const s = t.as_str(); for b in s.bytes() { t.clear() }", "false", false),
+        ("owner_named_ok", "const s = t.as_str(); for b in s.bytes() { println(\"{b}\") }; t.clear()", "true", true),
+        ("owner_named_copy", "const s = t.as_str(); const v = s; for c in v.chars() { t.clear() }", "false", false),
+        ("owner_field_mut", "for c in p.a.chars() { p.a.clear(); use_char(c) }", "false", true),
+        ("owner_field_sibling", "for c in p.a.chars() { p.b.clear(); use_char(c) }", "true", true),
+        ("owner_field_whole", "for c in p.a.chars() { p = Pair { a: \"a\".to_string(), b: \"b\".to_string() } }", "false", false),
+        ("owner_offset", "for (i, c) in t.char_indices() { if i == 0 { use_char(c) } }; t.clear()", "true", true),
+        ("owner_offset_bad", "for (i, c) in t.char_indices() { if i == 0 { t.clear() }; use_char(c) }", "false", false),
+        ("owner_enum_bytes", "for (i, b) in t.bytes().enumerate() { if i == 0 && b == 0 { break } }; t.clear()", "true", true),
+        ("owner_enum_bad", "for (i, c) in t.chars().enumerate() { t.clear(); continue }", "false", false),
+        ("owner_dynamic", "var s = t.as_str(); for c in s.chars() { s = \"other\"; use_char(c) }", "refused", true),
+        ("owner_named_dynamic", "var s = t.as_str(); const z = s; for c in z.chars() { use_char(c) }", "refused", true),
+        ("owner_named_many", "const s = if t.is_empty() { t.as_str() } else { p.a.as_str() }; for c in s.chars() { use_char(c) }", "refused", true),
+        ("owner_alias", "ref r = p; for c in r.a.chars() { p.b.clear() }", "refused", true),
+        ("owner_computed", "for c in \"abc\".to_string().chars() { use_char(c) }", "refused", true),
+    ] {
+        let source = format!("{prelude}    {body}\n}}\n");
+        assert_eq!(check_accepts(name, &source), checked, "{name}: check");
+        assert_eq!(verdict(name, &source), want, "{name}");
     }
 }
