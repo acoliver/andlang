@@ -177,16 +177,42 @@ that argument and the new slot from being moved or changed, including
 through another grant. They do not replace the caller's existing
 protections.
 
-This is not an admission rule. The result contract is still separate
-from the function signature. Construction must prove where every view
-comes from, and unwinding must protect those origins through cleanup.
-Moves, copies, pattern bindings and projections must preserve each live
-dependency. Release requires the last dependent use on every path,
-including loop edges and deferred reads. Modular linking must check
-every return against the contract and establish `validated11_certified`
-before the compiler can rely on this rule. Scoped enums and independent
-mutable capabilities stay restricted. In particular the immutable slot
-does not model updating a lexer's position or taking its token list.
+[GraphHandoff](../../formal/theories/GraphHandoff.v) adds the rule
+itself, with `validated11_certified` and `validate11_conservative`
+(every table `validate10` accepts, `validate11` accepts).
+[GraphHandoffAssumptions](../../formal/theories/GraphHandoffAssumptions.v)
+prints both closed under the global context.
+
+- A function may return `Scoped t o`: an owned tree whose shared loans on
+  its declared origins pass to the caller.
+- The callee gives it with the `Hand` sink. `Hand` freezes every declared
+  origin during the callee's cleanup, as `ReturnView` does. A plain
+  `Give` from a scoped callee goes wrong in the semantics.
+- The caller binds it with `BindScoped`, only into a vacant local. The
+  call projects one shared grant through the first origin and opens a
+  block whose queue retires that local. The grant's footprint locks
+  every declared origin and pins the local shared.
+- The caller ends the binding with `EndChild`. That ends the grant and
+  then retires the local, so the value cannot be used after its loan,
+  moved or overwritten while it is live, or escape through `Give`. The
+  controls in `GraphHandoff.Controls` check each of these.
+
+Two obligations stay with the MIR builder as translation premises, and
+`og_check` must mirror the rule before the pilot emits it:
+
+- **Callee:** the handed value's views come from its declared origins.
+- **Caller:** the view parts of a scoped value are read only through the
+  binding's grant and never stored as leaves of the bound local.
+
+Current limits are conservative:
+
+- The binding's grant goes through the first origin only.
+- A `defer` inside the binding's block needs a nested block.
+- A scoped callee cannot `Hand` while a binding of its own is live.
+
+Scoped enums and independent mutable capabilities stay restricted. In
+particular, the immutable slot does not model updating a lexer's
+position or taking its token list.
 
 ## Decisions for the candidate (2026-12-14)
 

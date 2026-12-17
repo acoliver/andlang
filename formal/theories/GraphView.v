@@ -73,16 +73,18 @@ Definition valid_originb (ps : formals) (r : result) :=
   | Owned _ => true
   | View m _ o => let ns := origin_indices ps o in
       negb (Nat.eqb (length ns) 0) && nodupb ns && forallb (borrowed_with ps m) ns
+  | Scoped _ o => let ns := origin_indices ps o in
+      negb (Nat.eqb (length ns) 0) && nodupb ns && forallb (borrowed_with ps Shared) ns
   end.
 Lemma valid_originb_spec ps r : valid_originb ps r = true -> valid_origin ps r.
 Proof.
-  destruct r as [t|m t o]; cbn; [trivial|]. intro H. rewrite !andb_true_iff in H.
-  destruct H as [[Ne D] B]. split; [|split; [exact (nodupb_spec _ D)|]].
-  - intro E. rewrite E in Ne. discriminate.
-  - apply Forall_forall. intros i In. pose proof (proj1 (forallb_forall _ _) B i In) as Bi.
-    unfold borrowed_with in Bi. destruct (nth_error ps i) as [[pm u]|]; [|discriminate].
-    destruct (loan_mode pm) as [source|] eqn:Mode; [|discriminate].
-    exists pm, u, source. split; [reflexivity|split; [exact Mode|exact Bi]].
+  destruct r as [t|m t o|t o]; cbn; [trivial| |]; intro H; rewrite !andb_true_iff in H;
+  destruct H as [[Ne D] B]; (split; [|split; [exact (nodupb_spec _ D)|]]).
+  1,3: intro E; rewrite E in Ne; discriminate.
+  all: apply Forall_forall; intros i In; pose proof (proj1 (forallb_forall _ _) B i In) as Bi;
+    unfold borrowed_with in Bi; destruct (nth_error ps i) as [[pm u]|]; [|discriminate];
+    destruct (loan_mode pm) as [source|] eqn:Mode; [|discriminate];
+    exists pm, u, source; split; [reflexivity|split; [exact Mode|exact Bi]].
 Qed.
 
 (* The symbolic origin footprint of a view built from a call plan. *)
@@ -116,7 +118,7 @@ Qed.
 Definition view_ok d0 n fs :=
   match returns d0 with
   | View m t o => selectorb (parameters d0) m t o n fs && valid_originb (parameters d0) (returns d0)
-  | Owned _ => false
+  | Owned _ | Scoped _ _ => false
   end.
 
 (* Caller side: every allowed selection lands on a row whose innermost
@@ -135,7 +137,7 @@ Definition view_cont (rows : list row5) ls (d : definition) (gsym : list (option
           end) ns
       | None => false
       end
-  | Owned _ => false
+  | Owned _ | Scoped _ _ => false
   end.
 
 Section Back.
@@ -233,7 +235,7 @@ Definition view_call g d0 rows ls G fn args q :=
                 (finV d0 rows ls d gsym q)
           | None => false
           end
-      | Owned _ => false
+      | Owned _ | Scoped _ _ => false
       end
   | None => false
   end.
@@ -430,7 +432,7 @@ Proof.
       now rewrite Sv.
     + cbn [eval5] in Ev.
       destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-      destruct (returns d) as [tr|] eqn:Ret; [|discriminate].
+      destruct (returns d) as [tr| |] eqn:Ret; [|discriminate|discriminate].
       destruct (sym_reserve3 d0 ls true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
         [|discriminate].
       apply andb_true_iff in Ev as [Ready Args].
@@ -443,7 +445,7 @@ Proof.
         W Ctx Vs (nth_error_In _ _ Fn) Ret eq_refl (Forall2_nil _) Lv Dis Ent Args).
   - unfold view_call in V.
     destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-    destruct (returns d) as [tr|m tv o] eqn:Ret; [discriminate|].
+    destruct (returns d) as [tr|m tv o|] eqn:Ret; [discriminate| |discriminate].
     apply andb_true_iff in V as [Vo V].
     destruct (sym_reserve3 d0 ls true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
       [|discriminate].
@@ -522,7 +524,7 @@ Proof.
       pose proof (nested_inputs5 P c d0 gs0 Inputs Disjoint ls Ss d gsym G W Vs Ent Ready Dis) as Inp.
       assert (Back : sub (result_at (P ++ G)
           (Saved (rescope (FR ls (L :: Ss)) (CU ls Ss)) d (realG3 I C gsym) k) stack) J).
-      { intros k' F' R. destruct R as [t' v R Sv|m t' o n fs q c' R]; cbn [signature] in R; [|congruence].
+      { intros k' F' R. destruct R as [t' v R Sv|m t' o n fs q c' R|t3 o3 n3 ns3 u3 v3 x3 q3 c3 R]; cbn [signature] in R; [|congruence|congruence].
         rewrite Ret in R. injection R as <-.
         apply (SDeliver g d0 rows P c gs0 stack give ls Ss v k K G W Ctx Vs). now rewrite Sv. }
       pose proof (ctx6_settled _ _ _ _ _ _ _ _ _ _ _ tr G Ctx Kt) as Kind.
@@ -573,8 +575,8 @@ Proof.
         as Inp.
       assert (Back : sub (result_at (P ++ G)
           (Saved (rescope (FR ls [L]) (CU ls [])) d (realG3 I C gsym) (BindView q)) stack) J).
-      { intros k' F' R. destruct R as [t' v R Sv|m' t' o' n fs q' c' R Dst Sel Scope];
-          cbn [signature] in R; rewrite Ret in R; [discriminate|].
+      { intros k' F' R. destruct R as [t' v R Sv|m' t' o' n fs q' c' R Dst Sel Scope|t3 o3 n3 ns3 u3 v3 x3 q3 c3 R];
+          cbn [signature] in R; rewrite Ret in R; [discriminate| |discriminate].
         injection R as <- <- <-. cbn in Dst. injection Dst as <-. cbn in Scope.
         destruct (view_back P c d0 gs0 Inputs rows ls d gsym G q m tv o n fs c' Ret Cont Ent Sel Scope)
           as [sn [chn [fp [-> Row]]]].
@@ -627,29 +629,29 @@ Proof.
   - exact (SAt g d rows P c gs (s::tail) (give3_fn d) entry _ [] (present5_in _ _ _ _ Entry)).
   - apply frame6_stable; [exact Inputs|exact Disj|exact Nodes| | |].
     + intros v G X Give. unfold give3_fn in Give.
-      destruct (returns d) as [u|] eqn:Ret; [|discriminate]. apply shape_eqb_spec in Give.
+      destruct (returns d) as [u| |] eqn:Ret; [|discriminate|discriminate]. apply shape_eqb_spec in Give.
       cbn [return_step]. rewrite Sig, Ret, Give, shape_eqb_refl. cbn [route checks].
       split; [cbn; rewrite length_app; lia|].
       replace (firstn (bottom (layout_of (frame5 d P c gs [] []))) (P ++ G)) with P.
       * apply (ByValue P s tail u v); [now rewrite Sig|exact Give].
       * cbn. now rewrite firstn_app, Nat.sub_diag, firstn_O, app_nil_r, firstn_all.
     + intros n fs G X Ok. unfold view_ok in Ok.
-      destruct (returns d) as [u|m t o] eqn:Ret; [discriminate|].
+      destruct (returns d) as [u|m t o|] eqn:Ret; [discriminate| |discriminate].
       unfold compatible in Compat. rewrite Sig, Ret in Compat. destruct Compat as [[q Dst] InpC].
       rewrite Gr in InpC.
       destruct (callee_view P c d gs n fs m t o Inputs Ret) as [Sel [_ [_ Scope]]];
         [unfold view_ok; now rewrite Ret|].
       destruct (Scope (current (caller s))) as [D' Rs].
-      cbn [return_step]. rewrite Dst. cbn [route checks].
+      cbn [return_step]. rewrite Dst, Sig, Ret. cbn [route checks]. rewrite Ret. cbn [handed].
       assert (Pre : firstn (bottom (layout_of (frame5 d P c gs [] []))) (P ++ G) = P).
       { cbn. now rewrite firstn_app, Nat.sub_diag, firstn_O, app_nil_r, firstn_all. }
-      rewrite Pre, Sig, Gr, Ret.
+      rewrite Pre, Gr.
       split; [cbn; rewrite length_app; lia|]. split; [exact InpC|]. split; [exact Sel|].
       exists D'. split; [exact Rs|].
       apply (ByView P s tail m t o n fs q D'); [now rewrite Sig|exact Dst|now rewrite Sig|].
       now rewrite Sig, Gr.
     + intros ls n fs Ok. unfold view_ok in Ok.
-      destruct (returns d) as [u|m t o] eqn:Ret; [discriminate|].
+      destruct (returns d) as [u|m t o|] eqn:Ret; [discriminate| |discriminate].
       destruct (callee_view P c d gs n fs m t o Inputs Ret) as [_ [_ [[L Locks] _]]];
         [unfold view_ok; now rewrite Ret|].
       exists L. cbn [node_step]. rewrite Sig, Ret, Gr, Locks. reflexivity.

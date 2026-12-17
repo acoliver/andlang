@@ -66,7 +66,7 @@ Proof.
     exists 1,(Saved (here (start 0)) plain [] (Carry 1 0 Give)),[].
     split; [now left|]. split; [repeat split|]. split; [exact no_inputs|].
     split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
-    split; [reflexivity|]. split; [exact Logic.I|]. intros k F R. destruct R as [t v H T|m t o n fs q c H B U V]; try discriminate. inversion H; subst.
+    split; [reflexivity|]. split; [exact Logic.I|]. intros k F R. destruct R as [t v H T|m t o n fs q c H B U V|t3 o3 n3 ns3 u3 v3 x3 q3 c3 H]; try discriminate. inversion H; subst.
     parts. split; congruence.
 Qed.
 Example compare_less : run (compare_graph 0 1) never [] = Some (Done (int_val (-1)) [] []).

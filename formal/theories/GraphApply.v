@@ -72,29 +72,29 @@ Proof.
   intros V Disj Inputs Sig Gr Compat. apply andb_true_iff in V as [Entry Nodes].
   - apply frame9_stable; [exact Inputs|exact Disj|exact Nodes| | |].
     + intros v G X ns Give. unfold give3_fn in Give.
-      destruct (returns d) as [u|] eqn:Ret; [|discriminate]. apply shape_eqb_spec in Give.
+      destruct (returns d) as [u| |] eqn:Ret; [|discriminate|discriminate]. apply shape_eqb_spec in Give.
       cbn [return_step]. rewrite Sig, Ret, Give, shape_eqb_refl. cbn [route checks].
       split; [cbn; rewrite length_app; lia|].
       replace (firstn (bottom (layout_of (frame8 d P c gs [] [] ns))) (P ++ G)) with P.
       * apply (Modular.ByValue P s tail u v); [now rewrite Sig|exact Give].
       * cbn. now rewrite firstn_app, Nat.sub_diag, firstn_O, app_nil_r, firstn_all.
     + intros n fs G X ns Ok. unfold view_ok in Ok.
-      destruct (returns d) as [u|m t o] eqn:Ret; [discriminate|].
+      destruct (returns d) as [u|m t o|] eqn:Ret; [discriminate| |discriminate].
       unfold compatible in Compat. rewrite Sig, Ret in Compat. destruct Compat as [[q Dst] InpC].
       rewrite Gr in InpC.
       destruct (callee_view P c d gs n fs m t o Inputs Ret) as [Sel [_ [_ Scope]]];
         [unfold view_ok; now rewrite Ret|].
       destruct (Scope (current (caller s))) as [D' Rs].
-      cbn [return_step]. rewrite Dst. cbn [route checks].
+      cbn [return_step]. rewrite Dst, Sig, Ret. cbn [route checks]. rewrite Ret. cbn [handed].
       assert (Pre : firstn (bottom (layout_of (frame8 d P c gs [] [] ns))) (P ++ G) = P).
       { cbn. now rewrite firstn_app, Nat.sub_diag, firstn_O, app_nil_r, firstn_all. }
-      rewrite Pre, Sig, Gr, Ret.
+      rewrite Pre, Gr.
       split; [cbn; rewrite length_app; lia|]. split; [exact InpC|]. split; [exact Sel|].
       exists D'. split; [exact Rs|].
       apply (Modular.ByView P s tail m t o n fs q D'); [now rewrite Sig|exact Dst|now rewrite Sig|].
       now rewrite Sig, Gr.
     + intros ls ns n fs Ok. unfold view_ok in Ok.
-      destruct (returns d) as [u|m t o] eqn:Ret; [discriminate|].
+      destruct (returns d) as [u|m t o|] eqn:Ret; [discriminate| |discriminate].
       destruct (callee_view P c d gs n fs m t o Inputs Ret) as [_ [_ [[L Locks] _]]];
         [unfold view_ok; now rewrite Ret|].
       exists L. cbn [node_step]. rewrite Sig, Ret, Gr, Locks. reflexivity.

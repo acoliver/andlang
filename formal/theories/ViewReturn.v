@@ -66,7 +66,7 @@ Lemma project_pair :
       (return_step (Frame I C [] Live.empty) stack (ViewResult n fs)) M []).
 Proof.
   unfold original, stack, return_step. simpl.
-  destruct (returns d); [constructor|].
+  destruct (returns d) eqn:R; simpl; [constructor| |constructor]. rewrite R. cbn [handed].
   destruct (return_live _ _ _ _ _); [|constructor].
   destruct (return_scope _ _ _ _ _ _ _); constructor.
 Qed.
@@ -86,9 +86,9 @@ Proof.
     (drive g (S (length rs)) (execute (fun _ => false)
       (node_step (Frame I C rs Live.empty) stack (CallGraph.ReturnView n fs)) M []))).
   unfold node_step, stack. cbn [signature grants].
-  destruct (returns d) as [t|m t o] eqn:R.
-  - change (paired (advance original) (drive g (S (length rs)) Wrong)).
-    rewrite failed. unfold original. simpl. rewrite R. constructor.
+  destruct (returns d) as [t|m t o|t o] eqn:R.
+  1,3: change (paired (advance original) (drive g (S (length rs)) Wrong));
+    rewrite failed; unfold original; simpl; rewrite R; constructor.
   - destruct (origin_locks gs m (origin_indices (parameters d) o)) as [locks|] eqn:L.
     + change (paired (advance original) (drive g (S (length rs))
         (More M [] (State (Frame I C rs Live.empty) stack (Unwind (ViewResult n fs) locks))))).

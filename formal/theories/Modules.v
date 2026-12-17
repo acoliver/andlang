@@ -119,7 +119,7 @@ Proof.
       split; [now left|]. split; [split; reflexivity|]. split; [exact view_inputs|].
       split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
       split; [reflexivity|]. split; [split; [now exists 1|exact view_inputs]|].
-      intros k F R. destruct R as [t v H|m t o n fs q c H B S T]; try discriminate.
+      intros k F R. destruct R as [t v H|m t o n fs q c H B S T|t3 o3 n3 ns3 u3 v3 x3 q3 c3 H]; try discriminate.
       inversion H; inversion B; subst. destruct (only_path _ _ S) as [-> ->].
       inversion T; subst. parts.
       exists [],full,int_ty,full. split; [reflexivity|]. split; [reflexivity|].

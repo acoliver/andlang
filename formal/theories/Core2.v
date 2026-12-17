@@ -224,7 +224,7 @@ Definition advance (cfg : config) : outcome :=
       match stack with
       | Frame parent D (ViewDest d gs s k) :: rest =>
           match returns d with
-          | Owned _ => Wrong
+          | Owned _ | Scoped _ _ => Wrong
           | View m t o =>
               let N := firstn (bottom J) M in
               if return_live N gs n fs t then

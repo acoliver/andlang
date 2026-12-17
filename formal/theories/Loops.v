@@ -75,6 +75,6 @@ Proof.
     split; [now left|]. split; [repeat split|]. split; [exact no_inputs|].
     split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
     split; [reflexivity|]. split; [exact Logic.I|].
-    intros k F R. destruct R as [t v S H|m t o n fs q c S B U V]; try discriminate.
+    intros k F R. destruct R as [t v S H|m t o n fs q c S B U V|t3 o3 n3 ns3 u3 v3 x3 q3 c3 S]; try discriminate.
     inversion S; subst. parts. split; auto.
 Qed.

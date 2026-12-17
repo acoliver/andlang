@@ -31,9 +31,16 @@ Inductive sink :=
 | Test (yes no : nat)
 | Give | Leave
 | BindView (next : nat)
+(* Binds a scoped result. Only Store (Owner (slot,[])) next is a
+   binding: the value goes into that slot for the binding's block. *)
+| BindScoped (k : sink)
 | Argument (d : definition) (entry : nat) (ps : formals)
     (args : list argument) (slots : store) (gs : list (option grant))
-    (outer : scope) (dst : sink).
+    (outer : scope) (dst : sink)
+(* Gives a scoped result. Like ReturnView, it freezes every declared
+   origin while the callee's cleanup runs. It is the only way a scoped
+   result leaves its callee: Give from a scoped callee goes wrong. *)
+| Hand.
 Inductive node :=
 | PassCallback (body : list nat) (receiver fn : nat) (captures : list access)
     (args : list argument) (dst : sink)
@@ -115,7 +122,13 @@ Definition start pc := State (Frame main_layout empty_scope [] Live.empty) [] (A
 
 (* Internal argument continuations carry authority. Reject them in
    surface nodes, even when the graph is supplied by an untrusted tool. *)
-Definition public_sink k := match k with Carry _ _ _ | Argument _ _ _ _ _ _ _ _ => false | _ => true end.
+Definition public_sink k := match k with
+  | Carry _ _ _ | Argument _ _ _ _ _ _ _ _ => false
+  (* A scoped value is bound only to a whole local, never given, carried,
+     passed on or stored into a path. *)
+  | BindScoped (Store (Owner (_,[])) _) => true
+  | BindScoped _ => false
+  | _ => true end.
 (* Defer prepends a body. A declaration inserts its retirement after
    all defers and before older declarations in the same region. *)
 Fixpoint declare slot work :=
@@ -183,6 +196,32 @@ Definition end_child f : option activation :=
       then Some (rescope f (hide_child outer)) else None
   | _,_ => None
   end.
+(* A block whose queue holds only retirements, such as a scoped
+   binding's, ends its child first and then retires its locals under the
+   parent scope. Any other queued work still blocks EndChild. *)
+Definition end_block f : option (activation * list job) :=
+  match regions f, names (granted (current f)) with
+  | Region Exit.Block outer js :: rs, Some n :: _ =>
+      if (n =? length (active (granted outer))) &&
+         (length (active (granted (current f))) =? S n) &&
+         forallb (fun j => negb (ordinary j)) js
+      then Some (Frame (layout_of f) (hide_child outer) (Region Exit.Block outer [] :: rs) (names_of f), js)
+      else None
+  | _,_ => None
+  end.
+(* A scoped binding's block: the projected grant is the child, and the
+   block retires the bound local. *)
+Definition bind_block f c slot :=
+  Frame (layout_of f) c (Region Exit.Block (current f) [RetireLocal slot] :: regions f) (names_of f).
+(* Pin a place under the newest grant: its footprint also locks the place
+   shared, so no write or move reaches it while that grant is live. *)
+Definition seal_last (q : place) (gs : list grant) : list grant :=
+  match rev gs with
+  | [] => []
+  | g :: r => rev r ++ [Grant (grant_mode g) (target g) (ancestors g) ((Shared,q) :: footprint g)]
+  end.
+Definition seal (q : place) (c : scope) : scope :=
+  Scope (Core1.Scope (seal_last q (active (granted c))) (names (granted c))) (pending c).
 
 Definition node_step f stack op : effect control :=
   let go := State f stack in
@@ -209,7 +248,11 @@ Definition node_step f stack op : effect control :=
   | EndChild q =>
       match end_child f with
       | Some parent => Next (State parent stack (At q))
-      | None => Bad
+      | None =>
+          match end_block f with
+          | Some (parent,js) => Next (State parent stack (Jobs js [] (At q)))
+          | None => Bad
+          end
       end
   | Declare slot q =>
       match regions f with
@@ -234,7 +277,7 @@ Definition node_step f stack op : effect control :=
       | s::_ =>
           let d := signature s in
           match returns d with
-          | Owned _ => Bad
+          | Owned _ | Scoped _ _ => Bad
           | View m _ o =>
               match origin_locks (grants s) m (origin_indices (parameters d) o) with
               | Some L => Next (go (Unwind (ViewResult n fs) L))
@@ -264,7 +307,7 @@ Definition gather_step f stack d entry ps args slots gs outer dst : effect contr
   match ps,args with
   | [],[] =>
       match returns d,dst with
-      | View _ _ _,BindView _ | Owned _,Carry _ _ _ | Owned _,IndexMut _ _ _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
+      | View _ _ _,BindView _ | Scoped _ _,BindScoped _ | Owned _,Carry _ _ _ | Owned _,IndexMut _ _ _ | Owned _,IndexInto _ _ _ | Owned _,Ignore _ | Owned _,Store _ _
       | Owned _,Test _ _ | Owned _,Give | Owned _,Leave
       | Owned _,Argument _ _ _ _ _ _ _ _ =>
           Push (guarded f outer) d gs slots (fun base =>
@@ -316,9 +359,23 @@ Definition deliver_step f stack v k : effect control :=
                 | _ => Bad end
   | Give => Next (go (Unwind (Return v) []))
   | Leave => Next (go (Unwind (Break v) []))
-  | BindView _ => Bad
+  | BindView _ | BindScoped _ => Bad
   | Argument d entry ps args slots gs outer dst =>
       Next (go (Gather d entry ps args (slots ++ [occupied v]) gs outer dst))
+  | Hand =>
+      match stack with
+      | [] => Bad
+      | s::_ =>
+          let d := signature s in
+          match returns d with
+          | Scoped _ o =>
+              match origin_locks (grants s) Shared (origin_indices (parameters d) o) with
+              | Some L => Next (go (Unwind (Return v) L))
+              | None => Bad
+              end
+          | Owned _ | View _ _ _ => Bad
+          end
+      end
   end.
 
 Definition return_step f stack why : effect control :=
@@ -329,22 +386,51 @@ Definition return_step f stack why : effect control :=
       match returns (signature s) with
       | Owned t => if shape_eqb (shape v) t
                    then Pop b (State (caller s) rest (Deliver v (destination s))) else Bad
-      | _ => Bad
+      (* A plain Give does not freeze the origins. *)
+      | Scoped _ _ | View _ _ _ => Bad
       end
   | ViewResult n fs,s::rest =>
-      match destination s with
-      | BindView q => Project b (current (caller s)) (signature s) (grants s) n fs
+      match destination s,returns (signature s) with
+      | BindView q,View _ _ _ => Project b (current (caller s)) (signature s) (grants s) n fs
           (fun c => State (open_region (caller s) Exit.Block c) rest (At q))
-      | _ => Bad
+      | _,_ => Bad
       end
   | _,_ => Bad
   end.
 
 (* Leave one region at a time. Keep it installed until its last job
    finishes. A panic is terminal and cannot enter any continuation. *)
+(* The scoped value leaves the callee. Its shared loans on the declared
+   origins stay with the caller's binding, granted through the first
+   origin, until EndChild ends that binding's block. The binding's local
+   receives the value under the grant, and then the grant also pins it. *)
+Definition hand_step f stack v : effect control :=
+  let b := bottom (layout_of f) in
+  match stack with
+  | [] => Bad
+  | s::rest =>
+      match returns (signature s),destination s with
+      | Scoped t o,BindScoped (Store (Owner (x,[])) q) =>
+          match origin_indices (parameters (signature s)) o with
+          | n::_ =>
+              if shape_eqb (shape v) t then
+                Project b (current (caller s)) (signature s) (grants s) n []
+                  (fun c => State (bind_block (caller s) c x) rest
+                    (Install (Owner (x,[])) v [] (Restore (seal (local (layout_of (caller s)) (x,[])) c) q)))
+              else Bad
+          | [] => Bad
+          end
+      | _,_ => Bad
+      end
+  end.
+
 Definition unwind_step g f stack why locks : effect control :=
   match regions f with
-  | [] => return_step f stack why
+  (* Only Hand unwinds a Return under locks. *)
+  | [] => match why,locks with
+          | Return v,_::_ => hand_step f stack v
+          | _,_ => return_step f stack why
+          end
   | r::rs =>
       match jobs r with
       | a::rest =>

@@ -53,7 +53,7 @@ Proof.
 Qed.
 Definition owned_eqb (r : result) tr := match r with Owned t => shape_eqb t tr | _ => false end.
 Lemma owned_eqb_spec r tr : owned_eqb r tr = true -> r = Owned tr.
-Proof. destruct r; [|discriminate]. intro E. apply shape_eqb_spec in E. now subst. Qed.
+Proof. destruct r; [|discriminate|discriminate]. intro E. apply shape_eqb_spec in E. now subst. Qed.
 
 (* The instantiation: PassCallback becomes an ordinary call of the
    receiver, and ApplyCallback, at a PC that [own] assigns to a receiver,
@@ -178,7 +178,7 @@ Lemma free_conts f st x : callfree x = true -> (forall pc, x <> At pc) ->
 Proof.
   intros C NA. destruct x; try discriminate C; try (exfalso; eapply NA; reflexivity);
     cbn [decode doing here callers]; cbn [callfree] in C;
-    unfold unwind_step, return_step, select, select_with.
+    unfold unwind_step, hand_step, return_step, select, select_with.
   all: repeat (match goal with
                | |- context [match ?y with _ => _ end] => destruct y
                | |- context [if ?y then _ else _] => destruct y
@@ -256,9 +256,12 @@ Lemma gather_rel f st d en ps args slots gs outer k d' en' k' :
 Proof.
   intros [Pe Re] Ok Pl H. cbn [decode doing here callers]. unfold gather_step.
   destruct ps as [|[pm t] ps], args as [|a args]; try (left; destruct pm; reflexivity); try (now left).
-  - rewrite <- Re. destruct (returns d) as [tr|m t0 o] eqn:Rd.
+  - rewrite <- Re. destruct (returns d) as [tr|m t0 o|t0 o] eqn:Rd.
     + destruct k'; try (now left).
       all: destruct k; try (inversion H; fail); push_case Pe Ok H.
+    + destruct k; try (now left); try (destruct Ok as [_ [_ [tr Bad]]]; congruence);
+        inversion H; subst; try (now left).
+      push_case Pe Ok H.
     + destruct k; try (now left); try (destruct Ok as [_ [_ [tr Bad]]]; congruence);
         inversion H; subst; try (now left).
       push_case Pe Ok H.
@@ -290,12 +293,14 @@ Proof.
   split; [rewrite Kb; unfold entry; now rewrite Eb, Ec|]. split; [reflexivity|].
   split.
   - unfold compatible in Cmp |- *. cbn [signature destination caller grants] in Cmp |- *.
-    rewrite Re. destruct (returns d') as [u|m t o] eqn:Rd'; [exact Logic.I|].
-    destruct Cmp as [[q Dq] Iq]. split; [|exact (inputs_sig _ _ _ _ _ Sg Iq)].
-    subst kk'. inversion Hs as [fn n k0 k0' H0| | k0 Pub]; subst.
-    + destruct Cr as [tr Bad]. congruence.
-    + now exists q.
-  - intros k G Res. destruct Res as [t v Rt Sv|m t o n fs q c1 Rv Dq Sel Rs].
+    rewrite Re. destruct (returns d') as [u|m t o|] eqn:Rd'; [exact Logic.I| |].
+    + destruct Cmp as [[q Dq] Iq]; split; [|exact (inputs_sig _ _ _ _ _ Sg Iq)];
+        subst kk'; inversion Hs as [fn n k0 k0' H0| | k0 Pub]; subst;
+        [destruct Cr as [tr Bad]; congruence|now exists q].
+    + destruct Cmp as [[x [q Dq]] Iq]; split; [|exact (inputs_sig _ _ _ _ _ Sg Iq)];
+        subst kk'; inversion Hs as [fn n k0 k0' H0| | k0 Pub]; subst;
+        [destruct Cr as [tr Bad]; congruence|now exists x, q].
+  - intros k G Res. destruct Res as [t v Rt Sv|m t o n fs q c1 Rv Dq Sel Rs|t3 o3 n3 ns3 u3 v3 x3 q3 c3 Rv].
     + cbn [caller destination signature] in *.
       exists (State cf st (Deliver v kk')). split.
       * split; [reflexivity|]. split; [reflexivity|]. now apply PDeliver.
@@ -305,6 +310,14 @@ Proof.
       exists (State (open_region cf Exit.Block c1) st (At q)). split; [apply R_free; reflexivity|].
       apply Sub. apply (ByView F (Saved cf d' gs (BindView q)) st m t o n fs q c1);
         cbn [signature destination grants caller]; [congruence|reflexivity|now rewrite <- Pe|now rewrite <- Pe].
+    + cbn [caller destination signature grants] in *. subst kk.
+      inversion Hs as [| |k0 Pub]; subst.
+      exists (State (bind_block cf c3 x3) st (Install (Owner (x3,[])) v3 []
+        (Restore (seal (local (layout_of cf) (x3,[])) c3) q3))).
+      split; [apply R_free; reflexivity|].
+      apply Sub. eapply (ByScoped F (Saved cf d' gs (BindScoped (Store (Owner (x3,[])) q3))) st);
+        cbn [signature destination grants caller];
+        [rewrite <- Re; eassumption|reflexivity|first [reflexivity|eassumption]|rewrite <- Pe; eassumption..].
 Qed.
 
 Lemma lift J' post exit now' op op' F :
@@ -445,7 +458,7 @@ Proof.
     split; [split; reflexivity|]. split; [|apply SCarry, SPub, Pub].
     split; [now apply nth_error_In in Lr|]. split.
     + unfold cbdom. cbn [incoming_of]. rewrite Ie. exists fn, lifted, tgt. subst count. auto.
-    + unfold owned_signature in Od. destruct (returns dr) as [t|]; [now exists t|discriminate].
+    + unfold owned_signature in Od. destruct (returns dr) as [t| |]; [now exists t|discriminate|discriminate].
   - rewrite !andb_true_iff in Row. destruct Row as [[Pa Pub] Row].
     destruct fif as [[[count tp] tr]|]; [|discriminate].
     destruct (own pc) as [[count' phi]|]; [|discriminate].

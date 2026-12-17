@@ -238,7 +238,7 @@ Definition view_cont7 (rows : list row7) (ls : list lj) (d : definition) (gsym :
           end) ns
       | None => false
       end
-  | Owned _ => false
+  | Owned _ | Scoped _ _ => false
   end.
 
 Section Back7.
@@ -299,7 +299,7 @@ Definition view_call7 g d0 rows (ls : list lj) G fn args q :=
                 (parameters d) args G (finV7 d0 rows ls d gsym q)
           | None => false
           end
-      | Owned _ => false
+      | Owned _ | Scoped _ _ => false
       end
   | None => false
   end.

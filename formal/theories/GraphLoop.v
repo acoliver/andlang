@@ -13,9 +13,9 @@ Variables (g : CallGraph.program) (d0 : definition) (P : facts) (c : scope) (gs0
 Variable (stack : list saved).
 Abbreviation FR ls := (frame7 d0 P c gs0 ls []).
 
-Lemma unwind_none why locks :
+Lemma unwind_none why locks : (is_view (sym_why why) = false -> locks = []) ->
   decode g (State (FR []) stack (Unwind why locks)) = return_step (FR []) stack why.
-Proof. reflexivity. Qed.
+Proof. intro Lk. destruct why; try reflexivity. now rewrite Lk. Qed.
 
 Lemma unwind_job l a rest r why locks :
   decode g (State (FR ((l, a :: rest) :: r)) stack (Unwind why locks)) =
@@ -253,7 +253,7 @@ Lemma ob_unwind ls why locks G : wfl d0 (map fst ls) ->
   OB (State (FR ls []) stack (Unwind why locks)) (P ++ G).
 Proof.
   intros W Lk Un. unfold obligation. destruct ls as [|[l js] r].
-  - rewrite unwind_none. destruct why; cbn [unw sym_why] in Un; try discriminate.
+  - rewrite unwind_none by exact Lk. destruct why; cbn [unw sym_why] in Un; try discriminate.
     + exact (RetH v G J Un).
     + exact (ViewH n fs G J Un).
   - destruct js as [|a rest].
@@ -424,7 +424,7 @@ Proof.
     now rewrite Sv.
   - cbn [eval5] in Ev.
     destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-    destruct (returns d) as [tr|] eqn:Ret; [|discriminate].
+    destruct (returns d) as [tr| |] eqn:Ret; [|discriminate|discriminate].
     destruct (sym_reserve3 d0 (map fst ls) true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
       [|discriminate].
     apply andb_true_iff in Ev as [Ready Args].
@@ -442,7 +442,7 @@ Lemma ob_computeV ls fn args q G : wfl d0 (map fst ls) -> view_call7 g d0 rows l
 Proof.
   intros W V. unfold obligation. unfold view_call7 in V.
   destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-  destruct (returns d) as [tr|m tv o] eqn:Ret; [discriminate|].
+  destruct (returns d) as [tr|m tv o|] eqn:Ret; [discriminate| |discriminate].
   apply andb_true_iff in V as [Vo V].
   destruct (sym_reserve3 d0 (map fst ls) true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
     [|discriminate].
@@ -522,7 +522,7 @@ Proof.
     pose proof (nested_inputs5 P c d0 gs0 Inputs Disjoint (map fst ls) Ss d gsym G W Vs Ent Ready Dis) as Inp.
     assert (Back : sub (result_at (P ++ G)
         (Saved (rescope (FR ls (L :: Ss)) (CU ls Ss)) d (realG3 I C gsym) k) stack) J).
-    { intros k' F' R. destruct R as [t' v R Sv|m t' o n fs q c' R]; cbn [signature] in R; [|congruence].
+    { intros k' F' R. destruct R as [t' v R Sv|m t' o n fs q c' R|t3 o3 n3 ns3 u3 v3 x3 q3 c3 R]; cbn [signature] in R; [|congruence|congruence].
       rewrite Ret in R. injection R as <-.
       apply (TDeliver g d0 rows P c gs0 stack give ls Ss v k K G W Ctx Vs). now rewrite Sv. }
     pose proof (ctx7_settled _ _ _ _ _ _ _ _ _ _ _ tr G Ctx Kt) as Kind.
@@ -586,8 +586,8 @@ Proof.
       as Inp.
     assert (Back : sub (result_at (P ++ G)
         (Saved (rescope (FR ls [L]) (CU ls [])) d (realG3 I C gsym) (BindView q)) stack) J).
-    { intros k' F' R. destruct R as [t' v R Sv|m' t' o' n fs q' c' R Dst Sel Scope];
-        cbn [signature] in R; rewrite Ret in R; [discriminate|].
+    { intros k' F' R. destruct R as [t' v R Sv|m' t' o' n fs q' c' R Dst Sel Scope|t3 o3 n3 ns3 u3 v3 x3 q3 c3 R];
+        cbn [signature] in R; rewrite Ret in R; [discriminate| |discriminate].
       injection R as <- <- <-. cbn in Dst. injection Dst as <-. cbn in Scope.
       destruct (view_back7 P c d0 gs0 Inputs rows ls d gsym G q m tv o n fs c' Ret Cont Ent Sel Scope)
         as [sn [chn [fp [-> Row]]]].
@@ -655,29 +655,29 @@ Proof.
   - exact (TAt g d rows P c gs (s::tail) (give3_fn d) entry _ [] (present7_in _ _ _ _ Entry)).
   - apply frame7_stable; [exact Inputs|exact Disj|exact Nodes| | |].
     + intros v G X Give. unfold give3_fn in Give.
-      destruct (returns d) as [u|] eqn:Ret; [|discriminate]. apply shape_eqb_spec in Give.
+      destruct (returns d) as [u| |] eqn:Ret; [|discriminate|discriminate]. apply shape_eqb_spec in Give.
       cbn [return_step]. rewrite Sig, Ret, Give, shape_eqb_refl. cbn [route checks].
       split; [cbn; rewrite length_app; lia|].
       replace (firstn (bottom (layout_of (frame7 d P c gs [] []))) (P ++ G)) with P.
       * apply (Modular.ByValue P s tail u v); [now rewrite Sig|exact Give].
       * cbn. now rewrite firstn_app, Nat.sub_diag, firstn_O, app_nil_r, firstn_all.
     + intros n fs G X Ok. unfold view_ok in Ok.
-      destruct (returns d) as [u|m t o] eqn:Ret; [discriminate|].
+      destruct (returns d) as [u|m t o|] eqn:Ret; [discriminate| |discriminate].
       unfold compatible in Compat. rewrite Sig, Ret in Compat. destruct Compat as [[q Dst] InpC].
       rewrite Gr in InpC.
       destruct (callee_view P c d gs n fs m t o Inputs Ret) as [Sel [_ [_ Scope]]];
         [unfold view_ok; now rewrite Ret|].
       destruct (Scope (current (caller s))) as [D' Rs].
-      cbn [return_step]. rewrite Dst. cbn [route checks].
+      cbn [return_step]. rewrite Dst, Sig, Ret. cbn [route checks]. rewrite Ret. cbn [handed].
       assert (Pre : firstn (bottom (layout_of (frame7 d P c gs [] []))) (P ++ G) = P).
       { cbn. now rewrite firstn_app, Nat.sub_diag, firstn_O, app_nil_r, firstn_all. }
-      rewrite Pre, Sig, Gr, Ret.
+      rewrite Pre, Gr.
       split; [cbn; rewrite length_app; lia|]. split; [exact InpC|]. split; [exact Sel|].
       exists D'. split; [exact Rs|].
       apply (Modular.ByView P s tail m t o n fs q D'); [now rewrite Sig|exact Dst|now rewrite Sig|].
       now rewrite Sig, Gr.
     + intros ls n fs Ok. unfold view_ok in Ok.
-      destruct (returns d) as [u|m t o] eqn:Ret; [discriminate|].
+      destruct (returns d) as [u|m t o|] eqn:Ret; [discriminate| |discriminate].
       destruct (callee_view P c d gs n fs m t o Inputs Ret) as [_ [_ [[L Locks] _]]];
         [unfold view_ok; now rewrite Ret|].
       exists L. cbn [node_step]. rewrite Sig, Ret, Gr, Locks. reflexivity.

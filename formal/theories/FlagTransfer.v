@@ -74,7 +74,7 @@ Proof.
       split; [now left|]. split; [repeat split; reflexivity|]. split; [apply inputs|].
       split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
       split; [reflexivity|]. split; [exact Logic.I|].
-      intros j F R. destruct R as [t v A B|m t o n fs q c A]; try discriminate.
+      intros j F R. destruct R as [t v A B|m t o n fs q c A|t3 o3 n3 ns3 u3 v3 x3 q3 c3 A]; try discriminate.
       inversion A; subst. cbn [destination caller app]. walk. split; auto.
 Qed.
 

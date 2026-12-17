@@ -93,9 +93,9 @@ Definition execute (op : effect K) (M : store) (log : trace) : outcome K :=
   | Pop b k => More (firstn b M) log k
   | Project b c d gs n fs k =>
       let N := firstn b M in
-      match returns d with
-      | Owned _ => Wrong
-      | View m t o =>
+      match handed (parameters d) (returns d) n with
+      | None => Wrong
+      | Some (m,t,o) =>
           if return_live N gs n fs t then
             match return_scope c gs (parameters d) m o n fs with
             | Some D => More N log (k D) | None => Wrong end
@@ -137,9 +137,9 @@ Definition checks (op : effect K) (F : facts) : Prop :=
   | Pop b k => b <= length F /\ inv k (firstn b F)
   | Project b c d gs n fs k =>
       b <= length F /\ Core2Typing.inputs_ok (firstn b F) c d gs /\
-      match returns d with
-      | Owned _ => False
-      | View m t o =>
+      match handed (parameters d) (returns d) n with
+      | None => False
+      | Some (m,t,o) =>
           Core1Typing.selector (parameters d) m t o n fs /\
           exists D, return_scope c gs (parameters d) m o n fs = Some D /\
                     inv (k D) (firstn b F)
@@ -190,7 +190,7 @@ Proof.
     apply Core1Soundness.related_app; [exact HM|].
     apply Core1Soundness.related_app; [exact slots_ok|apply Core1Soundness.empty_locals_match].
   - exists (firstn base F). split; [now apply prefix_match|tauto].
-  - destruct T as [_ [inputs rest]]. destruct (returns d) as [|m t o]; [contradiction|].
+  - destruct T as [_ [inputs rest]]. destruct (handed (parameters d) (returns d) n) as [[[m t] o]|]; [|contradiction].
     destruct rest as [[_ [pm [input [source [N [mode [_ path_ok]]]]]]] [D [R cont]]].
     pose proof (prefix_match base F M HM) as H.
     rewrite (Core2Soundness.live_selector_sound _ _ _ _ _ _ _ _ _ _ _ H inputs N mode path_ok), R.
@@ -237,7 +237,7 @@ Proof.
   - destruct H as [P [A [B [E [L [T C]]]]]]. exists P,A,B. intuition eauto.
   - destruct H as [G [E JG]]. exists G. auto.
   - destruct H as [t [E JG]]. exists t. auto.
-  - destruct H as [L [T H]]. destruct (returns d); [contradiction|]. destruct H as [S [D [E C]]].
+  - destruct H as [L [T H]]. destruct (handed (parameters d) (returns d) n) as [[[m t] o]|]; [|contradiction]. destruct H as [S [D [E C]]].
     split; [exact L|]. split; [exact T|]. split; [exact S|]. exists D. auto.
 Qed.
 

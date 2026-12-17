@@ -210,6 +210,8 @@ theories/GraphJoinAssumptions.v
 theories/GraphApplyAssumptions.v
 theories/GraphScoped.v
 theories/GraphScopedAssumptions.v
+theories/GraphHandoff.v
+theories/GraphHandoffAssumptions.v
 theories/OgSample1.v
 theories/OgMoved.v
 theories/OgFlow.v

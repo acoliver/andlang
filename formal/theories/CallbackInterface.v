@@ -104,7 +104,7 @@ Ltac send_target fn pc :=
    exists fn,pc; repeat split; discriminate|];
   split; [exact callback_inputs|]; split; [reflexivity|]; split; [reflexivity|];
   split; [reflexivity|]; split; [reflexivity|]; split; [exact Logic.I|];
-  intros j F R; destruct R as [t v H T|m t o n fs q c H B U V]; try discriminate;
+  intros j F R; destruct R as [t v H T|m t o n fs q c H B U V|t3 o3 n3 ns3 u3 v3 x3 q3 c3 H]; try discriminate;
   inversion H; subst; parts; split; congruence.
 
 Theorem both_sites : certified choices int_result 0 full /\ certified choices int_result 4 full.

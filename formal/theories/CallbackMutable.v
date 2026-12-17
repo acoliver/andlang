@@ -133,7 +133,7 @@ Local Ltac send_target r fn pc :=
    exists fn,pc; repeat split; discriminate|];
   split; [exact callback_mut_receiver_inputs|]; split; [reflexivity|]; split; [reflexivity|];
   split; [reflexivity|]; split; [reflexivity|]; split; [exact Logic.I|];
-  intros j F R; destruct R as [t w H T|m t o n fs q c H B U A]; try discriminate;
+  intros j F R; destruct R as [t w H T|m t o n fs q c H B U A|t3 o3 n3 ns3 u3 v3 x3 q3 c3 H]; try discriminate;
   inversion H; subst; parts; split; [congruence|reflexivity].
 
 Theorem both_sites r :
