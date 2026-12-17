@@ -13,7 +13,7 @@ import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_rows.{access_eqb}
-import self.og_types.{shape, access, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
+import self.og_types.{shape, access, signature, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
 import self.og_facts.{clone_access, clone_ty, clone_path, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -99,8 +99,13 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
                 continue
             }
         }
-        if consumer is .Function(f, _) {
+        if consumer is .Function(f, result) {
             ref formal = g.sigs[f as usize].params[pend.len()]
+            if formal.ty is .Struct(_) && str_scoped(g, src, formal.mode, formal.ty) {
+                const loan = scoped_input(g, src, b, cx, f as usize, result, a, mut ps)?
+                pend.push(take loan)
+                continue
+            }
             if formal.ty is .Ref(r) {
                 const loan = ref_input(g, src, b, mut cx, a, r, mut ps, mut pend)?
                 pend.push(take loan)
@@ -119,6 +124,11 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         }
         pend.push(take p)
     }
+    const out = finish_args(mut cx, mut pend)?
+    Ok((out, ps))
+}
+
+fn finish_args(mut cx: Cx, mut pend: List[Pend]) -> Result[List[Arg], String] {
     var out = List[Arg].new()
     while !pend.is_empty() {
         var item = pend.remove(0)
@@ -133,7 +143,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
             },
         }
     }
-    Ok((out, ps))
+    Ok(out)
 }
 
 /// Ends receiver reservation `h`, the innermost hold.
@@ -456,6 +466,51 @@ fn text_field(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[
         }
     }
     Ok(None)
+}
+
+/// Reborrow an existing whole grant, never a scoped value. Both graph
+/// descriptors check views_kept; neither a stand-in nor a returned view
+/// may carry this parameter beyond the call.
+fn scoped_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, arg: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref sig = g.sigs[f]
+    if cx.index[f] is None || !(result == sig.ret) || g.is_scoped_in(src, result) || g.bw_scoped(src, result) {
+        return Err("oc: a scoped input without an owned graph result (not yet)".to_string())
+    }
+    const i = ps.len()
+    ref formal = sig.params[i]
+    const k = match shared_parameter(g, b, cx, arg, formal.ty) {
+        Some(k) => k,
+        None => return Err("oc: a scoped input without a matching shared parameter grant (not yet)".to_string()),
+    }
+    const d = signature(g, src, f)?
+    if !(d.returns is .Owned(_) && d.params[i].0 is .ByBorrow) || g.ir_is_copy(src, formal.ty) {
+        return Err("oc: a scoped input without a non-copy shared graph parameter (not yet)".to_string())
+    }
+    ps.push((Passing.ByBorrow, clone_ty(d.params[i].1)))
+    Ok(Pend.Lend(Access.Via(k, List.new()), Mode.Shared))
+}
+
+/// Only a direct parameter has its own whole grant. In particular, a
+/// local alias or a closure binding cannot borrow by its slot number.
+fn shared_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, ty: Ty) -> usize? {
+    const e = match arg {
+        .Borrow(e) => e,
+        _ => return None,
+    }
+    ref x = b.exprs.get(e)
+    const k = match x.kind {
+        .Local(u) => u as usize,
+        _ => return None,
+    }
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) || !(l.kind is .Param(.Borrow)) {
+        return None
+    }
+    ref caller = g.sigs[cx.i].params[k]
+    if caller.mode is .Borrow && caller.ty == ty && l.ty == ty && x.ty == ty {
+        return Some(k)
+    }
+    None
 }
 
 /// A shared `ref T` lends the original place even when `T` is a copy.

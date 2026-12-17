@@ -20,6 +20,7 @@ import self.core_mem.{place_type}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{signature, shape, param_shape}
+import self.og_scoped.{str_scoped}
 import self.oc_mir.{Arg, Callee, Rv}
 import self.oc_build.{Cx, stand}
 
@@ -60,6 +61,12 @@ pub fn adapted(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, k: us
             }
             if !(d.returns is .Owned(_)) {
                 return Err("oc: an element lent to a call returning a view (not yet)".to_string())
+            }
+            // Only the graph function checks that its text fields stay lent.
+            for p in sig.params {
+                if str_scoped(g, src, p.mode, p.ty) {
+                    return Err("oc: a scoped input to an element adapter (not yet)".to_string())
+                }
             }
             Ok(Callee.Adapted(k, stand(mut cx, take d)))
         },
