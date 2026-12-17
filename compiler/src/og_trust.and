@@ -7,6 +7,12 @@
 // body dispatches nothing on a type of the program: no operator,
 // formatting or indexing of a value that is not built in. Calls in an instance are resolved, so a trait method of
 // the program it reaches is a call of a function of the program.
+//
+// The ownership MIR (oc_elem.library_view, oc_leaf.forwarded) also
+// assumes that a trusted function returning a shared view returns part
+// of the arguments its signature says the view may come from. This is a
+// premise about the library, like the absence of program code above,
+// listed under "Trust is temporary" in docs/roadmap/formal-plan.md.
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, FmtPart}
 import self.body.{Body}

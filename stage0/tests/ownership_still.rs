@@ -197,7 +197,7 @@ fn returned_view_copy_boundaries() {
 }
 
 /// The grant names the referent. An index still runs, and a returned
-/// reference must select a real part of the parameter, not a list element.
+/// reference selects a real part of the parameter: an element, its list.
 #[test]
 fn shared_reference_parameter_places() {
     let prelude = r#"enum Item { Num(i64), Text(String), End }
@@ -230,7 +230,8 @@ fn count(xs: [String]) -> usize { xs.len() }
             "false",
             false,
         ),
-        ("rp_escape", "fn f(r: ref Row) -> ref String { r.names[0] }", "refused", true),
+        // An element is returned as the list's leaf, a real part of `r`.
+        ("rp_escape", "fn f(r: ref Row) -> ref String { r.names[0] }", "true", true),
         ("rp_move", "fn f(r: ref Row) -> String { r.name }", "refused", false),
         ("rp_mut", "fn f(r: mut ref Row) -> usize { r.name.len() }", "refused", true),
         ("rp_take", "fn f(take r: ref Row) -> usize { r.name.len() }", "refused", true),

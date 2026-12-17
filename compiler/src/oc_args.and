@@ -23,6 +23,7 @@ import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, g
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, extend, view_part}
+import self.oc_leaf.{leafy}
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
 import self.oc_elem.{collapsed}
@@ -65,7 +66,8 @@ pub fn text_slot(mut cx: Cx) -> usize {
     if lit is Some(t) {
         return t
     }
-    const t = temp_at(mut cx, Tree.Int(()), 1)
+    const base = cx.base
+    const t = temp_at(mut cx, Tree.Int(()), base)
     cx.lit = Some(t)
     t
 }
@@ -282,8 +284,8 @@ pub fn held_now(p: Pend, read: bool) -> bool {
     }
 }
 
-/// Whether argument `a` only reads: a literal, or integers computed from
-/// copies of places and literals.
+/// Whether argument `a` only reads: a literal, a copy of a place, or
+/// integers computed from those.
 pub fn plain_read(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
         .Borrow(e) | .Take(e) => pure(g, src, b, e),
@@ -293,12 +295,16 @@ pub fn plain_read(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
 
 pub fn pure(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
+    // Copying a place of any copy type only reads it, which no pending
+    // shared loan conflicts with.
+    if x.kind is .Local(_) || x.kind is .Field(_, _) {
+        return plain_place(g, src, b, e, true)
+    }
     if !(x.ty is .Int(_) || x.ty is .Bool) {
         return false
     }
     match x.kind {
         .Int(_) | .Bool(_) => true,
-        .Local(_) | .Field(_, _) => plain_place(g, src, b, e, true),
         .Unary(op, y) => !(op is .Deref) && pure(g, src, b, y),
         .Convert(_, y) => pure(g, src, b, y),
         .Binary(op, l, r) => !(op is .And || op is .Or) && pure(g, src, b, l) && pure(g, src, b, r),
@@ -632,7 +638,8 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
         // Part of the view a call returns, lent through its loan, which
         // the call this argument is for ends.
         const (acc, ty) = view_part(g, src, b, mut cx, e)?
-        ps.push((Passing.ByBorrow, shape(g, src, ty)?))
+        const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
+        ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Ready(Arg.Lend(acc)))
     }
     if indexed_place(g, src, b, viewed(b, e)) {
@@ -645,8 +652,9 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()
         const (acc, ty) = shared_access(g, src, b, mut cx, p)?
-        // A binding that stands for an element lends its list's leaf.
-        const s = if collapsed(cx, p) { Tree.Int(()) } else { shape(g, src, ty)? }
+        // A binding that stands for an element, or a view declared as
+        // the leaf it lies in, lends that leaf.
+        const s = if collapsed(cx, p) || leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
         hold_parent(mut cx, mut earlier, p, acc)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))

@@ -128,24 +128,18 @@ fn a_never_call_of_a_method_that_returns_is_refused() {
 
 /// `view` returns a `ref Pair` said to come from a `String` parameter, no
 /// part of which can hold a `Pair`. The validator goes on after a bound
-/// view once for each part the view may be of, so here it went on
-/// nowhere: the two moves of `x` after the call were never checked, and
-/// the pilot accepted a program `check` rejects (E0505). Such a view is
-/// now refused, where it is declared and where it is called, so the
-/// caller is refused too when the callee is only a stub.
+/// view once for each part the view may be of; with none, it went on
+/// nowhere and the two moves of `x` after the call were never checked
+/// (the pilot accepted a program `check` rejects, E0505). Such a view is
+/// now declared as the leaf it would lie in (og_types.leaf_result), so
+/// the caller goes on and the second move is rejected, also when the
+/// callee is only a stub.
 #[test]
-fn a_view_nothing_can_hold_is_refused() {
-    for (tag, source) in [("view_empty", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { stop() }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n"), ("view_empty_loop", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { loop {} }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n")] {
-        let (what, why) = fate(tag, source, "view");
-        assert_eq!(what, "refused", "{tag}: {why}");
-        assert!(why.contains("no part of a parameter it may come from can hold"), "{tag}: {why}");
+fn a_view_nothing_can_hold_is_checked_after() {
+    for (tag, source) in [("view_empty", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { stop() }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n"), ("view_empty_loop", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { loop {} }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n"), ("view_empty_stub", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { std.process.exit(1) }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n")] {
+        let (what, at) = fate(tag, source, "main");
+        assert_eq!(what, "rejected", "{tag}: {at}");
     }
-    let (what, why) = fate("view_empty_stub", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { std.process.exit(1) }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n", "main");
-    assert_eq!(what, "refused", "{why}");
-    assert!(why.contains("no part of a parameter it may come from can hold"), "{why}");
-    // With a result a `String` can hold, the second move is reached.
-    let (what, at) = fate("view_held", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref String { stop() }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n", "main");
-    assert_eq!(what, "rejected", "{at}");
 }
 
 const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(a: Named, n: usize) -> usize {\n    a.name.len() + n\n}\n\nfn clean(mut a: Named) -> usize {\n    const k = rename(mut a)\n    name_len(a, k)\n}\n\nfn nested(mut a: Named) -> usize {\n    name_len(a, rename(mut a))\n}\n\nfn ranged(n: i64) -> i64 {\n    match n {\n        1..=3 => 1,\n        _ => 0,\n    }\n}\n\nfn calls_refused(n: i64) -> i64 {\n    ranged(n) + 1\n}\n\nfn first[T](take x: T) -> T {\n    x\n}\n\nfn opt(xs: List[String]) -> Option[str] {\n    if xs.is_empty() { None } else { Some(xs[0].as_str()) }\n}\n\nfn uses_opt(xs: List[String]) -> usize {\n    const o = opt(xs)\n    if o is Some(s) {\n        return s.len()\n    }\n    0\n}\n\nfn main() {\n    var a = Named { name: \"n\".to_string(), id: 1 }\n    const k = clean(mut a) + nested(mut a)\n    const j = calls_refused(first(2))\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    println(\"{k} {j} {uses_opt(xs)}\")\n}\n";

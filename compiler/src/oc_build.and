@@ -25,22 +25,24 @@ import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_types.{shape, stored_access, ref_lead, param_shape, field_path, leaves, index_path, variant_path, project, signature}
 import self.og_views_ok.{selectable}
+import self.oc_leaf.{held_leaf, leafy, leaf_view}
+import self.oc_state.{reset, seal}
 import self.og_adapt.{matched}
-import self.oc_elem.{adapted, library, collapsed, leaf_copy}
+import self.oc_elem.{adapted, library, library_view, collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
-import self.oc_flow.{is_control, control, contents}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, held, held_of}
+import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
-import self.oc_view.{Origin, is_name, param_origins, bind, give_view, granted, returned}
+import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
 import self.oc_format.{format_parts, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign}
-import self.oc_closure.{define, call as call_closure, frozen, moves_frozen}
+import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal}
 
 /// The state of the function being built, and the program-wide table of
@@ -98,11 +100,16 @@ pub struct Cx {
     /// For each local, whether it is a name whose binding is known only
     /// when the code runs: a `var` view, or a name for one (oc_view).
     pub dynamic: List[bool]
-    /// One function-wide slot for text literals, lent only shared.
+    /// One function-wide slot for text literals, lent only shared,
+    /// declared in the scope at depth `base` (oc_state.reset).
     pub lit: usize?
+    pub base: usize
     /// For each dynamic name, its shadow names and the place each
     /// watches (oc_var).
     pub shadows: List[List[(usize, Access)]]
+    /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
+    /// every part read through one is that leaf.
+    pub leafy: List[usize]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
@@ -195,46 +202,24 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
         None => return Err("oc: a function without a body".to_string()),
     }
     path_blind(g, src, b, cx.i)?
-    cx.ops = List.new()
-    cx.temps = List.new()
-    cx.first_temp = b.locals.len()
-    cx.holds = 0
-    cx.open = List.new()
-    cx.labels = 0
-    cx.loops = List.new()
-    cx.scopes = List.new()
-    cx.live = true
-    cx.targets = List.new()
-    param_origins(g, src, b, mut cx)?
-    cx.depths = List.new()
-    cx.aliases = List.new()
-    cx.views = List.new()
-    cx.closures = List.new()
-    cx.names = b.locals.len()
-    cx.bodies = 0
-    cx.frozen = frozen(b)
-    cx.defers = List.new()
-    cx.dynamic = List.new()
-    cx.lit = None
-    cx.shadows = List.new()
-    cx.stills = List.new()
-    for _ in 0..b.locals.len() {
-        cx.stills.push(false)
-        cx.depths.push(0)
-        cx.aliases.push(None)
-        cx.dynamic.push(false)
-        cx.shadows.push(List.new())
-    }
+    reset(g, src, b, mut cx)?
     open_scope(mut cx)
+    // A function returning a view keeps its declarations out of its own
+    // block, which oc_view.return_view does not leave.
+    const viewing = cx.base == 2
+    if viewing {
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+    }
     plan(g, src, b, mut cx)?
     contents(g, src, b, mut cx, root, Dest.Return)?
-    // A literal first needed inside a branch or loop is available on
-    // every path. The root declarations go before this initialization.
-    const lit = cx.lit
-    if lit is Some(t) {
-        cx.ops.insert(0, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(0)))))
+    if viewing {
+        const after = label(mut cx)
+        synth(mut cx, Op.Fall(after))
+        seal(mut cx)
+        synth(mut cx, Op.Label(after))
     }
-    close_scope(mut cx)
+    seal(mut cx)
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
     // Its callers end their paths at its calls (`never`).
     if g.sigs[cx.i].ret is .Never && returns(ops[..]) {
@@ -374,7 +359,7 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
         }
         if l.ty is .Ref(r) {
             if granted(cx, u as usize) is Some(h) {
-                return through(g, b, p, h, g.tables.refs[r as usize].0)
+                return through(g, b, p, h, g.tables.refs[r as usize].0, held_leaf(cx, h))
             }
         }
     }
@@ -392,7 +377,7 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
 
 /// Place `p` of a `ref` local whose loan is hold `h`: a part of the `t`
 /// the loan lends.
-fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty) -> Result[(Access, Ty), String] {
+fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty, leaf: bool) -> Result[(Access, Ty), String] {
     var ty = t
     var path = List[Field].new()
     for k in 0..p.path.len() {
@@ -406,6 +391,9 @@ fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty) -> Result[(Access, Ty
             },
             _ => return Err("oc: an indexed part of a `ref` local (not yet)".to_string()),
         }
+    }
+    if leaf {
+        path.clear()
     }
     Ok((held(h, take path), ty))
 }
@@ -770,7 +758,7 @@ pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         return Err("oc: a non-scalar view used without a copy".to_string())
     }
     const t = temp(mut cx, clone_ty(sh))
-    const rv = if sh is .Int(_) { Rv.Use(Value.Copy(a)) } else { copied(mut cx, take a, take sh) }
+    const rv = if sh is .Int(_) { Rv.Use(Value.Copy(a)) } else if leafy(cx, a) { leaf_copy(mut cx, take a, take sh) } else { copied(mut cx, take a, take sh) }
     add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
     release_to(mut cx, before)?
     Ok(Rv.Use(Value.Move(owner(t))))
@@ -832,6 +820,10 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?
     cx.open.push(h)
+    if leaf_view(g, src, b, y) {
+        cx.leafy.push(h)
+        path.clear()
+    }
     Ok((held(h, take path), ty))
 }
 
@@ -851,7 +843,7 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
         if sh is .Int(_) {
             return Ok(Rv.Use(Value.Copy(a)))
         }
-        if collapsed(cx, p) {
+        if collapsed(cx, p) || leafy(cx, a) {
             return Ok(leaf_copy(mut cx, take a, take sh))
         }
         return Ok(copied(mut cx, take a, take sh))
@@ -883,7 +875,7 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         .Call(callee, args) => {
             const ret = g.sigs[callee as usize].ret
             const shared = if ret is .Ref(r) { !g.tables.refs[r as usize].1 } else { ret is .Str }
-            if !shared || cx.index[callee as usize] is None {
+            if !shared || (cx.index[callee as usize] is None && !cx.trusted[callee as usize]) {
                 return Err("oc: a view from a function outside the graph (not yet)".to_string())
             }
             // The validator goes on after a bound view once for each part
@@ -939,6 +931,7 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
         Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
         // A stand-in only for a library function that runs no code the
         // graph leaves out (og_trust).
+        None if cx.trusted[callee as usize] && viewing(g, sig.ret) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
         None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
         None => return Err("oc: a call of a function outside the graph".to_string()),
     }
@@ -971,6 +964,15 @@ pub fn copied(mut cx: Cx, take a: Access, take sh: Tree[()]) -> Rv {
     var args = List[Arg].new()
     args.push(Arg.Lend(a))
     Rv.Call(Callee.Stand(k), args)
+}
+
+/// Whether a function returning `t` returns a shared view.
+pub fn viewing(g: Globals, t: Ty) -> bool {
+    match t {
+        .Str => true,
+        .Ref(r) => !g.tables.refs[r as usize].1,
+        _ => false,
+    }
 }
 
 /// The number of the stand-in with descriptor `d`, added on first use.

@@ -19,17 +19,18 @@ import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, LocalKind, Block}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Place as GPlace}
+import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
-import self.oc_build.{Cx, add, place_access, view_call, stand, owner}
+import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner}
+import self.oc_leaf.{leaf_view, forwarded}
 import self.oc_still.{still_call}
 import self.oc_args.{Pend}
 import self.oc_index.{is_indexed, indexed}
 import self.og_live.{stmt_uses, expr_uses}
-import self.oc_flow.{is_control, control}
+import self.oc_flow.{is_control, control, label}
 import self.oc_match.{shared_access}
 import self.oc_var.{bind_leaf, touch_all}
 import self.oc_slice.{slice_inert, sliceable}
@@ -198,6 +199,9 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?
     cx.open.push(h)
+    if leaf_view(g, src, b, e) {
+        cx.leafy.push(h)
+    }
     cx.views.push((h, u as! u32))
     note(mut cx, u, Origin.Grant(h))
     Ok(())
@@ -287,16 +291,20 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     // `&p` (the tail `s.head` of a function returning `ref Item`): a part
     // of a parameter, whose descriptor the validator checks it against.
     if x.kind is .AddrOf(p, false) {
-        const (a, _) = place_access(g, src, b, cx, p)?
+        // A pattern alias or an element is the part (leaf) it stands for.
+        const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
         return match a {
             .Via(n, fs) => {
                 if held_of(n) is Some(_) {
                     return Err("oc: a `ref` returned of a view a call returned (not yet)".to_string())
                 }
-                add(mut cx, Op.ReturnView(n, clone_path(fs)))
+                return_view(mut cx, n, clone_path(fs))
             },
             .Owner(_) => Err("oc: a `ref` returned of other than a parameter".to_string()),
         }
+    }
+    if forwarded(g, src, b, mut cx, e)? is Some((n, fs)) {
+        return return_view(mut cx, n, clone_path(fs))
     }
     if !(x.ty is .Str) {
         return Err("oc: a `ref` returned from this kind of expression (not yet)".to_string())
@@ -322,11 +330,28 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
     match o {
         .Param(a) => match a {
-            .Via(n, fs) => add(mut cx, Op.ReturnView(n, clone_path(fs))),
+            .Via(n, fs) => return_view(mut cx, n, clone_path(fs)),
             .Owner(_) => Err("oc: a view returned".to_string()),
         },
         _ => Err("oc: a view returned of other than a parameter (not yet)".to_string()),
     }
+}
+
+/// The validator retires no slot while a view is returned (og_check
+/// jobs8): leave every region that declares one first, on this edge
+/// only, down to the function's own block, which declares none for a
+/// function returning a view (build_fn). A loan still held is a child
+/// region no Fall may leave, so flow_ok refuses it.
+fn return_view(mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String] {
+    if !cx.defers.is_empty() {
+        return Err("oc: a view returned with a `defer` registered (not yet)".to_string())
+    }
+    for _ in 1..cx.scopes.len() {
+        const next = label(mut cx)
+        add(mut cx, Op.Fall(next))?
+        synth(mut cx, Op.Label(next))
+    }
+    add(mut cx, Op.ReturnView(n, take fs))
 }
 
 /// The origin of `p.as_str()` or `p[lo..hi]`: an owned place, or a part

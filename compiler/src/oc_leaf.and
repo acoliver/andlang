@@ -1,0 +1,133 @@
+// Views declared as a collapsed leaf (og_types.leaf_result): a shared
+// `ref` result no part of a parameter can hold whole is declared as the
+// list or box leaf it lies in. The caller holds the whole origin either
+// way; reads, copies and lends through such a view stop at that leaf.
+
+import self.body.{Body}
+import self.ir.{Expr, CallArg}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
+import self.og_types.{shape, signature, param_shape}
+import self.og_views_ok.{selectorb, origin_indices, paths_of}
+import self.og_facts.{clone_path, get_fields_ty}
+import self.core_place.{place_in}
+import self.borrow_shape.{copy_args}
+import self.oc_mir.{Rv, Dest, Op, Callee, held_of}
+import self.oc_build.{Cx, add, stand, release_to}
+import self.oc_args.{Consumer, arguments}
+import self.oc_index.{is_indexed}
+import self.oc_match.{shared_access}
+
+/// Whether hold `h` holds a view declared as a collapsed leaf.
+pub fn held_leaf(cx: Cx, h: usize) -> bool {
+    for x in cx.leafy {
+        if x == h {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether `a` reaches through a view declared as a collapsed leaf.
+pub fn leafy(cx: Cx, a: Access) -> bool {
+    if a is .Via(n, _) {
+        if held_of(n) is Some(h) {
+            return held_leaf(cx, h)
+        }
+    }
+    false
+}
+
+/// Whether call `e` returns a `ref` its callee's descriptor declares as
+/// a collapsed leaf rather than the referent's own shape.
+pub fn leaf_view(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Call(f, _) && x.ty is .Ref(r) {
+        if shape(g, src, g.tables.refs[r as usize].0) is Ok(t) {
+            if t is .Int(_) {
+                return false
+            }
+        }
+        if signature(g, src, f as usize) is Ok(d) {
+            return d.returns is .View(_, .Int(_), _)
+        }
+    }
+    false
+}
+
+/// `e`, a function's returned view, is a call of a library function
+/// whose view can come from one argument only, a part of a parameter
+/// lent shared. Every argument is evaluated as the call would, read by a
+/// stand-in, and the view returned is that part: what the library call
+/// returns lies inside it (og_trust). The part to return, if so.
+pub fn forwarded(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(usize, List[Field])?, String] {
+    ref x = b.exprs.get(e)
+    const (f, args) = match x.kind {
+        .Call(f, args) => (f as usize, copy_args(args[..])),
+        _ => return Ok(None),
+    }
+    if cx.index[f] is Some(_) || !cx.trusted[f] {
+        return Ok(None)
+    }
+    ref sig = g.sigs[f]
+    var ps = List[(Passing, Tree[()])].new()
+    for q in sig.params {
+        ps.push(param_shape(g, src, q.mode, q.ty)?)
+    }
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    const ns = origin_indices(ps[..], Origins.Default(method))
+    if ns.len() != 1 || ns[0] >= args.len() {
+        return Ok(None)
+    }
+    const y = match args[ns[0]] {
+        CallArg.Borrow(y) => y,
+        _ => return Ok(None),
+    }
+    const p = match place_in(b, y) {
+        Some(p) => p,
+        None => return Ok(None),
+    }
+    if is_indexed(b, p) {
+        return Ok(None)
+    }
+    const (n, fs) = match shared_access(g, src, b, mut cx, p)? {
+        (.Via(n, fs), _) => (n, clone_path(fs)),
+        _ => return Ok(None),
+    }
+    const own = signature(g, src, cx.i)?
+    const at = match inside(own, n, fs[..]) {
+        Some(q) => q,
+        None => return Ok(None),
+    }
+    const before = cx.open.len()
+    const (out, lent) = arguments(g, src, b, mut cx, take args, false, Consumer.Builtin)?
+    const k = stand(mut cx, Descriptor { params: lent, returns: Returns.Owned(Tree.Unit(())), locals: List.new() })
+    add(mut cx, Op.Assign(Dest.Discard, Rv.Call(Callee.Stand(k), out)))?
+    release_to(mut cx, before)?
+    Ok(Some((n, at)))
+}
+
+/// A selector of `d`'s view within part `fs` of parameter `n`: `fs`
+/// itself, or the first leaf under it. The caller protects parameter `n`
+/// whole whichever is chosen; the choice only places reads through it.
+fn inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
+    if d.returns is .View(m, t, o) {
+        if n >= d.params.len() {
+            return None
+        }
+        const sub = get_fields_ty(d.params[n].1, fs)?
+        for q in paths_of(sub) {
+            var path = List[Field].new()
+            for f in fs {
+                path.push(f)
+            }
+            for f in q {
+                path.push(f)
+            }
+            if selectorb(d.params[..], m, t, o, n, path[..]) {
+                return Some(path)
+            }
+        }
+    }
+    None
+}

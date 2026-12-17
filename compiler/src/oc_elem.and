@@ -19,7 +19,8 @@ import self.types.{Ty}
 import self.core_mem.{place_type}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
-import self.og_types.{signature, shape, param_shape}
+import self.og_types.{signature, shape, param_shape, result, leaf_result}
+import self.og_views_ok.{selectable}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Arg, Callee, Rv}
 import self.oc_build.{Cx, stand}
@@ -86,6 +87,27 @@ pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam]
     const _ = leaves(g, b, params, mut ps, args, lent)?
     const r = shape(g, src, ret)?
     Ok(stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() }))
+}
+
+/// A stand-in for library function `callee` returning a shared view of
+/// its arguments, which the caller protects whole (og_trust: no program
+/// code runs in it). Its descriptor is built as a graph function's is,
+/// so the view's declared shape is the one callers read through.
+pub fn library_view(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[usize, String] {
+    ref sig = g.sigs[callee as usize]
+    var ps = List[(Passing, Tree[()])].new()
+    for p in sig.params {
+        const s = param_shape(g, src, p.mode, p.ty)?
+        ps.push(take s)
+    }
+    const _ = leaves(g, b, sig.params[..], mut ps, args, lent)?
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    var d = Descriptor { params: ps, returns: result(g, src, sig.ret, method)?, locals: List.new() }
+    leaf_result(g, callee as usize, mut d)
+    if !selectable(d) {
+        return Err("oc: a library view no part of a parameter it may come from can hold".to_string())
+    }
+    Ok(stand(mut cx, take d))
 }
 
 /// Puts the leaf in `shapes` wherever argument `i` lent a list's leaf

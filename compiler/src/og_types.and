@@ -25,6 +25,7 @@ import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, O
 import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
 import self.og_scoped.{str_scoped, views_kept}
+import self.og_views_ok.{selectable, origin_indices}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -317,7 +318,102 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
         params.push(graph_param(g, src, p.mode, p.ty)?)
     }
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
-    Ok(Descriptor { params, returns: result(g, src, sig.ret, method)?, locals: List.new() })
+    var d = Descriptor { params, returns: result(g, src, sig.ret, method)?, locals: List.new() }
+    leaf_result(g, i, mut d)
+    Ok(d)
+}
+
+/// Whether an origin parameter of function `i` holds the `ref` result's
+/// referent type through fields and variant payloads alone.
+fn origin_holds(g: Globals, i: usize, d: Descriptor) -> bool {
+    const target = match g.sigs[i].ret {
+        .Ref(r) => g.tables.refs[r as usize].0,
+        _ => return true,
+    }
+    const ns = match d.returns {
+        .View(_, _, o) => origin_indices(d.params[..], o),
+        _ => return true,
+    }
+    for n in ns {
+        if n < g.sigs[i].params.len() && holds_ty(g, g.sigs[i].params[n].ty, target, 0) {
+            return true
+        }
+    }
+    false
+}
+
+fn holds_ty(g: Globals, t: Ty, target: Ty, depth: usize) -> bool {
+    if t == target {
+        return true
+    }
+    if depth > 16 {
+        return true
+    }
+    match t {
+        .Struct(s) => {
+            for f in g.structs[s as usize].fields {
+                if holds_ty(g, f.ty, target, depth + 1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if holds_ty(g, f.ty, target, depth + 1) {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        .Tuple(id) => {
+            for x in g.tables.tuples[id as usize] {
+                if holds_ty(g, x, target, depth + 1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Ref(r) => holds_ty(g, g.tables.refs[r as usize].0, target, depth + 1),
+        _ => false,
+    }
+}
+
+/// A shared view result that no part of a parameter can hold whole is
+/// declared as the collapsed leaf (a list's or box's) it lies in. The
+/// caller's footprint covers every origin argument whole either way, so
+/// this only coarsens where reads through the view land; the callee's
+/// ReturnView is still checked against the declared shape.
+pub fn leaf_result(g: Globals, i: usize, mut d: Descriptor) {
+    const whole = match d.returns {
+        .View(_, t, _) => !(t is .Int(_)),
+        _ => false,
+    }
+    // Decided by type, not shape: a parameter whose shape merely equals
+    // the referent's (a list leaf beside an integer) must not stand for
+    // it, or the callee's element return would not match.
+    if !whole || !(g.sigs[i].ret is .Ref(_)) || origin_holds(g, i, d) {
+        return
+    }
+    const o = match d.returns {
+        .View(_, _, o) => match o {
+            .Default(m) => Origins.Default(m),
+            .Named(ns) => {
+                var named = List[usize].new()
+                for n in ns {
+                    named.push(n)
+                }
+                Origins.Named(take named)
+            },
+        },
+        _ => return,
+    }
+    var old = std.mem.replace(mut d.returns, Returns.View(Mode.Shared, Tree.Int(()), take o))
+    if !selectable(d) {
+        d.returns = take old
+    }
 }
 
 /// The descriptor of function `i` with body `b`: its parameters, result
@@ -354,7 +450,11 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
         }
     }
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
-    Ok(Descriptor { params, returns: result(g, src, sig.ret, method)?, locals })
+    var d = Descriptor { params, returns: result(g, src, sig.ret, method)?, locals }
+    if mir {
+        leaf_result(g, i, mut d)
+    }
+    Ok(d)
 }
 
 /// How code in function `i` reaches place `p`: a borrowed parameter
