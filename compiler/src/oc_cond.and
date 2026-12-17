@@ -217,9 +217,9 @@ fn borrows(g: Globals, src: Sources, b: Body, i: usize, e: Id[Expr]) -> bool {
 }
 
 /// A non-place without embedded loans supplies fresh binding storage
-/// (oc_match.select). A shared parameter already protects its fields on
-/// both paths, including the path that skips this operand. Never infer
-/// such protection from a local alias or through a dereference.
+/// (oc_match.select). A shared parameter already protects its fields and
+/// elements on both paths, including the path that skips this operand.
+/// Never infer such protection from a local alias or a dereference.
 fn protected_input(g: Globals, src: Sources, b: Body, i: usize, s: Id[Expr]) -> bool {
     const t = b.exprs.get(s).ty
     if g.is_scoped_in(src, t) || g.bw_scoped(src, t) {
@@ -229,8 +229,12 @@ fn protected_input(g: Globals, src: Sources, b: Body, i: usize, s: Id[Expr]) -> 
         Some(p) => p,
         None => return true,
     }
+    // Fields and indices of a shared parameter: the grant protects every
+    // element on both paths. A dereference may leave the grant. This also
+    // relies on `mut ref` parameters and scoped types being refused (a
+    // shared `mut ref` parameter can be written through).
     for step in p.path {
-        if !(step is .Field(_)) {
+        if step is .Deref {
             return false
         }
     }

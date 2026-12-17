@@ -187,3 +187,27 @@ fn batch_four_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// An `is` test on the right of `&&` or `||` may bind from an element of
+/// a shared parameter, whose grant protects it on both paths; a part of
+/// a parameter passed `mut` is still refused there. An `is` test of a
+/// copy part of the view a call returns reads a copy, and the view ends.
+/// `check` is the self-hosted checker.
+#[test]
+fn batch_five_rules() {
+    for (name, source, want, checked) in [
+        ("b5_i_list", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "true", true),
+        ("b5_i_mut", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, mut vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "refused", true),
+        ("b5_i_mut_write", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(mut vs: List[V], k: usize) -> usize { if wipe(mut vs) && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "refused", false),
+        ("b5_i_nested", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vss: List[List[V]], k: usize) -> usize { if c && vss[k][0] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "true", true),
+        ("b5_i_or", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: [V], k: usize) -> usize { if c || vs[k] is .N(_) { 1 } else { 0 } }\nfn main() {}\n", "true", true),
+        ("b5_i_shared", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: [V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "true", true),
+        ("b5_v_and", "copy enum K { A, B(i64) }\nstruct E { ty: K, name: String }\nstruct S { es: List[E], n: i64 }\nimpl S {\n    fn get(self, k: usize) -> ref E { self.es[k] }\n    fn wipe(mut self) -> bool { self.es.clear(); true }\n}\nfn f(mut s: S) -> bool { s.get(0).ty is .A && s.wipe() }\nfn main() {}\n", "true", true),
+        ("b5_v_arg", "copy enum K { A, B(i64) }\nstruct E { ty: K, name: String }\nstruct S { es: List[E], n: i64 }\nimpl S {\n    fn get(self, k: usize) -> ref E { self.es[k] }\n    fn wipe(mut self) -> bool { self.es.clear(); true }\n}\nfn two(a: bool, b: bool) -> bool { a }\nfn f(mut s: S) -> bool { two(s.get(0).ty is .A, s.wipe()) }\nfn main() {}\n", "true", true),
+        ("b5_v_copy", "copy enum K { A, B(i64) }\nstruct E { ty: K, name: String }\nstruct S { es: List[E], n: i64 }\nimpl S {\n    fn get(self, k: usize) -> ref E { self.es[k] }\n    fn wipe(mut self) -> bool { self.es.clear(); true }\n}\nfn f(s: S) -> bool { s.get(0).ty is .B(_) }\nfn main() {}\n", "true", true),
+        ("b5_v_copy_after", "copy enum K { A, B(i64) }\nstruct E { ty: K, name: String }\nstruct S { es: List[E], n: i64 }\nimpl S {\n    fn get(self, k: usize) -> ref E { self.es[k] }\n    fn wipe(mut self) -> bool { self.es.clear(); true }\n}\nfn f(mut s: S) -> bool { const t = s.get(0).ty is .A; s.es.clear(); t }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

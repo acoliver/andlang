@@ -13,8 +13,8 @@ import self.og_views_ok.{selectorb, origin_indices, paths_of}
 import self.og_facts.{clone_path, get_fields_ty}
 import self.core_place.{place_in}
 import self.borrow_shape.{copy_args}
-import self.oc_mir.{Rv, Dest, Op, Callee, held_of}
-import self.oc_build.{Cx, add, stand, release_to}
+import self.oc_mir.{Rv, Dest, Op, Callee, Arg, held_of}
+import self.oc_build.{Cx, add, stand, release_to, read_through, temp, owner}
 import self.oc_args.{Consumer, arguments}
 import self.oc_index.{is_indexed}
 import self.oc_match.{shared_access}
@@ -149,4 +149,24 @@ pub fn taken(es: [Id[Expr]]) -> List[CallArg] {
         out.push(CallArg.Take(y))
     }
     out
+}
+
+/// `s is P` without bindings where `s` is a part of the view a call
+/// returns: a copy is read out of the view, which then ends, and the
+/// test reads the copy. A part that is not a copy would be moved out
+/// of the view by the source (E0530): refused.
+pub fn copied_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ty: Ty) -> Result[Rv, String] {
+    const part = b.exprs.get(s).ty
+    if !g.ir_is_copy(src, part) {
+        return Err("oc: an `is` test of a part of a view a call returned (not yet)".to_string())
+    }
+    const rv = read_through(g, src, b, mut cx, s)?
+    const t = temp(mut cx, shape(g, src, part)?)
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, shape(g, src, part)?))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(shape(g, src, ty)?), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Lend(owner(t)))
+    Ok(Rv.Call(Callee.Stand(k), args))
 }
