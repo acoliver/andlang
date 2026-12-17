@@ -418,7 +418,9 @@ impl Lower {
                     Some(v) => v,
                     None => return Ok(None),
                 }
-                Ok(Some((self.compute(Prim.Split, [self.fb.here(t, span), self.fb.here(s, span)][..], span, Rule.ForEach), None)))
+                const here0 = self.fb.here(t, span)
+                const here1 = self.fb.here(s, span)
+                Ok(Some((self.compute(Prim.Split, [here0, here1][..], span, Rule.ForEach), None)))
             },
             .Bytes(x) | .Chars(x) | .CharIndices(x) | .Lines(x) => {
                 const v = match self.operand(g, src, b, x)? {

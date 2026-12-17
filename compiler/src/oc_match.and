@@ -34,7 +34,7 @@ import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_view.{is_name, granted, names}
+import self.oc_view.{is_name, granted, names, statement_of, release_unused, shared_grant}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
@@ -86,6 +86,17 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         const rv = match_text(g, src, b, mut cx, s)?
         const t = temp(mut cx, Tree.Int(()))
         add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
+        (owner(t), Source.Owned, None)
+    } else if copied_out(g, src, b, cx, s, moves, arms[..]) {
+        // A copy read once through a view: no arm can change it between
+        // the tests (no guards), so the view may end before the arms.
+        const t = temp(mut cx, shape(g, src, b.exprs.get(s).ty)?)
+        deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
+        var rest = List[Id[Expr]].new()
+        for arm in arms {
+            rest.push(arm.body)
+        }
+        release_unused(b, mut cx, List[Id[Block]].new()[..], rest[..])
         (owner(t), Source.Owned, None)
     } else {
         select(g, src, b, mut cx, s, moves, Selection.Arms)?
@@ -264,6 +275,28 @@ pub fn copy_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]
     Ok((a, how))
 }
 
+/// Whether the scrutinee of a guardless match that is a whole statement
+/// is a copy-type place read through a view a call returned, tested by
+/// patterns that bind only copies.
+fn copied_out(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], moves: bool, arms: [Arm]) -> bool {
+    if moves || !g.ir_is_copy(src, b.exprs.get(s).ty) || !statement_of(b, cx, s) {
+        return false
+    }
+    const root = match place_in(b, s) {
+        Some(p) => if p.root is .Local(u) { u } else { return false },
+        None => return false,
+    }
+    if granted(cx, root as usize) is None {
+        return false
+    }
+    for arm in arms {
+        if arm.guard is Some(_) || keeps(g, src, b, arm.pat) {
+            return false
+        }
+    }
+    true
+}
+
 pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
     const (a, how, _) = select(g, src, b, mut cx, s, moves, Selection.Existing)?
     Ok((a, how))
@@ -347,7 +380,8 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         .Via(_, _) => {
             // A name views a parameter's part only where it was lent
             // shared (oc_view.of_place).
-            const lent = b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root) || granted(cx, root as usize) is Some(_)
+            const shared = if a is .Via(n, _) { shared_grant(g, b, cx, n) } else { false }
+            const lent = shared || b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root) || granted(cx, root as usize) is Some(_)
             if !lent {
                 return Err("oc: a match of a parameter passed `mut` (not yet)".to_string())
             }

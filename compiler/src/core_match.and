@@ -168,7 +168,8 @@ impl Lower {
 
     /// Field `k` of `v`, of type `ft`, against `q`; `at` is where `v` is.
     fn field_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, k: u32, ft: Ty, q: Pat, at: (u32, List[Step])?, fail: u32, span: Span) -> Result[(), Unsupported] {
-        const x = self.compute(Prim.Field(k), [self.fb.here(v, span)][..], span, Rule.Pattern)
+        const here0 = self.fb.here(v, span)
+        const x = self.compute(Prim.Field(k), [here0][..], span, Rule.Pattern)
         self.pat(g, src, b, x, ft, q, sub_place(at, Step.Field(k)), fail, span)
     }
 
@@ -235,7 +236,8 @@ impl Lower {
     fn deref_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, p: Pat, fail: u32, span: Span) -> Result[(), Unsupported] {
         const held = self.fb.slot()
         self.store(held, v, span, Rule.Pattern)
-        const x = self.compute(Prim.Raw("PtrRead"), [self.fb.here(v, span)][..], span, Rule.Pattern)
+        const here0 = self.fb.here(v, span)
+        const x = self.compute(Prim.Raw("PtrRead"), [here0][..], span, Rule.Pattern)
         var steps = List[Step].new()
         steps.push(Step.Deref)
         self.pat(g, src, b, x, t, p, Some((held, take steps)), fail, span)
@@ -244,7 +246,8 @@ impl Lower {
     /// Tests that `v` is of variant `vi`, then its fields against their
     /// patterns.
     fn variant_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, vi: u32, fs: [(u32, Pat)], at: (u32, List[Step])?, fail: u32, span: Span) -> Result[(), Unsupported] {
-        const c = self.compute(Prim.IsVariant(vi), [self.fb.here(v, span)][..], span, Rule.Pattern)
+        const here0 = self.fb.here(v, span)
+        const c = self.compute(Prim.IsVariant(vi), [here0][..], span, Rule.Pattern)
         const ok = self.fb.new_block()
         self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
         self.fb.start(ok)
@@ -271,7 +274,9 @@ impl Lower {
 
     /// Continues if `prim(v, x)` holds, else goes to `fail`.
     fn test(mut self, prim: Prim, v: u32, x: u32, fail: u32, span: Span) {
-        const c = self.compute(prim, [self.fb.here(v, span), self.fb.here(x, span)][..], span, Rule.Pattern)
+        const here0 = self.fb.here(v, span)
+        const here1 = self.fb.here(x, span)
+        const c = self.compute(prim, [here0, here1][..], span, Rule.Pattern)
         const ok = self.fb.new_block()
         self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
         self.fb.start(ok)

@@ -37,7 +37,8 @@ impl Lower {
         for t in tags {
             all.push(Value.Int(small(t)))
         }
-        const index = self.compute(Prim.VariantIndex, [self.fb.here(v, span)][..], span, Rule.Convert)
+        const here0 = self.fb.here(v, span)
+        const index = self.compute(Prim.VariantIndex, [here0][..], span, Rule.Convert)
         const table = self.lit(Lit.Static(Value.Agg(take all)), span)
         Ok(Out.Value(self.compute(Prim.Element, [table, index][..], span, Rule.Convert)))
     }
@@ -53,7 +54,8 @@ impl Lower {
             all.push(Value.Int(small(variant.tag)))
         }
         const table = self.lit(Lit.Static(Value.Agg(take all)), span)
-        Ok(Out.Value(self.compute(Prim.FromTag, [self.fb.here(v, span), table][..], span, Rule.Convert)))
+        const here0 = self.fb.here(v, span)
+        Ok(Out.Value(self.compute(Prim.FromTag, [here0, table][..], span, Rule.Convert)))
     }
 
     /// A built-in float method (`sqrt`, `min`, ...): the receiver, then

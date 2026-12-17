@@ -165,7 +165,8 @@ impl Lower {
                         None => return Ok(None),
                     }
                     const len = self.length_at(g, id, steps[..], t, at)
-                    const checked = self.compute(Prim.Bound, [self.fb.here(k, at), len][..], at, Rule.Place)
+                    const here0 = self.fb.here(k, at)
+                    const checked = self.compute(Prim.Bound, [here0, len][..], at, Rule.Place)
                     // An array's element is a part of it; a view's and a
                     // `List`'s is reached through its pointer.
                     if t is .Array(_) {
@@ -380,7 +381,8 @@ impl Lower {
                     None => return Ok(Out.Never),
                 }
                 const (ptr, n) = self.seq_parts(g, held, [][..], b.exprs.get(base).ty, span)
-                const checked = self.compute(Prim.Bound, [self.fb.here(k, span), n][..], span, Rule.Place)
+                const here0 = self.fb.here(k, span)
+                const checked = self.compute(Prim.Bound, [here0, n][..], span, Rule.Place)
                 const at = self.compute(Prim.Raw("PtrAdd"), [ptr, checked][..], span, Rule.Place)
                 Ok(Out.Value(self.compute(Prim.Raw("PtrRead"), [at][..], span, Rule.Place)))
             },
@@ -495,10 +497,12 @@ impl Lower {
             }
             if inclusive {
                 const one = self.lit(Lit.Int(wide(false, 1), IntTy.Usize), span)
-                h = self.compute(Prim.Arith(.Add, IntTy.Usize), [self.fb.here(h, span), one][..], span, Rule.Slice)
+                const here0 = self.fb.here(h, span)
+                h = self.compute(Prim.Arith(.Add, IntTy.Usize), [here0, one][..], span, Rule.Slice)
             }
         } else if text {
-            h = self.compute(Prim.Text("Len"), [self.fb.here(seq, span)][..], span, Rule.Slice)
+            const here0 = self.fb.here(seq, span)
+            h = self.compute(Prim.Text("Len"), [here0][..], span, Rule.Slice)
         }
         const (s, l, h) = (self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span))
         if text {

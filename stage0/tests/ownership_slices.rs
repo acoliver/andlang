@@ -113,6 +113,16 @@ fn slice_bases_stay_borrowed() {
 /// local as well as from what it views, so it may not outlive the local
 /// (E0614). The pilot keeps only what the slice views, and once accepted
 /// these; it now refuses to name such a view.
+/// A slice named in a `mut` parameter is a shared reborrow held while
+/// the name is used: a write to the parameter meanwhile is rejected, as
+/// `check` rejects it.
+#[test]
+fn mut_param_slice_is_held() {
+    let source = "fn n(xs: [i64]) -> usize { xs.len() }\nfn grow(mut v: List[i64]) -> usize { v.push(9); 0 }\nfn eat(take v: List[i64]) -> usize { 0 }\nfn mk() -> List[i64] {\n    var v = List[i64].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn f(mut v: List[i64]) -> usize {\n    const s = v[..]\n    v.push(1)\n    n(s)\n}\nfn main() {\n    var v = mk()\n    println(\"{f(mut v)}\")\n}\n";
+    assert_eq!(verdict("mut_param_write", source), "false");
+    assert!(!check_accepts("mut_param_write", source));
+}
+
 #[test]
 fn unbuilt_slice_forms_are_refused() {
     for (name, source) in [
@@ -121,7 +131,6 @@ fn unbuilt_slice_forms_are_refused() {
         ("elem_view_slice_list", "fn main() {\n    var v = List[List[i64]].new()\n    v.push(List[i64].new())\n    const z = {\n        const s = v[..]\n        s[0][..]\n    }\n    println(\"{z.len()}\")\n}\n"),
         ("elem_view_slice_text", "fn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    const z = {\n        const s = v[..]\n        s[0][..]\n    }\n    println(\"{z}\")\n}\n"),
         ("escape", "fn n(xs: [i64]) -> usize { xs.len() }\nfn grow(mut v: List[i64]) -> usize { v.push(9); 0 }\nfn eat(take v: List[i64]) -> usize { 0 }\nfn mk() -> List[i64] {\n    var v = List[i64].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    const s = {\n        const v = mk()\n        v[..]\n    }\n    println(\"{n(s)}\")\n}\n"),
-        ("mut_param_write", "fn n(xs: [i64]) -> usize { xs.len() }\nfn grow(mut v: List[i64]) -> usize { v.push(9); 0 }\nfn eat(take v: List[i64]) -> usize { 0 }\nfn mk() -> List[i64] {\n    var v = List[i64].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn f(mut v: List[i64]) -> usize {\n    const s = v[..]\n    v.push(1)\n    n(s)\n}\nfn main() {\n    var v = mk()\n    println(\"{f(mut v)}\")\n}\n"),
         ("var_slice_write", "fn n(xs: [i64]) -> usize { xs.len() }\nfn grow(mut v: List[i64]) -> usize { v.push(9); 0 }\nfn eat(take v: List[i64]) -> usize { 0 }\nfn mk() -> List[i64] {\n    var v = List[i64].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    var s = v[..]\n    v.push(3)\n    println(\"{n(s)}\")\n}\n"),
     ] {
         assert_eq!(verdict(name, source), "refused", "{name}");

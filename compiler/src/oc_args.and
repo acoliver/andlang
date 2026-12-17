@@ -19,7 +19,7 @@ import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
-import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
+import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned, untrimmed}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
 import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, extend, view_part, view_call}
@@ -625,6 +625,11 @@ pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps
 /// the call or held; a copy is taken now into a temporary, as is any
 /// computed value, and the temporary is lent.
 pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    // A trimmed text lends what it trims, all of which the call may read.
+    lent_text(g, src, b, mut cx, untrimmed(b, e), mut ps, mut earlier)
+}
+
+fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if static_text(b, e) {
         return Ok(Pend.Static)
     }

@@ -10,8 +10,11 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Dest, Op, Rv, Value}
-import self.oc_build.{Cx, add, deliver, read_through, release_to, view_call}
-import self.oc_args.{Pend, hold, lent}
+import self.oc_build.{Cx, add, deliver, read_through, release_to, view_call, owner}
+import self.core_place.{place_in}
+import self.oc_index.{is_indexed, indexed}
+import self.oc_match.{shared_access}
+import self.oc_args.{Pend, hold, lent, evaluated}
 import self.oc_view.{names, touch}
 
 /// End only this format's holds. It may itself be an operand of another
@@ -23,7 +26,7 @@ pub fn format_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[F
         match p {
             .Text(_) => {},
             .Value(e) | .Debug(e) | .Spec(e, _) => value_part(g, src, b, mut cx, e, mut touched)?,
-            .User(_, _, _) => return Err("oc: a user formatting method (not yet)".to_string()),
+            .User(e, f, _) => user_part(g, src, b, mut cx, e, f)?,
         }
     }
     finish_text(b, mut cx, before, touched[..])
@@ -42,6 +45,26 @@ pub fn match_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     text_part(g, src, b, mut cx, e, mut touched)?
     finish_text(b, mut cx, before, touched[..])?
     Ok(Rv.Use(Value.Lit(Tree.Int(0))))
+}
+
+/// A value a library formatting method reads when the text is built:
+/// held shared until then (finish_text), like a text operand. The method
+/// runs no program code (og_trust), so it reaches nothing else.
+fn user_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], f: u32) -> Result[(), String] {
+    if !cx.trusted[f as usize] {
+        return Err("oc: a user formatting method (not yet)".to_string())
+    }
+    // A place is read where it is; a computed value is the temporary
+    // that owns it (oc_args.evaluated).
+    const a = match place_in(b, e) {
+        Some(p) => {
+            const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+            a
+        },
+        None => owner(evaluated(g, src, b, mut cx, e)?),
+    }
+    const _ = hold(mut cx, Mode.Shared, take a, false)?
+    Ok(())
 }
 
 /// A formatted string: once the inputs have been read the result owns
