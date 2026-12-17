@@ -110,6 +110,9 @@ pub struct Cx {
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
     /// every part read through one is that leaf.
     pub leafy: List[usize]
+    /// The statement being built in each enclosing block: the block, the
+    /// index after it, and the expression it is (oc_view.release_dead).
+    pub at: List[(Id[Block], usize, Id[Expr]?)]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its

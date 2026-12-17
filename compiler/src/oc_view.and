@@ -24,17 +24,18 @@ import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
-import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner}
+import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner, release_to}
 import self.oc_leaf.{leaf_view, forwarded}
 import self.oc_still.{still_call}
-import self.oc_args.{Pend}
-import self.oc_index.{is_indexed, indexed}
+import self.oc_args.{Pend, hold}
+import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
 import self.oc_match.{shared_access}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, sliceable}
-import self.og_types.{shape}
+import self.oc_slice.{slice_inert, sliceable, bounds}
+import self.og_types.{shape, signature}
+import self.og_views_ok.{first_selector}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -130,13 +131,12 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
                 _ => Err("oc: a view from a built-in ({name}) (not yet)".to_string()),
             }
         },
-        // `p[lo..hi]` views all of `p`. A bound that computes would run
-        // after the view begins (oc_slice), which a name cannot hold.
-        .Slice(base, _, _, _) => {
-            if !slice_inert(b, e) || names(b, base) is Some(_) {
-                return Err("oc: a name for a slice with computed bounds or of a view (not yet)".to_string())
+        // `p[lo..hi]` views all of `p`, read before its bounds run.
+        .Slice(base, lo, hi, _) => {
+            if slice_inert(b, e) && names(b, base) is None {
+                return watch(g, src, b, mut cx, u, base)
             }
-            watch(g, src, b, mut cx, u, base)
+            slice_name(g, src, b, mut cx, u, base, lo, hi)
         },
         .Call(_, _) => returned(g, src, b, mut cx, u, e),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
@@ -254,6 +254,61 @@ pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
     }
 }
 
+/// After the condition `c` of an `if` that is a whole statement (or its
+/// value), ends the innermost views of this block that neither arm nor
+/// any later statement mentions, and that no other name or alias views
+/// through. Ending them before the arms lets an arm write their origin.
+/// Emission refuses any later access through a released loan.
+pub fn release_dead(b: Body, mut cx: Cx, c: Id[Expr], arms: [Id[Block]]) {
+    if cx.at.is_empty() {
+        return
+    }
+    const (blk, next, top) = cx.at[cx.at.len() - 1]
+    var whole = false
+    if top is Some(e) {
+        ref x = b.exprs.get(e)
+        if x.kind is .If(c2, _, _) {
+            whole = c2.index() == c.index()
+        }
+    }
+    if !whole {
+        return
+    }
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+            return
+        }
+        for x in arms {
+            if mentioned(b, x, 0, u) {
+                return
+            }
+        }
+        cx.views.remove(cx.views.len() - 1)
+        cx.open.remove(cx.open.len() - 1)
+        cx.ops.push(Op.Release(h))
+    }
+}
+
+/// Whether a name other than `u`, or an alias, reaches through loan `h`.
+fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
+    for w in 0..cx.origins.len() {
+        if w != u as usize {
+            for o in cx.origins[w] {
+                if o is .Grant(k) && k == h {
+                    return true
+                }
+            }
+        }
+    }
+    for al in cx.aliases {
+        if al is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h) {
+            return true
+        }
+    }
+    false
+}
+
 /// At the end of a block: ends the loans holding views bound in it,
 /// after its value is delivered.
 pub fn close_views(mut cx: Cx) {
@@ -327,6 +382,15 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
                 _ => return Err("oc: a view".to_string()),
             }
         },
+        // Static text: returned as the first part of a parameter the
+        // signature allows, which callers then protect (over-approximate).
+        .Str(_) => {
+            const d = signature(g, src, cx.i)?
+            return match first_selector(d) {
+                Some((n, fs)) => return_view(mut cx, n, take fs),
+                None => Err("oc: static text returned with no parameter to stand for".to_string()),
+            }
+        },
         _ => return Err("oc: a view returned from this kind of expression (not yet)".to_string()),
     }
     match o {
@@ -353,6 +417,42 @@ fn return_view(mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String]
         synth(mut cx, Op.Label(next))
     }
     add(mut cx, Op.ReturnView(n, take fs))
+}
+
+/// A name for `base[lo..hi]` with computed bounds. A name base is a
+/// name too: its own watch protects what it views while the bounds run.
+/// A place base is held shared while they run, then watched, keeping the
+/// source's order (the base is read first). Indices in the base itself
+/// must be literal: they would run inside the hold.
+fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    ref y = b.exprs.get(base)
+    if names(b, base) is Some(_) {
+        if !(y.kind is .Local(_)) {
+            return Err("oc: a name for a slice of a view of this kind (not yet)".to_string())
+        }
+        bounds(g, src, b, mut cx, lo, hi)?
+        return bind(g, src, b, mut cx, u, base)
+    }
+    const p = match place_in(b, base) {
+        Some(p) => p,
+        None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
+    }
+    if !literal_indices(b, p) {
+        return Err("oc: a name for a slice with computed indices in its base (not yet)".to_string())
+    }
+    const o = of_place(g, src, b, mut cx, base)?
+    outlives(cx, u, o)?
+    if o is .Place(a) {
+        const before = cx.open.len()
+        hold(mut cx, Mode.Shared, clone_access(a), false)?
+        bounds(g, src, b, mut cx, lo, hi)?
+        release_to(mut cx, before)?
+        add(mut cx, Op.Watch(u, clone_access(a)))?
+    } else {
+        bounds(g, src, b, mut cx, lo, hi)?
+    }
+    note(mut cx, u, take o)
+    Ok(())
 }
 
 /// The origin of `p.as_str()` or `p[lo..hi]`: an owned place, or a part

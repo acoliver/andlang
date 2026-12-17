@@ -20,7 +20,7 @@ import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, binds}
 import self.oc_cond.{chained, if_chain, chain_value, branch_on}
-import self.oc_view.{end_views, close_views}
+import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
 import self.oc_defer.{run, leave_loop}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
@@ -180,13 +180,26 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
             }
             cx.defers.push((d, cx.loops.len()))
         } else {
-            stmt(g, src, b, mut cx, bl.stmts[k])?
+            const top = match bl.stmts[k] {
+                .Expr(e) => Some(e),
+                .Let(_, init) => init,
+                _ => None,
+            }
+            cx.at.push((blk, k + 1, top))
+            const r = stmt(g, src, b, mut cx, bl.stmts[k])
+            const _ = cx.at.pop()
+            r?
         }
         end_views(b, mut cx, blk, k + 1)
     }
     if cx.defers.len() == mark {
         match bl.tail {
-            Some(t) => deliver(g, src, b, mut cx, t, take dest)?,
+            Some(t) => {
+                cx.at.push((blk, bl.stmts.len() + 1, Some(t)))
+                const r = deliver(g, src, b, mut cx, t, take dest)
+                const _ = cx.at.pop()
+                r?
+            },
             None => unit_to(mut cx, take dest)?,
         }
     } else {
@@ -247,6 +260,12 @@ pub fn region(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], tak
 
 fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     const test = condition(g, src, b, mut cx, c)?
+    var arms = List[Id[Block]].new()
+    arms.push(t)
+    if els is Some(x) {
+        arms.push(x)
+    }
+    release_dead(b, mut cx, c, arms[..])
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)

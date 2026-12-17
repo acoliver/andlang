@@ -22,7 +22,7 @@ import self.oc_flow.{is_control, control, contents}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds}
-import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, extend, view_part}
+import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, extend, view_part, view_call}
 import self.oc_leaf.{leafy}
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
@@ -666,6 +666,17 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
     if y.index() != e.index() && place_in(b, y) is Some(_) {
         return Err("oc: a `String` place not lent as a view".to_string())
     }
+    // A `str` a call returns: its loan is held until this call ends
+    // (finish), as a formatted operand's is (oc_format.text_part).
+    if returned_text(g, b, e) {
+        const rv = view_call(g, src, b, mut cx, e)?
+        const h = cx.holds
+        cx.holds += 1
+        add(mut cx, Op.Assign(Dest.View(h), rv))?
+        cx.open.push(h)
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Ready(Arg.Held(h)))
+    }
     const t = evaluated(g, src, b, mut cx, y)?
     const s = shape(g, src, b.exprs.get(y).ty)?
     ps.push((Passing.ByBorrow, s))
@@ -719,6 +730,15 @@ pub fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
         .Owner(_) => Ok(Pend.Move(clone_access(a), clone_ty(s))),
         .Via(_, _) => Err("oc: a move out of a borrowed parameter".to_string()),
     }
+}
+
+/// Whether `e` is a call whose resolved result is the `str` it returns.
+fn returned_text(g: Globals, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str && x.kind is .Call(f, _) {
+        return g.sigs[f as usize].ret is .Str
+    }
+    false
 }
 
 /// `e` evaluated now into a fresh temporary: a copy-type place of

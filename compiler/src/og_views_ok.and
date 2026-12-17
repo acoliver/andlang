@@ -134,3 +134,27 @@ pub fn selectable(d: Descriptor) -> bool {
         },
     }
 }
+
+/// The first part of a parameter `d`'s view may select, if any.
+pub fn first_selector(d: Descriptor) -> (usize, List[Field])? {
+    if d.returns is .View(m, t, o) {
+        for n in origin_indices(d.params[..], o) {
+            if n < d.params.len() {
+                for fs in paths_of(d.params[n].1) {
+                    if selectorb(d.params[..], m, t, o, n, fs[..]) {
+                        return Some((n, copy_fields(fs[..])))
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn copy_fields(fs: [Field]) -> List[Field] {
+    var out = List[Field].new()
+    for f in fs {
+        out.push(f)
+    }
+    out
+}
