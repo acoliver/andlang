@@ -211,3 +211,29 @@ fn batch_five_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A scoped struct parameter passed `mut` (the lexer's `mut self`) may be
+/// lent whole `mut` to a graph function that takes it `mut`, and its
+/// `str` fields read as borrowed leaves. Replacing the struct or a `str`
+/// field stays refused; pushing to its list while iterating it is
+/// rejected, though both source checkers accept it (#217).
+/// `check` is the self-hosted checker.
+#[test]
+fn batch_six_rules() {
+    for (name, source, want, checked) in [
+        ("b6_l_byte", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> u8 { const b = self.src.byte_at(self.pos); self.push(1); b }\n}\nfn main() {}\n", "true", true),
+        ("b6_l_iter_scoped", "scoped struct B { src: str, toks: List[i64] }\nimpl B {\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn run(mut self) -> i64 { var s = 0; for t in self.toks { s += t; self.push(t * 1000) }; s }\n}\nfn main() {\n    var b = B { src: \"x\", toks: List.new() }\n    for i in 0..4 { b.toks.push(i) }\n    println(\"{b.run()} {b.toks.len()}\")\n}\n", "refused", true),
+        ("b6_l_relend", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { while self.bump() { self.push(1) }; self.toks.len() }\n}\nfn main() {}\n", "true", true),
+        ("b6_l_replace", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn swap(mut self, s: str) { self.src = s }\n    fn run(mut self) -> usize { self.swap(\"x\"); self.pos }\n}\nfn main() {}\n", "refused", false),
+        ("b6_l_shared", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const n = self.peek(); self.push(1); n }\n}\nfn main() {}\n", "true", true),
+        ("b6_l_shared_relend", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(self, mut o: Lx) -> usize { o.push(1); self.peek() }\n}\nfn main() {}\n", "true", true),
+        ("b6_l_take", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn eat(take self) -> usize { 0 }\n    fn run(mut self) -> usize { self.bump(); 0 }\n}\nfn main() {}\n", "refused", true),
+        ("b6_l_toks_bad", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { for t in self.toks { self.push(t) }; self.pos }\n}\nfn main() {}\n", "false", true),
+        ("b6_l_toks_ref", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { self.push(1); for t in self.toks { self.pos += 1 }; self.pos }\n}\nfn main() {}\n", "true", true),
+        ("b6_l_view_live", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const v = self.src; self.push(1); v.len() }\n}\nfn main() {}\n", "refused", true),
+        ("b6_l_view_relend", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const v = self.src[0..1]; const b = self.bump(); v.len() }\n}\nfn main() {}\n", "refused", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

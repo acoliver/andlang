@@ -445,9 +445,9 @@ fn text_predicate(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, args: [Ca
     true
 }
 
-/// The descriptor has checked views_kept on this shared parameter.
-/// Its direct text field already has a borrowed leaf. Do not manufacture
-/// a view temporary, or infer the same protection through an alias.
+/// The descriptor has checked views_kept on this parameter (shared or
+/// `mut`). Its direct text field already has a borrowed leaf. Do not
+/// manufacture a view temporary, or infer this through an alias.
 fn text_field(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
     ref x = b.exprs.get(e)
     if !(x.ty is .Str) {
@@ -463,11 +463,7 @@ fn text_field(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[
         _ => return Ok(None),
     }
     ref l = b.locals[k]
-    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || !(l.kind is .Param(.Borrow)) {
-        return Ok(None)
-    }
-    ref formal = g.sigs[cx.i].params[k]
-    if !(formal.mode is .Borrow && formal.ty == l.ty && parent.ty == l.ty && str_scoped(g, src, formal.mode, l.ty)) {
+    if !scoped_param(g, src, b, cx, k) || !(parent.ty == l.ty) {
         return Ok(None)
     }
     if l.ty is .Struct(s) {
@@ -493,6 +489,17 @@ fn scoped_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty,
     }
     const i = ps.len()
     ref formal = sig.params[i]
+    if mut_parameter(g, b, cx, arg, formal.mode, formal.ty) is Some(k) {
+        // The whole parameter lent `mut` again (og_scoped): the callee is
+        // in the graph under the same rule, so its `str` fields stay
+        // borrowed leaves that view text outside both calls.
+        const d = signature(g, src, f)?
+        if !(d.returns is .Owned(_) && d.params[i].0 is .ByMut) {
+            return Err("oc: a scoped input without a `mut` graph parameter (not yet)".to_string())
+        }
+        ps.push((Passing.ByMut, clone_ty(d.params[i].1)))
+        return Ok(Pend.Lend(Access.Via(k, List.new()), Mode.Exclusive))
+    }
     const k = match shared_parameter(g, b, cx, arg, formal.ty) {
         Some(k) => k,
         None => return Err("oc: a scoped input without a matching shared parameter grant (not yet)".to_string()),
@@ -507,6 +514,27 @@ fn scoped_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty,
 
 /// Only a direct parameter has its own whole grant. In particular, a
 /// local alias or a closure binding cannot borrow by its slot number.
+/// The parameter lent whole `mut` by `arg`, if it was itself passed
+/// `mut` with the same type, and the formal takes it `mut`.
+fn mut_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, mode: ParamMode, ty: Ty) -> usize? {
+    if !(mode is .Mut) {
+        return None
+    }
+    const k = match arg {
+        .Mut(p, _) => if p.path.is_empty() && p.root is .Local(u) { u as usize } else { return None },
+        _ => return None,
+    }
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return None
+    }
+    ref caller = g.sigs[cx.i].params[k]
+    if l.kind is .Param(.Mut) && caller.mode is .Mut && caller.ty == ty && l.ty == ty {
+        return Some(k)
+    }
+    None
+}
+
 fn shared_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, ty: Ty) -> usize? {
     const e = match arg {
         .Borrow(e) => e,
@@ -562,6 +590,20 @@ fn box_input(g: Globals, src: Sources, b: Body, arg: CallArg, formal: SigParam) 
         }
     }
     None
+}
+
+/// Whether local `k` is a scoped struct parameter, shared or `mut`, of
+/// its declared type. A `mut` parameter's `str` field is a borrowed leaf
+/// too: views_kept refuses any write or `mut` lend of it, so only reads
+/// remain.
+fn scoped_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> bool {
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern {
+        return false
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    const kind = (l.kind is .Param(.Borrow) && formal.mode is .Borrow) || (l.kind is .Param(.Mut) && formal.mode is .Mut)
+    kind && formal.ty == l.ty && str_scoped(g, src, formal.mode, l.ty)
 }
 
 /// A shared `ref T` lends the original place even when `T` is a copy.

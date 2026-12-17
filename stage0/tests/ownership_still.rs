@@ -350,7 +350,7 @@ fn pass(t: str) -> str { t }
         ("text_field_computed", "fn f(r: Reader, take s: String) -> u8 { r.src.byte_at(index(take s)) }", "true"),
         ("text_field_moved", "fn f(r: Reader, take s: String) -> usize { const _ = r.src.byte_at(index(take s)); s.len() }", "false"),
         ("text_field_bad_before", "fn f(r: Reader, take s: String) -> u8 { const _ = index(take s); r.src.byte_at(index(take s)) }", "false"),
-        ("text_field_mut", "fn f(mut r: Reader) -> usize { r.src.len() }", "refused"),
+        ("text_field_mut", "fn f(mut r: Reader) -> usize { r.src.len() }", "true"),
         ("text_field_take", "fn f(take r: Reader) -> usize { r.src.len() }", "refused"),
         ("text_field_name", "fn f(r: Reader) -> usize { const v = r.src; v.len() }", "refused"),
         ("text_field_return", "fn f(r: Reader) -> str { r.src }", "refused"),
@@ -393,7 +393,7 @@ fn index(take s: String) -> usize { s.len() }
             "fn f(r: Reader, take s: String) -> bool { const _ = fits(r.src, index(take s)); s.len() > 0 }",
             "false",
         ),
-        ("pred_mut", "fn f(mut r: Reader) -> bool { fits(r.src, r.pos) }", "refused"),
+        ("pred_mut", "fn f(mut r: Reader) -> bool { fits(r.src, r.pos) }", "true"),
         ("pred_impure", "fn f(r: Reader) -> bool { other(r.src) }", "refused"),
         (
             "pred_local",
@@ -442,7 +442,8 @@ fn index(take s: String) -> usize { s.len() }
         ("grant_returned", "fn id(r: Reader) -> Reader { r }\nfn f(r: Reader) -> Reader { id(r) }", "refused", false),
         ("grant_adapter", "struct Pair { x: usize, y: usize }\nfn by(r: Reader, p: Pair) -> u8 { read(r, p.x) }\nfn f(r: Reader, xs: List[Pair]) -> u8 { by(r, xs[0]) }", "refused", true),
         ("grant_whole", "struct Pair { x: usize, y: usize }\nfn by(r: Reader, p: Pair) -> u8 { read(r, p.x) }\nfn f(r: Reader, p: Pair) -> u8 { by(r, p) }", "true", true),
-        ("grant_write", "fn edit(mut r: Reader) { r.pos = 1 }\nfn f(mut r: Reader) { edit(mut r) }", "refused", true),
+        ("grant_write", "fn edit(mut r: Reader) { r.pos = 1 }\nfn f(mut r: Reader) { edit(mut r) }", "true", true),
+        ("grant_write_src", "fn edit(mut r: Reader) { r.src = \"x\" }\nfn f(mut r: Reader) { edit(mut r) }", "refused", true),
         ("grant_project", "scoped struct Outer { r: Reader }\nfn f(o: Outer) -> u8 { read(o.r, 0) }", "refused", true),
     ] {
         let source = format!("{prelude}{function}\nfn main() {{}}\n");
