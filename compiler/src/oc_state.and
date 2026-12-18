@@ -44,6 +44,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.shadows = List.new()
     cx.stills = List.new()
     cx.leafy = List.new()
+    cx.binds = List.new()
     for _ in 0..b.locals.len() {
         cx.stills.push(false)
         cx.depths.push(0)

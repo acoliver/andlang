@@ -21,8 +21,8 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
 import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned, untrimmed}
 import self.oc_live.{end_names}
-import self.oc_match.{shared_access, binds}
-import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, extend, view_part, view_call}
+import self.oc_match.{shared_access, binds, extend}
+import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, view_part, view_call}
 import self.oc_leaf.{leafy}
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}

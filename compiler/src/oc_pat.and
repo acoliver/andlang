@@ -19,6 +19,7 @@ import self.oc_build.{Cx, synth, add, temp, owner}
 import self.oc_flow.{label}
 import self.oc_cond.{either}
 import self.oc_match.{Source, bind_part, extend, binds, leaf}
+import self.oc_bind.{through_grant}
 
 /// Whether pattern `p` can fail to match.
 pub fn refutable(p: Pat) -> bool {
@@ -79,7 +80,9 @@ fn leaf_test(base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: C
         add(mut cx, Op.Use(n))?
     }
     const t = temp(mut cx, Tree.Int(()))
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(clone_access(base)))))?
+    // What a scoped value's `ref` part views is read through the grant.
+    const rv = if how is .Granted(h) { through_grant(mut cx, h, Tree.Int(())) } else { Rv.Use(Value.Copy(clone_access(base))) }
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
     synth(mut cx, Op.Branch(owner(t), yes, no))
     Ok(())
 }
@@ -201,7 +204,7 @@ fn tuple_parts(g: Globals, parts: List[(Access, usize)], how: Source, ps: [Pat],
 }
 
 /// A jump to label `l` of the current region.
-fn goto(mut cx: Cx, l: usize) -> Result[(), String] {
+pub fn goto(mut cx: Cx, l: usize) -> Result[(), String] {
     synth(mut cx, Op.Open(Region.Block))
     synth(mut cx, Op.Fall(l))
     Ok(())

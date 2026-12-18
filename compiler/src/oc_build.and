@@ -31,19 +31,20 @@ import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, library_view, collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
-import self.oc_hand.{handing, owned_call}
-import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
+import self.oc_hand.{handing, owned_call, returns_scoped}
+import self.og_facts.{clone_access, clone_ty, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, held, held_of}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, held_of}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
-import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure}
+import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
+import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, evaluated}
 
 /// The state of the function being built, and the program-wide table of
@@ -111,6 +112,8 @@ pub struct Cx {
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
     /// every part read through one is that leaf.
     pub leafy: List[usize]
+    /// The scoped bindings open here, innermost last (oc_bind).
+    pub binds: List[Binding]
     /// The statement being built in each enclosing block: the block, the
     /// index after it, and the expression it is (oc_view.release_dead).
     pub at: List[(Id[Block], usize, Id[Expr]?)]
@@ -614,26 +617,6 @@ fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take
     }
 }
 
-/// `a` with `more` appended to its path.
-pub fn extend(a: Access, more: List[Field]) -> Access {
-    match a {
-        .Owner(p) => {
-            var path = clone_path(p.path)
-            for f in more {
-                path.push(f)
-            }
-            Access.Owner(GPlace { slot: p.slot, path })
-        },
-        .Via(k, p) => {
-            var path = clone_path(p)
-            for f in more {
-                path.push(f)
-            }
-            Access.Via(k, path)
-        },
-    }
-}
-
 pub fn owner(slot: usize) -> Access { Access.Owner(GPlace { slot, path: List.new() }) }
 
 /// A fresh temporary of shape `t`. A temporary is declared where the
@@ -684,6 +667,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         .Str(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
         .Array(es) => builtin(g, src, b, mut cx, "", taken(es[..]), x.ty),
         .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
+        .Is(s, pat, false) if !binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) => scoped_is(g, src, b, mut cx, s, pat),
         .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
         .Take(p) => {
             const (a, _) = place_access(g, src, b, cx, p)?
@@ -912,7 +896,7 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
 }
 
-fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
     ref sig = g.sigs[callee as usize]
     // The graph lends by the callee's parameter modes. A trait's method
     // may be implemented with another mode than it declares (#219), and
@@ -951,7 +935,7 @@ fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u
         Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
         // A stand-in only for a library function that runs no code the
         // graph leaves out (og_trust).
-        None if cx.trusted[callee as usize] && viewing(g, sig.ret) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
+        None if cx.trusted[callee as usize] && (viewing(g, sig.ret) || returns_scoped(g, src, callee as usize)) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
         None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
         None => return Err("oc: a call of a function outside the graph".to_string()),
     }

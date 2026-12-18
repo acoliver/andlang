@@ -22,6 +22,7 @@ import self.oc_match.{match_expr, if_is, binds}
 import self.oc_cond.{chained, if_chain, chain_value, branch_on}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
+import self.oc_bind.{bound_value, jump_out, is_bind, binds_in, scoped_scrutinee}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
@@ -51,6 +52,7 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         },
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
+            jump_out(cx, x.kind)?
             if !cx.open.is_empty() {
                 // A returned view is a child region like an operand hold
                 // (og_check view_sel). A jump may unwind it (oc_live.edges);
@@ -77,7 +79,7 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
 /// Whether a hold other than a named returned view is open.
 fn operand_held(cx: Cx) -> bool {
     for h in cx.open {
-        var named = false
+        var named = is_bind(cx, h)
         for v in cx.views {
             named = named || v.0 == h
         }
@@ -90,6 +92,13 @@ fn operand_held(cx: Cx) -> bool {
 
 fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    // No value is returned from under a scoped binding (oc_bind): it is
+    // returned once the binding has ended.
+    if dest is .Return && bound_value(g, src, b, cx, e) {
+        const t = temp(mut cx, shape(g, src, x.ty)?)
+        regions(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+        return add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))
+    }
     match x.kind {
         .Block(blk) => {
             const after = label(mut cx)
@@ -291,7 +300,7 @@ fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Blo
 fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(c)
     if x.kind is .Is(s, pat, moves) {
-        if binds(pat) {
+        if binds(pat) || (!moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)) {
             return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
         }
     }
@@ -517,5 +526,6 @@ pub fn clone_dest(d: Dest) -> Dest {
         .Return => Dest.Return,
         .Name(n) => Dest.Name(n),
         .View(h) => Dest.View(h),
+        .Bind(h, slot) => Dest.Bind(h, slot),
     }
 }

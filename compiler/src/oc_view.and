@@ -37,6 +37,7 @@ import self.oc_slice.{slice_inert, sliceable, bounds}
 import self.og_types.{shape, signature}
 import self.og_views_ok.{first_selector}
 import self.oc_hand.{handing, hand}
+import self.oc_bind.{grant_shape}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -619,6 +620,12 @@ pub fn static_name(mut cx: Cx, u: usize) {
     note(mut cx, u, Origin.Text)
 }
 
+/// Name `u` for the view a `str` part of the value scoped binding `h`
+/// holds: read only through the binding's grant (oc_bind).
+pub fn grant_name(mut cx: Cx, u: usize, h: usize) {
+    note(mut cx, u, Origin.Grant(h))
+}
+
 fn note(mut cx: Cx, u: usize, take o: Origin) {
     for x in cx.origins[u] {
         if same(x, o) {
@@ -671,7 +678,7 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
             return Err("oc: a view of a call's result on some paths only (not yet)".to_string())
         }
         var ps = List[(Passing, Tree[()])].new()
-        ps.push((Passing.ByBorrow, Tree.Int(())))
+        ps.push((Passing.ByBorrow, grant_shape(cx, h)))
         const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Unit(())), locals: List.new() })
         var args = List[Arg].new()
         args.push(Arg.Held(h))
@@ -701,6 +708,11 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
             Ok(Pend.Lend(clone_access(a), Mode.Shared))
         },
         .Grant(h) => {
+            // A scoped binding's grant lends its whole first origin,
+            // which only a parameter of that shape could take.
+            if !(grant_shape(cx, h) is .Int(_)) {
+                return Err("oc: a `str` part of a scoped call result lent from an origin that is not text or a list (not yet)".to_string())
+            }
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Ready(Arg.Held(h)))
         },

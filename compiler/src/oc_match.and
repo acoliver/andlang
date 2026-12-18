@@ -39,6 +39,7 @@ import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
+import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -59,11 +60,17 @@ pub copy enum Source {
     /// A `WatchedLeaf` being matched: this name watches the list while
     /// any arm may still test the element (`scrutinee`).
     TestedLeaf(usize),
+    /// A scoped call's value, bound under this hold (oc_bind): its
+    /// patterns are built by the value's type.
+    Scoped(usize),
+    /// What a `ref` part of a scoped value views, all of it the place
+    /// this binding's grant lends, read through it (oc_bind).
+    Granted(usize),
 }
 
 /// Whether the scrutinee is an element, which is its list's leaf.
 pub fn leaf(how: Source) -> bool {
-    how is .WatchedLeaf || how is .LentLeaf || how is .TestedLeaf(_)
+    how is .WatchedLeaf || how is .LentLeaf || how is .TestedLeaf(_) || how is .Granted(_)
 }
 
 /// Whether a binding of the scrutinee's part watches it.
@@ -98,6 +105,8 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         }
         release_unused(b, mut cx, List[Id[Block]].new()[..], rest[..])
         (owner(t), Source.Owned, None)
+    } else if !moves && scoped_scrutinee(g, src, b, cx, s) {
+        bind_scrutinee(g, src, b, mut cx, s)?
     } else {
         select(g, src, b, mut cx, s, moves, Selection.Arms)?
     }
@@ -147,7 +156,7 @@ fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Sou
         if guard is Some(_) && !refutable(pat) {
             either(mut cx, yes, n)?
         } else {
-            test(g, base, how, pat, yes, n, mut cx)?
+            arm_test(g, src, b, base, how, pat, yes, n, mut cx)?
         }
         synth(mut cx, Op.Label(yes))
         no = Some(n)
@@ -190,7 +199,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
 /// `if s is pat { t } else { els }` where `pat` binds parts for `t`.
 pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     const mode = if keeps(g, src, b, pat) { Selection.Arms } else { Selection.Copies }
-    const (base, how, loan) = select(g, src, b, mut cx, s, moves, mode)?
+    const (base, how, loan) = if !moves && scoped_scrutinee(g, src, b, cx, s) { bind_scrutinee(g, src, b, mut cx, s)? } else { select(g, src, b, mut cx, s, moves, mode)? }
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
@@ -202,7 +211,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
         for k in 0..alts.len() {
             const miss = if k + 1 == alts.len() { no } else { label(mut cx) }
             const hit = label(mut cx)
-            test(g, base, how, alts[k], hit, miss, mut cx)?
+            arm_test(g, src, b, clone_access(base), how, alts[k], hit, miss, mut cx)?
             synth(mut cx, Op.Label(hit))
             commit_region(g, src, b, mut cx, clone_access(base), how, alts[k], None, Body2.Then(t), clone_dest(dest), after)?
             if k + 1 < alts.len() {
@@ -210,7 +219,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
             }
         }
     } else {
-        test(g, base, how, pat, yes, no, mut cx)?
+        arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
         synth(mut cx, Op.Label(yes))
         commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after)?
     }
@@ -258,6 +267,7 @@ fn finish_arms(mut cx: Cx, after: usize, loan: usize?) -> Result[(), String] {
     synth(mut cx, Op.Label(after))
     if loan is Some(h) {
         cx.ops.push(Op.Release(h))
+        unbind(mut cx, h)
     }
     Ok(())
 }
@@ -434,7 +444,7 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     // change one. Transfer only on the edge entering the body.
     const tentative = how is .Owned && guard is Some(_)
     const initial = if tentative { Source.Watched } else { how }
-    commit(g, src, b, mut cx, base, initial, p)?
+    arm_commit(g, src, b, mut cx, clone_access(base), initial, p)?
     if guard is Some((e, next)) {
         // A binding the guard makes is in scope in the body even where
         // the guard failed before making it (the source joins the guard's
@@ -499,6 +509,9 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     if how is .TestedLeaf(n) {
         add(mut cx, Op.Use(n))?
     }
+    if how is .Granted(h) {
+        return granted_part(g, src, b, mut cx, u, h)
+    }
     if g.ir_is_copy(src, l.ty) {
         if how is .Transfer {
             return Ok(())
@@ -561,23 +574,11 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         None => return place_access(g, src, b, cx, p),
     }
     add(mut cx, Op.Use(u as usize))?
-    var ty = b.locals[u as usize].ty
-    // A still `ref` (oc_still) is read through: its place starts by
-    // dereferencing it. The `ref` itself is not a value the slot holds.
-    var first = 0
-    if cx.stills[u as usize] {
-        if p.path.is_empty() || !(p.path[0] is .Deref) {
-            return Err("oc: a `ref` local used as a value (not yet)".to_string())
-        }
-        if ty is .Ref(r) {
-            ty = g.tables.refs[r as usize].0
-        }
-        first = 1
-    }
+    var (ty, first) = lead(g, b, cx, u, clone_access(base), p)?
     // Every part of an element is the list it is in.
     if whole {
-        for pr in p.path {
-            if pr is .Field(f) {
+        for k in first..p.path.len() {
+            if p.path[k] is .Field(f) {
                 var ignored = List[Field].new()
                 ty = project(g, ty, f, mut ignored)?
             } else {
@@ -597,6 +598,25 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         }
     }
     Ok((extend(base, path), ty))
+}
+
+/// The type binding `u`, an alias of `base`, reads at place `p`, and
+/// where `p`'s projections start. A still `ref` (oc_still) is read
+/// through: its place starts by dereferencing it. The `ref` itself is
+/// not a value the slot holds. So is a `ref` binding through a scoped
+/// call's grant (oc_bind).
+fn lead(g: Globals, b: Body, cx: Cx, u: u32, base: Access, p: Place) -> Result[(Ty, usize), String] {
+    const ty = b.locals[u as usize].ty
+    if !cx.stills[u as usize] {
+        return grant_deref(g, cx, base, ty, p)
+    }
+    if p.path.is_empty() || !(p.path[0] is .Deref) {
+        return Err("oc: a `ref` local used as a value (not yet)".to_string())
+    }
+    if ty is .Ref(r) {
+        return Ok((g.tables.refs[r as usize].0, 1))
+    }
+    Ok((ty, 1))
 }
 
 pub fn extend(a: Access, more: List[Field]) -> Access {

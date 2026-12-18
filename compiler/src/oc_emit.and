@@ -70,7 +70,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]) -> Cx {
     Cx {
         i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), leafy: List.new(), at: List.new(), chain: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), chain: List.new(),
     }
 }
 
@@ -252,12 +252,14 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usiz
                 .Return => if hand { Sink.Hand } else { Sink.Give },
                 .Name(_) => return Err("oc: a view stored".to_string()),
                 .View(_) => Sink.BindView(next),
+                .Bind(_, slot) => Sink.BindScoped(Box.new(Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next))),
             }
             code.push(Node.Eval(e, sink))
-            // A returned view opens a region with its grant (CallGraph
-            // return_step), as a hold does.
-            if d is .View(h) {
-                open.push(h)
+            // A returned view or a scoped binding opens a region with its
+            // grant (CallGraph return_step, GraphHandoff), as a hold does.
+            match d {
+                .View(h) | .Bind(h, _) => open.push(h),
+                _ => {},
             }
         },
     }
@@ -422,6 +424,7 @@ fn op_text(op: Op) -> String {
                 .Return => "return".to_string(),
                 .Name(n) => "n{n}".to_string(),
                 .View(h) => "view #{h}".to_string(),
+                .Bind(h, slot) => "bind #{h} s{slot}".to_string(),
             }
             const what = rv_text(rv)
             "{to} = {what}".to_string()

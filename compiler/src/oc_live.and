@@ -118,7 +118,7 @@ pub fn flow_ok(ops: [Op]) -> bool {
 }
 
 fn child(op: Op) -> bool {
-    op is .Hold(_, _, _, _) || op is .Assign(.View(_), _) || op is .Open(.Shared(_, _))
+    op is .Hold(_, _, _, _) || op is .Assign(.View(_), _) || op is .Assign(.Bind(_, _), _) || op is .Open(.Shared(_, _))
 }
 
 /// Fall leaves a block or iteration, never the surrounding child. A

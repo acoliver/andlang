@@ -408,9 +408,10 @@ fn batch_nine_rules() {
 /// value of the declared shape with a unit placeholder for each view
 /// part, checked under frozen origins (GraphHandoff `Hand`). Only values
 /// built of text literals are handed yet; a view part of a parameter, a
-/// computed part, a `defer`, a signature with no borrowed origin, and
-/// any caller of such a function are refused (`b10_r_*`). `check` is the
-/// self-hosted checker.
+/// computed part, a `defer` and a signature with no borrowed origin are
+/// refused (`b10_r_*`). A caller binds the value as an `is` or `match`
+/// scrutinee (`b10_t_*`, batch eleven). `check` is the self-hosted
+/// checker.
 #[test]
 fn batch_ten_rules() {
     for (name, source, want, checked) in [
@@ -426,8 +427,55 @@ fn batch_ten_rules() {
         ("b10_r_computed", "fn see(s: str) -> u32 { s.len() as! u32 }\nfn pair(name: str) -> (str, u32)? { Some((\"a\", see(name))) }\nfn main() {}\n", "refused", true),
         ("b10_r_defer", "fn see(s: str) -> usize { s.len() }\nfn role(name: str) -> str? { defer { see(name) }; Some(\"x\") }\nfn main() {}\n", "refused", true),
         ("b10_r_no_origin", "fn role() -> str? { Some(\"x\") }\nfn main() {}\n", "refused", true),
-        ("b10_r_caller", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn has(name: str) -> bool { role(name) is Some(_) }\nfn main() {}\n", "refused", true),
-        ("b10_r_main_call", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn main() { if role(\"Eq\") is Some(r) { println(\"{r}\") } }\n", "refused", true),
+        ("b10_t_caller", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn has(name: str) -> bool { role(name) is Some(_) }\nfn main() {}\n", "true", true),
+        ("b10_t_main_call", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn main() { if role(\"Eq\") is Some(r) { println(\"{r}\") } }\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
+
+/// A scoped call result bound by its caller as the scrutinee of an `is`
+/// test or a `match` (oc_bind, GraphHandoff `BindScoped`): the value is
+/// stored to a vacant temporary under a shared grant through the callee's
+/// first origin, which locks every origin and pins the temporary until
+/// the arms join (`EndChild`). Owned parts are copied out of the
+/// temporary; a `str` binding names the grant, and a `ref` part is read
+/// through it. A write, `mut` lend or push to any origin while the
+/// binding is open is rejected (`b11_f_*`), even after the binding's last
+/// use (`b11_c_*`: the source checkers end it there, so the graph is
+/// stricter). A test that binds nothing ends the binding before its
+/// branch. A jump out of the binding and a `ref` binding whose origin is
+/// not a leaf are refused (`b11_r_*`). `check` is the self-hosted
+/// checker.
+#[test]
+fn batch_eleven_rules() {
+    for (name, source, want, checked) in [
+        ("b11_t_if", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len() }; x.push_str(\"a\"); n }\nfn main() {}\n", "true", true),
+        ("b11_t_match", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { const n = match role(x.as_str()) { Some(s) => s.len(), None => 0 }; x.push_str(\"a\"); n }\nfn main() {}\n", "true", true),
+        ("b11_t_guard", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { const n = match role(x.as_str()) { Some(s) if s.len() > 1 => s.len(), _ => 0 }; x.push_str(\"a\"); n }\nfn main() {}\n", "true", true),
+        ("b11_t_test", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> bool { const b = role(x.as_str()) is Some(_); x.push_str(\"a\"); b }\nfn main() {}\n", "true", true),
+        ("b11_t_test_return", "struct G { m: Map[String, u32] }\nfn f(mut g: G, name: str) -> u32 { if g.m.get(name.to_string()) is Some(_) { g.m.clear(); return 1 }; 0 }\nfn main() {}\n", "true", true),
+        ("b11_t_ref", "struct T { n: u32 }\nfn find(ts: [T], k: u32) -> Option[ref T] { None }\nfn f(mut ts: List[T]) -> u32 { var n = 0; if find(ts[..], 3) is Some(t) { n = t.n }; ts.push(T { n: 1 }); n }\nfn main() {}\n", "true", true),
+        ("b11_t_ref_fields", "struct T { n: u32, m: u32 }\nfn find(ts: [T], k: u32) -> Option[ref T] { None }\nfn f(mut ts: List[T]) -> u32 { var n = 0; if find(ts[..], 3) is Some(T { n: a, m: b }) { n = a + b }; ts.push(T { n: 1, m: 2 }); n }\nfn main() {}\n", "true", true),
+        ("b11_t_ref_variant", "enum E { S(u32), T(u32) }\nstruct G { lang: Map[String, E], n: u32 }\nfn f(mut g: G, role: str) -> u32 {\n    var r = 0\n    if g.lang.get(role.to_string()) is Some(.S(s)) { r = s }\n    g.lang.clear()\n    r\n}\nfn main() {}\n", "true", true),
+        ("b11_t_tuple", "fn pair(name: str) -> (str, u32)? { if name.is_empty() { Some((\"none\", 0)) } else { None } }\nfn f(mut x: String) -> u32 { var r = 0; if pair(x.as_str()) is Some((s, n)) { r = n + s.len() as! u32 }; x.push_str(\"a\"); r }\nfn main() {}\n", "true", true),
+        ("b11_t_two", "fn pick(a: str, b: str) -> str? { if a.is_empty() { Some(\"x\") } else { None } }\nfn f(mut x: String, mut y: String) -> usize { var n = 0; if pick(x.as_str(), y.as_str()) is Some(s) { n = s.len() }; y.push_str(\"a\"); n }\nfn main() {}\n", "true", true),
+        ("b11_t_list_get", "fn f(mut xs: List[u32]) -> u32 { var n = 0; if xs.get(0) is Some(v) { n = v + 0 }; xs.push(1); n }\nfn main() {}\n", "true", true),
+        ("b11_t_loop", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut xs: List[String]) -> usize { var n = 0; for x in xs { if role(x.as_str()) is Some(s) { n += s.len() } }; xs.clear(); n }\nfn main() {}\n", "true", true),
+        ("b11_t_nested", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { if role(y.as_str()) is Some(t) { n = s.len() + t.len() } }; x.push_str(\"a\"); y.push_str(\"b\"); n }\nfn main() {}\n", "true", true),
+        ("b11_t_inner_break", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { var i = 0; while i < 3 { n += s.len(); i += 1; if n > 5 { break } } }; x.push_str(\"a\"); n }\nfn main() {}\n", "true", true),
+        ("b11_f_push", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { x.push_str(\"a\"); n = s.len() }; n }\nfn main() {}\n", "false", false),
+        ("b11_f_mut_lend", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn bump(mut s: String) { s.push_str(\"z\") }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { bump(mut x); n = s.len() }; n }\nfn main() {}\n", "false", false),
+        ("b11_f_match", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => { x.clear(); s.len() }, None => 0 } }\nfn main() {}\n", "false", false),
+        ("b11_f_ref", "struct T { n: u32 }\nfn find(ts: [T], k: u32) -> Option[ref T] { None }\nfn f(mut ts: List[T]) -> u32 { var n = 0; if find(ts[..], 3) is Some(t) { ts.push(T { n: 1 }); n = t.n }; n }\nfn main() {}\n", "false", false),
+        ("b11_f_two", "fn pick(a: str, b: str) -> str? { if a.is_empty() { Some(\"x\") } else { None } }\nfn f(mut x: String, mut y: String) -> usize { var n = 0; if pick(x.as_str(), y.as_str()) is Some(s) { y.push_str(\"a\"); n = s.len() }; n }\nfn main() {}\n", "false", false),
+        ("b11_f_list_get", "fn f(mut xs: List[u32]) -> u32 { var n = 0; if xs.get(0) is Some(v) { xs.push(1); n = v + 0 }; n }\nfn main() {}\n", "false", false),
+        ("b11_f_nested", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { if role(y.as_str()) is Some(t) { x.push_str(\"a\"); n = s.len() + t.len() } }; n }\nfn main() {}\n", "false", false),
+        ("b11_c_after_use", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len(); x.push_str(\"a\") }; n }\nfn main() {}\n", "false", true),
+        ("b11_r_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { if role(x.as_str()) is Some(s) { return s.len() }; x.push_str(\"a\"); 0 }\nfn main() {}\n", "refused", true),
+        ("b11_r_break", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; while true { if role(x.as_str()) is Some(s) { n = s.len(); break }; x.push_str(\"a\") }; n }\nfn main() {}\n", "refused", true),
+        ("b11_r_map_ref", "fn f(mut m: Map[u32, u32]) -> u32 { var n = 0; if m.get(1) is Some(v) { n = v + 0 }; m.insert(2, 3); n }\nfn main() {}\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert_eq!(verdict(name, source), want, "{name}");

@@ -1,0 +1,556 @@
+// Scoped results bound by their caller in the ownership MIR (oc_build):
+// the scrutinee of an `if .. is` or a `match` that calls a function
+// returning a scoped value (oc_hand, og_types.mir_result) is stored to a
+// fresh temporary under the loan the call leaves (CallGraph `BindScoped`,
+// formal/theories/GraphHandoff.v). The loan is a shared grant through the
+// callee's first origin; it locks every origin and pins the temporary,
+// and its release at the arms' join retires the temporary.
+//
+// The arms read the value two ways. Its tags and owned parts are the
+// temporary's, read in place under the pin; a binding of one copies it.
+// What its view parts view is reached only through the grant, never as a
+// part of the temporary, whose view parts are placeholders: a `str`
+// binding is a name for the grant (oc_view), and a pattern under a `ref`
+// part tests and copies through it (`Source.Granted`). The grant lends
+// the whole first origin, so a read through it lends that place with its
+// own shape. A binding that aliases through the grant is kept only where
+// that place is a leaf (a list or text), whose reads the element rules
+// already cover (oc_elem). A move out of the value, a `str` test, a
+// binding of a nested scoped part and any jump out of the binding
+// (`jump_out`) are refused.
+
+import self.ir.{Expr, ExprKind, Pat, Place}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns}
+import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path, field_path, index_path}
+import self.og_views_ok.{origin_indices, valid_originb}
+import self.og_facts.{clone_ty}
+import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
+import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, call_of, open_scope, close_scope}
+import self.oc_flow.{label}
+import self.oc_cond.{either}
+import self.oc_pat.{test, commit, refutable, goto}
+import self.oc_match.{Source, extend}
+import self.oc_view.{is_name, grant_name}
+import self.oc_hand.{returns_scoped, handing}
+
+/// Whether `s` is a call of a function of the graph, or of a trusted
+/// library function, that returns a scoped value.
+pub fn scoped_scrutinee(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr]) -> bool {
+    ref x = b.exprs.get(s)
+    match x.kind {
+        .Call(f, _) => (cx.index[f as usize] is Some(_) || cx.trusted[f as usize]) && scoped_kind(g, src, x.ty) && returns_scoped(g, src, f as usize),
+        _ => false,
+    }
+}
+
+/// Whether `e` is an `if .. is` or a `match` of a scoped call whose
+/// owned value would be returned from under the binding.
+pub fn bound_value(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Str || x.ty is .Ref(_) || x.ty is .Never || handing(g, cx, x.ty) {
+        return false
+    }
+    match x.kind {
+        .If(c, _, _) => {
+            ref y = b.exprs.get(c)
+            y.kind is .Is(s, pat, false) && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)
+        },
+        .Match(s, _, false) => scoped_scrutinee(g, src, b, cx, s),
+        _ => false,
+    }
+}
+
+/// The scoped call `s` bound to a fresh temporary: the place the arms
+/// test, how they read it, and the loan the join releases.
+pub fn bind_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[(Access, Source, usize?), String] {
+    ref x = b.exprs.get(s)
+    const sh = scoped_shape(g, src, x.ty)?
+    // An argument held while a later one ran stays held, beneath the
+    // binding, until the binding ends (`unbind`).
+    const kept = cx.open.len()
+    const (callee, rv) = match x.kind {
+        .Call(f, args) => (f, call_of(g, src, b, mut cx, s, f, args)?),
+        _ => return Err("oc: a scoped value from this kind of expression (not yet)".to_string()),
+    }
+    const origin = match rv {
+        .Call(.Graph(_), _) => first_origin(signature(g, src, callee as usize)?)?,
+        .Call(.Stand(k), _) => first_origin(cx.stands[k])?,
+        _ => return Err("oc: a scoped call of an adapted function (not yet)".to_string()),
+    }
+    const slot = temp(mut cx, take sh)
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.Bind(h, slot), rv))?
+    cx.open.push(h)
+    cx.binds.push(Binding { hold: h, slot, ty: x.ty, origin, loops: cx.loops.len(), kept })
+    Ok((owner(slot), Source.Scoped(h), Some(h)))
+}
+
+/// `s is p`, of scoped call `s` and a pattern `p` that binds nothing, as
+/// a value: the test runs under the binding, which ends before the value
+/// is used, so the arms of an `if` on it see no loan.
+pub fn scoped_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: Pat) -> Result[Rv, String] {
+    const t = temp(mut cx, Tree.Int(()))
+    const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const yes = label(mut cx)
+    const no = label(mut cx)
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    arm_test(g, src, b, base, how, p, yes, no, mut cx)?
+    for (l, v) in [(yes, 1), (no, 0)] {
+        synth(mut cx, Op.Label(l))
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(v)))))?
+        synth(mut cx, Op.Fall(after))
+    }
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(after))
+    if loan is Some(h) {
+        cx.ops.push(Op.Release(h))
+        unbind(mut cx, h)
+    }
+    Ok(Rv.Use(Value.Move(owner(t))))
+}
+
+/// The shape of the first origin of scoped callee `d`, which its grant
+/// lends whole (GraphHandoff.scoped_cont11).
+fn first_origin(d: Descriptor) -> Result[Tree[()], String] {
+    if d.returns is .Scoped(_, o) {
+        const ns = origin_indices(d.params[..], o)
+        if valid_originb(d.params[..], d.returns) && !ns.is_empty() && ns[0] < d.params.len() {
+            return Ok(clone_ty(d.params[ns[0]].1))
+        }
+    }
+    Err("oc: a scoped call with no origin to bind through".to_string())
+}
+
+/// The join of the arms, after the release of hold `h`: if it is a
+/// binding's, the binding is no longer open, and the holds its call's
+/// arguments kept are released after it, as the linear emitter must see
+/// them even where every arm stops.
+pub fn unbind(mut cx: Cx, h: usize) {
+    const n = cx.binds.len()
+    if n == 0 || cx.binds[n - 1].hold != h || cx.open.is_empty() || cx.open[cx.open.len() - 1] != h {
+        return
+    }
+    const x = cx.binds.remove(n - 1)
+    const _ = cx.open.remove(cx.open.len() - 1)
+    while cx.open.len() > x.kept {
+        const k = cx.open.remove(cx.open.len() - 1)
+        cx.ops.push(Op.Release(k))
+    }
+}
+
+/// Whether hold `h` is a scoped binding's, or one its call's arguments
+/// keep: no jump leaves either (`jump_out`).
+pub fn is_bind(cx: Cx, h: usize) -> bool {
+    for x in cx.binds {
+        if x.hold == h {
+            return true
+        }
+        var j = x.kept
+        while j < cx.open.len() && cx.open[j] != x.hold {
+            if cx.open[j] == h {
+                return true
+            }
+            j += 1
+        }
+    }
+    false
+}
+
+/// Whether hold `h` is a scoped binding's own.
+fn own_hold(cx: Cx, h: usize) -> bool {
+    for x in cx.binds {
+        if x.hold == h {
+            return true
+        }
+    }
+    false
+}
+
+/// The shape of what the grant of hold `h` lends: a scoped binding's
+/// first origin, or the integer leaf a returned `str` view is.
+pub fn grant_shape(cx: Cx, h: usize) -> Tree[()] {
+    for x in cx.binds {
+        if x.hold == h {
+            return clone_ty(x.origin)
+        }
+    }
+    Tree.Int(())
+}
+
+/// A read of a value of shape `sh` through binding `h`'s grant: a
+/// stand-in borrows the whole place the grant lends.
+pub fn through_grant(mut cx: Cx, h: usize, take sh: Tree[()]) -> Rv {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, grant_shape(cx, h)))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(sh), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Held(h))
+    Rv.Call(Callee.Stand(k), args)
+}
+
+/// Whether access `a` reaches through a scoped binding's grant.
+pub fn grant_access(cx: Cx, a: Access) -> bool {
+    match a {
+        .Via(k, _) => if held_of(k) is Some(h) { own_hold(cx, h) } else { false },
+        .Owner(_) => false,
+    }
+}
+
+/// A jump out of an open binding would leave its block before the
+/// retirement its release runs (GraphHandoff: rejected), so it is
+/// refused: a `return`, or a `break` or `continue` of a loop entered
+/// before the binding.
+pub fn jump_out(cx: Cx, k: ExprKind) -> Result[(), String] {
+    const n = cx.binds.len()
+    if n == 0 {
+        return Ok(())
+    }
+    const crossed = match k {
+        .Return(_) => true,
+        .Break(id, _) | .Continue(id) => !inside(cx.loops[..], id, cx.binds[n - 1].loops),
+        _ => false,
+    }
+    if crossed {
+        return Err("oc: a jump out of a scoped binding (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// Whether loop `id` was entered after the first `from` loops.
+fn inside(loops: [Loop], id: u32, from: usize) -> bool {
+    for j in from..loops.len() {
+        if loops[j].id == Some(id) {
+            return true
+        }
+    }
+    false
+}
+
+/// The test of pattern `p` of the value `how` says is bound, or of any
+/// other scrutinee (oc_pat.test).
+pub fn arm_test(g: Globals, src: Sources, b: Body, base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    match how {
+        .Scoped(h) => {
+            const (slot, ty) = bound(cx, h)?
+            scoped_test(g, src, b, h, slot, List.new(), ty, p, yes, no, mut cx)
+        },
+        _ => test(g, base, how, p, yes, no, mut cx),
+    }
+}
+
+/// The bindings of pattern `p` of the value bound, or of any other
+/// scrutinee (oc_pat.commit).
+pub fn arm_commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
+    match how {
+        .Scoped(h) => {
+            const (slot, ty) = bound(cx, h)?
+            scoped_commit(g, src, b, mut cx, h, slot, List.new(), ty, p)
+        },
+        _ => commit(g, src, b, mut cx, base, how, p),
+    }
+}
+
+fn bound(cx: Cx, h: usize) -> Result[(usize, Ty), String] {
+    for x in cx.binds {
+        if x.hold == h {
+            return Ok((x.slot, x.ty))
+        }
+    }
+    Err("oc: a pattern of a scoped binding no longer open".to_string())
+}
+
+/// The parts pattern `p` names of a value of type `t` at `at`: the path
+/// and type of each, in the pattern's order.
+fn parts_of(g: Globals, t: Ty, p: Pat, at: [Field]) -> Result[List[(List[Field], Ty)], String] {
+    var out = List[(List[Field], Ty)].new()
+    match p {
+        .Variant(en, v, fs) => {
+            if !(t is .Enum(e) && e == en) {
+                return Err("oc: a pattern of a scoped value of another type".to_string())
+            }
+            for f in fs {
+                var path = to_list(at)
+                variant_path(g, en, v, f.0, mut path)
+                out.push((path, g.enums[en as usize].variants[v as usize].fields[f.0 as usize].ty))
+            }
+        },
+        .Struct(s, fs) => {
+            if !(t is .Struct(s2) && s2 == s) {
+                return Err("oc: a pattern of a scoped value of another type".to_string())
+            }
+            for f in fs {
+                var path = to_list(at)
+                field_path(g, s, f.0, mut path)
+                out.push((path, g.structs[s as usize].fields[f.0 as usize].ty))
+            }
+        },
+        .Tuple(ps) => {
+            const id = match t {
+                .Tuple(id) => id,
+                _ => return Err("oc: a pattern of a scoped value of another type".to_string()),
+            }
+            for k in 0..ps.len() {
+                var path = to_list(at)
+                index_path(k, ps.len(), mut path)
+                out.push((path, g.tables.tuples[id as usize][k]))
+            }
+        },
+        _ => return Err("oc: this kind of pattern of a scoped value (not yet)".to_string()),
+    }
+    Ok(out)
+}
+
+fn to_list(at: [Field]) -> List[Field] {
+    var out = List[Field].new()
+    for f in at {
+        out.push(f)
+    }
+    out
+}
+
+/// The test of pattern `p` of part `at`, of type `t`, of binding `h`'s
+/// value in `slot`: an owned part in place, what a `ref` part views
+/// through the grant.
+fn scoped_test(g: Globals, src: Sources, b: Body, h: usize, slot: usize, at: List[Field], t: Ty, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    if !scoped_kind(g, src, t) {
+        return test(g, extend(owner(slot), at), Source.Watched, p, yes, no, mut cx)
+    }
+    if t is .Ref(_) {
+        return granted_test(g, b, h, p, yes, no, mut cx)
+    }
+    if t is .Str || t is .Slice(_) {
+        return Err("oc: a test of a view part of a scoped call result (not yet)".to_string())
+    }
+    match p {
+        .Or(alts) => {
+            for k in 0..alts.len() {
+                const miss = if k + 1 == alts.len() { no } else { label(mut cx) }
+                scoped_test(g, src, b, h, slot, to_list(at[..]), t, alts[k], yes, miss, mut cx)?
+                if k + 1 < alts.len() {
+                    synth(mut cx, Op.Label(miss))
+                }
+            }
+            return Ok(())
+        },
+        .Tuple(_) | .Struct(_, _) => if !refutable(p) {
+            return either(mut cx, yes, no)
+        },
+        .Variant(_, _, _) => {
+            var tag = to_list(at[..])
+            tag.push(Field.Fst)
+            const mid = label(mut cx)
+            synth(mut cx, Op.Branch(extend(owner(slot), tag), mid, no))
+            synth(mut cx, Op.Label(mid))
+        },
+        .Wild | .Bind(_, None) => return Err("oc: an arm after one that always matches (not yet)".to_string()),
+        _ => {},
+    }
+    const parts = parts_of(g, t, p, at[..])?
+    var todo = List[usize].new()
+    for k in 0..parts.len() {
+        if part_refutable(p, k) {
+            todo.push(k)
+        }
+    }
+    if todo.is_empty() {
+        return goto(mut cx, yes)
+    }
+    for j in 0..todo.len() {
+        const ok = if j + 1 == todo.len() { yes } else { label(mut cx) }
+        test_part(g, src, b, h, slot, parts[..], todo[j], p, ok, no, mut cx)?
+        if j + 1 < todo.len() {
+            synth(mut cx, Op.Label(ok))
+        }
+    }
+    Ok(())
+}
+
+/// The test of pattern `p` of a `ref` part of binding `h`'s value: what
+/// it views is tested through the grant, past the pattern's dereference.
+fn granted_test(g: Globals, b: Body, h: usize, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    const q = if p is .Deref(d) { b.pats.get(d) } else { p }
+    if !refutable(q) {
+        return goto(mut cx, yes)
+    }
+    test(g, held(h, List.new()), Source.Granted(h), q, yes, no, mut cx)
+}
+
+/// Whether part `k` of pattern `p` can fail to match.
+fn part_refutable(p: Pat, k: usize) -> bool {
+    match p {
+        .Tuple(ps) => refutable(ps[k]),
+        .Variant(_, _, fs) | .Struct(_, fs) => refutable(fs[k].1),
+        _ => false,
+    }
+}
+
+/// The test of part `k` of pattern `p`, at `parts[k]`.
+fn test_part(g: Globals, src: Sources, b: Body, h: usize, slot: usize, parts: [(List[Field], Ty)], k: usize, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
+    const at = to_list(parts[k].0[..])
+    match p {
+        .Tuple(ps) => scoped_test(g, src, b, h, slot, at, parts[k].1, ps[k], yes, no, mut cx),
+        .Variant(_, _, fs) | .Struct(_, fs) => scoped_test(g, src, b, h, slot, at, parts[k].1, fs[k].1, yes, no, mut cx),
+        _ => Err("oc: this kind of pattern of a scoped value (not yet)".to_string()),
+    }
+}
+
+/// The bindings of pattern `p` of part `at`, of type `t`, of binding
+/// `h`'s value: owned copies from the slot, views through the grant.
+fn scoped_commit(g: Globals, src: Sources, b: Body, mut cx: Cx, h: usize, slot: usize, at: List[Field], t: Ty, p: Pat) -> Result[(), String] {
+    if p is .Wild || p is .Bool(_) || p is .Int(_) || p is .Str(_) || p is .Range(_, _) {
+        return Ok(())
+    }
+    if !scoped_kind(g, src, t) {
+        // A non-copy binding would borrow the slot, which its release
+        // retires; copies are read now, under the pin.
+        if !copies_only(g, src, b, p) {
+            return Err("oc: a binding of an owned part of a scoped call result that is not a copy (not yet)".to_string())
+        }
+        return commit(g, src, b, mut cx, extend(owner(slot), at), Source.Watched, p)
+    }
+    if t is .Ref(_) {
+        return match p {
+            .Bind(u, None) => alias_grant(b, mut cx, u, h),
+            .Deref(q) => commit(g, src, b, mut cx, held(h, List.new()), Source.Granted(h), b.pats.get(q)),
+            _ => commit(g, src, b, mut cx, held(h, List.new()), Source.Granted(h), p),
+        }
+    }
+    if t is .Str {
+        if p is .Bind(u, None) {
+            if is_name(b, u) && b.locals[u as usize].ty is .Str {
+                cx.depths[u as usize] = cx.scopes.len()
+                grant_name(mut cx, u as usize, h)
+                return Ok(())
+            }
+        }
+        return Err("oc: a binding of a `str` part of a scoped call result of this kind (not yet)".to_string())
+    }
+    if p is .Or(_) {
+        if binds_in(b, p) {
+            return Err("oc: alternatives that bind, nested (not yet)".to_string())
+        }
+        return Ok(())
+    }
+    if p is .Bind(_, _) {
+        return Err("oc: a binding of a scoped part of a scoped call result (not yet)".to_string())
+    }
+    const parts = parts_of(g, t, p, at[..])?
+    match p {
+        .Tuple(ps) => {
+            for k in 0..ps.len() {
+                scoped_commit(g, src, b, mut cx, h, slot, to_list(parts[k].0[..]), parts[k].1, ps[k])?
+            }
+        },
+        .Variant(_, _, fs) | .Struct(_, fs) => {
+            for k in 0..fs.len() {
+                scoped_commit(g, src, b, mut cx, h, slot, to_list(parts[k].0[..]), parts[k].1, fs[k].1)?
+            }
+        },
+        _ => {},
+    }
+    Ok(())
+}
+
+/// Whether pattern `p` binds anything, also under a dereference, which
+/// a pattern of a `ref` part of a scoped value has (`binds` does not
+/// look through one).
+pub fn binds_in(b: Body, p: Pat) -> bool {
+    match p {
+        .Bind(_, _) => true,
+        .Deref(q) => binds_in(b, b.pats.get(q)),
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if binds_in(b, x) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if binds_in(b, f.1) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Whether every binding of pattern `p` is of a copy type.
+fn copies_only(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
+    match p {
+        .Bind(u, None) => g.ir_is_copy(src, b.locals[u as usize].ty),
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if !copies_only(g, src, b, x) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if !copies_only(g, src, b, f.1) {
+                    return false
+                }
+            }
+            true
+        },
+        .Bind(_, Some(_)) => false,
+        _ => true,
+    }
+}
+
+/// `u` is the `ref` part itself: an alias of what the grant lends, read
+/// as its leaf (oc_match.shared_access).
+fn alias_grant(b: Body, mut cx: Cx, u: u32, h: usize) -> Result[(), String] {
+    if !(b.locals[u as usize].kind is .Const) || !(grant_shape(cx, h) is .Int(_)) {
+        return Err("oc: a `ref` binding of a scoped call result whose origin is not a leaf (not yet)".to_string())
+    }
+    cx.aliases[u as usize] = Some((held(h, List.new()), true))
+    Ok(())
+}
+
+/// Binding `u` of what a `ref` part of binding `h`'s value views
+/// (oc_match.bind_part): a copy is read through the grant; anything
+/// else aliases the grant where its origin is a leaf.
+pub fn granted_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, h: usize) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    if g.ir_is_copy(src, l.ty) {
+        const sh = shape(g, src, l.ty)?
+        cx.depths[u as usize] = cx.scopes.len()
+        add(mut cx, Op.Declare(u as usize))?
+        const rv = through_grant(mut cx, h, take sh)
+        return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), rv))
+    }
+    if l.ty is .Str || l.kind is .Var {
+        return Err("oc: a `str` or `var` binding through a scoped call result (not yet)".to_string())
+    }
+    alias_grant(b, mut cx, u, h)
+}
+
+/// Where the leading dereference of `ref` binding `u`, an alias of
+/// `base`, reads through a scoped binding's grant: the referent's type
+/// and the first projection after it.
+pub fn grant_deref(g: Globals, cx: Cx, base: Access, ty: Ty, p: Place) -> Result[(Ty, usize), String] {
+    if !grant_access(cx, base) {
+        return Ok((ty, 0))
+    }
+    match ty {
+        .Ref(r) => {
+            if p.path.is_empty() || !(p.path[0] is .Deref) {
+                return Err("oc: a `ref` bound from a scoped call result used as a value (not yet)".to_string())
+            }
+            Ok((g.tables.refs[r as usize].0, 1))
+        },
+        _ => Ok((ty, 0)),
+    }
+}

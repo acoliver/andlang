@@ -12,6 +12,7 @@
 // or temporary slot through its owner. Positions count from the
 // function's own grants; the emitter adds the holds open at each point.
 
+import self.types.{Ty}
 import self.og_graph.{Tree, Access, Mode, Field}
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
@@ -61,6 +62,10 @@ pub enum Dest {
     Name(usize),
     /// The view a call returns, held as loan `h` until `Release(h)`.
     View(usize),
+    /// The scoped value a call returns, stored to the vacant temporary
+    /// `slot` under loan `h`, which `Release(h)` ends, retiring the slot
+    /// (CallGraph `BindScoped`, oc_bind).
+    Bind(usize, usize),
 }
 
 /// A region of the function: a block, whose storage it retires when left,
@@ -136,6 +141,20 @@ pub struct MFn {
     pub first_temp: usize
     pub ops: List[Op]
     pub temps: List[Tree[()]]
+}
+
+/// A scoped binding being built (`Dest.Bind`, oc_bind): its hold, its
+/// slot and the value's type, the shape of the place its grant lends
+/// (the callee's first origin), how many loops enclosed it, and how many
+/// holds were open before its call: those its arguments left open above
+/// them end with it.
+pub struct Binding {
+    pub hold: usize
+    pub slot: usize
+    pub ty: Ty
+    pub origin: Tree[()]
+    pub loops: usize
+    pub kept: usize
 }
 
 /// Grant numbers from `HELD` on name the MIR's holds: `Via(HELD + h, fs)`

@@ -589,7 +589,8 @@ fn choose(take key: String) -> usize { key.len() }
 /// accessors into parameter-owned lists, library views such as
 /// `Arena.get`, and accessors forwarding one. The caller protects every
 /// origin argument whole, so a later change to it is rejected. Both
-/// source checkers accept several of the `false` rows (#217).
+/// source checkers accept several of the `false` rows (#217). A scoped
+/// result such as `List.get`'s is bound by its `is` test (oc_bind).
 #[test]
 fn leaf_views() {
     for (name, source, want, checked) in [
@@ -620,7 +621,7 @@ fn leaf_views() {
         ("lib_fw_two", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node], tag: i64 }\nfn len(x: String) -> usize { x.len() }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn get(b: Body, e: Id[Node]) -> ref Node { b.exprs.get(e) }\nfn pick(a: Body, b: Body, e: Id[Node]) -> ref Node { b.exprs.get(e) }\nfn f(mut a: Body, b: Body, e: Id[Node]) -> usize { ref x = pick(a, b, e); a.tag = 2; len(x.name) }\nfn main() {}\n", "false", true),
         ("lib_fw_two_bad", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node], tag: i64 }\nfn len(x: String) -> usize { x.len() }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn get(b: Body, e: Id[Node]) -> ref Node { b.exprs.get(e) }\nfn pick(a: Body, b: Body, e: Id[Node]) -> ref Node { b.exprs.get(e) }\nfn f(a: Body, mut b: Body, e: Id[Node]) -> usize { ref x = pick(a, b, e); const _ = b.exprs.add(mk()); len(x.name) }\nfn main() {}\n", "false", true),
         ("lib_lend", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node] }\nfn len(x: String) -> usize { x.len() }\nfn weigh(d: Node) -> i64 { d.n }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn f(b: Body, e: Id[Node]) -> i64 { weigh(b.exprs.get(e)) }\nfn main() {}\n", "true", true),
-        ("lib_list_get", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node] }\nfn len(x: String) -> usize { x.len() }\nfn weigh(d: Node) -> i64 { d.n }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn f(xs: List[Node]) -> i64 { if xs.get(0) is Some(x) { x.n } else { 0 } }\nfn main() {}\n", "refused", true),
+        ("lib_list_get", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node] }\nfn len(x: String) -> usize { x.len() }\nfn weigh(d: Node) -> i64 { d.n }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn f(xs: List[Node]) -> i64 { if xs.get(0) is Some(x) { x.n } else { 0 } }\nfn main() {}\n", "true", true),
         ("lib_move_while", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node] }\nfn len(x: String) -> usize { x.len() }\nfn weigh(d: Node) -> i64 { d.n }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn eat(take b: Body) {}\nfn f(take b: Body, e: Id[Node]) -> usize { ref x = b.exprs.get(e); eat(take b); len(x.name) }\nfn main() {}\n", "false", false),
         ("lib_read", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node] }\nfn len(x: String) -> usize { x.len() }\nfn weigh(d: Node) -> i64 { d.n }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn f(b: Body, e: Id[Node]) -> i64 { b.exprs.get(e).n }\nfn main() {}\n", "true", true),
         ("lib_replace_while", "struct Node { name: String, n: i64 }\nstruct Body { exprs: Arena[Node] }\nfn len(x: String) -> usize { x.len() }\nfn weigh(d: Node) -> i64 { d.n }\nfn mk() -> Node { Node { name: \"a\".to_string(), n: 1 } }\nfn f(mut b: Body, e: Id[Node]) -> usize { ref x = b.exprs.get(e); b.exprs = Arena[Node].new(); len(x.name) }\nfn main() {}\n", "false", true),
