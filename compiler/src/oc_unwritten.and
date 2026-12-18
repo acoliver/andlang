@@ -1,0 +1,242 @@
+// Whether the places a condition's `is` test borrows from are left alone
+// by the whole function (oc_cond.path_blind). The source checker
+// (borrow_live) has a binding made on the right of `&&` or `||` borrow
+// from before the whole condition: in the left operand, in earlier
+// statements and in earlier turns of a loop. The MIR builds each operand
+// where it runs and so is more permissive there. When no place
+// overlapping a borrowed one is written, lent `mut`, moved or reassigned
+// anywhere in the body, that wider liveness has no write to conflict
+// with, and both accept the same programs.
+
+import self.ir.{Expr, ExprKind, Place, CallArg, copy_place, local_place}
+import self.core_place.{place_in}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.types.{Ty}
+
+/// Whether the scrutinee `s` borrows only from places no part of the
+/// body writes.
+pub fn unwritten(g: Globals, src: Sources, b: Body, s: Id[Expr]) -> bool {
+    var places = List[Place].new()
+    if !lent_places(g, src, b, s, mut places) {
+        return false
+    }
+    for p in places {
+        if written(b, p) {
+            return false
+        }
+    }
+    true
+}
+
+/// The places scrutinee `s` may borrow from, following `ref` aliases and
+/// loop elements to the place they alias; false where that is not known.
+fn lent_places(g: Globals, src: Sources, b: Body, s: Id[Expr], mut out: List[Place]) -> bool {
+    match place_in(b, s) {
+        Some(p) => return rooted(g, src, b, p, 0, mut out),
+        None => {},
+    }
+    ref x = b.exprs.get(s)
+    match x.kind {
+        .Temp(y) => lent_places(g, src, b, y, mut out),
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => call_places(g, src, b, args[..], mut out),
+        _ => false,
+    }
+}
+
+/// A call result borrows at most from its arguments: each must be a
+/// place, or a value with no view in it, and none is lent `mut`.
+fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], mut out: List[Place]) -> bool {
+    for a in args {
+        const e = match a {
+            .Borrow(e) | .Take(e) => e,
+            _ => return false,
+        }
+        match place_in(b, e) {
+            Some(p) => {
+                if !rooted(g, src, b, p, 0, mut out) {
+                    return false
+                }
+            },
+            None => {
+                if !plain(g, src, b.exprs.get(e).ty) {
+                    return false
+                }
+            },
+        }
+    }
+    true
+}
+
+/// Adds place `p` and, when its root local aliases another place, that
+/// place: a shared `ref` or the element of a `for` loop over a place.
+/// Other roots must own a value with no view in it.
+fn rooted(g: Globals, src: Sources, b: Body, p: Place, depth: u32, mut out: List[Place]) -> bool {
+    const u = match p.root {
+        .Local(u) => u,
+        .Static(_) => return false,
+    }
+    out.push(copy_place(p))
+    if depth > 8 {
+        return false
+    }
+    ref l = b.locals[u as usize]
+    match l.kind {
+        .Ref(false) => match ref_target(b, u) {
+            Some(q) => rooted(g, src, b, q, depth + 1, mut out),
+            None => match elem_source(b, u) {
+                Some(q) => rooted(g, src, b, q, depth + 1, mut out),
+                None => false,
+            },
+        },
+        .Ref(true) => false,
+        .Param(.Borrow) => true,
+        // A pattern binding borrows its scrutinee, which this does not
+        // follow, so it is refused rather than taken as owned.
+        _ => !l.pattern && plain(g, src, l.ty) && !loop_var(b, u),
+    }
+}
+
+/// A type with no view in it.
+fn plain(g: Globals, src: Sources, t: Ty) -> bool {
+    !(g.is_scoped_in(src, t) || g.bw_scoped(src, t) || t is .Str || t is .Slice(_) || t is .Ref(_))
+}
+
+/// The place a `ref u = place` statement aliases.
+fn ref_target(b: Body, u: u32) -> Place? {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .LetRef(v, p) {
+                if v == u {
+                    return Some(copy_place(p))
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The array or list place whose elements `ref` local `u` visits,
+/// read-only.
+fn elem_source(b: Body, u: u32) -> Place? {
+    for (_, x) in b.exprs {
+        if x.kind is .ForEach(_, _, v, src, _) {
+            if v == u && src is .Elems(p, false, _) {
+                return Some(copy_place(p))
+            }
+        }
+    }
+    None
+}
+
+/// Whether `u` is the element or index of some other kind of loop.
+fn loop_var(b: Body, u: u32) -> bool {
+    for (_, x) in b.exprs {
+        match x.kind {
+            .ForEach(_, k, v, _, _) => {
+                if v == u || k == Some(u) {
+                    return true
+                }
+            },
+            .For(_, v, _, _, _, _) => {
+                if v == u {
+                    return true
+                }
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether any statement or expression of the body may write, lend
+/// `mut`, move or reassign a place overlapping `p`.
+fn written(b: Body, p: Place) -> bool {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            match st {
+                .Assign(q, _) | .CompoundAssign(q, _, _, _) => {
+                    if overlaps(p, q) {
+                        return true
+                    }
+                },
+                .LetRef(v, q) => {
+                    if b.locals[v as usize].kind is .Ref(true) && overlaps(p, q) {
+                        return true
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    for (_, x) in b.exprs {
+        if expr_writes(b, x.kind, p) {
+            return true
+        }
+    }
+    false
+}
+
+fn expr_writes(b: Body, k: ExprKind, p: Place) -> bool {
+    match k {
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => args_write(args[..], p),
+        .Take(q) | .Move(q) => overlaps(p, q),
+        .AddrOf(q, m) => m && overlaps(p, q),
+        .Closure(_, _, caps, _, _) => {
+            for c in caps {
+                if c.1 && overlaps(p, local_place(c.0)) {
+                    return true
+                }
+            }
+            false
+        },
+        .ForEach(_, _, _, src, _) => src is .Elems(q, true, _) && overlaps(p, q),
+        .Is(s, _, mv) | .Match(s, _, mv) => mv && moved_place(b, s, p),
+        _ => false,
+    }
+}
+
+fn moved_place(b: Body, s: Id[Expr], p: Place) -> bool {
+    match place_in(b, s) {
+        Some(q) => overlaps(p, q),
+        None => false,
+    }
+}
+
+fn args_write(args: [CallArg], p: Place) -> bool {
+    for a in args {
+        match a {
+            .Mut(q, _) | .MutView(_, q, _) => {
+                if overlaps(p, q) {
+                    return true
+                }
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether two places may share storage: the same root, and one path a
+/// prefix of the other, where any index may be any other. Below an index
+/// distinct fields still overlap, as the source checker treats a write
+/// through an element as a write to its whole list.
+fn overlaps(p: Place, q: Place) -> bool {
+    const same = match p.root {
+        .Local(a) => q.root is .Local(c) && a == c,
+        .Static(a) => q.root is .Static(c) && a == c,
+    }
+    if !same {
+        return false
+    }
+    var k = 0
+    var indexed = false
+    while k < p.path.len() && k < q.path.len() {
+        if !indexed && p.path[k] is .Field(a) && q.path[k] is .Field(c) && a != c {
+            return false
+        }
+        indexed = indexed || !(p.path[k] is .Field(_)) || !(q.path[k] is .Field(_))
+        k += 1
+    }
+    true
+}

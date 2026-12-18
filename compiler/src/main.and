@@ -230,6 +230,7 @@ import self.oc_closure
 import self.oc_defer
 import self.oc_var
 import self.oc_cond
+import self.oc_unwritten
 import self.oc_pat
 import self.oc_census
 import self.oc_slice

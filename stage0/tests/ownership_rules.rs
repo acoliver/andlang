@@ -200,7 +200,7 @@ fn batch_four_rules() {
 fn batch_five_rules() {
     for (name, source, want, checked) in [
         ("b5_i_list", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "true", true),
-        ("b5_i_mut", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, mut vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "refused", true),
+        ("b5_i_mut", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, mut vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "true", true),
         ("b5_i_mut_write", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(mut vs: List[V], k: usize) -> usize { if wipe(mut vs) && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "refused", false),
         ("b5_i_nested", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vss: List[List[V]], k: usize) -> usize { if c && vss[k][0] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", "true", true),
         ("b5_i_or", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: [V], k: usize) -> usize { if c || vs[k] is .N(_) { 1 } else { 0 } }\nfn main() {}\n", "true", true),
@@ -334,12 +334,12 @@ fn batch_eight_rules() {
         ("b8_c_field", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> bool { s.cur is Some(n) && n == w }\nfn main() {}\n", "true", true),
         ("b8_c_if", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && see(n) > 0 { see(n) } else { 0 } }\nfn main() {}\n", "true", true),
         ("b8_c_index", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, i: usize, w: str) -> bool { if s.loops[i].label is Some(n) && n == w { return true }; false }\nfn main() {}\n", "true", true),
-        ("b8_c_or", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> bool { w.is_empty() || (s.cur is Some(n) && n == w) }\nfn main() {}\n", "refused", true),
+        ("b8_c_or", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> bool { w.is_empty() || (s.cur is Some(n) && n == w) }\nfn main() {}\n", "true", true),
         ("b8_c_push", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, i: usize, w: str) -> usize { if s.loops[i].label is Some(n) && n == w { s.loops.push(L { label: None, n: 0 }); see(n) } else { 0 } }\nfn main() {}\n", "false", false),
         ("b8_c_push_ok", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, i: usize, w: str) -> usize { const r = if s.loops[i].label is Some(n) && n == w { see(n) } else { 0 }; s.loops.push(L { label: None, n: 0 }); r }\nfn main() {}\n", "true", true),
-        ("b8_c_two", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, i: usize, w: str) -> bool { s.cur is Some(a) && s.loops[i].label is Some(b) && a == b }\nfn main() {}\n", "refused", true),
+        ("b8_c_two", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, i: usize, w: str) -> bool { s.cur is Some(a) && s.loops[i].label is Some(b) && a == b }\nfn main() {}\n", "true", true),
         ("b8_c_write_after", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { const r = if s.cur is Some(n) && n == w { 1 } else { 0 }; s.cur = None; r }\nfn main() {}\n", "true", true),
-        ("b8_c_write_before", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if { s.k = 2; true } && s.cur is Some(n) && n == w { 1 } else { 0 } }\nfn main() {}\n", "refused", true),
+        ("b8_c_write_before", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if { s.k = 2; true } && s.cur is Some(n) && n == w { 1 } else { 0 } }\nfn main() {}\n", "true", true),
         ("b8_c_write_cond", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && { s.cur = None; true } { see(n) } else { 0 } }\nfn main() {}\n", "false", false),
         ("b8_c_write_else", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { 1 } else { s.cur = None; 0 } }\nfn main() {}\n", "false", true),
         ("b8_c_write_then", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { s.cur = None; 1 } else { 0 } }\nfn main() {}\n", "false", true),
@@ -657,6 +657,34 @@ fn batch_seventeen_rules() {
         ("b17_t_static_field_push", "struct M { name: ref(static) str, n: i64 }\nfn f(m: M, mut out: String) { out.push_str(m.name) }\nfn main() {}\n", "true", true),
         ("b17_f_static_field_moved", "struct M { name: ref(static) str, n: i64 }\nfn eat(take m: M) {}\nfn f(take m: M) -> bool { eat(take m); m.name == \"Fill\" }\nfn main() {}\n", "false", false),
         ("b17_t_static_field_then_write", "struct M { name: ref(static) str, n: i64 }\nfn f(mut m: M) -> bool { const r = m.name == \"Fill\"; m.n = 3; r }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
+
+/// An `is` test on the right of `&&` or `||` that binds a borrow is
+/// built when nothing in the function writes, lends `mut`, moves or
+/// reassigns a place overlapping what it borrows (a `ref` alias or loop
+/// element follows to the aliased place): the source checker's wider
+/// liveness for such a binding then has no write to conflict with
+/// (oc_unwritten). Any such write keeps the refusal.
+#[test]
+fn batch_eighteen_rules() {
+    for (name, source, want, checked) in [
+        ("b18_t_ref_elem_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(ts: List[T], i: usize, ok: bool) -> usize { ref t = ts[i]; if ok && t.kind is .A(s) { return s.len() }; 0 }\nfn main() {}\n", "true", true),
+        ("b18_t_ref_owned_elem_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take ys: List[T], i: usize, ok: bool) -> usize { var ts = take ys; var n = 0; ref t = ts[i]; if ok && t.kind is .A(s) { n = s.len() }; n }\nfn main() {}\n", "true", true),
+        ("b18_t_loop_elem_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(ts: List[T], c: bool) -> usize { var n = 0; for t in ts { if c && t.kind is .A(s) { n += s.len() } }; n }\nfn main() {}\n", "true", true),
+        ("b18_t_mut_self_other_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nimpl T { fn f(mut self, ok: bool) -> usize { var k = 0; if ok && self.kind is .A(s) { k = s.len() }; self.n = k; k } }\nfn main() {}\n", "true", true),
+        ("b18_r_scoped_call_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(xs: List[String], c: bool) -> usize { if c && xs.last() is Some(s) { return s.len() }; 0 }\nfn main() {}\n", "refused", true),
+        ("b18_r_loop_write_before", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var x = take k0; var n = 0; var i = 0; while i < 3 { x = K.B; if c && x is .A(s) { n += s.len() }; i += 1 }; n }\nfn main() {}\n", "refused", false),
+        ("b18_r_left_writes_scrutinee", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn bump(mut t: K) -> bool { t = K.B; true }\nfn f(take k0: K) -> usize { var t = take k0; if bump(mut t) && t is .A(s) { return s.len() }; 0 }\nfn main() {}\n", "refused", false),
+        ("b18_r_later_write", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var t = take k0; var n = 0; if c && t is .A(s) { n = s.len() }; t = K.B; n }\nfn main() {}\n", "refused", true),
+        ("b18_r_push_aliased_list", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take ys: List[T], i: usize, ok: bool) -> usize { var ts = take ys; var n = 0; ref t = ts[i]; if ok && t.kind is .A(s) { n = s.len() }; ts.push(T { kind: K.B, n: 0 }); n }\nfn main() {}\n", "refused", true),
+        ("b18_r_mut_self_same_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nimpl T { fn f(mut self, ok: bool) -> usize { var k = 0; if ok && self.kind is .A(s) { k = s.len() }; self.kind = K.B; k } }\nfn main() {}\n", "refused", true),
+        ("b18_r_pattern_root", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool) -> usize {\n    var o: T? = Some(T { kind: K.A(\"x\".to_string()), n: 0 })\n    var n = 0\n    var k = 0\n    while k < 2 {\n        match o {\n            Some(t) => { if c && t.kind is .A(s) { n += s.len() } },\n            None => {},\n        }\n        o = None\n        k += 1\n    }\n    n\n}\nfn main() {}\n", "refused", false),
+        ("b18_r_index_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool, i: usize, j: usize, mut ts: List[T]) -> usize {\n    var n = 0\n    var k = 0\n    while k < 2 {\n        ts[j].n = 1\n        if c && ts[i].kind is .A(s) { n += s.len() }\n        k += 1\n    }\n    n\n}\nfn main() {}\n", "refused", false),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
