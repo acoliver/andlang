@@ -822,3 +822,28 @@ fn batch_twentythree_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A `const ... else` is tested then committed: the failing edge runs the
+/// `else` block, which leaves, and the bindings are made in the enclosing
+/// region with no flag or join (oc_cond.commit_else). A guardless `match`
+/// whose arms bind only copies by value reads a `mut` parameter's part in
+/// place, with no hold lasting into the arms (oc_match.arms_mode).
+#[test]
+fn batch_twentyfour_rules() {
+    for (name, source, want, checked) in [
+        ("b24_t_let_else_return", "struct P { code: u32 }\nfn f(mut tail: List[P]) -> u32 { const Some(p) = tail.pop() else { return 0 }; p.code }\nfn main() { var l = List[P].new(); l.push(P { code: 1 }); const n = f(mut l); println(\"{n}\") }\n", "true", true),
+        ("b24_t_let_else_break", "struct P { code: u32 }\nfn f(mut tail: List[P]) -> u32 { var s = 0u32; loop { const Some(p) = tail.pop() else { break }; s += p.code }; s }\nfn main() { var l = List[P].new(); l.push(P { code: 1 }); const n = f(mut l); println(\"{n}\") }\n", "true", true),
+        ("b24_t_let_else_move", "struct P { name: String }\nfn k(take p: P) -> usize { p.name.len() }\nfn f(mut tail: List[P]) -> usize { const Some(p) = tail.pop() else { return 0 }; k(take p) }\nfn main() { var l = List[P].new(); l.push(P { name: \"ab\".to_string() }); const n = f(mut l); println(\"{n}\") }\n", "true", true),
+        ("b24_f_let_else_reads_moved", "fn f(c: bool) -> usize { var o: String? = None; if c { o = Some(\"ab\".to_string()) }; const Some(s) = o else { return if o is None { 0 } else { 1 } }; s.len() }\nfn main() { const n = f(true); println(\"{n}\") }\n", "false", false),
+        ("b24_t_let_else_moved_then_write", "fn f() -> usize { var o: String? = Some(\"ab\".to_string()); const Some(t) = o else { return 0 }; o = None; t.len() }\nfn main() { const n = f(); println(\"{n}\") }\n", "true", true),
+        ("b24_r_let_else_ref_view_write", "struct S { o: String?, n: u32 }\nfn f() -> usize { var s = S { o: Some(\"ab\".to_string()), n: 0 }; ref r = s; const Some(t) = r.o else { return 0 }; s.o = None; t.len() }\nfn main() { const n = f(); println(\"{n}\") }\n", "refused", false),
+        ("b24_t_copy_arm_mut_call", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn subst(mut s: S, o: u32) -> u32 { s.n += 1; o + s.n }\nfn a(mut s: S, idx: usize) -> u32? { const owner = match s.fns[idx].owner { Some(o) => Some(subst(mut s, o)), None => None }; owner }\nfn main() {}\n", "true", true),
+        ("b24_t_copy_arm_write_matched", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn a(mut s: S, idx: usize) -> u32 { match s.fns[idx].owner { Some(o) => { s.fns[idx].owner = None; o + 1 }, None => 0 } }\nfn main() {}\n", "true", true),
+        ("b24_f_noncopy_arm_mut_call", "struct G { name: String?, n: u32 }\nfn bump(mut s: G) { s.name = None }\nfn a(mut s: G) -> usize { match s.name { Some(t) => { bump(mut s); t.len() }, None => 0 } }\nfn main() {}\n", "false", false),
+        ("b24_f_guard_arm_mut_call", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn subst(mut s: S, o: u32) -> u32 { s.n += 1; o + s.n }\nfn a(mut s: S, idx: usize) -> u32 { match s.fns[idx].owner { Some(o) if o > 0 => subst(mut s, o), _ => 0 } }\nfn main() {}\n", "false", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

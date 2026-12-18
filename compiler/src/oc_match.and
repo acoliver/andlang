@@ -32,7 +32,7 @@ import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, clone_dest}
-import self.oc_cond.{branch_on, either, chained, keeps}
+import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
 import self.oc_view.{is_name, granted, names, statement_of, release_unused, shared_grant, static_name}
@@ -109,7 +109,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
     } else if !moves && scoped_scrutinee(g, src, b, cx, s) {
         bind_scrutinee(g, src, b, mut cx, s)?
     } else {
-        select(g, src, b, mut cx, s, moves, Selection.Arms)?
+        select(g, src, b, mut cx, s, moves, arms_mode(g, src, b, arms[..]))?
     }
     const after = label(mut cx)
     const early = early_arms(b, scoped_loan(cx, loan), arms[..])
@@ -140,6 +140,20 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         }
     }
     finish_arms(mut cx, after, if early is Some(_) { None } else { loan })
+}
+
+/// How a `match` selects its scrutinee. Arms with no guard that bind
+/// only copies by value run nothing but checked tests between selection
+/// and their bindings, which copy their parts out at once: as for an
+/// unguarded `is` (`if_is`), a `mut` parameter's part is read in place
+/// and no hold lasts into the arms' bodies.
+fn arms_mode(g: Globals, src: Sources, b: Body, arms: [Arm]) -> Selection {
+    for arm in arms {
+        if arm.guard is Some(_) || keeps(g, src, b, arm.pat) {
+            return Selection.Arms
+        }
+    }
+    Selection.Copies
 }
 
 /// The hold of the binding whose arms each end it: one binds nothing, so
@@ -202,7 +216,7 @@ pub fn destructures(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Is(_, pat, _) => !refutable(pat),
-        _ => false,
+        _ => let_else(b, e) is Some(_),
     }
 }
 
@@ -220,7 +234,10 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
             const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
             commit(g, src, b, mut cx, base, how, pat)
         },
-        _ => Err("oc: a destructuring binding".to_string()),
+        _ => match let_else(b, e) {
+            Some((t, els)) => commit_else(g, src, b, mut cx, t, els),
+            None => Err("oc: a destructuring binding".to_string()),
+        },
     }
 }
 

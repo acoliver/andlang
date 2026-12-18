@@ -403,3 +403,50 @@ fn release_chain(mut cx: Cx, holds: [usize]) {
         }
     }
 }
+
+/// `const P = s else { els }` as the checker elaborates it: a statement
+/// `if !(s is P) { els }` whose test binds or moves.
+pub fn let_else(b: Body, e: Id[Expr]) -> (Id[Expr], Id[Block])? {
+    ref x = b.exprs.get(e)
+    if x.kind is .If(c, els, None) {
+        ref y = b.exprs.get(c)
+        if y.kind is .Unary(op, t) {
+            ref z = b.exprs.get(t)
+            if op is .Not && z.kind is .Is(_, pat, moves) {
+                if moves || binds(pat) {
+                    return Some((t, els))
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A `const ... else` binding, tested then committed: where the test
+/// fails, the `else` block (which the checker proved leaves) runs at
+/// once; where it holds, the bindings are made in the current region and
+/// stay in scope to its end, as for a destructuring binding.
+pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], els: Id[Block]) -> Result[(), String] {
+    ref x = b.exprs.get(t)
+    match x.kind {
+        .Is(s, pat, moves) => {
+            // Under a returned view's loan a local is declared where its
+            // region begins (oc_build.stmt), which `commit` does not do.
+            if !cx.views.is_empty() {
+                return Err("oc: a `const ... else` under a returned view (not yet)".to_string())
+            }
+            if pat is .Or(_) && binds(pat) {
+                return Err("oc: alternatives that bind, in a `const ... else` (not yet)".to_string())
+            }
+            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
+            const hit = label(mut cx)
+            const miss = label(mut cx)
+            test(g, base, how, pat, hit, miss, mut cx)?
+            synth(mut cx, Op.Label(miss))
+            region(g, src, b, mut cx, els, Dest.Discard, hit)?
+            synth(mut cx, Op.Label(hit))
+            commit(g, src, b, mut cx, base, how, pat)
+        },
+        _ => Err("oc: a `const ... else` without its test".to_string()),
+    }
+}
