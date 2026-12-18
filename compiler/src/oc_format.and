@@ -189,6 +189,9 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         .Lend(a, .Shared) | .Ready(.Lend(a)) => {
             const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
         },
+        // A slice with computed bounds is already held shared, until
+        // finish_text releases it.
+        .Ready(.Held(_)) => {},
         _ => return Err("oc: a text operand other than shared text".to_string()),
     }
     Ok(())

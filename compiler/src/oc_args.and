@@ -55,6 +55,7 @@ pub fn known_builtin(name: str) -> bool {
         "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
         "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
         "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
+        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" => true,
         "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
         "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
         // The text of a copied number: an owned `String`, an integer leaf.
@@ -611,7 +612,7 @@ fn box_input(g: Globals, src: Sources, b: Body, arg: CallArg, formal: SigParam) 
 /// its declared type. A `mut` parameter's `str` field is a borrowed leaf
 /// too: views_kept refuses any write or `mut` lend of it, so only reads
 /// remain.
-fn scoped_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> bool {
+pub fn scoped_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> bool {
     ref l = b.locals[k]
     if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern {
         return false

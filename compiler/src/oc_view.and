@@ -27,7 +27,7 @@ import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
 import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner, release_to, deliver}
 import self.oc_leaf.{leaf_view, forwarded}
 import self.oc_still.{still_call}
-import self.oc_args.{Pend, hold}
+import self.oc_args.{Pend, hold, scoped_param}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
@@ -418,7 +418,7 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
                 return Err("oc: a returned view of more than one place (not yet)".to_string())
             }
             touch(b, mut cx, w)?
-            copy_origin(cx.origins[w as usize][0])
+            returnable(g, b, cx, w)?
         },
         .Intrinsic(name, args) => {
             if name != "StringAsStr" || args.len() != 1 {
@@ -447,6 +447,16 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
         },
         _ => Err("oc: a view returned of other than a parameter (not yet)".to_string()),
     }
+}
+
+/// The origin name `w` returns: not a part of a parameter passed `mut`
+/// (frozen_slice), which no descriptor declares yet.
+fn returnable(g: Globals, b: Body, cx: Cx, w: u32) -> Result[Origin, String] {
+    ref o = cx.origins[w as usize][0]
+    if o is .Param(.Via(n, fs)) && !fs.is_empty() && !shared_grant(g, b, cx, n) {
+        return Err("oc: a view returned of a parameter passed `mut` (not yet)".to_string())
+    }
+    Ok(copy_origin(o))
 }
 
 /// The validator retires no slot while a view is returned (og_check
@@ -487,6 +497,9 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
         bounds(g, src, b, mut cx, lo, hi)?
         return bind(g, src, b, mut cx, u, base)
     }
+    if frozen_field(g, src, b, cx, base) {
+        return frozen_slice(g, src, b, mut cx, u, base, lo, hi)
+    }
     const p = match place_in(b, base) {
         Some(p) => p,
         None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
@@ -506,6 +519,36 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
         bounds(g, src, b, mut cx, lo, hi)?
     }
     note(mut cx, u, take o)
+    Ok(())
+}
+
+/// Whether `y` is a `str` field of a scoped parameter passed `mut`
+/// (og_scoped.str_scoped). Its descriptor ran views_kept, which refuses
+/// any write or `mut` lend of the parameter whole or of that field, so
+/// the text the field views stays fixed for the call, however the
+/// parameter's owned fields change.
+fn frozen_field(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> bool {
+    if !exclusive_param(b, y) || !(b.exprs.get(y).ty is .Str) {
+        return false
+    }
+    const p = place_in(b, y).unwrap()
+    match p.root {
+        .Local(r) => p.path.len() == 1 && p.path[0] is .Field(_) && scoped_param(g, src, b, cx, r as usize),
+        _ => false,
+    }
+}
+
+/// A name for a slice, with any bounds, of fixed text a `str` field of a
+/// `mut` parameter views (frozen_field): it views that text through the
+/// grant, as a part of a parameter lent shared does, and needs no loan;
+/// only the bounds are read now. It may not be returned (give_text).
+fn frozen_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    const (a, _) = shared_access(g, src, b, mut cx, place_in(b, base).unwrap())?
+    if !(a is .Via(_, _)) {
+        return Err("oc: a view of a parameter passed `mut` (not yet)".to_string())
+    }
+    bounds(g, src, b, mut cx, lo, hi)?
+    note(mut cx, u, Origin.Param(a))
     Ok(())
 }
 

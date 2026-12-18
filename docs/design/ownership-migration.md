@@ -427,7 +427,10 @@ These choices fix the shape of the candidate.
   graph (`og_scoped`): each `str` field is a borrowed leaf, as a `str`
   parameter is, viewing text outside the call. That holds only while the
   function never replaces the parameter whole or replaces or lends `mut`
-  one of its `str` fields, so such a function is refused. Lending the
+  one of its `str` fields, so such a function is refused. A slice of
+  such a `str` field, even of a `mut` parameter, therefore views
+  frozen text. It is a name with no loan (`oc_view.frozen_slice`) that
+  is never returned through a `mut` grant. Lending the
   parameter whole `mut` to another function of the graph is allowed, as
   that function is under the same rule; a library stand-in never takes
   such a parameter. No other value of a scoped type has a shape, so a

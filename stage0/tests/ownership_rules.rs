@@ -558,7 +558,7 @@ fn batch_fourteen_rules() {
         ("b14_t_to_string", "scoped struct L { src: str, pos: usize }\nfn rest(l: L) -> String { l.src[0..l.pos].to_string() }\nfn main() {}\n", "true", true),
         ("b14_t_named", "scoped struct L { src: str, pos: usize }\nfn f(l: L) -> usize { const a = l.src[1..l.pos]; a.len() }\nfn main() {}\n", "true", true),
         ("b14_t_arg", "scoped struct L { src: str, pos: usize }\nfn n(s: str) -> usize { s.len() }\nfn f(l: L) -> usize { n(l.src[l.pos..]) }\nfn main() {}\n", "true", true),
-        ("b14_r_mut_bound", "scoped struct L { src: str, pos: usize }\nfn f(mut l: L) -> usize { const a = l.src[0..l.pos]; l.pos += 1; a.len() }\nfn main() {}\n", "refused", true),
+        ("b14_t_mut_bound", "scoped struct L { src: str, pos: usize }\nfn f(mut l: L) -> usize { const a = l.src[0..l.pos]; l.pos += 1; a.len() }\nfn main() {}\n", "true", true),
         ("b14_t_mut_literal", "scoped struct L { src: str, pos: usize }\nfn f(mut l: L) -> usize { const a = l.src[0..2]; l.pos += 1; a.len() }\nfn main() {}\n", "true", true),
         ("b14_t_receiver", "scoped struct L { src: str, pos: usize }\nimpl L { fn rest(self) -> bool { self.src[self.pos..].starts_with(\"ab\") } }\nfn main() {}\n", "true", true),
         ("b14_t_mut_receiver", "scoped struct L { src: str, pos: usize }\nimpl L { fn word(mut self) -> String { const start = self.pos; self.pos += 2; self.src[start..self.pos].to_string() } }\nfn main() {}\n", "true", true),
@@ -911,5 +911,29 @@ fn batch_twentysix_rules() {
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
         assert_eq!(census_fate(name, source, "mk"), fate, "{name}: census");
+    }
+}
+
+/// Gate 3 batch 27: a slice, with computed bounds, of a `str` field of a
+/// scoped parameter passed `mut` views text fixed for the call (views_kept
+/// refuses writes and `mut` lends of that field), so it needs no loan:
+/// named, copied, compared. A slice of an owned field, a written `str`
+/// field and a returned slice stay refused; pure `char` predicates are
+/// built-ins with a fresh scalar result.
+#[test]
+fn batch_twentyseven_rules() {
+    for (name, source, want, fate, checked, func) in [
+        ("b27_t_slice_name", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; self.toks.push(w.to_string()); w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+        ("b27_t_slice_to_string", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; self.toks.push(self.src[start..self.pos].to_string()); self.toks.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+        ("b27_t_slice_compared", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> bool { const start = self.pos; self.pos += 2; self.src[start..self.pos] == \"ab\" } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+        ("b27_r_owned_field", "scoped struct N { src: str, name: String }\nfn mkn(src: str) -> N { N { src, name: \"ab\".to_string() } }\nimpl N { fn word(mut self) -> usize { const w = self.name[0..self.name.len()]; self.name.push_str(\"x\"); w.len() } }\nfn main() { var n = mkn(\"a\"); println(\"{n.word()}\") }\n", "refused", "refused", true, "N.word"),
+        ("b27_r_src_written", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; self.src = \"x\"; w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "refused", "refused", true, "L.word"),
+        ("b27_r_slice_returned", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> str { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; w } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "refused", "refused", true, "L.word"),
+        ("b27_t_char_predicates", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> bool { const c = 'a'; self.pos += 1; c.is_alphabetic() && c.is_alphanumeric() && !c.is_numeric() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, func), fate, "{name}: census");
     }
 }
