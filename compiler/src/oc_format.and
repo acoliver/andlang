@@ -9,8 +9,11 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing}
 import self.og_facts.{clone_access}
-import self.oc_mir.{Arg, Dest, Op, Rv, Value}
-import self.oc_build.{Cx, add, deliver, read_through, release_to, view_call, owner}
+import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
+import self.oc_build.{Cx, add, deliver, read_through, release_to, view_call, owner, temp, stand}
+import self.og_types.{signature}
+import self.og_scoped.{str_scoped}
+import self.oc_elem.{collapsed}
 import self.core_place.{place_in}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
@@ -47,24 +50,53 @@ pub fn match_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     Ok(Rv.Use(Value.Lit(Tree.Int(0))))
 }
 
-/// A value a library formatting method reads when the text is built:
-/// held shared until then (finish_text), like a text operand. The method
-/// runs no program code (og_trust), so it reaches nothing else.
+/// A value a formatting method reads when the text is built: held
+/// shared until then (finish_text), like a text operand. A library
+/// method runs no program code (og_trust) and reaches nothing else; a
+/// graph method is called on the held value (`method_call`).
 fn user_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], f: u32) -> Result[(), String] {
-    if !cx.trusted[f as usize] {
+    const k = cx.index[f as usize]
+    if !cx.trusted[f as usize] && k is None {
         return Err("oc: a user formatting method (not yet)".to_string())
     }
     // A place is read where it is; a computed value is the temporary
-    // that owns it (oc_args.evaluated).
-    const a = match place_in(b, e) {
+    // that owns it (oc_args.evaluated). An element is its list's leaf.
+    const (a, leaf) = match place_in(b, e) {
         Some(p) => {
             const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-            a
+            (a, is_indexed(b, p) || collapsed(cx, p))
         },
-        None => owner(evaluated(g, src, b, mut cx, e)?),
+        None => (owner(evaluated(g, src, b, mut cx, e)?), false),
     }
-    const _ = hold(mut cx, Mode.Shared, take a, false)?
-    Ok(())
+    const h = hold(mut cx, Mode.Shared, take a, false)?
+    if cx.trusted[f as usize] {
+        return Ok(())
+    }
+    method_call(g, src, mut cx, f, k.unwrap(), h, leaf)
+}
+
+/// Graph method `f` (`k`) formats the value held by `h`: an ordinary
+/// call lending it that value and, `mut`, a fresh formatter, a scalar
+/// standing for the text being built, which nothing else reaches. Its
+/// result is discarded. Where the value is a list's leaf, the call is
+/// through the stand-in taking the leaf (oc_elem.adapted).
+fn method_call(g: Globals, src: Sources, mut cx: Cx, f: u32, k: usize, h: usize, leaf: bool) -> Result[(), String] {
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(0)))))?
+    var args = List[Arg].new()
+    args.push(Arg.Held(h))
+    args.push(Arg.Lend(owner(t)))
+    var d = signature(g, src, f as usize)?
+    const target = if leaf && !(d.params[0].1 is .Int(_)) {
+        if str_scoped(g, src, g.sigs[f as usize].params[0].mode, g.sigs[f as usize].params[0].ty) {
+            return Err("oc: a scoped input to an element adapter (not yet)".to_string())
+        }
+        d.params[0] = (d.params[0].0, Tree.Int(()))
+        Callee.Adapted(k, stand(mut cx, take d))
+    } else {
+        Callee.Graph(k)
+    }
+    add(mut cx, Op.Assign(Dest.Discard, Rv.Call(target, args)))
 }
 
 /// A formatted string: once the inputs have been read the result owns

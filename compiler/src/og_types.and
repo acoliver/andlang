@@ -41,6 +41,11 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
         // what it is (what a pointer reaches is unchecked, [own.excl]).
         .Int(_) | .Bool | .Float(_) | .Char | .String | .Ptr(_) => Ok(Tree.Int(())),
         .Unit => Ok(Tree.Unit(())),
+        // A formatter stands for the text a format builds, which no
+        // view reaches: an opaque scalar its `fmt` method writes. This
+        // rests on the language: no code can read a formatter's text,
+        // and none outlives the `fmt` call it was passed to.
+        .Formatter => Ok(Tree.Int(())),
         .Struct(s) => {
             // A scoped struct is a borrow in the source; the graph would
             // treat it as an owned value free to escape.
@@ -424,6 +429,13 @@ pub fn leaf_result(g: Globals, i: usize, mut d: Descriptor) {
 /// The descriptor of function `i` with body `b`: its parameters, result
 /// and the shapes of the locals after the parameters.
 pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descriptor, String] {
+    // The old lowering never calls a `fmt` method (og_format), so it
+    // keeps refusing one's body rather than check it uncalled.
+    for p in g.sigs[i].params {
+        if p.ty is .Formatter {
+            return Err("a value of type `{g.ty_name(src, p.ty)}`".to_string())
+        }
+    }
     described(g, src, i, b, false)
 }
 

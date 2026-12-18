@@ -691,3 +691,26 @@ fn batch_eighteen_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A `Display` value formatted through its graph `fmt` method: an
+/// ordinary call lending the held value and a fresh formatter, a scalar
+/// standing for the text being built (oc_format.method_call). A later
+/// operand lending the value `mut` while it is held is false in the
+/// graph, which the source checker accepts.
+#[test]
+fn batch_nineteen_rules() {
+    for (name, source, want, checked) in [
+        ("b19_fmt_scalar_field", "struct P { n: i64 }\nimpl Display for P {\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"{self.n}\") }\n}\nfn main() { const p = P { n: 3 }; println(\"{p}\") }\n", "true", true),
+        ("b19_fmt_string_field", "struct P { name: String }\nimpl Display for P {\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"<{self.name}>\") }\n}\nfn main() { const p = P { name: \"a\".to_string() }; const s = \"{p}!\"; println(s) }\n", "true", true),
+        ("b19_fmt_elem_then_push", "struct P { n: i64 }\nimpl Display for P {\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"{self.n}\") }\n}\nfn main() { var xs = List[P].new(); xs.push(P { n: 1 }); const s = \"{xs[0]}\"; xs.push(P { n: 2 }); println(s) }\n", "true", true),
+        ("b19_fmt_calls_graph_fn", "struct P { name: String }\nfn label(p: P) -> usize { p.name.len() }\nimpl Display for P {\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { const k = label(self); f.write_str(\"{k}\") }\n}\nfn main() { const p = P { name: \"ab\".to_string() }; println(\"{p}\") }\n", "true", true),
+        ("b19_fmt_loop_binding", "struct P { name: String }\nimpl Display for P {\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"<{self.name}>\") }\n}\nfn main() { var xs = List[P].new(); xs.push(P { name: \"a\".to_string() }); for x in xs { const s = \"{x}\"; println(s) }; xs.push(P { name: \"b\".to_string() }) }\n", "true", true),
+        ("b19_r_fmt_then_mut_lend", "struct P { name: String }\nimpl Display for P {\n    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"<{self.name}>\") }\n}\nfn poke(mut q: P) -> usize { q.name = \"z\".to_string(); 1 }\nfn main() { var p = P { name: \"a\".to_string() }; const s = \"{p}{poke(mut p)}\"; println(s) }\n", "false", true),
+        ("b19_f_fmt_then_take", "struct P { name: String }\nimpl Display for P { fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"<{self.name}>\") } }\nfn eat(take p: P) -> usize { p.name.len() }\nfn f(take p: P) -> String { \"{p}{eat(take p)}\" }\nfn main() { println(f(P { name: \"abcdefghijklmnopqrstuvwxyz\".to_string() })) }\n", "false", true),
+        ("b19_f_elem_fmt_then_take", "struct P { name: String }\nimpl Display for P { fn fmt(self, mut f: Formatter) -> Result[(), FmtError] { f.write_str(\"<{self.name}>\") } }\nfn eatl(take xs: List[P]) -> usize { xs.len() }\nfn f(take xs: List[P]) -> String { \"{xs[0]}{eatl(take xs)}\" }\nfn main() { var xs = List[P].new(); xs.push(P { name: \"abcdefghijklmnopqrstuvwxyz\".to_string() }); println(f(take xs)) }\n", "false", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
