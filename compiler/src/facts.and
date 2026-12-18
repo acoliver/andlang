@@ -8,6 +8,7 @@ import self.parser.{parse_u64}
 import self.diag.{json_text}
 import self.driver.{Options}
 import self.globals.{Globals, Sources, DeclRef, new_globals}
+import self.loader.{label_package}
 import self.types.{Ty, FnTy, FnParam}
 
 struct Report {
@@ -62,7 +63,7 @@ pub fn facts_command(o: Options) -> i32 {
 }
 
 fn facts_usage_error(message: str) -> i32 {
-    eprintln("andlang: facts: {message}\nusage: andlang facts [--release] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE")
+    eprintln("andlang: facts: {message}\nusage: andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE")
     2
 }
 
@@ -356,6 +357,8 @@ fn append_definition(mut report: Report, src: Sources, file: usize, kind: str, n
     item.push_str(json_text(src.labels[file].as_str()).as_str())
     item.push_str(",\"path\":")
     item.push_str(json_text(src.paths[file].as_str()).as_str())
+    item.push_str(",\"package\":")
+    item.push_str(json_text(package_name(src, file)).as_str())
     item.push_str(",\"kind\":")
     item.push_str(json_text(kind).as_str())
     item.push_str(",\"name\":")
@@ -364,6 +367,13 @@ fn append_definition(mut report: Report, src: Sources, file: usize, kind: str, n
     append_json_type(mut item, ty)
     item.push_str("\}")
     report.definitions.push(take item)
+}
+
+/// The name of the package a user module belongs to, from its label's
+/// package number (`u1:lib` is package 1's `lib`).
+fn package_name(src: Sources, file: usize) -> str {
+    const package = label_package(src.labels[file].as_str()) as usize
+    if package < src.pkg_names.len() { src.pkg_names[package].as_str() } else { src.package.as_str() }
 }
 
 fn append_json_type(mut out: String, ty: String?) {

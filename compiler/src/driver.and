@@ -281,7 +281,7 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
             return Some("`--source` needs `--at`".to_string())
         }
         if o.out is Some(_) || o.contracts is Some(_) || !o.run_args.is_empty() {
-            return Some("facts accepts only `--release`, `--error-format`, `--at` and `--source` options".to_string())
+            return Some("facts accepts only `--release`, `--test`, `--error-format`, `--at` and `--source` options".to_string())
         }
     }
     if o.observe is Some(_) || o.alternative is Some(_) {
@@ -295,8 +295,8 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
-    if o.test && c != "emit-c" && c != "check" && c != "interp" {
-        return Some("`--test` applies to emit-c and check, not `{c}`")
+    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" {
+        return Some("`--test` applies to emit-c and check, and to facts, not `{c}`")
     }
     if !(o.test_format is .Text) && c != "test" {
         return Some("--test-format applies only to test".to_string())

@@ -157,9 +157,10 @@ fn std_dir() -> String {
 /// The sources of a program: a standalone `.and` file, or a package
 /// directory, configured for a debug build (`debug_assertions`) or not,
 /// and for its tests (`andlang test`) or not. A library package has no
-/// program: it can be checked, and its tests built, and any other
-/// `command` is E0200, as in stage0. So is `--lib` (`c_library`), which
-/// builds a C library from a program package or a file ([ffi.lib]).
+/// program: it can be checked, its facts listed, and its tests built,
+/// and any other `command` is E0200, as in stage0. So is `--lib`
+/// (`c_library`), which builds a C library from a program package or a
+/// file ([ffi.lib]).
 pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format, mappings: [(String, String)], mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
     if file.ends_with(".and") {
         if !mappings.is_empty() {
@@ -175,7 +176,7 @@ pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool
     if library && c_library {
         return Err("error[E0200]: `--lib` does not build a library package yet; it builds a file, or a package with `src/main.and`".to_string())
     }
-    if library && !test && command != "check" {
+    if library && !test && command != "check" && command != "facts" {
         return Err("error[E0200]: `{command}` needs a program, and this package is a library; a library can be checked and tested")
     }
     const module = if library { "lib" } else { "main" }

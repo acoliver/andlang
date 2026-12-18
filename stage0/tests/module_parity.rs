@@ -561,10 +561,10 @@ fn facts_select_the_smallest_checked_span_in_the_requested_module() {
     let app = write(&dir, &case("facts", "", &[("main.and", main), ("util.and", util)], 0, &[]));
     let prefix = concat!(
         r#"{"version":1,"definitions":["#,
-        r#"{"source":"u0:main","path":"src/main.and","kind":"fn","name":"main","span":{"start":35,"end":39},"type":"fn()"},"#,
-        r#"{"source":"u0:main","path":"src/main.and","kind":"local","name":"type","span":{"start":50,"end":56},"type":"i32"},"#,
-        r#"{"source":"u0:util","path":"src/util.and","kind":"fn","name":"twice","span":{"start":13,"end":18},"type":"fn(i32) -> i32"},"#,
-        r#"{"source":"u0:util","path":"src/util.and","kind":"parameter","name":"n","span":{"start":19,"end":20},"type":"i32"}],"query":"#,
+        r#"{"source":"u0:main","path":"src/main.and","package":"app","kind":"fn","name":"main","span":{"start":35,"end":39},"type":"fn()"},"#,
+        r#"{"source":"u0:main","path":"src/main.and","package":"app","kind":"local","name":"type","span":{"start":50,"end":56},"type":"i32"},"#,
+        r#"{"source":"u0:util","path":"src/util.and","package":"app","kind":"fn","name":"twice","span":{"start":13,"end":18},"type":"fn(i32) -> i32"},"#,
+        r#"{"source":"u0:util","path":"src/util.and","package":"app","kind":"parameter","name":"n","span":{"start":19,"end":20},"type":"i32"}],"query":"#,
     );
     assert_eq!(facts(&app, &[], 0), format!("{prefix}null}}\n"));
     for (at, ty, span) in [
@@ -594,6 +594,50 @@ fn facts_select_the_smallest_checked_span_in_the_requested_module() {
         &["--", "arg"],
     ] {
         facts(&app, args, 2);
+    }
+}
+
+/// A library package has facts as it can be checked: every function it
+/// defines, used or not, and its `@test` functions only with `--test`.
+/// Each record names its package, so a dependency's `src/lib.and` is told
+/// apart from the root's.
+#[test]
+fn facts_list_a_library_and_name_each_record_package() {
+    let lib = "pub fn add(a: i32, b: i32) -> i32 { a + b }\nfn unused() -> i32 { 7 }\n@test\nfn adds() { assert(add(1, 2) == 3) }\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("facts-library").join("mylib");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("andlang.toml"), manifest("mylib", "")).unwrap();
+    std::fs::write(dir.join("src/lib.and"), lib).unwrap();
+    let record = |kind: &str, name: &str, start: usize, end: usize, ty: &str| {
+        format!(
+            r#"{{"source":"u0:lib","path":"src/lib.and","package":"mylib","kind":"{kind}","name":"{name}","span":{{"start":{start},"end":{end}}},"type":"{ty}"}}"#
+        )
+    };
+    let library = [
+        record("fn", "add", 7, 10, "fn(i32, i32) -> i32"),
+        record("parameter", "a", 11, 12, "i32"),
+        record("parameter", "b", 19, 20, "i32"),
+        record("fn", "unused", 47, 53, "fn() -> i32"),
+    ]
+    .join(",");
+    let listed = |records: &str| format!("{{\"version\":1,\"definitions\":[{records}],\"query\":null}}\n");
+    assert_eq!(facts(&dir, &[], 0), listed(&library));
+    let tested = format!("{library},{}", record("fn", "adds", 78, 82, "fn()"));
+    assert_eq!(facts(&dir, &["--test"], 0), listed(&tested));
+
+    let main = "import dep\nfn main() { const n = dep.two() }\n";
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("facts-dependencies");
+    let app = write(&root, &case("facts", "dep = { path = \"../dep\" }\n", &[("main.and", main)], 0, &[]));
+    let out = facts(&app, &[], 0);
+    for (label, package, name) in
+        [("u0:main", "app", "main"), ("u1:lib", "dep", "two"), ("u2:lib", "inner", "two")]
+    {
+        let wanted = format!(
+            r#"{{"source":"{label}","path":"src/{}.and","package":"{package}","kind":"fn","name":"{name}""#,
+            &label[3..]
+        );
+        assert!(out.contains(&wanted), "{wanted} in {out}");
     }
 }
 

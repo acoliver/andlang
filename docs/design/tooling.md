@@ -387,7 +387,11 @@ fixtures name the lines of their errors.
 ## Checked program facts
 
 The self-hosted compiler provides `andlang facts FILE` for a standalone
-source or package. Add `--at BYTE` to ask about one position. It defaults
+source, a program package or a library package (which, as for `check`,
+needs no `main`). Add `--test` to configure the sources as `check --test`
+does: the root package's `@test` functions are loaded and listed (and its
+`main`, replaced by the generated test harness, is not). Add `--at BYTE`
+to ask about one position. It defaults
 to the entry file; `--source LABEL` selects a loaded user module by the
 `source` label in the output. For example, for a package with an imported
 `util` module:
@@ -406,9 +410,13 @@ diagnostics. This command is not implemented in the Rust bootstrap.
 On success stdout is one JSON object followed by a newline. Version 1:
 
 - `version`: the integer `1`.
-- `definitions`: an array of records with `source`, `path`, `kind`,
-  `name`, `span` and `type`. `source` identifies a module within this
-  invocation; `path` is its diagnostic display path. The span covers the
+- `definitions`: an array of records with `source`, `path`, `package`,
+  `kind`, `name`, `span` and `type`. `source` identifies a module within
+  this invocation; `path` is its diagnostic display path; `package` is the
+  name of the package the module belongs to (from its `andlang.toml`, or a
+  standalone file's stem), so that a label such as `u1:lib` maps to a
+  dependency's directory. Every declaration of every user module is listed,
+  whether or not the program uses it, and dependencies' modules too. The span covers the
   name token, including a raw identifier's `r#` prefix; `name` omits the
   prefix. Generic definitions appear once, not per instantiation.
 - `kind`: `fn`, `method`, `struct`, `enum`, `variant`, `field`, `const`,
