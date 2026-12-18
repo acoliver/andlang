@@ -31,6 +31,7 @@ import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, library_view, collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
+import self.oc_hand.{handing, owned_call}
 import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -211,8 +212,8 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     path_blind(g, src, b, cx.i)?
     reset(g, src, b, mut cx)?
     open_scope(mut cx)
-    // A function returning a view keeps its declarations out of its own
-    // block, which oc_view.return_view does not leave.
+    // A function returning a view or a scoped value keeps its declarations
+    // out of its own block, which oc_view.leave_body does not leave.
     const viewing = cx.base == 2
     if viewing {
         synth(mut cx, Op.Open(Region.Block))
@@ -460,7 +461,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
     }
-    if dest is .Return && (x.ty is .Str || x.ty is .Ref(_)) {
+    if dest is .Return && (x.ty is .Str || x.ty is .Ref(_) || handing(g, cx, x.ty)) {
         return give_view(g, src, b, mut cx, e)
     }
     if x.kind is .Print(_, parts) {
@@ -883,9 +884,7 @@ fn moved(a: Access) -> Result[Rv, String] {
 /// A call of a function of the graph, or of a library function standing
 /// in for its signature.
 fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
-    if g.is_scoped_in(src, g.sigs[callee as usize].ret) {
-        return Err("oc: a call whose result borrows (not yet)".to_string())
-    }
+    owned_call(g, src, callee as usize)?
     call_of(g, src, b, mut cx, e, callee, args)
 }
 

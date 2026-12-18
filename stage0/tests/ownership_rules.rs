@@ -402,3 +402,34 @@ fn batch_nine_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A function returning a scoped value (`str?`, `Option[ref T]`, a tuple
+/// or `scoped struct` holding views) hands it to its caller: an owned
+/// value of the declared shape with a unit placeholder for each view
+/// part, checked under frozen origins (GraphHandoff `Hand`). Only values
+/// built of text literals are handed yet; a view part of a parameter, a
+/// computed part, a `defer`, a signature with no borrowed origin, and
+/// any caller of such a function are refused (`b10_r_*`). `check` is the
+/// self-hosted checker.
+#[test]
+fn batch_ten_rules() {
+    for (name, source, want, checked) in [
+        ("b10_h_role", "fn role(name: str) -> str? { match name { \"PartialEq\" => Some(\"partial_eq\"), \"Hash\" => Some(\"hash\"), _ => None } }\nfn main() {}\n", "true", true),
+        ("b10_h_none", "fn pick(name: str) -> str? { None }\nfn main() {}\n", "true", true),
+        ("b10_h_return", "fn pick(name: str, c: bool) -> str? { if c { return Some(\"yes\") }; if name.is_empty() { Some(\"empty\") } else { None } }\nfn main() {}\n", "true", true),
+        ("b10_h_tuple", "fn pair(name: str) -> (str, u32)? { if name.is_empty() { Some((\"none\", 0)) } else { None } }\nfn main() {}\n", "true", true),
+        ("b10_h_ref_none", "struct T { n: u32 }\nfn find(ts: [T], k: u32) -> Option[ref T] { None }\nfn main() {}\n", "true", true),
+        ("b10_h_method", "struct S { n: u32 }\nimpl S { fn name(self) -> str? { if self.n == 0 { None } else { Some(\"some\") } } }\nfn main() {}\n", "true", true),
+        ("b10_h_scoped_struct", "scoped struct W { a: str, n: u32 }\nfn mk(s: str) -> W { W { a: \"lit\", n: 3 } }\nfn main() {}\n", "true", true),
+        ("b10_h_local", "fn role(name: str) -> str? { const s = name.to_string(); if s.len() > 2 { Some(\"long\") } else { None } }\nfn main() {}\n", "true", true),
+        ("b10_r_param", "fn echo(name: str) -> str? { if name.is_empty() { None } else { Some(name) } }\nfn main() {}\n", "refused", true),
+        ("b10_r_computed", "fn see(s: str) -> u32 { s.len() as! u32 }\nfn pair(name: str) -> (str, u32)? { Some((\"a\", see(name))) }\nfn main() {}\n", "refused", true),
+        ("b10_r_defer", "fn see(s: str) -> usize { s.len() }\nfn role(name: str) -> str? { defer { see(name) }; Some(\"x\") }\nfn main() {}\n", "refused", true),
+        ("b10_r_no_origin", "fn role() -> str? { Some(\"x\") }\nfn main() {}\n", "refused", true),
+        ("b10_r_caller", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn has(name: str) -> bool { role(name) is Some(_) }\nfn main() {}\n", "refused", true),
+        ("b10_r_main_call", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn main() { if role(\"Eq\") is Some(r) { println(\"{r}\") } }\n", "refused", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

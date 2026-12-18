@@ -8,7 +8,7 @@ import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field}
-import self.og_types.{shape, field_path, index_path, variant_path}
+import self.og_types.{shape, scoped_shape, scoped_kind, field_path, index_path, variant_path}
 import self.og_facts.{clone_value}
 
 /// The value of shape `t` that a fresh part holds before it is written.
@@ -60,6 +60,19 @@ fn literal_part(b: Body, e: Id[Expr]) -> bool {
 
 /// The value of `e` if it is `literal_only`; None otherwise.
 pub fn literal_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64]?, String] {
+    valued(g, src, b, e, false)
+}
+
+/// The value of a scoped `e` if it is `literal_only`, in the shape a
+/// scoped result has (og_types.scoped_shape): a text literal that is a
+/// part of a scoped part is static, so its placeholder holds nothing.
+pub fn scoped_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64]?, String] {
+    valued(g, src, b, e, true)
+}
+
+/// `literal_value`; with `views`, parts of scoped types take their
+/// scoped shapes.
+fn valued(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool) -> Result[Tree[i64]?, String] {
     if !literal_only(b, e) {
         return Ok(None)
     }
@@ -76,20 +89,21 @@ pub fn literal_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[T
         .Unit => return Ok(Some(Tree.Unit(0))),
         _ => {},
     }
-    var value = default_value(shape(g, src, x.ty)?)
+    const scoped = views && scoped_kind(g, src, x.ty)
+    var value = default_value(if scoped { scoped_shape(g, src, x.ty)? } else { shape(g, src, x.ty)? })
     match x.kind {
         .Struct(s, fields) => {
             for fe in fields {
                 var path = List[Field].new()
                 field_path(g, s, fe.0, mut path)
-                value = put(value, path[..], part(g, src, b, fe.1)?)
+                value = put(value, path[..], part(g, src, b, fe.1, views, scoped)?)
             }
         },
         .Tuple(parts) => {
             for i in 0..parts.len() {
                 var path = List[Field].new()
                 index_path(i, parts.len(), mut path)
-                value = put(value, path[..], part(g, src, b, parts[i])?)
+                value = put(value, path[..], part(g, src, b, parts[i], views, scoped)?)
             }
         },
         .Variant(en, v, fields) => {
@@ -99,7 +113,7 @@ pub fn literal_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[T
             for fe in fields {
                 var path = List[Field].new()
                 variant_path(g, en, v, fe.0, mut path)
-                value = put(value, path[..], part(g, src, b, fe.1)?)
+                value = put(value, path[..], part(g, src, b, fe.1, views, scoped)?)
             }
         },
         _ => {},
@@ -128,12 +142,13 @@ pub fn put(t: Tree[i64], path: [Field], take v: Tree[i64]) -> Tree[i64] {
     }
 }
 
-fn part(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64], String] {
+/// Part `e` of a literal; `scoped`: of a scoped one.
+fn part(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool, scoped: bool) -> Result[Tree[i64], String] {
     ref x = b.exprs.get(e)
     if x.kind is .Str(_) {
-        return Ok(Tree.Int(0))
+        return Ok(if scoped { Tree.Unit(0) } else { Tree.Int(0) })
     }
-    match literal_value(g, src, b, e)? {
+    match valued(g, src, b, e, views)? {
         Some(v) => Ok(v),
         None => Err("a literal".to_string()),
     }

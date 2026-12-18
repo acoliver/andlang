@@ -204,6 +204,13 @@ Two obligations stay with the MIR builder as translation premises, and
 - **Caller:** the view parts of a scoped value are read only through the
   binding's grant and never stored as leaves of the bound local.
 
+The pilot's callee side (`oc_hand`) declares a scoped result with a unit
+placeholder for each view part (`og_types.scoped_shape`) and hands only
+values built of literals, whose view parts are static text, so the callee
+premise holds without tracking where views come from. Any other scoped
+value, one handed past a `defer` or under a held loan, and every caller of
+a scoped function are refused until the caller side is built.
+
 Current limits are conservative:
 
 - The binding's grant goes through the first origin only.

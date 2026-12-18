@@ -1,0 +1,86 @@
+// Scoped results in the ownership MIR (oc_build): a function returning
+// an owned value that keeps shared loans on its origins (og_types
+// mir_result, Returns.Scoped) hands it to its caller (CallGraph `Hand`,
+// formal/theories/GraphHandoff.v). The handed value is checked against
+// the declared shape and its cleanup runs with the origins frozen, as
+// for a returned view, so the function's own block declares nothing
+// (oc_state.reset) and every other region is left before the value is
+// handed (oc_view.leave_body).
+//
+// Only a value whose view parts are all text literals is handed yet: it
+// views nothing a caller lent, and its skeleton (variant tags, literal
+// integers, a unit placeholder for each view part) is a literal. A view
+// part of a parameter, a computed part, a call's result, or a value
+// handed past a `defer` or while a loan is held is refused. A caller of
+// a function returning a scoped value is refused as well (`owned_call`).
+
+import self.ir.{Expr}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_types.{signature, scoped_kind}
+import self.og_values.{scoped_value}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add}
+import self.oc_view.{leave_body}
+import self.oc_leaf.{viewing}
+
+/// Whether function `i` returns a scoped value (og_types.mir_result).
+pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
+    if signature(g, src, i) is Ok(d) {
+        return d.returns is .Scoped(_, _)
+    }
+    false
+}
+
+/// Whether a value of type `t` the function being built returns is
+/// handed: the function returns a scoped value (its body is wrapped in a
+/// block of its own, oc_state.reset) and `t` is not `Never`.
+pub fn handing(g: Globals, cx: Cx, t: Ty) -> bool {
+    cx.base == 2 && !viewing(g, g.sigs[cx.i].ret) && !(t is .Never)
+}
+
+/// A call of function `callee` whose result is owned. A scoped result
+/// would have to be bound to a local that keeps its origins lent
+/// (GraphHandoff.scoped_cont11), which is not built yet; any other
+/// result that borrows is refused too.
+pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String] {
+    if returns_scoped(g, src, callee) {
+        return Err("oc: a scoped call result (not yet)".to_string())
+    }
+    if g.is_scoped_in(src, g.sigs[callee].ret) {
+        return Err("oc: a call whose result borrows (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// Function body `b` calls no function returning a scoped value. Such a
+/// call is refused before anything in the body is shaped, so the reason
+/// names it rather than the value's type (`owned_call` guards each call
+/// built as well).
+pub fn scoped_calls(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+    for (_, x) in b.exprs {
+        if x.kind is .Call(f, _) {
+            if scoped_kind(g, src, g.sigs[f as usize].ret) && returns_scoped(g, src, f as usize) {
+                return Err("oc: a scoped call result (not yet)".to_string())
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The scoped value `e` the function returns, handed to its caller.
+pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    if !cx.defers.is_empty() {
+        return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
+    }
+    if !cx.open.is_empty() {
+        return Err("oc: a scoped result returned while a loan is held (not yet)".to_string())
+    }
+    const v = match scoped_value(g, src, b, e)? {
+        Some(v) => v,
+        None => return Err("oc: a scoped result other than a literal of static text (not yet)".to_string()),
+    }
+    leave_body(mut cx)?
+    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))
+}

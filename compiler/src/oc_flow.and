@@ -23,6 +23,7 @@ import self.oc_cond.{chained, if_chain, chain_value, branch_on}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
 import self.oc_defer.{run, leave_loop}
+import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
 
 /// Whether `e` is control flow this module lowers.
@@ -131,7 +132,8 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
     if cx.bodies > 0 {
         return Err("oc: a `return` in a closure (not yet)".to_string())
     }
-    if cx.defers.is_empty() {
+    // A scoped value is not handed past a defer (oc_hand.hand refuses).
+    if cx.defers.is_empty() || (v is Some(_) && handing(g, cx, b.exprs.get(v.unwrap()).ty)) {
         return match v {
             Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
             None => unit_to(mut cx, Dest.Return),
@@ -214,6 +216,9 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
 fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
     if dest is .Name(_) {
         return Err("oc: a view computed by a block with a `defer` (not yet)".to_string())
+    }
+    if dest is .Return && tail is Some(t) && handing(g, cx, b.exprs.get(t).ty) {
+        return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
     }
     match tail {
         Some(t) => {

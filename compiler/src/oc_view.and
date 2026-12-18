@@ -36,6 +36,7 @@ import self.oc_var.{bind_leaf, touch_all}
 import self.oc_slice.{slice_inert, sliceable, bounds}
 import self.og_types.{shape, signature}
 import self.og_views_ok.{first_selector}
+import self.oc_hand.{handing, hand}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -375,7 +376,11 @@ fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
 
 /// The `str` value `e` a function returns: a view of part `fs` of
 /// parameter `n`, lent shared by the caller (CallGraph `ReturnView`).
+/// Or, in a function returning a scoped value, the value handed.
 pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    if handing(g, cx, b.exprs.get(e).ty) {
+        return hand(g, src, b, mut cx, e)
+    }
     give_text(g, src, b, mut cx, untrimmed(b, e))
 }
 
@@ -448,12 +453,19 @@ fn return_view(mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String]
     if !cx.defers.is_empty() {
         return Err("oc: a view returned with a `defer` registered (not yet)".to_string())
     }
+    leave_body(mut cx)?
+    add(mut cx, Op.ReturnView(n, take fs))
+}
+
+/// Leaves every region down to the function's own block, on this edge
+/// only (return_view; oc_hand.hand).
+pub fn leave_body(mut cx: Cx) -> Result[(), String] {
     for _ in 1..cx.scopes.len() {
         const next = label(mut cx)
         add(mut cx, Op.Fall(next))?
         synth(mut cx, Op.Label(next))
     }
-    add(mut cx, Op.ReturnView(n, take fs))
+    Ok(())
 }
 
 /// A name for `base[lo..hi]` with computed bounds. A name base is a

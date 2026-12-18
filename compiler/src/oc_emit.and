@@ -15,6 +15,7 @@ import self.og_values.{default_value}
 import self.og_trust.{trusted_fns, library_closed}
 import self.og_lower.{Lowered, included}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
+import self.oc_hand.{scoped_calls}
 import self.oc_build.{Cx, build_fn}
 import self.oc_live.{flow_ok}
 
@@ -86,12 +87,15 @@ pub fn stand_ins(mut cx: Cx, mut functions: List[(Descriptor, usize)], mut code:
             functions.push((take d, at))
             continue
         }
-        const value = match d.returns {
-            .Owned(t) => default_value(t),
-            _ => Tree.Unit(0),
+        // A scoped result is handed: an owned value of its declared shape,
+        // its view parts placeholders (the library-view premise).
+        const (value, sink) = match d.returns {
+            .Owned(t) => (default_value(t), Sink.Give),
+            .Scoped(t, _) => (default_value(t), Sink.Hand),
+            _ => (Tree.Unit(0), Sink.Give),
         }
         functions.push((take d, at))
-        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), sink))
     }
 }
 
@@ -118,6 +122,7 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
 pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+    scoped_calls(g, src, b)?
     var d = described(g, src, cx.i, b, true)?
     // As its callers require (oc_build.view_call).
     if !selectable(d) {
@@ -152,7 +157,7 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
     }
     const text = mir_text(g, src, m)
     dump.push_str(text.as_str())
-    const entry = emit_fn(m, base, mut code, mut recv)?
+    const entry = emit_fn(m, base, d.returns is .Scoped(_, _), mut code, mut recv)?
     Ok((take d, entry))
 }
 
@@ -160,7 +165,8 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
 /// declares its temporaries. Labels are placed first, from the number of
 /// nodes each operation emits, so every jump is known when emitted. A
 /// loop's region names, for its breaks, its unit slot and exit (`recv`).
-fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
+/// `hand`: the function returns a scoped value, which it hands.
+fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
     const entry = code.len()
     code.push(Node.Open(Boundary.Block, entry + 1))
     // Every path must stay among the function's own nodes: the validator
@@ -183,7 +189,7 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
     var open = List[usize].new()
     // Regions inside holds and returned views are balanced by flow_ok.
     for op in m.ops {
-        emit_op(op, base, labels[..], mut open, mut code, mut recv)?
+        emit_op(op, base, hand, labels[..], mut open, mut code, mut recv)?
     }
     if !open.is_empty() {
         return Err("oc: a hold open at the end of a function".to_string())
@@ -199,7 +205,7 @@ fn node_count(op: Op) -> usize {
     }
 }
 
-fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
+fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
         .Label(_) => {},
@@ -242,7 +248,8 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
             const sink = match d {
                 .Discard => Sink.Ignore(next),
                 .To(a) | .Init(a) => Sink.Store(shifted(a, open[..])?, next),
-                .Return => Sink.Give,
+                .Return if hand && !open.is_empty() => return Err("oc: a scoped value handed while a loan is held".to_string()),
+                .Return => if hand { Sink.Hand } else { Sink.Give },
                 .Name(_) => return Err("oc: a view stored".to_string()),
                 .View(_) => Sink.BindView(next),
             }

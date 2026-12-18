@@ -59,7 +59,7 @@ fn each_fate_is_reported() {
     assert!(ranged[1] == "refused" && ranged[3].contains("this kind of pattern"), "{text}");
     for name in ["opt", "uses_opt"] {
         let r = row(name, "normal");
-        assert!(r[1] == "refused" && r[3].contains("which is scoped"), "{name}: {text}");
+        assert!(r[1] == "refused" && r[3].contains("scoped"), "{name}: {text}");
     }
     for name in ["calls_refused", "main"] {
         let r = row(name, "normal");

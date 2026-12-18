@@ -25,7 +25,7 @@ import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, O
 import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
 import self.og_scoped.{str_scoped, views_kept}
-import self.og_views_ok.{selectable, origin_indices}
+import self.og_views_ok.{selectable, origin_indices, valid_originb}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -320,6 +320,7 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
     var d = Descriptor { params, returns: mir_result(g, src, sig.ret, method)?, locals: List.new() }
     leaf_result(g, i, mut d)
+    scoped_origins(g, src, sig.ret, d)?
     Ok(d)
 }
 
@@ -464,6 +465,7 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
     var d = Descriptor { params, returns, locals }
     if mir {
         leaf_result(g, i, mut d)
+        scoped_origins(g, src, sig.ret, d)?
     }
     Ok(d)
 }
@@ -575,7 +577,83 @@ pub fn mir_result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Retur
             return Ok(Returns.View(Mode.Exclusive, shape(g, src, inner)?, Origins.Default(method)))
         }
     }
+    // A scoped aggregate is owned but keeps shared loans on its origins:
+    // its view parts are placeholders (scoped_shape).
+    if (t is .Struct(_) || t is .Tuple(_) || t is .Enum(_)) && scoped_kind(g, src, t) {
+        return Ok(Returns.Scoped(scoped_shape(g, src, t)?, Origins.Default(method)))
+    }
     result(g, src, t, method)
+}
+
+/// A scoped result is kept only where a caller's binding can lock it
+/// through a first origin it may borrow (og_views_ok.selectable, as
+/// GraphHandoff.scoped_cont11 needs); otherwise it is refused as before.
+fn scoped_origins(g: Globals, src: Sources, t: Ty, d: Descriptor) -> Result[(), String] {
+    if d.returns is .Scoped(_, _) && !(valid_originb(d.params[..], d.returns) && selectable(d)) {
+        return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+    }
+    Ok(())
+}
+
+/// Whether a value of type `t` holds borrows, as the source counts it
+/// (shape_in, enum_shape refuse such a value).
+pub fn scoped_kind(g: Globals, src: Sources, t: Ty) -> bool {
+    g.is_scoped_in(src, t) || g.bw_scoped(src, t)
+}
+
+/// The shape of a scoped value of type `t` returned to a caller
+/// (Returns.Scoped): `shape`, but each `str`, slice or shared `ref` part
+/// of a scoped part is a unit placeholder. The caller's binding keeps
+/// what those parts view lent through the result's origins, so the graph
+/// need not follow them; the owned parts keep their shapes.
+pub fn scoped_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    var seen = List[Ty].new()
+    scoped_in(g, src, t, mut seen)
+}
+
+fn scoped_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    if !scoped_kind(g, src, t) {
+        return shape_in(g, src, t, mut seen)
+    }
+    match t {
+        .Str | .Slice(_) => Ok(Tree.Unit(())),
+        .Ref(r) => if g.tables.refs[r as usize].1 { Err("a scoped value with a `mut ref` part".to_string()) } else { Ok(Tree.Unit(())) },
+        .Struct(s) => {
+            if g.list_elem(t) is Some(_) || g.structs[s as usize].drop_fn is Some(_) {
+                return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
+            }
+            var fs = List[Tree[()]].new()
+            for f in g.structs[s as usize].fields {
+                fs.push(scoped_in(g, src, f.ty, mut seen)?)
+            }
+            Ok(nest(take fs))
+        },
+        .Tuple(id) => {
+            var parts = List[Tree[()]].new()
+            for e in g.tables.tuples[id as usize] {
+                parts.push(scoped_in(g, src, e, mut seen)?)
+            }
+            Ok(nest(take parts))
+        },
+        .Enum(e) => scoped_enum(g, src, t, e, mut seen),
+        _ => Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string()),
+    }
+}
+
+/// `scoped_in` of enum `e`: its tag and the payloads of all its variants.
+fn scoped_enum(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> Result[Tree[()], String] {
+    if g.enums[e as usize].drop_fn is Some(_) {
+        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+    }
+    var payloads = List[Tree[()]].new()
+    for v in g.enums[e as usize].variants {
+        var fs = List[Tree[()]].new()
+        for x in v.fields {
+            fs.push(scoped_in(g, src, x.ty, mut seen)?)
+        }
+        payloads.push(nest(take fs))
+    }
+    Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take payloads))))
 }
 
 pub fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
