@@ -1,0 +1,90 @@
+// Library iteration in the ownership MIR (oc_flow): a shared `for` over a
+// place through the iteration protocol (check_protofact) is built as a
+// loop over the place's elements (oc_each.elements). The iterator and
+// its `next` call are never built: a stand-in reads the source each
+// iteration, the source is held shared for the whole loop and a `ref`
+// item is a view of all of it (oc_each.item_view). Both functions must be ones the ownership graph may stand
+// in for (og_trust), so neither runs code of the program.
+
+import self.ir.{Expr, copy_place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.oc_build.{Cx}
+import self.oc_each.{elements, referenced}
+
+/// The recorded protocol loop whose block is `e`.
+pub fn protocol_loop(b: Body, e: Id[Expr]) -> usize? {
+    for i in 0..b.protocol_fors.len() {
+        if b.protocol_fors[i].block.index() == e.index() {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// The iterator and `next` calls of recorded protocol loops: none is built.
+pub fn protocol_calls(b: Body, mut out: List[usize]) {
+    for f in b.protocol_fors {
+        out.push(f.init.index())
+        out.push(f.next.index())
+    }
+}
+
+/// Protocol loop `k` of `b`.
+pub fn protocol(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Result[(), String] {
+    ref f = b.protocol_fors[k]
+    // The calls name their instances once the body is finished.
+    if !trusted_call(b, cx, f.init) || !trusted_call(b, cx, f.next) {
+        return Err("oc: an untrusted library iterator".to_string())
+    }
+    if f.binds is Some(d) {
+        const v = bound_ref(b, d)?
+        return referenced(g, src, b, mut cx, f.id, v, copy_place(f.source), f.body)
+    }
+    if b.locals[f.item as usize].ty is .Ref(_) {
+        return referenced(g, src, b, mut cx, f.id, f.item, copy_place(f.source), f.body)
+    }
+    elements(g, src, b, mut cx, f.id, None, f.item, copy_place(f.source), f.body)
+}
+
+/// Whether `e` destructures the item of a recorded protocol loop: its
+/// name is bound by the loop itself (`protocol`), and the item never is.
+pub fn protocol_binds(b: Body, e: Id[Expr]) -> bool {
+    for f in b.protocol_fors {
+        if f.binds is Some(d) && d.index() == e.index() {
+            return true
+        }
+    }
+    false
+}
+
+/// The one name item destructuring `d` binds, a `ref`; every other part
+/// is a wildcard.
+fn bound_ref(b: Body, d: Id[Expr]) -> Result[u32, String] {
+    ref x = b.exprs.get(d)
+    var bound: u32? = None
+    if x.kind is .Is(_, .Tuple(ps), _) {
+        for p in ps {
+            match p {
+                .Wild => {},
+                .Bind(v, None) if bound is None && b.locals[v as usize].ty is .Ref(_) => {
+                    bound = Some(v)
+                },
+                _ => return Err("oc: a library iterator item pattern (not yet)".to_string()),
+            }
+        }
+    }
+    match bound {
+        Some(v) => Ok(v),
+        None => Err("oc: a library iterator item pattern (not yet)".to_string()),
+    }
+}
+
+/// Whether `e` calls a function the graph may stand in for (og_trust).
+fn trusted_call(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, _) => cx.trusted[f as usize],
+        _ => false,
+    }
+}

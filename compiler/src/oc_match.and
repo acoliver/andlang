@@ -41,6 +41,7 @@ import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
+import self.oc_proto.{protocol_binds}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -225,6 +226,7 @@ pub fn destructures(b: Body, e: Id[Expr]) -> bool {
 pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     match x.kind {
+        .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
         .Is(s, pat, moves) => {
             // Under a returned view's loan a local is declared where its
             // region begins (oc_build.stmt), which `commit` does not do.

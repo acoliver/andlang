@@ -36,6 +36,7 @@ import self.oc_build.{Cx, add, deliver, owner}
 import self.oc_view.{leave_body}
 import self.oc_leaf.{viewing}
 import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init}
+import self.oc_proto.{protocol_calls}
 
 /// Whether function `i` returns a scoped value (og_types.mir_result).
 pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
@@ -74,6 +75,7 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
 /// setting a fixed scoped struct local is allowed too (oc_fixlocal).
 pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), String] {
     var scrutinees = fixed_inits(g, src, b, cx)?
+    protocol_calls(b, mut scrutinees)
     for (_, x) in b.exprs {
         match x.kind {
             .Match(s, _, false) | .Is(s, _, false) => scrutinees.push(s.index()),

@@ -953,3 +953,36 @@ fn batch_twentyeight_rules() {
         assert_eq!(census_fate(name, source, func), fate, "{name}: census");
     }
 }
+
+/// Library iteration (oc_proto): a shared `for` over a place through the
+/// iteration protocol, with a library iterator and `next`
+/// (check_protofact), is a loop over the source. The iterator is never
+/// built; an owned source is lent shared for the whole loop, and a `ref`
+/// item, alone or the one name of a tuple pattern of wildcards, is a view
+/// of all of the source as one leaf, held until the item's last use. A
+/// write to the source in the body is rejected, which the source checker
+/// accepts (#217), and so are a write to it under a loop over the item
+/// (or an item of the item) and a `mut` lend of it beside the item in one
+/// call. An item stored past the loop is refused (a scoped `Option`). A
+/// user `Iterator`, or a program's own type with a library `Iterable`
+/// impl (even one named `Arena`), records no fact and is unchanged.
+#[test]
+fn batch_twentynine_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b29_t_arena_param_sum", "fn f(a: Arena[i64]) -> i64 { var s = 0; for (_, x) in a { s += x } s }\nfn main() { var a = Arena[i64].new(); const _ = a.add(3); println(\"{f(a)}\") }\n", "true", "valid", true),
+        ("b29_t_map_keys_local", "fn f() -> usize { var m = Map[u32, u32].new(); m.insert(1, 2); var s = 0usize; for k in m.keys() { s += k as usize } s }\nfn main() { println(\"{f()}\") }\n", "true", "valid", true),
+        ("b29_f_arena_add_in_loop", "fn f() -> i64 { var a = Arena[i64].new(); const _ = a.add(1); var s = 0; for (_, x) in a { s += x; const _ = a.add(2) } s }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
+        ("b29_f_map_insert_in_keys", "fn f() -> usize { var m = Map[u32, u32].new(); m.insert(1, 2); var s = 0usize; for k in m.keys() { s += k as usize; m.insert(3, 4) } s }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
+        ("b29_r_item_stored_outside", "fn f() -> i64 { var a = Arena[i64].new(); const _ = a.add(1); var last: ref i64? = None; for (_, x) in a { last = Some(x) } a = Arena[i64].new(); if last is Some(v) { v } else { 0 } }\nfn main() { println(\"{f()}\") }\n", "refused", "refused", false),
+        ("b29_f_item_loop_write", "fn f() -> i64 { var o = Arena[List[i64]].new(); var l = List[i64].new(); l.push(1); l.push(2); const _ = o.add(take l); var s = 0; for (_, inner) in o { for x in inner { s += x; if s == 1 { o = Arena[List[i64]].new() } } return s } s }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", false),
+        ("b29_f_item_protocol_loop_write", "fn f() -> i64 { var o = Arena[Arena[i64]].new(); var l = Arena[i64].new(); const _ = l.add(1000); const _ = o.add(take l); var s = 0; for (_, inner) in o { for (_, x) in inner { s += x; if x == 1000 { o = Arena[Arena[i64]].new() } } return s } s }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
+        ("b29_f_item_beside_mut_source", "fn g(s: String, mut a: Arena[String]) -> String { a = Arena[String].new(); s.clone() }\nfn f() -> String { var a = Arena[String].new(); const _ = a.add(\"x\".to_string()); for (_, x) in a { return g(x, mut a) } String.new() }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
+        ("b29_t_user_arena", "struct Arena { n: u32 }\nstruct It { n: u32 }\nimpl Iterator for It { type Item = u32\n    fn next(mut self) -> u32? { if self.n == 0 { None } else { self.n -= 1; Some(self.n) } } }\nimpl Iterable for Arena { type Item = u32\n    type Iter = It\n    fn iter(self) -> It { It { n: self.n } } }\nfn f() -> u32 { var a = Arena { n: 3 }; var s = 0u32; for x in a { s += x } s }\nfn main() { println(\"{f()}\") }\n", "true", "valid", true),
+        ("b29_t_user_iterator", "struct C { n: u32 }\nimpl Iterator for C { type Item = u32\n    fn next(mut self) -> u32? { if self.n == 0 { None } else { self.n -= 1; Some(self.n) } } }\nfn f() -> u32 { var c = C { n: 3 }; var s = 0u32; for x in c { s += x } s }\nfn main() { println(\"{f()}\") }\n", "true", "valid", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "f"), fate, "{name}: census");
+    }
+}

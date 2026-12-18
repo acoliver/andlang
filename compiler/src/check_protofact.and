@@ -1,0 +1,150 @@
+// The fact the ownership MIR (oc_proto) uses for a `for` through the
+// iteration protocol (check_proto): a shared loop over a place whose
+// iterator and `next` are library functions, binding a name or a tuple
+// of names and wildcards. Executable lowering ignores it.
+
+import self.ast.{Pat as AstPat, ParamMode}
+import self.ir.{Expr, ExprKind, Stmt, Pat, CallArg, ProtocolFor, Block}
+import self.globals.{Globals, Sources}
+import self.types.{Ty}
+import self.core_place.{place_in}
+
+/// Whether `p` binds a name, or a tuple of names and wildcards.
+pub fn simple_item(src: Sources, file: u32, p: Id[AstPat]) -> bool {
+    ref pats = src.files[file as usize].pats
+    match pats.get(p) {
+        .Bind(_, false, None, _) => true,
+        .Tuple(ps, _) => {
+            for q in ps {
+                match pats.get(q) {
+                    .Bind(_, false, None, _) | .Wild(_) => {},
+                    _ => return false,
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+impl Globals {
+    /// Record loop block `e` (check_proto.protocol_body) when its mode is
+    /// shared, its item pattern simple, and its iterator a library call
+    /// on a place.
+    pub fn protocol_fact(mut self, src: Sources, mode: ParamMode, enumerate: bool, pat: Id[AstPat], e: Id[Expr]) {
+        if !(mode is .Borrow) || enumerate || !simple_item(src, self.body.file, pat) {
+            return
+        }
+        ref x = self.body.exprs.get(e)
+        const blk = match x.kind {
+            .Block(k) => k,
+            _ => return,
+        }
+        ref bk = self.body.blocks.get(blk)
+        if bk.stmts.len() != 1 {
+            return
+        }
+        const (it, init) = match bk.stmts[0] {
+            .Let(it, Some(i)) => (it, i),
+            _ => return,
+        }
+        const lp = match bk.tail {
+            Some(t) => t,
+            None => return,
+        }
+        const fact = match self.protocol_parts(e, it, init, lp) {
+            Some(f) => f,
+            None => return,
+        }
+        const library = match src_of(self.body.exprs.get(init).kind) {
+            Some(a) => self.library_type(self.body.exprs.get(a).ty),
+            None => false,
+        }
+        if library && self.is_std(self.fns[fact.init_fn as usize].decl.file) && self.is_std(self.fns[fact.next_fn as usize].decl.file) {
+            self.body.protocol_fors.push(take fact)
+        }
+    }
+
+    fn protocol_parts(self, e: Id[Expr], iter: u32, init: Id[Expr], lp: Id[Expr]) -> ProtocolFor? {
+        ref xi = self.body.exprs.get(init)
+        const (init_fn, source) = match xi.kind {
+            .Call(f, args) | .GenericCall(f, _, args) if args.len() == 1 => match args[0] {
+                .Borrow(a) => (f, place_in(self.body, a)?),
+                _ => return None,
+            },
+            _ => return None,
+        }
+        ref xl = self.body.exprs.get(lp)
+        const (id, lb) = match xl.kind {
+            .Loop(id, lb) => (id, lb),
+            _ => return None,
+        }
+        ref lbk = self.body.blocks.get(lb)
+        const m = lbk.tail?
+        ref xm = self.body.exprs.get(m)
+        const (next, item, ab) = match xm.kind {
+            .Match(n, arms, false) if arms.len() == 2 => (n, arm_item(arms[0].pat)?, arms[0].body),
+            _ => return None,
+        }
+        ref xn = self.body.exprs.get(next)
+        const next_fn = match xn.kind {
+            .Call(f, _) | .GenericCall(f, _, _) => f,
+            _ => return None,
+        }
+        ref xb = self.body.exprs.get(ab)
+        const body = match xb.kind {
+            .Block(k) => k,
+            _ => return None,
+        }
+        const binds = self.item_binds(item, body)
+        Some(ProtocolFor { block: e, iter, id, init, init_fn, next, next_fn, item, binds, body, source })
+    }
+
+    /// Whether `t`, through `ref`s, is a type the library declares: a
+    /// program's own type with a library `Iterable` impl records no fact.
+    fn library_type(self, t: Ty) -> bool {
+        match t {
+            .Ref(r) => self.library_type(self.tables.refs[r as usize].0),
+            .Struct(s) => self.is_std(self.structs[s as usize].decl.file),
+            _ => false,
+        }
+    }
+
+    /// The statement of block `body` destructuring loop item `item`.
+    fn item_binds(self, item: u32, body: Id[Block]) -> Id[Expr]? {
+        ref bk = self.body.blocks.get(body)
+        const d = match bk.stmts.first() {
+            Some(.Expr(d)) => d,
+            _ => return None,
+        }
+        ref xd = self.body.exprs.get(d)
+        const s = match xd.kind {
+            .Is(s, _, _) => s,
+            _ => return None,
+        }
+        ref xs = self.body.exprs.get(s)
+        if xs.kind is .Local(u) && u == item { Some(d) } else { None }
+    }
+}
+
+/// The argument the iterator call `k` borrows.
+fn src_of(k: ExprKind) -> Id[Expr]? {
+    match k {
+        .Call(_, args) | .GenericCall(_, _, args) if args.len() == 1 => match args[0] {
+            .Borrow(a) => Some(a),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The local the `Some(item)` arm binds.
+fn arm_item(p: Pat) -> u32? {
+    match p {
+        .Variant(_, _, fields) if fields.len() == 1 => match fields[0] {
+            (0, .Bind(v, None)) => Some(v),
+            _ => None,
+        },
+        _ => None,
+    }
+}

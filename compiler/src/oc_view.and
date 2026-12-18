@@ -212,16 +212,38 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
             }
         }
     }
+    bind_view(mut cx, u, take rv, leaf_view(g, src, b, e))
+}
+
+/// Binds name `u` to the view `rv` returns, held as a new loan (as a
+/// collapsed leaf if `leaf`, oc_leaf) until its last use (end_views).
+pub fn bind_view(mut cx: Cx, u: usize, take rv: Rv, leaf: bool) -> Result[(), String] {
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?
     cx.open.push(h)
-    if leaf_view(g, src, b, e) {
+    if leaf {
         cx.leafy.push(h)
     }
     cx.views.push((h, u as! u32))
     note(mut cx, u, Origin.Grant(h))
     Ok(())
+}
+
+/// Ends name `u`'s view if it is still held, at the end of the region it
+/// was bound in; only a path that falls out of the region releases it.
+pub fn end_view(mut cx: Cx, u: usize) -> Result[(), String] {
+    if cx.views.is_empty() || cx.views[cx.views.len() - 1].1 as usize != u {
+        return Ok(())
+    }
+    const (h, _) = cx.views.remove(cx.views.len() - 1)
+    for k in 0..cx.open.len() {
+        if cx.open[k] == h {
+            const _ = cx.open.remove(k)
+            break
+        }
+    }
+    if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
 }
 
 /// Whether argument `k` of call `e` cannot hold what its `ref` result

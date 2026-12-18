@@ -5,7 +5,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy, FloatTy}
-import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind, Stmt, ClauseCheck}
+import self.ir.{Expr, ExprKind, Pat, Block, Local, LocalKind, Stmt, ClauseCheck, ProtocolFor}
 import self.globals.{Globals, Sources}
 import self.check_user_methods.{same_mode}
 import self.check_purity.{Purity}
@@ -104,6 +104,8 @@ pub struct Body {
     /// (`p.add(p.size())`): the receiver is borrowed two-phase, reserved
     /// while the other arguments are evaluated (unlike `Pad.add(mut p, …)`).
     pub two_phase: List[Id[Expr]]
+    /// Shared `for` loops over a place through library iteration.
+    pub protocol_fors: List[ProtocolFor]
     /// Checked consuming method receivers, keyed by their moved place and span.
     pub receiver_moves: List[(u32, List[u32], Span, String)]
 }
@@ -163,6 +165,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         huge_literals: List.new(),
         unmarked_takes: List.new(),
         two_phase: List.new(),
+        protocol_fors: List.new(),
         receiver_moves: List.new(),
     }
 }

@@ -22,6 +22,7 @@ import self.oc_match.{match_expr, if_is, binds}
 import self.oc_cond.{chained, if_chain, chain_value, branch_on}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
+import self.oc_proto.{protocol_loop, protocol}
 import self.oc_bind.{bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
@@ -100,6 +101,10 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
     }
     match x.kind {
         .Block(blk) => {
+            if protocol_loop(b, e) is Some(k) {
+                protocol(g, src, b, mut cx, k)?
+                return unit_to(mut cx, take dest)
+            }
             const after = label(mut cx)
             region(g, src, b, mut cx, blk, take dest, after)?
             synth(mut cx, Op.Label(after))

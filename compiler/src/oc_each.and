@@ -20,9 +20,9 @@ import self.core_place.{place_in}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
+import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Mode, Origins}
 import self.og_types.{shape, text_array}
-import self.og_facts.{clone_access}
+import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, Loop, temp, owner, stand, place_access, open_scope, close_scope, add, synth}
 import self.oc_flow.{label, contents}
@@ -30,7 +30,9 @@ import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_args.{viewed, text_slot}
-import self.oc_view.{names, touch, fixed, element_name}
+import self.oc_view.{names, touch, fixed, element_name, bind_view, end_view}
+import self.oc_elem.{collapsed}
+import self.oc_leaf.{leafy}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
@@ -95,6 +97,11 @@ enum Binding {
     Alias(bool),
     Scalar,
     Text,
+    /// A protocol loop's `ref` item (oc_proto): each iteration, a view of
+    /// the whole source a stand-in for `next` returns, declared as one
+    /// leaf of it (oc_leaf), so every read through the item reads the
+    /// source (`referenced`).
+    View,
 }
 
 /// Evaluate the source once, outside the loop. Only a shared parameter
@@ -173,7 +180,7 @@ fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
     None
 }
 
-fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
+pub fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
     // A watch can name only an owner. Evaluate indices once before the
     // head, then borrow the enclosing leaf so every back edge stays
     // inside the child, even when the selected list is a field of an element.
@@ -194,27 +201,14 @@ fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
 
 fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, take list: Access, take sh: Tree[()], binding: Binding, body: Id[Block]) -> Result[(), String] {
     var ps = List[(Passing, Tree[()])].new()
+    const sh0 = clone_ty(sh)
     ps.push((Passing.ByBorrow, sh))
     const next = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
     const u = v as usize
     if !(b.locals[u].kind is .Ref(false) || b.locals[u].kind is .Const) {
         return Err("oc: a `for` binding other than a shared one (not yet)".to_string())
     }
-    // A character or byte is independent of the iterator. Only another
-    // visit to the head keeps its backing storage borrowed.
-    var iterator: usize? = None
-    if binding is .Scalar && list is .Owner(_) {
-        const n = cx.names
-        cx.names += 1
-        add(mut cx, Op.Watch(n, clone_access(list)))?
-        iterator = Some(n)
-    }
-    if binding is .Alias(watch) {
-        if watch {
-            add(mut cx, Op.Watch(u, clone_access(list)))?
-        }
-        cx.aliases[u] = Some((clone_access(list), true))
-    }
+    const iterator = watch_source(mut cx, u, list, binding)?
     const exit = label(mut cx)
     const run = label(mut cx)
     const leave = label(mut cx)
@@ -236,6 +230,9 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     if binding is .Scalar {
         element(mut cx, u, next, list)?
     }
+    if binding is .View {
+        item_view(mut cx, u, take sh0, list)?
+    }
     if idx is Some(i) {
         element(mut cx, i as usize, next, list)?
     }
@@ -243,12 +240,66 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
+    if binding is .View {
+        end_view(mut cx, u)?
+    }
     synth(mut cx, Op.Again(head))
     synth(mut cx, Op.Label(leave))
     synth(mut cx, Op.Fall(exit))
     close_scope(mut cx)
     synth(mut cx, Op.Label(exit))
     Ok(())
+}
+
+/// Before the loop, what watches the source: the iterator's own name
+/// for a character or byte, which is independent of it (only another
+/// visit to the head keeps its backing storage borrowed), else binding `u`.
+fn watch_source(mut cx: Cx, u: usize, list: Access, binding: Binding) -> Result[usize?, String] {
+    if binding is .Scalar && list is .Owner(_) {
+        const n = cx.names
+        cx.names += 1
+        add(mut cx, Op.Watch(n, clone_access(list)))?
+        return Ok(Some(n))
+    }
+    if binding is .Alias(true) {
+        add(mut cx, Op.Watch(u, clone_access(list)))?
+    }
+    if binding is .Alias(_) {
+        cx.aliases[u] = Some((clone_access(list), true))
+    }
+    Ok(None)
+}
+
+/// `ref` item `u` of this iteration: a view of the whole source `list`
+/// (of shape `sh`), as one leaf, which a stand-in for `next` returns. It
+/// is held until the item's last use (oc_view.end_views), so the source
+/// cannot change, be lent `mut` or be moved while the item, or a loop
+/// over it, may still read it.
+fn item_view(mut cx: Cx, u: usize, take sh: Tree[()], list: Access) -> Result[(), String] {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, take sh))
+    var from = List[usize].new()
+    from.push(0)
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.View(Mode.Shared, Tree.Int(()), Origins.Named(take from)), locals: List.new() })
+    cx.depths[u] = cx.scopes.len()
+    bind_view(mut cx, u, read(k, list), true)
+}
+
+/// The `ref` item `v` of protocol loop `id` over place `p` (oc_proto).
+/// A source that is itself a collapsed leaf (an outer item) is one leaf.
+/// An owned source is lent shared for the whole loop, as the iterator
+/// borrows it: every item's view, and the head, read it through that loan.
+pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
+    const (list, _, ty) = matched_place(g, src, b, mut cx, p)?
+    const sh = if collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
+    if !(list is .Owner(_)) {
+        return iterate(g, src, b, mut cx, id, None, v, take list, take sh, Binding.View, body)
+    }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Open(Region.Shared(h, take list)))?
+    iterate(g, src, b, mut cx, id, None, v, held(h, List.new()), take sh, Binding.View, body)?
+    add(mut cx, Op.Release(h))
 }
 
 /// A fresh scalar local `u` of this iteration, read from the source.

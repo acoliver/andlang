@@ -118,6 +118,26 @@ pub enum CallArg {
     MutView(Id[Expr], Place, Span),
 }
 
+/// A shared `for` over a place through library iteration (check_proto):
+/// the loop's block `block`, whose iterator local `iter` is set by
+/// `init`, a call of `init_fn` on `source`, and whose loop `id` matches
+/// `next`, a call of `next_fn`, binding `item` and running `body`, whose
+/// first statement `binds`, if any, destructures `item`. The functions
+/// are as checked (a generic one before its instance is chosen).
+pub struct ProtocolFor {
+    pub block: Id[Expr]
+    pub iter: u32
+    pub id: u32
+    pub init: Id[Expr]
+    pub init_fn: u32
+    pub next: Id[Expr]
+    pub next_fn: u32
+    pub item: u32
+    pub binds: Id[Expr]?
+    pub body: Id[Block]
+    pub source: Place
+}
+
 /// What a `for` loop iterates over without the iteration protocol.
 pub enum IterSrc {
     /// The elements of an array or slice place (`mut`; the source span,

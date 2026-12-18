@@ -470,7 +470,7 @@ pub fn text_array(g: Globals, t: Ty) -> bool {
 fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result[Tree[()], String] {
     ref l = b.locals[k]
     const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
-    const binding = if mir { l.pattern || l.kind is .Ref(_) } else { is_view(g, src, b, k as! u32) }
+    const binding = if mir { mir_binding(b, k) } else { is_view(g, src, b, k as! u32) }
     if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) {
         return Ok(Tree.Unit(()))
     }
@@ -480,6 +480,22 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
         return struct_shape(g, src, l.ty)
     }
     shape(g, src, l.ty)
+}
+
+/// Whether local `k` has no slot of its own in the ownership MIR: a
+/// pattern binding, a `ref`, or the iterator of a protocol loop
+/// (oc_proto), which is never built.
+fn mir_binding(b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    if l.pattern || l.kind is .Ref(_) {
+        return true
+    }
+    for f in b.protocol_fors {
+        if f.iter as usize == k {
+            return true
+        }
+    }
+    false
 }
 
 pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Result[Descriptor, String] {

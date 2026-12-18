@@ -59,6 +59,7 @@ import self.check_calls
 import self.check_tuples
 import self.check_for
 import self.check_proto
+import self.check_protofact
 import self.check_contracts
 import self.check_invariants
 import self.check_expect
@@ -223,6 +224,7 @@ import self.oc_view
 import self.oc_live
 import self.oc_match
 import self.oc_each
+import self.oc_proto
 import self.oc_args
 import self.oc_format
 import self.oc_index
