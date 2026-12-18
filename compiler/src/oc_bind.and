@@ -610,12 +610,16 @@ pub fn grant_deref(g: Globals, cx: Cx, base: Access, ty: Ty, p: Place) -> Result
 pub copy enum ArmEnd {
     Join,
     Early(usize, bool),
+    /// As `Early`, but at the arm's end even if it binds nothing: the
+    /// arm uses the held view whose hold it ends (oc_view.arm_view).
+    Late(usize, bool),
 }
 
 /// The binding an arm ended and the holds that ended with it, innermost
 /// first; `left`: whether `Leave`s were emitted, which its `Join` ends.
 pub struct Ended {
-    bind: Binding
+    bind: Binding?
+    view: (usize, u32)?
     holds: List[usize]
     left: bool
 }
@@ -625,6 +629,9 @@ pub struct Ended {
 /// `Release`s, which the join sees too (`unbind`), even where it stops.
 pub fn end_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
     const n = cx.binds.len()
+    if !cx.views.is_empty() && cx.views[cx.views.len() - 1].0 == h {
+        return end_view_in_arm(mut cx, h, last)
+    }
     if n == 0 || cx.binds[n - 1].hold != h || cx.open.is_empty() || cx.open[cx.open.len() - 1] != h || cx.binds[n - 1].scopes != cx.scopes.len() {
         return Err("oc: an arm's end of a scoped binding not innermost (not yet)".to_string())
     }
@@ -640,7 +647,26 @@ pub fn end_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
             cx.ops.push(Op.Release(k))
         }
     }
-    Ok(Ended { bind: x, holds, left })
+    Ok(Ended { bind: Some(x), view: None, holds, left })
+}
+
+/// The end of the innermost held view's hold `h` in an arm, as a
+/// binding's (end_in_arm): the arm's `Join` restores it for the next.
+fn end_view_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
+    if cx.open.is_empty() || cx.open[cx.open.len() - 1] != h {
+        return Err("oc: an arm's end of a held view not innermost (not yet)".to_string())
+    }
+    const v = cx.views.remove(cx.views.len() - 1)
+    const _ = cx.open.remove(cx.open.len() - 1)
+    const left = cx.live && !last
+    if left {
+        add(mut cx, Op.Leave(h))?
+    } else if last {
+        cx.ops.push(Op.Release(h))
+    }
+    var holds = List[usize].new()
+    holds.push(h)
+    Ok(Ended { bind: None, view: Some(v), holds, left })
 }
 
 /// Binding `e` open again, for the next arm, after this one's `Join`.
@@ -654,5 +680,12 @@ pub fn reopen(mut cx: Cx, take e: Ended, after: usize) {
     while !hs.is_empty() {
         cx.open.push(hs.remove(hs.len() - 1))
     }
-    cx.binds.push(take e.bind)
+    const v = e.view
+    match take e.bind {
+        Some(x) => cx.binds.push(take x),
+        None => {},
+    }
+    if v is Some(v) {
+        cx.views.push(v)
+    }
 }

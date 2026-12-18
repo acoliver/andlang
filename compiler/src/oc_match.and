@@ -35,7 +35,7 @@ import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_view.{Origin, is_name, granted, names, statement_of, release_unused, shared_grant, note, copy_origin}
+import self.oc_view.{Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
@@ -113,7 +113,8 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         select(g, src, b, mut cx, s, moves, arms_mode(g, src, b, arms[..]))?
     }
     const after = label(mut cx)
-    const early = early_arms(b, scoped_loan(cx, loan), arms[..])
+    const view = if loan is None { arm_view(b, cx, s) } else { None }
+    const early = early_arms(b, if view is Some((h, _)) { Some(h) } else { scoped_loan(cx, loan) }, arms[..])
     for k in 0..arms.len() {
         ref arm = arms[k]
         const last = k + 1 == arms.len()
@@ -131,10 +132,10 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
             }
             for j in 0..alts.len() {
                 const end = last && j + 1 == alts.len()
-                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(early, end))?
+                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(b, early, view, arm.body, end))?
             }
         } else {
-            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(early, last))?
+            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(b, early, view, arm.body, last))?
         }
         if guard is Some((_, next)) {
             synth(mut cx, Op.Label(next))
@@ -179,8 +180,17 @@ fn scoped_loan(cx: Cx, loan: usize?) -> usize? {
     }
 }
 
-fn arm_end(early: usize?, last: bool) -> ArmEnd {
-    if early is Some(h) { ArmEnd.Early(h, last) } else { ArmEnd.Join }
+/// A held view's hold ends at the end of an arm that uses the view.
+fn arm_end(b: Body, early: usize?, view: (usize, u32)?, body: Id[Expr], last: bool) -> ArmEnd {
+    const h = match early {
+        Some(h) => h,
+        None => return ArmEnd.Join,
+    }
+    const late = match view {
+        Some((_, u)) => uses_name(b, body, u),
+        None => false,
+    }
+    if late { ArmEnd.Late(h, last) } else { ArmEnd.Early(h, last) }
 }
 
 /// One arm of a `match`: its test, unless it is the last, then its region.
@@ -544,11 +554,11 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
 /// out of the arm's region; the last arm falls through to the join.
 fn arm_out(mut cx: Cx, end: ArmEnd, take start: Ended?, after: usize) -> Result[(), String] {
     const (h, last) = match end {
+        .Early(h, last) | .Late(h, last) => (h, last),
         .Join => {
             synth(mut cx, Op.Fall(after))
             return Ok(())
         },
-        .Early(h, last) => (h, last),
     }
     match take start {
         Some(e) => if last {

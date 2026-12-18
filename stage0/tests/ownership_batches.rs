@@ -230,3 +230,25 @@ fn batch_thirtyone_rules() {
         assert_eq!(census_fate(name, source, "f"), fate, "{name}: census");
     }
 }
+
+/// Held views end in the arms of the `match` that mentions them last
+/// (oc_view.arm_view, oc_bind.end_in_arm): an arm that does not use the
+/// view ends its hold at its start (`Leave`, restored by its `Join`), one
+/// that does at its end, and the last arm releases it. A view used after
+/// the statement or declared outside the enclosing loop stays held.
+#[test]
+fn batch_thirtytwo_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b32_t_view_match_arm_returns_add", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        const k = match x.kind {\n            .L(l) => l,\n            _ => return self.add(0),\n        }\n        k\n    }\n}\nfn main() {}\n", "true", "valid", true),
+        ("b32_f_view_if_chain_copy_add_not_yet", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        if x.kind is .F(a, _) && a > 1 {\n            return self.add(a)\n        }\n        0\n    }\n}\nfn main() {}\n", "false", "rejected", true),
+        ("b32_f_view_binding_used_after_add", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        const k = match x.kind {\n            .S(s) => {\n                self.add(0)\n                s.len() as! i64\n            },\n            _ => 0,\n        }\n        k\n    }\n}\nfn main() {}\n", "false", "rejected", true),
+        ("b32_f_view_used_after_match", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        const k = match x.kind {\n            .L(l) => l,\n            _ => self.add(0),\n        }\n        k + x.n\n    }\n}\nfn main() {}\n", "false", "rejected", false),
+        ("b32_r_view_match_in_loop", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        var t = 0\n        for _ in 0..3 {\n            t += match x.kind {\n                .L(l) => l,\n                _ => self.add(0),\n            }\n        }\n        t\n    }\n}\nfn main() {}\n", "refused", "refused", false),
+        ("b32_t_view_if_not_used_after", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        if x.n > 0 {\n            self.add(1)\n        }\n        0\n    }\n}\nfn main() {}\n", "true", "valid", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "P.f"), fate, "{name}: census");
+    }
+}
