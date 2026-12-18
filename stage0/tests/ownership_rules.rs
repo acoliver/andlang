@@ -596,3 +596,27 @@ fn batch_fifteen_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A library instance that runs the program's code (`ne` of a program's
+/// `eq`, `List[K].contains`, `[K]` equality, `List[K].clone`) is a graph
+/// function of the MIR pilot, built and checked as the program's are,
+/// instead of a call outside the graph (oc_emit.oc_included). A write to
+/// a list while a view of it is compared by `!=` is rejected. `List.eq`
+/// and `List.clone` read the list's private `len` field, a place the
+/// graph's list shape lacks, so their programs are rejected for now.
+#[test]
+fn batch_sixteen_rules() {
+    for (name, source, want, checked) in [
+        ("b16_t_differ", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn differ(a: K, b: K) -> bool { a != b }\nfn main() { const _ = { differ(K.A, K.B(1)) }; }\n", "true", true),
+        ("b16_t_contains", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn has(xs: List[K], k: K) -> bool { xs.contains(k) }\nfn main() { const _ = { var xs = List[K].new(); xs.push(K.B(2)); has(xs, K.B(2)) }; }\n", "true", true),
+        ("b16_f_list_eq_std_field", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn same(a: List[K], b: List[K]) -> bool { a == b }\nfn main() { const _ = { same(List[K].new(), List[K].new()) }; }\n", "false", true),
+        ("b16_t_slice_eq", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn same(a: [K], b: [K]) -> bool { a == b }\nfn main() { const _ = { var xs = List[K].new(); xs.push(K.A); same(xs[..], xs[..]) }; }\n", "true", true),
+        ("b16_f_list_clone_std_field", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nimpl Clone for K {\n    fn clone(self) -> K {\n        match self {\n            .A => K.A,\n            .B(x) => K.B(x),\n        }\n    }\n}\nfn dup(xs: List[K]) -> List[K] { xs.clone() }\nfn main() { const _ = { var xs = List[K].new(); xs.push(K.A); dup(xs).len() == 1 }; }\n", "false", true),
+        ("b16_t_view_ne", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn f(xs: List[K]) -> bool { ref v = xs[0]; v != K.A }\nfn main() {}\n", "true", true),
+        ("b16_t_contains_then_push", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn f(take ys: List[K], take k: K) -> bool { var xs = take ys; ref v = xs[0]; const r = xs.contains(v); xs.push(take k); r }\nfn main() {}\n", "true", true),
+        ("b16_f_ne_after_push", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn f(take ys: List[K]) -> bool { var xs = take ys; ref v = xs[0]; xs.push(K.A); v != K.A }\nfn main() {}\n", "false", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

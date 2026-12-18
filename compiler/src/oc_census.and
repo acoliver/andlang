@@ -39,10 +39,9 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Program, Descriptor, Access, Returns}
 import self.og_types.{signature}
-import self.og_trust.{library_closed}
-import self.og_lower.{included}
+import self.og_trust.{library_closed, trusted_fns}
 import self.og_evidence.{Built, frame_alone}
-import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition}
+import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, oc_included}
 
 /// What became of one function of the graph when it was built.
 enum Fate {
@@ -67,6 +66,7 @@ copy enum Found {
 /// Prints the census of the program.
 pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?]) -> Result[(), String] {
     library_closed(g)?
+    const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
     var order = List[usize].new()
     var generic = 0
@@ -75,7 +75,7 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?]) -> Result[(), St
             line(g, src, "generic", i, "")
             generic += 1
         }
-        if included(g, src, bodies, i) {
+        if oc_included(g, src, bodies, trusted[..], i) {
             index.push(Some(order.len()))
             order.push(i)
         } else {
@@ -83,7 +83,7 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?]) -> Result[(), St
         }
     }
     var fates = List[Fate].new()
-    const p = built(g, src, bodies, take index, order[..], mut fates)
+    const p = built(g, src, bodies, take index, take trusted, order[..], mut fates)
     var found = List[Found].new()
     for k in 0..order.len() {
         found.push(find(p, order[..], fates[..], k))
@@ -204,13 +204,28 @@ fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found
         }
     }
     const n = order.len()
-    println("oc-census: {n} functions: valid {valid} ({whole} with everything they reach valid), rejected {rejected}, budget {budget}, escapes {escapes}, refused {refused}, unknown {unknown}; generic definitions {generic}")
+    // Library functions in the graph (calling program code) are counted
+    // apart, so a program's own totals read the same as before.
+    const lib = library(g, order)
+    const libs = if lib == 0 { String.new() } else { "; library functions {lib}" }
+    println("oc-census: {n} functions: valid {valid} ({whole} with everything they reach valid), rejected {rejected}, budget {budget}, escapes {escapes}, refused {refused}, unknown {unknown}; generic definitions {generic}{libs}")
+}
+
+/// How many of the functions `order` the library declares.
+fn library(g: Globals, order: [usize]) -> usize {
+    var n = 0
+    for i in order {
+        if g.is_std(g.fns[i].decl.file) {
+            n += 1
+        }
+    }
+    n
 }
 
 /// The graph of the functions `order`, each built on its own (`fates`).
 /// Node 0 is where every stub enters; no frame checked here reaches it.
-fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], order: [usize], mut fates: List[Fate]) -> Program {
-    var cx = context(g, src, bodies, take index)
+fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], mut fates: List[Fate]) -> Program {
+    var cx = context(take index, take trusted)
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
     var functions = List[(Descriptor, usize)].new()
@@ -262,7 +277,9 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
 fn line(g: Globals, src: Sources, what: str, i: usize, detail: str) {
     const owner = field(g.clause_owner(src, i).as_str())
     const detail = field(detail)
-    const kind = g.fn_kind(src, i)
+    // A library function is told apart from the program's own by its
+    // kind (`std instance`), so no row of the program's changes.
+    const kind = if g.is_std(g.fns[i].decl.file) { "std {g.fn_kind(src, i)}" } else { g.fn_kind(src, i).to_string() }
     println("CENSUS\t{what}\t{i}\t{detail}\t{owner}\t{kind}")
 }
 
