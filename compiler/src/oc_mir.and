@@ -95,12 +95,18 @@ pub enum Op {
     /// Loan `n` ends on a jump's edge only: emitted as `Release`, but the
     /// operations after the jump, in order, still see it held.
     Exit(usize),
+    /// Loan `n` ends in a `match` arm that no longer reads through it
+    /// (oc_bind.end_in_arm): emitted as `Release`, but the next arm, in
+    /// order, still sees it held, until the arm's `Join`.
+    Leave(usize),
     Assign(Dest, Rv),
     /// A region begins; it lasts until control leaves it.
     Open(Region),
     /// Leave the innermost region, running its cleanup, then go to the
     /// label.
     Fall(usize),
+    /// `Fall`, at the end of an arm whose loans `Leave` ended.
+    Join(usize),
     /// Leave every region up to the innermost loop's and start it again
     /// at its head, the label before its region.
     Again(usize),

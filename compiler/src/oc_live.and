@@ -73,35 +73,11 @@ pub fn flow_ok(ops: [Op]) -> bool {
     var at = List[usize?].new()
     var seen = List[usize?].new()
     var grants = List[usize].new()
-    var grant = 0
-    var saved: usize? = None
-    for i in 0..ops.len() {
+    if !linear(ops, mut at, mut grants) {
+        return false
+    }
+    for _ in 0..ops.len() {
         seen.push(None)
-        grants.push(grant)
-        if ops[i] is .Label(l) {
-            while at.len() <= l {
-                at.push(None)
-            }
-            if at[l] is Some(_) {
-                return false
-            }
-            at[l] = Some(i)
-        }
-        if child(ops[i]) {
-            grant = i + 1
-        } else if ops[i] is .Release(_) || ops[i] is .Exit(_) {
-            if grant == 0 {
-                return false
-            }
-            if ops[i] is .Exit(_) && saved is None {
-                saved = Some(grant)
-            }
-            grant = grants[grant - 1]
-        } else if ends_edge(ops[i]) && saved is Some(s) {
-            // An edge's exits end with it (oc_emit restores the stack).
-            grant = s
-            saved = None
-        }
     }
     var todo = List[(usize, usize)].new()
     todo.push((0, 0))
@@ -125,6 +101,47 @@ pub fn flow_ok(ops: [Op]) -> bool {
     true
 }
 
+/// The grant at each operation in linear order, and where each label
+/// is. An edge's exits end with it, and the loans an arm left end with
+/// its join (oc_emit restores the stack).
+fn linear(ops: [Op], mut at: List[usize?], mut grants: List[usize]) -> bool {
+    var grant = 0
+    var saved: usize? = None
+    var left = List[usize].new()
+    for i in 0..ops.len() {
+        grants.push(grant)
+        if ops[i] is .Label(l) {
+            while at.len() <= l {
+                at.push(None)
+            }
+            if at[l] is Some(_) {
+                return false
+            }
+            at[l] = Some(i)
+        }
+        if child(ops[i]) {
+            grant = i + 1
+        } else if ops[i] is .Release(_) || ops[i] is .Exit(_) || ops[i] is .Leave(_) {
+            if grant == 0 {
+                return false
+            }
+            if ops[i] is .Exit(_) && saved is None {
+                saved = Some(grant)
+            }
+            if ops[i] is .Leave(_) && !(i > 0 && ops[i - 1] is .Leave(_)) {
+                left.push(grant)
+            }
+            grant = grants[grant - 1]
+        } else if ends_edge(ops[i]) && saved is Some(s) {
+            grant = s
+            saved = None
+        } else if ops[i] is .Join(_) && !left.is_empty() {
+            grant = left.remove(left.len() - 1)
+        }
+    }
+    true
+}
+
 fn child(op: Op) -> bool {
     op is .Hold(_, _, _, _) || op is .Assign(.View(_), _) || op is .Assign(.Bind(_, _), _) || op is .Open(.Shared(_, _))
 }
@@ -138,8 +155,8 @@ fn edges(ops: [Op], at: [usize?], seen: [usize?], i: usize, top: usize, mut todo
         return true
     }
     match op {
-        .Fall(l) => return top != 0 && !child(ops[top - 1]) && target(at, l, seen[top - 1].unwrap(), mut todo),
-        .Release(_) | .Exit(_) => {
+        .Fall(l) | .Join(l) => return top != 0 && !child(ops[top - 1]) && target(at, l, seen[top - 1].unwrap(), mut todo),
+        .Release(_) | .Exit(_) | .Leave(_) => {
             if top == 0 || !child(ops[top - 1]) {
                 return false
             }
@@ -188,7 +205,7 @@ pub fn ends_edge(op: Op) -> bool {
 /// Whether `op` transfers control other than to the next operation.
 fn is_jump(op: Op) -> bool {
     match op {
-        .Fall(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
+        .Fall(_) | .Join(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
         .Assign(d, _) => d is .Return,
         .ReturnView(_, _) | .Stop => true,
         _ => false,
@@ -211,7 +228,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
         var uses = List[usize].new()
         var def: usize? = None
         match ops[i] {
-            .Fall(l) | .Again(l) | .Break(l) => succs.push(at[l]),
+            .Fall(l) | .Join(l) | .Again(l) | .Break(l) => succs.push(at[l]),
             .Branch(_, y, n) => {
                 succs.push(at[y])
                 succs.push(at[n])

@@ -507,3 +507,30 @@ fn batch_twelve_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A scoped binding's `match` or `if .. is` whose arms include one that
+/// binds nothing ends the binding in every arm: at the start of an arm
+/// that binds nothing, else at the arm's end, so a payload-free arm may
+/// write the origin. An arm that binds still holds the grant to its end
+/// (`c` rows: the self-hosted check accepts a write after the payload's
+/// last use, which oc does not yet end the grant before).
+#[test]
+fn batch_thirteen_rules() {
+    for (name, source, want, checked) in [
+        ("b13_t_free_arm", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => s.len(), None => { x.push_str(\"a\"); 0 } } }\nfn main() {}\n", "true", true),
+        ("b13_t_both_free", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(_) => { x.push_str(\"a\"); 1 }, None => { x.push_str(\"b\"); 0 } } }\nfn main() {}\n", "true", true),
+        ("b13_c_after_use", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => { const n = s.len(); x.push_str(\"a\"); n }, None => 0 } }\nfn main() {}\n", "false", true),
+        ("b13_f_write_before", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => { x.push_str(\"a\"); s.len() }, None => { x.push_str(\"b\"); 0 } } }\nfn main() {}\n", "false", false),
+        ("b13_f_ref_alias", "struct T { n: u32 }\nfn find(ts: [T], k: u32) -> Option[ref T] { None }\nfn f(mut ts: List[T]) -> u32 { match find(ts[..], 3) { Some(t) => { ts.push(T { n: 1 }); t.n }, None => { ts.push(T { n: 2 }); 0 } } }\nfn main() {}\n", "false", false),
+        ("b13_t_ref_free_arm", "struct T { n: u32 }\nfn find(ts: [T], k: u32) -> Option[ref T] { None }\nfn f(mut ts: List[T]) -> u32 { match find(ts[..], 3) { Some(t) => t.n, None => { ts.push(T { n: 2 }); 0 } } }\nfn main() {}\n", "true", true),
+        ("b13_t_cstr_lit", "enum E { Fn(u32), Other(u32) }\nstruct G { lang: Map[String, E], n: u32 }\nfn unported(mut g: G) { g.n += 1 }\nfn f(mut g: G, role: str) -> u32 {\n    const k = match g.lang.get(role.to_string()) {\n        Some(.Fn(f)) => f,\n        _ => {\n            unported(mut g)\n            return 0\n        },\n    }\n    g.lang.clear()\n    k\n}\nfn main() {}\n", "true", true),
+        ("b13_c_struct_field", "fn denial(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nstruct C { errs: List[String], name: String }\nfn error(mut c: C, take msg: String) { c.errs.push(take msg) }\nfn f(mut c: C) -> bool {\n    match denial(c.name.as_str()) {\n        Some(reason) => {\n            error(mut c, \"no: {reason}\")\n            false\n        },\n        None => true,\n    }\n}\nfn main() {}\n", "false", true),
+        ("b13_t_nested", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { match role(x.as_str()) { Some(s) => { match role(y.as_str()) { Some(t) => t.len() + s.len(), None => { y.push_str(\"b\"); s.len() } } }, None => { x.push_str(\"a\"); 0 } } }\nfn main() {}\n", "true", true),
+        ("b13_c_nested_outer", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { match role(x.as_str()) { Some(s) => { match role(y.as_str()) { Some(t) => { x.push_str(\"a\"); t.len() }, None => s.len() } }, None => 0 } }\nfn main() {}\n", "false", true),
+        ("b13_t_if_else", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len() } else { x.push_str(\"a\") }; n }\nfn main() {}\n", "true", true),
+        ("b13_t_free_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => s.len(), None => { x.push_str(\"a\"); return 0 } } }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

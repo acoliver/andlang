@@ -189,15 +189,32 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
     var open = List[usize].new()
     // The loans a jump's edge ended (`Exit`) are held again after it.
     var gone = List[usize].new()
+    // And those an arm ended (`Leave`) after its `Join`, innermost last.
+    var left = List[List[usize]].new()
+    var prev_leave = false
     // Regions inside holds and returned views are balanced by flow_ok.
     for op in m.ops {
         if op is .Exit(h) {
             gone.push(h)
         }
+        if op is .Leave(h) {
+            if !prev_leave {
+                left.push(List.new())
+            }
+            const n = left.len()
+            left[n - 1].push(h)
+        }
+        prev_leave = op is .Leave(_)
         emit_op(op, base, hand, labels[..], mut open, mut code, mut recv)?
         if ends_edge(op) {
             while !gone.is_empty() {
                 open.push(gone.remove(gone.len() - 1))
+            }
+        }
+        if op is .Join(_) && !left.is_empty() {
+            var hs = left.remove(left.len() - 1)
+            while !hs.is_empty() {
+                open.push(hs.remove(hs.len() - 1))
             }
         }
     }
@@ -210,7 +227,7 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
 fn node_count(op: Op) -> usize {
     match op {
         .Label(_) | .Use(_) => 0,
-        .Release(_) | .Exit(_) => 2,
+        .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
 }
@@ -231,7 +248,7 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usiz
                 code.push(Node.Open(Boundary.Iter(head, head), next))
             },
         },
-        .Fall(l) => code.push(Node.FallTo(labels[l])),
+        .Fall(l) | .Join(l) => code.push(Node.FallTo(labels[l])),
         .Again(_) => code.push(Node.Continue),
         .Stop => code.push(Node.Perform(Job.Raise, next)),
         .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
@@ -243,7 +260,7 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usiz
             code.push(Node.Borrow(m, shifted(a, open[..])?, next))
             open.push(h)
         },
-        .Release(h) | .Exit(h) => {
+        .Release(h) | .Exit(h) | .Leave(h) => {
             if open.is_empty() || open[open.len() - 1] != h {
                 return Err("oc: a release out of order".to_string())
             }
@@ -394,6 +411,7 @@ fn op_text(op: Op) -> String {
         },
         .Release(h) => "release #{h}".to_string(),
         .Exit(h) => "exit #{h}".to_string(),
+        .Leave(h) => "leave #{h}".to_string(),
         .Open(r) => match r {
             .Block => "open block".to_string(),
             .Shared(h, a) => {
@@ -403,6 +421,7 @@ fn op_text(op: Op) -> String {
             .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
         },
         .Fall(l) => "fall L{l}".to_string(),
+        .Join(l) => "join L{l}".to_string(),
         .Again(l) => "again L{l}".to_string(),
         .Break(l) => "break L{l}".to_string(),
         .Watch(n, a) => {
@@ -429,17 +448,21 @@ fn op_text(op: Op) -> String {
         },
         .Label(l) => "L{l}:".to_string(),
         .Assign(d, rv) => {
-            const to = match d {
-                .Discard => "_".to_string(),
-                .To(a) | .Init(a) => access_text(a),
-                .Return => "return".to_string(),
-                .Name(n) => "n{n}".to_string(),
-                .View(h) => "view #{h}".to_string(),
-                .Bind(h, slot) => "bind #{h} s{slot}".to_string(),
-            }
+            const to = dest_text(d)
             const what = rv_text(rv)
             "{to} = {what}".to_string()
         },
+    }
+}
+
+fn dest_text(d: Dest) -> String {
+    match d {
+        .Discard => "_".to_string(),
+        .To(a) | .Init(a) => access_text(a),
+        .Return => "return".to_string(),
+        .Name(n) => "n{n}".to_string(),
+        .View(h) => "view #{h}".to_string(),
+        .Bind(h, slot) => "bind #{h} s{slot}".to_string(),
     }
 }
 

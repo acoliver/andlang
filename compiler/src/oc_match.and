@@ -39,7 +39,7 @@ import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
-import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref}
+import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -111,6 +111,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         select(g, src, b, mut cx, s, moves, Selection.Arms)?
     }
     const after = label(mut cx)
+    const early = early_arms(b, scoped_loan(cx, loan), arms[..])
     for k in 0..arms.len() {
         ref arm = arms[k]
         const last = k + 1 == arms.len()
@@ -128,20 +129,46 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
             }
             for j in 0..alts.len() {
                 const end = last && j + 1 == alts.len()
-                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after)?
+                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(early, end))?
             }
         } else {
-            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after)?
+            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(early, last))?
         }
         if guard is Some((_, next)) {
             synth(mut cx, Op.Label(next))
         }
     }
-    finish_arms(mut cx, after, loan)
+    finish_arms(mut cx, after, if early is Some(_) { None } else { loan })
+}
+
+/// The hold of the binding whose arms each end it: one binds nothing, so
+/// its grant can end at that arm's start, and no guard runs between arms.
+fn early_arms(b: Body, loan: usize?, arms: [Arm]) -> usize? {
+    var free = false
+    for arm in arms {
+        if arm.guard is Some(_) {
+            return None
+        }
+        free = free || !binds_in(b, arm.pat)
+    }
+    if free { loan } else { None }
+}
+
+/// The scrutinee's loan if it is a scoped binding's: only those end in
+/// their arms; any other selection's hold is released at the join.
+fn scoped_loan(cx: Cx, loan: usize?) -> usize? {
+    match loan {
+        Some(h) if own_hold(cx, h) => Some(h),
+        _ => None,
+    }
+}
+
+fn arm_end(early: usize?, last: bool) -> ArmEnd {
+    if early is Some(h) { ArmEnd.Early(h, last) } else { ArmEnd.Join }
 }
 
 /// One arm of a `match`: its test, unless it is the last, then its region.
-fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, pat: Pat, guard: (Id[Expr], usize)?, body: Id[Expr], last: bool, take dest: Dest, after: usize) -> Result[(), String] {
+fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, pat: Pat, guard: (Id[Expr], usize)?, body: Id[Expr], last: bool, take dest: Dest, after: usize, end: ArmEnd) -> Result[(), String] {
     if last && guard is Some(_) {
         return Err("oc: a guard on the last `match` arm (not yet)".to_string())
     }
@@ -161,7 +188,7 @@ fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Sou
         synth(mut cx, Op.Label(yes))
         no = Some(n)
     }
-    commit_region(g, src, b, mut cx, base, how, pat, guard, Body2.Value(body), take dest, after)?
+    commit_region(g, src, b, mut cx, base, how, pat, guard, Body2.Value(body), take dest, after, end)?
     if no is Some(n) {
         synth(mut cx, Op.Label(n))
     }
@@ -203,6 +230,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
+    const early = if scoped_loan(cx, loan) is Some(h) { ArmEnd.Early(h, false) } else { ArmEnd.Join }
     // Alternatives that bind each run the block with their own parts.
     if pat is .Or(alts) {
         if how is .Owned && keeps(g, src, b, pat) {
@@ -213,7 +241,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
             const hit = label(mut cx)
             arm_test(g, src, b, clone_access(base), how, alts[k], hit, miss, mut cx)?
             synth(mut cx, Op.Label(hit))
-            commit_region(g, src, b, mut cx, clone_access(base), how, alts[k], None, Body2.Then(t), clone_dest(dest), after)?
+            commit_region(g, src, b, mut cx, clone_access(base), how, alts[k], None, Body2.Then(t), clone_dest(dest), after, early)?
             if k + 1 < alts.len() {
                 synth(mut cx, Op.Label(miss))
             }
@@ -221,9 +249,13 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
     } else {
         arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
         synth(mut cx, Op.Label(yes))
-        commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after)?
+        commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after, early)?
     }
     synth(mut cx, Op.Label(no))
+    // The `else`, which binds nothing, ends the binding first.
+    if early is .Early(h, _) {
+        const _ = end_in_arm(mut cx, h, true)?
+    }
     match els {
         Some(x) => {
             synth(mut cx, Op.Open(Region.Block))
@@ -234,7 +266,7 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
         },
         None => unit_to(mut cx, take dest)?,
     }
-    finish_arms(mut cx, after, loan)
+    finish_arms(mut cx, after, if early is .Early(_, _) { None } else { loan })
 }
 
 /// Whether pattern `p` binds anything.
@@ -430,7 +462,12 @@ fn literal_arms(arms: [Arm]) -> bool {
 
 /// The region of one arm: its bindings, its guard, which leaves the
 /// region for the next arm's test where it fails, then its body.
-fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize) -> Result[(), String] {
+fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize, end: ArmEnd) -> Result[(), String] {
+    // An arm that binds nothing reads nothing through the grant.
+    var start: Ended? = None
+    if end is .Early(h, last) && !binds_in(b, p) {
+        start = Some(end_in_arm(mut cx, h, last)?)
+    }
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
     // An arm reached without a test of its own (the last one, or one
@@ -444,7 +481,10 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     // change one. Transfer only on the edge entering the body.
     const tentative = how is .Owned && guard is Some(_)
     const initial = if tentative { Source.Watched } else { how }
-    arm_commit(g, src, b, mut cx, clone_access(base), initial, p)?
+    // One that ended its binding at its start binds nothing to commit.
+    if start is None {
+        arm_commit(g, src, b, mut cx, clone_access(base), initial, p)?
+    }
     if guard is Some((e, next)) {
         // A binding the guard makes is in scope in the body even where
         // the guard failed before making it (the source joins the guard's
@@ -472,7 +512,37 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         .Then(blk) => contents(g, src, b, mut cx, blk, take dest)?,
     }
     close_scope(mut cx)
-    synth(mut cx, Op.Fall(after))
+    arm_out(mut cx, end, take start, after)
+}
+
+/// The end of an arm: its fall to the join, where an arm ends its
+/// binding early (`ArmEnd.Early`) after it ends it if it has not yet,
+/// out of the arm's region; the last arm falls through to the join.
+fn arm_out(mut cx: Cx, end: ArmEnd, take start: Ended?, after: usize) -> Result[(), String] {
+    const (h, last) = match end {
+        .Join => {
+            synth(mut cx, Op.Fall(after))
+            return Ok(())
+        },
+        .Early(h, last) => (h, last),
+    }
+    match take start {
+        Some(e) => if last {
+            synth(mut cx, Op.Fall(after))
+        } else {
+            reopen(mut cx, take e, after)
+        },
+        None => {
+            const mid = label(mut cx)
+            synth(mut cx, Op.Fall(mid))
+            synth(mut cx, Op.Label(mid))
+            const e = end_in_arm(mut cx, h, last)?
+            if !last {
+                synth(mut cx, Op.Open(Region.Block))
+                reopen(mut cx, take e, after)
+            }
+        },
+    }
     Ok(())
 }
 

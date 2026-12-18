@@ -181,7 +181,7 @@ pub fn synth(mut cx: Cx, take op: Op) {
 /// after it.
 fn jumps(mut cx: Cx, op: Op) {
     match op {
-        .Fall(l) => {
+        .Fall(l) | .Join(l) => {
             cx.targets[l] = true
             cx.live = false
         },

@@ -163,7 +163,7 @@ pub fn is_bind(cx: Cx, h: usize) -> bool {
 }
 
 /// Whether hold `h` is a scoped binding's own.
-fn own_hold(cx: Cx, h: usize) -> bool {
+pub fn own_hold(cx: Cx, h: usize) -> bool {
     for x in cx.binds {
         if x.hold == h {
             return true
@@ -601,4 +601,58 @@ pub fn grant_deref(g: Globals, cx: Cx, base: Access, ty: Ty, p: Place) -> Result
         },
         _ => Ok((ty, 0)),
     }
+}
+
+/// How an arm of a binding's `match` or `if .. is` ends it: at the join
+/// (`Join`), or in the arm itself (`Early`, the binding's hold and
+/// whether this is the last arm), at its start if it binds nothing, else
+/// at its end. Every arm ends it once, so the join sees one level.
+pub copy enum ArmEnd {
+    Join,
+    Early(usize, bool),
+}
+
+/// The binding an arm ended and the holds that ended with it, innermost
+/// first; `left`: whether `Leave`s were emitted, which its `Join` ends.
+pub struct Ended {
+    bind: Binding
+    holds: List[usize]
+    left: bool
+}
+
+/// The end of innermost binding `h` in an arm: `Leave`s, which the
+/// arm's `Join` restores for the next arm, or in the last arm
+/// `Release`s, which the join sees too (`unbind`), even where it stops.
+pub fn end_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
+    const n = cx.binds.len()
+    if n == 0 || cx.binds[n - 1].hold != h || cx.open.is_empty() || cx.open[cx.open.len() - 1] != h || cx.binds[n - 1].scopes != cx.scopes.len() {
+        return Err("oc: an arm's end of a scoped binding not innermost (not yet)".to_string())
+    }
+    const x = cx.binds.remove(n - 1)
+    const left = cx.live && !last
+    var holds = List[usize].new()
+    while cx.open.len() > x.kept {
+        const k = cx.open.remove(cx.open.len() - 1)
+        holds.push(k)
+        if left {
+            add(mut cx, Op.Leave(k))?
+        } else if last {
+            cx.ops.push(Op.Release(k))
+        }
+    }
+    Ok(Ended { bind: x, holds, left })
+}
+
+/// Binding `e` open again, for the next arm, after this one's `Join`.
+pub fn reopen(mut cx: Cx, take e: Ended, after: usize) {
+    if e.left && cx.live {
+        synth(mut cx, Op.Join(after))
+    } else if e.left {
+        cx.ops.push(Op.Join(after))
+    }
+    var hs = take e.holds
+    while !hs.is_empty() {
+        cx.open.push(hs.remove(hs.len() - 1))
+    }
+    cx.binds.push(take e.bind)
 }
