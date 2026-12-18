@@ -440,7 +440,12 @@ These choices fix the shape of the candidate.
   temporary built from such a value holds no loan, because nothing in
   the function can end what it views. The temporary reads every
   condition and non-scoped part it is built from. Its views leave it
-  only as the scoped values above already do. `andlang
+  only as the scoped values above already do. A local of such a `str`
+  struct is fixed in the same way (`oc_fixlocal`) when the call that
+  sets it is given only fixed views. It is then held as the parameter
+  above is held, under the same refusals. It is also never moved,
+  returned or stored whole, and is lent whole only to functions of the
+  graph. `andlang
   og-census` lowers each function it can on its own, standing in for the
   rest, to measure coverage; it is never a verdict.
 - Raw pointers and host bindings: a raw pointer is a copy scalar

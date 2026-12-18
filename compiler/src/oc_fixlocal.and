@@ -1,0 +1,219 @@
+// Fixed scoped struct locals in the MIR lowering (oc_build): a `var` or
+// `const` of a scoped struct whose scoped fields are all `str`
+// (og_scoped.str_scoped), such as the lexer's `var lx = new_lexer(src)`,
+// set by a call returning a scoped value each scoped argument of which
+// is fixed (oc_fixed.fixed_view): static text, or a view a shared
+// parameter holds or is, which nothing in the function can write. What
+// the local's `str` fields view is then fixed for the whole function, as
+// for the `str` fields of a shared scoped parameter (og_scoped), so the
+// local is a slot of that parameter's shape, each `str` field an integer
+// leaf (og_types.struct_shape), holding no loan. The call's arguments are
+// read or moved in order, then the slot is set to a literal: its owned
+// parts are fresh and its views frozen. The callee is checked on its own.
+//
+// The views stay fixed only while nothing replaces the local whole or
+// replaces or lends `mut` one of its `str` fields (og_scoped.views_kept),
+// moves, returns, stores or refers to it whole, or lends it to anything
+// but a function of the graph, which is under the og_scoped rule; such a
+// function is refused, as is any other local of such a type.
+import self.ast.{ParamMode}
+import self.ir.{Expr, Place, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Mode, Passing}
+import self.og_types.{struct_shape, signature, scoped_kind}
+import self.og_scoped.{str_scoped, views_kept}
+import self.og_facts.{clone_ty}
+import self.og_values.{default_value}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add, owner, deliver}
+import self.oc_args.{Pend, pure}
+import self.oc_fixed.{fixed_view}
+import self.oc_hand.{returns_scoped}
+
+/// Whether local `u` is a `var` or `const` of a scoped struct type whose
+/// scoped fields are all `str`.
+pub fn scoped_local(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
+    ref l = b.locals[u]
+    if u < g.sigs[cx.i].params.len() || l.pattern || l.hidden || !(l.kind is .Var || l.kind is .Const) {
+        return false
+    }
+    l.ty is .Struct(_) && str_scoped(g, src, ParamMode.Borrow, l.ty)
+}
+
+/// The calls setting the fixed scoped struct locals of body `b`, once
+/// every such local is fixed and keeps its views.
+pub fn fixed_inits(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[List[usize], String] {
+    var inits = List[usize].new()
+    var fixed = List[u32].new()
+    for (_, blk) in b.blocks {
+        for s in blk.stmts {
+            if s is .Let(u, Some(e)) && scoped_local(g, src, b, cx, u as usize) && fixed_call(g, src, b, cx, u as usize, e) {
+                inits.push(e.index())
+                fixed.push(u)
+            }
+        }
+    }
+    for u in 0..b.locals.len() {
+        if scoped_local(g, src, b, cx, u) && !fixed.contains(u as! u32) {
+            return Err("oc: a scoped struct local not set by a call from fixed views (not yet)".to_string())
+        }
+    }
+    for u in fixed {
+        if views_kept(g, b, u, b.locals[u as usize].ty) is Err(_) {
+            return Err("oc: a write or `mut` lend of a fixed scoped local whole or of its `str` field".to_string())
+        }
+        kept_whole(b, cx, u)?
+    }
+    Ok(inits)
+}
+
+/// Whether `e` sets local `u`: a call, of a function in or trusted by the
+/// graph, returning a scoped value of `u`'s type, each argument of which
+/// is a fixed view, a pure read of a non-scoped value, or a non-scoped
+/// value moved in.
+fn fixed_call(g: Globals, src: Sources, b: Body, cx: Cx, u: usize, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, args) => {
+            const k = f as usize
+            if !returns_scoped(g, src, k) || !(x.ty == b.locals[u].ty) || (cx.index[k] is None && !cx.trusted[k]) {
+                return false
+            }
+            for a in args {
+                if !fixed_arg(g, src, b, cx, a) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn fixed_arg(g: Globals, src: Sources, b: Body, cx: Cx, a: CallArg) -> bool {
+    match a {
+        .Borrow(y) => if scoped_kind(g, src, b.exprs.get(y).ty) { fixed_view(g, src, b, cx, y) } else { pure(g, src, b, y) },
+        .Take(y) => !scoped_kind(g, src, b.exprs.get(y).ty),
+        _ => false,
+    }
+}
+
+/// Refuses a use of fixed local `u` whole other than as a shared or `mut`
+/// argument of a function of the graph: a move, a return, a store into
+/// another value, a reference, or a lend to a library stand-in.
+fn kept_whole(b: Body, cx: Cx, u: u32) -> Result[(), String] {
+    var used = List[usize].new()
+    for (_, x) in b.exprs {
+        match x.kind {
+            .Field(y, _) => used.push(y.index()),
+            .Call(f, args) => lent_whole(cx.index[f as usize] is Some(_), u, args[..], mut used)?,
+            .GenericCall(_, _, args) => lent_whole(false, u, args[..], mut used)?,
+            .Intrinsic(_, args) => lent_whole(false, u, args[..], mut used)?,
+            .CallValue(_, args) => lent_whole(false, u, args[..], mut used)?,
+            .Take(p) => if whole(p, u) {
+                return Err("oc: a move of a fixed scoped local whole".to_string())
+            },
+            .AddrOf(p, _) => if whole(p, u) {
+                return Err("oc: a reference to a fixed scoped local whole (not yet)".to_string())
+            },
+            _ => {},
+        }
+    }
+    for (e, x) in b.exprs {
+        if x.kind is .Local(k) && k == u && !used.contains(e.index()) {
+            return Err("oc: a fixed scoped local used whole other than lent to a function of the graph (not yet)".to_string())
+        }
+    }
+    for (_, blk) in b.blocks {
+        for s in blk.stmts {
+            if s is .LetRef(_, p) && whole(p, u) {
+                return Err("oc: a reference to a fixed scoped local whole (not yet)".to_string())
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Notes the shared arguments of a call of a function of the graph
+/// (`graph`); refuses a `mut` lend of local `u` whole to anything else.
+fn lent_whole(graph: bool, u: u32, args: [CallArg], mut used: List[usize]) -> Result[(), String] {
+    for a in args {
+        const hit = match a {
+            .Borrow(y) => {
+                if graph {
+                    used.push(y.index())
+                }
+                false
+            },
+            .Mut(p, _) => !graph && whole(p, u),
+            .MutView(_, p, _) => whole(p, u),
+            _ => false,
+        }
+        if hit {
+            return Err("oc: a fixed scoped local lent `mut` other than to a function of the graph (not yet)".to_string())
+        }
+    }
+    Ok(())
+}
+
+fn whole(p: Place, u: u32) -> bool {
+    p.root is .Local(k) && k == u && p.path.is_empty()
+}
+
+/// Fixed local `u` set by the call `e` (`fixed_call`): each argument that
+/// is not a fixed view is read or moved in order, then the slot is set
+/// whole to a literal of its shape, which holds no loan.
+pub fn fixed_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    if !fixed_call(g, src, b, cx, u, e) {
+        return Err("oc: a scoped struct local not set by a call from fixed views (not yet)".to_string())
+    }
+    ref x = b.exprs.get(e)
+    if x.kind is .Call(_, args) {
+        for a in args {
+            match a {
+                .Borrow(y) => if !scoped_kind(g, src, b.exprs.get(y).ty) {
+                    deliver(g, src, b, mut cx, y, Dest.Discard)?
+                },
+                .Take(y) => deliver(g, src, b, mut cx, y, Dest.Discard)?,
+                _ => {},
+            }
+        }
+    }
+    const sh = struct_shape(g, src, b.locals[u].ty)?
+    add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Lit(default_value(sh)))))
+}
+
+/// Fixed local `u` lent whole by `arg` to the next parameter of graph
+/// function `f`, which takes it shared or `mut` (og_scoped): its slot,
+/// as oc_args.scoped_input lends a scoped parameter's grant.
+pub fn fixed_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, arg: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    const i = ps.len()
+    ref formal = g.sigs[f].params[i]
+    const (u, shared) = match lent_local(b, arg) {
+        Some(x) => x,
+        None => return Ok(None),
+    }
+    if !scoped_local(g, src, b, cx, u) || cx.aliases[u] is Some(_) || !(b.locals[u].ty == formal.ty) {
+        return Ok(None)
+    }
+    const d = signature(g, src, f)?
+    const fits = if shared { formal.mode is .Borrow && d.params[i].0 is .ByBorrow } else { formal.mode is .Mut && d.params[i].0 is .ByMut }
+    if !(d.returns is .Owned(_)) || !fits {
+        return Err("oc: a fixed scoped local lent to a graph parameter of another kind (not yet)".to_string())
+    }
+    ps.push((if shared { Passing.ByBorrow } else { Passing.ByMut }, clone_ty(d.params[i].1)))
+    Ok(Some(Pend.Lend(owner(u), if shared { Mode.Shared } else { Mode.Exclusive })))
+}
+
+/// The local `arg` lends whole, and whether shared.
+fn lent_local(b: Body, arg: CallArg) -> (usize, bool)? {
+    match arg {
+        .Mut(p, _) => if p.path.is_empty() && p.root is .Local(k) { Some((k as usize, false)) } else { None },
+        .Borrow(e) => {
+            ref x = b.exprs.get(e)
+            if x.kind is .Local(k) { Some((k as usize, true)) } else { None }
+        },
+        _ => None,
+    }
+}

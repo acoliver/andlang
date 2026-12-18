@@ -28,6 +28,7 @@ import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
 import self.oc_elem.{collapsed}
 import self.og_scoped.{str_scoped}
+import self.oc_fixlocal.{fixed_input}
 import self.oc_fixed.{fixed_lent, fixed_arg}
 
 /// An argument while later ones are evaluated: a loan or move still
@@ -497,6 +498,9 @@ fn scoped_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty,
     ref sig = g.sigs[f]
     if cx.index[f] is None || !(result == sig.ret) || g.is_scoped_in(src, result) || g.bw_scoped(src, result) {
         return Err("oc: a scoped input without an owned graph result (not yet)".to_string())
+    }
+    if fixed_input(g, src, b, cx, f, arg, mut ps)? is Some(p) {
+        return Ok(p)
     }
     const i = ps.len()
     ref formal = sig.params[i]

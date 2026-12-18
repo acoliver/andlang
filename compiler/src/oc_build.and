@@ -31,7 +31,7 @@ import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, library_view, collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
-import self.oc_hand.{handing, owned_call, returns_scoped}
+import self.oc_hand.{handing, owned_call, returns_scoped, init_local}
 import self.og_facts.{clone_access, clone_ty, clone_value, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
@@ -286,10 +286,10 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
                 const n = cx.scopes.len()
                 cx.scopes[n - 1].2.push(u as usize)
             }
-            if init is Some(e) {
-                deliver(g, src, b, mut cx, e, Dest.Init(owner(u as usize)))?
+            match init {
+                Some(e) => init_local(g, src, b, mut cx, u as usize, e),
+                None => Ok(()),
             }
-            Ok(())
         },
         .Assign(p, e) => assign(g, src, b, mut cx, p, e),
         .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else { expr_stmt(g, src, b, mut cx, e) },

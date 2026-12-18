@@ -22,9 +22,10 @@ import self.globals.{Globals, Sources}
 import self.og_types.{signature, scoped_kind}
 import self.og_values.{scoped_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add}
+import self.oc_build.{Cx, add, deliver, owner}
 import self.oc_view.{leave_body}
 import self.oc_leaf.{viewing}
+import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init}
 
 /// Whether function `i` returns a scoped value (og_types.mir_result).
 pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
@@ -59,9 +60,10 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
 /// the scrutinee of a `match` or an `is` test (oc_bind). Any other such
 /// call is refused before anything in the body is shaped, so the reason
 /// names it rather than the value's type (`owned_call` guards each call
-/// built as well, including an `is` test oc_bind does not bind).
-pub fn scoped_calls(g: Globals, src: Sources, b: Body) -> Result[(), String] {
-    var scrutinees = List[usize].new()
+/// built as well, including an `is` test oc_bind does not bind). A call
+/// setting a fixed scoped struct local is allowed too (oc_fixlocal).
+pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), String] {
+    var scrutinees = fixed_inits(g, src, b, cx)?
     for (_, x) in b.exprs {
         match x.kind {
             .Match(s, _, false) | .Is(s, _, false) => scrutinees.push(s.index()),
@@ -92,4 +94,13 @@ pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resul
     }
     leave_body(mut cx)?
     add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))
+}
+
+/// Local `u` set to the value of `e`: a fixed scoped struct local set by
+/// a scoped call (oc_fixlocal), any other into its slot.
+pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    if scoped_local(g, src, b, cx, u) {
+        return fixed_init(g, src, b, mut cx, u, e)
+    }
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
 }

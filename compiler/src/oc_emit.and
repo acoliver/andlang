@@ -136,7 +136,7 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
 pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
-    scoped_calls(g, src, b)?
+    scoped_calls(g, src, b, cx)?
     var d = described(g, src, cx.i, b, true)?
     // As its callers require (oc_build.view_call).
     if !selectable(d) {

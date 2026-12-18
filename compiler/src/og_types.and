@@ -317,6 +317,19 @@ fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing
     param_shape(g, src, m, t)
 }
 
+/// The shape of a scoped struct whose scoped fields are all `str`
+/// (og_scoped) held by a fixed local (oc_fixlocal): its fields, each
+/// `str` an integer leaf, as `graph_param` gives such a parameter.
+pub fn struct_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    match t {
+        .Struct(s) => {
+            var seen = List[Ty].new()
+            fields_shape(g, src, s, 0, mut seen)
+        },
+        _ => Err("a scoped local that is not a struct".to_string()),
+    }
+}
+
 /// What a caller of function `i` needs of it, whatever its body does:
 /// its parameters and result, with no locals.
 pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, String] {
@@ -450,6 +463,25 @@ pub fn text_array(g: Globals, t: Ty) -> bool {
     t is .Array(a) && g.tables.arrays[a as usize].0 is .Str
 }
 
+/// The slot of local `k`. A `str` local, a borrowing pattern binding
+/// or a closure is a name or a set of names, never stored; its slot
+/// stays empty. A `const` of type `ref T` is frozen, with a slot of its
+/// own (og_frozen), or refused.
+fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result[Tree[()], String] {
+    ref l = b.locals[k]
+    const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
+    const binding = if mir { l.pattern || l.kind is .Ref(_) } else { is_view(g, src, b, k as! u32) }
+    if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) {
+        return Ok(Tree.Unit(()))
+    }
+    // A fixed scoped struct local (oc_fixlocal); oc_hand refuses any
+    // other before this is reached.
+    if mir && !l.hidden && (l.kind is .Var || l.kind is .Const) && str_scoped(g, src, ParamMode.Borrow, l.ty) {
+        return struct_shape(g, src, l.ty)
+    }
+    shape(g, src, l.ty)
+}
+
 pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
@@ -462,18 +494,7 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
     }
     var locals = List[Tree[()]].new()
     for k in sig.params.len()..b.locals.len() {
-        // A `str` local, a borrowing pattern binding or a closure is a
-        // name or a set of names, never stored; its slot stays empty.
-        // A `const` of type `ref T` is frozen, with a slot of its own
-        // (og_frozen), or refused.
-        ref l = b.locals[k]
-        const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
-        const binding = if mir { l.pattern || l.kind is .Ref(_) } else { is_view(g, src, b, k as! u32) }
-        if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) {
-            locals.push(Tree.Unit(()))
-        } else {
-            locals.push(shape(g, src, b.locals[k].ty)?)
-        }
+        locals.push(local_shape(g, src, b, k, mir)?)
     }
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
     const returns = if mir { mir_result(g, src, sig.ret, method)? } else { result(g, src, sig.ret, method)? }
