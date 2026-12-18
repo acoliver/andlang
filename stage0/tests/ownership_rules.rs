@@ -714,3 +714,26 @@ fn batch_nineteen_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// Raw pointers are unchecked integer leaves (og_types): `as_ptr()` and
+/// `std.ptr.addr_of` use their place shared, `addr_of_mut` uses it `mut`,
+/// and the pointer then flows as an integer, so a pointer outliving its
+/// owner is accepted (only dereferencing it, which is `unsafe`, is
+/// refused). Taking `addr_of_mut` of a place lent to an earlier argument
+/// is false in the graph, which the source checker accepts.
+#[test]
+fn batch_twenty_rules() {
+    for (name, source, want, checked) in [
+        ("b20_t_as_ptr_then_push", "fn main() { var s = \"ab\".to_string(); const p = s.as_ptr(); s.push_str(\"c\"); const z = p.is_null(); println(\"{s} {z}\") }\n", "true", true),
+        ("b20_t_addr_of_mut_then_read", "fn main() { var x = 1; const p = std.ptr.addr_of_mut(mut x); const z = p.is_null(); println(\"{x} {z}\") }\n", "true", true),
+        ("b20_f_addr_of_shared", "fn both(a: List[u8], p: *List[u8]) -> usize { a.len() }\nfn main() { var xs = List[u8].new(); const n = both(xs, std.ptr.addr_of(xs)); println(\"{n}\") }\n", "false", true),
+        ("b20_t_ptr_after_move", "fn eat(take s: String) -> usize { s.len() }\nfn main() { var s = \"ab\".to_string(); const p = s.as_ptr(); const n = eat(take s); const z = p.is_null(); println(\"{n} {z}\") }\n", "true", true),
+        ("b20_f_addr_of_mut_under_shared_arg", "fn both(a: List[u8], p: *mut List[u8]) -> usize { a.len() }\nfn main() { var xs = List[u8].new(); const n = both(xs, std.ptr.addr_of_mut(mut xs)); println(\"{n}\") }\n", "false", true),
+        ("b20_r_addr_of_mut_under_view", "fn main() { var s = \"ab\".to_string(); const v = s.as_str(); const p = std.ptr.addr_of_mut(mut s); const z = p.is_null(); println(\"{v} {z}\") }\n", "false", false),
+        ("b20_f_addr_of_under_view", "fn main() {\n    var s = \"ab\".to_string()\n    const v = s.as_str()\n    const p = std.ptr.addr_of(s)\n    println(\"{v} {p.is_null()}\")\n}\n", "false", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

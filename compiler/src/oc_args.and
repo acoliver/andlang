@@ -55,6 +55,11 @@ pub fn known_builtin(name: str) -> bool {
         "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
         "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
         "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
+        // A raw pointer is an unchecked integer leaf (og_types): taking one
+        // uses its place in the mode the checker passes it (`addr_of` as
+        // `mut`, like the source checker), and what it reaches is
+        // unchecked; reads and writes through it stay refused.
+        "AsPtr" | "PtrAddrOf" | "PtrNull" | "PtrIsNull" => true,
         _ => false,
     }
 }
