@@ -108,7 +108,53 @@ pub fn fixed_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     reads(g, src, b, mut cx, e)?
     const t = temp(mut cx, clone_ty(sh))
     add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    if literal_texts_only(g, src, b, e) {
+        cx.text_temps.push(t)
+    }
     Ok(t)
+}
+
+/// Whether every scoped leaf of fixed value `e` is a text literal, so a
+/// `str` part of its temporary names static text (oc_match.bind_part).
+fn literal_texts_only(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Str(_) => true,
+        .Tuple(es) => {
+            for y in es {
+                if scoped_kind(g, src, b.exprs.get(y).ty) && !literal_texts_only(g, src, b, y) {
+                    return false
+                }
+            }
+            true
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                if scoped_kind(g, src, b.exprs.get(f.1).ty) && !literal_texts_only(g, src, b, f.1) {
+                    return false
+                }
+            }
+            true
+        },
+        .If(c, t, Some(els)) => tail_texts(g, src, b, t) && tail_texts(g, src, b, els),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !literal_texts_only(g, src, b, a.body) {
+                    return false
+                }
+            }
+            true
+        },
+        .Block(blk) => tail_texts(g, src, b, blk),
+        _ => false,
+    }
+}
+
+fn tail_texts(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
+    match b.blocks.get(blk).tail {
+        Some(y) => literal_texts_only(g, src, b, y),
+        None => false,
+    }
 }
 
 /// The reads a fixed value makes, run now: each condition of a choice

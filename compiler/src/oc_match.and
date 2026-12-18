@@ -35,7 +35,7 @@ import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_view.{is_name, granted, names, statement_of, release_unused, shared_grant}
+import self.oc_view.{is_name, granted, names, statement_of, release_unused, shared_grant, static_name}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
@@ -560,6 +560,9 @@ pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place)
     if !(l.kind is .Ref(false)) {
         return Err("oc: a mutable `ref` binding (not yet)".to_string())
     }
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
+        return held_ref(g, src, b, mut cx, u, p)
+    }
     const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
     if l.ty != ty || g.is_scoped_in(src, ty) {
         return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
@@ -569,6 +572,27 @@ pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place)
         read_whole(mut cx, clone_access(part))?
     }
     alias(mut cx, u as usize, take part, how)
+}
+
+/// `ref u = p` of a part of a parameter passed `mut`: a shared loan of
+/// the part through the parameter's grant, opened here and ended after
+/// the last statement that mentions `u` (oc_view.end_views), as a view a
+/// call returned is. Writing the parameter while `u` is live is refused.
+fn held_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    const whole = is_indexed(b, p)
+    const (a, ty) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+    if !(a is .Via(_, _)) || b.locals[u as usize].ty != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    const how = if whole || collapsed(cx, p) || leafy(cx, a) { Source.LentLeaf } else { Source.Lent }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Open(Region.Shared(h, a)))?
+    cx.open.push(h)
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.views.push((h, u))
+    alias(mut cx, u as usize, held(h, List.new()), how)
 }
 
 /// Binding `u` of `part`: a copy is copied; a moved part is moved into
@@ -586,6 +610,9 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     }
     if how is .Granted(h) {
         return granted_part(g, src, b, mut cx, u, h)
+    }
+    if l.ty is .Str && l.kind is .Const && !cx.dynamic[u as usize] && text_temp(cx, part) {
+        return literal_part(mut cx, u as usize, take part, how)
     }
     if g.ir_is_copy(src, l.ty) {
         if how is .Transfer {
@@ -620,6 +647,30 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
         return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Move(part))))
     }
     alias(mut cx, u as usize, take part, how)
+}
+
+/// Whether `part` is in a fixed temporary every view of which is a text
+/// literal (oc_fixed.fixed_temp).
+fn text_temp(cx: Cx, part: Access) -> bool {
+    if part is .Owner(q) {
+        for t in cx.text_temps {
+            if t == q.slot {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// A `const` name bound to a `str` part of such a temporary views static
+/// text, as a name of a text literal does (oc_pat.static_bound). The part
+/// is still read where it is bound, so a moved scrutinee is caught.
+fn literal_part(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
+    const t = temp(mut cx, Tree.Int(()))
+    const rv = if leaf(how) { leaf_copy(mut cx, take part, Tree.Int(())) } else { Rv.Use(Value.Copy(part)) }
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    static_name(mut cx, u)
+    Ok(())
 }
 
 fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {

@@ -767,15 +767,15 @@ fn batch_twentyone_rules() {
 #[test]
 fn batch_twentytwo_rules() {
     for (name, source, want, checked) in [
-        ("b22_r_if_literal_tuple", "fn f(c: bool) -> usize { const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(true); println(\"{n}\") }\n", "refused", true),
-        ("b22_r_match_literal_tuple", "fn f(c: i64) -> usize { const (a, b) = match c { 1 => (\"x\", \"y\"), _ => (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(1); println(\"{n}\") }\n", "refused", true),
+        ("b22_t_if_literal_tuple", "fn f(c: bool) -> usize { const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(true); println(\"{n}\") }\n", "true", true),
+        ("b22_t_match_literal_tuple", "fn f(c: i64) -> usize { const (a, b) = match c { 1 => (\"x\", \"y\"), _ => (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(1); println(\"{n}\") }\n", "true", true),
         ("b22_t_match_str_params", "fn f(s: str, t: str) -> usize { match (s, t) { (\"a\", \"b\") => 1, _ => 0 } }\nfn main() { const n = f(\"a\", \"b\"); println(\"{n}\") }\n", "true", true),
         ("b22_r_split_param_views", "fn f(p: [String]) -> usize { const (m, g) = (p[1].as_str(), p[2].as_str()); m.len() + g.len() }\nfn main() {}\n", "refused", true),
         ("b22_t_some_shared_slice", "fn k(args: [i64]?) -> usize { 0 }\nfn f(xs: [i64]) -> usize { k(Some(xs)) }\nfn main() {}\n", "true", true),
         ("b22_t_none_arg", "fn k(args: [i64]?) -> usize { 0 }\nfn main() { const n = k(None); println(\"{n}\") }\n", "true", true),
         ("b22_t_forwarded_option", "fn k(args: [i64]?) -> usize { 0 }\nfn f(args: [i64]?) -> usize { k(args) }\nfn main() { const n = f(None); println(\"{n}\") }\n", "true", true),
         ("b22_r_local_slice_some", "fn k(args: [i64]?) -> usize { 0 }\nfn main() { var local = List[i64].new(); const n = k(Some(local[..])); local.push(1); println(\"{n}\") }\n", "refused", true),
-        ("b22_r_fixed_tuple_then_write", "fn f(c: bool) -> usize { var n = 0; const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; n = 3; a.len() + b.len() + n }\nfn main() { const n = f(false); println(\"{n}\") }\n", "refused", true),
+        ("b22_t_fixed_tuple_then_write", "fn f(c: bool) -> usize { var n = 0; const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; n = 3; a.len() + b.len() + n }\nfn main() { const n = f(false); println(\"{n}\") }\n", "true", true),
         ("b22_r_mut_param_view_tuple", "fn f(mut s: String) -> usize { const (a, b) = (s.as_str(), \"y\"); a.len() + b.len() }\nfn main() {}\n", "refused", true),
         ("b22_t_forwarded_tuple", "fn k(t: (str, str)) -> usize { 0 }\nfn f(t: (str, str)) -> usize { k(t) }\nfn main() { const n = f((\"a\", \"b\")); println(\"{n}\") }\n", "true", true),
         ("b22_r_match_binds_param", "fn f(s: str, t: str) -> usize { match (s, t) { (a, \"b\") => a.len(), _ => 0 } }\nfn main() { const n = f(\"a\", \"b\"); println(\"{n}\") }\n", "refused", true),
@@ -789,6 +789,33 @@ fn batch_twentytwo_rules() {
         ("b22_f_nested_scrutinee", "fn f(s: str, c: bool) -> i64 {\n    var d: bool\n    match if c { if d { (s, 1) } else { (\"q\", 2) } } else { (\"z\", 2) } {\n        (\"a\", _) => 1,\n        _ => 0,\n    }\n}\nfn main() {}\n", "false", false),
         ("b22_f_nested_option", "fn k(a: [i64]?) -> usize { 0 }\nfn f(xs: [i64], c: bool) -> usize {\n    var d: bool\n    k(if c { if d { Some(xs) } else { None } } else { None })\n}\nfn main() {}\n", "false", false),
         ("b22_t_nested_if_set", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool, d: bool) -> usize { k(if c { if d { (s, 1) } else { (\"z\", 2) } } else { (\"y\", 3) }) }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
+
+/// A shared `ref` of a part of a parameter passed `mut` is a shared loan
+/// through its grant, held through the last statement naming it; a
+/// `const` tuple of text literals chosen by a pure condition names static
+/// text (oc_fixed.literal_texts_only).
+#[test]
+fn batch_twentythree_rules() {
+    for (name, source, want, checked) in [
+        ("b23_t_ref_mut_param_elem", "struct S { xs: List[u32] }\nfn a(mut s: S, i: usize) -> u32 { ref t = s.xs[i]; const v = t + 1; s.xs.push(v); v }\nfn main() { var s = S { xs: List[u32].new() }; s.xs.push(1); const n = a(mut s, 0); println(\"{n}\") }\n", "true", true),
+        ("b23_t_ref_mut_param_field", "struct I { n: i64 }\nstruct S { inner: I }\nfn a(mut s: S) -> i64 { ref t = s.inner; const x = t.n; s.inner.n = 3; x }\nfn main() { var s = S { inner: I { n: 1 } }; const n = a(mut s); println(\"{n}\") }\n", "true", true),
+        ("b23_f_ref_mut_param_push_live", "struct S { xs: List[u32] }\nfn a(mut s: S) -> u32 { ref t = s.xs[0]; s.xs.push(1); t + 0 }\nfn main() {}\n", "false", false),
+        ("b23_f_ref_mut_param_call_live", "struct S { xs: List[u32] }\nfn g(mut s: S) { s.xs.push(2) }\nfn a(mut s: S) -> u32 { ref t = s.xs[0]; g(mut s); t }\nfn main() {}\n", "false", false),
+        ("b23_r_ref_through_mut_ref", "struct S { xs: List[u32] }\nfn a(mut s: S) -> u32 { mut ref m = s; ref t = m.xs[0]; t + 0 }\nfn main() {}\n", "refused", true),
+        ("b23_t_match_mut_param_write", "struct S { xs: List[u32]?, n: u32 }\nfn a(mut s: S) -> u32 { const k = match s.xs { Some(_) => 1, None => 0 }; s.n = k; k }\nfn main() {}\n", "true", true),
+        ("b23_t_typed_literal_tuple", "fn f(c: bool) -> usize { const (k, s): (u64, str) = if c { (4, \"0x\") } else { (1, \"0b\") }; s.len() + k as! usize }\nfn main() { const n = f(true); println(\"{n}\") }\n", "true", true),
+        ("b23_t_enum_literal_tuple", "copy enum Side { A, B }\nfn f(side: Side) -> usize { const (w, h) = match side { .A => (\"x\", \"y\"), .B => (\"z\", \"w\") }; w.len() }\nfn main() { const n = f(Side.A); println(\"{n}\") }\n", "true", true),
+        ("b23_f_uninit_literal_choice", "fn f() -> usize { var c: bool; const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(); println(\"{n}\") }\n", "false", false),
+        ("b23_r_var_literal_tuple", "fn f(c: bool) -> usize { var (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(true); println(\"{n}\") }\n", "refused", true),
+        ("b23_r_param_in_literal_tuple", "fn f(p: str, c: bool) -> usize { const (a, b) = if c { (p, \"q\") } else { (\"x\", \"y\") }; a.len() + b.len() }\nfn main() { const n = f(\"a\", true); println(\"{n}\") }\n", "refused", true),
+        ("b23_r_view_tuple_then_write", "fn f() -> usize { var s = \"ab\".to_string(); const (a, b) = (s.as_str(), \"y\"); s = \"c\".to_string(); a.len() + b.len() }\nfn main() { const n = f(); println(\"{n}\") }\n", "refused", false),
+        ("b23_r_owned_option_view_tuple", "fn f() -> usize { const o: String? = Some(\"ab\".to_string()); const (a, _) = match o { Some(t) => (t.as_str(), \"y\"), None => (\"x\", \"y\") }; a.len() }\nfn main() { const n = f(); println(\"{n}\") }\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");

@@ -79,8 +79,7 @@ pub struct Cx {
     /// borrows (oc_match), and whether that part is a list the binding is
     /// an element of, which the graph does not divide (oc_flow.each).
     pub aliases: List[(Access, bool)?]
-    /// The loans holding views that calls returned, innermost last, with
-    /// the name each is bound to (oc_view).
+    /// The loans holding views calls returned, innermost last, and their names (oc_view).
     pub views: List[(usize, u32)]
     /// The closures defined so far, and the next name a capture takes;
     /// names below it that are not locals are captures (oc_closure).
@@ -117,10 +116,11 @@ pub struct Cx {
     /// The statement being built in each enclosing block: the block, the
     /// index after it, and the expression it is (oc_view.release_dead).
     pub at: List[(Id[Block], usize, Id[Expr]?)]
-    /// For each binding `is` test of a chain on a `mut` parameter's place:
-    /// its scrutinee, the shared hold opened before the chain, and
-    /// whether the place is an element (oc_cond.chain_holds).
+    /// For each binding `is` test of a chain on a `mut` parameter's place: its scrutinee,
+    /// the hold opened before it, whether it is an element (oc_cond.chain_holds).
     pub chain: List[(usize, usize, bool)]
+    /// Fixed temporaries whose every view is a text literal (oc_fixed).
+    pub text_temps: List[usize]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its

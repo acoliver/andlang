@@ -34,6 +34,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.views = List.new()
     cx.at = List.new()
     cx.chain = List.new()
+    cx.text_temps = List.new()
     cx.closures = List.new()
     cx.names = b.locals.len()
     cx.bodies = 0

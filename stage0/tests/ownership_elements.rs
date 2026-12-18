@@ -230,7 +230,7 @@ fn step(mut s: String) -> usize { s.clear(); 0 }
         ("mp_alias", "if p.field is Some(x) { ref a = x; see(a) }", "true", true),
         ("mp_chain", "if p.field is Some(s) && s.is_empty() { see(s) }", "true", true),
         ("mp_chain_bad", "if p.field is Some(s) && s.is_empty() { p.field = None; see(s) }", "false", false),
-        ("mp_mutref", "ref f = p.field; match f { Some(s) => see(s), _ => () }", "refused", true),
+        ("mp_mutref", "ref f = p.field; match f { Some(s) => see(s), _ => () }", "true", true),
         ("mp_index_effect", "match p.items[step(mut p.other)] { Some(s) => see(s), None => () }", "true", true),
         ("mp_outer", "for x in p.items { if p.field is Some(s) { see(s); continue }; p.items.clear() }", "false", true),
     ] {
