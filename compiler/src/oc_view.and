@@ -43,6 +43,10 @@ import self.oc_bind.{grant_shape}
 /// the caller lent shared, or an owned place the name watches.
 pub enum Origin {
     Text,
+    /// Static text read out of an array of text. It is as fixed as
+    /// `Text`, but E0611 does not count it as static, so it is never
+    /// stored into a `ref(static) str` field (`field_into`).
+    Element,
     Param(Access),
     Place(Access),
     /// The view a call returned, held as loan `h` (`Dest.View`).
@@ -608,6 +612,7 @@ pub fn check_depth(cx: Cx, u: usize, a: Access) -> Result[(), String] {
 fn copy_origin(o: Origin) -> Origin {
     match o {
         .Text => Origin.Text,
+        .Element => Origin.Element,
         .Param(a) => Origin.Param(clone_access(a)),
         .Place(a) => Origin.Place(clone_access(a)),
         .Grant(h) => Origin.Grant(h),
@@ -647,6 +652,11 @@ pub fn static_name(mut cx: Cx, u: usize) {
     note(mut cx, u, Origin.Text)
 }
 
+/// Name `u` as an element of an array of text (`Origin.Element`).
+pub fn element_name(mut cx: Cx, u: usize) {
+    note(mut cx, u, Origin.Element)
+}
+
 /// Name `u` for the view a `str` part of the value scoped binding `h`
 /// holds: read only through the binding's grant (oc_bind).
 pub fn grant_name(mut cx: Cx, u: usize, h: usize) {
@@ -665,6 +675,7 @@ fn note(mut cx: Cx, u: usize, take o: Origin) {
 fn same(a: Origin, b: Origin) -> bool {
     match a {
         .Text => b is .Text,
+        .Element => b is .Element,
         .Param(x) => b is .Param(y) && access_eqb(x, y),
         .Place(x) => b is .Place(y) && access_eqb(x, y),
         .Grant(h) => b is .Grant(k) && h == k,
@@ -729,7 +740,7 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
         return Err("oc: a view of more than one place lent (not yet)".to_string())
     }
     match cx.origins[u as usize][0] {
-        .Text => Ok(Pend.Static),
+        .Text | .Element => Ok(Pend.Static),
         .Param(a) | .Place(a) => {
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Lend(clone_access(a), Mode.Shared))

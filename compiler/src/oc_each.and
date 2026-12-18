@@ -30,7 +30,7 @@ import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_args.{viewed, text_slot}
-import self.oc_view.{names, touch, fixed, static_name}
+import self.oc_view.{names, touch, fixed, element_name}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
@@ -86,7 +86,7 @@ fn text_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u3
     if idx is Some(_) {
         return Err("oc: an enumerated text array (not yet)".to_string())
     }
-    static_name(mut cx, v as usize)
+    element_name(mut cx, v as usize)
     const t = text_slot(mut cx)
     iterate(g, src, b, mut cx, id, None, v, owner(t), Tree.Int(()), Binding.Text, body)
 }

@@ -4,7 +4,7 @@
 // loan becomes an explicit hold of its mode and each pending move
 // happens. A two-phase receiver is reserved instead (`flush`).
 
-import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart}
+import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, Place, Proj, FmtPart}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
@@ -673,7 +673,7 @@ pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: 
 }
 
 fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
-    if static_text(b, e) {
+    if static_arg(g, src, b, mut cx, e)? {
         return Ok(Pend.Static)
     }
     if names(b, e) is Some(u) {
@@ -729,6 +729,76 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     const s = shape(g, src, b.exprs.get(y).ty)?
     ps.push((Passing.ByBorrow, s))
     Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// Whether argument `e` is static text, which is owned by nothing and so
+/// left out of the graph: a literal; a choice among literals, whose
+/// condition or scrutinee (and guards) run now through the ordinary
+/// branch lowering, its value discarded; or a `ref(static) str` field,
+/// which E0611 keeps static, read where it is (as oc_pat.static_bound
+/// reads one) so a moved or unset owner is still caught.
+fn static_arg(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    if static_text(b, e) {
+        return Ok(true)
+    }
+    if literal_choice(b, e) {
+        deliver(g, src, b, mut cx, e, Dest.Discard)?
+        return Ok(true)
+    }
+    if !static_field(g, b, e) || !plain_place(g, src, b, e, true) {
+        return Ok(false)
+    }
+    const p = place_in(b, e).unwrap()
+    if collapsed(cx, p) {
+        return Ok(false)
+    }
+    const (acc, _) = shared_access(g, src, b, mut cx, p)?
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
+    Ok(true)
+}
+
+/// Whether `e` chooses among text literals: an `if` with an `else`, a
+/// `match` or a block, each result of which is a literal or such a choice
+/// and each block of which has no statements.
+fn literal_choice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, t, Some(els)) => literal_block(b, t) && literal_block(b, els),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !static_text(b, a.body) && !literal_choice(b, a.body) {
+                    return false
+                }
+            }
+            !arms.is_empty()
+        },
+        .Block(blk) => literal_block(b, blk),
+        _ => false,
+    }
+}
+
+fn literal_block(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    match bl.tail {
+        Some(y) => bl.stmts.is_empty() && (static_text(b, y) || literal_choice(b, y)),
+        None => false,
+    }
+}
+
+/// Whether `e` reads a `ref(static) str` field of a struct.
+fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Str) {
+        return false
+    }
+    match x.kind {
+        .Field(y, i) => match b.exprs.get(y).ty {
+            .Struct(s) => g.structs[s as usize].fields[i as usize].static_ref,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Integer leaves carry bits, not arithmetic semantics. Keep all 64

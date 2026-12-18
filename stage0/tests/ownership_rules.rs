@@ -83,6 +83,7 @@ fn batch_two_rules() {
         ("hold_while_read", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nfn tok(p: P) -> ref Tok { p.toks[p.pos] }\nfn see(s: String) -> usize { s.len() }\nfn eat(take s: String) {}\nfn f(p: P) -> usize { ref t = tok(p); var k = 0; while k < 3 { k += see(t.text) }; k }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -125,6 +126,7 @@ fn batch_three_rules() {
         ("dead_nested_cond", "struct Tok { kind: i64, text: String }\nstruct P { toks: List[Tok], pos: usize, n: i64 }\nimpl P {\n    fn tok(self) -> ref Tok { self.toks[self.pos] }\n    fn error(mut self) -> usize { self.n += 1; 0 }\n    fn skip(mut self) { self.pos += 1 }\n}\nfn see(s: String) -> usize { s.len() }\nfn f(mut p: P) -> usize { const t = p.tok(); const n = if t.kind == 0 { p.error() } else { 1 }; n }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -160,7 +162,7 @@ fn batch_four_rules() {
         ("b4_mp_slice", "struct M { name: String, n: i64 }\nfn see(x: str) -> usize { x.len() }\nfn bump(mut m: M) { m.n += 1 }\nfn f(mut m: M) -> usize { const v = m.name[1..]; see(v) }\nfn main() {}\n", "true", true),
         ("b4_mp_whole", "struct M { name: String, n: i64 }\nfn see(x: str) -> usize { x.len() }\nfn bump(mut m: M) { m.n += 1 }\nfn f(mut m: M) -> usize { const v = m.name.as_str(); bump(mut m); see(v) }\nfn main() {}\n", "false", false),
         ("b4_a", "fn w(s: str) -> str { s }\nfn f(raw: str, i: usize) -> String { w(raw[0..i]).to_string() }\nfn main() {}\n", "true", true),
-        ("b4_b", "fn f(m: bool) -> String { (if m { \"ref mut\" } else { \"ref\" }).to_string() }\nfn main() {}\n", "refused", true),
+        ("b4_b", "fn f(m: bool) -> String { (if m { \"ref mut\" } else { \"ref\" }).to_string() }\nfn main() {}\n", "true", true),
         ("b4_c", "fn w(s: str) -> str { s }\nfn f(raw: str, i: usize) -> usize { w(raw[0..i]).len() }\nfn main() {}\n", "true", true),
         ("b4_d", "fn f(raw: str) -> bool { raw.trim().is_empty() }\nfn main() {}\n", "true", true),
         ("b4_e", "fn f(mut s: String) -> usize { const v = s.trim(); s.clear(); v.len() }\nfn main() {}\n", "false", false),
@@ -184,6 +186,7 @@ fn batch_four_rules() {
         ("b4_o_noncopy", "struct W { mag: u64, neg: bool }\nstruct B { name: String, w: W }\nfn wide(n: u64) -> W { W { mag: n, neg: false } }\nfn mk(take s: String) -> B { B { name: s, w: wide(1) } }\nfn eat(take s: String) {}\nfn f(take s: String) -> usize { const x = mk(take s).name; x.len() }\nfn main() {}\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -208,6 +211,7 @@ fn batch_five_rules() {
         ("b5_v_copy_after", "copy enum K { A, B(i64) }\nstruct E { ty: K, name: String }\nstruct S { es: List[E], n: i64 }\nimpl S {\n    fn get(self, k: usize) -> ref E { self.es[k] }\n    fn wipe(mut self) -> bool { self.es.clear(); true }\n}\nfn f(mut s: S) -> bool { const t = s.get(0).ty is .A; s.es.clear(); t }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -234,6 +238,7 @@ fn batch_six_rules() {
         ("b6_l_view_relend", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const v = self.src[0..1]; const b = self.bump(); v.len() }\n}\nfn main() {}\n", "false", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -310,6 +315,7 @@ fn batch_seven_rules() {
         ("b7_w_z02", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nstruct K { a: String, n: usize }\nfn f() -> usize { var s = \"ab\".to_string(); var w = \"\"; var k = 0; while k < 2 { const (x, n) = (s.as_str(), k); w = x; s.push_str(\"c\"); k += n + 1 }; if w == \"a\" { 1 } else { 0 } }\nfn main() {}\n", "false", false),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -355,6 +361,7 @@ fn batch_eight_rules() {
         ("b8_e_cast_bad", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, i: u32, w: str) -> usize { if s.loops[i as usize].label is Some(n) && n == w { s.loops.clear(); see(n) } else { 0 } }\nfn main() {}\n", "false", false),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -399,6 +406,7 @@ fn batch_nine_rules() {
         ("b9_x_while", "enum K { A(String), N(u32) }\nstruct E2 { k: K, n: u32 }\nstruct H { name: String, n: u32 }\nstruct E { kids: List[String], n: u32 }\nstruct B { ks: Arena[E2], hs: Arena[H], es: Arena[E] }\nfn see(s: str) -> u32 { s.len() as! u32 }\nfn reset(mut k: K) { k = K.N(0) }\nimpl B { fn f(mut self, e: Id[E2]) -> u32 { var r = 0; var x = self.ks.get_mut(e); while x.k is .A(s) { x.k = K.N(1); r = see(s.as_str()) }; r } }\nfn main() {}\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -431,6 +439,7 @@ fn batch_ten_rules() {
         ("b10_t_main_call", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn main() { if role(\"Eq\") is Some(r) { println(\"{r}\") } }\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -479,6 +488,7 @@ fn batch_eleven_rules() {
         ("b11_r_map_ref", "fn f(mut m: Map[u32, u32]) -> u32 { var n = 0; if m.get(1) is Some(v) { n = v + 0 }; m.insert(2, 3); n }\nfn main() {}\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -504,6 +514,7 @@ fn batch_twelve_rules() {
         ("b12_r_payload", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(x: String) -> str { if role(x.as_str()) is Some(s) { return s }; \"z\" }\nfn main() {}\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -531,6 +542,7 @@ fn batch_thirteen_rules() {
         ("b13_t_free_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => s.len(), None => { x.push_str(\"a\"); return 0 } } }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -556,6 +568,7 @@ fn batch_fourteen_rules() {
         ("b14_t_local", "fn f(n: usize) -> usize { const s = \"abcdef\"; const a = s[0..n]; a.len() }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -593,6 +606,7 @@ fn batch_fifteen_rules() {
         ("b15_t_struct_static", "struct M { name: ref(static) str, s: String }\nfn f(m: M) -> usize { match m { M { name, s: _ } => name.len() } }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
@@ -617,6 +631,35 @@ fn batch_sixteen_rules() {
         ("b16_f_ne_after_push", "enum K { A, B(i64) }\nimpl PartialEq for K {\n    fn eq(self, other: K) -> bool {\n        match self {\n            .A => other is .A,\n            .B(x) => match other {\n                .B(y) => x == y,\n                _ => false,\n            },\n        }\n    }\n}\nfn f(take ys: List[K]) -> bool { var xs = take ys; ref v = xs[0]; xs.push(K.A); v != K.A }\nfn main() {}\n", "false", false),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
+
+/// A choice among text literals passed as an argument or receiver is
+/// static text: its condition, scrutinee and guards run through the
+/// ordinary branch lowering and its value is left out of the graph. A
+/// `ref(static) str` field argument is static too, but is read where it
+/// is, so a moved owner is still caught. `check` is the self-hosted
+/// checker.
+#[test]
+fn batch_seventeen_rules() {
+    for (name, source, want, checked) in [
+        ("b17_t_if_sep", "fn sep(i: usize, mut out: String) { out.push_str(if i > 0 { \", \" } else { \"\" }) }\nfn main() {}\n", "true", true),
+        ("b17_t_match_receiver", "enum F { Fst, Snd }\nfn name(f: F) -> String { (match f { .Fst => \".0\", .Snd => \".1\" }).to_string() }\nfn main() {}\n", "true", true),
+        ("b17_t_match_push", "enum F { Fst, Snd }\nfn put(f: F, mut out: String) { out.push_str(match f { .Fst => \".0\", .Snd => \".1\" }) }\nfn main() {}\n", "true", true),
+        ("b17_t_match_guard", "fn f(n: i64, mut out: String) { out.push_str(match n { x if x > 3 => \"big\", 0 => \"zero\", _ => \"small\" }) }\nfn main() {}\n", "true", true),
+        ("b17_t_choice_to_fn", "fn emit(s: str) -> usize { s.len() }\nfn f(c: bool) -> usize { emit(if c { \"yes\" } else { \"no\" }) }\nfn main() {}\n", "true", true),
+        ("b17_r_non_literal_arm", "fn pick(c: bool, s: str, mut out: String) { out.push_str(if c { \"a\" } else { s }) }\nfn main() {}\n", "refused", true),
+        ("b17_t_cond_reads_then_push", "fn f(take ys: List[i64], mut out: String) { var xs = take ys; out.push_str(if xs.len() > 0 { \"x\" } else { \"y\" }); xs.push(1) }\nfn main() {}\n", "true", true),
+        ("b17_f_cond_moves", "fn eat(take s: String) -> bool { true }\nfn f(take s: String, mut out: String) -> usize { out.push_str(if eat(take s) { \"a\" } else { \"b\" }); s.len() }\nfn main() {}\n", "false", false),
+        ("b17_t_static_field_eq", "struct M { name: ref(static) str, n: i64 }\nfn is_fill(m: M) -> bool { m.name == \"Fill\" }\nfn main() {}\n", "true", true),
+        ("b17_t_static_field_push", "struct M { name: ref(static) str, n: i64 }\nfn f(m: M, mut out: String) { out.push_str(m.name) }\nfn main() {}\n", "true", true),
+        ("b17_f_static_field_moved", "struct M { name: ref(static) str, n: i64 }\nfn eat(take m: M) {}\nfn f(take m: M) -> bool { eat(take m); m.name == \"Fill\" }\nfn main() {}\n", "false", false),
+        ("b17_t_static_field_then_write", "struct M { name: ref(static) str, n: i64 }\nfn f(mut m: M) -> bool { const r = m.name == \"Fill\"; m.n = 3; r }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
