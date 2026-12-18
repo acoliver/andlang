@@ -5,7 +5,8 @@ mod test_runner;
 use stage0::diag::{self, Format};
 use stage0::driver::{self, CompileMode, Contracts, LoadError, Profile, Timings};
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind};
-use std::path::Path;
+use std::collections::{btree_map::Entry, BTreeMap};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -36,6 +37,8 @@ Options:
   --error-format=FORMAT  `human` (default), `short`, or `json`
   --format=json          alias for --error-format=json (JSON Lines on stderr)
   --timings              report stage wall times on stderr (not with JSON diagnostics)
+  --package-dir ALIAS=DIR  bind a root generate dependency for check, emit-c, or test;
+                          repeat for each alias. Relative DIR is from the working directory.
   -h, --help             show this help
   -V, --version          show the version
 
@@ -56,6 +59,7 @@ struct Options {
     format: Format,
     timings: bool,
     run_args: Vec<String>,
+    package_dirs: BTreeMap<String, PathBuf>,
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -70,6 +74,7 @@ fn parse_args() -> Result<Options, String> {
     let mut format = Format::Human;
     let mut timings = false;
     let mut run_args = Vec::new();
+    let mut package_dirs = BTreeMap::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" | "help" => {
@@ -92,6 +97,7 @@ fn parse_args() -> Result<Options, String> {
             "--fix" => fix = true,
             "--timings" => timings = true,
             "-o" => out = Some(args.next().ok_or("`-o` needs a path")?),
+            "--package-dir" => insert_package_dir(&mut package_dirs, args.next().as_deref())?,
             "--error-format=short" => format = Format::Short,
             "--error-format=human" => format = Format::Human,
             "--error-format=json" | "--format=json" => format = Format::Json,
@@ -118,7 +124,46 @@ fn parse_args() -> Result<Options, String> {
     if fix && (command != "check" || Path::new(&file).is_dir()) {
         return Err("`--fix` applies to `check` on a single file".into());
     }
-    Ok(Options { command, file, out, release, contracts, syntax_only, fix, format, timings, run_args })
+    if !package_dirs.is_empty() {
+        validate_package_dir_usage(&command, Path::new(&file))?;
+    }
+    Ok(Options {
+        command,
+        file,
+        out,
+        release,
+        contracts,
+        syntax_only,
+        fix,
+        format,
+        timings,
+        run_args,
+        package_dirs,
+    })
+}
+
+fn validate_package_dir_usage(command: &str, input: &Path) -> Result<(), String> {
+    if !matches!(command, "check" | "emit-c" | "test") {
+        return Err("`--package-dir` applies only to check, emit-c and test".into());
+    }
+    if !input.is_dir() {
+        return Err("`--package-dir` requires a package directory".into());
+    }
+    Ok(())
+}
+
+fn insert_package_dir(dirs: &mut BTreeMap<String, PathBuf>, value: Option<&str>) -> Result<(), String> {
+    let (alias, dir) = value
+        .and_then(|value| value.split_once('='))
+        .filter(|(alias, dir)| !alias.is_empty() && !dir.is_empty())
+        .ok_or("`--package-dir` needs `ALIAS=DIR`")?;
+    match dirs.entry(alias.to_owned()) {
+        Entry::Vacant(entry) => {
+            entry.insert(dir.into());
+        }
+        Entry::Occupied(_) => return Err(format!("duplicate `--package-dir` mapping for `{alias}`")),
+    }
+    Ok(())
 }
 
 /// `andlang explain CODE` ([`stage0::explain`]): exit 2 for a usage error
@@ -248,7 +293,9 @@ fn dump_syntax(command: &str, text: &str) -> ExitCode {
 
 fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> ExitCode {
     let root = Path::new(&opts.file);
-    let dependencies = match timings.measure("load-manifests", || DependencyGraph::load(root)) {
+    let dependencies = timings
+        .measure("load-manifests", || DependencyGraph::load_with_package_dirs(root, &opts.package_dirs));
+    let dependencies = match dependencies {
         Ok(graph) => graph,
         Err(error) => return report_dependency_error(opts, &error),
     };
@@ -293,6 +340,9 @@ fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode 
     match error {
         DependencyError::Manifest { path, error } => {
             opts.driver_error("E0203", &error.to_string(), &path.to_string_lossy())
+        }
+        DependencyError::Resolution { path, message } => {
+            opts.driver_error("E0203", message, &path.to_string_lossy())
         }
         DependencyError::Io { path, error } => {
             opts.driver_error("E0003", &error.to_string(), &path.to_string_lossy())

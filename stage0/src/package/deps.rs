@@ -1,7 +1,7 @@
-//! Manifest-only graph of local path dependencies ([pkg.manifest], [mod.cycles]).
+//! Package dependency graph ([pkg.manifest], [mod.cycles]).
 
-use super::{parse_manifest, Manifest, ManifestError};
-use std::collections::{BTreeMap, BTreeSet};
+use super::{parse_manifest, Manifest, ManifestError, PackageKind};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -27,18 +27,33 @@ pub struct PackageNode {
 }
 
 impl DependencyGraph {
-    /// Read `andlang.toml` from the given package directory and from reachable
-    /// path dependencies. Relative paths are resolved against the declaring
-    /// package's canonical directory. No module sources or implicit `std`
-    /// dependency are loaded. Returns the first failure in manifest-order DFS.
+    /// Load the graph without any generated package mappings.
     pub fn load(root: impl AsRef<Path>) -> Result<Self, DependencyError> {
+        Self::load_with_package_dirs(root, &BTreeMap::new())
+    }
+
+    /// Load the root's ordinary path dependencies and explicitly mapped
+    /// generated leaves. Ordinary paths are relative to the declaring package;
+    /// mapped directories are relative to the process's working directory.
+    /// Generator input paths and Cargo dependencies are never followed.
+    /// No module sources or implicit `std` dependency are loaded.
+    pub fn load_with_package_dirs(
+        root: impl AsRef<Path>,
+        package_dirs: &BTreeMap<String, PathBuf>,
+    ) -> Result<Self, DependencyError> {
         let root = canonicalize(root.as_ref())?;
-        let mut stack = vec![Frame::load(root.clone())?];
+        let frame = Frame::load(root.clone())?;
+        frame.validate_package_dirs(package_dirs)?;
+        let mut stack = vec![frame];
         let mut active = BTreeSet::from([root.clone()]);
         let mut graph = Self { root, packages: BTreeMap::new(), order: Vec::new() };
         while let Some(frame) = stack.last_mut() {
             let Some(target) = frame.follow()? else {
-                let Frame { root, package, .. } = stack.pop().expect("current frame");
+                let mut frame = stack.pop().expect("current frame");
+                if stack.is_empty() {
+                    graph.attach_generated(&mut frame, package_dirs)?;
+                }
+                let Frame { root, package, .. } = frame;
                 active.remove(&root);
                 graph.order.push(root.clone());
                 graph.packages.insert(root, package);
@@ -50,9 +65,37 @@ impl DependencyGraph {
             if !active.insert(target.clone()) {
                 return Err(cycle(&stack, target));
             }
-            stack.push(Frame::load(target)?);
+            let child = Frame::load(target)?;
+            child.reject_transitive_generate()?;
+            stack.push(child);
         }
         Ok(graph)
+    }
+
+    /// Append generated leaves in declaration order after the ordinary DFS,
+    /// reusing a node if an ordinary path or another mapping already reached it.
+    fn attach_generated(
+        &mut self,
+        frame: &mut Frame,
+        package_dirs: &BTreeMap<String, PathBuf>,
+    ) -> Result<(), DependencyError> {
+        for dep in frame.package.manifest.providers.iter().filter(|dep| dep.is_generate()) {
+            let target = canonicalize(&package_dirs[&dep.name])?;
+            if target == frame.root {
+                return Err(cycle(std::slice::from_ref(frame), target));
+            }
+            match self.packages.entry(target.clone()) {
+                Entry::Occupied(entry) => validate_generated(&target, &dep.name, &entry.get().manifest)?,
+                Entry::Vacant(entry) => {
+                    let leaf = Frame::load(target.clone())?.package;
+                    validate_generated(&target, &dep.name, &leaf.manifest)?;
+                    entry.insert(leaf);
+                    self.order.push(target.clone());
+                }
+            }
+            frame.package.dependencies.insert(dep.name.clone(), target);
+        }
+        Ok(())
     }
 
     pub fn root(&self) -> &Path {
@@ -95,6 +138,44 @@ impl Frame {
         Ok(Self { root, package: PackageNode { manifest, dependencies: BTreeMap::new() }, next: 0 })
     }
 
+    fn validate_package_dirs(&self, package_dirs: &BTreeMap<String, PathBuf>) -> Result<(), DependencyError> {
+        let aliases: BTreeSet<_> = self
+            .package
+            .manifest
+            .providers
+            .iter()
+            .filter(|dep| dep.is_generate())
+            .map(|dep| dep.name.as_str())
+            .collect();
+        for alias in package_dirs.keys() {
+            if !aliases.contains(alias.as_str()) {
+                return Err(DependencyError::resolution(
+                    &self.root,
+                    format!("`--package-dir` alias `{alias}` is not a root generate dependency"),
+                ));
+            }
+        }
+        for alias in aliases {
+            if !package_dirs.contains_key(alias) {
+                return Err(DependencyError::resolution(
+                    &self.root,
+                    format!("missing `--package-dir` mapping for generate dependency `{alias}`"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn reject_transitive_generate(&self) -> Result<(), DependencyError> {
+        if let Some(dep) = self.package.manifest.providers.iter().find(|dep| dep.is_generate()) {
+            return Err(DependencyError::resolution(
+                &self.root,
+                format!("transitive generate dependencies are not supported (`{}`)", dep.name),
+            ));
+        }
+        Ok(())
+    }
+
     fn follow(&mut self) -> Result<Option<PathBuf>, DependencyError> {
         let Some(dependency) = self.package.manifest.dependencies.get(self.next) else {
             return Ok(None);
@@ -104,6 +185,26 @@ impl Frame {
         self.package.dependencies.insert(dependency.name.clone(), target.clone());
         Ok(Some(target))
     }
+}
+
+fn validate_generated(root: &Path, alias: &str, manifest: &Manifest) -> Result<(), DependencyError> {
+    if !manifest.dependencies.is_empty() || !manifest.providers.is_empty() {
+        return Err(DependencyError::resolution(
+            root,
+            format!("generated dependency `{alias}` must be a leaf package"),
+        ));
+    }
+    let has_binary = match &manifest.package.kind {
+        Some(kinds) => kinds.contains(&PackageKind::Binary),
+        None => root.join("src/main.and").is_file(),
+    };
+    if has_binary || !root.join("src/lib.and").is_file() {
+        return Err(DependencyError::resolution(
+            root,
+            format!("generated dependency `{alias}` must be a library package with `src/lib.and`"),
+        ));
+    }
+    Ok(())
 }
 
 fn canonicalize(path: &Path) -> Result<PathBuf, DependencyError> {
@@ -131,6 +232,10 @@ pub enum DependencyError {
         path: PathBuf,
         error: ManifestError,
     },
+    Resolution {
+        path: PathBuf,
+        message: String,
+    },
     /// Canonical directories in edge order, including the repeated start at the end.
     Cycle {
         chain: Vec<PathBuf>,
@@ -140,6 +245,10 @@ pub enum DependencyError {
 impl DependencyError {
     fn io(path: &Path, error: io::Error) -> Self {
         Self::Io { path: path.to_owned(), error }
+    }
+
+    fn resolution(root: &Path, message: String) -> Self {
+        Self::Resolution { path: root.join(MANIFEST), message }
     }
 
     pub fn code(&self) -> Option<&'static str> {
@@ -156,6 +265,7 @@ impl fmt::Display for DependencyError {
             Self::Io { path, error } => write!(f, "cannot access {}: {error}", path.display()),
             Self::NotFile(path) => write!(f, "package manifest is not a regular file: {}", path.display()),
             Self::Manifest { path, error } => write!(f, "{}:{error}", path.display()),
+            Self::Resolution { path, message } => write!(f, "{}: {message}", path.display()),
             Self::Cycle { chain } => {
                 write!(f, "error[{}]: cyclic package dependency: ", self.code().expect("cycle code"))?;
                 for (i, path) in chain.iter().enumerate() {

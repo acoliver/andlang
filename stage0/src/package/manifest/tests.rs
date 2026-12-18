@@ -139,6 +139,61 @@ fn reads_past_a_workspace_table_and_a_byte_order_mark() {
 }
 
 #[test]
+fn records_generate_dependencies_beside_the_others() {
+    let parsed = parse_manifest(&format!(
+        "{}\n[dependencies]\ntables = {{ provider = \"generate\", path = \"gen/tables\" }}\n\
+         local = {{ path = \"../local\" }}\n",
+        minimal()
+    ))
+    .unwrap();
+    assert_eq!(parsed.providers.len(), 1);
+    let tables = &parsed.providers[0];
+    assert!(tables.is_generate());
+    assert_eq!(tables.name, "tables");
+    assert_eq!(tables.path.as_deref(), Some("gen/tables"));
+    assert_eq!(parsed.dependencies.len(), 1);
+    // `provider` may be written after `path`, as for a cargo dependency.
+    let last = parse_manifest(&format!(
+        "{}\n[dependencies]\ntables = {{ path = \"gen/tables\", provider = \"generate\" }}\n",
+        minimal()
+    ))
+    .unwrap();
+    assert!(last.providers[0].is_generate());
+    assert_eq!(last.providers[0].path.as_deref(), Some("gen/tables"));
+}
+
+#[test]
+fn rejects_malformed_generate_dependencies() {
+    let deps = |entry: &str| error(&format!("{}\n[dependencies]\n{entry}\n", minimal()));
+    assert!(deps("x = { provider = \"generate\" }").contains("needs `path`"));
+    assert!(deps("x = { provider = \"generate\", path = \"a\", package = \"b\" }")
+        .contains("takes `provider` and `path`"));
+    assert!(deps("x = { provider = \"generate\", path = \"a\", version = \"1\" }")
+        .contains("takes `provider` and `path`"));
+    assert!(deps("x = { provider = \"generate\", path = \"a\", features = [\"std\"] }")
+        .contains("takes `provider` and `path`"));
+    assert!(deps("x = { provider = \"generate\", path = \"a\", git = \"b\" }")
+        .contains("unsupported dependency key `git`"));
+    // A present but empty Cargo-only array is still an extra key.
+    for key in ["features", "import"] {
+        assert!(deps(&format!("x = {{ {key} = [], path = \"a\", provider = \"generate\" }}"))
+            .contains("takes `provider` and `path`"));
+    }
+    assert!(deps("x = { provider = \"generate\", path = \"\" }").contains("`path` must not be empty"));
+    // The duplicate-alias and duplicate-key rules are provider-independent.
+    let duplicate = error(&format!(
+        "{}\n[dependencies]\nx = {{ path = \"a\" }}\nx = {{ provider = \"generate\", path = \"b\" }}\n",
+        minimal()
+    ));
+    assert!(duplicate.contains("duplicate dependency `x`"));
+    let source = format!(
+        "{}\n[dependencies]\nx = {{ provider = \"generate\", path = \"a\", path = \"b\" }}\n",
+        minimal()
+    );
+    assert!(error(&source).contains("duplicate dependency key `path`"));
+}
+
+#[test]
 fn rejects_malformed_provider_dependencies() {
     let deps = |entry: &str| error(&format!("{}\n[dependencies]\n{entry}\n", minimal()));
     assert!(deps("x = { provider = \"npm\", path = \"a\" }").contains("unsupported provider `npm`"));

@@ -160,14 +160,17 @@ fn std_dir() -> String {
 /// program: it can be checked, and its tests built, and any other
 /// `command` is E0200, as in stage0. So is `--lib` (`c_library`), which
 /// builds a C library from a program package or a file ([ffi.lib]).
-pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format, mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
+pub fn sources(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format, mappings: [(String, String)], mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
     if file.ends_with(".and") {
+        if !mappings.is_empty() {
+            return Err("error[E0203]: `--package-dir` requires a package directory".to_string())
+        }
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
         pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new(), library: false })
         return sources_from(file, None, take pkgs, take stem, debug, test, format, mut syntax_fixes)
     }
-    const pkgs = packages(file)?
+    const pkgs = packages(file, mappings)?
     const library = pkgs[0].library
     if library && c_library {
         return Err("error[E0200]: `--lib` does not build a library package yet; it builds a file, or a package with `src/main.and`".to_string())

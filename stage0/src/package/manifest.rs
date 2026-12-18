@@ -8,8 +8,8 @@ use std::fmt;
 pub struct Manifest {
     pub package: PackageMetadata,
     pub dependencies: Vec<PathDependency>,
-    /// Dependencies another tool builds (D025); the compiler does not
-    /// resolve them.
+    /// Dependencies another tool builds (D025). Only explicitly mapped
+    /// `generate` outputs become Andlang package dependencies.
     pub providers: Vec<ProviderDependency>,
 }
 
@@ -37,9 +37,10 @@ pub struct PathDependency {
     pub path: String,
 }
 
-/// A dependency built by another tool, named by `provider` (D025): today
-/// only `cargo`. The compiler records it and does not resolve it as an
-/// Andlang package; a build driver builds it and supplies the link inputs.
+/// A dependency built by another tool, named by `provider` (D025): `cargo`
+/// or `generate`. The build driver supplies the link inputs for `cargo`, or
+/// the location of an already-generated Andlang package with `--package-dir`
+/// (acoliver/andlang#112).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderDependency {
     pub name: String,
@@ -51,6 +52,15 @@ pub struct ProviderDependency {
     pub version: Option<String>,
     pub features: Vec<String>,
     pub import: Vec<String>,
+}
+
+impl ProviderDependency {
+    /// A `generate` dependency: the build tool generates the package and
+    /// names its location with `--package-dir`; the declared `path` is the
+    /// generator's own directory and is never read as an Andlang package.
+    pub fn is_generate(&self) -> bool {
+        self.provider == "generate"
+    }
 }
 
 /// A location-aware manifest parse or validation failure.
@@ -403,7 +413,8 @@ impl<'a> Parser<'a> {
 
     /// `{ provider = "cargo", path = "..." }` or `{ provider = "cargo",
     /// package = "...", version = "..." }`, optionally with `features` and
-    /// `import` arrays of strings (D025).
+    /// `import` arrays of strings (D025), or `{ provider = "generate",
+    /// path = "..." }` (acoliver/andlang#112).
     fn parse_provider_table(&mut self, name: &str) -> Result<ProviderDependency, ManifestError> {
         let start = self.pos;
         self.expect(b'{')?;
@@ -438,6 +449,15 @@ impl<'a> Parser<'a> {
                 }
                 _ => return self.fail("expected `,` or `}` in a dependency table"),
             }
+        }
+        if dependency.is_generate() {
+            if seen.iter().any(|key| key != "provider" && key != "path") {
+                return self.fail_at(start, "a generate dependency takes `provider` and `path`");
+            }
+            if !seen.iter().any(|key| key == "path") {
+                return self.fail_at(start, "a generate dependency needs `path`");
+            }
+            return Ok(dependency);
         }
         match (&dependency.path, &dependency.package) {
             (Some(_), Some(_)) => {
@@ -487,13 +507,13 @@ impl<'a> Parser<'a> {
         if value.is_empty() {
             return self.fail_at(value_offset, format!("dependency `{key}` must not be empty"));
         }
+        if key == "provider" && value != "cargo" && value != "generate" {
+            return self.fail_at(
+                value_offset,
+                format!("unsupported provider `{value}`; the supported providers are `cargo` and `generate`"),
+            );
+        }
         match key {
-            "provider" if value != "cargo" => {
-                return self.fail_at(
-                    value_offset,
-                    format!("unsupported provider `{value}`; the only provider is `cargo`"),
-                );
-            }
             "provider" => dependency.provider = value,
             "path" => dependency.path = Some(value),
             "package" => dependency.package = Some(value),

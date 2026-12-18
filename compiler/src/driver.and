@@ -44,6 +44,7 @@ pub struct Options {
     pub test_interp: bool
     /// Output for a completed suite, separate from diagnostic formatting.
     pub test_format: TestFormat
+    pub package_dirs: List[(String, String)]
 }
 
 pub copy enum TestFormat { Text, Json, Junit }
@@ -59,7 +60,7 @@ const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -87,6 +88,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.test_interp = true
         } else if a == "--units" {
             o.units = true
+        } else if a == "--package-dir" {
+            package_dir_option(mut o, args, mut k)?
         } else if a == "--test" {
             o.test = true
         } else if a == "--model" || a.starts_with("--model=") {
@@ -94,13 +97,7 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         } else if format_option(a) is Some(f) {
             o.format = f
         } else if a == "--" {
-            if o.command.as_str() == "facts" {
-                return Err("facts does not accept run arguments".to_string())
-            }
-            while k < args.len() {
-                o.run_args.push(args[k].clone())
-                k += 1
-            }
+            run_args_option(mut o, args, mut k)?
         } else if a.starts_with("-") {
             return Err("unknown option `{a}`")
         } else if o.command.is_empty() {
@@ -118,6 +115,17 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
     }
 }
 
+fn run_args_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if o.command.as_str() == "facts" {
+        return Err("facts does not accept run arguments".to_string())
+    }
+    while k < args.len() {
+        o.run_args.push(args[k].clone())
+        k += 1
+    }
+    Ok(())
+}
+
 fn test_format_option(mut o: Options, arg: str) -> Result[(), String] {
     if !(o.test_format is .Text) {
         return Err("duplicate --test-format".to_string())
@@ -127,6 +135,27 @@ fn test_format_option(mut o: Options, arg: str) -> Result[(), String] {
         "--test-format=junit" => TestFormat.Junit,
         _ => return Err("expected --test-format=json or --test-format=junit".to_string()),
     }
+    Ok(())
+}
+
+fn package_dir_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() {
+        return Err("`--package-dir` needs `ALIAS=DIR`".to_string())
+    }
+    const value = args[k].as_str()
+    const split = match value.find("=") {
+        Some(i) if i > 0 && i + 1 < value.len() => i,
+        _ => return Err("`--package-dir` needs `ALIAS=DIR`".to_string()),
+    }
+    const alias = value[0..split]
+    const dir = value[split + 1..value.len()]
+    for entry in o.package_dirs {
+        if entry.0.as_str() == alias {
+            return Err("duplicate `--package-dir` mapping for `{alias}`".to_string())
+        }
+    }
+    o.package_dirs.push((alias.to_string(), dir.to_string()))
+    k += 1
     Ok(())
 }
 
@@ -238,6 +267,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("no source file given".to_string())
     }
     const c = o.command.as_str()
+    if !o.package_dirs.is_empty() && c != "check" && c != "emit-c" && c != "test" {
+        return Some("`--package-dir` applies only to check, emit-c and test".to_string())
+    }
     if model_usage_problem(o, c) is Some(msg) {
         return Some(msg)
     }
