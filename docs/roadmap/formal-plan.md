@@ -384,7 +384,7 @@ premises. No report presents an unretired row as proved.
 
 | Trusted at 0.2 | Retired by | Target |
 |---|---|---|
-| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins) | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
+| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins). Only the prelude files count as library here (`Globals.is_std`). The imported modules (`std.io`, `std.process`, `std.fs`, …) are checked as graph functions, and a `std` instance that calls program code is too (d9047d7d). Widening trust to them was declined on 2026-12-18. | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
 | Views returned by trusted `std` functions, shared (`Arena.get`, `List.get`) or `mut` (`Arena.get_mut`), lie in the arguments their signatures name and a `mut` one aliases nothing else live (`oc_elem.library_view`, `oc_leaf.forwarded`) | The same: the candidate decides the `std` body, whose own table then shows where its view comes from | before 0.9 |
 | Scoped results (`GraphHandoff`): a scoped value's views come from the callee's declared origins, and the caller reads them only through the binding's grant | Per-function translation validation of the ownership lowering (row below) shows both on the emitted graphs | before 1.0 |
 | `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
