@@ -910,8 +910,11 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         if !unit {
             const p = place_in(b, e).unwrap()
             const (acc, _) = shared_access(g, src, b, mut cx, p)?
+            // A view declared as one collapsed leaf has no parts: every
+            // field is a read of that leaf.
+            const whole = leafy(cx, acc)
             for path in paths {
-                const from = extend(acc, clone_path(path))
+                const from = if whole { clone_access(acc) } else { extend(acc, clone_path(path)) }
                 const into = extend(owner(t), clone_path(path))
                 add(mut cx, Op.Assign(Dest.Init(into), Rv.Use(Value.Copy(from))))?
             }

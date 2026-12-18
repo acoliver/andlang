@@ -286,12 +286,13 @@ fn item_view(mut cx: Cx, u: usize, take sh: Tree[()], list: Access) -> Result[()
 }
 
 /// The `ref` item `v` of protocol loop `id` over place `p` (oc_proto).
-/// A source that is itself a collapsed leaf (an outer item) is one leaf.
+/// A source that is itself a collapsed leaf (an outer item) or an element
+/// of a list (the list's one leaf, oc_index) is one leaf.
 /// An owned source is lent shared for the whole loop, as the iterator
 /// borrows it: every item's view, and the head, read it through that loan.
 pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
     const (list, _, ty) = matched_place(g, src, b, mut cx, p)?
-    const sh = if collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
+    const sh = if is_indexed(b, p) || collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
     if !(list is .Owner(_)) {
         return iterate(g, src, b, mut cx, id, None, v, take list, take sh, Binding.View, body)
     }
