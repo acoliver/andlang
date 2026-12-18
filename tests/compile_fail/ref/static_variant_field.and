@@ -1,0 +1,32 @@
+// spec: own.ref.where, items.enum
+// since: v0.09
+// expect-error: E0611 at 12:42
+// expect-error: E0611 at 13:60
+// expect-error: E0611 at 17:45
+// expect-error: E0611 at 23:35
+
+// A `ref(static) str` field holds only static text however it is written:
+// built as a variant, bound from either alternative, or given by a call.
+enum Stop { Panic(ref(static) str, i32), Other }
+scoped enum E { A(ref(static) str), B(str) }
+fn borrowed(m: str) -> Stop { Stop.Panic(m, 1) }
+fn local() -> Stop { const s = "x".to_string(); Stop.Panic(s.as_str(), 2) }
+
+struct Item { name: ref(static) str }
+fn either(e: E) -> Item {
+    match e { .A(m) | .B(m) => Item { name: m } }
+}
+
+fn replaced() -> Item {
+    var it = Item { name: "a" }
+    const t = "heap".to_string()
+    const _ = std.mem.replace(mut it.name, t.as_str())
+    it
+}
+
+fn main() {
+    if borrowed("a") is .Panic(m, _) { println(m) }
+    if local() is .Panic(m, _) { println(m) }
+    println(either(E.A("a")).name)
+    println(replaced().name)
+}

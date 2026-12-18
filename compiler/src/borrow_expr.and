@@ -23,6 +23,14 @@ impl Globals {
         }
     }
 
+    /// A `ref(static) str` field of a struct literal or a variant built
+    /// holds only static text (E0611).
+    fn bw_static_field(mut self, src: Sources, static_ref: bool, value: Id[Expr]) {
+        if static_ref && !self.only_static_value(src, value) {
+            self.bw_error("E0611", self.body.exprs.get(value).span, "a `ref(static) str` field can only hold a string literal or a static".to_string(), "declare the type `scoped` to hold borrowed strings, or store an owned `String`")
+        }
+    }
+
     /// The rules on an expression by its kind `k` (held aside); true if
     /// its children are still to be walked.
     pub fn bw_expr_kind(mut self, src: Sources, e: Id[Expr], k: ExprKind, depth: u32) -> bool {
@@ -33,18 +41,18 @@ impl Globals {
             },
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
                 self.check_bound_view_args(src, args[..])
+                self.check_static_mut_args(src, args[..])
                 if k is .CallValue(c, _) { self.check_capture_args(src, c, args[..]) }
             },
             .Closure(params, body, _, first, _) => {
                 self.bw_closure(src, self.body.exprs.get(e).ty, params[..], body, first as usize, depth)
                 return false
             },
-            .Struct(sid, fs) => {
-                for f in fs {
-                    if self.structs[sid as usize].fields[f.0 as usize].static_ref && !self.only_static_value(src, f.1) {
-                        self.bw_error("E0611", self.body.exprs.get(f.1).span, "a `ref(static) str` field can only hold a string literal or a static".to_string(), "declare the type `scoped` to hold borrowed strings, or store an owned `String`")
-                    }
-                }
+            .Struct(sid, fs) => for f in fs {
+                self.bw_static_field(src, self.structs[sid as usize].fields[f.0 as usize].static_ref, f.1)
+            },
+            .Variant(eid, v, fs) => for f in fs {
+                self.bw_static_field(src, self.enums[eid as usize].variants[v as usize].fields[f.0 as usize].static_ref, f.1)
             },
             .Is(x, pat, moves) => self.bw_bind_pat(src, x, pat, moves, depth),
             .Match(scrutinee, arms, moves) => {
@@ -204,9 +212,19 @@ impl Globals {
         if place is Some(p) && !moves {
             const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
         }
+        var statics = List[u32].new()
+        self.static_binds(pat, mut statics)
         for b in binds {
             const id = b.0
             self.bw.depth[id as usize] = depth
+            // A name bound to a `ref(static) str` field holds static text
+            // whatever the matched value borrows (E0611 keeps it static).
+            if statics.contains(id) {
+                var st = List[Origin].new()
+                st.push(o_static())
+                self.bw_add(id, st[..])
+                continue
+            }
             // Beneath a `Deref` a binding borrows what the matched borrow
             // points to, so it has that borrow's origins.
             const borrows = (place is Some(_) && !moves) || b.2
@@ -219,6 +237,52 @@ impl Globals {
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
                 self.bw_add(id, o[..])
             }
+        }
+    }
+
+    /// The names `pat` binds directly to a `ref(static) str` field of a
+    /// struct or variant.
+    fn static_binds(self, pat: Pat, mut out: List[u32]) {
+        match pat {
+            .Struct(sid, fs) => for f in fs {
+                self.static_bind(self.structs[sid as usize].fields[f.0 as usize].static_ref, f.1, mut out)
+            },
+            .Variant(eid, v, fs) => for f in fs {
+                self.static_bind(self.enums[eid as usize].variants[v as usize].fields[f.0 as usize].static_ref, f.1, mut out)
+            },
+            .Bind(_, Some(sub)) | .Deref(sub) => self.static_binds(self.body.pats.get(sub), mut out),
+            .Tuple(ps) => for q in ps {
+                self.static_binds(q, mut out)
+            },
+            // A name is static only if every alternative binds it to a
+            // static field.
+            .Or(ps) => {
+                var all = List[List[u32]].new()
+                for q in ps {
+                    var v = List[u32].new()
+                    self.static_binds(q, mut v)
+                    all.push(take v)
+                }
+                if !all.is_empty() {
+                    for id in all[0] {
+                        var every = true
+                        for k in 1..all.len() {
+                            every = every && all[k].contains(id)
+                        }
+                        if every {
+                            out.push(id)
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
+    fn static_bind(self, static_ref: bool, sub: Pat, mut out: List[u32]) {
+        match sub {
+            .Bind(id, None) if static_ref => out.push(id),
+            _ => self.static_binds(sub, mut out),
         }
     }
 

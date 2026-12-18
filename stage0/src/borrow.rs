@@ -597,6 +597,22 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A `ref(static) str` field passed `mut` may be given any other
+    /// argument's text (`std.mem.replace`), so every other argument must be
+    /// static (E0611).
+    fn check_static_mut_args(&mut self, args: &[CallArg]) {
+        for (k, a) in args.iter().enumerate() {
+            let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = a else { continue };
+            let mut o = Origins::new();
+            for (j, b) in args.iter().enumerate() {
+                if j != k {
+                    o.extend(self.arg(b));
+                }
+            }
+            self.check_static_field(p, &o, loc.span);
+        }
+    }
+
     fn whole_owner(&self, p: &Place) -> Option<LocalId> {
         let Root::Local(owner) = p.root else { return None };
         (p.path.is_empty() && !self.alias[owner] && !self.scoped(self.f.locals[owner].ty)).then_some(owner)
@@ -717,13 +733,25 @@ impl Analyzer<'_> {
             ExprKind::Call(_, args)
             | ExprKind::CallValue(_, args)
             | ExprKind::GenericCall(_, _, args)
-            | ExprKind::Intrinsic(_, args) => self.check_bound_view_args(args),
+            | ExprKind::Intrinsic(_, args) => {
+                self.check_bound_view_args(args);
+                self.check_static_mut_args(args);
+            }
             ExprKind::Closure { params, body, locals, .. } => {
                 return self.closure_borrows(e.ty, params, body, locals.0, depth)
             }
             ExprKind::Struct(sid, fs) => {
                 for (i, x) in fs {
                     if self.p.structs[*sid as usize].fields[*i as usize].static_ref
+                        && self.value(x).iter().any(|o| *o != Origin::Static)
+                    {
+                        self.static_field_error(x.loc.span);
+                    }
+                }
+            }
+            ExprKind::Variant(eid, v, fs) => {
+                for (i, x) in fs {
+                    if self.p.enums[*eid as usize].variants[*v as usize].fields[*i as usize].static_ref
                         && self.value(x).iter().any(|o| *o != Origin::Static)
                     {
                         self.static_field_error(x.loc.span);
@@ -858,8 +886,16 @@ impl Analyzer<'_> {
         if let (Some(p), false) = (&place, moves) {
             o.extend(self.place_origins(p));
         }
+        let mut statics = Vec::new();
+        static_binds(self.p, pat, &mut statics);
         for (id, _, through) in binds {
             self.depth[id] = depth;
+            // A name bound to a `ref(static) str` field holds static text
+            // whatever the matched value borrows (E0611 keeps it static).
+            if statics.contains(&id) {
+                self.add(id, &Origins::from([Origin::Static]));
+                continue;
+            }
             // Beneath a `Deref` a binding borrows what the matched borrow
             // points to, so it has that borrow's origins.
             let borrows = (place.is_some() && !moves) || through;
@@ -870,6 +906,44 @@ impl Analyzer<'_> {
                 self.add(id, &o);
             }
         }
+    }
+}
+
+/// The names `pat` binds directly to a `ref(static) str` field of a struct
+/// or variant.
+fn static_binds(p: &Program, pat: &crate::ir::Pat, out: &mut Vec<LocalId>) {
+    use crate::ir::Pat;
+    let field = |p: &Program, f: &[(u32, Pat)], st: &dyn Fn(u32) -> bool, out: &mut Vec<LocalId>| {
+        for (i, sub) in f {
+            match sub {
+                Pat::Bind(id, None) if st(*i) => out.push(*id),
+                _ => static_binds(p, sub, out),
+            }
+        }
+    };
+    match pat {
+        Pat::Struct(sid, fs) => {
+            field(p, fs, &|i| p.structs[*sid as usize].fields[i as usize].static_ref, out)
+        }
+        Pat::Variant(eid, v, fs) => {
+            field(p, fs, &|i| p.enums[*eid as usize].variants[*v as usize].fields[i as usize].static_ref, out)
+        }
+        Pat::Bind(_, Some(sub)) | Pat::Deref(sub) => static_binds(p, sub, out),
+        Pat::Tuple(ps) => ps.iter().for_each(|q| static_binds(p, q, out)),
+        // A name is static only if every alternative binds it to a static
+        // field.
+        Pat::Or(ps) => {
+            let mut each = ps.iter().map(|q| {
+                let mut v = Vec::new();
+                static_binds(p, q, &mut v);
+                v
+            });
+            if let Some(first) = each.next() {
+                let rest: Vec<Vec<LocalId>> = each.collect();
+                out.extend(first.into_iter().filter(|id| rest.iter().all(|r| r.contains(id))));
+            }
+        }
+        _ => {}
     }
 }
 

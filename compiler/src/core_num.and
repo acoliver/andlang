@@ -62,8 +62,13 @@ impl Lower {
     /// the arguments, then the method (`sem.desugar.intrinsic`).
     pub fn float_call(mut self, g: Globals, src: Sources, b: Body, span: Span, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
-        const (n, xs) = match x.kind {
-            .FloatCall(n, xs) => (n, xs[..]),
+        // The name is static text, bound apart from the borrowed operands.
+        const n = match x.kind {
+            .FloatCall(n, _) => n,
+            _ => panic("a float method call of another kind"),
+        }
+        const xs = match x.kind {
+            .FloatCall(_, xs) => xs[..],
             _ => panic("a float method call of another kind"),
         }
         var vals = List[u32].new()

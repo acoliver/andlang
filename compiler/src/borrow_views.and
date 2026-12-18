@@ -7,11 +7,30 @@ import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
-import self.borrow_types.{o_local, o_param, o_has}
+import self.borrow_types.{Origin, o_local, o_param, o_has, o_union}
 
 impl Globals {
     // Origins describe whole locals, not field paths. Use them here only
     // for a whole owner and a view or alias already bound before the call.
+    /// A `ref(static) str` field passed `mut` may be given any other
+    /// argument's text (`std.mem.replace`), so every other argument must
+    /// be static (E0611).
+    pub fn check_static_mut_args(mut self, src: Sources, args: [CallArg]) {
+        for k in 0..args.len() {
+            const (p, span) = match args[k] {
+                .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
+                _ => continue,
+            }
+            var o = List[Origin].new()
+            for j in 0..args.len() {
+                if j != k {
+                    const _ = o_union(mut o, self.bw_arg(src, args[j])[..])
+                }
+            }
+            self.bw_check_static_field(p, o[..], span)
+        }
+    }
+
     pub fn check_bound_view_args(mut self, src: Sources, args: [CallArg]) {
         if !self.bw.report || self.bw.reported {
             return

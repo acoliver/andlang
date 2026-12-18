@@ -565,8 +565,13 @@ impl Lower {
     /// A call of a built-in function.
     fn intrinsic(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
-        const (n, args) = match x.kind {
-            .Intrinsic(n, args) => (n, args[..]),
+        // The name is static text, bound apart from the borrowed arguments.
+        const n = match x.kind {
+            .Intrinsic(n, _) => n,
+            _ => panic("a built-in call of another kind"),
+        }
+        const args = match x.kind {
+            .Intrinsic(_, args) => args[..],
             _ => panic("a built-in call of another kind"),
         }
         match n {
