@@ -10,6 +10,14 @@ fn main() {
     if args.len() > 1 {
         println("{args[1]}")
         eprintln("child stderr")
+        if args[1].as_str() == "cwd" {
+            println(fs.read_to_string("cwd-marker.txt").unwrap())
+        }
+        if args[1].as_str() == "env" {
+            println(env.get("ANDLANG_PROBE").unwrap())
+            assert(env.get("ANDLANG_EMPTY").unwrap().as_str().is_empty())
+            println(env.get("ANDLANG_EQUALS").unwrap())
+        }
         process.exit(37)
     }
     const name = "andlang-path-probe"
@@ -32,5 +40,37 @@ fn main() {
     assert(!fs.exists("linked-file").unwrap())
     assert(fs.exists("linked-dir").unwrap())
     assert(fs.exists("invalid\0name").is_err())
+
+    fs.write_file("selected child/cwd-marker.txt", "child directory").unwrap()
+    const cwd = Command.new(name).arg("cwd").cwd("selected child").output().unwrap()
+    assert(cwd.status.code().unwrap() == 37)
+    assert(cwd.stdout.as_str() == "cwd\nchild directory\n")
+    assert(!fs.exists("cwd-marker.txt").unwrap())
+    assert(Command.new(name).cwd("").output().is_err())
+    assert(Command.new(name).env("", "value").output().is_err())
+    assert(Command.new(name).env("BAD=NAME", "value").output().is_err())
+    assert(Command.new(name).env("BAD\0NAME", "value").output().is_err())
+    assert(Command.new(name).env("ANDLANG_BAD", "bad\0value").output().is_err())
+    const with_env = Command.new(name).arg("env")
+        .env("ANDLANG_PROBE", "first")
+        .env("andlang_probe", "niño 東京")
+        .env("ANDLANG_EMPTY", "")
+        .env("ANDLANG_EQUALS", "left=middle=right")
+        .output().unwrap()
+    assert(with_env.status.code().unwrap() == 37)
+    assert(with_env.stdout.as_str() == "env\nniño 東京\nleft=middle=right\n")
+    assert(env.get("ANDLANG_PROBE").is_none())
+
+    // Other paths stay the parent's with `cwd`: `./andlang-path-probe` is the
+    // copy of hello beside the parent, not the probe in `selected child`.
+    const relative = Command.new("./andlang-path-probe").arg("relative").cwd("selected child").output().unwrap()
+    assert(relative.stdout.as_str() == "Hello, world!\n")
+    fs.write_file(log, "preserve").unwrap()
+    const moved = Command.new(name).arg("moved").cwd("selected child").stderr_to(log).spawn().unwrap()
+    assert(moved.wait().unwrap().code().unwrap() == 37)
+    assert(fs.read_to_string(log).unwrap().as_str() == "child stderr\n")
+    assert(!fs.exists("selected child/redirected stderr.txt").unwrap())
+    const searched = Command.new(name).arg("path").env("PATH", "C:/nonexistent").output().unwrap()
+    assert(searched.status.code().unwrap() == 37)
     println("Windows process and link checks passed")
 }

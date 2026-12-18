@@ -32,17 +32,17 @@ pub copy enum HostFn {
     StdinReadLine, StdinReadToString, StreamWrite, StreamFlush, OsErrorMessage, CstrLen,
     ProcessId, CpuCount, TargetFact,
     FsReadUtf8, FsWrite, FsCopy, FsOp, FsExists, FsReadBytes, FsReadDir,
-    CommandRun, CommandSpawn, CommandWait,
+    CommandRun, CommandRunEx, CommandSpawn, CommandSpawnEx, CommandWait,
     ArgCount, Arg, EnvVar, Utf8String, ArenaGeneration,
 }
 
 /// Every `HostFn`.
-const HOST_FNS: [HostFn; 24] = [
+const HOST_FNS: [HostFn; 26] = [
     HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage,
     HostFn.CstrLen, HostFn.ProcessId, HostFn.CpuCount, HostFn.TargetFact, HostFn.FsReadUtf8, HostFn.FsWrite,
     HostFn.FsCopy, HostFn.FsOp, HostFn.FsExists, HostFn.FsReadBytes, HostFn.FsReadDir, HostFn.CommandRun,
-    HostFn.CommandSpawn, HostFn.CommandWait, HostFn.ArgCount, HostFn.Arg, HostFn.EnvVar, HostFn.Utf8String,
-    HostFn.ArenaGeneration,
+    HostFn.CommandRunEx, HostFn.CommandSpawn, HostFn.CommandSpawnEx, HostFn.CommandWait, HostFn.ArgCount,
+    HostFn.Arg, HostFn.EnvVar, HostFn.Utf8String, HostFn.ArenaGeneration,
 ]
 
 impl HostFn {
@@ -67,7 +67,9 @@ impl HostFn {
             .FsReadBytes => "and_rt_fs_read_bytes",
             .FsReadDir => "and_rt_fs_read_dir",
             .CommandRun => "and_rt_command_run",
+            .CommandRunEx => "and_rt_command_run_ex",
             .CommandSpawn => "and_rt_command_spawn",
+            .CommandSpawnEx => "and_rt_command_spawn_ex",
             .CommandWait => "and_rt_command_wait",
             .ArgCount => "and_rt_arg_count",
             .Arg => "and_rt_arg",
@@ -80,7 +82,9 @@ impl HostFn {
     pub fn arity(self) -> usize {
         match self {
             .CommandRun => 8,
+            .CommandRunEx => 12,
             .CommandSpawn => 7,
+            .CommandSpawnEx => 11,
             .FsOp => 5,
             .FsWrite | .FsCopy | .FsReadBytes => 4,
             .StreamWrite | .FsReadUtf8 | .FsExists | .FsReadDir | .EnvVar | .Utf8String => 3,
