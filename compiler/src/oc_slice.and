@@ -34,6 +34,18 @@ pub fn sliceable(g: Globals, t: Ty) -> bool {
     t is .String || t is .Slice(_) || t is .Array(_) || g.list_elem(t) is Some(_)
 }
 
+/// Whether a range of what access `a` reaches, of type `t`, is a view of
+/// one leaf: text, a list or an array, or the slice of one, or a `str`
+/// part reached through a parameter's grant, which the graph keeps as a
+/// leaf (og_types part_shape). A `str` an owner holds is not a place of
+/// the graph.
+pub fn viewable(g: Globals, src: Sources, a: Access, t: Ty) -> Result[bool, String] {
+    if t is .Str {
+        return Ok(a is .Via(_, _))
+    }
+    Ok(sliceable(g, t) && leaf_shape(g, src, t)? is .Int(_))
+}
+
 /// The shape of what a loop or an index reads the elements of: a slice
 /// is the leaf it views.
 pub fn leaf_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
@@ -143,8 +155,7 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
         None => return computed(g, src, b, mut cx, y, mut ps),
     }
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-    const sh = leaf_shape(g, src, t)?
-    if !sliceable(g, t) || !(sh is .Int(_)) {
+    if !viewable(g, src, a, t)? {
         return Err("oc: a slice of this kind of value (not yet)".to_string())
     }
     hold_parent(mut cx, mut earlier, p, a)?

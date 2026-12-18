@@ -231,7 +231,7 @@ fn batch_six_rules() {
         ("b6_l_toks_bad", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { for t in self.toks { self.push(t) }; self.pos }\n}\nfn main() {}\n", "false", true),
         ("b6_l_toks_ref", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { self.push(1); for t in self.toks { self.pos += 1 }; self.pos }\n}\nfn main() {}\n", "true", true),
         ("b6_l_view_live", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const v = self.src; self.push(1); v.len() }\n}\nfn main() {}\n", "refused", true),
-        ("b6_l_view_relend", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const v = self.src[0..1]; const b = self.bump(); v.len() }\n}\nfn main() {}\n", "refused", true),
+        ("b6_l_view_relend", "scoped struct Lx { src: str, pos: usize, toks: List[i64] }\nimpl Lx {\n    fn bump(mut self) -> bool { self.pos += 1; self.pos < self.src.len() }\n    fn push(mut self, t: i64) { self.toks.push(t) }\n    fn peek(self) -> usize { self.src.len() - self.pos }\n    fn run(mut self) -> usize { const v = self.src[0..1]; const b = self.bump(); v.len() }\n}\nfn main() {}\n", "false", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert_eq!(verdict(name, source), want, "{name}");
@@ -529,6 +529,31 @@ fn batch_thirteen_rules() {
         ("b13_c_nested_outer", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { match role(x.as_str()) { Some(s) => { match role(y.as_str()) { Some(t) => { x.push_str(\"a\"); t.len() }, None => s.len() } }, None => 0 } }\nfn main() {}\n", "false", true),
         ("b13_t_if_else", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len() } else { x.push_str(\"a\") }; n }\nfn main() {}\n", "true", true),
         ("b13_t_free_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => s.len(), None => { x.push_str(\"a\"); return 0 } } }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
+
+/// A slice of a `str` part reached through a parameter's grant (a field
+/// of a borrowed scoped parameter or receiver) is a view of that leaf, as
+/// a slice of a `String` part is. A slice of a `mut` parameter's `str`
+/// with computed bounds, a returned slice and a write of the `str` field
+/// stay refused (`r` rows), as for `String`.
+#[test]
+fn batch_fourteen_rules() {
+    for (name, source, want, checked) in [
+        ("b14_t_to_string", "scoped struct L { src: str, pos: usize }\nfn rest(l: L) -> String { l.src[0..l.pos].to_string() }\nfn main() {}\n", "true", true),
+        ("b14_t_named", "scoped struct L { src: str, pos: usize }\nfn f(l: L) -> usize { const a = l.src[1..l.pos]; a.len() }\nfn main() {}\n", "true", true),
+        ("b14_t_arg", "scoped struct L { src: str, pos: usize }\nfn n(s: str) -> usize { s.len() }\nfn f(l: L) -> usize { n(l.src[l.pos..]) }\nfn main() {}\n", "true", true),
+        ("b14_r_mut_bound", "scoped struct L { src: str, pos: usize }\nfn f(mut l: L) -> usize { const a = l.src[0..l.pos]; l.pos += 1; a.len() }\nfn main() {}\n", "refused", true),
+        ("b14_t_mut_literal", "scoped struct L { src: str, pos: usize }\nfn f(mut l: L) -> usize { const a = l.src[0..2]; l.pos += 1; a.len() }\nfn main() {}\n", "true", true),
+        ("b14_t_receiver", "scoped struct L { src: str, pos: usize }\nimpl L { fn rest(self) -> bool { self.src[self.pos..].starts_with(\"ab\") } }\nfn main() {}\n", "true", true),
+        ("b14_t_mut_receiver", "scoped struct L { src: str, pos: usize }\nimpl L { fn word(mut self) -> String { const start = self.pos; self.pos += 2; self.src[start..self.pos].to_string() } }\nfn main() {}\n", "true", true),
+        ("b14_t_compare", "scoped struct L { src: str, pos: usize }\nfn f(l: L) -> bool { l.src[0..2] == \"ab\" }\nfn main() {}\n", "true", true),
+        ("b14_r_returned", "scoped struct L { src: str, pos: usize }\nfn f(l: L) -> str { l.src[0..l.pos] }\nfn main() {}\n", "refused", true),
+        ("b14_r_write_src", "scoped struct L { src: str, pos: usize }\nfn f(mut l: L) -> usize { const a = l.src[0..l.pos]; l.src = \"x\"; a.len() }\nfn main() {}\n", "refused", true),
+        ("b14_t_local", "fn f(n: usize) -> usize { const s = \"abcdef\"; const a = s[0..n]; a.len() }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert_eq!(verdict(name, source), want, "{name}");
