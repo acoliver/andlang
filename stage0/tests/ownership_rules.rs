@@ -559,3 +559,40 @@ fn batch_fourteen_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A name bound directly to a `ref(static) str` field (of a variant or a
+/// struct) is static text, as E0611 keeps every value such a field holds
+/// static: it takes nothing from the scrutinee, so it may be compared,
+/// formatted, lent, matched against text, stored in another static field
+/// and used after the scrutinee is reassigned. A fixed name that views
+/// only static text (`if d { "a" } else { "b" }`) is stored into a
+/// static field as a text literal is. An alternative binding the name to
+/// a `str` that is not static, a scoped `Option[ref K]` scrutinee and a
+/// parameter's `str` stored into a static field (E0611) stay refused.
+#[test]
+fn batch_fifteen_rules() {
+    for (name, source, want, checked) in [
+        ("b15_t_repro", "enum K { Named(ref(static) str, i32), Other }\nfn f(k: K) -> i32 { match k { .Named(name, n) => n, .Other => 1 } }\nfn main() {}\n", "true", true),
+        ("b15_t_compare", "enum K { Named(ref(static) str, i32), Other }\nfn f(k: K) -> bool { match k { .Named(name, _) => name == \"x\", .Other => false } }\nfn main() {}\n", "true", true),
+        ("b15_t_format", "enum K { Named(ref(static) str, i32), Other }\nfn f(k: K) -> String { match k { .Named(name, n) => \"{name}:{n}\", .Other => \"\".to_string() } }\nfn main() {}\n", "true", true),
+        ("b15_t_str_arg", "enum K { Named(ref(static) str, i32), Other }\nfn n(s: str) -> usize { s.len() }\nfn f(k: K) -> usize { match k { .Named(name, _) => n(name), .Other => 0 } }\nfn main() {}\n", "true", true),
+        ("b15_t_len", "enum K { Named(ref(static) str, i32), Other }\nfn f(k: K) -> usize { match k { .Named(name, _) => name.len(), .Other => 0 } }\nfn main() {}\n", "true", true),
+        ("b15_t_text_match", "enum K { Named(ref(static) str, i32), Other }\nfn f(k: K) -> i32 { match k { .Named(name, _) => match name { \"x\" => 1, _ => 2 }, .Other => 0 } }\nfn main() {}\n", "true", true),
+        ("b15_t_rebuild", "enum K { Named(ref(static) str, i32), Other }\nenum J { Tag(ref(static) str), None }\nfn f(k: K) -> J { match k { .Named(name, _) => J.Tag(name), .Other => J.None } }\nfn main() {}\n", "true", true),
+        ("b15_t_struct_bind", "struct M { name: ref(static) str, n: i32 }\nfn f(m: M) -> bool { match m { M { name, n } => name == \"a\" && n == 1 } }\nfn main() {}\n", "true", true),
+        ("b15_t_clear_scrutinee", "enum K { Named(ref(static) str, i32), Other }\nfn f(mut k: K) -> usize { const n = match k { .Named(name, _) => name, .Other => \"\" }; k = K.Other; n.len() }\nfn main() {}\n", "true", true),
+        ("b15_t_if_static_field", "struct M { name: ref(static) str, n: i32 }\nfn f(d: bool) -> M { const msg = if d { \"a\" } else { \"b\" }; M { name: msg, n: 1 } }\nfn main() {}\n", "true", true),
+        ("b15_t_if_static_variant", "enum K { Named(ref(static) str, i32), Other }\nfn f(d: bool) -> K { const msg = if d { \"a\" } else { \"b\" }; K.Named(msg, 1) }\nfn main() {}\n", "true", true),
+        ("b15_t_two_arms_owned", "enum E { A(ref(static) str), B(String) }\nfn f(e: E) -> usize { match e { .A(s) => s.len(), .B(t) => t.len() } }\nfn main() {}\n", "true", true),
+        ("b15_r_list_get", "enum K { Named(ref(static) str, i32), Other }\nfn f(ks: List[K]) -> usize { match ks.get(0) { Some(.Named(name, _)) => name.len(), _ => 0 } }\nfn main() {}\n", "refused", true),
+        ("b15_r_or_mixed", "scoped enum E { A(ref(static) str), B(str) }\nfn f(e: E) -> usize { match e { .A(s) | .B(s) => s.len() } }\nfn main() {}\n", "refused", true),
+        ("b15_r_ref_option", "enum K { Named(ref(static) str, i32), Other }\nfn f(o: Option[ref K]) -> usize { match o { Some(.Named(name, _)) => name.len(), _ => 0 } }\nfn main() {}\n", "refused", true),
+        ("b15_r_param_field", "struct M { name: ref(static) str, n: i32 }\nfn f(s: str) -> M { M { name: s, n: 1 } }\nfn main() {}\n", "refused", false),
+        ("b15_f_guard_move", "struct M { name: ref(static) str, s: String }\nfn eat(take m: M) -> bool { false }\nfn f(take m: M) -> usize { match m { M { name: _, s: _ } if eat(take m) => 0, M { name, s: _ } => name.len() } }\nfn main() {}\n", "false", true),
+        ("b15_f_guard_move_nested", "struct M { name: ref(static) str }\nstruct O { m: M, n: i32 }\nfn eat(take o: O) -> bool { false }\nfn f(take o: O) -> usize { match o { O { m: _, n: _ } if eat(take o) => 0, O { m: M { name }, n: _ } => name.len() } }\nfn main() {}\n", "false", true),
+        ("b15_t_struct_static", "struct M { name: ref(static) str, s: String }\nfn f(m: M) -> usize { match m { M { name, s: _ } => name.len() } }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

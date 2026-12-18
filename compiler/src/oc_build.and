@@ -38,7 +38,7 @@ import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, held_of}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
-import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
+import self.oc_view.{Origin, is_name, bind, give_view, granted, returned, field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
@@ -586,7 +586,7 @@ fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take
             for (fi, fe) in fields {
                 var path = List[Field].new()
                 field_path(g, s, fi, mut path)
-                deliver(g, src, b, mut cx, fe, Dest.Init(extend(base, path)))?
+                field_into(g, src, b, mut cx, g.structs[s as usize].fields[fi as usize].static_ref, fe, Dest.Init(extend(base, path)))?
             }
             Ok(())
         },
@@ -609,7 +609,7 @@ fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take
             for (fi, fe) in fields {
                 var path = List[Field].new()
                 variant_path(g, en, v, fi, mut path)
-                deliver(g, src, b, mut cx, fe, Dest.Init(extend(base, path)))?
+                field_into(g, src, b, mut cx, g.enums[en as usize].variants[v as usize].fields[fi as usize].static_ref, fe, Dest.Init(extend(base, path)))?
             }
             Ok(())
         },

@@ -20,6 +20,8 @@ import self.oc_flow.{label}
 import self.oc_cond.{either}
 import self.oc_match.{Source, bind_part, extend, binds, leaf}
 import self.oc_bind.{through_grant}
+import self.oc_view.{static_name}
+import self.oc_elem.{leaf_copy}
 
 /// Whether pattern `p` can fail to match.
 pub fn refutable(p: Pat) -> bool {
@@ -228,7 +230,11 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
             for f in fs {
                 var path = List[Field].new()
                 variant_path(g, en, v, f.0, mut path)
-                commit(g, src, b, mut cx, part(base, take path, how), how, f.1)?
+                const at = part(base, take path, how)
+                if static_bound(b, mut cx, g.enums[en as usize].variants[v as usize].fields[f.0 as usize].static_ref, f.1, clone_access(at), how)? {
+                    continue
+                }
+                commit(g, src, b, mut cx, at, how, f.1)?
             }
             Ok(())
         },
@@ -236,7 +242,11 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
             for f in fs {
                 var path = List[Field].new()
                 field_path(g, s, f.0, mut path)
-                commit(g, src, b, mut cx, part(base, take path, how), how, f.1)?
+                const at = part(base, take path, how)
+                if static_bound(b, mut cx, g.structs[s as usize].fields[f.0 as usize].static_ref, f.1, clone_access(at), how)? {
+                    continue
+                }
+                commit(g, src, b, mut cx, at, how, f.1)?
             }
             Ok(())
         },
@@ -262,4 +272,29 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
         },
         _ => Err("oc: this kind of pattern (not yet)".to_string()),
     }
+}
+
+/// A name bound directly to a `ref(static) str` field views static text,
+/// as E0611 keeps every value such a field holds static: it keeps nothing
+/// of the scrutinee, as a name of a text literal does not. The field
+/// (`at`) is still read where it is bound, as a copied part is, so a
+/// scrutinee an earlier arm's guard moved is caught.
+fn static_bound(b: Body, mut cx: Cx, static_ref: bool, p: Pat, take at: Access, how: Source) -> Result[bool, String] {
+    const u = match p {
+        .Bind(u, None) if static_ref => u as usize,
+        _ => return Ok(false),
+    }
+    if !(b.locals[u].kind is .Const) || cx.dynamic[u] || how is .Granted(_) {
+        return Ok(false)
+    }
+    if how is .TestedLeaf(n) {
+        add(mut cx, Op.Use(n))?
+    }
+    if !(how is .Transfer) {
+        const t = temp(mut cx, Tree.Int(()))
+        const rv = if leaf(how) { leaf_copy(mut cx, take at, Tree.Int(())) } else { Rv.Use(Value.Copy(at)) }
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    }
+    static_name(mut cx, u)
+    Ok(true)
 }
