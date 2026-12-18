@@ -102,6 +102,9 @@ enum Binding {
     /// leaf of it (oc_leaf), so every read through the item reads the
     /// source (`referenced`).
     View,
+    /// A protocol loop's copy item beside no `ref` one (`for (id, _) in
+    /// arena`): a fresh copy each iteration (`copied`).
+    Copy,
 }
 
 /// Evaluate the source once, outside the loop. Only a shared parameter
@@ -227,15 +230,7 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     add(mut cx, Op.Assign(Dest.Init(owner(more)), read(next, list)))?
     synth(mut cx, Op.Branch(owner(more), run, leave))
     synth(mut cx, Op.Label(run))
-    if binding is .Scalar {
-        element(mut cx, u, next, list)?
-    }
-    if binding is .View {
-        item_view(mut cx, u, take sh0, list)?
-    }
-    if idx is Some(i) {
-        element(mut cx, i as usize, next, list)?
-    }
+    items(g, src, b, mut cx, u, idx, binding, next, take sh0, list)?
     cx.loops.push(Loop { id: Some(id), step: None, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
@@ -249,6 +244,40 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     close_scope(mut cx)
     synth(mut cx, Op.Label(exit))
     Ok(())
+}
+
+/// This iteration's item locals, read from the source `list` (of shape
+/// `sh`). Beside a `ref` item, the index is a copy part of it (an arena's
+/// id) rather than an integer.
+fn items(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, idx: u32?, binding: Binding, next: usize, take sh: Tree[()], list: Access) -> Result[(), String] {
+    if binding is .Scalar {
+        element(mut cx, u, next, list)?
+    }
+    if binding is .Copy {
+        return copied(g, src, b, mut cx, u, sh, list)
+    }
+    if idx is Some(i) {
+        if binding is .View {
+            copied(g, src, b, mut cx, i as usize, sh, list)?
+        } else {
+            element(mut cx, i as usize, next, list)?
+        }
+    }
+    if binding is .View {
+        item_view(mut cx, u, take sh, list)?
+    }
+    Ok(())
+}
+
+/// A copy item `u` of this iteration: a fresh owned value of its own
+/// shape, which a stand-in reads from the source `list` (of shape `sh`)
+/// under the loop's hold. It is no view, so it may outlive the item.
+fn copied(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, sh: Tree[()], list: Access) -> Result[(), String] {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, clone_ty(sh)))
+    const out = shape(g, src, b.locals[u].ty)?
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(take out), locals: List.new() })
+    element(mut cx, u, k, list)
 }
 
 /// Before the loop, what watches the source: the iterator's own name
@@ -285,21 +314,28 @@ fn item_view(mut cx: Cx, u: usize, take sh: Tree[()], list: Access) -> Result[()
     bind_view(mut cx, u, read(k, list), true)
 }
 
-/// The `ref` item `v` of protocol loop `id` over place `p` (oc_proto).
-/// A source that is itself a collapsed leaf (an outer item) or an element
+/// The items of protocol loop `id` over place `p` (oc_proto): a `ref`
+/// item `view`, a copy item `part`, or both. A source that is itself a collapsed leaf (an outer item) or an element
 /// of a list (the list's one leaf, oc_index) is one leaf.
 /// An owned source is lent shared for the whole loop, as the iterator
 /// borrows it: every item's view, and the head, read it through that loan.
-pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
+pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, view: u32?, part: u32?, p: Place, body: Id[Block]) -> Result[(), String] {
+    const (v, idx, binding) = if view is Some(r) {
+        (r, part, Binding.View)
+    } else if part is Some(k) {
+        (k, None, Binding.Copy)
+    } else {
+        return Err("oc: a library iterator item pattern (not yet)".to_string())
+    }
     const (list, _, ty) = matched_place(g, src, b, mut cx, p)?
     const sh = if is_indexed(b, p) || collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
     if !(list is .Owner(_)) {
-        return iterate(g, src, b, mut cx, id, None, v, take list, take sh, Binding.View, body)
+        return iterate(g, src, b, mut cx, id, idx, v, take list, take sh, binding, body)
     }
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Open(Region.Shared(h, take list)))?
-    iterate(g, src, b, mut cx, id, None, v, held(h, List.new()), take sh, Binding.View, body)?
+    iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), take sh, binding, body)?
     add(mut cx, Op.Release(h))
 }
 

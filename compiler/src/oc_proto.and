@@ -38,11 +38,11 @@ pub fn protocol(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Resu
         return Err("oc: an untrusted library iterator".to_string())
     }
     if f.binds is Some(d) {
-        const v = bound_ref(b, d)?
-        return referenced(g, src, b, mut cx, f.id, v, copy_place(f.source), f.body)
+        const (v, c) = bound(g, src, b, d)?
+        return referenced(g, src, b, mut cx, f.id, v, c, copy_place(f.source), f.body)
     }
     if b.locals[f.item as usize].ty is .Ref(_) {
-        return referenced(g, src, b, mut cx, f.id, f.item, copy_place(f.source), f.body)
+        return referenced(g, src, b, mut cx, f.id, Some(f.item), None, copy_place(f.source), f.body)
     }
     elements(g, src, b, mut cx, f.id, None, f.item, copy_place(f.source), f.body)
 }
@@ -58,26 +58,38 @@ pub fn protocol_binds(b: Body, e: Id[Expr]) -> bool {
     false
 }
 
-/// The one name item destructuring `d` binds, a `ref`; every other part
-/// is a wildcard.
-fn bound_ref(b: Body, d: Id[Expr]) -> Result[u32, String] {
+/// The names item destructuring `d` binds: at most one `ref` item and
+/// at most one copy part (an arena's id), read afresh each iteration;
+/// every other part is a wildcard. Two views, or a part that is neither,
+/// are refused.
+fn bound(g: Globals, src: Sources, b: Body, d: Id[Expr]) -> Result[(u32?, u32?), String] {
     ref x = b.exprs.get(d)
-    var bound: u32? = None
+    var view: u32? = None
+    var part: u32? = None
     if x.kind is .Is(_, .Tuple(ps), _) {
         for p in ps {
             match p {
                 .Wild => {},
-                .Bind(v, None) if bound is None && b.locals[v as usize].ty is .Ref(_) => {
-                    bound = Some(v)
+                .Bind(v, None) if view is None && b.locals[v as usize].ty is .Ref(_) => {
+                    view = Some(v)
+                },
+                .Bind(v, None) if part is None && copied(g, src, b, v) => {
+                    part = Some(v)
                 },
                 _ => return Err("oc: a library iterator item pattern (not yet)".to_string()),
             }
         }
     }
-    match bound {
-        Some(v) => Ok(v),
-        None => Err("oc: a library iterator item pattern (not yet)".to_string()),
+    if view is None && part is None {
+        return Err("oc: a library iterator item pattern (not yet)".to_string())
     }
+    Ok((view, part))
+}
+
+/// Whether local `v` is a copy, not a view.
+fn copied(g: Globals, src: Sources, b: Body, v: u32) -> bool {
+    ref t = b.locals[v as usize].ty
+    !(t is .Ref(_)) && g.ir_is_copy(src, t)
 }
 
 /// Whether `e` calls a function the graph may stand in for (og_trust).

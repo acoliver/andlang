@@ -190,7 +190,7 @@ fn batch_twentynine_rules() {
 /// source `mut` beside it is still rejected. A protocol loop over an
 /// element of a list (`v[i].keys()`) views the list's one leaf, so a
 /// push to the list in the body is rejected. An `Id` bound beside the
-/// item (`(id, x)`) is still refused.
+/// item (`(id, x)`) is a fresh copy since batch 31.
 #[test]
 fn batch_thirty_rules() {
     for (name, source, want, fate, checked) in [
@@ -198,8 +198,31 @@ fn batch_thirty_rules() {
         ("b30_f_item_copy_field_beside_mut_source", "copy struct Span { a: u32, b: u32 }\nstruct E { span: Span, n: u32 }\nfn k(mut c: Arena[E], s: Span) { c = Arena[E].new() }\nfn f() -> usize { var a = Arena[E].new(); const _ = a.add(E { span: Span { a: 1, b: 2 }, n: 3 }); for (_, e) in a { k(mut a, e.span) } 0 }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
         ("b30_t_indexed_map_keys", "fn f() -> usize { var v = List[Map[String, u32]].new(); v.push(Map[String, u32].new()); const i = 0usize; var s = 0usize; for k in v[i].keys() { s += k.len() } s }\nfn main() { println(\"{f()}\") }\n", "true", "valid", true),
         ("b30_f_indexed_map_keys_push", "fn f() -> usize { var v = List[Map[String, u32]].new(); v.push(Map[String, u32].new()); const i = 0usize; var s = 0usize; for k in v[i].keys() { s += k.len(); v.push(Map[String, u32].new()) } s }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
-        ("b30_r_arena_id_and_item", "fn f() -> i64 { var a = Arena[i64].new(); const _ = a.add(3); var s = 0; var ids = List[Id[i64]].new(); for (id, x) in a { s += x; ids.push(id) } s }\nfn main() { println(\"{f()}\") }\n", "refused", "refused", true),
-        ("b30_r_arena_id_and_item_add", "fn f() -> i64 { var a = Arena[i64].new(); const _ = a.add(3); var s = 0; var ids = List[Id[i64]].new(); for (id, x) in a { s += x; ids.push(id); const _ = a.add(4) } s }\nfn main() { println(\"{f()}\") }\n", "refused", "refused", true),
+        ("b30_t_arena_id_and_item", "fn f() -> i64 { var a = Arena[i64].new(); const _ = a.add(3); var s = 0; var ids = List[Id[i64]].new(); for (id, x) in a { s += x; ids.push(id) } s }\nfn main() { println(\"{f()}\") }\n", "true", "valid", true),
+        ("b30_f_arena_id_and_item_add", "fn f() -> i64 { var a = Arena[i64].new(); const _ = a.add(3); var s = 0; var ids = List[Id[i64]].new(); for (id, x) in a { s += x; ids.push(id); const _ = a.add(4) } s }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "f"), fate, "{name}: census");
+    }
+}
+
+/// Protocol loops (batch 31). A copy part bound beside a `ref` item, or
+/// alone (`(id, _)`), is a fresh owned value of its own shape, which a
+/// stand-in reads from the source under the loop's hold each iteration:
+/// no view, so it may outlive the loop, while adding to an owned arena
+/// in the body is still rejected. Two views (`(k, v)` of `Map.iter()`)
+/// are still refused.
+#[test]
+fn batch_thirtyone_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b31_t_arena_param_id_and_item", "fn f(a: Arena[i64]) -> i64 { var s = 0; var ids = List[Id[i64]].new(); for (id, x) in a { s += x; ids.push(id) } s }\nfn main() { var a = Arena[i64].new(); const _ = a.add(3); println(\"{f(a)}\") }\n", "true", "valid", true),
+        ("b31_f_arena_id_only_add", "fn f() -> usize { var a = Arena[i64].new(); const _ = a.add(3); var ids = List[Id[i64]].new(); for (id, _) in a { ids.push(id); const _ = a.add(4) } ids.len() }\nfn main() { println(\"{f()}\") }\n", "false", "rejected", true),
+        ("b31_t_arena_id_kept_after_loop", "fn f(a: Arena[i64]) -> usize { var s = 0; var ids = List[Id[i64]].new(); var last: Id[i64]? = None; for (id, x) in a { s += x; last = Some(id) } if last is Some(i) { ids.push(i) } ids.len() }\nfn main() { var a = Arena[i64].new(); const _ = a.add(3); println(\"{f(a)}\") }\n", "true", "valid", true),
+        ("b31_t_arena_id_only_then_add", "fn f() -> usize { var a = Arena[i64].new(); const _ = a.add(3); var ids = List[Id[i64]].new(); for (id, _) in a { ids.push(id) } const _ = a.add(4); ids.len() }\nfn main() { println(\"{f()}\") }\n", "true", "valid", true),
+        ("b31_t_field_arenas_id_and_item", "struct B { exprs: Arena[i64], blocks: Arena[String] }\nfn f(b: B) -> usize { var n = 0usize; for (e, x) in b.exprs { if x > 0 { n += e.index() } } for (k, _) in b.blocks { n += k.index() } n }\nfn main() { var b = B { exprs: Arena[i64].new(), blocks: Arena[String].new() }; const _ = b.exprs.add(3); println(\"{f(b)}\") }\n", "true", "valid", true),
+        ("b31_r_map_key_and_value", "fn f(m: Map[String, u32]) -> usize { var s = 0usize; for (k, v) in m.iter() { s += k.len() + v as usize } s }\nfn main() { var m = Map[String, u32].new(); m.insert(\"a\".to_string(), 1); println(\"{f(m)}\") }\n", "refused", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
