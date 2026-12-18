@@ -74,6 +74,7 @@ pub fn flow_ok(ops: [Op]) -> bool {
     var seen = List[usize?].new()
     var grants = List[usize].new()
     var grant = 0
+    var saved: usize? = None
     for i in 0..ops.len() {
         seen.push(None)
         grants.push(grant)
@@ -88,11 +89,18 @@ pub fn flow_ok(ops: [Op]) -> bool {
         }
         if child(ops[i]) {
             grant = i + 1
-        } else if ops[i] is .Release(_) {
+        } else if ops[i] is .Release(_) || ops[i] is .Exit(_) {
             if grant == 0 {
                 return false
             }
+            if ops[i] is .Exit(_) && saved is None {
+                saved = Some(grant)
+            }
             grant = grants[grant - 1]
+        } else if ends_edge(ops[i]) && saved is Some(s) {
+            // An edge's exits end with it (oc_emit restores the stack).
+            grant = s
+            saved = None
         }
     }
     var todo = List[(usize, usize)].new()
@@ -131,7 +139,7 @@ fn edges(ops: [Op], at: [usize?], seen: [usize?], i: usize, top: usize, mut todo
     }
     match op {
         .Fall(l) => return top != 0 && !child(ops[top - 1]) && target(at, l, seen[top - 1].unwrap(), mut todo),
-        .Release(_) => {
+        .Release(_) | .Exit(_) => {
             if top == 0 || !child(ops[top - 1]) {
                 return false
             }
@@ -166,6 +174,15 @@ fn target(at: [usize?], l: usize, top: usize, mut todo: List[(usize, usize)]) ->
         return true
     }
     false
+}
+
+/// Whether `op` ends a path's edge: nothing after it in order follows it.
+pub fn ends_edge(op: Op) -> bool {
+    match op {
+        .Again(_) | .Break(_) | .ReturnView(_, _) | .Stop => true,
+        .Assign(d, _) => d is .Return,
+        _ => false,
+    }
 }
 
 /// Whether `op` transfers control other than to the next operation.

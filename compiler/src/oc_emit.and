@@ -17,7 +17,7 @@ import self.og_lower.{Lowered, included}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
 import self.oc_hand.{scoped_calls}
 import self.oc_build.{Cx, build_fn}
-import self.oc_live.{flow_ok}
+import self.oc_live.{flow_ok, ends_edge}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
 /// `dump`, also each function's MIR as text.
@@ -187,9 +187,19 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
         pc += node_count(op)
     }
     var open = List[usize].new()
+    // The loans a jump's edge ended (`Exit`) are held again after it.
+    var gone = List[usize].new()
     // Regions inside holds and returned views are balanced by flow_ok.
     for op in m.ops {
+        if op is .Exit(h) {
+            gone.push(h)
+        }
         emit_op(op, base, hand, labels[..], mut open, mut code, mut recv)?
+        if ends_edge(op) {
+            while !gone.is_empty() {
+                open.push(gone.remove(gone.len() - 1))
+            }
+        }
     }
     if !open.is_empty() {
         return Err("oc: a hold open at the end of a function".to_string())
@@ -200,7 +210,7 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
 fn node_count(op: Op) -> usize {
     match op {
         .Label(_) | .Use(_) => 0,
-        .Release(_) => 2,
+        .Release(_) | .Exit(_) => 2,
         _ => 1,
     }
 }
@@ -233,7 +243,7 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usiz
             code.push(Node.Borrow(m, shifted(a, open[..])?, next))
             open.push(h)
         },
-        .Release(h) => {
+        .Release(h) | .Exit(h) => {
             if open.is_empty() || open[open.len() - 1] != h {
                 return Err("oc: a release out of order".to_string())
             }
@@ -383,6 +393,7 @@ fn op_text(op: Op) -> String {
             "{kind} #{h} {mode} {at}".to_string()
         },
         .Release(h) => "release #{h}".to_string(),
+        .Exit(h) => "exit #{h}".to_string(),
         .Open(r) => match r {
             .Block => "open block".to_string(),
             .Shared(h, a) => {

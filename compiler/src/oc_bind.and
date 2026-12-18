@@ -16,8 +16,8 @@
 // own shape. A binding that aliases through the grant is kept only where
 // that place is a leaf (a list or text), whose reads the element rules
 // already cover (oc_elem). A move out of the value, a `str` test, a
-// binding of a nested scoped part and any jump out of the binding
-// (`jump_out`) are refused.
+// binding of a nested scoped part are refused. A jump out of the binding
+// ends it on its edge first (`leave_binds`).
 
 import self.ir.{Expr, ExprKind, Pat, Place}
 import self.body.{Body}
@@ -85,7 +85,7 @@ pub fn bind_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.Bind(h, slot), rv))?
     cx.open.push(h)
-    cx.binds.push(Binding { hold: h, slot, ty: x.ty, origin, loops: cx.loops.len(), kept })
+    cx.binds.push(Binding { hold: h, slot, ty: x.ty, origin, loops: cx.loops.len(), kept, scopes: cx.scopes.len() })
     Ok((owner(slot), Source.Scoped(h), Some(h)))
 }
 
@@ -145,7 +145,7 @@ pub fn unbind(mut cx: Cx, h: usize) {
 }
 
 /// Whether hold `h` is a scoped binding's, or one its call's arguments
-/// keep: no jump leaves either (`jump_out`).
+/// keep: a jump ends either on its edge (`leave_binds`).
 pub fn is_bind(cx: Cx, h: usize) -> bool {
     for x in cx.binds {
         if x.hold == h {
@@ -202,24 +202,72 @@ pub fn grant_access(cx: Cx, a: Access) -> bool {
     }
 }
 
-/// A jump out of an open binding would leave its block before the
-/// retirement its release runs (GraphHandoff: rejected), so it is
-/// refused: a `return`, or a `break` or `continue` of a loop entered
-/// before the binding.
-pub fn jump_out(cx: Cx, k: ExprKind) -> Result[(), String] {
-    const n = cx.binds.len()
-    if n == 0 {
-        return Ok(())
+/// The first of the open bindings jump `k` leaves (all of them for a
+/// `return`; for a `break` or `continue`, those made inside its loop),
+/// or how many are open if it leaves none. A view is not returned past
+/// one: it could be the value's, through the grant.
+pub fn jump_out(g: Globals, b: Body, cx: Cx, k: ExprKind) -> Result[usize, String] {
+    var j = cx.binds.len()
+    match k {
+        .Return(v) => {
+            if j > 0 && v is Some(r) {
+                const t = b.exprs.get(r).ty
+                if t is .Str || t is .Ref(_) || handing(g, cx, t) {
+                    return Err("oc: a value from a scoped binding returned past it".to_string())
+                }
+            }
+            j = 0
+        },
+        .Break(id, _) | .Continue(id) => {
+            while j > 0 && !inside(cx.loops[..], id, cx.binds[j - 1].loops) {
+                j -= 1
+            }
+        },
+        _ => {},
     }
-    const crossed = match k {
-        .Return(_) => true,
-        .Break(id, _) | .Continue(id) => !inside(cx.loops[..], id, cx.binds[n - 1].loops),
-        _ => false,
+    Ok(j)
+}
+
+/// The end of the bindings from `from` on, innermost first, on a jump's
+/// edge only: a jump past a binding's child would run its retirement
+/// under the pin (GraphHandoff.end11: rejected), so the edge falls out
+/// of the scopes inside each binding, then ends its loan and those its
+/// call kept (`Op.Exit`). The scope depth reached.
+pub fn leave_binds(mut cx: Cx, from: usize) -> Result[usize, String] {
+    var level = cx.scopes.len()
+    if from >= cx.binds.len() {
+        return Ok(level)
     }
-    if crossed {
-        return Err("oc: a jump out of a scoped binding (not yet)".to_string())
+    for j in cx.binds[from].kept..cx.open.len() {
+        if !is_bind(cx, cx.open[j]) {
+            return Err("oc: a jump out of a scoped binding across a held loan (not yet)".to_string())
+        }
     }
-    Ok(())
+    var j = cx.binds.len()
+    while j > from {
+        j -= 1
+        const (h, kept, scopes) = (cx.binds[j].hold, cx.binds[j].kept, cx.binds[j].scopes)
+        if cx.binds[j].loops != cx.loops.len() {
+            return Err("oc: a jump out of a scoped binding across a loop (not yet)".to_string())
+        }
+        for _ in scopes..level {
+            const next = label(mut cx)
+            add(mut cx, Op.Fall(next))?
+            synth(mut cx, Op.Label(next))
+        }
+        level = scopes
+        add(mut cx, Op.Exit(h))?
+        var k = kept
+        while k < cx.open.len() && cx.open[k] != h {
+            k += 1
+        }
+        while k > kept {
+            k -= 1
+            const held = cx.open[k]
+            add(mut cx, Op.Exit(held))?
+        }
+    }
+    Ok(level)
 }
 
 /// Whether loop `id` was entered after the first `from` loops.

@@ -92,6 +92,9 @@ pub enum Op {
     /// exclusive (not yet emitted).
     Hold(usize, Mode, Access, bool),
     Release(usize),
+    /// Loan `n` ends on a jump's edge only: emitted as `Release`, but the
+    /// operations after the jump, in order, still see it held.
+    Exit(usize),
     Assign(Dest, Rv),
     /// A region begins; it lasts until control leaves it.
     Open(Region),
@@ -155,6 +158,9 @@ pub struct Binding {
     pub origin: Tree[()]
     pub loops: usize
     pub kept: usize
+    /// How many scopes enclose the binding (a jump out falls out of the
+    /// rest first, oc_bind.leave_binds).
+    pub scopes: usize
 }
 
 /// Grant numbers from `HELD` on name the MIR's holds: `Via(HELD + h, fs)`

@@ -22,10 +22,10 @@ import self.oc_match.{match_expr, if_is, binds}
 import self.oc_cond.{chained, if_chain, chain_value, branch_on}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
-import self.oc_bind.{bound_value, jump_out, is_bind, binds_in, scoped_scrutinee}
+import self.oc_bind.{bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
-import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
+import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth}
 
 /// Whether `e` is control flow this module lowers.
 pub fn is_control(k: ExprKind) -> bool {
@@ -52,7 +52,6 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         },
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
-            jump_out(cx, x.kind)?
             if !cx.open.is_empty() {
                 // A returned view is a child region like an operand hold
                 // (og_check view_sel). A jump may unwind it (oc_live.edges);
@@ -128,6 +127,8 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
             if l.step is Some((v, _)) {
                 step_counter(g, src, mut cx, v)?
             }
+            const from = jump_out(g, b, cx, x.kind)?
+            const _ = leave_binds(mut cx, from)?
             add(mut cx, Op.Again(l.head))
         },
         .Return(v) => ret(g, src, b, mut cx, v),
@@ -140,6 +141,9 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
 fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
     if cx.bodies > 0 {
         return Err("oc: a `return` in a closure (not yet)".to_string())
+    }
+    if !cx.binds.is_empty() {
+        return bound_ret(g, src, b, mut cx, v)
     }
     // A scoped value is not handed past a defer (oc_hand.hand refuses).
     if cx.defers.is_empty() || (v is Some(_) && handing(g, cx, b.exprs.get(v.unwrap()).ty)) {
@@ -165,6 +169,30 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
         },
         None => {
             run(g, src, b, mut cx, 0)?
+            unit_to(mut cx, Dest.Return)
+        },
+    }
+}
+
+/// `return v` from under scoped bindings: the value is computed into a
+/// temporary outside them, which `leave_binds` ends on this edge before
+/// the return (no defer is registered there: `contents` refuses one
+/// under a loan, `control` a return past one).
+fn bound_ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    const _ = jump_out(g, b, cx, ExprKind.Return(v))?
+    match v {
+        Some(r) => {
+            const depth = cx.binds[0].scopes
+            const t = temp_at(mut cx, shape(g, src, b.exprs.get(r).ty)?, depth)
+            deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+            if !cx.live {
+                return Ok(())
+            }
+            const _ = leave_binds(mut cx, 0)?
+            add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))
+        },
+        None => {
+            const _ = leave_binds(mut cx, 0)?
             unit_to(mut cx, Dest.Return)
         },
     }
@@ -384,10 +412,12 @@ fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr
     } else if v is Some(_) {
         return Err("oc: a `break` with a value (not yet)".to_string())
     }
+    const from = jump_out(g, b, cx, ExprKind.Break(id, v))?
+    const top = leave_binds(mut cx, from)?
     // Leave targets the nearest surviving iteration. Retire intervening
     // scopes on this edge only, never via the range's normal continuation.
     // flow_ok checks each pop and rejects a Fall across a loan.
-    for _ in outside..cx.scopes.len() {
+    for _ in outside..top {
         const next = label(mut cx)
         add(mut cx, Op.Fall(next))?
         synth(mut cx, Op.Label(next))

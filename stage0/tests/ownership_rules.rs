@@ -445,8 +445,9 @@ fn batch_ten_rules() {
 /// binding is open is rejected (`b11_f_*`), even after the binding's last
 /// use (`b11_c_*`: the source checkers end it there, so the graph is
 /// stricter). A test that binds nothing ends the binding before its
-/// branch. A jump out of the binding and a `ref` binding whose origin is
-/// not a leaf are refused (`b11_r_*`). `check` is the self-hosted
+/// branch. A `ref` binding whose origin is not a leaf is refused
+/// (`b11_r_map_ref`); a jump out of the binding ends it on its edge
+/// (batch twelve). `check` is the self-hosted
 /// checker.
 #[test]
 fn batch_eleven_rules() {
@@ -473,9 +474,34 @@ fn batch_eleven_rules() {
         ("b11_f_list_get", "fn f(mut xs: List[u32]) -> u32 { var n = 0; if xs.get(0) is Some(v) { xs.push(1); n = v + 0 }; n }\nfn main() {}\n", "false", false),
         ("b11_f_nested", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { if role(y.as_str()) is Some(t) { x.push_str(\"a\"); n = s.len() + t.len() } }; n }\nfn main() {}\n", "false", false),
         ("b11_c_after_use", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len(); x.push_str(\"a\") }; n }\nfn main() {}\n", "false", true),
-        ("b11_r_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { if role(x.as_str()) is Some(s) { return s.len() }; x.push_str(\"a\"); 0 }\nfn main() {}\n", "refused", true),
-        ("b11_r_break", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; while true { if role(x.as_str()) is Some(s) { n = s.len(); break }; x.push_str(\"a\") }; n }\nfn main() {}\n", "refused", true),
+        ("b11_r_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { if role(x.as_str()) is Some(s) { return s.len() }; x.push_str(\"a\"); 0 }\nfn main() {}\n", "true", true),
+        ("b11_r_break", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; while true { if role(x.as_str()) is Some(s) { n = s.len(); break }; x.push_str(\"a\") }; n }\nfn main() {}\n", "true", true),
         ("b11_r_map_ref", "fn f(mut m: Map[u32, u32]) -> u32 { var n = 0; if m.get(1) is Some(v) { n = v + 0 }; m.insert(2, 3); n }\nfn main() {}\n", "refused", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}
+
+/// A `return`, `?`, `break` or `continue` out of an arm of a scoped
+/// binding ends the binding on its edge only (`Op.Exit`: EndChild, then
+/// the jump), its value computed first outside the binding; the arms
+/// that stay go on under it. A view returned past the binding could be
+/// its payload and is refused (`b12_r_*`). `check` is the self-hosted
+/// checker.
+#[test]
+fn batch_twelve_rules() {
+    for (name, source, want, checked) in [
+        ("b12_t_return_owned", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> String { if role(x.as_str()) is Some(s) { return \"a\".to_string() }; x.push_str(\"a\"); \"b\".to_string() }\nfn main() {}\n", "true", true),
+        ("b12_t_return_after_write", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len(); return n + 1 }; x.push_str(\"a\"); n }\nfn main() {}\n", "true", true),
+        ("b12_t_return_unit", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) { if role(x.as_str()) is Some(s) { if s.len() > 1 { return } }; x.push_str(\"a\") }\nfn main() {}\n", "true", true),
+        ("b12_t_break", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; var i = 0; while i < 3 { i += 1; match role(x.as_str()) { Some(s) => { n = s.len(); break }, None => {} }; x.push_str(\"a\") }; n }\nfn main() {}\n", "true", true),
+        ("b12_t_continue", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut xs: List[String]) -> usize { var n = 0; for x in xs { if role(x.as_str()) is Some(s) { if s.len() > 1 { continue }; n += s.len() } }; xs.clear(); n }\nfn main() {}\n", "true", true),
+        ("b12_t_try", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn g(n: usize) -> Result[usize, String] { Ok(n) }\nfn f(mut x: String) -> Result[usize, String] { var n = 0; if role(x.as_str()) is Some(s) { n = g(s.len())? }; x.push_str(\"a\"); Ok(n) }\nfn main() {}\n", "true", true),
+        ("b12_t_other_arm", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { match role(x.as_str()) { Some(s) => return s.len(), None => {} }; x.push_str(\"a\"); 0 }\nfn main() {}\n", "true", true),
+        ("b12_t_nested", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String, mut y: String) -> usize { if role(x.as_str()) is Some(s) { if role(y.as_str()) is Some(t) { return s.len() + t.len() } }; x.push_str(\"a\"); y.push_str(\"b\"); 0 }\nfn main() {}\n", "true", true),
+        ("b12_f_write_before", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { if role(x.as_str()) is Some(s) { x.push_str(\"a\"); const n = s.len(); return n }; 0 }\nfn main() {}\n", "false", false),
+        ("b12_r_payload", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(x: String) -> str { if role(x.as_str()) is Some(s) { return s }; \"z\" }\nfn main() {}\n", "refused", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert_eq!(verdict(name, source), want, "{name}");
