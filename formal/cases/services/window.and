@@ -1,0 +1,28 @@
+// Keep the entry sum checked even with ordinary contracts disabled.
+fn window(src: str, i: usize, p: str) -> bool
+    requires i <= usize.MAX - p.len()
+{
+    if i + p.len() > src.len() { return false }
+    for k in 0..p.len() {
+        if src.byte_at(i + k) != p.byte_at(k) { return false }
+    }
+    true
+}
+
+fn element(xs: [i64], i: usize) -> i64
+    requires i < xs.len()
+{
+    xs[i]
+}
+
+fn main() {
+    const data: [i64; 2] = [4, 9]
+    assert(window("andlang", 3, "lang"))
+    assert(window("andlang", 7, ""))
+    assert(!window("andlang", 8, ""))
+    assert(!window("andlang", 4, "lang"))
+    assert(!window("andlang", 3, "lamp"))
+    assert(!window("a", usize.MAX - 1, "b"))
+    assert(element(data[..], 1) == 9)
+    println("window ok")
+}
