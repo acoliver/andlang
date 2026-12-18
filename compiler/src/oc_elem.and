@@ -19,7 +19,7 @@ import self.types.{Ty}
 import self.core_mem.{place_type}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
-import self.og_types.{signature, shape, param_shape, result, leaf_result}
+import self.og_types.{signature, shape, param_shape, result, leaf_result, mir_result}
 import self.og_views_ok.{selectable}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Arg, Callee, Rv}
@@ -89,7 +89,7 @@ pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam]
     Ok(stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() }))
 }
 
-/// A stand-in for library function `callee` returning a shared view of
+/// A stand-in for library function `callee` returning a view of
 /// its arguments, which the caller protects whole (og_trust: no program
 /// code runs in it). Its descriptor is built as a graph function's is,
 /// so the view's declared shape is the one callers read through.
@@ -102,7 +102,7 @@ pub fn library_view(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, 
     }
     const _ = leaves(g, b, sig.params[..], mut ps, args, lent)?
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
-    var d = Descriptor { params: ps, returns: result(g, src, sig.ret, method)?, locals: List.new() }
+    var d = Descriptor { params: ps, returns: mir_result(g, src, sig.ret, method)?, locals: List.new() }
     leaf_result(g, callee as usize, mut d)
     if !selectable(d) {
         return Err("oc: a library view no part of a parameter it may come from can hold".to_string())

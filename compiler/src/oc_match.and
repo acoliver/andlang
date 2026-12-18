@@ -381,7 +381,13 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
             // A name views a parameter's part only where it was lent
             // shared (oc_view.of_place).
             const shared = if a is .Via(n, _) { shared_grant(g, b, cx, n) } else { false }
-            const lent = shared || b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root) || granted(cx, root as usize) is Some(_)
+            // A `mut ref` local's grant is exclusive: a binding through it
+            // would be an alias with no loan while the local writes.
+            const exclusive = b.locals[root as usize].ty is .Ref(r) && g.tables.refs[r as usize].1
+            const lent = shared || b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root) || (granted(cx, root as usize) is Some(_) && !exclusive)
+            if exclusive {
+                return Err("oc: a match of a part of a `mut ref` local (not yet)".to_string())
+            }
             if !lent {
                 return Err("oc: a match of a parameter passed `mut` (not yet)".to_string())
             }

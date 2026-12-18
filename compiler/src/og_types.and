@@ -318,7 +318,7 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
         params.push(graph_param(g, src, p.mode, p.ty)?)
     }
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
-    var d = Descriptor { params, returns: result(g, src, sig.ret, method)?, locals: List.new() }
+    var d = Descriptor { params, returns: mir_result(g, src, sig.ret, method)?, locals: List.new() }
     leaf_result(g, i, mut d)
     Ok(d)
 }
@@ -397,6 +397,10 @@ pub fn leaf_result(g: Globals, i: usize, mut d: Descriptor) {
     if !whole || !(g.sigs[i].ret is .Ref(_)) || origin_holds(g, i, d) {
         return
     }
+    const m = match d.returns {
+        .View(m, _, _) => m,
+        _ => return,
+    }
     const o = match d.returns {
         .View(_, _, o) => match o {
             .Default(m) => Origins.Default(m),
@@ -410,7 +414,7 @@ pub fn leaf_result(g: Globals, i: usize, mut d: Descriptor) {
         },
         _ => return,
     }
-    var old = std.mem.replace(mut d.returns, Returns.View(Mode.Shared, Tree.Int(()), take o))
+    var old = std.mem.replace(mut d.returns, Returns.View(m, Tree.Int(()), take o))
     if !selectable(d) {
         d.returns = take old
     }
@@ -456,7 +460,8 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
         }
     }
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
-    var d = Descriptor { params, returns: result(g, src, sig.ret, method)?, locals }
+    const returns = if mir { mir_result(g, src, sig.ret, method)? } else { result(g, src, sig.ret, method)? }
+    var d = Descriptor { params, returns, locals }
     if mir {
         leaf_result(g, i, mut d)
     }
@@ -560,6 +565,19 @@ fn held(g: Globals, t: Ty) -> bool {
 /// view comes from `self`, as the source requires; a function's may come
 /// from any borrowed parameter, which makes callers protect them all and
 /// is at least as strict as the origins the source declares.
+/// The MIR's result: a `mut ref` is an exclusive view of the same origins,
+/// which the callee's ReturnView and the caller's binding are checked
+/// against like a shared one. The old lowering keeps refusing it.
+pub fn mir_result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
+    if t is .Ref(r) {
+        const (inner, mutable) = g.tables.refs[r as usize]
+        if mutable {
+            return Ok(Returns.View(Mode.Exclusive, shape(g, src, inner)?, Origins.Default(method)))
+        }
+    }
+    result(g, src, t, method)
+}
+
 pub fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
     match t {
         .Str => Ok(Returns.View(Mode.Shared, Tree.Int(()), Origins.Default(method))),

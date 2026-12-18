@@ -653,7 +653,8 @@ pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps
                 return Ok(Pend.Lend(acc, Mode.Exclusive))
             }
             const (acc, ty) = place_access(g, src, b, cx, p)?
-            const s = shape(g, src, ty)?
+            // Part of a list's leaf through a `mut ref`: the leaf is lent.
+            const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
             ps.push((Passing.ByMut, s))
             Ok(Pend.Lend(acc, Mode.Exclusive))
         },

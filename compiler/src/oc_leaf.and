@@ -134,11 +134,11 @@ fn inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
     None
 }
 
-/// Whether a function returning `t` returns a shared view.
+/// Whether a function returning `t` returns a view, shared or `mut`.
 pub fn viewing(g: Globals, t: Ty) -> bool {
     match t {
         .Str => true,
-        .Ref(r) => !g.tables.refs[r as usize].1,
+        .Ref(_) => true,
         _ => false,
     }
 }
@@ -324,4 +324,20 @@ pub fn tuple_lets(b: Body, e: Id[Expr]) -> List[(u32, Id[Expr])] {
         }
     }
     out
+}
+
+/// Whether local `u` is assigned as a whole anywhere in the body. A
+/// `mut ref x = call()` is a `var` the source never rebinds in practice;
+/// one that is rebound is refused (oc_build.stmt).
+pub fn rebound(b: Body, u: u32) -> bool {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Assign(p, _) {
+                if p.root is .Local(v) && v == u && p.path.is_empty() {
+                    return true
+                }
+            }
+        }
+    }
+    false
 }

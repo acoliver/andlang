@@ -18,6 +18,7 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
 import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add, release_to}
 import self.oc_args.{hold}
 import self.oc_match.{shared_access}
+import self.oc_leaf.{leafy}
 
 /// Whether reaching `p` goes through an element of a list, array or box
 /// (a dereference that starts a `ref` local's place does not).
@@ -209,11 +210,28 @@ pub fn element_assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
     const (a, _) = indexed(g, src, b, mut cx, p, false)?
     read_whole(mut cx, clone_access(a))?
+    store_leaf(mut cx, take a, v, take s)
+}
+
+/// Assigns `e` to place `a`. Through a `mut ref` that is a list's leaf
+/// (oc_leaf.leafy), a value of another shape is consumed into the list,
+/// as an element store is.
+pub fn into_place(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take a: Access) -> Result[(), String] {
+    if !leafy(cx, a) {
+        return deliver(g, src, b, mut cx, e, Dest.To(a))
+    }
+    const s = shape(g, src, b.exprs.get(e).ty)?
+    const v = temp(mut cx, clone_ty(s))
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
+    store_leaf(mut cx, take a, v, take s)
+}
+
+fn store_leaf(mut cx: Cx, take a: Access, v: usize, take s: Tree[()]) -> Result[(), String] {
     if s is .Int(_) {
         return add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(v)))))
     }
     var ps = List[(Passing, Tree[()])].new()
-    ps.push((Passing.ByTake, s))
+    ps.push((Passing.ByTake, take s))
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
     var args = List[Arg].new()
     args.push(Arg.Give(Value.Move(owner(v))))
