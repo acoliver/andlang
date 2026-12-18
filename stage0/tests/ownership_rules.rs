@@ -737,3 +737,26 @@ fn batch_twenty_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// A conversion between integers, floats, characters and `bool` reads a
+/// copy scalar into a fresh integer leaf, and an integer's or float's
+/// `to_string` is a built-in returning an owned `String` (oc_build
+/// scalar, oc_args known_builtin). A float literal is a scalar literal.
+#[test]
+fn batch_twentyone_rules() {
+    for (name, source, want, checked) in [
+        ("b21_t_int_as_f64_param", "fn half(x: i64) -> f64 { const y = x as! f64; y }\nfn main() { const h = half(3); println(\"{h}\") }\n", "true", true),
+        ("b21_t_char_as_u32", "fn code(c: char) -> u32 { c as u32 }\nfn main() { const n = code('a'); println(\"{n}\") }\n", "true", true),
+        ("b21_t_float_as_int", "fn whole(f: f64) -> i64 { const n = f as! i64; n }\nfn main() { const k = 5; const n = whole(k as! f64); println(\"{n}\") }\n", "true", true),
+        ("b21_t_elem_as_f64_then_push", "fn main() { var xs = List[i64].new(); xs.push(1); const f = xs[0] as! f64; xs.push(2); println(\"{f} {xs.len()}\") }\n", "true", true),
+        ("b21_t_int_to_string_push", "fn main() { const n = 7; var names = List[String].new(); const s = n.to_string(); names.push(take s); println(\"{names.len()}\") }\n", "true", true),
+        ("b21_t_float_to_string_push", "fn text(f: f64) -> String { f.to_string() }\nfn main() { const k = 3; var names = List[String].new(); names.push(text(k as! f64)); println(\"{names.len()}\") }\n", "true", true),
+        ("b21_f_uninit_conv", "fn main() { var x: i64; const y = x as! f64; println(\"{y}\") }\n", "false", false),
+        ("b21_f_conv_in_loop_push", "fn main() { var xs = List[i64].new(); xs.push(1); for x in xs { const f = x as! f64; xs.push(2); println(\"{f}\") } }\n", "false", false),
+        ("b21_t_float_literal_conv", "fn main() { const f = 1.5; const n = f as! i64; println(\"{n}\") }\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

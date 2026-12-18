@@ -662,7 +662,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         // The mode reads no program storage. The graph checks both
         // branches, including the one that evaluates the predicate.
         .ContractsOn(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
-        .Int(_) | .Bool(_) | .Char(_) | .Unit => Ok(Rv.Use(scalar_literal(g, src, b, e)?)),
+        .Int(_) | .Bool(_) | .Char(_) | .Unit | .Float(_) | .FloatLit(_) => Ok(Rv.Use(scalar_literal(g, src, b, e)?)),
         // Static text, owned by nothing: only a static `str` slot takes it.
         .Str(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
         .Array(es) => builtin(g, src, b, mut cx, "", taken(es[..]), x.ty),
@@ -697,12 +697,8 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         },
         .Unary(.Deref, _) => Err("oc: a dereference (not yet)".to_string()),
         .Unary(_, y) | .Convert(_, y) => {
-            if x.kind is .Convert(wrapping, _) {
-                ref t = b.exprs.get(y).ty
-                const codepoint = !wrapping && t is .Char && x.ty is .Int(.U32)
-                if !codepoint && !((x.ty is .Int(_) || x.ty is .Bool) && (t is .Int(_) || t is .Bool)) {
-                    return Err("oc: a conversion of other than integers (not yet)".to_string())
-                }
+            if x.kind is .Convert(_, _) && !(scalar(x.ty) && scalar(b.exprs.get(y).ty)) {
+                return Err("oc: a conversion of other than integers, floats, characters or `bool` (not yet)".to_string())
             }
             var wrapped = List[CallArg].new()
             wrapped.push(CallArg.Take(y))
@@ -714,6 +710,10 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         },
     }
 }
+
+/// An integer, float, character or `bool`: a copy scalar and an integer
+/// leaf (og_types), so converting one to another reads a fresh leaf.
+fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Char || t is .Bool }
 
 /// An operator's operand: a copy is taken; any other value is only read
 /// (a comparison), so it is lent.

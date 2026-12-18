@@ -414,7 +414,7 @@ fn use_char(c: char) {}
         ("text_iter_slice", "for b in s[..].bytes() { return b as u32 }; 0", "true"),
         ("text_iter_enum", "for (i, c) in s.chars().enumerate() { use_char(c) }; 0", "true"),
         ("text_iter_lines", "for line in s.lines() { println(line) }; 0", "refused"),
-        ("text_iter_wide", "for c in s.chars() { const _ = c as u64 }; 0", "refused"),
+        ("text_iter_wide", "for c in s.chars() { const _ = c as u64 }; 0", "true"),
         (
             "text_iter_cross",
             "const n = top: loop { for c in s.chars() { break top c as u32 }; break 0 }; n",

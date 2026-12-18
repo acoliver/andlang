@@ -55,6 +55,8 @@ pub fn known_builtin(name: str) -> bool {
         "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
         "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
         "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
+        // The text of a copied number: an owned `String`, an integer leaf.
+        "IntToString" | "FloatToString" => true,
         // A raw pointer is an unchecked integer leaf (og_types): taking one
         // uses its place in the mode the checker passes it (`addr_of` as
         // `mut`, like the source checker), and what it reaches is
@@ -375,7 +377,7 @@ pub fn moves_place(b: Body, e: Id[Expr]) -> bool {
 
 pub fn literal_arg(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
-    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Char(_) || x.kind is .Unit
+    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Char(_) || x.kind is .Unit || x.kind is .Float(_) || x.kind is .FloatLit(_)
 }
 
 /// Whether `e` names a place of a non-copy type (`copy`: of a copy type)
@@ -812,6 +814,10 @@ pub fn scalar_literal(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[
     ref x = b.exprs.get(e)
     if x.kind is .Int(w) && x.ty is .Int(_) {
         return Ok(Value.Lit(Tree.Int(w.to_bits() as! i64)))
+    }
+    // A float is a scalar leaf whose value no ownership rule reads.
+    if x.kind is .Float(_) || x.kind is .FloatLit(_) {
+        return Ok(Value.Lit(Tree.Int(0)))
     }
     match literal_value(g, src, b, e)? {
         Some(v) => Ok(Value.Lit(v)),
