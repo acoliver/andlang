@@ -7,20 +7,30 @@
 // (oc_state.reset) and every other region is left before the value is
 // handed (oc_view.leave_body).
 //
-// Only a value whose view parts are all text literals is handed yet: it
-// views nothing a caller lent, and its skeleton (variant tags, literal
-// integers, a unit placeholder for each view part) is a literal. A view
-// part of a parameter, a computed part, a call's result, or a value
-// handed past a `defer` or while a loan is held is refused. A caller
+// A value whose view parts are all text literals is handed as a literal:
+// it views nothing a caller lent, and its skeleton (variant tags, literal
+// integers, a unit placeholder for each view part) is a literal. So is a
+// struct literal of a scoped struct whose scoped fields are all `str`
+// (og_scoped.str_scoped), each `str` field a text literal or a shared
+// `str` parameter among the result's declared origins: its owned fields
+// are evaluated in order and moved in, and the value handed is fresh in
+// the shape the result declares (og_types.scoped_shape), each view part
+// a placeholder whose loan the caller keeps on the origins. A view part
+// of a local, of a `mut` parameter or of a parameter not among the
+// origins, a computed part, a call's result, or a value handed past a
+// `defer` or while a loan is held is refused. A caller
 // binds a scoped value only as the scrutinee of an `if .. is` or a
 // `match` (oc_bind); any other use of one is refused (`owned_call`).
 
+import self.ast.{ParamMode}
 import self.ir.{Expr}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_types.{signature, scoped_kind}
-import self.og_values.{scoped_value}
+import self.og_graph.{Tree}
+import self.og_types.{signature, scoped_kind, scoped_shape}
+import self.og_values.{scoped_value, default_value}
+import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, owner}
 import self.oc_view.{leave_body}
@@ -90,10 +100,72 @@ pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resul
     }
     const v = match scoped_value(g, src, b, e)? {
         Some(v) => v,
-        None => return Err("oc: a scoped result other than a literal of static text (not yet)".to_string()),
+        None => built(g, src, b, mut cx, e)?,
     }
     leave_body(mut cx)?
     add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))
+}
+
+/// Struct literal `e` whose `str` fields view only the declared origins
+/// (`origin_param`): its owned fields are moved in, in order, and the
+/// value is the fresh skeleton of the result's shape.
+fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Tree[i64], String] {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Struct(_)) || !str_scoped(g, src, ParamMode.Borrow, x.ty) {
+        return Err("oc: a scoped result other than a literal of static text or of a struct whose scoped fields are `str` (not yet)".to_string())
+    }
+    match x.kind {
+        .Struct(_, fields) => {
+            for fe in fields {
+                field(g, src, b, mut cx, fe.1)?
+            }
+        },
+        _ => return Err("oc: a scoped result other than a literal of static text or a struct literal (not yet)".to_string()),
+    }
+    Ok(default_value(scoped_shape(g, src, x.ty)?))
+}
+
+/// Field value `e` of a handed struct literal: a `str` is text or a
+/// parameter the result may view; any other value is moved in.
+fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref y = b.exprs.get(e)
+    if !(y.ty is .Str) {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
+    const fixed = match y.kind {
+        .Str(_) => true,
+        .Local(k) => origin_param(g, src, b, cx, k as usize)?,
+        _ => false,
+    }
+    if !fixed {
+        return Err("oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// Whether local `k` is a shared `str` parameter of the function being
+/// built that its scoped result may view (Origins: a method's `self`, a
+/// function's borrowed parameters, or those named).
+fn origin_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> Result[bool, String] {
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return Ok(false)
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    if !(l.kind is .Param(.Borrow) && formal.mode is .Borrow && formal.ty == l.ty && l.ty is .Str) {
+        return Ok(false)
+    }
+    const d = signature(g, src, cx.i)?
+    if !(d.params[k].0 is .ByBorrow) {
+        return Ok(false)
+    }
+    Ok(match d.returns {
+        .Scoped(_, o) => match o {
+            .Default(method) => !method || k == 0,
+            .Named(ks) => ks.contains(k),
+        },
+        _ => false,
+    })
 }
 
 /// Local `u` set to the value of `e`: a fixed scoped struct local set by
