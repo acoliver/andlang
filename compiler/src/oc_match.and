@@ -35,7 +35,7 @@ import self.oc_flow.{label, contents, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_view.{is_name, granted, names, statement_of, release_unused, shared_grant, static_name}
+import self.oc_view.{Origin, is_name, granted, names, statement_of, release_unused, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
@@ -628,25 +628,19 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     if how is .Granted(h) {
         return granted_part(g, src, b, mut cx, u, h)
     }
-    if l.ty is .Str && l.kind is .Const && !cx.dynamic[u as usize] && text_temp(cx, part) {
+    if l.ty is .Str && l.kind is .Const && !cx.dynamic[u as usize] && text_temp(cx, part) is Some(_) {
         return literal_part(mut cx, u as usize, take part, how)
     }
     if g.ir_is_copy(src, l.ty) {
-        if how is .Transfer {
-            return Ok(())
-        }
-        const sh = shape(g, src, l.ty)?
-        cx.depths[u as usize] = cx.scopes.len()
-        add(mut cx, Op.Declare(u as usize))?
-        const rv = if sh is .Int(_) {
-            Rv.Use(Value.Copy(part))
-        } else if leaf(how) {
-            leaf_copy(mut cx, take part, take sh)
-        } else {
-            copied(mut cx, take part, take sh)
-        }
-        return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), rv))
+        return copy_part(g, src, mut cx, u as usize, take part, how, l.ty)
     }
+    owned_part(b, mut cx, u as usize, take part, how)
+}
+
+/// A binding `u` of a part that is not a copy: a moved part is moved
+/// into it; a borrowed part makes it an alias.
+fn owned_part(b: Body, mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
+    ref l = b.locals[u]
     const moves = how is .Owned || how is .Transfer
     if l.ty is .Str {
         return Err("oc: a `str` pattern binding (not yet)".to_string())
@@ -658,35 +652,62 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     if moves {
         // Storage of the arm replaces any tentative alias. A view of
         // the binding may not outlive this storage (oc_view).
-        cx.aliases[u as usize] = None
-        cx.depths[u as usize] = cx.scopes.len()
-        add(mut cx, Op.Declare(u as usize))?
-        return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Move(part))))
+        cx.aliases[u] = None
+        cx.depths[u] = cx.scopes.len()
+        add(mut cx, Op.Declare(u))?
+        return add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(part))))
     }
-    alias(mut cx, u as usize, take part, how)
+    alias(mut cx, u, take part, how)
 }
 
-/// Whether `part` is in a fixed temporary every view of which is a text
-/// literal (oc_fixed.fixed_temp).
-fn text_temp(cx: Cx, part: Access) -> bool {
+/// A copy binding `u` of type `ty`: its part is copied into it, unless
+/// the part is transferred whole.
+fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, how: Source, ty: Ty) -> Result[(), String] {
+    if how is .Transfer {
+        return Ok(())
+    }
+    const sh = shape(g, src, ty)?
+    cx.depths[u] = cx.scopes.len()
+    add(mut cx, Op.Declare(u))?
+    const rv = if sh is .Int(_) {
+        Rv.Use(Value.Copy(part))
+    } else if leaf(how) {
+        leaf_copy(mut cx, take part, take sh)
+    } else {
+        copied(mut cx, take part, take sh)
+    }
+    add(mut cx, Op.Assign(Dest.Init(owner(u)), rv))
+}
+
+/// The fixed temporary `part` is in, if every view of it is of a known
+/// origin (oc_fixed.fixed_temp).
+fn text_temp(cx: Cx, part: Access) -> usize? {
     if part is .Owner(q) {
-        for t in cx.text_temps {
-            if t == q.slot {
-                return true
+        for k in 0..cx.text_temps.len() {
+            if cx.text_temps[k].0 == q.slot {
+                return Some(k)
             }
         }
     }
-    false
+    None
 }
 
-/// A `const` name bound to a `str` part of such a temporary views static
-/// text, as a name of a text literal does (oc_pat.static_bound). The part
-/// is still read where it is bound, so a moved scrutinee is caught.
+/// A `const` name bound to a `str` part of such a temporary views text
+/// of its origins: static text, as a name of a text literal does
+/// (oc_pat.static_bound), or a frozen slice (oc_view.frozen_slice). The
+/// part is still read where it is bound, so a moved scrutinee is caught.
 fn literal_part(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
+    const k = text_temp(cx, part).unwrap()
+    var os = List[Origin].new()
+    for o in cx.text_temps[k].1 {
+        os.push(copy_origin(o))
+    }
     const t = temp(mut cx, Tree.Int(()))
     const rv = if leaf(how) { leaf_copy(mut cx, take part, Tree.Int(())) } else { Rv.Use(Value.Copy(part)) }
     add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
-    static_name(mut cx, u)
+    while !os.is_empty() {
+        note(mut cx, u, os.pop().unwrap())
+    }
     Ok(())
 }
 

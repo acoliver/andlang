@@ -438,6 +438,7 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
                 None => Err("oc: static text returned with no parameter to stand for".to_string()),
             }
         },
+        .Slice(base, lo, hi, _) => return give_slice(g, src, b, mut cx, base, lo, hi),
         _ => return Err("oc: a view returned from this kind of expression (not yet)".to_string()),
     }
     match o {
@@ -447,6 +448,18 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
         },
         _ => Err("oc: a view returned of other than a parameter (not yet)".to_string()),
     }
+}
+
+/// A slice, with any bounds, of a `str` name or parameter returned: it
+/// views what its base does, so the bounds run and the base is returned.
+fn give_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    const y = untrimmed(b, base)
+    ref x = b.exprs.get(y)
+    if !(x.kind is .Local(_) && x.ty is .Str) {
+        return Err("oc: a view returned of a slice of this kind (not yet)".to_string())
+    }
+    bounds(g, src, b, mut cx, lo, hi)?
+    give_text(g, src, b, mut cx, y)
 }
 
 /// The origin name `w` returns: not a part of a parameter passed `mut`
@@ -527,7 +540,7 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
 /// any write or `mut` lend of the parameter whole or of that field, so
 /// the text the field views stays fixed for the call, however the
 /// parameter's owned fields change.
-fn frozen_field(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> bool {
+pub fn frozen_field(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> bool {
     if !exclusive_param(b, y) || !(b.exprs.get(y).ty is .Str) {
         return false
     }
@@ -652,7 +665,7 @@ pub fn check_depth(cx: Cx, u: usize, a: Access) -> Result[(), String] {
     Ok(())
 }
 
-fn copy_origin(o: Origin) -> Origin {
+pub fn copy_origin(o: Origin) -> Origin {
     match o {
         .Text => Origin.Text,
         .Element => Origin.Element,
@@ -706,7 +719,7 @@ pub fn grant_name(mut cx: Cx, u: usize, h: usize) {
     note(mut cx, u, Origin.Grant(h))
 }
 
-fn note(mut cx: Cx, u: usize, take o: Origin) {
+pub fn note(mut cx: Cx, u: usize, take o: Origin) {
     for x in cx.origins[u] {
         if same(x, o) {
             return

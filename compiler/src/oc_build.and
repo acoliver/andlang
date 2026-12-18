@@ -119,8 +119,8 @@ pub struct Cx {
     /// For each binding `is` test of a chain on a `mut` parameter's place: its scrutinee,
     /// the hold opened before it, whether it is an element (oc_cond.chain_holds).
     pub chain: List[(usize, usize, bool)]
-    /// Fixed temporaries whose every view is a text literal (oc_fixed).
-    pub text_temps: List[usize]
+    /// Fixed temporaries whose every view is of a known origin (oc_fixed).
+    pub text_temps: List[(usize, List[Origin])]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its

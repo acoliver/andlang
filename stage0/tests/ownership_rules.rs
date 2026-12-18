@@ -780,9 +780,9 @@ fn batch_twentytwo_rules() {
         ("b22_t_forwarded_tuple", "fn k(t: (str, str)) -> usize { 0 }\nfn f(t: (str, str)) -> usize { k(t) }\nfn main() { const n = f((\"a\", \"b\")); println(\"{n}\") }\n", "true", true),
         ("b22_r_match_binds_param", "fn f(s: str, t: str) -> usize { match (s, t) { (a, \"b\") => a.len(), _ => 0 } }\nfn main() { const n = f(\"a\", \"b\"); println(\"{n}\") }\n", "refused", true),
         ("b22_f_uninit_in_fixed_tuple", "fn k(t: (str, i64)) -> usize { 0 }\nfn main() { var x: i64; const n = k((\"a\", x)); println(\"{n}\") }\n", "false", false),
-        ("b22_r_uninit_in_branch", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool) -> usize {\n    var x: i64\n    k(if c { (s, x) } else { (\"z\", 2) })\n}\nfn main() {}\n", "refused", false),
-        ("b22_r_uninit_in_arm", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: i64) -> usize {\n    var x: i64\n    k(match c { 1 => (s, x), _ => (\"z\", 2) })\n}\nfn main() {}\n", "refused", false),
-        ("b22_r_uninit_scrutinee_branch", "fn f(s: str, c: bool) -> i64 {\n    var x: i64\n    match if c { (s, x) } else { (\"z\", 2) } {\n        (\"a\", _) => 1,\n        _ => 0,\n    }\n}\nfn main() {}\n", "refused", false),
+        ("b22_f_uninit_in_branch", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool) -> usize {\n    var x: i64\n    k(if c { (s, x) } else { (\"z\", 2) })\n}\nfn main() {}\n", "false", false),
+        ("b22_f_uninit_in_arm", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: i64) -> usize {\n    var x: i64\n    k(match c { 1 => (s, x), _ => (\"z\", 2) })\n}\nfn main() {}\n", "false", false),
+        ("b22_f_uninit_scrutinee_branch", "fn f(s: str, c: bool) -> i64 {\n    var x: i64\n    match if c { (s, x) } else { (\"z\", 2) } {\n        (\"a\", _) => 1,\n        _ => 0,\n    }\n}\nfn main() {}\n", "false", false),
         ("b22_t_literal_branches", "fn k(t: (str, i64)) -> usize { t.1 as! usize }\nfn f(s: str, c: bool) -> usize { k(if c { (s, 1) } else { (\"z\", 2) }) }\nfn main() {}\n", "true", true),
         ("b22_f_nested_if", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool) -> usize {\n    var d: bool\n    k(if c { if d { (s, 1) } else { (\"z\", 2) } } else { (\"y\", 3) })\n}\nfn main() {}\n", "false", false),
         ("b22_f_block_if", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str) -> usize {\n    var d: bool\n    k({ if d { (s, 1) } else { (\"z\", 2) } })\n}\nfn main() {}\n", "false", false),
@@ -930,6 +930,22 @@ fn batch_twentyseven_rules() {
         ("b27_r_src_written", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; self.src = \"x\"; w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "refused", "refused", true, "L.word"),
         ("b27_r_slice_returned", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> str { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; w } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "refused", "refused", true, "L.word"),
         ("b27_t_char_predicates", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> bool { const c = 'a'; self.pos += 1; c.is_alphabetic() && c.is_alphanumeric() && !c.is_numeric() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, func), fate, "{name}: census");
+    }
+}
+
+#[test]
+fn batch_twentyeight_rules() {
+    for (name, source, want, fate, checked, func) in [
+        ("b28_t_frozen_pair", "scoped struct L { src: str, pos: usize }\nfn mk(src: str) -> L { L { src, pos: 0 } }\nimpl L { fn pair(mut self) -> usize { const start = self.pos; self.pos += 1; const (n, w) = (self.pos, self.src[start..self.pos]); n + w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.pair()}\") }\n", "true", "valid", true, "L.pair"),
+        ("b28_t_frozen_pair_lent", "scoped struct L { src: str, pos: usize }\nfn mk(src: str) -> L { L { src, pos: 0 } }\nfn k(t: (usize, str)) -> usize { t.0 + t.1.len() }\nimpl L { fn pair(mut self) -> usize { const start = self.pos; self.pos += 1; k((self.pos, self.src[start..self.pos])) } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.pair()}\") }\n", "refused", "valid", true, "L.pair"),
+        ("b28_r_frozen_pair_returned", "scoped struct L { src: str, pos: usize }\nfn mk(src: str) -> L { L { src, pos: 0 } }\nimpl L { fn pair(mut self) -> (usize, str) { const start = self.pos; self.pos += 1; (self.pos, self.src[start..self.pos]) } }\nfn main() { var l = mk(\"abcd\"); const p = l.pair(); println(\"{p.0}\") }\n", "refused", "refused", true, "L.pair"),
+        ("b28_t_param_slice_returned", "fn trim(s: str) -> str { if s.len() > 0 { s[0..s.len() - 1] } else { s } }\nfn main() { const r = trim(\"abc\"); println(\"{r}\") }\n", "true", "valid", true, "trim"),
+        ("b28_r_local_slice_returned", "fn trim(s: str) -> str { const o = s.to_string(); const v = o.as_str(); v[0..1] }\nfn main() { const r = trim(\"abc\"); println(\"{r}\") }\n", "refused", "refused", false, "trim"),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");

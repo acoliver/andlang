@@ -17,6 +17,9 @@ import self.og_values.{default_value}
 import self.oc_mir.{Value, Arg, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp, owner, deliver}
 import self.oc_args.{Pend, pure, literal_arg}
+import self.oc_view.{Origin, frozen_field}
+import self.oc_match.{shared_access}
+import self.core_place.{place_in}
 
 /// Whether every view in the value of `e` is fixed: a text literal, a
 /// shared parameter of a view or fixed type, a tuple or variant of fixed
@@ -27,8 +30,8 @@ pub fn fixed_view(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> boo
 }
 
 /// `fixed_view`; in a result of a choice (`chosen`), whose parts the
-/// temporary does not read along the branch that takes them, a
-/// non-scoped part must be a literal.
+/// temporary reads before the branch that takes them, a non-scoped part
+/// must read no pattern binding.
 fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
@@ -63,6 +66,29 @@ fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -
             true
         },
         .Block(blk) => fixed_block(g, src, b, cx, blk),
+        // A slice of the text a `str` field of a `mut` parameter views
+        // (oc_view.frozen_slice): that text stays fixed for the call.
+        .Slice(base, lo, hi, _) => frozen_field(g, src, b, cx, base) && fixed_bound(g, src, b, lo) && fixed_bound(g, src, b, hi),
+        _ => false,
+    }
+}
+
+fn fixed_bound(g: Globals, src: Sources, b: Body, e: Id[Expr]?) -> bool {
+    match e {
+        Some(y) => pure(g, src, b, y) && unbound(b, y),
+        None => true,
+    }
+}
+
+/// Whether pure `e` reads no pattern binding: the temporary reads it
+/// now, on every path, where a binding of a choice is not yet set.
+fn unbound(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => !b.locals[u as usize].pattern,
+        .Field(y, _) | .Unary(_, y) | .Convert(_, y) => unbound(b, y),
+        .Binary(_, l, r) => unbound(b, l) && unbound(b, r),
+        .Int(_) | .Bool(_) => true,
         _ => false,
     }
 }
@@ -71,7 +97,7 @@ fn fixed_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bo
     if fixed(g, src, b, cx, e, chosen) {
         return true
     }
-    !scoped_kind(g, src, b.exprs.get(e).ty) && (if chosen { literal_arg(b, e) } else { pure(g, src, b, e) })
+    !scoped_kind(g, src, b.exprs.get(e).ty) && (literal_arg(b, e) || (pure(g, src, b, e) && (!chosen || unbound(b, e))))
 }
 
 fn fixed_block(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block]) -> bool {
@@ -108,52 +134,62 @@ pub fn fixed_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     reads(g, src, b, mut cx, e)?
     const t = temp(mut cx, clone_ty(sh))
     add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
-    if literal_texts_only(g, src, b, e) {
-        cx.text_temps.push(t)
+    var os = List[Origin].new()
+    if view_origins(g, src, b, mut cx, e, mut os)? {
+        cx.text_temps.push((t, os))
     }
     Ok(t)
 }
 
-/// Whether every scoped leaf of fixed value `e` is a text literal, so a
-/// `str` part of its temporary names static text (oc_match.bind_part).
-fn literal_texts_only(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+/// Collects into `os` the origin of every scoped leaf of fixed value `e`
+/// if each is a text literal or a frozen slice, so a `str` part of its
+/// temporary names text of those origins (oc_match.bind_part).
+fn view_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut os: List[Origin]) -> Result[bool, String] {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Str(_) => true,
+        .Str(_) => {
+            os.push(Origin.Text)
+            Ok(true)
+        },
+        .Slice(base, _, _, _) => {
+            const (a, _) = shared_access(g, src, b, mut cx, place_in(b, base).unwrap())?
+            os.push(Origin.Param(a))
+            Ok(true)
+        },
         .Tuple(es) => {
             for y in es {
-                if scoped_kind(g, src, b.exprs.get(y).ty) && !literal_texts_only(g, src, b, y) {
-                    return false
+                if scoped_kind(g, src, b.exprs.get(y).ty) && !view_origins(g, src, b, mut cx, y, mut os)? {
+                    return Ok(false)
                 }
             }
-            true
+            Ok(true)
         },
         .Variant(_, _, fs) => {
             for f in fs {
-                if scoped_kind(g, src, b.exprs.get(f.1).ty) && !literal_texts_only(g, src, b, f.1) {
-                    return false
+                if scoped_kind(g, src, b.exprs.get(f.1).ty) && !view_origins(g, src, b, mut cx, f.1, mut os)? {
+                    return Ok(false)
                 }
             }
-            true
+            Ok(true)
         },
-        .If(c, t, Some(els)) => tail_texts(g, src, b, t) && tail_texts(g, src, b, els),
+        .If(_, t, Some(els)) => Ok(tail_origins(g, src, b, mut cx, t, mut os)? && tail_origins(g, src, b, mut cx, els, mut os)?),
         .Match(_, arms, _) => {
             for a in arms {
-                if !literal_texts_only(g, src, b, a.body) {
-                    return false
+                if !view_origins(g, src, b, mut cx, a.body, mut os)? {
+                    return Ok(false)
                 }
             }
-            true
+            Ok(true)
         },
-        .Block(blk) => tail_texts(g, src, b, blk),
-        _ => false,
+        .Block(blk) => tail_origins(g, src, b, mut cx, blk, mut os),
+        _ => Ok(false),
     }
 }
 
-fn tail_texts(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
+fn tail_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mut os: List[Origin]) -> Result[bool, String] {
     match b.blocks.get(blk).tail {
-        Some(y) => literal_texts_only(g, src, b, y),
-        None => false,
+        Some(y) => view_origins(g, src, b, mut cx, y, mut os),
+        None => Ok(false),
     }
 }
 
@@ -180,6 +216,10 @@ fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
             Ok(())
         },
         .Block(blk) => tail_reads(g, src, b, mut cx, blk),
+        .Slice(_, lo, hi, _) => {
+            bound_reads(g, src, b, mut cx, lo)?
+            bound_reads(g, src, b, mut cx, hi)
+        },
         .Tuple(es) => {
             for y in es {
                 part_reads(g, src, b, mut cx, y)?
@@ -199,6 +239,13 @@ fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
 fn tail_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block]) -> Result[(), String] {
     match b.blocks.get(blk).tail {
         Some(y) => reads(g, src, b, mut cx, y),
+        None => Ok(()),
+    }
+}
+
+fn bound_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]?) -> Result[(), String] {
+    match e {
+        Some(y) => deliver(g, src, b, mut cx, y, Dest.Discard),
         None => Ok(()),
     }
 }
