@@ -760,3 +760,38 @@ fn batch_twentyone_rules() {
         assert_eq!(verdict(name, source), want, "{name}");
     }
 }
+
+/// Fixed scoped values (oc_fixed): tuples and options whose views are
+/// static text or views of shared parameters are temporaries of integer
+/// leaves with no loans; a view of a local stays refused.
+#[test]
+fn batch_twentytwo_rules() {
+    for (name, source, want, checked) in [
+        ("b22_r_if_literal_tuple", "fn f(c: bool) -> usize { const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(true); println(\"{n}\") }\n", "refused", true),
+        ("b22_r_match_literal_tuple", "fn f(c: i64) -> usize { const (a, b) = match c { 1 => (\"x\", \"y\"), _ => (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(1); println(\"{n}\") }\n", "refused", true),
+        ("b22_t_match_str_params", "fn f(s: str, t: str) -> usize { match (s, t) { (\"a\", \"b\") => 1, _ => 0 } }\nfn main() { const n = f(\"a\", \"b\"); println(\"{n}\") }\n", "true", true),
+        ("b22_r_split_param_views", "fn f(p: [String]) -> usize { const (m, g) = (p[1].as_str(), p[2].as_str()); m.len() + g.len() }\nfn main() {}\n", "refused", true),
+        ("b22_t_some_shared_slice", "fn k(args: [i64]?) -> usize { 0 }\nfn f(xs: [i64]) -> usize { k(Some(xs)) }\nfn main() {}\n", "true", true),
+        ("b22_t_none_arg", "fn k(args: [i64]?) -> usize { 0 }\nfn main() { const n = k(None); println(\"{n}\") }\n", "true", true),
+        ("b22_t_forwarded_option", "fn k(args: [i64]?) -> usize { 0 }\nfn f(args: [i64]?) -> usize { k(args) }\nfn main() { const n = f(None); println(\"{n}\") }\n", "true", true),
+        ("b22_r_local_slice_some", "fn k(args: [i64]?) -> usize { 0 }\nfn main() { var local = List[i64].new(); const n = k(Some(local[..])); local.push(1); println(\"{n}\") }\n", "refused", true),
+        ("b22_r_fixed_tuple_then_write", "fn f(c: bool) -> usize { var n = 0; const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; n = 3; a.len() + b.len() + n }\nfn main() { const n = f(false); println(\"{n}\") }\n", "refused", true),
+        ("b22_r_mut_param_view_tuple", "fn f(mut s: String) -> usize { const (a, b) = (s.as_str(), \"y\"); a.len() + b.len() }\nfn main() {}\n", "refused", true),
+        ("b22_t_forwarded_tuple", "fn k(t: (str, str)) -> usize { 0 }\nfn f(t: (str, str)) -> usize { k(t) }\nfn main() { const n = f((\"a\", \"b\")); println(\"{n}\") }\n", "true", true),
+        ("b22_r_match_binds_param", "fn f(s: str, t: str) -> usize { match (s, t) { (a, \"b\") => a.len(), _ => 0 } }\nfn main() { const n = f(\"a\", \"b\"); println(\"{n}\") }\n", "refused", true),
+        ("b22_f_uninit_in_fixed_tuple", "fn k(t: (str, i64)) -> usize { 0 }\nfn main() { var x: i64; const n = k((\"a\", x)); println(\"{n}\") }\n", "false", false),
+        ("b22_r_uninit_in_branch", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool) -> usize {\n    var x: i64\n    k(if c { (s, x) } else { (\"z\", 2) })\n}\nfn main() {}\n", "refused", false),
+        ("b22_r_uninit_in_arm", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: i64) -> usize {\n    var x: i64\n    k(match c { 1 => (s, x), _ => (\"z\", 2) })\n}\nfn main() {}\n", "refused", false),
+        ("b22_r_uninit_scrutinee_branch", "fn f(s: str, c: bool) -> i64 {\n    var x: i64\n    match if c { (s, x) } else { (\"z\", 2) } {\n        (\"a\", _) => 1,\n        _ => 0,\n    }\n}\nfn main() {}\n", "refused", false),
+        ("b22_t_literal_branches", "fn k(t: (str, i64)) -> usize { t.1 as! usize }\nfn f(s: str, c: bool) -> usize { k(if c { (s, 1) } else { (\"z\", 2) }) }\nfn main() {}\n", "true", true),
+        ("b22_f_nested_if", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool) -> usize {\n    var d: bool\n    k(if c { if d { (s, 1) } else { (\"z\", 2) } } else { (\"y\", 3) })\n}\nfn main() {}\n", "false", false),
+        ("b22_f_block_if", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str) -> usize {\n    var d: bool\n    k({ if d { (s, 1) } else { (\"z\", 2) } })\n}\nfn main() {}\n", "false", false),
+        ("b22_f_nested_scrutinee", "fn f(s: str, c: bool) -> i64 {\n    var d: bool\n    match if c { if d { (s, 1) } else { (\"q\", 2) } } else { (\"z\", 2) } {\n        (\"a\", _) => 1,\n        _ => 0,\n    }\n}\nfn main() {}\n", "false", false),
+        ("b22_f_nested_option", "fn k(a: [i64]?) -> usize { 0 }\nfn f(xs: [i64], c: bool) -> usize {\n    var d: bool\n    k(if c { if d { Some(xs) } else { None } } else { None })\n}\nfn main() {}\n", "false", false),
+        ("b22_t_nested_if_set", "fn k(t: (str, i64)) -> usize { 0 }\nfn f(s: str, c: bool, d: bool) -> usize { k(if c { if d { (s, 1) } else { (\"z\", 2) } } else { (\"y\", 3) }) }\nfn main() {}\n", "true", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+    }
+}

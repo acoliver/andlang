@@ -311,6 +311,9 @@ fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing
         var seen = List[Ty].new()
         return Ok((passing(m), fields_shape(g, src, s, 0, mut seen)?))
     }
+    if fixed_scoped(g, src, m, t) {
+        return Ok((Passing.ByBorrow, fixed_shape(g, src, t)?))
+    }
     param_shape(g, src, m, t)
 }
 
@@ -620,40 +623,89 @@ pub fn scoped_kind(g: Globals, src: Sources, t: Ty) -> bool {
 /// need not follow them; the owned parts keep their shapes.
 pub fn scoped_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
     var seen = List[Ty].new()
-    scoped_in(g, src, t, mut seen)
+    scoped_in(g, src, t, false, mut seen)
 }
 
-fn scoped_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[()], String] {
+/// The shape of a scoped value all of whose views are fixed for the
+/// whole function (oc_fixed): static text, views of a shared parameter,
+/// or none. `scoped_shape`, but each view part is an integer leaf with
+/// no loan: nothing the function does can invalidate what it views, as
+/// for the `str` fields of a shared scoped parameter (og_scoped).
+pub fn fixed_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    var seen = List[Ty].new()
+    scoped_in(g, src, t, true, mut seen)
+}
+
+/// Whether a parameter passed `m` of type `t` is a shared tuple or enum
+/// whose scoped parts are only `str` or slices: a fixed value
+/// (fixed_shape) the function cannot write.
+pub fn fixed_scoped(g: Globals, src: Sources, m: ParamMode, t: Ty) -> bool {
+    m is .Borrow && (t is .Tuple(_) || t is .Enum(_)) && scoped_kind(g, src, t) && fixed_parts(g, src, t)
+}
+
+fn fixed_parts(g: Globals, src: Sources, t: Ty) -> bool {
+    if !scoped_kind(g, src, t) || t is .Str || t is .Slice(_) {
+        return true
+    }
+    match t {
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if !fixed_parts(g, src, e) {
+                    return false
+                }
+            }
+            true
+        },
+        .Enum(e) => {
+            if g.enums[e as usize].drop_fn is Some(_) {
+                return false
+            }
+            for v in g.enums[e as usize].variants {
+                for x in v.fields {
+                    if !fixed_parts(g, src, x.ty) {
+                        return false
+                    }
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// `fixed`: a view part is an integer leaf (fixed_shape), else a unit.
+fn scoped_in(g: Globals, src: Sources, t: Ty, fixed: bool, mut seen: List[Ty]) -> Result[Tree[()], String] {
     if !scoped_kind(g, src, t) {
         return shape_in(g, src, t, mut seen)
     }
+    const view = if fixed { Tree.Int(()) } else { Tree.Unit(()) }
     match t {
-        .Str | .Slice(_) => Ok(Tree.Unit(())),
-        .Ref(r) => if g.tables.refs[r as usize].1 { Err("a scoped value with a `mut ref` part".to_string()) } else { Ok(Tree.Unit(())) },
+        .Str | .Slice(_) => Ok(view),
+        .Ref(r) => if g.tables.refs[r as usize].1 { Err("a scoped value with a `mut ref` part".to_string()) } else { Ok(view) },
         .Struct(s) => {
             if g.list_elem(t) is Some(_) || g.structs[s as usize].drop_fn is Some(_) {
                 return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
             }
             var fs = List[Tree[()]].new()
             for f in g.structs[s as usize].fields {
-                fs.push(scoped_in(g, src, f.ty, mut seen)?)
+                fs.push(scoped_in(g, src, f.ty, fixed, mut seen)?)
             }
             Ok(nest(take fs))
         },
         .Tuple(id) => {
             var parts = List[Tree[()]].new()
             for e in g.tables.tuples[id as usize] {
-                parts.push(scoped_in(g, src, e, mut seen)?)
+                parts.push(scoped_in(g, src, e, fixed, mut seen)?)
             }
             Ok(nest(take parts))
         },
-        .Enum(e) => scoped_enum(g, src, t, e, mut seen),
+        .Enum(e) => scoped_enum(g, src, t, e, fixed, mut seen),
         _ => Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string()),
     }
 }
 
 /// `scoped_in` of enum `e`: its tag and the payloads of all its variants.
-fn scoped_enum(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> Result[Tree[()], String] {
+fn scoped_enum(g: Globals, src: Sources, t: Ty, e: u32, fixed: bool, mut seen: List[Ty]) -> Result[Tree[()], String] {
     if g.enums[e as usize].drop_fn is Some(_) {
         return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
     }
@@ -661,7 +713,7 @@ fn scoped_enum(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> R
     for v in g.enums[e as usize].variants {
         var fs = List[Tree[()]].new()
         for x in v.fields {
-            fs.push(scoped_in(g, src, x.ty, mut seen)?)
+            fs.push(scoped_in(g, src, x.ty, fixed, mut seen)?)
         }
         payloads.push(nest(take fs))
     }

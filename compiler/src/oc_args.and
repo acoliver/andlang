@@ -28,6 +28,7 @@ import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
 import self.oc_elem.{collapsed}
 import self.og_scoped.{str_scoped}
+import self.oc_fixed.{fixed_lent, fixed_arg}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -110,9 +111,12 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         }
         if consumer is .Function(f, result) {
             ref formal = g.sigs[f as usize].params[pend.len()]
+            if fixed_lent(g, src, b, cx, formal, a) is Some(e) {
+                pend.push(fixed_arg(g, src, b, mut cx, e, mut ps)?)
+                continue
+            }
             if formal.ty is .Struct(_) && str_scoped(g, src, formal.mode, formal.ty) {
-                const loan = scoped_input(g, src, b, cx, f as usize, result, a, mut ps)?
-                pend.push(take loan)
+                pend.push(scoped_input(g, src, b, cx, f as usize, result, a, mut ps)?)
                 continue
             }
             if formal.ty is .Ref(r) {

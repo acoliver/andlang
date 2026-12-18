@@ -26,7 +26,8 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
-import self.og_types.{shape, project}
+import self.og_types.{shape, project, scoped_kind}
+import self.oc_fixed.{fixed_view, fixed_temp}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
@@ -396,6 +397,10 @@ fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: boo
             }
             return Ok((a, how, None))
         }
+    }
+    if fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) {
+        const t = fixed_temp(g, src, b, mut cx, s)?
+        return Ok((owner(t), Source.Owned, None))
     }
     var sh = shape(g, src, b.exprs.get(s).ty)?
     const t = temp(mut cx, take sh)

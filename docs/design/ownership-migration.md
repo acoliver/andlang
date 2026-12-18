@@ -432,7 +432,15 @@ These choices fix the shape of the candidate.
   that function is under the same rule; a library stand-in never takes
   such a parameter. No other value of a scoped type has a shape, so a
   field's view cannot be stored anywhere else, and a value of a scoped
-  type held by a local, built or returned stays refused. `andlang
+  type held by a local, built or returned stays refused. The one
+  exception is a fixed value (`oc_fixed`, Gate 3 pilot only). That is a
+  tuple or enum, such as `(str, str)` or `[Arg]?`, whose every view is
+  static text or a view of a shared parameter. A shared parameter of
+  such a type has the same borrowed `str` and slice leaves, and a
+  temporary built from such a value holds no loan, because nothing in
+  the function can end what it views. The temporary reads every
+  condition and non-scoped part it is built from. Its views leave it
+  only as the scoped values above already do. `andlang
   og-census` lowers each function it can on its own, standing in for the
   rest, to measure coverage; it is never a verdict.
 - Raw pointers and host bindings: a raw pointer is a copy scalar
