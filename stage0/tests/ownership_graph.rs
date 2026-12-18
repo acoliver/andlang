@@ -311,7 +311,7 @@ const ORACLES: &[(&str, &str, &str)] = &[
 
 /// Each generated Rocq file is exactly what `andlang og` prints for its
 /// source today, and states the verdict expected of it; formal.yml checks
-/// in Rocq that `validate10` gives that verdict on the printed evidence.
+/// in Rocq that `validate11` gives that verdict on the printed evidence.
 #[test]
 fn checked_in_oracles_are_fresh() {
     let root = fixtures::root();

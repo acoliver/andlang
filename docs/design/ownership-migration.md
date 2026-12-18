@@ -221,7 +221,7 @@ These choices fix the shape of the candidate.
 
 - **One transfer, two uses.** Release points are graph nodes (`Borrow`,
   `EndChild`, region exits) chosen by lowering, so last-use inference
-  happens when the graph is built. The row check of `validate10` is
+  happens when the graph is built. The row check of `validate11` is
   closure of the table under a symbolic transfer. Port that transfer to
   Andlang once, following the Rocq slices and names. A worklist over it
   from the requested entry rows yields the table, keeping states that
@@ -231,7 +231,7 @@ These choices fix the shape of the candidate.
   derive. The builder supplies them, and the check verifies them.
 - **Tie to Rocq by oracle.** The port is a hand translation and not a
   proof. A command exports a graph, request and table as a Rocq file whose
-  `Example` asserts `validate10 ... = true`. CI compiles those files for
+  `Example` asserts `validate11 ... = true`. CI compiles those files for
   the ownership pairs, the challenge cases and a fixed sample of compiler
   functions, and for altered tables that must be rejected. Disagreement
   in either direction is a defect. The release claim is "rules proved,

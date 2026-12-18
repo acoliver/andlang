@@ -2,7 +2,7 @@
 // Memory.v, GraphCheck.v): a frame's facts are one readiness tree per
 // slot, of the slot's shape. Each function here is the Rocq function of
 // the same name, in direct style, so that the ported checker (og_check)
-// computes what `GraphApply.validate10` computes; the oracle files
+// computes what `GraphHandoff.validate11` computes; the oracle files
 // (og_rocq.oracle_file) test that agreement in Rocq.
 import self.og_graph.{Tree, Field, Place, Mode, Access}
 

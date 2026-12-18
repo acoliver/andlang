@@ -42,6 +42,7 @@ pub fn valid_originb(ps: [(Passing, Tree[()])], r: Returns) -> bool {
     match r {
         .Owned(_) => true,
         .View(m, _, o) => origins_ok(ps, m, o),
+        .Scoped(_, o) => origins_ok(ps, Mode.Shared, o),
     }
 }
 
@@ -85,7 +86,7 @@ pub fn selectorb(ps: [(Passing, Tree[()])], m: Mode, t: Tree[()], o: Origins, n:
 pub fn view_ok(d: Descriptor, n: usize, fs: [Field]) -> bool {
     match d.returns {
         .View(m, t, o) => selectorb(d.params[..], m, t, o, n, fs) && valid_originb(d.params[..], d.returns),
-        .Owned(_) => false,
+        .Owned(_) | .Scoped(_, _) => false,
     }
 }
 
@@ -120,6 +121,8 @@ pub fn paths_of(t: Tree[()]) -> List[List[Field]] {
 pub fn selectable(d: Descriptor) -> bool {
     match d.returns {
         .Owned(_) => true,
+        // hand_step's grant goes through the first origin.
+        .Scoped(_, o) => !origin_indices(d.params[..], o).is_empty(),
         .View(m, t, o) => {
             for n in origin_indices(d.params[..], o) {
                 if n < d.params.len() {

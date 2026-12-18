@@ -1,6 +1,6 @@
 // The ownership graph: the input of the gate 1 validator, as
 // `formal/theories/CallGraph.v` defines it, with the evidence tables of
-// `GraphApply.validate10` (docs/design/ownership-migration.md). Each type
+// `GraphHandoff.validate11` (docs/design/ownership-migration.md). Each type
 // mirrors one Rocq type constructor for constructor, under the same name,
 // so the graph a lowering builds can be printed as the Rocq term the
 // proved validator checks (`og_rocq`). Only the source form is here: the
@@ -67,6 +67,9 @@ pub enum Origins {
 pub enum Returns {
     Owned(Tree[()]),
     View(Mode, Tree[()], Origins),
+    /// `Core1.Scoped`: an owned value keeping shared loans on its origins
+    /// (formal/theories/GraphHandoff.v).
+    Scoped(Tree[()], Origins),
 }
 
 /// The part of `Core2.definition` the graph uses: parameters, result and
@@ -105,6 +108,10 @@ pub enum Sink {
     Give,
     Leave,
     BindView(usize),
+    /// A scoped call's result, bound to a vacant whole local.
+    BindScoped(Box[Sink]),
+    /// A scoped callee's return.
+    Hand,
 }
 
 /// `Exit.boundary`.
@@ -203,7 +210,7 @@ pub struct Row {
     pub names: Names
 }
 
-/// The callback evidence of `validate10`: each receiver's entry PC with
+/// The callback evidence of `validate11`: each receiver's entry PC with
 /// its capture count, the target's parameters and its owned result
 /// (`ifc`); each `ApplyCallback` PC with its count and stand-in function
 /// (`own`); and the stand-in descriptors appended to the functions (`ph`).

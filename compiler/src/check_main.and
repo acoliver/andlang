@@ -29,7 +29,7 @@ import self.og_lower.{lower_program}
 import self.oc_emit.{oc_program}
 import self.oc_census.{oc_census}
 import self.og_graph.{Request}
-import self.og_evidence.{evidence_each, first_failure, validate10}
+import self.og_evidence.{evidence_each, first_failure, validate11}
 import self.og_census.{frames}
 import self.og_rocq
 
@@ -419,7 +419,7 @@ pub fn flow_command(o: Options) -> i32 {
 /// Runs `andlang og FILE`: the program's ownership graph, lowered from
 /// the checked bodies before move checking (og_lower), with the evidence
 /// tables the ported validator builds and its verdict, as a Rocq file
-/// asserting that `GraphApply.validate10` gives the same verdict
+/// asserting that `GraphHandoff.validate11` gives the same verdict
 /// (og_evidence, og_rocq). Exit status 3 names the first form the
 /// lowering does not handle yet. This is the graph's verdict only: the
 /// command does not run move checking, whose rules the graph does not
@@ -474,7 +474,7 @@ pub fn og_command(o: Options) -> i32 {
             if first_failure(built[..]) is Some(w) {
                 eprintln("ownership: {w}")
             }
-            print(og_rocq.oracle_file(l.program, req, ev, validate10(l.program, ev, req)))
+            print(og_rocq.oracle_file(l.program, req, ev, validate11(l.program, ev, req)))
             0
         },
         Err(why) => {

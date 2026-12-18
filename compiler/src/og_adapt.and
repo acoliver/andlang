@@ -84,7 +84,7 @@ pub fn adapted(g: Globals, src: Sources, mut f: Fn, b: Body, callee: u32, k: usi
     const returns = if k >= f.base {
         match f.extra[k - f.base].returns {
             .Owned(t) => Returns.Owned(clone_ty(t)),
-            .View(_, _, _) => return Ok(k),
+            .View(_, _, _) | .Scoped(_, _) => return Ok(k),
         }
     } else {
         const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
