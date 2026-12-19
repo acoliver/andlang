@@ -645,9 +645,7 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
         Some(p) => p,
         None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
     }
-    if !literal_indices(b, p) {
-        return Err("oc: a name for a slice with computed indices in its base (not yet)".to_string())
-    }
+
     const o = of_place(g, src, b, mut cx, target)?
     outlives(cx, u, o)?
     if o is .Place(a) {

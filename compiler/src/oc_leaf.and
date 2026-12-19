@@ -10,11 +10,11 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
 import self.og_types.{shape, signature, param_shape}
 import self.og_views_ok.{selectorb, origin_indices, paths_of}
-import self.og_facts.{clone_path, get_fields_ty}
+import self.og_facts.{clone_ty, clone_path, get_fields_ty}
 import self.core_place.{place_in}
 import self.borrow_shape.{copy_args}
-import self.oc_mir.{Rv, Dest, Op, Callee, Arg, held_of}
-import self.oc_build.{Cx, add, stand, release_to, read_through, temp, owner, stmt, deliver}
+import self.oc_mir.{Value, Rv, Dest, Op, Callee, Arg, held_of}
+import self.oc_build.{Cx, add, stand, release_to, view_part, temp, owner, stmt, deliver}
 import self.oc_view.{touch}
 import self.oc_args.{Consumer, arguments}
 import self.oc_index.{is_indexed, indexed_prefix}
@@ -154,20 +154,35 @@ pub fn taken(es: [Id[Expr]]) -> List[CallArg] {
 /// returns: a copy is read out of the view, which then ends, and the
 /// test reads the copy. A part that is not a copy would be moved out
 /// of the view by the source (E0530): refused.
+/// Whether `s` projects a field out of a view (the source rejects a
+/// non-copy field `is` test as a move out of the view, E0530).
+pub fn field_of_view(b: Body, s: Id[Expr]) -> bool {
+    ref x = b.exprs.get(s)
+    match x.kind {
+        .Field(_, _) => true,
+        .Deref(base) => field_of_view(b, base),
+        _ => false,
+    }
+}
+
 pub fn copied_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ty: Ty) -> Result[Rv, String] {
-    const part = b.exprs.get(s).ty
-    if !g.ir_is_copy(src, part) {
+    const part_ty = b.exprs.get(s).ty
+    if !g.ir_is_copy(src, part_ty) && field_of_view(b, s) {
         return Err("oc: an `is` test of a part of a view a call returned (not yet)".to_string())
     }
-    const rv = read_through(g, src, b, mut cx, s)?
-    const t = temp(mut cx, shape(g, src, part)?)
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    const before = cx.open.len()
+    const (a, part) = view_part(g, src, b, mut cx, s)?
+    const sh = if leafy(cx, a) { Tree.Int(()) } else { shape(g, src, part)? }
+    const out_sh = shape(g, src, ty)?
     var ps = List[(Passing, Tree[()])].new()
-    ps.push((Passing.ByBorrow, shape(g, src, part)?))
-    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(shape(g, src, ty)?), locals: List.new() })
+    ps.push((Passing.ByBorrow, sh))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(clone_ty(out_sh)), locals: List.new() })
+    const t = temp(mut cx, take out_sh)
     var args = List[Arg].new()
-    args.push(Arg.Lend(owner(t)))
-    Ok(Rv.Call(Callee.Stand(k), args))
+    args.push(Arg.Lend(a))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Call(Callee.Stand(k), args)))?
+    release_to(mut cx, before)?
+    Ok(Rv.Use(Value.Move(owner(t))))
 }
 
 /// `const (a, _) = (x, y)`: each element is bound as its own `const` (or

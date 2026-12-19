@@ -489,3 +489,30 @@ fn batch_fortyone_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// Four rules (oc_each.text_source, oc_view.slice_name, oc_leaf.copied_test,
+/// oc_match.select_view):
+/// - `for c in xs[i].chars()` over an indexed or shared-param `String`
+///   watches the owning list (rejecting mutation during iteration) or
+///   reads through the shared param's grant;
+/// - `const sub = xs[i][lo..hi]` with computed base indices evaluates
+///   those indices before holding the base for the bounds;
+/// - `view_call() is .Pat` tests a non-copy returned view by borrowing
+///   it through its loan without moving out of it;
+/// - `if view_call() is .Pat(copy_a, copy_b)` copies copy payloads out
+///   under the view's loan (`select_view`).
+#[test]
+fn batch_fortytwo_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b42_t_chars_indexed_shared", "struct S { names: List[String] }\nimpl S {\n    fn f(self, i: usize) -> usize {\n        var n: usize = 0\n        for c in self.names[i].chars() { if c == 'a' { n += 1 } }\n        n\n    }\n}\nfn main() { const s = S { names: List.new() }; println(\"{s.f(0)}\") }\n", "true", "valid", true),
+        ("b42_f_chars_indexed_mutated", "struct S { n: i64 }\nimpl S {\n    fn f(self, i: usize) -> usize {\n        var xs = List[String].new()\n        xs.push(\"abc\".to_string())\n        var n: usize = 0\n        for c in xs[i].chars() {\n            xs.clear()\n            if c == 'a' { n += 1 }\n        }\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f(0)}\") }\n", "false", "rejected", false),
+        ("b42_t_slice_computed_base_index", "struct S { names: List[String] }\nimpl S {\n    fn f(self, i: usize, k: usize) -> usize {\n        const sub = self.names[i].as_str()[k..self.names[i].len()]\n        sub.len()\n    }\n}\nfn main() { const s = S { names: List.new() }; println(\"{s.f(0, 0)}\") }\n", "true", "valid", true),
+        ("b42_t_noncopy_view_is_test", "enum T { A(String), B(i64) }\nstruct S { items: Arena[T] }\nimpl S {\n    fn f(self, id: Id[T]) -> bool {\n        self.items.get(id) is .A(_)\n    }\n}\nfn main() { const s = S { items: Arena.new() }; println(\"{s.items.len()}\") }\n", "true", "valid", true),
+        ("b42_r_noncopy_view_field_is_test", "enum E { A(String), B }\nstruct Q { e: E }\nstruct S { q: Q }\nimpl S {\n    fn getq(self) -> ref Q { self.q }\n    fn f(self) -> bool { self.getq().e is .B }\n}\nfn main() { const s = S { q: Q { e: E.B } }; println(\"{s.f()}\") }\n", "refused", "refused", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}
