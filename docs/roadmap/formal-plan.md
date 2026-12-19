@@ -374,6 +374,51 @@ per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
 
+## Gate 3: scoped values after the stop rule (2026-12-19)
+
+The migration's stop rule fired at batch 36 (a8f90ddb). That batch's
+targets each moved on to a scoped-value refusal: `Option[ref V]`,
+`Option[[T]]`, or a view that borrows a temporary. The restricted model
+extension the stop rule names mostly exists already. Stage 2a provides it:
+`Returns.Scoped`, an owned tree whose view parts are placeholders with
+shared loans on the declared origins; `Hand`; `BindScoped` into a vacant
+whole local under a child grant; and `EndChild`, which ends the grant and
+retires the local by name. All of this is proved by
+`GraphHandoff.validated11_certified`. The refusals sit in the builder and
+the descriptor code. So slices 1 to 3 below need no new theorem, only a
+`GraphHandoff.Controls` example for named bindings.
+
+At 6036a994 the census counted 59 compiler functions refused for scoped
+values. Fixing them would decide up to 124 more, counting only functions
+whose whole blocking set is in the family. Views returned from
+temporaries and other returned views add up to 159 more. The payoffs are
+upper bounds from first refusals. Each slice states its predicted and
+measured gain, and the ranking is redone if a slice measures under half
+its prediction.
+
+1. **Named scoped binding.** A scoped local gets `scoped_shape` as its
+   slot. It is set only by `BindScoped`, including `const x = f(..)` and
+   the hidden result of an `is` on the left of `&&`, and ended by
+   `EndChild` at its last use. Predicted +50 (`borrows_first`,
+   `is_expect_fn`, `RowIndex.present`).
+2. **Payloads through any origin.** A copy part is read through the grant.
+   A view part is a name under the binding's hold, never a slot.
+   Predicted +36 (`instance`, `pointer_id`).
+3. **Scoped tuples, view arrays and bare view values.** `(str, str)` and
+   `[str; N]` destructure into names under the grant. Predicted +38.
+4. **Temporary owners for returned views.** A hidden owner lives until
+   its full expression ends; this is builder work in the existing View
+   model. Predicted +82 (`qualified`).
+5. **`validate12`, only if the census asks for it.** It covers forwarding,
+   where a callee hands a scoped value it got from a scoped call (1
+   function today). It needs `validated12_certified` and
+   `validate12_conservative`.
+
+The caller premise is that view parts are read only through the grant and
+never stored. It is enforced in one place, and it stays a named premise in
+the rows below until a proof replaces it. Loan-carrying view leaves are
+not added to `Tree`; type-name special cases and shape planners are out.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
