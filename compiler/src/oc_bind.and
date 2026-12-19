@@ -77,8 +77,15 @@ pub fn bind_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]
         _ => return Err("oc: a scoped value from this kind of expression (not yet)".to_string()),
     }
     const origin = match rv {
-        .Call(.Graph(_), _) => first_origin(signature(g, src, callee as usize)?)?,
-        .Call(.Stand(k), _) => first_origin(cx.stands[k])?,
+        .Call(.Graph(_), _) => {
+            const d = signature(g, src, callee as usize)?
+            lends_temporary(cx, d, rv)?
+            first_origin(d)?
+        },
+        .Call(.Stand(k), _) => {
+            lends_temporary(cx, cx.stands[k], rv)?
+            first_origin(cx.stands[k])?
+        },
         _ => return Err("oc: a scoped call of an adapted function (not yet)".to_string()),
     }
     const slot = temp(mut cx, take sh)
@@ -215,6 +222,29 @@ fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32]) -
         },
         _ => true,
     }
+}
+
+/// Refuses scoped call `rv`, of signature `d`, where an argument for one
+/// of its result's origins is lent from a temporary: the graph keeps the
+/// loan on that temporary until the binding ends, but a computed argument
+/// is retired with its full-expression, an `is` test's condition, and a
+/// copied one is passed by the address of the place it was copied from,
+/// so the loan would keep neither the storage the value views. Literal
+/// storage, lasting for the function, and a still slot (oc_still), the
+/// slot of a `ref` of storage that outlives the call, are kept.
+fn lends_temporary(cx: Cx, d: Descriptor, rv: Rv) -> Result[(), String] {
+    if rv is .Call(_, args) && d.returns is .Scoped(_, o) {
+        for k in origin_indices(d.params[..], o) {
+            if k < args.len() && args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp {
+                const lit = cx.lit is Some(t) && t == q.slot
+                const still = q.slot < cx.frozen.len() && cx.frozen[q.slot]
+                if !lit && !still {
+                    return Err("oc: a scoped call that borrows a temporary (not yet)".to_string())
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The shape of the first origin of scoped callee `d`, which its grant

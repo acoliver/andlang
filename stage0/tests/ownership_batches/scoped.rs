@@ -90,3 +90,19 @@ fn scoped_ref_in_if_and_let_else() {
         ("b41_f_let_else_scoped_ref_clear_before_use", "struct S { heads: Map[usize, usize] }\nimpl S {\n    fn f(mut self, k: usize) -> usize {\n        const Some(head) = self.heads.get(k) else { return 0 }\n        self.heads.clear()\n        var i: usize = head\n        i\n    }\n}\nfn main() { var s = S { heads: Map.new() }; println(\"{s.f(0)}\") }\n", "false", "rejected", true, "S.f"),
     ]);
 }
+
+/// A scoped call whose argument for one of its result's origins is lent
+/// from a temporary is refused (oc_bind.lends_temporary, batch 52): the
+/// graph kept the loan on the temporary until the binding ended, while the
+/// program retires it with the `is` test's condition, so `mm().get(1) is
+/// Some(v)` was certified though `v` reads freed memory. A receiver that
+/// is a place, and a computed argument that is no origin, stay accepted.
+#[test]
+fn scoped_call_on_a_temporary() {
+    pins(&[
+        ("b52_r_scoped_call_on_temporary_receiver", "fn mm() -> Map[i64, String] { var m = Map[i64, String].new(); m.insert(1, \"a long value string here\".to_string()); m }\nfn main() {\n    if mm().get(1) is Some(v) {\n        var junk = List[String].new(); junk.push(\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\".to_string())\n        println(v.as_str())\n    }\n}\n", "refused", "refused", true, "main"),
+        ("b52_r_scoped_match_on_temporary_receiver", "fn mm() -> Map[i64, String] { var m = Map[i64, String].new(); m.insert(1, \"a long value string here\".to_string()); m }\nfn main() {\n    match mm().get(1) {\n        Some(v) => { var junk = List[String].new(); junk.push(\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\".to_string()); println(v.as_str()) },\n        None => {},\n    }\n}\n", "refused", "refused", true, "main"),
+        ("b52_t_scoped_call_on_local_receiver", "fn main() {\n    var m = Map[i64, String].new(); m.insert(1, \"a long value string here\".to_string())\n    if m.get(1) is Some(v) { println(v.as_str()) }\n}\n", "true", "valid", true, "main"),
+        ("b52_t_computed_key_is_not_an_origin", "fn main() {\n    var m = Map[i64, String].new(); m.insert(1, \"a long value string here\".to_string())\n    const k: i64 = 1\n    if m.get(k + 0) is Some(v) { println(v.as_str()) }\n}\n", "true", "valid", true, "main"),
+    ]);
+}
