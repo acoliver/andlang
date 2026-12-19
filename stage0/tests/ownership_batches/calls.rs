@@ -41,3 +41,24 @@ fn process_exit_ends_path() {
         ("b40_t_process_exit", "struct S { n: i64 }\nimpl S {\n    fn f(self, fail: bool) -> i64 {\n        if fail { std.process.exit(1) }\n        self.n\n    }\n}\nfn main() { const s = S { n: 3 }; println(\"{s.f(false)}\") }\n", "true", "valid", true, "S.f"),
     ]);
 }
+
+/// A condition, and each operand of `&&` or `||`, runs in a region of its
+/// own whose temporaries retire where it ends (oc_flow.full_expression,
+/// batch 56), as the source's temporaries end with their full-expression.
+/// Built in the enclosing region, a temporary that only some paths wrote
+/// told those paths apart, so a chain of k operands gave up to 2^k rows and
+/// long chains went over the census budget. A move, or a mutation under a
+/// live view, inside an operand is still rejected.
+#[test]
+fn condition_temporaries_end_with_the_operand() {
+    pins(&[
+        ("b56_t_long_or_chain_of_comparisons", "@derive(PartialEq)\ncopy enum Kw { A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P }\nfn start(k: Kw) -> bool {\n    k == Kw.A || k == Kw.B || k == Kw.C || k == Kw.D || k == Kw.E || k == Kw.F || k == Kw.G || k == Kw.H || k == Kw.I || k == Kw.J || k == Kw.K || k == Kw.L || k == Kw.M || k == Kw.N || k == Kw.O\n}\nfn main() { if start(Kw.C) { println(\"y\") } }\n", "true", "valid", true, "start"),
+        ("b56_t_two_or_chains_of_is_tests", "copy enum T { A(i64), B, C, D, E, F, G, H }\nfn many(t: T, u: T) -> i64 {\n    var n = 0\n    const x = t\n    const y = u\n    if x is .A(_) || x is .B || x is .C || x is .D || x is .E || x is .F || x is .G { n += 1 }\n    if y is .A(_) || y is .B || y is .C || y is .D || y is .E || y is .F || y is .G { n += 2 }\n    n\n}\nfn main() { println(\"{many(T.B, T.H)}\") }\n", "true", "valid", true, "many"),
+        ("b56_t_or_chain_of_owned_temporaries", "fn mk(n: i64) -> String { \"x{n}\" }\nfn f(n: i64) -> bool {\n    mk(n).len() > 3 || mk(n + 1).len() > 3 || mk(n + 2).len() > 3 || mk(n + 3).len() > 3\n}\nfn main() { println(\"{f(1)}\") }\n", "true", "valid", true, "f"),
+        ("b56_t_operand_mutates_then_reads", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    s.xs.len() > 2 || { s.xs.clear(); true } || s.xs[0].len() > 1\n}\nfn main() { var s = S { xs: List.new() }; println(\"{f(mut s)}\") }\n", "true", "valid", true, "f"),
+        ("b56_t_while_condition_and_or", "fn f(xs: List[String], ys: List[String]) -> bool {\n    var ok = false\n    while xs.len() > 1 && ys.len() > 1 || xs.is_empty() && !ok { ok = true }\n    ok\n}\nfn main() { println(\"{f(List.new(), List.new())}\") }\n", "true", "valid", true, "f"),
+        ("b56_f_use_after_take_in_operand", "fn eat(take s: String) -> bool { s.len() > 1 }\nfn f(take s: String, k: bool) -> bool {\n    if k || eat(take s) { return true }\n    s.len() > 0\n}\nfn main() { const s = String.from(\"ab\"); const r = f(take s, false); println(\"{r}\") }\n", "false", "rejected", false, "f"),
+        ("b56_f_use_after_take_in_chain", "fn eat(take s: String) -> bool { s.len() > 1 }\nfn f(take s: String, k: bool) -> bool {\n    k || eat(take s) || s.len() > 0\n}\nfn main() { const s = String.from(\"ab\"); const r = f(take s, false); println(\"{r}\") }\n", "false", "rejected", false, "f"),
+        ("b56_f_view_across_mutating_operand", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    ref first = s.xs[0]\n    s.xs.len() > 2 || { s.xs.clear(); true } || first.len() > 1\n}\nfn main() { var s = S { xs: List.new() }; s.xs.push(\"ab\".to_string()); println(\"{f(mut s)}\") }\n", "false", "rejected", false, "f"),
+    ]);
+}
