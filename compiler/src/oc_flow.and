@@ -553,7 +553,12 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
         return Err("oc: a `for` over a range that is not of integers".to_string())
     }
     const slot = v as usize
-    add(mut cx, Op.Declare(slot))?
+    if cx.views.is_empty() {
+        add(mut cx, Op.Declare(slot))?
+    } else {
+        const n = cx.scopes.len()
+        cx.scopes[n - 1].2.push(slot)
+    }
     deliver(g, src, b, mut cx, lo, Dest.Init(owner(slot)))?
     const top = temp(mut cx, Tree.Int(()))
     deliver(g, src, b, mut cx, hi, Dest.Init(owner(top)))?

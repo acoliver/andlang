@@ -516,3 +516,26 @@ fn batch_fortytwo_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// Two rules (oc_view.single_origin in `lend`, oc_flow.range_loop):
+/// - lending a `str` name whose origins are at most one real origin plus
+///   static text (e.g. `match x { Some(f) => f.as_str(), None => "" }`)
+///   lends that one real origin (conservative on the static branch, exact
+///   on the real one); two distinct real origins stay refused;
+/// - `for k in lo..hi` under an active `cx.views` loan hoists `k`'s
+///   `Op.Declare` to the enclosing scope start, matching `oc_build.stmt`.
+#[test]
+fn batch_fortythree_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b43_t_lend_param_or_static", "struct S { n: i64 }\nimpl S {\n    fn f(self, what: str) -> String {\n        const op = match what { \"a\" => what, _ => \"other\" }\n        op.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(\"a\").as_str()) }\n", "true", "valid", true),
+        ("b43_t_lend_place_or_static", "struct S { a: String? }\nimpl S {\n    fn f(self) -> String {\n        const cwd = match self.a { Some(d) => d.as_str(), None => \"\" }\n        cwd.to_string()\n    }\n}\nfn main() { const s = S { a: None }; println(s.f().as_str()) }\n", "true", "valid", true),
+        ("b43_f_lend_local_or_static_mutated", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        var a = \"hi\".to_string()\n        const v = if c { a.as_str() } else { \"\" }\n        a.push_str(\"!\")\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "false", "rejected", false),
+        ("b43_r_lend_two_places", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        const a = \"a\".to_string()\n        const b = \"b\".to_string()\n        const v = if c { a.as_str() } else { b.as_str() }\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "refused", "refused", true),
+        ("b43_t_range_loop_under_held_ref", "struct S { xs: List[List[usize]] }\nimpl S {\n    fn f(mut self, i: usize, at: usize) -> usize {\n        ref starts = self.xs[i]\n        var col: usize = 0\n        for k in starts[0]..at { col += k }\n        col\n    }\n}\nfn main() { var s = S { xs: List.new() }; println(\"{s.xs.len()}\") }\n", "true", "valid", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}

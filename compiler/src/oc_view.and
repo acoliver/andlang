@@ -918,16 +918,14 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
         return Err("oc: a `var` view lent (not yet)".to_string())
     }
     touch(b, mut cx, u)?
-    if cx.origins[u as usize].len() != 1 {
-        return Err("oc: a view of more than one place lent (not yet)".to_string())
-    }
-    match cx.origins[u as usize][0] {
-        .Text | .Element => Ok(Pend.Static),
-        .Param(a) | .Place(a) => {
+    const chosen = single_origin(cx.origins[u as usize][..])?
+    match chosen {
+        None => Ok(Pend.Static),
+        Some(.Param(a)) | Some(.Place(a)) => {
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Lend(clone_access(a), Mode.Shared))
         },
-        .Grant(h) => {
+        Some(.Grant(h)) => {
             // A scoped binding's grant lends its whole first origin,
             // which only a parameter of that shape could take.
             if !(grant_shape(cx, h) is .Int(_)) {
@@ -936,5 +934,21 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Ready(Arg.Held(h)))
         },
+        Some(_) => Ok(Pend.Static),
     }
+}
+
+/// The one non-static origin in `os`, `None` if all are static/element,
+/// or an error if more than one real origin is present.
+fn single_origin(os: [Origin]) -> Result[Origin?, String] {
+    var found: Origin? = None
+    for o in os {
+        if !(o is .Text || o is .Element) {
+            if found is Some(_) {
+                return Err("oc: a view of more than one place lent (not yet)".to_string())
+            }
+            found = Some(copy_origin(o))
+        }
+    }
+    Ok(found)
 }
