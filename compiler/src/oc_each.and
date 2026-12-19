@@ -327,7 +327,12 @@ pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, view: 
     } else {
         return Err("oc: a library iterator item pattern (not yet)".to_string())
     }
-    const (list, _, ty) = matched_place(g, src, b, mut cx, p)?
+    const (list, how, ty) = matched_place(g, src, b, mut cx, p)?
+    // A list named through a `mut` parameter's grant is protected only
+    // by its names, which a protocol loop does not keep (not yet).
+    if watched(how) && list is .Via(_, _) {
+        return Err("oc: a protocol loop over a part of a parameter passed `mut` (not yet)".to_string())
+    }
     const sh = if is_indexed(b, p) || collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
     if !(list is .Owner(_)) {
         return iterate(g, src, b, mut cx, id, idx, v, take list, take sh, binding, body)

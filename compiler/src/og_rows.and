@@ -23,6 +23,8 @@ pub fn clone_job(j: Job) -> Job {
         .SetMut(n, v) => Job.SetMut(n, clone_value(v)),
         .LastMut(n) => Job.LastMut(n),
         .Watch(n, p, fs) => Job.Watch(n, clone_place(p), clone_path(fs)),
+        .WatchAt(n, a, fs) => Job.WatchAt(n, clone_access(a), clone_path(fs)),
+        .TouchAt(n) => Job.TouchAt(n),
         .Alias(a, b) => Job.Alias(a, b),
         .Last(n) => Job.Last(n),
         .Touch(n) => Job.Touch(n),
@@ -71,7 +73,7 @@ pub fn clone_names(nm: Names) -> Names {
     for e in nm.env {
         env.push((e.0, match e.1 {
             .Scalar => Origin.Scalar,
-            .Loan(q) => Origin.Loan(clone_place(q)),
+            .Loan(s) => Origin.Loan(clone_src(s)),
         }))
     }
     var suffix = List[(usize, List[Field])].new()
@@ -228,7 +230,7 @@ fn names_eqb(a: Names, b: Names) -> bool {
         const same = a.env[i].0 == b.env[i].0 && match a.env[i].1 {
             .Scalar => b.env[i].1 is .Scalar,
             .Loan(p) => match b.env[i].1 {
-                .Loan(q) => place_eqb(p, q),
+                .Loan(q) => src_eqb(p, q),
                 _ => false,
             },
         }

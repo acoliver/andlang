@@ -274,6 +274,13 @@ fn job(j: Job, mut out: String) {
             out.push_str(" ")
             path(fs, mut out)
         },
+        .WatchAt(n, a, fs) => {
+            out.push_str("(CallGraph.WatchAt {n} ")
+            access(a, mut out)
+            out.push_str(" ")
+            path(fs, mut out)
+        },
+        .TouchAt(n) => out.push_str("(CallGraph.TouchAt {n}"),
         .Alias(a, b) => out.push_str("(CallGraph.Alias {a} {b}"),
         .Last(n) => out.push_str("(CallGraph.Last {n}"),
         .Touch(n) => out.push_str("(CallGraph.Touch {n}"),
@@ -586,10 +593,10 @@ fn names(nm: Names, mut out: String) {
         out.push_str("({nm.env[i].0}, ")
         match nm.env[i].1 {
             .Scalar => out.push_str("GraphNames.SScalar"),
-            .Loan(p) => {
-                out.push_str("(GraphNames.SLoan (GraphForward.Loc ")
-                place(p, mut out)
-                out.push_str("))")
+            .Loan(s) => {
+                out.push_str("(GraphNames.SLoan ")
+                src(s, mut out)
+                out.push_str(")")
             },
         }
         out.push_str(")")

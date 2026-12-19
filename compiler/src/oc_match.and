@@ -29,7 +29,7 @@ import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project, scoped_kind}
 import self.oc_fixed.{fixed_view, fixed_temp}
 import self.og_facts.{clone_access, clone_path}
-import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
+import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
@@ -545,6 +545,12 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
             // A name views a parameter's part only where it was lent
             // shared (oc_view.of_place).
             const shared = if a is .Via(n, _) { shared_grant(g, b, cx, n) } else { false }
+            // A `ref` local of a part of a parameter passed `mut` is a name
+            // on that part (`held_ref_as`), not a lent one: its own parts
+            // are named too (WatchAt), so they are protected while used.
+            if !shared && a is .Via(n, _) && held_of(n) is None && cx.aliases[root as usize] is Some(_) {
+                return Ok((a, if whole { Source.WatchedLeaf } else { Source.Watched }, t))
+            }
             // A `mut ref` local's grant is exclusive: a binding through it
             // would be an alias with no loan while the local writes.
             const exclusive = b.locals[root as usize].ty is .Ref(r) && g.tables.refs[r as usize].1
@@ -782,14 +788,12 @@ fn held_ref_as(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, 
         return Err("oc: a `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
     }
     const _ = shape(g, src, ty)?
-    const how = if whole || collapsed(cx, p) || leafy(cx, a) { Source.LentLeaf } else { Source.Lent }
-    const h = cx.holds
-    cx.holds += 1
-    add(mut cx, Op.Open(Region.Shared(h, a)))?
-    cx.open.push(h)
+    // A name on the part, through the parameter's grant (WatchAt): it
+    // protects the part while the name is used, and every read through
+    // it is a use (`shared_access`), so it ends after the last one.
+    const how = if whole || collapsed(cx, p) || leafy(cx, a) { Source.WatchedLeaf } else { Source.Watched }
     cx.depths[u as usize] = cx.scopes.len()
-    cx.views.push((h, u))
-    alias(mut cx, u as usize, held(h, List.new()), how)
+    alias(mut cx, u as usize, take a, how)
 }
 
 /// Binding `u` of `part`: a copy is copied; a moved part is moved into

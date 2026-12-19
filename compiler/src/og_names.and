@@ -3,14 +3,15 @@
 // exclusive writers. `sbind`, `schange` and `snamed` follow
 // GraphNames.v; `Origins.bind` keeps the environment in ascending name
 // order, as Origins.v does, so equal states compare equal row for row.
-import self.og_graph.{Tree, Place, Field, Atom, Access, Names, Origin}
+import self.og_graph.{Tree, Place, Field, Atom, Access, Names, Origin, Src}
 import self.og_facts.{clone_place, clone_path, get, ready_treeb}
 import self.og_rows.{clone_names}
+import self.og_scope.{clone_src, sext}
 
 fn clone_origin(o: Origin) -> Origin {
     match o {
         .Scalar => Origin.Scalar,
-        .Loan(q) => Origin.Loan(clone_place(q)),
+        .Loan(s) => Origin.Loan(clone_src(s)),
     }
 }
 
@@ -85,10 +86,10 @@ fn sput(sx: [(usize, List[Field])], n: usize, take fs: List[Field]) -> List[(usi
     out
 }
 
-/// `sbind`: name `n` watches `q` with suffix `fs`.
-pub fn sbind(nm: Names, n: usize, q: Place, fs: [Field]) -> Names {
+/// `sbind`: name `n` watches source `s` with suffix `fs`.
+pub fn sbind(nm: Names, n: usize, s: Src, fs: [Field]) -> Names {
     var out = clone_names(nm)
-    out.env = bind(nm.env[..], n, Origin.Loan(clone_place(q)))
+    out.env = bind(nm.env[..], n, Origin.Loan(clone_src(s)))
     var path = List[Field].new()
     for x in fs {
         path.push(x)
@@ -115,16 +116,27 @@ pub fn slast(nm: Names, n: usize) -> Names {
     out
 }
 
-/// `snamed`: the atom a read through name `n` performs.
+/// `snamed`: the atom a read through name `n` of a local performs.
 pub fn snamed(nm: Names, n: usize) -> Atom? {
     match lookup(nm, n)? {
-        .Loan(q) => {
-            var path = clone_path(q.path)
-            for x in sfx(nm.suffix[..], n) {
-                path.push(x)
-            }
-            Some(Atom.CopyInt(Access.Owner(Place { slot: q.slot, path })))
+        .Loan(s) => match s {
+            .Loc(q) => {
+                var path = clone_path(q.path)
+                for x in sfx(nm.suffix[..], n) {
+                    path.push(x)
+                }
+                Some(Atom.CopyInt(Access.Owner(Place { slot: q.slot, path })))
+            },
+            .Par(_, _) => None,
         },
+        .Scalar => None,
+    }
+}
+
+/// The source name `n` selects, its suffix included (`TouchAt`).
+pub fn sselected(nm: Names, n: usize) -> Src? {
+    match lookup(nm, n)? {
+        .Loan(s) => Some(sext(s, sfx(nm.suffix[..], n)[..])),
         .Scalar => None,
     }
 }

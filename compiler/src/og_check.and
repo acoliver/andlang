@@ -18,7 +18,7 @@ import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, sauth, src_ready
 import self.og_views_ok.{view_ok, valid_originb, origin_indices, selectorb, paths_of}
 import self.og_atoms.{Facts, Layers, Plan, atom_in5, nclear, top_atom, top_write, sym_reserve3, ready5}
 import self.og_rows.{clone_boundary, clone_level, clone_levels, clone_names, clone_jobs, clone_job, declare}
-import self.og_names.{sbind, salias, slast, snamed, place_readyb}
+import self.og_names.{sbind, salias, slast, snamed, sselected, place_readyb}
 
 /// What a normal return must give: an owned value of a function's result
 /// shape (`give3_fn`), or main's shape with its exact final facts
@@ -52,8 +52,8 @@ enum Why {
 pub fn nl(nm: Names) -> List[(Mode, Src)] {
     var out = List[(Mode, Src)].new()
     for e in nm.env {
-        if e.1 is .Loan(q) {
-            out.push((Mode.Shared, Src.Loc(clone_place(q))))
+        if e.1 is .Loan(s) {
+            out.push((Mode.Shared, clone_src(s)))
         }
     }
     for w in nm.writers {
@@ -122,7 +122,7 @@ fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Nam
                     None => return JobsOut.Reject,
                 }
             },
-            .Watch(_, _, _) | .Alias(_, _) | .Last(_) | .Touch(_) | .WatchMut(_, _, _) | .LastMut(_) => match name_job(d, ls, n[..], free, j, names, g) {
+            .Watch(_, _, _) | .WatchAt(_, _, _) | .TouchAt(_) | .Alias(_, _) | .Last(_) | .Touch(_) | .WatchMut(_, _, _) | .LastMut(_) => match name_job(d, ls, n[..], free, j, names, g) {
                 Some((n2, g2)) => {
                     names = n2
                     g = g2
@@ -143,7 +143,20 @@ fn name_job(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], free: boo
             if free || !watch(d, ls, n, g, q, fs[..]) {
                 return None
             }
-            Some((sbind(names, k, q, fs[..]), clone_facts(g)))
+            Some((sbind(names, k, Src.Loc(clone_place(q)), fs[..]), clone_facts(g)))
+        },
+        .WatchAt(k, a, fs) => {
+            if free {
+                return None
+            }
+            const s = watch_at(d, ls, n, g, a, fs[..])?
+            Some((sbind(names, k, s, fs[..]), clone_facts(g)))
+        },
+        .TouchAt(k) => {
+            if free || !src_ready(d, g, sselected(names, k)?) {
+                return None
+            }
+            Some((clone_names(names), clone_facts(g)))
         },
         .Alias(dst, src) => Some((salias(names, dst, src)?, clone_facts(g))),
         .Last(k) => Some((slast(names, k), clone_facts(g))),
@@ -193,6 +206,17 @@ fn watch_mut(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts
         full.path.push(x)
     }
     nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n) && place_readyb(g, q) && place_readyb(g, full)
+}
+
+/// `WatchAt`'s conditions: the access authorized for reading, its source
+/// clear of the names' protections, and both it and the watched part
+/// ready (GraphNames.jobs8). The source the name watches.
+fn watch_at(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, a: Access, fs: [Field]) -> Src? {
+    const (s, _) = sauth(d, ls, Mode.Shared, a)?
+    if !nclear(Mode.Shared, clone_src(s), n) || !src_ready(d, g, clone_src(s)) || !src_ready(d, g, sext(clone_src(s), fs)) {
+        return None
+    }
+    Some(s)
 }
 
 /// `RetireLocal`: the slot authorized exclusively, clear of the names,
