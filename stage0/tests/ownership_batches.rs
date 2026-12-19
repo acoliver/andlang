@@ -439,3 +439,26 @@ fn batch_thirtynine_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// Consuming library iteration (`for x in take xs`, check_protofact,
+/// oc_proto, oc_each.owned_elements) and `std.process.exit` (oc_build):
+/// - a consuming protocol loop moves its owned source place into a hidden
+///   holder before the loop (catching use-after-move of the source and
+///   live borrows against it) and yields a fresh owned item each turn;
+/// - `std.process.exit(code)` evaluates `code` and terminates (`Op.Stop`).
+#[test]
+fn batch_forty_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b40_t_take_list_loop", "struct S { n: i64 }\nimpl S {\n    fn f(self, take xs: List[String]) -> usize {\n        var out = List[String].new()\n        for x in take xs { out.push(take x) }\n        out.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f(List.new())}\") }\n", "true", "valid", true),
+        ("b40_t_take_list_reassigned_after", "struct S { n: i64 }\nimpl S {\n    fn f(self) -> usize {\n        var xs = List[String].new()\n        xs.push(\"a\".to_string())\n        var n: usize = 0\n        for x in take xs { n += x.len() }\n        xs = List.new()\n        n + xs.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b40_f_take_list_use_after_move", "struct S { n: i64 }\nimpl S {\n    fn f(self) -> usize {\n        var xs = List[String].new()\n        xs.push(\"a\".to_string())\n        var n: usize = 0\n        for x in take xs { n += x.len() }\n        n + xs.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b40_f_take_list_double_move_item", "struct S { n: i64 }\nimpl S {\n    fn f(self, take xs: List[String]) -> usize {\n        var out = List[String].new()\n        for x in take xs {\n            out.push(take x)\n            out.push(take x)\n        }\n        out.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f(List.new())}\") }\n", "false", "rejected", false),
+        ("b40_f_take_list_while_borrowed", "struct S { n: i64 }\nimpl S {\n    fn f(self) -> usize {\n        var xs = List[String].new()\n        xs.push(\"a\".to_string())\n        const s = xs[0].as_str()\n        for x in take xs { const _ = x.len() }\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b40_t_process_exit", "struct S { n: i64 }\nimpl S {\n    fn f(self, fail: bool) -> i64 {\n        if fail { std.process.exit(1) }\n        self.n\n    }\n}\nfn main() { const s = S { n: 3 }; println(\"{s.f(false)}\") }\n", "true", "valid", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}

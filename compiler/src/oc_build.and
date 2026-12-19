@@ -459,9 +459,11 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         return add(mut cx, Op.Stop)
     }
     if x.kind is .Panic(parts) {
-        // The message is read before termination. No destination receives
-        // a value and no deferred block runs on this edge.
         format_parts(g, src, b, mut cx, parts)?
+        return add(mut cx, Op.Stop)
+    }
+    if x.kind is .Exit(code) {
+        deliver(g, src, b, mut cx, code, Dest.Discard)?
         return add(mut cx, Op.Stop)
     }
     if dest is .Name(u) {

@@ -136,6 +136,8 @@ pub struct ProtocolFor {
     pub binds: Id[Expr]?
     pub body: Id[Block]
     pub source: Place
+    /// Whether the iterator takes ownership of `source` (`for x in take xs`).
+    pub consuming: bool
 }
 
 /// What a `for` loop iterates over without the iteration protocol.

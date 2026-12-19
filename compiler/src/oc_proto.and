@@ -10,7 +10,7 @@ import self.ir.{Expr, copy_place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.oc_build.{Cx}
-import self.oc_each.{elements, referenced}
+import self.oc_each.{elements, referenced, owned_elements}
 
 /// The recorded protocol loop whose block is `e`.
 pub fn protocol_loop(b: Body, e: Id[Expr]) -> usize? {
@@ -36,6 +36,12 @@ pub fn protocol(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Resu
     // The calls name their instances once the body is finished.
     if !trusted_call(b, cx, f.init) || !trusted_call(b, cx, f.next) {
         return Err("oc: an untrusted library iterator".to_string())
+    }
+    if f.consuming {
+        if f.binds is Some(_) {
+            return Err("oc: a consuming library iterator with a destructuring pattern (not yet)".to_string())
+        }
+        return owned_elements(g, src, b, mut cx, f.id, f.item, copy_place(f.source), f.body)
     }
     if f.binds is Some(d) {
         const (v, c) = bound(g, src, b, d)?

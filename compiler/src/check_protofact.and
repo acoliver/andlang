@@ -4,7 +4,8 @@
 // of names and wildcards. Executable lowering ignores it.
 
 import self.ast.{Pat as AstPat, ParamMode}
-import self.ir.{Expr, ExprKind, Stmt, Pat, CallArg, ProtocolFor, Block}
+import self.body.{Body}
+import self.ir.{Expr, ExprKind, Stmt, Pat, CallArg, ProtocolFor, Block, Place, copy_place}
 import self.globals.{Globals, Sources}
 import self.types.{Ty}
 import self.core_place.{place_in}
@@ -32,7 +33,7 @@ impl Globals {
     /// shared, its item pattern simple, and its iterator a library call
     /// on a place.
     pub fn protocol_fact(mut self, src: Sources, mode: ParamMode, enumerate: bool, pat: Id[AstPat], e: Id[Expr]) {
-        if !(mode is .Borrow) || enumerate || !simple_item(src, self.body.file, pat) {
+        if !(mode is .Borrow || mode is .Take) || enumerate || !simple_item(src, self.body.file, pat) {
             return
         }
         ref x = self.body.exprs.get(e)
@@ -52,7 +53,7 @@ impl Globals {
             Some(t) => t,
             None => return,
         }
-        const fact = match self.protocol_parts(e, it, init, lp) {
+        const fact = match self.protocol_parts(e, it, init, lp, mode is .Take) {
             Some(f) => f,
             None => return,
         }
@@ -65,11 +66,12 @@ impl Globals {
         }
     }
 
-    fn protocol_parts(self, e: Id[Expr], iter: u32, init: Id[Expr], lp: Id[Expr]) -> ProtocolFor? {
+    fn protocol_parts(self, e: Id[Expr], iter: u32, init: Id[Expr], lp: Id[Expr], consuming: bool) -> ProtocolFor? {
         ref xi = self.body.exprs.get(init)
         const (init_fn, source) = match xi.kind {
             .Call(f, args) | .GenericCall(f, _, args) if args.len() == 1 => match args[0] {
-                .Borrow(a) => (f, place_in(self.body, a)?),
+                .Borrow(a) if !consuming => (f, place_in(self.body, a)?),
+                .Take(a) if consuming => (f, take_place(self.body, a)?),
                 _ => return None,
             },
             _ => return None,
@@ -97,7 +99,7 @@ impl Globals {
             _ => return None,
         }
         const binds = self.item_binds(item, body)
-        Some(ProtocolFor { block: e, iter, id, init, init_fn, next, next_fn, item, binds, body, source })
+        Some(ProtocolFor { block: e, iter, id, init, init_fn, next, next_fn, item, binds, body, source, consuming })
     }
 
     /// Whether `t`, through `ref`s, is a type the library declares: a
@@ -131,7 +133,7 @@ impl Globals {
 fn src_of(k: ExprKind) -> Id[Expr]? {
     match k {
         .Call(_, args) | .GenericCall(_, _, args) if args.len() == 1 => match args[0] {
-            .Borrow(a) => Some(a),
+            .Borrow(a) | .Take(a) => Some(a),
             _ => None,
         },
         _ => None,
@@ -146,5 +148,20 @@ fn arm_item(p: Pat) -> u32? {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// The place a consuming `for` argument takes: either `place_in(a)` or
+/// `ExprKind.Take(p)` directly.
+fn take_place(b: Body, e: Id[Expr]) -> Place? {
+    match place_in(b, e) {
+        Some(p) => Some(p),
+        None => {
+            ref x = b.exprs.get(e)
+            match x.kind {
+                .Take(p) => Some(copy_place(p)),
+                _ => None,
+            }
+        },
     }
 }
