@@ -431,7 +431,8 @@ fn batch_ten_rules() {
         ("b10_h_method", "struct S { n: u32 }\nimpl S { fn name(self) -> str? { if self.n == 0 { None } else { Some(\"some\") } } }\nfn main() {}\n", "true", true),
         ("b10_h_scoped_struct", "scoped struct W { a: str, n: u32 }\nfn mk(s: str) -> W { W { a: \"lit\", n: 3 } }\nfn main() {}\n", "true", true),
         ("b10_h_local", "fn role(name: str) -> str? { const s = name.to_string(); if s.len() > 2 { Some(\"long\") } else { None } }\nfn main() {}\n", "true", true),
-        ("b10_r_param", "fn echo(name: str) -> str? { if name.is_empty() { None } else { Some(name) } }\nfn main() {}\n", "refused", true),
+        // A `str` origin parameter in a handed variant (batch 51, oc_hand.payload).
+        ("b10_r_param", "fn echo(name: str) -> str? { if name.is_empty() { None } else { Some(name) } }\nfn main() {}\n", "true", true),
         ("b10_r_computed", "fn see(s: str) -> u32 { s.len() as! u32 }\nfn pair(name: str) -> (str, u32)? { Some((\"a\", see(name))) }\nfn main() {}\n", "refused", true),
         ("b10_r_defer", "fn see(s: str) -> usize { s.len() }\nfn role(name: str) -> str? { defer { see(name) }; Some(\"x\") }\nfn main() {}\n", "refused", true),
         ("b10_r_no_origin", "fn role() -> str? { Some(\"x\") }\nfn main() {}\n", "refused", true),

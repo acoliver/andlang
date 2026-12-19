@@ -23,13 +23,13 @@
 // `match` (oc_bind); any other use of one is refused (`owned_call`).
 
 import self.ast.{ParamMode}
-import self.ir.{Expr}
+import self.ir.{Expr, Proj, Place}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree}
+import self.og_graph.{Tree, Field}
 import self.og_types.{signature, scoped_kind, scoped_shape}
-import self.og_values.{scoped_value, default_value}
+import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, owner}
@@ -114,6 +114,14 @@ pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resul
 /// value is the fresh skeleton of the result's shape.
 fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Tree[i64], String] {
     ref x = b.exprs.get(e)
+    if x.kind is .Variant(en, v, fields) && scoped_kind(g, src, x.ty) {
+        for fe in fields {
+            payload(g, src, b, mut cx, fe.1)?
+        }
+        var tag = List[Field].new()
+        tag.push(Field.Fst)
+        return Ok(put(default_value(scoped_shape(g, src, x.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag)))
+    }
     if !(x.ty is .Struct(_)) || !str_scoped(g, src, ParamMode.Borrow, x.ty) {
         return Err("oc: a scoped result other than a literal of static text or of a struct whose scoped fields are `str` (not yet)".to_string())
     }
@@ -146,16 +154,64 @@ fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
     Ok(())
 }
 
+/// A payload `e` of a handed variant literal (`built`): a `str` as a
+/// struct's `str` field; a shared `ref` only `&p` of a place, by fields
+/// and indices, of a parameter among the result's declared origins
+/// (`origin_root`), whose indices are evaluated. The caller keeps its
+/// loan on the whole origin, so where in it the view points does not
+/// matter. Any other scoped payload is refused; an owned one is moved in.
+fn payload(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref y = b.exprs.get(e)
+    if y.ty is .Str {
+        return field(g, src, b, mut cx, e)
+    }
+    if !scoped_kind(g, src, y.ty) && !g.is_scoped_in(src, y.ty) {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
+    match y.kind {
+        .AddrOf(p, false) if y.ty is .Ref(_) => origin_place(g, src, b, mut cx, p),
+        _ => Err("oc: a scoped result's view part other than `&p` of a parameter it may view (not yet)".to_string()),
+    }
+}
+
+/// Place `p` of a handed view part (`payload`): of an origin parameter,
+/// by fields and indices; its indices are evaluated. A parameter of a
+/// copy type is refused: a caller may lend it a fresh copy of its
+/// argument, while the call is passed the argument's address, so the
+/// caller's loan would not keep the storage the view is of.
+fn origin_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
+    if !(p.root is .Local(k) && origin_root(g, src, b, cx, k as usize)?) {
+        return Err("oc: a scoped result's view of other than a parameter it may view (not yet)".to_string())
+    }
+    if p.root is .Local(k) && g.ir_is_copy(src, b.locals[k as usize].ty) {
+        return Err("oc: a scoped result's view of a parameter of a copy type (not yet)".to_string())
+    }
+    for q in p.path {
+        match q {
+            .Field(_) => {},
+            .Index(i, _) => deliver(g, src, b, mut cx, i, Dest.Discard)?,
+            .Deref => return Err("oc: a scoped result's view through a `Box` (not yet)".to_string()),
+        }
+    }
+    Ok(())
+}
+
 /// Whether local `k` is a shared `str` parameter of the function being
-/// built that its scoped result may view (Origins: a method's `self`, a
-/// function's borrowed parameters, or those named).
+/// built that its scoped result may view (`origin_root`).
 fn origin_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> Result[bool, String] {
+    Ok(b.locals[k].ty is .Str && origin_root(g, src, b, cx, k)?)
+}
+
+/// Whether local `k` is a shared parameter of the function being built
+/// that its scoped result may view (Origins: a method's `self`, a
+/// function's borrowed parameters, or those named).
+fn origin_root(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> Result[bool, String] {
     ref l = b.locals[k]
     if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
         return Ok(false)
     }
     ref formal = g.sigs[cx.i].params[k]
-    if !(l.kind is .Param(.Borrow) && formal.mode is .Borrow && formal.ty == l.ty && l.ty is .Str) {
+    if !(l.kind is .Param(.Borrow) && formal.mode is .Borrow && formal.ty == l.ty) {
         return Ok(false)
     }
     const d = signature(g, src, cx.i)?
