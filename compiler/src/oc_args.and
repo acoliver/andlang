@@ -30,6 +30,7 @@ import self.oc_elem.{collapsed}
 import self.og_scoped.{str_scoped}
 import self.oc_fixlocal.{fixed_input}
 import self.oc_fixed.{fixed_lent, fixed_arg}
+import self.oc_lent.{lent_copy}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -757,18 +758,27 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     // A `str` a call returns: its loan is held until this call ends
     // (finish), as a formatted operand's is (oc_format.text_part).
     if returned_text(g, b, e) {
-        const rv = view_call(g, src, b, mut cx, e)?
-        const h = cx.holds
-        cx.holds += 1
-        add(mut cx, Op.Assign(Dest.View(h), rv))?
-        cx.open.push(h)
-        ps.push((Passing.ByBorrow, Tree.Int(())))
-        return Ok(Pend.Ready(Arg.Held(h)))
+        return held_text(g, src, b, mut cx, e, mut ps)
+    }
+    if lent_copy(g, src, b, cx, e, mut ps)? is Some(p) {
+        return Ok(p)
     }
     const t = evaluated(g, src, b, mut cx, y)?
     const s = shape(g, src, b.exprs.get(y).ty)?
     ps.push((Passing.ByBorrow, s))
     Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// A `str` argument a call returns, held as a view until the call it is
+/// for ends.
+fn held_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    const rv = view_call(g, src, b, mut cx, e)?
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.View(h), rv))?
+    cx.open.push(h)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Ready(Arg.Held(h)))
 }
 
 /// Whether argument `e` is static text, which is owned by nothing and so

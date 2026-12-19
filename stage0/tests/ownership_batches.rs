@@ -276,3 +276,25 @@ fn batch_thirtythree_rules() {
         assert_eq!(census_fate(name, source, "f"), fate, "{name}: census");
     }
 }
+
+/// A `const` copy binding of a part of a parameter lent shared (oc_lent):
+/// nothing writes that part while the function runs, so a call borrowing
+/// the binding borrows the part itself, and a `str` view the call returns
+/// of it (one origin) is a view of the parameter, returned at the tail,
+/// by `return` or through a name. A binding of a `mut` parameter's part
+/// or of a local is still lent as a temporary copy and refused.
+#[test]
+fn batch_thirtyfour_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b34_t_copy_binding_view_tail", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        match self {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
+        ("b34_t_copy_binding_view_named", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        match self {\n            .Int(t) => { const v = t.name(); v },\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
+        ("b34_t_copy_binding_view_return", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        match self {\n            .Int(t) => return t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
+        ("b34_r_copy_binding_of_mut_param", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(mut self) -> str {\n        match self {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { var t = T.Int(I.A); println(t.name()) }\n", "refused", "refused", true),
+        ("b34_r_copy_binding_of_local", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        const x = T.Int(I.A)\n        match x {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.B); println(t.name()) }\n", "refused", "refused", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "T.name"), fate, "{name}: census");
+    }
+}

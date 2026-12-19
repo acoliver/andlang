@@ -42,6 +42,7 @@ import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
 import self.oc_proto.{protocol_binds}
+import self.oc_lent.{note_copy}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -644,6 +645,9 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
         return literal_part(mut cx, u as usize, take part, how)
     }
     if g.ir_is_copy(src, l.ty) {
+        if l.kind is .Const && how is .Lent {
+            note_copy(g, b, mut cx, u as usize, part)
+        }
         return copy_part(g, src, mut cx, u as usize, take part, how, l.ty)
     }
     owned_part(b, mut cx, u as usize, take part, how)

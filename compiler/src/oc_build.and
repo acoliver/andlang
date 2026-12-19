@@ -121,6 +121,8 @@ pub struct Cx {
     pub chain: List[(usize, usize, bool)]
     /// Fixed temporaries whose every view is of a known origin (oc_fixed).
     pub text_temps: List[(usize, List[Origin])]
+    /// `const` copy bindings of a part of a parameter lent shared, and that part (oc_lent).
+    pub copies: List[(usize, Access)]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
