@@ -42,7 +42,7 @@ import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_guard.{guard_binds_ok, placeholders}
-import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
+import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold, selection_early, selection_end, arm_start, declare_copies, after_guard}
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
 import self.oc_mutref.{mut_ref}
@@ -120,6 +120,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
     const after = label(mut cx)
     const view = if loan is None { arm_view(b, cx, s) } else { None }
     const early = early_arms(b, if view is Some((h, _)) { Some(h) } else { scoped_loan(cx, loan) }, arms[..])
+    const picked = if early is None { selection_early(g, src, b, cx, loan, how, arms[..]) } else { None }
     for k in 0..arms.len() {
         ref arm = arms[k]
         const last = k + 1 == arms.len()
@@ -137,16 +138,16 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
             }
             for j in 0..alts.len() {
                 const end = last && j + 1 == alts.len()
-                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(b, early, view, arm.body, end))?
+                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(g, src, b, early, picked, view, arm, alts[j], end))?
             }
         } else {
-            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(b, early, view, arm.body, last))?
+            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(g, src, b, early, picked, view, arm, arm.pat, last))?
         }
         if guard is Some((_, next)) {
             synth(mut cx, Op.Label(next))
         }
     }
-    finish_arms(mut cx, after, if early is Some(_) { None } else { loan })
+    finish_arms(mut cx, after, if early is Some(_) || picked is Some(_) { None } else { loan })
 }
 
 /// How a `match` selects its scrutinee. Arms with no guard that bind
@@ -186,7 +187,11 @@ fn scoped_loan(cx: Cx, loan: usize?) -> usize? {
 }
 
 /// A held view's hold ends at the end of an arm that uses the view.
-fn arm_end(b: Body, early: usize?, view: (usize, u32)?, body: Id[Expr], last: bool) -> ArmEnd {
+fn arm_end(g: Globals, src: Sources, b: Body, early: usize?, picked: usize?, view: (usize, u32)?, arm: Arm, p: Pat, last: bool) -> ArmEnd {
+    if picked is Some(h) {
+        return selection_end(g, src, b, h, arm.guard, p, last)
+    }
+    const body = arm.body
     const h = match early {
         Some(h) => h,
         None => return ArmEnd.Join,
@@ -581,12 +586,11 @@ fn literal_arms(arms: [Arm]) -> bool {
 /// region for the next arm's test where it fails, then its body.
 fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize, end: ArmEnd) -> Result[(), String] {
     // An arm that binds nothing reads nothing through the grant.
-    var start: Ended? = None
-    if end is .Early(h, last) && !binds_in(b, p) {
-        start = Some(end_in_arm(mut cx, h, last)?)
-    }
+    const (begun, copies) = arm_start(g, src, b, mut cx, end, p)?
+    var start = begun
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
+    declare_copies(mut cx, copies[..])?
     // An arm reached without a test of its own (the last one, or one
     // whose pattern always matches) still takes the element apart where
     // it was found (`scrutinee`).
@@ -624,6 +628,9 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         if tentative {
             commit(g, src, b, mut cx, base, Source.Transfer, p)?
         }
+        if end is .Guarded(h, last) {
+            start = Some(after_guard(mut cx, h, last)?)
+        }
     }
     match body {
         .Value(e) => deliver(g, src, b, mut cx, e, take dest)?,
@@ -639,7 +646,7 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
 /// out of the arm's region; the last arm falls through to the join.
 fn arm_out(mut cx: Cx, end: ArmEnd, take start: Ended?, after: usize) -> Result[(), String] {
     const (h, last) = match end {
-        .Early(h, last) | .Late(h, last) => (h, last),
+        .Early(h, last) | .Late(h, last) | .Copied(h, last) | .Guarded(h, last) => (h, last),
         .Join => {
             synth(mut cx, Op.Fall(after))
             return Ok(())

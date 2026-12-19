@@ -19,7 +19,7 @@
 // binding of a nested scoped part are refused. A jump out of the binding
 // ends it on its edge first (`leave_binds`).
 
-import self.ir.{Expr, ExprKind, Pat, Place}
+import self.ir.{Expr, ExprKind, Pat, Place, Arm}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -31,7 +31,7 @@ import self.og_facts.{clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
 import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, call_of, open_scope, close_scope}
 import self.oc_flow.{label}
-import self.oc_cond.{either}
+import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto}
 import self.oc_match.{Source, extend}
 import self.oc_view.{is_name, grant_name}
@@ -721,6 +721,111 @@ pub copy enum ArmEnd {
     /// As `Early`, but at the arm's end even if it binds nothing: the
     /// arm uses the held view whose hold it ends (oc_view.arm_view).
     Late(usize, bool),
+    /// As `Early`, but right after the arm commits its bindings, all
+    /// owned copies (`selection_end`).
+    Copied(usize, bool),
+    /// As `Early`, but once the arm's guard holds (`selection_end`).
+    Guarded(usize, bool),
+}
+
+/// The selection hold a `match` keeps into its arms (a guard, or an arm
+/// that binds more than copies) that it may end in them: the shared
+/// region over the whole leaf of an indexed part of a `mut` parameter
+/// (oc_match.select, `Source.LentLeaf`), neither a scoped binding's nor a
+/// view's, where some arm's body reads nothing through it
+/// (`selection_end`). The region is not in `cx.open`; the emitter refuses
+/// its end where it is not innermost (oc_emit "a release out of order").
+pub fn selection_early(g: Globals, src: Sources, b: Body, cx: Cx, loan: usize?, how: Source, arms: [Arm]) -> usize? {
+    const h = match loan {
+        Some(h) if how is .LentLeaf && !own_hold(cx, h) && !cx.open.contains(h) => h,
+        _ => return None,
+    }
+    for v in cx.views {
+        if v.0 == h {
+            return None
+        }
+    }
+    for arm in arms {
+        if !(selection_end(g, src, b, h, arm.guard, arm.pat, false) is .Late(_, _)) {
+            return Some(h)
+        }
+    }
+    None
+}
+
+/// Where an arm of a match selected under hold `h` (`selection_early`)
+/// ends it. A failing guard passes the scrutinee to the next arm's test,
+/// so the hold lasts while a guard runs: an arm that binds nothing, with
+/// a guard that binds nothing, ends it once the guard holds; any other
+/// guarded arm at its end. Without a guard, nothing runs between the test
+/// and the commit, so an arm that binds nothing ends it at its start, one
+/// that binds only owned copies right after them, and any other at its
+/// end.
+pub fn selection_end(g: Globals, src: Sources, b: Body, h: usize, guard: Id[Expr]?, p: Pat, last: bool) -> ArmEnd {
+    if guard is Some(e) {
+        if !binds_in(b, p) && !chained(b, e) { ArmEnd.Guarded(h, last) } else { ArmEnd.Late(h, last) }
+    } else if !binds_in(b, p) {
+        ArmEnd.Early(h, last)
+    } else if owned_copies_only(g, src, b, p) {
+        ArmEnd.Copied(h, last)
+    } else {
+        ArmEnd.Late(h, last)
+    }
+}
+
+/// Where an arm that ends hold `h` as `end` starts: an `Early` one that
+/// binds nothing and a `Copied` one end it there, before their regions.
+pub fn arm_start(g: Globals, src: Sources, b: Body, mut cx: Cx, end: ArmEnd, p: Pat) -> Result[(Ended?, List[(usize, usize)]), String] {
+    match end {
+        .Early(h, last) if !binds_in(b, p) => Ok((Some(end_in_arm(mut cx, h, last)?), List.new())),
+        .Copied(h, last) => {
+            const (e, ts) = copied_start(g, src, b, mut cx, h, p, last)?
+            Ok((Some(e), ts))
+        },
+        _ => Ok((None, List.new())),
+    }
+}
+
+/// The start of a `Copied` arm (`selection_end`), where hold `h` was
+/// opened: no local may be declared under it (oc_live.flow_ok), so each
+/// name the arm binds gets a fresh copy, read through the hold, in a
+/// temporary, as `scoped_branch` does; then the hold ends. The arm's
+/// region declares the names from the temporaries (`declare_copies`).
+fn copied_start(g: Globals, src: Sources, b: Body, mut cx: Cx, h: usize, p: Pat, last: bool) -> Result[(Ended, List[(usize, usize)]), String] {
+    var us = List[u32].new()
+    if !owned_copies(g, src, b, p, mut us) {
+        return Err("oc: an arm that binds other than owned copies".to_string())
+    }
+    var temps = List[(usize, usize)].new()
+    for u in us {
+        const t = temp(mut cx, shape(g, src, b.locals[u as usize].ty)?)
+        const rv = through_grant(mut cx, h, shape(g, src, b.locals[u as usize].ty)?)
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+        temps.push((u as usize, t))
+    }
+    const e = end_in_arm(mut cx, h, last)?
+    Ok((e, temps))
+}
+
+/// The end of hold `h` once a `Guarded` arm's guard holds: out of the
+/// arm's region to where the hold was opened, then into a new region.
+pub fn after_guard(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
+    const mid = label(mut cx)
+    synth(mut cx, Op.Fall(mid))
+    synth(mut cx, Op.Label(mid))
+    const e = end_in_arm(mut cx, h, last)?
+    synth(mut cx, Op.Open(Region.Block))
+    Ok(e)
+}
+
+/// Declares each name of `temps` in the current scope from its temporary.
+pub fn declare_copies(mut cx: Cx, temps: [(usize, usize)]) -> Result[(), String] {
+    for (u, t) in temps {
+        cx.depths[u] = cx.scopes.len()
+        add(mut cx, Op.Declare(u))?
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
+    }
+    Ok(())
 }
 
 /// The binding an arm ended and the holds that ended with it, innermost
@@ -738,7 +843,10 @@ pub struct Ended {
 pub fn end_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
     const n = cx.binds.len()
     if !cx.views.is_empty() && cx.views[cx.views.len() - 1].0 == h {
-        return end_view_in_arm(mut cx, h, last)
+        return end_view_in_arm(mut cx, h, last, true)
+    }
+    if !own_hold(cx, h) {
+        return end_view_in_arm(mut cx, h, last, false)
     }
     if n == 0 || cx.binds[n - 1].hold != h || cx.open.is_empty() || cx.open[cx.open.len() - 1] != h || cx.binds[n - 1].scopes != cx.scopes.len() {
         return Err("oc: an arm's end of a scoped binding not innermost (not yet)".to_string())
@@ -760,12 +868,16 @@ pub fn end_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
 
 /// The end of the innermost held view's hold `h` in an arm, as a
 /// binding's (end_in_arm): the arm's `Join` restores it for the next.
-fn end_view_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
-    if cx.open.is_empty() || cx.open[cx.open.len() - 1] != h {
+/// Also a selection region (`selection_early`), with `viewed` false:
+/// not in `cx.open`, so there is nothing to take off it.
+fn end_view_in_arm(mut cx: Cx, h: usize, last: bool, viewed: bool) -> Result[Ended, String] {
+    if viewed && (cx.open.is_empty() || cx.open[cx.open.len() - 1] != h) {
         return Err("oc: an arm's end of a held view not innermost (not yet)".to_string())
     }
-    const v = cx.views.remove(cx.views.len() - 1)
-    const _ = cx.open.remove(cx.open.len() - 1)
+    const v = if viewed { Some(cx.views.remove(cx.views.len() - 1)) } else { None }
+    if viewed {
+        const _ = cx.open.remove(cx.open.len() - 1)
+    }
     const left = cx.live && !last
     if left {
         add(mut cx, Op.Leave(h))?
@@ -773,8 +885,10 @@ fn end_view_in_arm(mut cx: Cx, h: usize, last: bool) -> Result[Ended, String] {
         cx.ops.push(Op.Release(h))
     }
     var holds = List[usize].new()
-    holds.push(h)
-    Ok(Ended { bind: None, view: Some(v), holds, left })
+    if viewed {
+        holds.push(h)
+    }
+    Ok(Ended { bind: None, view: v, holds, left })
 }
 
 /// Binding `e` open again, for the next arm, after this one's `Join`.
