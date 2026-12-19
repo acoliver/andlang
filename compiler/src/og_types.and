@@ -548,7 +548,9 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()
     // After an index the list leaf stands for its elements: the type
-    // follows the projections, the path stops.
+    // follows the projections, the path stops. So does a field of a
+    // list itself (its length, inside the list's own methods): it is
+    // part of the one leaf, read or written whole.
     var whole = List[Field].new()
     var collapsed = false
     // The referent of a shared `ref T` parameter is the place the
@@ -561,6 +563,11 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
         ref pr = p.path[k]
         match pr {
             .Field(f) => {
+                if !collapsed && g.list_elem(ty) is Some(_) {
+                    whole = path
+                    path = List.new()
+                    collapsed = true
+                }
                 ty = project(g, ty, f, mut path)?
             },
             .Index(_, _) | .Deref => {
