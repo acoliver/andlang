@@ -97,11 +97,12 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         .Function(f, .Bool) => text_predicate(g, src, b, cx, f as usize, args[..]),
         _ => false,
     }
+    const deferred = method && fixed_receiver(args[..])
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for a in args {
         if !inert(g, src, b, a) {
-            flush(mut cx, mut pend, method, plain_read(g, src, b, a))?
+            flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
         if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
             const field = text_field(g, src, b, cx, e)?
@@ -197,7 +198,8 @@ pub fn hold(mut cx: Cx, m: Mode, take a: Access, reserve: bool) -> Result[usize,
 /// `mut` at the call. The reservation stays the innermost hold, so it
 /// can end just before the call: it is released while later holds open
 /// and reserved again after them, with nothing evaluated in between.
-pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Result[(), String] {
+/// A `deferred` receiver stays pending instead (`fixed_receiver`).
+pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, deferred: bool, read: bool) -> Result[(), String] {
     if method && !pend.is_empty() && pend[0] is .Lend(_, .Exclusive) {
         var first = std.mem.replace(mut pend[0], Pend.Static)
         if first is .Lend(a, _) {
@@ -218,8 +220,8 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
         pend[k] = done
     }
     var lends = false
-    for p in pend {
-        if held_now(p, read) {
+    for k in 0..pend.len() {
+        if held_now(pend[k], read) && !(deferred && k == 0) {
             lends = true
         }
     }
@@ -228,7 +230,7 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
     }
     const reserved = suspend_receiver(mut cx, mut pend)?
     for k in 0..pend.len() {
-        if held_now(pend[k], read) {
+        if held_now(pend[k], read) && !(deferred && k == 0) {
             var item = std.mem.replace(mut pend[k], Pend.Static)
             if item is .Lend(a, m) {
                 const h = hold(mut cx, m, clone_access(a), false)?
@@ -237,6 +239,28 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
         }
     }
     restore_receiver(mut cx, mut pend, reserved)
+}
+
+/// Whether a two-phase receiver is a local's field path. Its borrow
+/// starts after the arguments (check_excl), so they may use it: only a
+/// borrow they keep conflicts with its `mut` loan at the call. Such a
+/// place is the same when lent; an element or a box's contents is
+/// located before the arguments, which may move it, so it is reserved.
+fn fixed_receiver(args: [CallArg]) -> bool {
+    if args.is_empty() || !(args[0] is .Mut(_, _)) {
+        return false
+    }
+    if args[0] is .Mut(p, _) {
+        if !(p.root is .Local(_)) {
+            return false
+        }
+        for r in p.path {
+            if !(r is .Field(_)) {
+                return false
+            }
+        }
+    }
+    true
 }
 
 /// Only the current call's reservation may move above a new operand

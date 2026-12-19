@@ -247,8 +247,10 @@ fn main() {
     }
 }
 
-/// A receiver is reserved throughout argument evaluation. Activation
-/// ends only that reservation, not the slice's loan of the parent.
+/// A receiver that is a local with field projections only is lent at the
+/// call, after the arguments, which may then write it (`t.tick()`); the
+/// slice's loan of another parent is unaffected. Activation ends only the
+/// receiver's lend, not that loan.
 #[test]
 fn slice_receiver_order() {
     let prelude = r#"struct Pad { a: String, b: String }
@@ -267,9 +269,9 @@ fn main() {
         ("recv_bounds", "t.add(r.a.as_str()[..t.b.len()], 0)", true, true),
         ("recv_reslice", "t.add(r.a[..][..r.b.len()], 0)", true, true),
         ("recv_activation", "p.add(r.a.as_str()[..], 0)", false, false),
-        ("recv_bound_mut", "t.add(r.a.as_str()[..t.tick()], 0)", false, true),
+        ("recv_bound_mut", "t.add(r.a.as_str()[..t.tick()], 0)", true, true),
         ("recv_later_mut", "t.add(r.a.as_str()[..], edit(mut p.b))", false, false),
-        ("recv_receiver_mut", "t.add(r.a.as_str()[..], t.tick())", false, true),
+        ("recv_receiver_mut", "t.add(r.a.as_str()[..], t.tick())", true, true),
         ("recv_released", "t.add(r.a.as_str()[..t.b.len()], 0); p.b.clear(); t.b.clear()", true, true),
     ] {
         let source = format!("{prelude}    {expr}\n}}\n");
