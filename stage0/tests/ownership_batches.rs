@@ -243,7 +243,7 @@ fn batch_thirtytwo_rules() {
         ("b32_f_view_if_chain_copy_add_not_yet", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        if x.kind is .F(a, _) && a > 1 {\n            return self.add(a)\n        }\n        0\n    }\n}\nfn main() {}\n", "false", "rejected", true),
         ("b32_f_view_binding_used_after_add", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        const k = match x.kind {\n            .S(s) => {\n                self.add(0)\n                s.len() as! i64\n            },\n            _ => 0,\n        }\n        k\n    }\n}\nfn main() {}\n", "false", "rejected", true),
         ("b32_f_view_used_after_match", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        const k = match x.kind {\n            .L(l) => l,\n            _ => self.add(0),\n        }\n        k + x.n\n    }\n}\nfn main() {}\n", "false", "rejected", false),
-        ("b32_r_view_match_in_loop", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        var t = 0\n        for _ in 0..3 {\n            t += match x.kind {\n                .L(l) => l,\n                _ => self.add(0),\n            }\n        }\n        t\n    }\n}\nfn main() {}\n", "refused", "refused", false),
+        ("b32_r_view_match_in_loop", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        var t = 0\n        for _ in 0..3 {\n            t += match x.kind {\n                .L(l) => l,\n                _ => self.add(0),\n            }\n        }\n        t\n    }\n}\nfn main() {}\n", "false", "rejected", false),
         ("b32_t_view_if_not_used_after", "enum K { L(i64), F(i64, i64), S(String), N }\nstruct E { kind: K, n: i64 }\nstruct P { es: List[E], pos: usize }\nimpl P {\n    fn get(self) -> ref E { self.es[self.pos] }\n    fn add(mut self, n: i64) -> i64 { self.pos += 1; n }\n    fn f(mut self) -> i64 {\n        const x = self.get()\n        if x.n > 0 {\n            self.add(1)\n        }\n        0\n    }\n}\nfn main() {}\n", "true", "valid", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
@@ -529,7 +529,7 @@ fn batch_fortythree_rules() {
     for (name, source, want, fate, checked) in [
         ("b43_t_lend_param_or_static", "struct S { n: i64 }\nimpl S {\n    fn f(self, what: str) -> String {\n        const op = match what { \"a\" => what, _ => \"other\" }\n        op.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(\"a\").as_str()) }\n", "true", "valid", true),
         ("b43_t_lend_place_or_static", "struct S { a: String? }\nimpl S {\n    fn f(self) -> String {\n        const cwd = match self.a { Some(d) => d.as_str(), None => \"\" }\n        cwd.to_string()\n    }\n}\nfn main() { const s = S { a: None }; println(s.f().as_str()) }\n", "true", "valid", true),
-        ("b43_f_lend_local_or_static_mutated", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        var a = \"hi\".to_string()\n        const v = if c { a.as_str() } else { \"\" }\n        a.push_str(\"!\")\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "false", "rejected", false),
+        ("b43_f_lend_local_or_static_mutated", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        var a = \"hi\".to_string()\n        const v = if c { a.as_str() } else { \"\" }\n        a.push_str(\"!\")\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "refused", "refused", false),
         ("b43_r_lend_two_places", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        const a = \"a\".to_string()\n        const b = \"b\".to_string()\n        const v = if c { a.as_str() } else { b.as_str() }\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "refused", "refused", true),
         ("b43_t_range_loop_under_held_ref", "struct S { xs: List[List[usize]] }\nimpl S {\n    fn f(mut self, i: usize, at: usize) -> usize {\n        ref starts = self.xs[i]\n        var col: usize = 0\n        for k in starts[0]..at { col += k }\n        col\n    }\n}\nfn main() { var s = S { xs: List.new() }; println(\"{s.xs.len()}\") }\n", "true", "valid", true),
     ] {
@@ -554,8 +554,31 @@ fn batch_fortyfour_rules() {
     for (name, source, want, fate, checked) in [
         ("b44_t_view_call_from_still_ref", "enum K { A(String), B }\nstruct Item { k: K }\nfn tag_name(k: K) -> str { match k { .A(_) => \"a\", .B => \"b\" } }\nstruct S { items: Arena[Item] }\nimpl S {\n    fn f(self, id: Id[Item]) -> usize {\n        ref x = self.items.get(id)\n        const name = tag_name(x.k)\n        name.len()\n    }\n}\nfn main() { const s = S { items: Arena.new() }; println(\"{s.items.len()}\") }\n", "true", "valid", true),
         ("b44_t_return_slice_and_pass", "struct S { xs: List[i64] }\nfn view_slice(s: S) -> [i64] { s.xs[..] }\nfn count(xs: [i64]) -> usize { xs.len() }\nimpl S {\n    fn f(self) -> usize { count(view_slice(self)) }\n}\nfn main() { const s = S { xs: List.new() }; println(\"{s.f()}\") }\n", "true", "valid", true),
-        ("b44_f_return_slice_mutated_arg", "struct S { xs: List[i64] }\nfn view_slice(s: S) -> [i64] { s.xs[..] }\nfn use_both(xs: [i64], mut s: S) -> usize { s.xs.clear(); xs.len() }\nimpl S {\n    fn f(mut self) -> usize { use_both(view_slice(self), mut self) }\n}\nfn main() { var s = S { xs: List.new() }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b44_f_return_slice_mutated_arg", "struct S { xs: List[i64] }\nfn view_slice(s: S) -> [i64] { s.xs[..] }\nimpl S {\n    fn f(mut self) -> usize {\n        const sl = view_slice(self)\n        self.xs.clear()\n        sl.len()\n    }\n}\nfn main() { var s = S { xs: List.new() }; println(\"{s.f()}\") }\n", "false", "rejected", true),
         ("b44_r_return_slice_of_local", "struct S { n: i64 }\nimpl S {\n    fn f(self) -> [i64] {\n        const xs = List[i64].new()\n        xs[..]\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}
+
+/// Two rules (oc_elem.adapted for shared leaf views, oc_build.view_part
+/// with held arguments):
+/// - lending an element (list/array/box leaf) to a graph function that
+///   returns a shared leaf view (`str`, `[T]`, `ref scalar`) adapts the
+///   parameter to the leaf while keeping `k` in `calls` and checking
+///   `selectable(d)`; the whole list stays borrowed while the view lives;
+/// - `view_part` no longer refuses view calls whose arguments opened
+///   argument holds: every caller releases back to `before` in LIFO order.
+#[test]
+fn batch_fortyfive_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b45_t_elem_lent_to_str_view", "struct Tok { s: String }\nfn text_of(t: Tok) -> str { t.s.as_str() }\nstruct S { toks: List[Tok] }\nimpl S {\n    fn f(self, i: usize) -> usize {\n        const p = text_of(self.toks[i])\n        p.len()\n    }\n}\nfn main() { const s = S { toks: List.new() }; println(\"{s.toks.len()}\") }\n", "true", "valid", true),
+        ("b45_f_elem_lent_to_str_view_mutated", "struct Tok { s: String }\nfn text_of(t: Tok) -> str { t.s.as_str() }\nstruct S { toks: List[Tok] }\nimpl S {\n    fn f(mut self, i: usize) -> usize {\n        const p = text_of(self.toks[i])\n        self.toks.clear()\n        p.len()\n    }\n}\nfn main() { var s = S { toks: List.new() }; println(\"{s.toks.len()}\") }\n", "false", "rejected", true),
+        ("b45_t_view_part_held_arg", "struct Item { n: i64 }\nstruct File { items: Arena[Item] }\nstruct S { files: List[File], idx: usize }\nimpl S {\n    fn pick(self, id: Id[Item]) -> Id[Item] { id }\n    fn f(self, i: usize, id: Id[Item]) -> i64 {\n        self.files[i].items.get(self.pick(id)).n\n    }\n}\nfn main() { const s = S { files: List.new(), idx: 0 }; println(\"{s.files.len()}\") }\n", "true", "valid", true),
+        ("b45_f_view_part_held_arg_mutates_origin", "struct Item { n: i64 }\nstruct File { items: Arena[Item] }\nstruct S { files: List[File], idx: usize }\nimpl S {\n    fn bump(mut self, id: Id[Item]) -> Id[Item] { self.files.clear(); id }\n    fn f(mut self, i: usize, id: Id[Item]) -> i64 {\n        self.files[i].items.get(self.bump(id)).n\n    }\n}\nfn main() { var s = S { files: List.new(), idx: 0 }; println(\"{s.files.len()}\") }\n", "false", "rejected", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");

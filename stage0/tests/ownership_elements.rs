@@ -156,11 +156,13 @@ fn unbuilt_element_forms_are_refused() {
         ("logic_view_assigned_guard", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    match true {\n        _ if true && { v = \"static\"; true } && { println(v); true } => {},\n        _ => {},\n    }\n}\n", false),
         ("trait_mode", "trait Poke {\n    fn poke(mut self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(self) {\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    const v = s.name.as_str()\n    s.poke()\n    println(v)\n}\n", false),
         ("elem_trait_mode", "trait Poke {\n    fn poke(self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(mut self) {\n        self.n = 2\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    s.poke()\n    println(\"{s.n}\")\n}\n", true),
-        ("elem_view_result", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn name_of(it: Item) -> str { it.name.as_str() }\nfn main() {\n    const v = mk()\n    for it in v {\n        const s = name_of(it)\n        println(s)\n    }\n}\n", true),
     ] {
         assert_eq!(verdict(name, source), "refused", "{name}");
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
+    let ev = "struct Item { kind: i64, name: String }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn name_of(it: Item) -> str { it.name.as_str() }\nfn main() {\n    const v = mk()\n    for it in v {\n        const s = name_of(it)\n        println(s)\n    }\n}\n";
+    assert_eq!(verdict("elem_view_result", ev), "true", "elem_view_result");
+    assert!(check_accepts("elem_view_result", ev), "elem_view_result: check");
 }
 
 /// A write after a condition whose right operand binds a borrow is
