@@ -221,6 +221,7 @@ import self.oc_mir
 import self.oc_build
 import self.oc_flow
 import self.oc_view
+import self.oc_release
 import self.oc_live
 import self.oc_match
 import self.oc_each

@@ -336,7 +336,7 @@ pub fn pure(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     // Copying a place of any copy type only reads it, which no pending
     // shared loan conflicts with.
-    if x.kind is .Local(_) || x.kind is .Field(_, _) {
+    if x.kind is .Local(_) || x.kind is .Field(_, _) || x.kind is .Deref(_) {
         return plain_place(g, src, b, e, true)
     }
     if !(x.ty is .Int(_) || x.ty is .Bool) {

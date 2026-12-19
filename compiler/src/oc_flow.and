@@ -9,7 +9,7 @@
 // grants (oc_live.flow_ok). An owned return, including the failure arm
 // of `?`, unwinds through the holds without reaching the enclosing call.
 
-import self.ir.{Expr, ExprKind, Block}
+import self.ir.{Stmt, Expr, ExprKind, Block}
 import self.ast.{BinOp}
 import self.body.{Body}
 import self.types.{Ty}
@@ -18,12 +18,12 @@ import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
-import self.oc_match.{match_expr, if_is, binds}
-import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on}
+import self.oc_match.{match_expr, if_is, if_is_guarded, scoped_let_else, binds}
+import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on, let_else}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
-import self.oc_bind.{bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
+import self.oc_bind.{owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth}
@@ -212,9 +212,14 @@ pub fn label(mut cx: Cx) -> usize {
 
 /// The statements of `blk` and its tail delivered to `dest`.
 pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest) -> Result[(), String] {
+    contents_from(g, src, b, mut cx, blk, 0, take dest)
+}
+
+/// The statements of `blk` starting at `start` and its tail delivered to `dest`.
+pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], start: usize, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     const mark = cx.defers.len()
-    for k in 0..bl.stmts.len() {
+    for k in start..bl.stmts.len() {
         if bl.stmts[k] is .Defer(d) {
             if !cx.open.is_empty() {
                 return Err("oc: a defer registered under a held loan (not yet)".to_string())
@@ -224,6 +229,16 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
             }
             cx.defers.push((d, cx.loops.len()))
         } else {
+            if cx.views.is_empty() && cx.defers.len() == mark {
+                if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((t, els)) {
+                    if scoped_let_else(g, src, b, mut cx, t, els, blk, k + 1, clone_dest(dest))? {
+                        close_views(mut cx)
+                        return Ok(())
+                    }
+                    end_views(b, mut cx, blk, k + 1)
+                    continue
+                }
+            }
             const top = match bl.stmts[k] {
                 .Expr(e) => Some(e),
                 .Let(_, init) => init,
@@ -337,10 +352,61 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
             return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
         }
     }
+    if x.kind is .Binary(.And, l, r) {
+        if if_scoped_and(g, src, b, mut cx, l, r, t, els, clone_dest(dest))? {
+            return Ok(())
+        }
+    }
     if chained(b, c) || scoped_chained(g, src, b, cx, c) {
         return if_chain(g, src, b, mut cx, c, t, els, take dest)
     }
     if_expr(g, src, b, mut cx, c, t, els, take dest)
+}
+
+/// `if l && (s is pat)` or `if (s is pat) && r` where `s` is a scoped call
+/// whose bindings may borrow its grant (not only owned copies): keeps the
+/// binding open over `t` (and `r` when on the left), ending it on every exit.
+fn if_scoped_and(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr], r: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[bool, String] {
+    ref xl = b.exprs.get(l)
+    if xl.kind is .Is(s, pat, false) && binds_in(b, pat) && !owned_copies_only(g, src, b, pat) && scoped_scrutinee(g, src, b, cx, s) && !(pat is .Or(_)) && !chained(b, r) && !scoped_chained(g, src, b, cx, r) {
+        if_is_guarded(g, src, b, mut cx, s, pat, false, Some(r), t, els, take dest)?
+        return Ok(true)
+    }
+    ref xr = b.exprs.get(r)
+    if xr.kind is .Is(s, pat, false) && binds_in(b, pat) && !owned_copies_only(g, src, b, pat) && scoped_scrutinee(g, src, b, cx, s) && !(pat is .Or(_)) && !chained(b, l) && !scoped_chained(g, src, b, cx, l) {
+        const (mid, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+        const cond = condition(g, src, b, mut cx, l)?
+        synth(mut cx, Op.Branch(owner(cond), mid, no))
+        synth(mut cx, Op.Label(mid))
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+        if_is(g, src, b, mut cx, s, pat, false, t, els, clone_dest(dest))?
+        close_scope(mut cx)
+        synth(mut cx, Op.Fall(after))
+        synth(mut cx, Op.Label(no))
+        match els {
+            Some(z) => region(g, src, b, mut cx, z, take dest, after)?,
+            None => unit_to(mut cx, take dest)?,
+        }
+        synth(mut cx, Op.Label(after))
+        return Ok(true)
+    }
+    Ok(false)
+}
+
+/// Whether statement `st` is `const pat = scoped_call else { els }` with a
+/// non-alternative binding pattern on a scoped call result.
+fn scoped_else_stmt(g: Globals, src: Sources, b: Body, cx: Cx, st: Stmt) -> (Id[Expr], Id[Block])? {
+    const e = match st {
+        .Expr(e) => e,
+        _ => return None,
+    }
+    const (t, els) = let_else(b, e)?
+    ref xt = b.exprs.get(t)
+    match xt.kind {
+        .Is(s, pat, _) => if binds_in(b, pat) && !(pat is .Or(_)) && scoped_scrutinee(g, src, b, cx, s) { Some((t, els)) } else { None },
+        _ => None,
+    }
 }
 
 /// A condition's value, in a fresh temporary the branch tests.

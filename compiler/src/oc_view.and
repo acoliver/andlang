@@ -32,6 +32,7 @@ import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
+import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
 import self.oc_slice.{slice_inert, viewable, bounds}
@@ -319,9 +320,7 @@ pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
         if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) {
             return
         }
-        cx.views.remove(cx.views.len() - 1)
-        cx.open.remove(cx.open.len() - 1)
-        cx.ops.push(Op.Release(h))
+        release_one_view(mut cx, h)
     }
 }
 
@@ -377,9 +376,7 @@ pub fn release_unused(b: Body, mut cx: Cx, arms: [Id[Block]], rest: [Id[Expr]]) 
                 return
             }
         }
-        cx.views.remove(cx.views.len() - 1)
-        cx.open.remove(cx.open.len() - 1)
-        cx.ops.push(Op.Release(h))
+        release_one_view(mut cx, h)
     }
 }
 
@@ -413,7 +410,7 @@ pub fn uses_name(b: Body, e: Id[Expr], u: u32) -> bool {
 }
 
 /// Whether a name other than `u`, or an alias, reaches through loan `h`.
-fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
+pub fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
     for w in 0..cx.origins.len() {
         if w != u as usize {
             for o in cx.origins[w] {
@@ -423,12 +420,27 @@ fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
             }
         }
     }
-    for al in cx.aliases {
-        if al is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h) {
-            return true
+    for w in 0..cx.aliases.len() {
+        if w != u as usize {
+            if cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h) {
+                return true
+            }
         }
     }
     false
+}
+
+/// Releases the top view `h` from `cx.views` and `cx.open` (and `cx.binds`
+/// if `h` is a scoped binding).
+pub fn release_one_view(mut cx: Cx, h: usize) {
+    cx.views.remove(cx.views.len() - 1)
+    if own_hold(cx, h) {
+        cx.ops.push(Op.Release(h))
+        unbind(mut cx, h)
+    } else {
+        cx.open.remove(cx.open.len() - 1)
+        cx.ops.push(Op.Release(h))
+    }
 }
 
 /// At the end of a block: ends the loans holding views bound in it,
@@ -439,13 +451,11 @@ pub fn close_views(mut cx: Cx) {
         if cx.depths[u as usize] != cx.scopes.len() || cx.open[cx.open.len() - 1] != h {
             return
         }
-        cx.views.remove(cx.views.len() - 1)
-        cx.open.remove(cx.open.len() - 1)
-        cx.ops.push(Op.Release(h))
+        release_one_view(mut cx, h)
     }
 }
 
-fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
+pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
     ref bl = b.blocks.get(blk)
     var set = List[u32].new()
     for k in next..bl.stmts.len() {

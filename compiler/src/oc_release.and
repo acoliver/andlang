@@ -1,0 +1,110 @@
+// Early release of a held view or scoped binding right before a call
+// whose arguments finished reading it (`oc_build.call_of`).
+
+import self.ir.{Expr, Pat, Block}
+import self.globals.{Globals, Sources}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Dest, Op, Region}
+import self.oc_flow.{label, contents, clone_dest}
+import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen}
+import self.body.{Body}
+import self.oc_mir.{Arg, held_of}
+import self.oc_build.{Cx, unit_to, open_scope, close_scope, synth}
+import self.oc_view.{release_one_view, mentioned, viewed_through, close_views}
+
+/// After call `e`'s arguments have been evaluated, before entering `e`:
+/// ends innermost views of this block that are never mentioned again
+/// after `e`'s arguments (neither in `out`, the rest of `top`, nor later
+/// in `blk`). Lets a `mut self` call whose arguments finished reading a
+/// dead view lend `self` exclusively.
+pub fn release_before_call(b: Body, mut cx: Cx, e: Id[Expr], out: [Arg]) {
+    if cx.at.is_empty() {
+        return
+    }
+    const (blk, next, top) = cx.at[cx.at.len() - 1]
+    const te = match top {
+        Some(te) => te,
+        None => return,
+    }
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() {
+            return
+        }
+        if args_use_hold(out, h) || mentioned(b, blk, next, u) || viewed_through(cx, h, u) || !call_is_last(b, te, e, u) {
+            return
+        }
+        release_one_view(mut cx, h)
+    }
+}
+
+fn args_use_hold(out: [Arg], h: usize) -> bool {
+    for a in out {
+        match a {
+            .Held(k) => if k == h { return true },
+            .Lend(.Via(k, _)) => if held_of(k) == Some(h) { return true },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether `u` is not mentioned in `top` outside call `e` itself.
+fn call_is_last(b: Body, top: Id[Expr], e: Id[Expr], u: u32) -> bool {
+    if top.index() == e.index() {
+        return true
+    }
+    ref x = b.exprs.get(top)
+    match x.kind {
+        .Return(Some(v)) => v.index() == e.index(),
+        .If(c, t, els) => {
+            ref cx_c = b.exprs.get(c)
+            const cond_ok = c.index() == e.index() || match cx_c.kind {
+                .Is(s, _, _) => s.index() == e.index(),
+                _ => false,
+            }
+            if !cond_ok || mentioned(b, t, 0, u) {
+                return false
+            }
+            match els {
+                Some(z) => !mentioned(b, z, 0, u),
+                None => true,
+            }
+        },
+        _ => false,
+    }
+}
+
+pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const h = match loan {
+        Some(h) => h,
+        None => return Err("oc: a scoped test with no binding".to_string()),
+    }
+    const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+    arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
+    synth(mut cx, Op.Label(no))
+    const e = end_in_arm(mut cx, h, false)?
+    match els {
+        Some(x) => {
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            contents(g, src, b, mut cx, x, clone_dest(dest))?
+            close_scope(mut cx)
+            reopen(mut cx, take e, after)
+        },
+        None => {
+            unit_to(mut cx, clone_dest(dest))?
+            synth(mut cx, Op.Open(Region.Block))
+            reopen(mut cx, take e, after)
+        },
+    }
+    synth(mut cx, Op.Label(yes))
+    arm_commit(g, src, b, mut cx, base, how, pat)?
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.views.push((h, u))
+    contents(g, src, b, mut cx, t, take dest)?
+    close_views(mut cx)
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}

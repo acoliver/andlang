@@ -375,8 +375,8 @@ fn batch_thirtyseven_rules() {
         ("b37_t_scoped_and_write_after", "copy enum Entry { Fn(u32), Other }\nstruct S { lang: Map[String, Entry] }\nimpl S {\n    fn f(mut self, k: String) -> u32 {\n        if self.lang.get(k) is Some(.Fn(n)) && n > 0 {\n            self.lang.clear()\n            return n\n        }\n        0\n    }\n}\nfn main() { var s = S { lang: Map.new() }; const k = \"a\".to_string(); println(\"{s.f(k)}\") }\n", "true", "valid", true),
         ("b37_r_scoped_and_write_left", "copy enum Entry { Fn(u32), Other }\nstruct S { m: Map[i64, Entry] }\nimpl S {\n    fn clear_m(mut self) -> bool { self.m.clear(); true }\n    fn f(mut self) -> bool { self.clear_m() && self.m.get(1) is Some(.Fn(n)) && n == 1 }\n}\nfn main() { var s = S { m: Map.new() }; println(\"{s.f()}\") }\n", "refused", "refused", true),
         ("b37_r_scoped_and_or_binding", "copy enum Entry { A(u32), B(u32) }\nstruct S { m: Map[i64, Entry] }\nimpl S {\n    fn f(self) -> bool { self.m.get(1) is (Some(.A(n)) | Some(.B(n))) && n == 1 }\n}\nfn main() { const s = S { m: Map.new() }; println(\"{s.f()}\") }\n", "refused", "refused", true),
-        ("b37_r_scoped_and_ref_copy", "struct S { m: Map[i64, u32] }\nimpl S {\n    fn f(mut self, c: bool) -> u32 {\n        if self.m.get(1) is Some(v) && c {\n            self.m.clear()\n            return v + 0\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new() }; println(\"{s.f(true)}\") }\n", "refused", "refused", true),
-        ("b37_r_scoped_and_ref_binding", "struct Val { s: String }\nstruct S { m: Map[i64, Val] }\nimpl S {\n    fn f(self, k: i64, c: bool) -> usize {\n        if self.m.get(k) is Some(v) && c { return v.s.len() }\n        0\n    }\n}\nfn main() { const s = S { m: Map.new() }; println(\"{s.f(1, true)}\") }\n", "refused", "refused", true),
+        ("b37_r_scoped_and_ref_copy", "struct S { m: Map[i64, u32] }\nimpl S {\n    fn f(mut self, c: bool) -> u32 {\n        if self.m.get(1) is Some(v) && c {\n            self.m.clear()\n            return v + 0\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new() }; println(\"{s.f(true)}\") }\n", "false", "rejected", true),
+        ("b37_r_scoped_and_ref_binding", "struct Val { s: String }\nstruct S { m: Map[i64, Val] }\nimpl S {\n    fn f(self, k: i64, c: bool) -> usize {\n        if self.m.get(k) is Some(v) && c { return v.s.len() }\n        0\n    }\n}\nfn main() { const s = S { m: Map.new() }; println(\"{s.f(1, true)}\") }\n", "true", "valid", true),
         ("b37_t_scoped_record_origin_ref_copy", "struct S { m: Map[i64, u32], n: i64 }\nimpl S {\n    fn f(mut self, k: i64) -> u32 {\n        if self.m.get(k) is Some(id) {\n            return id\n        }\n        const _ = self.m.insert(k, 1)\n        1\n    }\n}\nfn main() { var s = S { m: Map.new(), n: 0 }; println(\"{s.f(1)}\") }\n", "true", "valid", true),
         ("b37_f_scoped_record_origin_write_while_live", "struct Val { s: String }\nstruct S { m: Map[i64, Val], n: i64 }\nimpl S {\n    fn f(mut self, k: i64) -> usize {\n        if self.m.get(k) is Some(v) {\n            self.m.clear()\n            return v.s.len()\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), n: 0 }; println(\"{s.f(1)}\") }\n", "false", "rejected", true),
         ("b37_t_scoped_record_origin_lend", "struct Val { s: String }\nfn take_v(v: Val) -> usize { v.s.len() }\nstruct S { m: Map[i64, Val], n: i64 }\nimpl S {\n    fn f(self, k: i64) -> usize {\n        if self.m.get(k) is Some(v) {\n            return take_v(v)\n        }\n        0\n    }\n}\nfn main() { const s = S { m: Map.new(), n: 0 }; println(\"{s.f(1)}\") }\n", "true", "valid", true),
@@ -455,6 +455,33 @@ fn batch_forty_rules() {
         ("b40_f_take_list_double_move_item", "struct S { n: i64 }\nimpl S {\n    fn f(self, take xs: List[String]) -> usize {\n        var out = List[String].new()\n        for x in take xs {\n            out.push(take x)\n            out.push(take x)\n        }\n        out.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f(List.new())}\") }\n", "false", "rejected", false),
         ("b40_f_take_list_while_borrowed", "struct S { n: i64 }\nimpl S {\n    fn f(self) -> usize {\n        var xs = List[String].new()\n        xs.push(\"a\".to_string())\n        const s = xs[0].as_str()\n        for x in take xs { const _ = x.len() }\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
         ("b40_t_process_exit", "struct S { n: i64 }\nimpl S {\n    fn f(self, fail: bool) -> i64 {\n        if fail { std.process.exit(1) }\n        self.n\n    }\n}\nfn main() { const s = S { n: 3 }; println(\"{s.f(false)}\") }\n", "true", "valid", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}
+
+/// Scoped `ref` bindings in `if ... &&` and `const ... else`, and early
+/// release before a call whose arguments finished reading a dead view
+/// (oc_flow.if_scoped_and, oc_match.scoped_let_else, oc_release):
+/// - `if cond && self.m.get(k) is Some(c)` opens the scoped binding inside
+///   the branch; `if_scoped_ref` tracks a single `const` `ref` binding in
+///   `cx.views` so `release_before_call` can end its loan right before a
+///   `mut self` call whose arguments finished copying out of `c` (and did
+///   not lend `h` into the call);
+/// - `const Some(head) = self.m.get(k) else { return ... }` tracks `head`
+///   in `cx.views` so its loan ends after its last statement, before a
+///   following loop with early returns.
+#[test]
+fn batch_fortyone_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b41_t_if_and_scoped_ref_mut_self", "copy struct CC { n: i64 }\nstruct S { m: Map[i64, CC], x: i64 }\nimpl S {\n    fn bump(mut self, c: CC) -> i64 { self.x += c.n; self.x }\n    fn f(mut self, k: i64) -> i64 {\n        if !self.m.is_empty() && self.m.get(k) is Some(c) {\n            return self.bump(c)\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), x: 0 }; const _ = s.m.insert(1, CC { n: 5 }); println(\"{s.f(1)}\") }\n", "true", "valid", true),
+        ("b41_f_if_and_scoped_ref_clear_before_use", "copy struct CC { n: i64 }\nstruct S { m: Map[i64, CC], x: i64 }\nimpl S {\n    fn bump(mut self, c: CC) -> i64 { self.x += c.n; self.x }\n    fn f(mut self, k: i64) -> i64 {\n        if !self.m.is_empty() && self.m.get(k) is Some(c) {\n            self.m.clear()\n            return self.bump(c)\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), x: 0 }; const _ = s.m.insert(1, CC { n: 5 }); println(\"{s.f(1)}\") }\n", "false", "rejected", true),
+        ("b41_t_if_scoped_ref_and_guard", "copy struct O { closer: u8 }\nstruct S { stack: List[O] }\nimpl S {\n    fn f(self) -> bool {\n        if self.stack.last() is Some(o) && o.closer != b'x' { return false }\n        true\n    }\n}\nfn main() { const s = S { stack: List.new() }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b41_t_let_else_scoped_ref_before_loop", "struct S { heads: Map[usize, usize] }\nimpl S {\n    fn f(self, k: usize) -> usize {\n        const Some(head) = self.heads.get(k) else { return 0 }\n        var i: usize = head\n        loop {\n            if i == 0 { return 1 }\n            i -= 1\n        }\n    }\n}\nfn main() { const s = S { heads: Map.new() }; println(\"{s.f(0)}\") }\n", "true", "valid", true),
+        ("b41_f_let_else_scoped_ref_clear_before_use", "struct S { heads: Map[usize, usize] }\nimpl S {\n    fn f(mut self, k: usize) -> usize {\n        const Some(head) = self.heads.get(k) else { return 0 }\n        self.heads.clear()\n        var i: usize = head\n        i\n    }\n}\nfn main() { var s = S { heads: Map.new() }; println(\"{s.f(0)}\") }\n", "false", "rejected", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");

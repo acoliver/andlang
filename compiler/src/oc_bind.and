@@ -177,6 +177,13 @@ fn fill_scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, h: usize, t
 
 /// Whether every binding of pattern `p` is a `const`/`var` of a copy type
 /// that is not a view, through dereferences too; collects the locals.
+/// Whether `p` binds only owned copies (no view/`ref` payloads), handled
+/// by `scoped_branch` which releases the binding right after the test.
+pub fn owned_copies_only(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
+    var ignored = List[u32].new()
+    owned_copies(g, src, b, p, mut ignored)
+}
+
 fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32]) -> bool {
     match p {
         .Bind(u, None) => {
@@ -788,5 +795,47 @@ pub fn reopen(mut cx: Cx, take e: Ended, after: usize) {
     }
     if v is Some(v) {
         cx.views.push(v)
+    }
+}
+
+/// The one `const` `ref` local `p` binds (no `.Or`, no `.Deref`), if any.
+pub fn single_ref_bind(b: Body, p: Pat) -> u32? {
+    var out: u32? = None
+    var count: usize = 0
+    if !collect_ref_binds(b, p, mut out, mut count) || count != 1 {
+        return None
+    }
+    out
+}
+
+fn collect_ref_binds(b: Body, p: Pat, mut out: u32?, mut count: usize) -> bool {
+    match p {
+        .Bind(u, None) => {
+            ref l = b.locals[u as usize]
+            if !(l.kind is .Const) || !(l.ty is .Ref(_)) {
+                return false
+            }
+            out = Some(u)
+            count += 1
+            true
+        },
+        .Bind(_, Some(_)) | .Or(_) | .Deref(_) => false,
+        .Tuple(ps) => {
+            for q in ps {
+                if !collect_ref_binds(b, q, mut out, mut count) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if !collect_ref_binds(b, f.1, mut out, mut count) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => true,
     }
 }

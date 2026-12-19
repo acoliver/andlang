@@ -31,17 +31,18 @@ import self.oc_fixed.{fixed_view, fixed_temp}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
-import self.oc_flow.{label, contents, clone_dest}
+import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_view.{Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
+import self.oc_release.{if_scoped_ref}
+import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_guard.{guard_binds_ok, placeholders}
-import self.oc_bind.{grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
+import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
 import self.oc_mutref.{mut_ref}
@@ -87,6 +88,7 @@ pub fn watched(how: Source) -> bool {
 enum Body2 {
     Value(Id[Expr]),
     Then(Id[Block]),
+    Rest(Id[Block], usize),
 }
 
 /// `match s { arms }`, its value delivered to `dest`.
@@ -258,15 +260,32 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
 
 /// `if s is pat { t } else { els }` where `pat` binds parts for `t`.
 pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    if_is_guarded(g, src, b, mut cx, s, pat, moves, None, t, els, take dest)
+}
+
+/// `if s is pat && guard { t } else { els }` (guard optional, binding
+/// nothing): shares the scoped binding's early-release structure with
+/// `if_is` and `match_expr`.
+pub fn if_is_guarded(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, guard: Id[Expr]?, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    if !moves && guard is None && scoped_scrutinee(g, src, b, cx, s) {
+        if single_ref_bind(b, pat) is Some(u) {
+            return if_scoped_ref(g, src, b, mut cx, s, pat, u, t, els, take dest)
+        }
+    }
+    if_is_body(g, src, b, mut cx, s, pat, moves, guard, t, els, take dest)
+}
+
+fn if_is_body(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, guard: Id[Expr]?, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     const mode = if keeps(g, src, b, pat) { Selection.Arms } else { Selection.Copies }
     const (base, how, loan) = if !moves && scoped_scrutinee(g, src, b, cx, s) { bind_scrutinee(g, src, b, mut cx, s)? } else { select(g, src, b, mut cx, s, moves, mode)? }
-    const yes = label(mut cx)
-    const no = label(mut cx)
-    const after = label(mut cx)
+    const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
     const early = if scoped_loan(cx, loan) is Some(h) { ArmEnd.Early(h, false) } else { ArmEnd.Join }
-    // Alternatives that bind each run the block with their own parts.
+    const grd = match guard {
+        Some(r) => Some((r, no)),
+        None => None,
+    }
     if pat is .Or(alts) {
-        if how is .Owned && keeps(g, src, b, pat) {
+        if guard is Some(_) || (how is .Owned && keeps(g, src, b, pat)) {
             return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
         }
         for k in 0..alts.len() {
@@ -282,10 +301,9 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
     } else {
         arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
         synth(mut cx, Op.Label(yes))
-        commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after, early)?
+        commit_region(g, src, b, mut cx, base, how, pat, grd, Body2.Then(t), clone_dest(dest), after, early)?
     }
     synth(mut cx, Op.Label(no))
-    // The `else`, which binds nothing, ends the binding first.
     if early is .Early(h, _) {
         const _ = end_in_arm(mut cx, h, true)?
     }
@@ -300,6 +318,54 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
         None => unit_to(mut cx, take dest)?,
     }
     finish_arms(mut cx, after, if early is .Early(_, _) { None } else { loan })
+}
+
+/// `const pat = scoped_call else { els }; <rest of blk from next>`:
+/// opens the scoped binding over the rest of the block (`Body2.Rest`)
+/// and ends it before `els` and at the block's end.
+pub fn scoped_let_else(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], els: Id[Block], blk: Id[Block], next: usize, take dest: Dest) -> Result[bool, String] {
+    ref xt = b.exprs.get(t)
+    if xt.kind is .Is(s, pat, _) {
+        if single_ref_bind(b, pat) is Some(u) {
+            const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+            const h = match loan {
+                Some(h) => h,
+                None => return Err("oc: a scoped test with no binding".to_string()),
+            }
+            const (hit, miss) = (label(mut cx), label(mut cx))
+            arm_test(g, src, b, clone_access(base), how, pat, hit, miss, mut cx)?
+            synth(mut cx, Op.Label(miss))
+            const e = end_in_arm(mut cx, h, false)?
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            contents(g, src, b, mut cx, els, Dest.Discard)?
+            close_scope(mut cx)
+            reopen(mut cx, take e, hit)
+            synth(mut cx, Op.Label(hit))
+            arm_commit(g, src, b, mut cx, base, how, pat)?
+            cx.depths[u as usize] = cx.scopes.len()
+            cx.views.push((h, u))
+            return Ok(false)
+        }
+        const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+        const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+        const early = if scoped_loan(cx, loan) is Some(h) { ArmEnd.Early(h, false) } else { ArmEnd.Join }
+        arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
+        synth(mut cx, Op.Label(yes))
+        commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Rest(blk, next), clone_dest(dest), after, early)?
+        synth(mut cx, Op.Label(no))
+        if early is .Early(h, _) {
+            const _ = end_in_arm(mut cx, h, true)?
+        }
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+        contents(g, src, b, mut cx, els, take dest)?
+        close_scope(mut cx)
+        synth(mut cx, Op.Fall(after))
+        finish_arms(mut cx, after, if early is .Early(_, _) { None } else { loan })?
+        return Ok(true)
+    }
+    Err("oc: a `const ... else` without its test".to_string())
 }
 
 /// Whether pattern `p` binds anything.
@@ -551,6 +617,7 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     match body {
         .Value(e) => deliver(g, src, b, mut cx, e, take dest)?,
         .Then(blk) => contents(g, src, b, mut cx, blk, take dest)?,
+        .Rest(blk, next) => contents_from(g, src, b, mut cx, blk, next, take dest)?,
     }
     close_scope(mut cx)
     arm_out(mut cx, end, take start, after)
