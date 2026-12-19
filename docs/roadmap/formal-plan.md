@@ -454,6 +454,53 @@ predicted 18).
   generic instance (`Parser.unexpected`, 13 functions), which the census
   does not check yet. Slice 3 is the next step, not more `Hand` cases.
 
+**Decision (2026-12-19): names through grants replace hold shapes.**
+A read-only triage of the 22 rejected and 16 budget frames (#233) found:
+- **No memory-safety bug in `compiler/`.** One frame broke E0601,
+  harmlessly; the source was fixed.
+- **The budget frames:** all 16 had one lowering cause, condition
+  temporaries; fixed.
+- **The rejected frames:** 20 of the 22 had one cause. Shared view
+  holds (`ref` locals, match scrutinees, `&&` chains and `for` over
+  parts of `mut` parameters) end by syntactic shape (`early_arms`,
+  `arms_mode`, `selection_end`, `end_views`, `release_dead`,
+  `viewed_later`, `chain_holds`), not by liveness.
+
+That is the stop rule's "shape planners" signal. Moving `Release` by
+liveness cannot fix it inside the region stack, because a dead hold can
+sit under a live grant or block (`EndChild` ends only the innermost
+region). Ending a grant that is not innermost would reopen the whole
+region layer. Instead, a name (`Watch`), which liveness already ends and
+whose pending lock already guards every access, gets anchored through any
+access:
+- a `WatchAt n a fs` job, alongside `Watch`, so conservativity stays
+  trivial;
+- `Touch` of an anchor below the frame base checks readiness instead of
+  reading an integer leaf;
+- `validate12` with `validated12_certified` and `validate12_conservative`.
+
+The proof work is in the `GraphNames`/`GraphPrivate` frame invariants.
+`graph_safety` is unchanged. This is the same core that name-ended scoped
+values need, so slices 2 and 3 build on it. It also turns the
+caller premise below ("read only through the grant") into a checked
+`Touch`.
+
+The order is as follows. Each step keeps the oracles and pairs, reaches
+LOST 0, and states its predicted and measured gain.
+- **S0** (formal): `WatchAt`, the new `Touch`, `validate12` and a
+  `Controls` pair. The census does not move.
+- **S1:** `ref` locals of a `mut` parameter's part become names. The
+  `end_views`/`release_dead`/`viewed_later` branches for them are
+  deleted.
+- **S2:** match scrutinees become names. Delete `early_arms`,
+  `arms_mode`, the `finish_arms` loan, and `Leave`/`Join` for parameter
+  scrutinees.
+- **S3:** `&&` chains become names. Delete `chain_holds`/`release_chain`.
+- **S4:** `for` over a parameter's list becomes an iterator name.
+- **S5:** name-ended scoped values (`BindNamed`), which is slice 3.
+Holds for call arguments and temporaries stay regions, because their
+lifetimes really are nested. Exclusive views (`mut ref`) stay out.
+
 The caller premise is that view parts are read only through the grant and
 never stored. It is enforced in one place, and it stays a named premise in
 the rows below until a proof replaces it. Loan-carrying view leaves are
