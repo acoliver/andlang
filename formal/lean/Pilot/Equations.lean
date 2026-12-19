@@ -191,13 +191,13 @@ theorem test_Generate_Tests_failed_exit_0 :
 theorem test_Generate_Tests_one_bad_arm_0 :
     ((r_generate 4 r_bad_join 0 (fun _ => true)) : r_answer) = r_answer.r_Rejected := by rfl
 theorem test_Canonical_shared_rows_0 :
-    ((r_map r_count (List.cons 1 (List.cons 2 (List.cons 3 (List.cons 4 List.nil))))) : (List (Option Nat))) = (r_map (fun x_r_x14 => (Option.some x_r_x14)) (List.cons 5 (List.cons 9 (List.cons 13 (List.cons 17 List.nil))))) := by rfl
+    ((r_map r_count (List.cons 1 (List.cons 2 (List.cons 3 (List.cons 4 List.nil))))) : (List (Option Nat))) = (r_map (fun x_r_x15 => (Option.some x_r_x15)) (List.cons 5 (List.cons 9 (List.cons 13 (List.cons 17 List.nil))))) := by rfl
 theorem test_OwnedReturn_graph_refuses_0 :
     ((r_observe1 (fun _ => false) (r_decode (r_example_graph r_int_ty)) 24 (r_start4 0) List.nil List.nil) : (Option (r_outcome4 r_control2))) = (Option.some r_outcome4.r_Wrong4) := by rfl
 theorem test_OwnedReturn_graph_accepts_0 :
     ((r_observe1 (fun _ => false) (r_decode (r_example_graph (r_shape r_unit_val))) 24 (r_start4 0) List.nil List.nil) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 r_unit_val List.nil List.nil)) := by rfl
 theorem test_CallCases_callee_first_0 :
-    ((r_run1 r_nested r_never List.nil) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) List.nil (r_map (fun x_r_x14 => (r_event.r_User x_r_x14)) (List.cons 2 (List.cons 3 (List.cons 1 List.nil)))))) := by rfl
+    ((r_run1 r_nested r_never List.nil) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) List.nil (r_map (fun x_r_x15 => (r_event.r_User x_r_x15)) (List.cons 2 (List.cons 3 (List.cons 1 List.nil)))))) := by rfl
 theorem test_CallCases_no_unwinding_0 :
     ((r_run1 r_nested (r_eqb0 2) List.nil) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Aborted0 (r_reason.r_HookPanic 2) List.nil (List.cons (r_event.r_User 2) List.nil))) := by rfl
 theorem test_CallCases_view_after_cleanup_0 :
@@ -207,7 +207,7 @@ theorem test_CallCases_saved_origin_protected_0 :
 theorem test_CallCases_nested_read_0 :
     ((r_run1 (r_two_phase r_passing.r_ByBorrow) r_never r_initial0) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XO (r_positive.r_XO r_positive.r_XH)))) r_initial0 List.nil)) := by rfl
 theorem test_CallCases_loop_trace_0 :
-    ((r_run1 r_loops r_never List.nil) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) List.nil (r_map (fun x_r_x14 => (r_event.r_User x_r_x14)) (List.cons 3 (List.cons 3 (List.cons 2 (List.cons 1 List.nil))))))) := by rfl
+    ((r_run1 r_loops r_never List.nil) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) List.nil (r_map (fun x_r_x15 => (r_event.r_User x_r_x15)) (List.cons 3 (List.cons 3 (List.cons 2 (List.cons 1 List.nil))))))) := by rfl
 theorem test_ViewReturn_Cases_callee_only_0 :
     ((r_advance1 (r_before 0 (List.cons 0 List.nil))) : r_outcome1) = r_outcome1.r_Wrong1 := by rfl
 theorem test_ViewReturn_Cases_callee_only_1 :
@@ -303,7 +303,7 @@ theorem test_ReviewCalls_borrow_blocks_owner_write_0 :
 theorem test_ReviewCalls_borrow_of_an_empty_place_0 :
     ((r_run1 (r_only (fun x_r_p3 => (match x_r_p3 with | Nat.zero => (Option.some (r_node0.r_Borrow2 r_mode.r_Shared (r_access.r_Owner r_x0) 1)) | (Nat.succ x_r_n0) => (match x_r_n0 with | Nat.zero => (Option.some (r_node0.r_Eval2 (r_lit (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) r_sink.r_Give0)) | (Nat.succ _) => Option.none)))) r_never (List.cons (r_empty_cells r_int_ty) List.nil)) : (Option (r_outcome4 r_control2))) = (Option.some r_outcome4.r_Wrong4) := by rfl
 theorem test_ReviewCalls_later_defers_run_first_0 :
-    ((r_run1 (r_only (fun x_r_p3 => (match x_r_p3 with | Nat.zero => (Option.some (r_node0.r_Open r_boundary.r_Block 1)) | (Nat.succ x_r_n0) => (match x_r_n0 with | Nat.zero => (Option.some (r_node0.r_Defer0 (List.cons (r_job0.r_Hook0 1) List.nil) 2)) | (Nat.succ x_r_n1) => (match x_r_n1 with | Nat.zero => (Option.some (r_node0.r_Defer0 (List.cons (r_job0.r_Hook0 2) List.nil) 3)) | (Nat.succ x_r_n2) => (match x_r_n2 with | Nat.zero => (Option.some (r_node0.r_Eval2 (r_lit (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) r_sink.r_Give0)) | (Nat.succ _) => Option.none)))))) r_never r_initial0) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) r_initial0 (r_map (fun x_r_x14 => (r_event.r_User x_r_x14)) (List.cons 2 (List.cons 1 List.nil))))) := by rfl
+    ((r_run1 (r_only (fun x_r_p3 => (match x_r_p3 with | Nat.zero => (Option.some (r_node0.r_Open r_boundary.r_Block 1)) | (Nat.succ x_r_n0) => (match x_r_n0 with | Nat.zero => (Option.some (r_node0.r_Defer0 (List.cons (r_job0.r_Hook0 1) List.nil) 2)) | (Nat.succ x_r_n1) => (match x_r_n1 with | Nat.zero => (Option.some (r_node0.r_Defer0 (List.cons (r_job0.r_Hook0 2) List.nil) 3)) | (Nat.succ x_r_n2) => (match x_r_n2 with | Nat.zero => (Option.some (r_node0.r_Eval2 (r_lit (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) r_sink.r_Give0)) | (Nat.succ _) => Option.none)))))) r_never r_initial0) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) r_initial0 (r_map (fun x_r_x15 => (r_event.r_User x_r_x15)) (List.cons 2 (List.cons 1 List.nil))))) := by rfl
 theorem test_ReviewCalls_raise_aborts_0 :
     ((r_run1 (r_only (fun x_r_p3 => (match x_r_p3 with | Nat.zero => (Option.some (r_node0.r_Perform0 r_job0.r_Raise0 1)) | (Nat.succ x_r_n0) => (match x_r_n0 with | Nat.zero => (Option.some (r_node0.r_Eval2 (r_lit (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))) r_sink.r_Give0)) | (Nat.succ _) => Option.none)))) r_never r_initial0) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Aborted0 r_reason.r_Explicit r_initial0 List.nil)) := by rfl
 theorem test_ReviewCalls_failed_assertion_aborts_0 :
@@ -457,7 +457,7 @@ theorem test_CapturePrefix_boundary_cases_4 :
 theorem test_CaptureGrants_Controls_offset_and_ancestry_0 :
     ((r_capture_prefix (r_length r_caps) r_ps r_qs) : Bool) = true := by rfl
 theorem test_CaptureGrants_Controls_offset_and_ancestry_1 :
-    ((r_reserve r_main_layout r_outer0 true List.nil r_ps (r_map (fun x_r_x14 => (r_argument0.r_Lend0 x_r_x14)) r_caps)) : (Option (Prod r_loans (List (Option r_grant))))) = (Option.some (Prod.mk r_locks0 r_gs0)) := by rfl
+    ((r_reserve r_main_layout r_outer0 true List.nil r_ps (r_map (fun x_r_x15 => (r_argument0.r_Lend0 x_r_x15)) r_caps)) : (Option (Prod r_loans (List (Option r_grant))))) = (Option.some (Prod.mk r_locks0 r_gs0)) := by rfl
 theorem test_CaptureGrants_Controls_offset_and_ancestry_2 :
     ((r_reserve (r_layout.r_Layout 2 (r_map r_fst r_ps)) r_inner0 true List.nil r_qs r_args1) : (Option (Prod r_loans (List (Option r_grant))))) = (Option.some (Prod.mk r_locks0 (List.cons (Option.some (r_lend_grant r_mode.r_Shared r_x1 (List.cons 1 List.nil))) (List.cons (Option.some (r_lend_grant r_mode.r_Exclusive r_y (List.cons 2 (List.cons 0 List.nil)))) (List.cons Option.none List.nil))))) := by rfl
 theorem test_GraphCheck_Controls_accepted_0 :
@@ -714,10 +714,24 @@ theorem test_GraphHandoff_Controls_rejected_1 :
     ((r_validate10 r_good0 (fun _ => Option.none) (fun _ => Option.none) List.nil r_evidence5 0 r_f4 r_main_rows6 r_int_ty r_f4) : Bool) = false := by rfl
 theorem test_GraphHandoff_Controls_frozen_0 :
     ((r_hand11 r_mutcopy (List.cons (Prod.mk (r_level.r_LOpen r_boundary.r_Block) (List.cons (r_job0.r_Assign2 (r_access.r_Via 0 List.nil) (r_expr.r_Lit (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XO r_positive.r_XH)))))) List.nil)) List.nil) r_no_names (r_entry_facts r_mutcopy) (r_expr.r_CopyInt (r_access.r_Via 0 List.nil))) : Bool) = false := by rfl
+theorem test_GraphWatch_Controls_named_is_the_parameter_part_0 :
+    (r_named1 : r_snm) = (r_sbind r_no_names 0 (r_src.r_Par 0 (List.cons r_field.r_Snd List.nil)) List.nil) := by rfl
+theorem test_GraphWatch_Controls_accepted_0 :
+    ((r_v0 r_good1 (List.cons r_callee_rows List.nil)) : Bool) = true := by rfl
+theorem test_GraphWatch_Controls_runs_0 :
+    ((r_run1 r_good1 r_never r_store3) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XO (r_positive.r_XO r_positive.r_XH))))) (List.cons (r_occupied (r_tree.r_Record (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XO (r_positive.r_XO r_positive.r_XH))))) (r_int_val (r_z.r_Zpos (r_positive.r_XI (r_positive.r_XI r_positive.r_XH)))))) List.nil) List.nil)) := by rfl
+theorem test_GraphWatch_Controls_late_rejected_0 :
+    ((r_v0 r_late0 (List.cons r_callee_rows List.nil)) : Bool) = false := by rfl
+theorem test_GraphWatch_Controls_late_runs_0 :
+    ((r_run1 r_late0 r_never r_store3) : (Option (r_outcome4 r_control2))) = (Option.some r_outcome4.r_Wrong4) := by rfl
+theorem test_GraphWatch_Controls_stale_rejected_0 :
+    ((r_v0 r_stale2 (List.cons r_callee_rows List.nil)) : Bool) = false := by rfl
+theorem test_GraphWatch_Controls_stale_runs_0 :
+    ((r_run1 r_stale2 r_never r_store3) : (Option (r_outcome4 r_control2))) = (Option.some r_outcome4.r_Wrong4) := by rfl
 theorem test_CleanupRuns_read_first_0 :
     ((r_run4 r_g2) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 r_unit_val List.nil List.nil)) := by rfl
 theorem test_CleanupRuns_write_first_0 :
     ((r_run4 r_g3) : (Option (r_outcome4 r_control2))) = (Option.some r_outcome4.r_Wrong4) := by rfl
 theorem test_CleanupRuns_Loop_printed_0 :
-    ((r_run4 r_g4) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 r_unit_val List.nil List.nil)) := by rfl
+    ((r_run4 r_g5) : (Option (r_outcome4 r_control2))) = (Option.some (r_outcome4.r_Done4 r_unit_val List.nil List.nil)) := by rfl
 end Machine

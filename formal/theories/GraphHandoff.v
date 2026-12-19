@@ -153,11 +153,11 @@ Abbreviation CU ls Ss := (cur (I5 d0 P) (C5 c gs0) (map fst ls) Ss).
 
 Inductive inv11 : pred :=
 | E9 k F : inv9 g d0 rows P c gs0 stack give k F -> inv11 k F
-| SComputeS ls fn args k G nm ns : wfl d0 (map fst ls) -> nrel I nm ns ->
+| SComputeS ls fn args k G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
     scoped_call11 g d0 rows give ls nm G fn args k = true ->
     inv11 (State (FR ls [] ns) stack (CallGraph.Compute (Call fn args) (BindScoped k))) (P ++ G)
 | SGatherS ls d entry tv o L gsym done ps args slots k G nm ns :
-    wfl d0 (map fst ls) -> nrel I nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
+    wfl d0 (map fst ls) -> nrel d0 I C nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
     valid_originb (parameters d) (returns d) = true ->
     done ++ ps = parameters d -> matches (map Core1Typing.param_fact done) slots ->
     Forall (fun y => valid d0 y = true) L -> disjoint_grants (realG3 I C gsym) ->
@@ -167,7 +167,7 @@ Inductive inv11 : pred :=
     inv11 (State (FR ls [L] ns) stack
       (Gather d entry ps args slots (realG3 I C gsym) (CU ls []) (BindScoped k))) (P ++ G)
 | SArgS ls d entry tv o L gsym done t ps args slots k a G nm ns :
-    wfl d0 (map fst ls) -> nrel I nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
+    wfl d0 (map fst ls) -> nrel d0 I C nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
     valid_originb (parameters d) (returns d) = true ->
     done ++ (ByTake,t) :: ps = parameters d -> matches (map Core1Typing.param_fact done) slots ->
     Forall (fun y => valid d0 y = true) L -> disjoint_grants (realG3 I C gsym) ->
@@ -178,7 +178,7 @@ Inductive inv11 : pred :=
     inv11 (State (FR ls [L] ns) stack (CallGraph.Compute (Atom a)
       (Argument d entry ps args slots (realG3 I C gsym) (CU ls []) (BindScoped k)))) (P ++ G)
 | SArgD ls d entry tv o L gsym done t ps args slots k v G nm ns :
-    wfl d0 (map fst ls) -> nrel I nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
+    wfl d0 (map fst ls) -> nrel d0 I C nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
     valid_originb (parameters d) (returns d) = true ->
     done ++ (ByTake,t) :: ps = parameters d -> matches (map Core1Typing.param_fact done) slots ->
     Forall (fun y => valid d0 y = true) L -> disjoint_grants (realG3 I C gsym) ->
@@ -188,24 +188,24 @@ Inductive inv11 : pred :=
       (finS11 g d0 rows give ls nm d gsym k) = true ->
     inv11 (State (FR ls [L] ns) stack (CallGraph.Deliver v
       (Argument d entry ps args slots (realG3 I C gsym) (CU ls []) (BindScoped k)))) (P ++ G)
-| SHandC ls a G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> hand11 d0 ls nm G a = true ->
+| SHandC ls a G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> hand11 d0 ls nm G a = true ->
     inv11 (State (FR ls [] ns) stack (CallGraph.Compute (Atom a) Hand)) (P ++ G)
-| SHandD ls v G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> scopedb d0 = true ->
+| SHandD ls v G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> scopedb d0 = true ->
     unwH d0 ls nm G (shape v) = true ->
     inv11 (State (FR ls [] ns) stack (CallGraph.Deliver v Hand)) (P ++ G)
-| SUnwH ls v L G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> L <> [] -> unwH d0 ls nm G (shape v) = true ->
+| SUnwH ls v L G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> L <> [] -> unwH d0 ls nm G (shape v) = true ->
     inv11 (State (FR ls [] ns) stack (CallGraph.Unwind (Return v) L)) (P ++ G)
-| SJobsH ls js v L G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> L <> [] ->
+| SJobsH ls js v L G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> L <> [] ->
     jobs8 d0 (map fst ls) true js nm G (fun nm' G' => unwH d0 ls nm' G' (shape v)) = true ->
     inv11 (State (FR ls [] ns) stack (Jobs js L (CallGraph.Unwind (Return v) L))) (P ++ G)
 (* The caller writes the value into the binding's local, then pins it. *)
-| SBind ls m s ch fp x v q G G' nm ns : wfl d0 (LChild m s ch fp :: map fst ls) -> nrel I nm ns ->
+| SBind ls m s ch fp x v q G G' nm ns : wfl d0 (LChild m s ch fp :: map fst ls) -> nrel d0 I C nm ns ->
     top_write d0 (LChild m s ch fp :: map fst ls) (nl nm) G (Owner (x,[])) (shape v) = Some G' ->
     present8 rows q G' ((LChild m s ch (pin x :: fp), [RetireLocal x]) :: ls) nm = true ->
     inv11 (State (FR ((LChild m s ch fp, [RetireLocal x]) :: ls) [] ns) stack
       (Install (Owner (x,[])) v [] (Restore (seal (local I (x,[])) (rscope I C (LChild m s ch fp :: map fst ls))) q)))
       (P ++ G)
-| SPin ls m s ch fp x q G nm ns : nrel I nm ns ->
+| SPin ls m s ch fp x q G nm ns : nrel d0 I C nm ns ->
     present8 rows q G ((LChild m s ch (pin x :: fp), [RetireLocal x]) :: ls) nm = true ->
     inv11 (State (FR ((LChild m s ch fp, [RetireLocal x]) :: ls) [] ns) stack
       (Restore (seal (local I (x,[])) (rscope I C (LChild m s ch fp :: map fst ls))) q)) (P ++ G).
@@ -277,12 +277,12 @@ Proof. intros k F H. now apply E9, E8. Qed.
 Lemma up9 : forall k F, J9 k F -> J k F.
 Proof. intros k F H. now apply E9. Qed.
 
-Lemma VN11 nm : Forall (fun y => valid d0 y = true) (nl nm).
-Proof. apply nlocks_valid. Qed.
-Lemma eff11 ls Ss nm ns : nrel I nm ns -> effective (FR ls Ss ns) = protect (CU ls Ss) (realL I C (nl nm)).
-Proof. intro R. exact (effective_rel I C _ _ nm ns R). Qed.
+Lemma VN11 nm ns : nrel d0 I C nm ns -> Forall (fun y => valid d0 y = true) (nl nm).
+Proof. apply nrel_valid. Qed.
+Lemma eff11 ls Ss nm ns : nrel d0 I C nm ns -> effective (FR ls Ss ns) = protect (CU ls Ss) (realL I C (nl nm)).
+Proof. intro R. exact (effective_rel d0 I C _ _ nm ns R). Qed.
 
-Lemma ob_unwH ls v L G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> L <> [] -> unwH d0 ls nm G (shape v) = true ->
+Lemma ob_unwH ls v L G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> L <> [] -> unwH d0 ls nm G (shape v) = true ->
   OB (State (FR ls [] ns) stack (CallGraph.Unwind (Return v) L)) (P ++ G).
 Proof.
   intros W R Ne Un. unfold obligation. destruct ls as [|[l js] r].
@@ -299,7 +299,7 @@ Proof.
       cbn [unwH] in Un |- *. rewrite jobs8_cons in Un. exact Un.
 Qed.
 
-Lemma ob_jobsH ls js v L G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> L <> [] ->
+Lemma ob_jobsH ls js v L G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> L <> [] ->
   jobs8 d0 (map fst ls) true js nm G (fun nm' G' => unwH d0 ls nm' G' (shape v)) = true ->
   OB (State (FR ls [] ns) stack (Jobs js L (CallGraph.Unwind (Return v) L))) (P ++ G).
 Proof.
@@ -307,16 +307,16 @@ Proof.
   - rewrite dec_jobs_nil. cbn [route checks]. cbn [jobs8] in Ok.
     exact (SUnwH g d0 rows P c gs0 stack give ls v L G nm ns W R Ne Ok).
   - pose proof R as [RA [RW RS]]. rewrite dec_job. cbv zeta.
-    destruct a as [n p fs|n v'|n|n p fs|dst src|n|n|e|dst e|slot| |b|id]; cbn [jobs8] in Ok; try discriminate.
+    destruct a as [n p fs|n v'|n|n p fs|n a fs|n|dst src|n|n|e|dst e|slot| |b|id]; cbn [jobs8] in Ok; try discriminate.
     + (* LastMut *) cbn [names_of frame8]. rewrite RW.
       destruct (Live.extract n (sws nm)) as [[w others]|]; [|discriminate]. cbn [route checks].
       exact (SJobsH g d0 rows P c gs0 stack give ls rest v L G (swriters nm others) _ W
-        (nrel_writers I nm ns _ R) Ne Ok).
+        (nrel_writers d0 I C nm ns _ R) Ne Ok).
     + (* Alias *) destruct (schange nm (Origins.AssignView dst src)) as [nm'|] eqn:Ch; [|discriminate].
-      destruct (nrel_change I nm ns _ nm' R Ch) as [ns' [Lc R']]. cbn [names_of frame8]. rewrite Lc.
+      destruct (nrel_change d0 I C nm ns _ nm' R Ch) as [ns' [Lc R']]. cbn [names_of frame8]. rewrite Lc.
       cbn [route checks]. exact (SJobsH g d0 rows P c gs0 stack give ls rest v L G nm' ns' W R' Ne Ok).
     + (* Last *) destruct (schange nm (Origins.Last n)) as [nm'|] eqn:Ch; [|discriminate].
-      destruct (nrel_change I nm ns _ nm' R Ch) as [ns' [Lc R']]. cbn [names_of frame8]. rewrite Lc.
+      destruct (nrel_change d0 I C nm ns _ nm' R Ch) as [ns' [Lc R']]. cbn [names_of frame8]. rewrite Lc.
       cbn [route checks]. exact (SJobsH g d0 rows P c gs0 stack give ls rest v L G nm' ns' W R' Ne Ok).
     + exact Logic.I.
     + destruct b; cbn [route checks]; [|exact Logic.I].
@@ -324,7 +324,7 @@ Proof.
     + cbn [route checks]. exact (SJobsH g d0 rows P c gs0 stack give ls rest v L G nm ns W R Ne Ok).
 Qed.
 
-Lemma ob_handD ls v G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> scopedb d0 = true ->
+Lemma ob_handD ls v G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> scopedb d0 = true ->
   unwH d0 ls nm G (shape v) = true -> OB (State (FR ls [] ns) stack (CallGraph.Deliver v Hand)) (P ++ G).
 Proof.
   intros W R Sc Un. unfold obligation. destruct (HandLock Sc) as [L [Ne Step]].
@@ -333,7 +333,7 @@ Proof.
   rewrite Step. cbn [route checks]. exact (SUnwH g d0 rows P c gs0 stack give ls v L G nm ns W R Ne Un).
 Qed.
 
-Lemma ob_handC ls a G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> hand11 d0 ls nm G a = true ->
+Lemma ob_handC ls a G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns -> hand11 d0 ls nm G a = true ->
   OB (State (FR ls [] ns) stack (CallGraph.Compute (Atom a) Hand)) (P ++ G).
 Proof.
   intros W R H. unfold hand11 in H. apply andb_true_iff in H as [Sc H].
@@ -343,11 +343,11 @@ Proof.
     (ReadAtom I (effective (FR ls [] ns)) a (fun v => State (FR ls [] ns) stack (CallGraph.Deliver v Hand))).
   rewrite (eff11 ls [] nm ns R).
   cbn [route checks]. exists P, G, t, G'. split; [reflexivity|]. split; [reflexivity|].
-  split; [exact (top_atom_sound P c d0 gs0 Inputs Disjoint (map fst ls) (nl nm) G a t G' W (VN11 nm) A)|].
+  split; [exact (top_atom_sound P c d0 gs0 Inputs Disjoint (map fst ls) (nl nm) G a t G' W (VN11 nm ns R) A)|].
   intros v Sv _. apply (SHandD g d0 rows P c gs0 stack give ls v G' nm ns W R Sc). now rewrite Sv.
 Qed.
 
-Lemma ob_computeS ls fn args k G nm ns : wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_computeS ls fn args k G nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   scoped_call11 g d0 rows give ls nm G fn args k = true ->
   OB (State (FR ls [] ns) stack (CallGraph.Compute (Call fn args) (BindScoped k))) (P ++ G).
 Proof.
@@ -358,7 +358,7 @@ Proof.
   destruct (sym_reserve3 d0 (map fst ls) true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
     [|discriminate].
   apply andb_true_iff in V as [Ready Args]. rewrite <- Ret in Vo.
-  pose proof (VS_names d0 [] (nl nm) (Forall_nil _) (VN11 nm)) as VN'.
+  pose proof (VS_names d0 [] (nl nm) (Forall_nil _) (VN11 nm ns R)) as VN'.
   destruct (nested_reserve5 P c d0 gs0 Inputs Disjoint (map fst ls) [nl nm] d args L gsym G W VN' Plan Ready)
     as [Rs [Lv Ent]].
   assert (R' : reserve I (effective (FR ls [] ns)) true [] (parameters d) args = Some (realL I C L, realG3 I C gsym)).
@@ -420,7 +420,7 @@ Proof.
   now rewrite seal_last_app.
 Qed.
 
-Lemma ob_pin ls m s ch fp x q G nm ns : nrel I nm ns ->
+Lemma ob_pin ls m s ch fp x q G nm ns : nrel d0 I C nm ns ->
   present8 rows q G ((LChild m s ch (pin x :: fp), [RetireLocal x]) :: ls) nm = true ->
   OB (State (FR ((LChild m s ch fp, [RetireLocal x]) :: ls) [] ns) stack
     (Restore (seal (local I (x,[])) (rscope I C (LChild m s ch fp :: map fst ls))) q)) (P ++ G).
@@ -434,7 +434,7 @@ Proof.
   exact (SAt g d0 rows P c gs0 stack give q G _ nm ns (present8_in _ _ _ _ _ Row) R).
 Qed.
 
-Lemma ob_bind ls m s ch fp x v q G G' nm ns : wfl d0 (LChild m s ch fp :: map fst ls) -> nrel I nm ns ->
+Lemma ob_bind ls m s ch fp x v q G G' nm ns : wfl d0 (LChild m s ch fp :: map fst ls) -> nrel d0 I C nm ns ->
   top_write d0 (LChild m s ch fp :: map fst ls) (nl nm) G (Owner (x,[])) (shape v) = Some G' ->
   present8 rows q G' ((LChild m s ch (pin x :: fp), [RetireLocal x]) :: ls) nm = true ->
   OB (State (FR ((LChild m s ch fp, [RetireLocal x]) :: ls) [] ns) stack
@@ -449,7 +449,7 @@ Proof.
         (Restore (seal (local I (x,[])) (rscope I C (LChild m s ch fp :: map fst ls))) q))).
   rewrite protect_nil, (eff11 _ [] nm ns R). cbn [route checks].
   exists P, G, G'. split; [reflexivity|]. split; [reflexivity|].
-  split; [exact (top_write_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G (Owner (x,[])) (shape v) G' W (VN11 nm) Tw)|].
+  split; [exact (top_write_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G (Owner (x,[])) (shape v) G' W (VN11 nm ns R) Tw)|].
   exact (SPin g d0 rows P c gs0 stack give ls m s ch fp x q G' nm ns R Row).
 Qed.
 
@@ -462,7 +462,7 @@ Proof.
   rewrite Nat.eqb_refl, length_app. cbn [length]. rewrite Nat.add_1_r, Nat.eqb_refl, O. reflexivity.
 Qed.
 
-Lemma ob_end pc q G ls nm ns : nrel I nm ns -> wfl d0 (map fst ls) -> code g pc = Some (EndChild q) ->
+Lemma ob_end pc q G ls nm ns : nrel d0 I C nm ns -> wfl d0 (map fst ls) -> code g pc = Some (EndChild q) ->
   end11 d0 rows ls nm G q = true -> OB (State (FR ls [] ns) stack (CallGraph.At pc)) (P ++ G).
 Proof.
   intros R W Code E. unfold end11 in E.
@@ -483,7 +483,7 @@ Lemma VL11 L : Forall (fun y => valid d0 y = true) L -> VS d0 [L].
 Proof. intro Lv. unfold VS. cbn [concat]. now rewrite app_nil_r. Qed.
 
 Lemma ob_argD ls d entry tv o L gsym done t ps args slots k v G nm ns :
-  wfl d0 (map fst ls) -> nrel I nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
+  wfl d0 (map fst ls) -> nrel d0 I C nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
   valid_originb (parameters d) (returns d) = true ->
   done ++ (ByTake,t) :: ps = parameters d -> matches (map Core1Typing.param_fact done) slots ->
   Forall (fun y => valid d0 y = true) L -> disjoint_grants (realG3 I C gsym) ->
@@ -508,7 +508,7 @@ Proof.
 Qed.
 
 Lemma ob_argS ls d entry tv o L gsym done t ps args slots k a G nm ns :
-  wfl d0 (map fst ls) -> nrel I nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
+  wfl d0 (map fst ls) -> nrel d0 I C nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
   valid_originb (parameters d) (returns d) = true ->
   done ++ (ByTake,t) :: ps = parameters d -> matches (map Core1Typing.param_fact done) slots ->
   Forall (fun y => valid d0 y = true) L -> disjoint_grants (realG3 I C gsym) ->
@@ -535,7 +535,7 @@ Proof.
 Qed.
 
 Lemma ob_gatherS ls d entry tv o L gsym done ps args slots k G nm ns :
-  wfl d0 (map fst ls) -> nrel I nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
+  wfl d0 (map fst ls) -> nrel d0 I C nm ns -> In (d,entry) (CallGraph.functions g) -> returns d = Scoped tv o ->
   valid_originb (parameters d) (returns d) = true ->
   done ++ ps = parameters d -> matches (map Core1Typing.param_fact done) slots ->
   Forall (fun y => valid d0 y = true) L -> disjoint_grants (realG3 I C gsym) ->
@@ -600,7 +600,7 @@ Proof.
 Qed.
 
 (* The new row kinds: a scoped call and a hand-off. *)
-Lemma ob_atS pc G ls nm ns : wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_atS pc G ls nm ns : wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   match code g pc with
   | Some (Eval (Call fn args) (BindScoped k)) =>
       public_sink (BindScoped k) && scoped_call11 g d0 rows give ls nm G fn args k
@@ -740,7 +740,7 @@ Proof.
   exists (inv11 g d rows P c gs (s::tail) (give3_fn d)). split.
   - pose proof V as V'. apply andb_true_iff in V' as [Entry _].
     apply E9, E8. exact (SAt g d rows P c gs (s::tail) (give3_fn d) entry _ [] no_names Live.empty
-      (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+      (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
   - exact (frame11_fn g d entry rows P c gs s tail V Disj Inputs Sig Gr Compat).
 Qed.
 
@@ -781,7 +781,7 @@ Proof.
   - exists (Modular.entry d entry P c gs s tail). split; [split; [reflexivity|]; split; [reflexivity|]; now apply PFree|].
     pose proof V as V'. apply andb_true_iff in V' as [Entry _].
     apply E9, E8. exact (SAt g' d rows P c gs (s::tail) (give3_fn d) entry _ [] no_names Live.empty
-      (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+      (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
   - apply (lifted_stable11 d rows P c gs (s::tail) (give3_fn d) impossible (result_at P s tail) (ifc entry));
       [|exact Cb|].
     + unfold cbdom in Dom. unfold fcb. exact Dom.
@@ -813,7 +813,7 @@ Proof.
   - exists (lifted g g' ifc (inv11 g' (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0))). split.
     + exists (start pc). split; [split; [reflexivity|]; split; [reflexivity|]; now apply PFree|].
       apply E9, E8. exact (SAt g' (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0) pc F0 [] no_names
-        Live.empty (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+        Live.empty (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
     + apply (lifted_stable11 (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0)
         (spec_of t0 G0) Modular.root None); [exact Logic.I|exact Cb|].
       apply frame11_stable; [apply main_inputs|intros [|i] ? ? ? _ E; discriminate|exact Nodes| | | | |].

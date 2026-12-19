@@ -34,4 +34,23 @@ lake env lean -R "$tmp" -o "$tmp/Probe.olean" "$tmp/Probe.lean"
 sed 's/module := `Pilot /module := `Probe /' Replay.lean > "$tmp/ProbeReplay.lean"
 if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/ProbeReplay.lean"' sh "$tmp" > "$tmp/log" 2>&1; then exit 1; fi
 grep 'local axiom unrelatedLeak' "$tmp/log"
-echo 'All four negative controls rejected.'
+# Reject the two false acceptance claims on the actual newly extracted
+# WatchAt/TouchAt graphs. Change only the expected Boolean, not the graph.
+for claim in late_rejected stale_rejected; do
+  {
+    printf '%s\n' 'import Pilot.Extracted' 'open Machine' 'set_option maxRecDepth 12000' 'set_option maxHeartbeats 4000000'
+    awk -v name="test_GraphWatch_Controls_${claim}_0" '
+      $0 == "theorem " name " :" {
+        print
+        getline
+        if (sub(/ = false := by rfl$/, " = true := by rfl") != 1) exit 2
+        print
+        seen = 1
+      }
+      END { if (!seen) exit 2 }
+    ' Pilot/Equations.lean
+  } > "$tmp/WrongWatch.lean"
+  if lake env lean "$tmp/WrongWatch.lean" > "$tmp/log" 2>&1; then exit 1; fi
+  grep 'rfl.*failed' "$tmp/log"
+done
+echo 'All six negative controls rejected.'

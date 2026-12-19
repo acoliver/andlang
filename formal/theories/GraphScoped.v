@@ -127,7 +127,7 @@ Let C := C5 c gs0.
 
 Theorem scoped_back_frame (ls : list lj) Ss nm ns d args L gsym G r rows q M v :
   inputs_ok P c d0 gs0 -> disjoint_grants gs0 ->
-  wfl d0 (map fst ls) -> nrel I nm ns -> VS d0 Ss ->
+  wfl d0 (map fst ls) -> nrel d0 I C nm ns -> VS d0 Ss ->
   sym_reserve3 d0 (map fst ls) true [] (parameters d) (map plain args) = Some (L,gsym) ->
   ready5 d0 (map fst ls) (Ss ++ [nl nm]) d gsym G = true ->
   matches (P ++ G) M -> shape v = payload r ->
@@ -144,7 +144,7 @@ Theorem scoped_back_frame (ls : list lj) Ss nm ns d args L gsym G r rows q M v :
 Proof.
   intros Inputs Dis W R Vs Plan Ready Match Shape Cont X.
   destruct (nested_reserve5 P c d0 gs0 Inputs Dis (map fst ls) (Ss ++ [nl nm])
-    d args L gsym G W (VS_names d0 Ss _ Vs (VN d0 nm)) Plan Ready) as [Res [_ Ent]].
+    d args L gsym G W (VS_names d0 Ss _ Vs (nrel_valid _ _ _ _ _ R)) Plan Ready) as [Res [_ Ent]].
   assert (Call : inputs_ok (P ++ G) X d (realG3 I C gsym)).
   { unfold X. rewrite (eff8 d0 P c gs0 ls Ss nm ns R).
     exact (pushed_inputs d0 P c gs0 Inputs Dis ls Ss d gsym G nm ns W R Vs Ent Ready
@@ -265,7 +265,7 @@ Proof.
     constructor; [exact (Soundness.filled_matches (Record (int_val 3) (int_val 4)))|constructor]. }
   destruct (scoped_back_frame d0 [Unit true] outer [] [] [] no_names Live.empty d
     [TakeLiteral (int_val 0);Lend (Owner (0,[Fst]))] [(Shared,field_source)] plans G pair
-    [next 7 1 field_source] 7 M v Inputs Dis Logic.I (nrel_empty _) (Forall_nil _)
+    [next 7 1 field_source] 7 M v Inputs Dis Logic.I (nrel_empty _ _ _) (Forall_nil _)
     eq_refl eq_refl Store eq_refl accepts) as [i [t [s [_ [_ [Row [_ [Bind _]]]]]]]].
   exists s. split; [exact Row|exact Bind].
 Qed.

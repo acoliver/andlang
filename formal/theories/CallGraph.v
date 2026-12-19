@@ -11,6 +11,12 @@ Inductive job :=
 | SetMut (name : nat) (v : value)
 | LastMut (name : nat)
 | Watch (name : nat) (anchor : place) (fields : path)
+(* A shared name anchored through any access, a grant's too: it
+   protects the place the access reaches as Watch protects a local one.
+   It is read by TouchAt, which checks that the selected place is still
+   ready instead of reading an integer leaf. *)
+| WatchAt (name : nat) (anchor : access) (fields : path)
+| TouchAt (name : nat)
 | Alias (dst src : nat)
 | Last (name : nat)
 | Touch (name : nat)
@@ -567,6 +573,16 @@ Definition decode g k : effect control :=
           | Some (anchor,_) =>
               Ready anchor (State (rename f (Live.bind (names_of f) n anchor fs)) stack
                 (CheckPath (subplace anchor fs) tail))
+          | None => Bad end
+      | WatchAt n a fs =>
+          match authorize i (protect c locks) Read a with
+          | Some (anchor,_) =>
+              Ready anchor (State (rename f (Live.bind (names_of f) n anchor fs)) stack
+                (CheckPath (subplace anchor fs) tail))
+          | None => Bad end
+      | TouchAt n =>
+          match Live.selected (names_of f) n with
+          | Some p => Ready p (go tail)
           | None => Bad end
       | Alias dst src =>
           match Live.change (names_of f) (Origins.AssignView dst src) with

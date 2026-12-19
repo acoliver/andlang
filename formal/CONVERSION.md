@@ -6,6 +6,116 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `a06a95beb3422ecc06063eb7f62ec5ff3218dc08`
+on 2026-12-19. This is the separate Gate 3 S0 delta since
+`3a6f0edfa8626e3a222d4eeee91a457dcbf962cb`: one commit, 262 files,
+1,565 insertions and 1,297 deletions. The compiler exporter, symbolic
+name model, operational graph interpreter and upstream Rocq release
+gates are preserved without changes by the conversion.
+
+### Names through grants (WatchAt / TouchAt)
+
+The extracted validator and graph machine now use symbolic name
+origins (`Loc` or `Par`) rather than local-place-only origins.
+`WatchAt` checks authorization, lock compatibility and readiness;
+`TouchAt` checks readiness of the selected place and refuses a
+missing or scalar name. This changes the existing validate11 model,
+not its version number. The compiler exporter emits `GraphNames.SLoan`
+and `SScalar` in its row witnesses. S0 is formal-only for the two
+new jobs: this upstream compiler does not yet emit WatchAt/TouchAt.
+The actual compiler was rebuilt
+from the seed and all 248 ordinary compiler graph exports match the
+new upstream oracles byte-for-byte.
+
+Seven new GraphWatch example equalities were mechanically extracted
+and elaborated in Lean: the symbolic parameter-part name, the three
+validator outcomes, the accepted machine result and the two Wrong
+outcomes. The prior 358 equations are retained (365 total).
+`Pilot/Row.lean` proves exact symbolic-origin equality using the
+existing source equality theorem; the row-membership proof still
+holds. `Pilot/Watch.lean` proves the symbolic lookup, forget,
+fresh insertion, binding and membership lemmas on the actual
+extracted name table. It proves lock validity under changes,
+validity of a recorded shared loan, invariance under source-path
+extension, and the valid-lock component of symbolic binding.
+Four additional executable-table invariants establish binding's
+exact source and that TouchAt immediately after Last, on a missing name, or
+on a scalar cannot continue. These are not the full machine-to-row
+relation. The prior universal validate11 conservativity proof is
+rechecked against the new model; it is not a separate proof of
+cross-version acceptance for every possible old graph.
+
+Fresh proof and execution evidence: Rocq development compilation and
+assumption audits completed. The extracted snapshots reproduce
+exactly; the pinned Lean/Z3 toolchain and real compiler passed
+`verify-conversion.sh lean` and `verify-conversion.sh solver`.
+Independent Lean kernel replay over Std checked 7,733 declarations
+and 2,764 theorem constants, with only propext, Quot.sound and
+Classical.choice. All six negative controls rejected, including
+the new deliberately incorrect late-write and stale-name acceptance
+claims. Z3 witnesses were replayed in the real interpreter (and
+debit witnesses in Lean); no solver proof credit.
+
+All 248 ordinary graph verdicts (113 accepted, 135 rejected) and
+two join controls were evaluated and independently kernel-replayed
+against the changed model. The 39 pinned rejection locations
+across 38 graphs and adjacent-PC controls also matched.
+
+The full unchanged 325-case MIR manifest was regenerated and
+was replayed successfully against the new symbolic name model.
+That covers 263 graph verdicts (124 accepted and 139 rejected),
+140 exact rejection locations with adjacent-point controls, 62
+status-3 refusals (no graphs/proof credit), 296 source admission
+checks and all 80 pinned interpreter outputs. No expectation was
+relaxed. Both scoped-parameter graph verdicts replayed.
+
+The long-block released graph replayed on retry; the initial attempt
+ended without a verdict under resource pressure. The later long-block
+rejection replay had not finished at the evidence cutoff, so it
+receives no current-snapshot credit. Retry it on the next
+synchronization.
+
+The full-source pin collection is unchanged (680 rows). Because
+the validator changed, all pin verdicts must be replayed against
+this snapshot rather than treating earlier proof artifacts as
+current. At the evidence cutoff, 297 rows were fully checked:
+172 accepting graphs, 67 rejecting graphs and 58 no-graph refusals.
+This includes 286 of the 393 outstanding rows recorded on the
+previous snapshot and 11 of the 51 scoped pins. Verified
+zero-based half-open ranges for this exact source collection:
+[116,119), [140,160), [280,477), [496,544), [568,581), [621,637).
+The remaining 383 rows are pending: [0,116), [119,140),
+[160,280), [477,496), [544,568), [581,621), [637,680).
+Some extraction runs, including the std.process-related pin at
+119, were killed by resource limits even after splitting; others
+were still in progress or not selected. No unverified case is
+counted as a proof or treated as a semantic discrepancy.
+
+The pin runner now continues after an individually resource-limited
+pin, exits nonzero if any remain, and emits verified or pending
+names with source SHA-256 digests for stable retry accounting.
+It still aborts on semantic disagreements. The new evidence
+format was exercised on the scoped pins. On the next upstream
+change, prioritize the remaining ranges and match by source/name
+rather than assuming indices stay fixed. Template-built pins
+and census-only rows are outside the full-source collection.
+
+The upstream release-gate sources remain byte-identical. The
+checks here are development and focused verification, not a full
+release run or independent Rocq certification.
+
+The new `GraphWatchAssumptions.audited` tuple also includes
+`GraphWatch.Controls.certified_good`. It remains unmapped, since
+it depends on the still-unported general `validated11_certified`
+theorem. In particular, the strengthened nrel/guarding, operational
+frame and graph-safety proofs in GraphNames, GraphPrivate and
+their dependent modules are not claimed migrated. The inventory
+reports 470 sources, 92 audit files, 35 mapped Print Assumptions
+commands including aliases, and 75 pending. No solver result
+counts toward this inventory or toward a theorem.
+
+### Previous scoped-handoff delta (through 3a6f0ed)
+
 Upstream synchronized through `3a6f0edfa8626e3a222d4eeee91a457dcbf962cb`
 on 2026-12-19. This is the 117-commit upstream delta since
 `f499262d` (390 files, 18,748 added and 1,554 deleted lines). The
@@ -636,9 +746,9 @@ certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 468 sources and 91 audit
-files. There are 109 Print Assumptions commands. 35 have explicit mappings
-including aliases, and 74 are still open.
+At this upstream revision the manifest contains 470 sources and 92 audit
+files. There are 110 Print Assumptions commands. 35 have explicit mappings
+including aliases, and 75 are still open.
 Several commands check tuples containing many obligations. Count neither
 aliases nor test cases as additional migrated theorems. The inventory checks
 for drift in named mappings. Kernel replay separately requires the listed

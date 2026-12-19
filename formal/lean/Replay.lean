@@ -17,7 +17,7 @@ def main : IO Unit := do
     delta := delta.insert n ci
     if let .thmInfo _ := ci then goals := goals.push n
   let eqs := goals.filter fun n => n.toString.startsWith "Machine.test_"
-  if eqs.size != 358 then throw (IO.userError s!"changed equation count {eqs.size}")
+  if eqs.size != 365 then throw (IO.userError s!"changed equation count {eqs.size}")
   let checked ← Lean.Environment.replay delta base
   let mut state : CollectAxioms.State := {}
   for n in goals do
@@ -26,7 +26,17 @@ def main : IO Unit := do
   for ax in state.axioms do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throw (IO.userError s!"unexpected assumption {ax}")
-  for root in [`HandoffRuns.runs, `HandoffRuns.two_origins,
+  for root in [`Validator.Watch.slookup_forget_other, `Validator.Watch.slookup_forget, `Validator.Watch.sforget_absent,
+      `Validator.Watch.slookup_insert, `Validator.Watch.slookup_bind, `Validator.Watch.slookup_in,
+      `Validator.Watch.in_sinsert, `Validator.Watch.in_sforget, `Validator.Watch.in_senv_bind,
+      `Validator.Watch.nlocks_sub, `Validator.Watch.nlocks_loan, `Validator.Watch.valid_sext,
+      `Validator.Watch.sbind_locks_valid, `Validator.Watch.sbind_source,
+      `Validator.Watch.touch_after_last, `Validator.Watch.touch_missing, `Validator.Watch.touch_scalar,
+      `Machine.test_GraphWatch_Controls_named_is_the_parameter_part_0, `Machine.test_GraphWatch_Controls_accepted_0,
+      `Machine.test_GraphWatch_Controls_runs_0, `Machine.test_GraphWatch_Controls_late_rejected_0,
+      `Machine.test_GraphWatch_Controls_late_runs_0, `Machine.test_GraphWatch_Controls_stale_rejected_0,
+      `Machine.test_GraphWatch_Controls_stale_runs_0,
+      `HandoffRuns.runs, `HandoffRuns.two_origins,
       `HandoffRuns.late, `HandoffRuns.leave, `HandoffRuns.via, `HandoffRuns.esc, `HandoffRuns.onto, `HandoffRuns.lend_origin, `HandoffRuns.move_origin, `HandoffRuns.write_bound, `HandoffRuns.move_bound, `HandoffRuns.both_bad, `HandoffRuns.plain_give, `HandoffRuns.frozen_hand, `HandoffRuns.frozen_give,
       `Validator.Handoff.validate11_conservative, `Validator.Handoff.validate11_fn_conservative,
       `Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,

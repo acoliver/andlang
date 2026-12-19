@@ -107,10 +107,8 @@ private theorem ljEq (x y : r_lj) (h : r_lj_eqb x y = true) : x = y := by
   have := listSound jobEq _ _ h
   simp_all [levelEq]
 
-private theorem originEq (x y : r_origin) : r_origin_eqb x y = true ↔ x = y := by
-  cases x <;> cases y <;> simp [r_origin_eqb]
-  all_goals repeat' first | split | split at *
-  all_goals simp_all [Bool.eq_false_iff,natEq,pathEq,placeEq]
+private theorem originEq (x y : r_sorigin) : r_origin_eqb x y = true ↔ x = y := by
+  cases x <;> cases y <;> simp [r_origin_eqb,srcEq]
 
 private theorem pairEq {A B : Type} {e : A → A → Bool} {f : B → B → Bool}
     (he : ∀ x y, e x y = true ↔ x = y) (hf : ∀ x y, f x y = true ↔ x = y)

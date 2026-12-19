@@ -97,21 +97,21 @@ Abbreviation KJ ls nm q := (fun G2 => present8 rows q G2 ls nm).
 
 Inductive inv9 : pred :=
 | E8 k F : inv8 g d0 rows P c gs0 stack give k F -> inv9 k F
-| ECap ls cs rest tests js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+| ECap ls cs rest tests js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
     caps9 d0 cs (map fst ls) (N nm) G rest (fun cs' =>
       val9 d0 (LV cs' ls) (N nm) G tests (fun G1 => cj9 d0 (LV cs' ls) (N nm) G1 js (KJ ls nm q))) = true ->
     inv9 (State (FC ls cs ns) stack (Capture rest (Validate tests (Jobs js [] (Restore (OUT ls) q))))) (P ++ G)
-| EVal ls cs tests js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+| EVal ls cs tests js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
     val9 d0 (LV cs ls) (N nm) G tests (fun G1 => cj9 d0 (LV cs ls) (N nm) G1 js (KJ ls nm q)) = true ->
     inv9 (State (FC ls cs ns) stack (Validate tests (Jobs js [] (Restore (OUT ls) q)))) (P ++ G)
-| EJobs ls cs js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+| EJobs ls cs js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
     cj9 d0 (LV cs ls) (N nm) G js (KJ ls nm q) = true ->
     inv9 (State (FC ls cs ns) stack (Jobs js [] (Restore (OUT ls) q))) (P ++ G)
-| EInst ls cs a v js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+| EInst ls cs a v js q G nm ns : wfl d0 (LV cs ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
     match top_write d0 (LV cs ls) (N nm) G a (shape v) with
     | Some G2 => cj9 d0 (LV cs ls) (N nm) G2 js (KJ ls nm q) | None => false end = true ->
     inv9 (State (FC ls cs ns) stack (Install a v [] (Jobs js [] (Restore (OUT ls) q)))) (P ++ G)
-| ERest ls cs q G nm ns : nrel I nm ns -> present8 rows q G ls nm = true ->
+| ERest ls cs q G nm ns : nrel d0 I C nm ns -> present8 rows q G ls nm = true ->
     inv9 (State (FC ls cs ns) stack (Restore (OUT ls) q)) (P ++ G).
 End Frame9.
 
@@ -149,20 +149,20 @@ Abbreviation FC ls cs ns := (framec d0 P c gs0 ls cs ns).
 Abbreviation OUT ls := (rscope (I5 d0 P) (C5 c gs0) (map fst ls)).
 Abbreviation OB k F := (obligation g disj post exit J (decode g k) F).
 
-Lemma VN9 nm : Forall (fun y => valid d0 y = true) (nl nm).
-Proof. apply nlocks_valid. Qed.
-Lemma effc ls cs nm ns : nrel I nm ns ->
+Lemma VN9 nm ns : nrel d0 I C nm ns -> Forall (fun y => valid d0 y = true) (nl nm).
+Proof. apply nrel_valid. Qed.
+Lemma effc ls cs nm ns : nrel d0 I C nm ns ->
   effective (FC ls cs ns) = protect (rscope I C (cs ++ map fst ls)) (realL I C (nl nm)).
-Proof. intro R. exact (effective_rel I C _ _ nm ns R). Qed.
+Proof. intro R. exact (effective_rel d0 I C _ _ nm ns R). Qed.
 
-Lemma ob_rest ls cs q G nm ns : nrel I nm ns -> present8 rows q G ls nm = true ->
+Lemma ob_rest ls cs q G nm ns : nrel d0 I C nm ns -> present8 rows q G ls nm = true ->
   OB (State (FC ls cs ns) stack (Restore (OUT ls) q)) (P ++ G).
 Proof.
   intros R Row. unfold obligation. cbn [decode doing here callers route checks].
   apply E8. exact (SAt g d0 rows P c gs0 stack give q G ls nm ns (present8_in _ _ _ _ _ Row) R).
 Qed.
 
-Lemma ob_jobsc ls cs js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_jobsc ls cs js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   cj9 d0 (cs ++ map fst ls) (nl nm) G js (fun G2 => present8 rows q G2 ls nm) = true ->
   OB (State (FC ls cs ns) stack (Jobs js [] (Restore (OUT ls) q))) (P ++ G).
 Proof.
@@ -172,15 +172,15 @@ Proof.
     destruct a; cbn [cj9] in Ok; try discriminate.
     + destruct (top_atom d0 (cs ++ map fst ls) (nl nm) G e) as [[t G']|] eqn:A; [|discriminate].
       cbn [route checks]. exists P, G, t, G'. split; [reflexivity|]. split; [reflexivity|].
-      split; [exact (top_atom_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G e t G' W (VN9 nm) A)|].
+      split; [exact (top_atom_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G e t G' W (VN9 nm ns R) A)|].
       intros v _ _. now apply (EJobs g d0 rows P c gs0 stack give ls cs rest q G' nm ns).
     + destruct (top_atom d0 (cs ++ map fst ls) (nl nm) G e) as [[t G1]|] eqn:A; [|discriminate].
       cbn [route checks]. exists P, G, t, G1. split; [reflexivity|]. split; [reflexivity|].
-      split; [exact (top_atom_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G e t G1 W (VN9 nm) A)|].
+      split; [exact (top_atom_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G e t G1 W (VN9 nm ns R) A)|].
       intros v Sv _. apply (EInst g d0 rows P c gs0 stack give ls cs a v rest q G1 nm ns); try assumption. now rewrite Sv.
 Qed.
 
-Lemma ob_inst ls cs a v js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_inst ls cs a v js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   match top_write d0 (cs ++ map fst ls) (nl nm) G a (shape v) with
   | Some G2 => cj9 d0 (cs ++ map fst ls) (nl nm) G2 js (fun G2 => present8 rows q G2 ls nm) | None => false end = true ->
   OB (State (FC ls cs ns) stack (Install a v [] (Jobs js [] (Restore (OUT ls) q)))) (P ++ G).
@@ -189,11 +189,11 @@ Proof.
   rewrite protect_nil, (effc ls cs nm ns R).
   destruct (top_write d0 (cs ++ map fst ls) (nl nm) G a (shape v)) as [G2|] eqn:Wr; [|discriminate].
   cbn [route checks]. exists P, G, G2. split; [reflexivity|]. split; [reflexivity|].
-  split; [exact (top_write_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G a (shape v) G2 W (VN9 nm) Wr)|].
+  split; [exact (top_write_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G a (shape v) G2 W (VN9 nm ns R) Wr)|].
   now apply (EJobs g d0 rows P c gs0 stack give ls cs js q G2 nm ns).
 Qed.
 
-Lemma ob_val ls cs tests js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_val ls cs tests js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   val9 d0 (cs ++ map fst ls) (nl nm) G tests
     (fun G1 => cj9 d0 (cs ++ map fst ls) (nl nm) G1 js (fun G2 => present8 rows q G2 ls nm)) = true ->
   OB (State (FC ls cs ns) stack (Validate tests (Jobs js [] (Restore (OUT ls) q)))) (P ++ G).
@@ -202,14 +202,14 @@ Proof.
   - cbn [decode doing here callers route checks]. cbn [val9] in Ok. now apply (EJobs g d0 rows P c gs0 stack give ls cs js q G nm ns).
   - cbn [val9] in Ok. apply andb_true_iff in Ok as [Mut Ok].
     destruct (top_atom d0 (cs ++ map fst ls) (nl nm) G (CopyInt a)) as [[t G']|] eqn:A; [|discriminate].
-    pose proof (top_atom_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G _ t G' W (VN9 nm) A) as Ty.
+    pose proof (top_atom_sound P c d0 gs0 Inputs Disjoint _ (nl nm) G _ t G' W (VN9 nm ns R) A) as Ty.
     rewrite <- (effc ls cs nm ns R) in Ty.
     assert (Auth : exists p via, authorize I (effective (FC ls cs ns)) (if mut then Change else Read) a = Some (p,via)).
     { destruct mut.
       - destruct (sauth d0 (cs ++ map fst ls) Exclusive a) as [[s ch]|] eqn:Au; [|discriminate].
         destruct (sauth_sound P c d0 gs0 Inputs Disjoint _ Exclusive a s ch W Au) as [Real [V _]].
         rewrite (effc ls cs nm ns R). do 2 eexists.
-        exact (authorize_protect _ _ _ _ _ _ _ Real (nclear_sound P c d0 gs0 Inputs Disjoint Exclusive s (nl nm) V (VN9 nm) Mut)).
+        exact (authorize_protect _ _ _ _ _ _ _ Real (nclear_sound P c d0 gs0 Inputs Disjoint Exclusive s (nl nm) V (VN9 nm ns R) Mut)).
       - destruct Ty as [Allowed _]. unfold atom_allowed, copy_allowed in Allowed.
         destruct (authorize _ _ Read a) as [[p via]|] eqn:Au; [|discriminate]. exists p, via. reflexivity. }
     destruct Auth as [p [via Auth]].
@@ -223,7 +223,7 @@ Proof.
     split; [exact Ty|]. intros v _ _. now apply (EVal g d0 rows P c gs0 stack give ls cs rest js q G' nm ns).
 Qed.
 
-Lemma ob_cap ls cs rest tests js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_cap ls cs rest tests js q G nm ns : wfl d0 (cs ++ map fst ls) -> wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   caps9 d0 cs (map fst ls) (nl nm) G rest (fun cs' =>
     val9 d0 (cs' ++ map fst ls) (nl nm) G tests
       (fun G1 => cj9 d0 (cs' ++ map fst ls) (nl nm) G1 js (fun G2 => present8 rows q G2 ls nm))) = true ->
@@ -238,7 +238,7 @@ Proof.
     pose proof (sauth_owner _ _ _ _ _ _ Au) as ->.
     destruct (sauth_sound P c d0 gs0 Inputs Disjoint _ m _ _ ch W Au) as [Real [V Same]].
     pose proof (authorize_protect _ _ _ _ _ _ _ Real
-      (nclear_sound P c d0 gs0 Inputs Disjoint m (Loc p) (nl nm) V (VN9 nm) Nc)) as Real'.
+      (nclear_sound P c d0 gs0 Inputs Disjoint m (Loc p) (nl nm) V (VN9 nm ns R) Nc)) as Real'.
     change (decode g (State (FC ls cs ns) stack (Capture ((m,p) :: rest) (Validate tests (Jobs js [] (Restore (OUT ls) q))))))
       with (match authorize I (effective (FC ls cs ns)) (borrow_intent m) (Owner p) with
             | None => Bad
@@ -255,7 +255,7 @@ Proof.
     cbn [app wfl]. split; [exact V|]. split; [constructor; [exact V|constructor]|]. split; [exact Same|exact W].
 Qed.
 
-Lemma ob_clo pc G ls nm ns caps b us q : wfl d0 (map fst ls) -> nrel I nm ns ->
+Lemma ob_clo pc G ls nm ns caps b us q : wfl d0 (map fst ls) -> nrel d0 I C nm ns ->
   code g pc = Some (WithClosure caps b us q) -> clo_ok d0 rows ls nm G caps b us q = true ->
   OB (State (frame8 d0 P c gs0 ls [] ns) stack (CallGraph.At pc)) (P ++ G).
 Proof.

@@ -7,6 +7,7 @@ proof credit. Template-built rows and census-only tests remain separate.
 """
 import argparse
 import concurrent.futures
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -121,17 +122,41 @@ if __name__ == "__main__":
     if not rows or opt.batch_size < 1 or len({r[0] for r in rows}) != len(rows):
         raise ValueError("empty or duplicated pin selection")
     print(f"Selected {len(rows)} full-source pins", flush=True)
+    completed = []
+    pending = []
+
+    def report(label, group):
+        # A source digest makes retry evidence unambiguous when upstream
+        # inserts/reorders pins. Status-3 rows still have no graph/proof.
+        for name, src, want, *_ in group:
+            digest = hashlib.sha256(src.encode()).hexdigest()
+            print(f"{label} {name} {want} {digest}", flush=True)
+
     def bounded(group):
         try:
             with tempfile.TemporaryDirectory() as work:
                 os.chdir(work)
                 replay(compiler, group, opt.jobs)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-            if len(group) == 1 or (isinstance(e, subprocess.CalledProcessError) and e.returncode != -9):
+            if isinstance(e, subprocess.CalledProcessError) and e.returncode != -9:
                 raise
+            if len(group) == 1:
+                # Do not turn a resource exhaustion into a passing test.
+                # Keep checking other independent pins, then exit nonzero.
+                pending.extend(group)
+                report("PIN_PENDING_RESOURCE", group)
+                return
             print("Resource limit: retrying the same pins in smaller batches", flush=True)
             half = len(group) // 2
             bounded(group[:half])
             bounded(group[half:])
+        else:
+            completed.extend(group)
+            report("PIN_VERIFIED", group)
+
     for i in range(0, len(rows), opt.batch_size):
         bounded(rows[i:i+opt.batch_size])
+    print(f"Completed {len(completed)}/{len(rows)} pins; {len(pending)} resource-limited",
+          flush=True)
+    if pending:
+        sys.exit(1)
