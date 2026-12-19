@@ -387,3 +387,28 @@ fn batch_thirtyseven_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// Three view rules (oc_leaf.forwarded, oc_view.beside, oc_view.slice_name):
+/// - forwarding a trusted library view from an indexed parameter place
+///   (`self.files[i].items.get(e)`) returns a view of the enclosing parameter;
+/// - a `str`-returning call may borrow a temporary whose type carries no
+///   view and owns no storage (`!can_lend`), such as a copy enum/integer;
+///   a temporary owning storage (`String`) is still refused;
+/// - slicing `s.as_str()[lo..hi]` with computed bounds unwraps `StringAsStr`
+///   to watch `s` while the bounds run.
+#[test]
+fn batch_thirtyeight_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b38_t_forward_indexed_arena", "struct Item { name: String }\nstruct File { items: Arena[Item] }\nstruct S { files: List[File] }\nimpl S { fn f(self, file: usize, id: Id[Item]) -> ref Item { self.files[file].items.get(id) } }\nfn main() {}\n", "true", "valid", true),
+        ("b38_t_forward_indexed_move_index", "struct Item { name: String }\nstruct File { items: Arena[Item] }\nstruct S { files: List[File] }\nfn consume(take x: String) -> usize { x.len() }\nimpl S { fn f(self, take k: String, id: Id[Item]) -> ref Item { self.files[consume(take k)].items.get(id) } }\nfn main() {}\n", "true", "valid", true),
+        ("b38_t_str_call_plain_temp", "copy enum Kind { A, B }\nfn label(k: Kind) -> str { match k { .A => \"a\", .B => \"b\" } }\nstruct S { k: Kind }\nimpl S { fn f(self) -> usize { const s = label(self.k); s.len() } }\nfn main() { const s = S { k: Kind.A }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b38_r_str_call_owned_temp", "fn view(s: String) -> str { s.as_str() }\nfn mk() -> String { \"hi\".to_string() }\nstruct S { n: i64 }\nimpl S { fn f(self) -> usize { const s = view(mk()); s.len() } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "refused", "refused", false),
+        ("b38_t_slice_as_str_computed_bounds", "struct S { name: String }\nimpl S { fn f(self, k: usize) -> usize { const sub = self.name.as_str()[k..self.name.len()]; sub.len() } }\nfn main() { const s = S { name: \"abc\".to_string() }; println(\"{s.f(1)}\") }\n", "true", "valid", true),
+        ("b38_f_slice_as_str_mutated_while_live", "struct S { name: String }\nimpl S { fn f(self, k: usize) -> usize { var x = \"abc\".to_string(); const sub = x.as_str()[k..x.len()]; x.push_str(\"d\"); sub.len() } }\nfn main() { const s = S { name: \"a\".to_string() }; println(\"{s.f(1)}\") }\n", "false", "rejected", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}

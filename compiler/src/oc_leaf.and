@@ -5,7 +5,7 @@
 
 import self.body.{Body}
 import self.types.{Ty}
-import self.ir.{Expr, CallArg, Stmt}
+import self.ir.{Place, Expr, CallArg, Stmt}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
 import self.og_types.{shape, signature, param_shape}
@@ -17,7 +17,7 @@ import self.oc_mir.{Rv, Dest, Op, Callee, Arg, held_of}
 import self.oc_build.{Cx, add, stand, release_to, read_through, temp, owner, stmt, deliver}
 import self.oc_view.{touch}
 import self.oc_args.{Consumer, arguments}
-import self.oc_index.{is_indexed}
+import self.oc_index.{is_indexed, indexed_prefix}
 import self.oc_match.{shared_access}
 
 /// Whether hold `h` holds a view declared as a collapsed leaf.
@@ -89,11 +89,9 @@ pub fn forwarded(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         Some(p) => p,
         None => return Ok(None),
     }
-    if is_indexed(b, p) {
-        return Ok(None)
-    }
-    const (n, fs) = match shared_access(g, src, b, mut cx, p)? {
-        (.Via(n, fs), _) => (n, clone_path(fs)),
+    const pre = if is_indexed(b, p) { indexed_prefix(b, p) } else { p }
+    const (n, fs) = match shared_access(g, src, b, mut cx, pre)? {
+        (.Via(n, fs), _) => if held_of(n) is None { (n, clone_path(fs)) } else { return Ok(None) },
         _ => return Ok(None),
     }
     const own = signature(g, src, cx.i)?

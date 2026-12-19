@@ -27,7 +27,7 @@ import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
 import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner, release_to, deliver}
 import self.oc_leaf.{leaf_view, forwarded}
 import self.oc_still.{still_call}
-import self.oc_args.{Pend, hold, scoped_param}
+import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
@@ -203,7 +203,7 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     // `ref` to a value that does: it cannot be inside the temporary.
     if rv is .Call(_, args) {
         for k in 0..args.len() {
-            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, b, e, k) {
+            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, src, b, e, k) {
                 // Literal storage lasts for the function, not the statement.
                 const lit = cx.lit
                 if lit is Some(t) && t == q.slot {
@@ -253,20 +253,22 @@ pub fn end_view(mut cx: Cx, u: usize) -> Result[(), String] {
     if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
 }
 
-/// Whether argument `k` of call `e` cannot hold what its `ref` result
-/// views: the argument owns no storage, and the referent does.
-fn beside(g: Globals, b: Body, e: Id[Expr], k: usize) -> bool {
+/// Whether argument `k` of call `e` cannot hold what its view result
+/// views: the argument owns no storage and carries no view, while the
+/// result views storage (`str` or `ref` to a type that owns storage).
+fn beside(g: Globals, src: Sources, b: Body, e: Id[Expr], k: usize) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Call(f, _) => {
             ref sig = g.sigs[f as usize]
-            if sig.ret is .Ref(r) {
-                if k < sig.params.len() {
-                    // A slice need not own storage to expose the temporary
-                    // backing it. The returned reference could point there.
-                    const t = sig.params[k].ty
-                    return !(t is .Str || t is .Slice(_)) && !g.can_lend(t) && g.can_lend(g.tables.refs[r as usize].0)
-                }
+            const needs_storage = match sig.ret {
+                .Str => true,
+                .Ref(r) => g.can_lend(g.tables.refs[r as usize].0),
+                _ => false,
+            }
+            if needs_storage && k < sig.params.len() {
+                const t = sig.params[k].ty
+                return !(t is .Str || t is .Slice(_)) && !g.is_scoped_in(src, t) && !g.bw_scoped(src, t) && !g.can_lend(t)
             }
             false
         },
@@ -594,14 +596,15 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     if frozen_field(g, src, b, cx, base) {
         return frozen_slice(g, src, b, mut cx, u, base, lo, hi)
     }
-    const p = match place_in(b, base) {
+    const target = viewed(b, base)
+    const p = match place_in(b, target) {
         Some(p) => p,
         None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
     }
     if !literal_indices(b, p) {
         return Err("oc: a name for a slice with computed indices in its base (not yet)".to_string())
     }
-    const o = of_place(g, src, b, mut cx, base)?
+    const o = of_place(g, src, b, mut cx, target)?
     outlives(cx, u, o)?
     if o is .Place(a) {
         const before = cx.open.len()

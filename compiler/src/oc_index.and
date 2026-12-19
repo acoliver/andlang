@@ -40,6 +40,21 @@ fn through_ref(b: Body, p: Place) -> bool {
 /// first element step is of, and the type of `p`. Evaluates each index,
 /// left to right. `shared`: `p` is only read, so a pattern binding's part
 /// may be the list.
+/// The field-only prefix of indexed place `p` before its first element
+/// step (without evaluating any index expression).
+pub fn indexed_prefix(b: Body, p: Place) -> Place {
+    const lead = through_ref(b, p)
+    var k = 0
+    while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
+        k += 1
+    }
+    var pre = Place { root: root_of(p.root), path: List.new() }
+    for j in 0..k {
+        pre.path.push(step_of(p.path[j]))
+    }
+    pre
+}
+
 pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Ty), String] {
     const lead = through_ref(b, p)
     var k = 0
