@@ -4,10 +4,25 @@ From Core0 Require Import Syntax Memory Typing Core2 Core2Typing CallGraph
 From Core0 Require Core1 Core1Typing Core1Soundness Core2Soundness Effects Live Origins Soundness.
 Import ListNotations Core1 Core2.
 
-(* A frame's private names: shared named views over its own locals, the
-   path suffix of each view, and the exclusive writers. Places are local,
-   so a row does not depend on the caller. *)
-Definition snm := (Origins.env * list (nat * path) * list Live.writer)%type.
+(* A name's symbolic origin: a loan of a source, a local place or a part
+   of a parameter (GraphForward.src), so that a name may view a place it
+   reaches through a grant. Sources are symbolic, so a row still does not
+   depend on the caller. *)
+Inductive sorigin := SScalar | SLoan (s : src).
+Definition senv := list (nat * sorigin).
+Fixpoint slookup (n : nat) (E : senv) :=
+  match E with [] => None | (k,o) :: rest => if Nat.eqb n k then Some o else slookup n rest end.
+Definition sforget (n : nat) (E : senv) := filter (fun b => negb (Nat.eqb n (fst b))) E.
+Fixpoint sinsert n o (E : senv) : senv :=
+  match E with
+  | [] => [(n,o)]
+  | (k,v) :: rest => if n <? k then (n,o) :: E else (k,v) :: sinsert n o rest
+  end.
+Definition senv_bind n o E := sinsert n o (sforget n E).
+
+(* A frame's private names: shared named views, the path suffix of each
+   view, and the exclusive writers over its own locals. *)
+Definition snm := (senv * list (nat * path) * list Live.writer)%type.
 Definition sact (nm : snm) := fst (fst nm).
 Definition ssx (nm : snm) := snd (fst nm).
 Definition sws (nm : snm) := snd nm.
@@ -30,127 +45,222 @@ Proof.
   apply sfx_del. now apply Nat.eqb_neq.
 Qed.
 
-Definition rorigin I (o : Origins.origin) :=
-  match o with Origins.Loan q => Origins.Loan (local I q) | Origins.Scalar => Origins.Scalar end.
-Definition renv I (E : Origins.env) : Origins.env := map (fun b => (fst b, rorigin I (snd b))) E.
+Definition rorigin I C (o : sorigin) :=
+  match o with SLoan s => Origins.Loan (rplace I C s) | SScalar => Origins.Scalar end.
+Definition renv I C (E : senv) : Origins.env := map (fun b => (fst b, rorigin I C (snd b))) E.
 
-Lemma renv_forget I n E : renv I (Origins.forget n E) = Origins.forget n (renv I E).
+Lemma renv_forget I C n E : renv I C (sforget n E) = Origins.forget n (renv I C E).
 Proof.
-  unfold renv, Origins.forget. induction E as [|[k o] E IH]; [reflexivity|]. cbn [filter map fst snd].
+  unfold renv, sforget, Origins.forget. induction E as [|[k o] E IH]; [reflexivity|]. cbn [filter map fst snd].
   destruct (negb (n =? k)); cbn [map fst snd]; now rewrite IH.
 Qed.
-Lemma renv_insert I n o E : renv I (Origins.insert n o E) = Origins.insert n (rorigin I o) (renv I E).
+Lemma renv_insert I C n o E : renv I C (sinsert n o E) = Origins.insert n (rorigin I C o) (renv I C E).
 Proof.
-  unfold renv. induction E as [|[k v] E IH]; [reflexivity|]. cbn [Origins.insert map fst snd].
+  unfold renv. induction E as [|[k v] E IH]; [reflexivity|]. cbn [sinsert Origins.insert map fst snd].
   destruct (n <? k); cbn [map fst snd]; [reflexivity|]. now rewrite IH.
 Qed.
-Lemma renv_bind I n o E : renv I (Origins.bind n o E) = Origins.bind n (rorigin I o) (renv I E).
-Proof. unfold Origins.bind. now rewrite renv_insert, renv_forget. Qed.
-Lemma renv_lookup I n E : Origins.lookup n (renv I E) = option_map (rorigin I) (Origins.lookup n E).
+Lemma renv_bind I C n o E : renv I C (senv_bind n o E) = Origins.bind n (rorigin I C o) (renv I C E).
+Proof. unfold senv_bind, Origins.bind. now rewrite renv_insert, renv_forget. Qed.
+Lemma renv_lookup I C n E : Origins.lookup n (renv I C E) = option_map (rorigin I C) (slookup n E).
 Proof.
-  unfold renv. induction E as [|[k v] E IH]; [reflexivity|]. cbn [Origins.lookup map fst snd].
+  unfold renv. induction E as [|[k v] E IH]; [reflexivity|]. cbn [slookup Origins.lookup map fst snd].
   destruct (n =? k); [reflexivity|exact IH].
 Qed.
-Lemma lookup_forget_other E n k : k <> n -> Origins.lookup k (Origins.forget n E) = Origins.lookup k E.
+Lemma slookup_forget_other E n k : k <> n -> slookup k (sforget n E) = slookup k E.
 Proof.
-  intro Ne. unfold Origins.forget. induction E as [|[j v] E IH]; [reflexivity|]. cbn [filter fst].
-  destruct (n =? j) eqn:N; cbn [negb Origins.lookup].
+  intro Ne. unfold sforget. induction E as [|[j v] E IH]; [reflexivity|]. cbn [filter fst].
+  destruct (n =? j) eqn:N; cbn [negb slookup].
   - apply Nat.eqb_eq in N. subst j. rewrite (proj2 (Nat.eqb_neq k n) Ne). exact IH.
   - destruct (k =? j); [reflexivity|exact IH].
 Qed.
-Lemma lookup_bind E n o k :
-  Origins.lookup k (Origins.bind n o E) = if k =? n then Some o else Origins.lookup k E.
+Lemma slookup_forget E k n o : slookup k (sforget n E) = Some o -> k <> n /\ slookup k E = Some o.
 Proof.
-  unfold Origins.bind. rewrite Origins.lookup_insert by apply Origins.absent. cbn [Origins.lookup].
-  destruct (k =? n) eqn:K; [reflexivity|]. apply lookup_forget_other. now apply Nat.eqb_neq.
+  intro H. destruct (Nat.eq_dec k n) as [->|Ne].
+  - exfalso. unfold sforget in H. induction E as [|[j v] E IH]; [discriminate|].
+    cbn [filter fst] in H. destruct (n =? j) eqn:N; cbn [negb slookup] in H; [exact (IH H)|].
+    rewrite N in H. exact (IH H).
+  - split; [exact Ne|]. now rewrite <- (slookup_forget_other E n k Ne).
+Qed.
+Lemma slookup_insert n o E k : ~ In n (map fst E) -> slookup k (sinsert n o E) = slookup k ((n,o) :: E).
+Proof.
+  induction E as [|[j v] E IH]; intro Fresh; [reflexivity|].
+  cbn [map fst In] in Fresh. cbn [sinsert]. destruct (n <? j); [reflexivity|].
+  cbn [slookup]. rewrite IH by tauto. cbn [slookup].
+  destruct (k =? j) eqn:A, (k =? n) eqn:B; try reflexivity.
+  apply Nat.eqb_eq in A. apply Nat.eqb_eq in B. subst. tauto.
+Qed.
+Lemma sforget_absent n E : ~ In n (map fst (sforget n E)).
+Proof.
+  intro H. apply in_map_iff in H as [[k v] [Eq K]]. unfold sforget in K.
+  apply filter_In in K as [_ B]. cbn in *. subst. now rewrite Nat.eqb_refl in B.
+Qed.
+Lemma slookup_bind E n o k : slookup k (senv_bind n o E) = if k =? n then Some o else slookup k E.
+Proof.
+  unfold senv_bind. rewrite slookup_insert by apply sforget_absent. cbn [slookup].
+  destruct (k =? n) eqn:K; [reflexivity|]. apply slookup_forget_other. now apply Nat.eqb_neq.
+Qed.
+Lemma slookup_in k E o : slookup k E = Some o -> In (k,o) E.
+Proof.
+  induction E as [|[j v] E IH]; [discriminate|]. cbn [slookup In].
+  destruct (k =? j) eqn:K; [|intro L; right; exact (IH L)].
+  intro L. injection L as <-. apply Nat.eqb_eq in K. subst. now left.
+Qed.
+Lemma in_sinsert b n o E : In b (sinsert n o E) -> b = (n,o) \/ In b E.
+Proof.
+  induction E as [|[k v] E IH]; cbn [sinsert]; intro H.
+  - destruct H as [<-|[]]. now left.
+  - destruct (n <? k).
+    + destruct H as [<-|H]; [now left|now right].
+    + destruct H as [<-|H]; [right; now left|].
+      destruct (IH H) as [->|H']; [now left|right; now right].
+Qed.
+Lemma in_senv_bind b n o E : In b (senv_bind n o E) -> b = (n,o) \/ In b E.
+Proof.
+  unfold senv_bind. intro H. destruct (in_sinsert _ _ _ _ H) as [->|H']; [now left|right].
+  unfold sforget in H'. now apply filter_In in H' as [H' _].
+Qed.
+Lemma in_sforget b n E : In b (sforget n E) -> In b E.
+Proof. unfold sforget. intro H. now apply filter_In in H as [H _]. Qed.
+
+(* The protections a frame's names add to its scope. *)
+Definition nlocks (E : senv) (ws : list Live.writer) : list (mode * src) :=
+  flat_map (fun b => match snd b with SLoan s => [(Shared, s)] | SScalar => [] end) E
+  ++ map (fun w => (Exclusive, Loc (Live.root w))) ws.
+Definition nl (nm : snm) := nlocks (sact nm) (sws nm).
+
+(* Every lock is valid when every shared one is: the writers are local. *)
+Lemma nlocks_sub d0 E E' ws ws' :
+  (forall b, In b E' -> In b E \/ forall s, snd b = SLoan s -> valid d0 (Shared,s) = true) ->
+  Forall (fun y => valid d0 y = true) (nlocks E ws) -> Forall (fun y => valid d0 y = true) (nlocks E' ws').
+Proof.
+  intros Sub V. apply Forall_forall. intros y In. unfold nlocks in In. apply in_app_or in In as [In|In].
+  - apply in_flat_map in In as [b [Inb Iny]]. destruct (Sub b Inb) as [Old|New].
+    + apply (proj1 (Forall_forall _ _) V). unfold nlocks. apply in_or_app. left.
+      apply in_flat_map. now exists b.
+    + destruct (snd b) as [|s0] eqn:Sb; [destruct Iny|]. destruct Iny as [<-|[]]. exact (New s0 eq_refl).
+  - apply in_map_iff in In as [w [<- _]]. reflexivity.
+Qed.
+
+Lemma nlocks_loan d0 E ws k s : Forall (fun y => valid d0 y = true) (nlocks E ws) ->
+  In (k, SLoan s) E -> valid d0 (Shared,s) = true.
+Proof.
+  intros V In. apply (proj1 (Forall_forall _ _) V). unfold nlocks. apply in_or_app. left.
+  apply in_flat_map. exists (k, SLoan s). split; [exact In|now left].
 Qed.
 
 (* Real names agree with symbolic ones: the same environment after
-   rebasing its local places, the same writers, and the same suffix for
-   every name that holds a loan. Stale suffixes are irrelevant. *)
-Definition nrel I (nm : snm) (ns : Live.names) :=
-  Live.active ns = renv I (sact nm) /\ Live.writers ns = sws nm /\
-  forall k q, Origins.lookup k (sact nm) = Some (Origins.Loan q) -> Live.suffix ns k = sfx (ssx nm) k.
+   resolving each source in the callee scope C (a local is rebased, a
+   parameter's part is its grant's target), the same writers, the same
+   suffix for every name that holds a loan, and every name lock is valid
+   for d0. Stale suffixes are irrelevant. *)
+Definition nrel d0 I C (nm : snm) (ns : Live.names) :=
+  Live.active ns = renv I C (sact nm) /\ Live.writers ns = sws nm /\
+  (forall k s, slookup k (sact nm) = Some (SLoan s) -> Live.suffix ns k = sfx (ssx nm) k) /\
+  Forall (fun y => valid d0 y = true) (nl nm).
 
-Lemma nrel_empty I : nrel I no_names Live.empty.
-Proof. split; [reflexivity|]. split; [reflexivity|]. intros k q H. discriminate. Qed.
+Lemma nrel_valid d0 I C nm ns : nrel d0 I C nm ns -> Forall (fun y => valid d0 y = true) (nl nm).
+Proof. intros [_ [_ [_ V]]]. exact V. Qed.
 
-Definition sbind (nm : snm) n q fs : snm :=
-  (Origins.bind n (Origins.Loan q) (sact nm), sput n fs (ssx nm), sws nm).
-Lemma nrel_bind I nm ns n q fs : nrel I nm ns -> nrel I (sbind nm n q fs) (Live.bind ns n (local I q) fs).
+Lemma nrel_empty d0 I C : nrel d0 I C no_names Live.empty.
+Proof. split; [reflexivity|]. split; [reflexivity|]. split; [intros k q H; discriminate|constructor]. Qed.
+
+Definition sbind (nm : snm) n s fs : snm :=
+  (senv_bind n (SLoan s) (sact nm), sput n fs (ssx nm), sws nm).
+Lemma nrel_bind d0 I C nm ns n s fs : valid d0 (Shared,s) = true -> nrel d0 I C nm ns ->
+  nrel d0 I C (sbind nm n s fs) (Live.bind ns n (rplace I C s) fs).
 Proof.
-  intros [A [W S]]. split; [|split].
+  intros Vs [A [W [S V]]]. split; [|split; [|split]].
   - cbn [Live.bind Live.active sbind sact fst]. rewrite A, renv_bind. reflexivity.
   - exact W.
   - intros k q' L. cbn [Live.bind Live.suffix sbind ssx sact fst snd] in *. rewrite sfx_put.
-    rewrite lookup_bind in L. destruct (k =? n) eqn:K; [reflexivity|]. exact (S k q' L).
+    rewrite slookup_bind in L. destruct (k =? n) eqn:K; [reflexivity|]. exact (S k q' L).
+  - refine (nlocks_sub d0 (sact nm) _ (sws nm) _ _ V). intros b In. destruct (in_senv_bind _ _ _ _ In) as [->|Old].
+    + right. intros s' E'. cbn [snd] in E'. injection E' as <-. exact Vs.
+    + now left.
 Qed.
 
 Definition schange (nm : snm) (a : Origins.op) : option snm :=
   match a with
   | Origins.AssignView dst src =>
-      match Origins.lookup src (sact nm) with
-      | Some o => Some (Origins.bind dst o (sact nm), sput dst (sfx (ssx nm) src) (ssx nm), sws nm)
+      match slookup src (sact nm) with
+      | Some o => Some (senv_bind dst o (sact nm), sput dst (sfx (ssx nm) src) (ssx nm), sws nm)
       | None => None
       end
-  | Origins.Last n => Some (Origins.forget n (sact nm), sdel n (ssx nm), sws nm)
+  | Origins.Last n => Some (sforget n (sact nm), sdel n (ssx nm), sws nm)
   | _ => None
   end.
-Lemma nrel_change I nm ns a nm' : nrel I nm ns -> schange nm a = Some nm' ->
-  exists ns', Live.change ns a = Some ns' /\ nrel I nm' ns'.
+Lemma nrel_change d0 I C nm ns a nm' : nrel d0 I C nm ns -> schange nm a = Some nm' ->
+  exists ns', Live.change ns a = Some ns' /\ nrel d0 I C nm' ns'.
 Proof.
-  intros [A [W S]] Ch. unfold Live.change. rewrite A.
+  intros [A [W [S V]]] Ch. unfold Live.change. rewrite A.
   destruct a as [n o|dst src|n|n|p| |]; cbn [schange] in Ch; try discriminate; cbn [Origins.transfer].
-  - rewrite renv_lookup. destruct (Origins.lookup src (sact nm)) as [o|] eqn:Src; [|discriminate].
-    injection Ch as <-. cbn [option_map]. eexists. split; [reflexivity|]. split; [|split].
+  - rewrite renv_lookup. destruct (slookup src (sact nm)) as [o|] eqn:Src; [|discriminate].
+    injection Ch as <-. cbn [option_map]. eexists. split; [reflexivity|]. split; [|split; [|split]].
     + cbn [Live.active sact fst]. now rewrite renv_bind.
     + exact W.
     + intros k q L. cbn [Live.suffix ssx sact fst snd] in *. rewrite sfx_put.
-      rewrite lookup_bind in L. destruct (k =? dst) eqn:K.
+      rewrite slookup_bind in L. destruct (k =? dst) eqn:K.
       * injection L as ->. exact (S src q Src).
       * exact (S k q L).
-  - injection Ch as <-. eexists. split; [reflexivity|]. split; [|split].
+    + refine (nlocks_sub d0 (sact nm) _ (sws nm) _ _ V). intros b In.
+      destruct (in_senv_bind _ _ _ _ In) as [->|Old]; [|now left].
+      right. intros s' E'. cbn [snd] in E'. subst o. exact (nlocks_loan _ _ _ _ _ V (slookup_in _ _ _ Src)).
+  - injection Ch as <-. eexists. split; [reflexivity|]. split; [|split; [|split]].
     + cbn [Live.active sact fst]. now rewrite renv_forget.
     + exact W.
     + intros k q L. cbn [Live.suffix ssx sact fst snd] in *.
-      destruct (Origins.lookup_forget _ _ _ _ L) as [Ne L0]. rewrite sfx_del by exact Ne. exact (S k q L0).
+      destruct (slookup_forget _ _ _ _ L) as [Ne L0]. rewrite sfx_del by exact Ne. exact (S k q L0).
+    + refine (nlocks_sub d0 (sact nm) _ (sws nm) _ _ V). intros b In. left. exact (in_sforget _ _ _ In).
 Qed.
 
 Definition swriters (nm : snm) ws : snm := (sact nm, ssx nm, ws).
-Lemma nrel_writers I nm ns ws : nrel I nm ns -> nrel I (swriters nm ws) (Live.replace ns ws).
-Proof. intros [A [W S]]. split; [exact A|]. split; [reflexivity|exact S]. Qed.
+Lemma nrel_writers d0 I C nm ns ws : nrel d0 I C nm ns -> nrel d0 I C (swriters nm ws) (Live.replace ns ws).
+Proof.
+  intros [A [W [S V]]]. split; [exact A|]. split; [reflexivity|]. split; [exact S|].
+  refine (nlocks_sub d0 (sact nm) _ (sws nm) _ _ V). intros b In. now left.
+Qed.
 
-(* The atom a named shared view reads. *)
+(* The locks of the names with other writers are valid too. *)
+Lemma nrel_others d0 I C nm ns ws : nrel d0 I C nm ns ->
+  Forall (fun y => valid d0 y = true) (nlocks (sact nm) ws).
+Proof. intro R. exact (nrel_valid _ _ _ _ _ (nrel_writers d0 I C nm ns ws R)). Qed.
+
+(* The atom a named shared view of a local reads. *)
 Definition snamed (nm : snm) n :=
-  match Origins.lookup n (sact nm) with
-  | Some (Origins.Loan q) => Some (CopyInt (Owner (fst q, snd q ++ sfx (ssx nm) n)))
+  match slookup n (sact nm) with
+  | Some (SLoan (Loc q)) => Some (CopyInt (Owner (fst q, snd q ++ sfx (ssx nm) n)))
   | _ => None
   end.
-Lemma named_rel I X regs nm ns n : nrel I nm ns ->
-  named (CallGraph.Frame I X regs ns) n = snamed nm n.
+Lemma named_rel d0 I C X regs nm ns n e : nrel d0 I C nm ns -> snamed nm n = Some e ->
+  named (CallGraph.Frame I X regs ns) n = Some e.
 Proof.
-  intros [A [_ S]]. unfold named, Live.selected, snamed. cbn [names_of layout_of]. rewrite A, renv_lookup.
-  destruct (Origins.lookup n (sact nm)) as [[|[x fs]]|] eqn:L; try reflexivity. cbn [option_map rorigin local fst snd].
-  rewrite (S n (x,fs) L). replace (bottom I <=? bottom I + x) with true by (symmetry; apply Nat.leb_le; lia).
+  intros [A [_ [S _]]] Sn. unfold named, Live.selected, snamed in *. cbn [names_of layout_of]. rewrite A, renv_lookup.
+  destruct (slookup n (sact nm)) as [[|[[x fs]|k fs]]|] eqn:L; try discriminate.
+  injection Sn as <-. cbn [option_map rorigin rplace local fst snd].
+  rewrite (S n (Loc (x,fs)) L). replace (bottom I <=? bottom I + x) with true by (symmetry; apply Nat.leb_le; lia).
   now replace (bottom I + x - bottom I) with x by lia.
 Qed.
 
-(* The protections a frame's names add to its scope. *)
-Definition nlocks (E : Origins.env) (ws : list Live.writer) : list (mode * src) :=
-  flat_map (fun b => match snd b with Origins.Loan q => [(Shared, Loc q)] | Origins.Scalar => [] end) E
-  ++ map (fun w => (Exclusive, Loc (Live.root w))) ws.
-Definition nl (nm : snm) := nlocks (sact nm) (sws nm).
-
-Lemma nlocks_valid d0 E ws : Forall (fun y => valid d0 y = true) (nlocks E ws).
+(* The place a name selects: its source's place, extended by its suffix. *)
+Lemma selected_rel d0 I C nm ns n s : nrel d0 I C nm ns -> slookup n (sact nm) = Some (SLoan s) ->
+  Live.selected ns n = Some (subplace (rplace I C s) (sfx (ssx nm) n)).
 Proof.
-  apply Forall_forall. intros [m s] In. unfold nlocks in In. apply in_app_or in In as [In|In].
-  - apply in_flat_map in In as [[k [|q]] [_ In]]; cbn in In; [contradiction|].
-    destruct In as [E'|[]]. injection E' as <- <-. reflexivity.
-  - apply in_map_iff in In as [w [E' _]]. injection E' as <- <-. reflexivity.
+  intros [A [_ [S _]]] L. unfold Live.selected. rewrite A, renv_lookup, L. cbn [option_map rorigin].
+  rewrite (S n s L). destruct (rplace I C s) as [x p]. reflexivity.
 Qed.
 
-Lemma locks_real I C E : Live.locks (renv I E) =
-  realL I C (flat_map (fun b => match snd b with Origins.Loan q => [(Shared, Loc q)] | Origins.Scalar => [] end) E).
+Lemma valid_sext d0 m s fs : valid d0 (m, sext s fs) = valid d0 (m, s).
+Proof. now destruct s. Qed.
+
+(* The name's source holds a valid lock. *)
+Lemma nrel_source d0 I C nm ns n s : nrel d0 I C nm ns -> slookup n (sact nm) = Some (SLoan s) ->
+  valid d0 (Shared,s) = true.
+Proof.
+  intros R L. exact (nlocks_loan _ _ _ _ _ (nrel_valid _ _ _ _ _ R) (slookup_in _ _ _ L)).
+Qed.
+
+Lemma locks_real I C E : Live.locks (renv I C E) =
+  realL I C (flat_map (fun b => match snd b with SLoan s => [(Shared, s)] | SScalar => [] end) E).
 Proof.
   unfold renv. induction E as [|[k [|q]] E IH]; cbn; [reflexivity|exact IH|]. now rewrite IH.
 Qed.
@@ -158,30 +268,30 @@ Qed.
 Lemma realL_app I C A B : realL I C (A ++ B) = realL I C A ++ realL I C B.
 Proof. unfold realL. apply map_app. Qed.
 
-Lemma names_locks I C E ws : Live.locks (renv I E) ++ writer_locks I ws = realL I C (nlocks E ws).
+Lemma names_locks I C E ws : Live.locks (renv I C E) ++ writer_locks I ws = realL I C (nlocks E ws).
 Proof.
   unfold nlocks. rewrite realL_app, (locks_real I C). f_equal. unfold writer_locks, realL. rewrite map_map. reflexivity.
 Qed.
 
-Lemma guarding_rel I C X0 X regs nm ns others : nrel I nm ns ->
+Lemma guarding_rel d0 I C X0 X regs nm ns others : nrel d0 I C nm ns ->
   guarding (CallGraph.Frame I X0 regs ns) X others = protect X (realL I C (nlocks (sact nm) others)).
 Proof.
   intros [A _]. apply scope_ext; [reflexivity|]. unfold guarding. cbn [protect pending names_of layout_of].
   rewrite A, app_assoc. f_equal. apply (names_locks I C).
 Qed.
 
-Lemma effective_rel I C X regs nm ns : nrel I nm ns ->
+Lemma effective_rel d0 I C X regs nm ns : nrel d0 I C nm ns ->
   effective (CallGraph.Frame I X regs ns) = protect X (realL I C (nl nm)).
 Proof.
   intro R. unfold effective, guarded. pose proof R as [_ [W _]]. cbn [names_of current]. rewrite W.
-  exact (guarding_rel I C X X regs nm ns (sws nm) R).
+  exact (guarding_rel d0 I C X X regs nm ns (sws nm) R).
 Qed.
 
-Lemma guarded_rel I C X0 Y regs nm ns : nrel I nm ns ->
+Lemma guarded_rel d0 I C X0 Y regs nm ns : nrel d0 I C nm ns ->
   guarded (CallGraph.Frame I X0 regs ns) Y = protect Y (realL I C (nl nm)).
 Proof.
   intro R. unfold guarded. pose proof R as [_ [W _]]. cbn [names_of]. rewrite W.
-  exact (guarding_rel I C X0 Y regs nm ns (sws nm) R).
+  exact (guarding_rel d0 I C X0 Y regs nm ns (sws nm) R).
 Qed.
 
 (* Adding protections: reads and writes stay typed when their place is
@@ -412,8 +522,21 @@ Fixpoint jobs8 d0 (ls : list level) (free : bool) (js : list job) (nm : snm) (G 
           if free then false else
           match sauth d0 ls Shared (Owner p) with
           | Some _ => nclear Shared (Loc p) (nl nm) && place_readyb G p &&
-              place_readyb G (fst p, snd p ++ fs) && jobs8 d0 ls free rest (sbind nm n p fs) G K
+              place_readyb G (fst p, snd p ++ fs) && jobs8 d0 ls free rest (sbind nm n (Loc p) fs) G K
           | None => false
+          end
+      | WatchAt n a fs =>
+          if free then false else
+          match sauth d0 ls Shared a with
+          | Some (s,_) => nclear Shared s (nl nm) && src_ready d0 G s &&
+              src_ready d0 G (sext s fs) && jobs8 d0 ls free rest (sbind nm n s fs) G K
+          | None => false
+          end
+      | TouchAt n =>
+          if free then false else
+          match slookup n (sact nm) with
+          | Some (SLoan s) => src_ready d0 G (sext s (sfx (ssx nm) n)) && jobs8 d0 ls free rest nm G K
+          | _ => false
           end
       | WatchMut n p fs =>
           if free then false else
@@ -445,16 +568,16 @@ Proof.
 Qed.
 
 (* Decidable equality of symbolic names, for exact table rows. *)
-Definition origin_eqb (a b : Origins.origin) :=
+Definition origin_eqb (a b : sorigin) :=
   match a, b with
-  | Origins.Scalar, Origins.Scalar => true
-  | Origins.Loan (n,fs), Origins.Loan (n',fs') => Nat.eqb n n' && path_eqb fs fs'
+  | SScalar, SScalar => true
+  | SLoan s, SLoan s' => src_eqb s s'
   | _, _ => false
   end.
 Lemma origin_eqb_spec a b : origin_eqb a b = true -> a = b.
 Proof.
-  destruct a as [|[n fs]], b as [|[n' fs']]; cbn; try discriminate; [reflexivity|].
-  intro H. apply andb_true_iff in H as [N Fs]. apply Nat.eqb_eq in N. apply path_eqb_spec in Fs. now subst.
+  destruct a as [|s], b as [|s']; cbn; try discriminate; [reflexivity|].
+  intro H. now rewrite (src_eqb_spec _ _ H).
 Qed.
 Definition pair_eqb {A B} (ea : A -> A -> bool) (eb : B -> B -> bool) (x y : A * B) :=
   ea (fst x) (fst y) && eb (snd x) (snd y).

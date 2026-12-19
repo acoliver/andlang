@@ -473,22 +473,28 @@ region). Ending a grant that is not innermost would reopen the whole
 region layer. Instead, a name (`Watch`), which liveness already ends and
 whose pending lock already guards every access, gets anchored through any
 access:
-- a `WatchAt n a fs` job, alongside `Watch`, so conservativity stays
-  trivial;
-- `Touch` of an anchor below the frame base checks readiness instead of
-  reading an integer leaf;
-- `validate12` with `validated12_certified` and `validate12_conservative`.
+- a `WatchAt n a fs` job, alongside `Watch`;
+- a `TouchAt n` job that checks the selected place is still ready
+  instead of reading an integer leaf, and fails after the name's `Last`.
 
-The proof work is in the `GraphNames`/`GraphPrivate` frame invariants.
-`graph_safety` is unchanged. This is the same core that name-ended scoped
+Done in S0 without a new validator. The symbolic name rows hold a
+source (`Loc` or `Par`, GraphNames `sorigin`) instead of a local place,
+the name relation carries the validity of every name lock, and `jobs8`
+gains the two cases. Every graph it accepted before it still accepts, so
+`validate11` and `validated11_certified` cover the new jobs.
+`graph_safety` is unchanged. GraphWatch's `Controls` show a name on a
+`mut` parameter's part: a disjoint write under it is accepted, a write
+to the named part, or a `TouchAt` after `Last`, is rejected, and the
+machine goes wrong. This is the same core that name-ended scoped
 values need, so slices 2 and 3 build on it. It also turns the
 caller premise below ("read only through the grant") into a checked
-`Touch`.
+`TouchAt`. A name's lock is on the place its access reaches, so S1 puts
+the viewed part in the access, not in the suffix.
 
 The order is as follows. Each step keeps the oracles and pairs, reaches
 LOST 0, and states its predicted and measured gain.
-- **S0** (formal): `WatchAt`, the new `Touch`, `validate12` and a
-  `Controls` pair. The census does not move.
+- **S0** (formal, done): `WatchAt`, `TouchAt` and a `Controls` pair.
+  The census does not move.
 - **S1:** `ref` locals of a `mut` parameter's part become names. The
   `end_views`/`release_dead`/`viewed_later` branches for them are
   deleted.

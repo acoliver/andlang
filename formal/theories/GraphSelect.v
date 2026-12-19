@@ -16,7 +16,7 @@ Proof.
   intros V P c gs s tail Disj Inputs Sig Gr Compat. apply andb_true_iff in V as [Entry Nodes].
   exists (inv8 g d rows P c gs (s::tail) (give3_fn d)). split.
   - exact (SAt g d rows P c gs (s::tail) (give3_fn d) entry _ [] no_names Live.empty
-      (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+      (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
   - apply frame8_stable; [exact Inputs|exact Disj|exact Nodes| | |].
     + intros v G X ns Give. unfold give3_fn in Give.
       destruct (returns d) as [u| |] eqn:Ret; [|discriminate|discriminate]. apply shape_eqb_spec in Give.
@@ -68,7 +68,7 @@ Proof.
     exact (validated8_fn g d entry rows V).
   - exists (inv8 g (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0)). split.
     + exact (SAt g (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0) pc F0 [] no_names Live.empty
-        (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+        (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
     + apply frame8_stable; [apply main_inputs|intros [|i] ? ? ? _ E; discriminate|exact Nodes| | |].
       * intros v G X ns Give. apply andb_true_iff in Give as [St Fa].
         apply shape_eqb_spec in St. apply facts_eqb_spec in Fa.
@@ -86,7 +86,7 @@ Definition F0 : facts := [mark true pair].
 Definition store0 : store := [occupied (Record (int_val 3) (int_val 4))].
 Definition lit z := Atom (Lit (int_val z)).
 Definition graph nodes := CallGraph.Program [] (nth_error nodes) (fun _ => None).
-Definition named0 : snm := sbind no_names 0 x [Snd].
+Definition named0 : snm := sbind no_names 0 (Loc x) [Snd].
 
 (* Bind element 1 of x to shared name 0, read it, release it, then write
    x.Fst and return x.Snd. With [late], the write comes before the release. *)

@@ -16,7 +16,7 @@ Proof.
   intros V P c gs s tail Disj Inputs Sig Gr Compat. apply andb_true_iff in V as [Entry Nodes].
   exists (inv9 g d rows P c gs (s::tail) (give3_fn d)). split.
   - apply E8. exact (SAt g d rows P c gs (s::tail) (give3_fn d) entry _ [] no_names Live.empty
-      (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+      (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
   - apply frame9_stable; [exact Inputs|exact Disj|exact Nodes| | |].
     + intros v G X ns Give. unfold give3_fn in Give.
       destruct (returns d) as [u| |] eqn:Ret; [|discriminate|discriminate]. apply shape_eqb_spec in Give.
@@ -68,7 +68,7 @@ Proof.
     exact (validated9_fn g d entry rows V).
   - exists (inv9 g (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0)). split.
     + apply E8. exact (SAt g (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0) pc F0 [] no_names Live.empty
-        (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+        (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
     + apply frame9_stable; [apply main_inputs|intros [|i] ? ? ? _ E; discriminate|exact Nodes| | |].
       * intros v G X ns Give. apply andb_true_iff in Give as [St Fa].
         apply shape_eqb_spec in St. apply facts_eqb_spec in Fa.

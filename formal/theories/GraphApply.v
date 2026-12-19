@@ -115,7 +115,7 @@ Proof.
   - exists (Modular.entry d entry P c gs s tail). split; [split; [reflexivity|]; split; [reflexivity|]; now apply PFree|].
     apply andb_true_iff in V as [Entry _].
     apply E8. exact (SAt g' d rows P c gs (s::tail) (give3_fn d) entry _ [] no_names Live.empty
-      (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+      (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
   - apply (lifted_stable g ifc own ph d rows P c gs (s::tail) (give3_fn d) impossible
       (result_at P s tail) (ifc entry)); [|exact Cb|].
     + unfold cbdom in Dom. unfold fcb. exact Dom.
@@ -147,7 +147,7 @@ Proof.
   - exists (lifted g g' ifc (inv9 g' (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0))). split.
     + exists (start pc). split; [split; [reflexivity|]; split; [reflexivity|]; now apply PFree|].
       apply E8. exact (SAt g' (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0) pc F0 [] no_names Live.empty
-        (present8_in _ _ _ _ _ Entry) (nrel_empty _)).
+        (present8_in _ _ _ _ _ Entry) (nrel_empty _ _ _)).
     + apply (lifted_stable g ifc own ph (main_d t0) main_rows [] empty_scope [] [] (give3_main t0 G0)
         (spec_of t0 G0) Modular.root None); [exact Logic.I|exact Cb|].
       apply frame9_stable; [apply main_inputs|intros [|i] ? ? ? _ E; discriminate|exact Nodes| | |].
