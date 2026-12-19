@@ -435,6 +435,25 @@ run. The run went 2,428 (b36) → 2,467 → 2,538 → 2,591 → 2,626 → 2,642 
   `og_copy_view_bad` became an unsafe verdict, and the rule was reverted
   (see #233).
 
+**Measured (2026-12-19, batches 47–53).** The run went 2,729 (b46) →
+2,745 (b47–b48) → 2,751 → 2,896 → 2,897 → 2,918 (2d6c0903), about 74% of
+the compiler's 3,950 functions. Each step is one rule with its predicted
+and measured gain in the commit. The largest was a `const` view of an
+`if` over still storage (99f22d7d, +145, predicted 138). `Map.get` came
+from handing a variant literal of origin views (2d6c0903, +21,
+predicted 18).
+
+- **Two unsound certifications were found by review and fixed first,
+  each alone.** A scoped call on a temporary (`mm().get(1) is Some(v)`)
+  was certified on main; e5125294 refuses a temporary at an origin. A
+  view of a copy-typed parameter, which a caller lends as a copy while
+  the call is passed its address, is refused by the `Map.get` rule
+  itself.
+- **The top blockers are now scoped values**: `[(str, Option[Span]);
+  4]`, `Option[[Arg]]` and `[String]`, which is slice 3. Next is a
+  generic instance (`Parser.unexpected`, 13 functions), which the census
+  does not check yet. Slice 3 is the next step, not more `Hand` cases.
+
 The caller premise is that view parts are read only through the grant and
 never stored. It is enforced in one place, and it stays a named premise in
 the rows below until a proof replaces it. Loan-carrying view leaves are

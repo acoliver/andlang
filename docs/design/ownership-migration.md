@@ -257,6 +257,18 @@ These choices fix the shape of the candidate.
   conversion to an unsigned index with the existing bounds panic and its
   own acceptance-implies-`certified` proof. Raw negative input stays
   malformed either way.
+
+  *Status (2026-12-19): settled by the first option, with no new proof
+  obligation.* The pilot (`oc_index`) never puts an index value in the
+  graph. A list, array or box is one leaf, so an element is a loan of the
+  whole list, which the validator checks. Each index expression is
+  evaluated into a temporary where the source evaluates it, with its
+  reads and effects. The bounds failure is not a path of its own: it
+  stops the run with a defined panic (CallGraph `Aborted`,
+  `Panics.defined`) after a prefix of a certified path, so nothing
+  follows it to check. That the lowering matches the program is tested,
+  not proved, like the rest of the port. `FnBuilder.here` is decided
+  (valid, census at 2d6c0903).
 - **Evidence layout.** Rows are `row8`: PC, slot facts, levels with
   pending jobs, and private names. Callback evidence is the receiver
   interface, the application-site map and the stand-in descriptors
