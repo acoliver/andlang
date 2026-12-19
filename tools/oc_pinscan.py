@@ -8,8 +8,8 @@ The cargo tests in stage0/tests/ownership_*.rs loop over their rows and stop
 at the first failing assertion, so one failing row hides any later ones.
 This scans all full-source rows:
 
-- `ownership_batches.rs`: rows (name, source, want, census fate, checked),
-  where the census fate is read for the function the test names;
+- `ownership_batches/*.rs`: rows (name, source, want, census fate,
+  checked, function), the census fate read for that function;
 - the other ownership files: rows (name, source, want, checked) whose
   source is a whole program (rows built from a template are skipped).
 
@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / 'stage0' / 'tests'
-FIVE = re.compile(r'\("(\w+)", "((?:[^"\\]|\\.)*)", "(\w+)", "(\w+)", (true|false)\)')
+SIX = re.compile(r'\(\s*"(\w+)",\s*"((?:[^"\\]|\\.)*)",\s*"(\w+)",\s*"(\w+)",\s*(true|false),\s*"([^"]+)",?\s*\)', re.S)
 FOUR = re.compile(r'\("(\w+)", "((?:[^"\\]|\\.)*)", "(true|false|refused)", (true|false)\)')
 
 
@@ -57,31 +57,35 @@ def main():
     bad = rows = 0
     with tempfile.TemporaryDirectory(prefix='oc_pinscan_') as tmp:
         path = Path(tmp) / 'row.and'
+        for test in sorted(TESTS.glob('ownership_batches/*.rs')):
+            for m in SIX.finditer(test.read_text()):
+                rows += 1
+                name, want, fate, func = m.group(1), m.group(3), m.group(4), m.group(6)
+                want_checked = m.group(5) == 'true'
+                path.write_text(unescape(m.group(2)))
+                checked, verdict = judge(andc, path)
+                got_fate = census_fate(andc, path, func)
+                unsafe = not checked and verdict == 'true'
+                if (checked, verdict, got_fate) != (want_checked, want, fate) or unsafe:
+                    bad += 1
+                    print(f'{test.name}:{name}: pinned check={want_checked} oc={want} fate={fate}; '
+                          f'got check={checked} oc={verdict} fate={got_fate}{" UNSAFE" if unsafe else ""}')
         for test in sorted(TESTS.glob('ownership_*.rs')):
-            text = test.read_text()
-            batches = test.name == 'ownership_batches.rs'
-            for chunk in re.split(r'\n#\[test\]\nfn ', text)[1:]:
-                func = chunk.split('(')[0]
-                target = re.search(r'census_fate\(name, source, "([^"]+)"\)', chunk)
-                for m in (FIVE if batches else FOUR).finditer(chunk):
-                    source = unescape(m.group(2))
-                    if not batches and 'fn main' not in source:
-                        continue
-                    rows += 1
-                    path.write_text(source)
-                    checked, verdict = judge(andc, path)
-                    if batches:
-                        want, fate, want_checked = m.group(3), m.group(4), m.group(5) == 'true'
-                        got_fate = census_fate(andc, path, target.group(1)) if target else '?'
-                    else:
-                        want, fate, want_checked = m.group(3), None, m.group(4) == 'true'
-                        got_fate = None
-                    unsafe = not checked and verdict == 'true'
-                    if (checked, verdict, got_fate) != (want_checked, want, fate) or unsafe:
-                        bad += 1
-                        print(f'{test.name}:{func}:{m.group(1)}: pinned check={want_checked} oc={want}'
-                              f'{" fate=" + fate if fate else ""}; got check={checked} oc={verdict}'
-                              f'{" fate=" + got_fate if got_fate else ""}{" UNSAFE" if unsafe else ""}')
+            if test.name == 'ownership_batches.rs':
+                continue
+            for m in FOUR.finditer(test.read_text()):
+                source = unescape(m.group(2))
+                if 'fn main' not in source:
+                    continue
+                rows += 1
+                path.write_text(source)
+                checked, verdict = judge(andc, path)
+                want, want_checked = m.group(3), m.group(4) == 'true'
+                unsafe = not checked and verdict == 'true'
+                if (checked, verdict) != (want_checked, want) or unsafe:
+                    bad += 1
+                    print(f'{test.name}:{m.group(1)}: pinned check={want_checked} oc={want}; '
+                          f'got check={checked} oc={verdict}{" UNSAFE" if unsafe else ""}')
     print(f'{rows} rows, {bad} mismatches')
     sys.exit(1 if bad else 0)
 
