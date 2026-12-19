@@ -15,7 +15,7 @@
 // result, and a library function's stand-in assumes, as everywhere,
 // that it runs no code of the program (og_trust).
 
-import self.ir.{Expr, ExprKind, CallArg, Place}
+import self.ir.{Expr, ExprKind, CallArg, Place, Block}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -25,7 +25,7 @@ import self.og_types.{signature, shape, param_shape}
 import self.og_facts.{clone_ty}
 import self.og_adapt.{matched}
 import self.oc_mir.{Arg, Callee, Rv, Dest, Op, held_of}
-import self.oc_build.{Cx, add, temp, owner, stand, release_to}
+import self.oc_build.{Cx, add, temp, owner, stand, release_to, deliver, place_access, copied}
 import self.oc_args.{arguments, Consumer}
 import self.oc_view.{names, Origin}
 import self.oc_elem.{leaves}
@@ -56,6 +56,7 @@ pub fn still_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
             const slot = build(g, src, b, mut cx, callee, args, referent)?
             Ok(Some(slot))
         },
+        .If(_, t, Some(f)) => still_if(g, src, b, mut cx, e, t, f, referent),
         _ => Ok(None),
     }
 }
@@ -144,6 +145,13 @@ fn still_place(g: Globals, b: Body, cx: Cx, p: Place) -> bool {
 /// The call of `callee`, with a stand-in that returns the value its
 /// `ref` views, into a fresh slot nothing may move from.
 fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg], referent: Ty) -> Result[usize, String] {
+    const slot = still_slot_for(g, src, mut cx, referent)?
+    build_into(g, src, b, mut cx, callee, args, referent, slot)?
+    Ok(slot)
+}
+
+/// The still call `callee(args)` built into still slot `slot`.
+fn build_into(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg], referent: Ty, slot: usize) -> Result[(), String] {
     ref sig = g.sigs[callee as usize]
     if matched(g, callee, args[..]) is Err(_) {
         return Err("oc: a call whose arguments do not match its function's parameters".to_string())
@@ -174,19 +182,14 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[
     }
     const _ = leaves(g, b, sig.params[..], mut params, args[..], ps[..])?
     const r = shape(g, src, referent)?
-    const slot = temp(mut cx, clone_ty(r))
     const n = stand(mut cx, Descriptor { params, returns: Returns.Owned(r), locals: List.new() })
     const target = match known {
         Some(k) => Callee.Adapted(k, n),
         None => Callee.Stand(n),
     }
-    while cx.frozen.len() <= slot {
-        cx.frozen.push(false)
-    }
-    cx.frozen[slot] = true
     add(mut cx, Op.Assign(Dest.Init(owner(slot)), Rv.Call(target, out)))?
     release_to(mut cx, before)?
-    Ok(slot)
+    Ok(())
 }
 
 /// Whether what argument `a` lends cannot change while the function
@@ -213,5 +216,79 @@ fn still_access(g: Globals, cx: Cx, acc: Access) -> bool {
     match acc {
         .Via(n, _) => held_of(n) is None && n < g.sigs[cx.i].params.len() && g.sigs[cx.i].params[n].mode is .Borrow,
         .Owner(q) => q.slot >= cx.first_temp,
+    }
+}
+
+/// A fresh still slot for a value of type `referent`: no move out of it
+/// is allowed (`add`), and a `ref` delivered to it is built as still
+/// (`still_into`).
+fn still_slot_for(g: Globals, src: Sources, mut cx: Cx, referent: Ty) -> Result[usize, String] {
+    const slot = temp(mut cx, shape(g, src, referent)?)
+    while cx.frozen.len() <= slot {
+        cx.frozen.push(false)
+    }
+    cx.frozen[slot] = true
+    Ok(slot)
+}
+
+/// `const u = if c { y } else { z }` where each branch is only a tail that
+/// is a still `ref` (`still_ref`): either way `u` views what cannot change,
+/// so it is one still slot, which the branch taken fills. The condition,
+/// its bindings included, is built as for any `if` (oc_flow).
+fn still_if(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Id[Block], f: Id[Block], referent: Ty) -> Result[usize?, String] {
+    if !still_branch(g, src, b, cx, t, referent) || !still_branch(g, src, b, cx, f, referent) {
+        return Ok(None)
+    }
+    const slot = still_slot_for(g, src, mut cx, referent)?
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(slot)))?
+    Ok(Some(slot))
+}
+
+/// Whether block `k` is only a tail that is a still `ref`.
+fn still_branch(g: Globals, src: Sources, b: Body, cx: Cx, k: Id[Block], referent: Ty) -> bool {
+    ref bl = b.blocks.get(k)
+    bl.stmts.is_empty() && bl.tail is Some(y) && still_ref(g, src, b, cx, y, referent)
+}
+
+/// Whether `y`, of a shared `ref` type viewing `referent`, is still: a
+/// call whose borrowed arguments all stand still (`all_still`), or `&p`
+/// of a part of a parameter lent shared or of a still view (`still_place`).
+fn still_ref(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr], referent: Ty) -> bool {
+    ref x = b.exprs.get(y)
+    match x.kind {
+        .Call(callee, args) => g.sigs[callee as usize].ret == x.ty && all_still(g, src, b, cx, callee, args[..], referent),
+        .AddrOf(p, false) => still_place(g, b, cx, p),
+        _ => false,
+    }
+}
+
+/// The still slot `dest` initialises, if it is one (`still_slot_for`).
+pub fn still_dest(cx: Cx, dest: Dest) -> usize? {
+    match dest {
+        .Init(.Owner(q)) if q.path.is_empty() && q.slot >= cx.first_temp && q.slot < cx.frozen.len() && cx.frozen[q.slot] => Some(q.slot),
+        _ => None,
+    }
+}
+
+/// A branch's tail `y` delivered to still slot `slot` (oc_flow): checked
+/// again where it is built, then a still call built into the slot, or the
+/// value at `&p` read into it by a stand-in.
+pub fn still_into(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], slot: usize) -> Result[(), String] {
+    ref x = b.exprs.get(y)
+    const referent = match x.ty {
+        .Ref(r) if !g.tables.refs[r as usize].1 => g.tables.refs[r as usize].0,
+        _ => return Err("oc: a value other than a shared `ref` for a still slot".to_string()),
+    }
+    if !still_ref(g, src, b, cx, y, referent) {
+        return Err("oc: a view for a still slot that may change (not yet)".to_string())
+    }
+    match x.kind {
+        .Call(callee, args) => build_into(g, src, b, mut cx, callee, args, referent, slot),
+        .AddrOf(p, _) => {
+            const (a, _) = place_access(g, src, b, cx, p)?
+            const rv = copied(mut cx, take a, shape(g, src, referent)?)
+            add(mut cx, Op.Assign(Dest.Init(owner(slot)), rv))
+        },
+        _ => Err("oc: a view for a still slot that may change (not yet)".to_string()),
     }
 }
