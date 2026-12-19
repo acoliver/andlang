@@ -35,7 +35,7 @@ import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
 import self.oc_pat.{test, commit, refutable}
-import self.oc_release.{if_scoped_ref}
+import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias}
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
@@ -270,6 +270,13 @@ pub fn if_is_guarded(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
     if !moves && guard is None && scoped_scrutinee(g, src, b, cx, s) {
         if single_ref_bind(b, pat) is Some(u) {
             return if_scoped_ref(g, src, b, mut cx, s, pat, u, t, els, take dest)
+        }
+    }
+    if !moves && guard is None && place_in(b, s) is Some(p) {
+        if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) {
+            if single_alias_bind(g, src, b, pat) is Some(u) {
+                return if_mut_param_alias(g, src, b, mut cx, p, pat, u, t, els, take dest)
+            }
         }
     }
     if_is_body(g, src, b, mut cx, s, pat, moves, guard, t, els, take dest)

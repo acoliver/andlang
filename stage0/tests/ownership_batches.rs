@@ -586,3 +586,29 @@ fn batch_fortyfive_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// Two rules (oc_unwritten.rooted_const/proto_source/pattern_source,
+/// oc_release.if_mut_param_alias):
+/// - `oc_unwritten.rooted` follows `const` `ref` initializers, shared
+///   protocol-loop items, and non-moving pattern bindings back to their
+///   borrowed places, allowing `c && x is .Pat(s)` when nothing before
+///   the test writes those underlying places;
+/// - `if self.field is Some(b)` on a `mut` parameter with a single
+///   non-copy alias tracks the shared hold in `cx.views`, letting
+///   `release_before_call` end it right before a `mut self` call whose
+///   arguments finished reading `b`.
+#[test]
+fn batch_fortysix_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b46_t_right_of_and_const_ref_init", "enum K { A(String), B }\nstruct Node { k: K }\nstruct S { nodes: Arena[Node] }\nimpl S {\n    fn f(self, id: Id[Node], ok: bool) -> usize {\n        ref n = self.nodes.get(id)\n        if ok && n.k is .A(s) { return s.len() }\n        0\n    }\n}\nfn main() { const s = S { nodes: Arena.new() }; println(\"{s.nodes.len()}\") }\n", "true", "valid", true),
+        ("b46_t_right_of_and_pattern_binding", "enum Inner { X(String), Y }\nenum Outer { Wrap(Inner), Empty }\nstruct S { o: Outer }\nimpl S {\n    fn f(self, ok: bool) -> usize {\n        if self.o is .Wrap(inn) {\n            if ok && inn is .X(s) { return s.len() }\n        }\n        0\n    }\n}\nfn main() { const s = S { o: Outer.Empty }; println(\"{s.f(true)}\") }\n", "true", "valid", true),
+        ("b46_r_right_of_and_pattern_written_before", "enum Inner { X(String), Y }\nenum Outer { Wrap(Inner), Empty }\nstruct S { o: Outer }\nimpl S {\n    fn f(mut self, ok: bool) -> usize {\n        self.o = Outer.Empty\n        if self.o is .Wrap(inn) {\n            if ok && inn is .X(s) { return s.len() }\n        }\n        0\n    }\n}\nfn main() { var s = S { o: Outer.Empty }; println(\"{s.f(true)}\") }\n", "refused", "refused", false),
+        ("b46_t_mut_param_alias_released_before_mut_call", "enum Purity { A, B }\nfn label(p: Purity) -> str { match p { .A => \"a\", .B => \"b\" } }\nstruct S { p: Purity?, msg: String }\nimpl S {\n    fn note(mut self, take m: String) { self.msg = m }\n    fn f(mut self) {\n        if self.p is Some(p) {\n            self.note(\"bad {label(p)}\")\n        }\n    }\n}\nfn main() { var s = S { p: Some(Purity.A), msg: String.new() }; s.f(); println(s.msg.as_str()) }\n", "true", "valid", true),
+        ("b46_f_mut_param_alias_used_after_mut_call", "enum Purity { A, B }\nfn label(p: Purity) -> str { match p { .A => \"a\", .B => \"b\" } }\nstruct S { p: Purity?, msg: String }\nimpl S {\n    fn note(mut self, take m: String) { self.msg = m }\n    fn f(mut self) -> usize {\n        if self.p is Some(p) {\n            self.note(\"bad {label(p)}\")\n            return label(p).len()\n        }\n        0\n    }\n}\nfn main() { var s = S { p: Some(Purity.A), msg: String.new() }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}

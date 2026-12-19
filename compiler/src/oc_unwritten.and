@@ -9,7 +9,7 @@
 // to conflict with, and both accept the same programs: a write after the
 // test is checked against the binding by both.
 
-import self.ir.{Expr, ExprKind, Block, Stmt, Place, CallArg, copy_place, local_place}
+import self.ir.{Pat, Expr, ExprKind, Block, Stmt, Place, CallArg, copy_place, local_place}
 import self.finish_body.{children, place_kids}
 import self.core_place.{place_in}
 import self.body.{Body}
@@ -19,21 +19,29 @@ import self.types.{Ty}
 /// The places scrutinee `s` may borrow from, following `ref` aliases and
 /// loop elements to the place they alias; false where that is not known.
 fn lent_places(g: Globals, src: Sources, b: Body, s: Id[Expr], mut out: List[Place]) -> bool {
+    lent_places_d(g, src, b, s, 0, mut out)
+}
+
+fn lent_places_d(g: Globals, src: Sources, b: Body, s: Id[Expr], depth: u32, mut out: List[Place]) -> bool {
+    if depth > 8 {
+        return false
+    }
     match place_in(b, s) {
-        Some(p) => return rooted(g, src, b, p, 0, mut out),
+        Some(p) => return rooted(g, src, b, p, depth, mut out),
         None => {},
     }
     ref x = b.exprs.get(s)
     match x.kind {
-        .Temp(y) => lent_places(g, src, b, y, mut out),
-        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => call_places(g, src, b, args[..], mut out),
+        .Temp(y) | .Deref(y) => lent_places_d(g, src, b, y, depth + 1, mut out),
+        .AddrOf(p, false) => rooted(g, src, b, p, depth + 1, mut out),
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => call_places(g, src, b, args[..], depth + 1, mut out),
         _ => false,
     }
 }
 
 /// A call result borrows at most from its arguments: each must be a
 /// place, or a value with no view in it, and none is lent `mut`.
-fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], mut out: List[Place]) -> bool {
+fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], depth: u32, mut out: List[Place]) -> bool {
     for a in args {
         const e = match a {
             .Borrow(e) | .Take(e) => e,
@@ -41,7 +49,7 @@ fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], mut out: List
         }
         match place_in(b, e) {
             Some(p) => {
-                if !rooted(g, src, b, p, 0, mut out) {
+                if !rooted(g, src, b, p, depth, mut out) {
                     return false
                 }
             },
@@ -57,8 +65,8 @@ fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], mut out: List
 }
 
 /// Adds place `p` and, when its root local aliases another place, that
-/// place: a shared `ref` or the element of a `for` loop over a place.
-/// Other roots must own a value with no view in it.
+/// place: a shared `ref`, a `const` `ref` initializer, a `for` loop
+/// element (including protocol loops), or a non-moving pattern binding.
 fn rooted(g: Globals, src: Sources, b: Body, p: Place, depth: u32, mut out: List[Place]) -> bool {
     const u = match p.root {
         .Local(u) => u,
@@ -79,9 +87,110 @@ fn rooted(g: Globals, src: Sources, b: Body, p: Place, depth: u32, mut out: List
         },
         .Ref(true) => false,
         .Param(.Borrow) => true,
-        // A pattern binding borrows its scrutinee, which this does not
-        // follow, so it is refused rather than taken as owned.
+        .Const => rooted_const(g, src, b, u, depth, mut out),
         _ => !l.pattern && plain(g, src, l.ty) && !loop_var(b, u),
+    }
+}
+
+fn rooted_const(g: Globals, src: Sources, b: Body, u: u32, depth: u32, mut out: List[Place]) -> bool {
+    ref l = b.locals[u as usize]
+    if proto_source(b, u) is Some(q) {
+        return rooted(g, src, b, q, depth + 1, mut out)
+    }
+    if l.pattern {
+        return pattern_source(g, src, b, u, depth + 1, mut out)
+    }
+    if l.ty is .Ref(r) && !g.tables.refs[r as usize].1 {
+        return match let_init(b, u) {
+            Some(init) => lent_places_d(g, src, b, init, depth + 1, mut out),
+            None => false,
+        }
+    }
+    plain(g, src, l.ty) && !loop_var(b, u)
+}
+
+fn let_init(b: Body, u: u32) -> Id[Expr]? {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Let(v, Some(e)) && v == u {
+                return Some(e)
+            }
+        }
+    }
+    None
+}
+
+fn proto_source(b: Body, u: u32) -> Place? {
+    for f in b.protocol_fors {
+        if !f.consuming && (f.item == u || proto_binds_local(b, f.binds, u)) {
+            return Some(copy_place(f.source))
+        }
+    }
+    None
+}
+
+fn proto_binds_local(b: Body, binds: Id[Expr]?, u: u32) -> bool {
+    const d = match binds {
+        Some(d) => d,
+        None => return false,
+    }
+    ref x = b.exprs.get(d)
+    match x.kind {
+        .Is(_, pat, _) => pat_binds_local(b, pat, u),
+        _ => false,
+    }
+}
+
+fn pattern_source(g: Globals, src: Sources, b: Body, u: u32, depth: u32, mut out: List[Place]) -> bool {
+    var found = false
+    for (_, x) in b.exprs {
+        match x.kind {
+            .Is(s, pat, moves) => if pat_binds_local(b, pat, u) {
+                if moves || !lent_places_d(g, src, b, s, depth, mut out) {
+                    return false
+                }
+                found = true
+            },
+            .Match(s, arms, moves) => {
+                for a in arms {
+                    if pat_binds_local(b, a.pat, u) {
+                        if moves || !lent_places_d(g, src, b, s, depth, mut out) {
+                            return false
+                        }
+                        found = true
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    found
+}
+
+fn pat_binds_local(b: Body, p: Pat, u: u32) -> bool {
+    match p {
+        .Bind(v, sub) => v == u || match sub {
+            Some(q) => pat_binds_local(b, b.pats.get(q), u),
+            None => false,
+        },
+        .Deref(q) => pat_binds_local(b, b.pats.get(q), u),
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if pat_binds_local(b, x, u) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if pat_binds_local(b, f.1, u) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
     }
 }
 
