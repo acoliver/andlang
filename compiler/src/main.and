@@ -243,6 +243,7 @@ import self.oc_emit
 import self.oc_fixed
 import self.oc_fixlocal
 import self.oc_lent
+import self.oc_mutref
 
 const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
 

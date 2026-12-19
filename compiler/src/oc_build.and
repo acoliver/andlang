@@ -45,6 +45,7 @@ import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure,
 import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in}
+import self.oc_mutref.{mut_place}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, evaluated}
 
 /// The state of the function being built, and the program-wide table of
@@ -369,6 +370,9 @@ fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]
 pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Result[(Access, Ty), String] {
     if p.root is .Local(u) {
         ref l = b.locals[u as usize]
+        if l.kind is .Ref(true) {
+            return mut_place(g, b, cx, u, p)
+        }
         if text_array(g, l.ty) || l.kind is .Ref(_) || (l.pattern && (cx.depths[u as usize] == 0 || cx.aliases[u as usize] is Some(_))) {
             return Err("oc: a pattern or `ref` alias, or a text array, used as its own storage".to_string())
         }

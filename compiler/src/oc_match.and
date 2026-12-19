@@ -43,6 +43,7 @@ import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
+import self.oc_mutref.{mut_ref}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -588,7 +589,7 @@ fn arm_out(mut cx: Cx, end: ArmEnd, take start: Ended?, after: usize) -> Result[
 pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
     ref l = b.locals[u as usize]
     if !(l.kind is .Ref(false)) {
-        return Err("oc: a mutable `ref` binding (not yet)".to_string())
+        return mut_ref(g, src, b, mut cx, u, p)
     }
     if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
         return held_ref(g, src, b, mut cx, u, p)

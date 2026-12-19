@@ -298,3 +298,28 @@ fn batch_thirtyfour_rules() {
         assert_eq!(census_fate(name, source, "T.name"), fate, "{name}: census");
     }
 }
+
+/// `mut ref u = p` of a part of a parameter passed `mut` (oc_mutref),
+/// an indexed element included: an exclusive loan of the part through
+/// the parameter's grant, opened at the binding and ended after the last
+/// statement that mentions `u`. Stores, `mut` loans and reads of `u`'s
+/// parts go through the loan; a disjoint field of the parameter stays
+/// usable, the list itself or the whole parameter does not until `u`'s
+/// last use. A `mut ref` of a local's part is still refused.
+#[test]
+fn batch_thirtyfive_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b35_t_mut_ref_element_op", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn f(mut self, op: u32, site: u32) { mut ref blk = self.blocks[self.current as usize]; blk.ops.push(op); blk.sites.push(site) }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "true", "valid", true),
+        ("b35_t_mut_ref_element_finish", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn f(mut self, term: u32, site: u32) { const k = self.current as usize; mut ref blk = self.blocks[k]; blk.term = term; blk.sites.push(site); self.open[k] = 0 }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "true", "valid", true),
+        ("b35_t_mut_ref_element_then_mut_call", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn g(mut self, x: u32) { self.other.push(x) }\n    fn f(mut self, from: u32, x: u32) { mut ref blk = self.blocks[from as usize]; blk.ops.push(x); const at = blk.sites.len() - 1; blk.sites.insert(at, x); self.g(x) }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "true", "valid", true),
+        ("b35_t_mut_ref_other_field_pushed_while_live", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn f(mut self, op: u32, site: u32) { mut ref blk = self.blocks[0]; self.other.push(site); blk.ops.push(op) }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "true", "valid", true),
+        ("b35_f_mut_ref_list_pushed_while_live", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn f(mut self, op: u32, site: u32) { mut ref blk = self.blocks[0]; self.blocks.push(Blk { ops: List.new(), sites: List.new(), term: site }); blk.ops.push(op) }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "false", "rejected", false),
+        ("b35_f_mut_ref_param_read_while_live", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn f(mut self, op: u32, site: u32) { mut ref blk = self.blocks[0]; const n = self.blocks.len(); blk.ops.push(op + n as! u32) }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "false", "rejected", false),
+        ("b35_r_mut_ref_of_local_element", "struct Blk { ops: List[u32], sites: List[u32], term: u32 }\nstruct S { blocks: List[Blk], current: u32, other: List[u32], open: List[u32] }\nimpl S {\n    fn f(mut self, op: u32, site: u32) { var l = List[Blk].new(); l.push(Blk { ops: List.new(), sites: List.new(), term: site }); mut ref blk = l[0]; blk.ops.push(op); self.other.push(l.len() as! u32) }\n}\nfn main() { var s = S { blocks: List.new(), current: 0, other: List.new(), open: List.new() }; var b = Blk { ops: List.new(), sites: List.new(), term: 0 }; b.sites.push(7); s.blocks.push(take b); s.open.push(0); s.f(1, 2); println(\"{s.blocks[0].ops.len()}\") }\n", "refused", "refused", true),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}
