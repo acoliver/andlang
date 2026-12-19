@@ -142,4 +142,92 @@ fn a_view_nothing_can_hold_is_checked_after() {
     }
 }
 
+fn census_args(name: &str, args: &[&str]) -> (PathBuf, Output) {
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_{name}.and"));
+    std::fs::write(&file, SOURCE).unwrap();
+    let out = Command::new(compiler())
+        .args(["oc-census", "--error-format=short"])
+        .args(args)
+        .arg(&file)
+        .current_dir(fixtures::root())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    (file, out)
+}
+
+/// `--blockers` adds, for each function not decided, the functions it
+/// reaches that are not valid. `main` reaches `nested` (rejected), `ranged`,
+/// `opt` and `uses_opt` (refused): more than three, so `*`.
+/// `calls_refused` reaches only `ranged`.
+#[test]
+fn blockers_name_what_a_function_waits_on() {
+    let (_, out) = census_args("blockers", &["--blockers"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let blocked: Vec<(&str, &str)> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("BLOCKED\t"))
+        .map(|l| l.split_once('\t').unwrap())
+        .collect();
+    let of = |name: &str| {
+        blocked
+            .iter()
+            .find(|(k, _)| k.ends_with(&format!(":{name}")))
+            .unwrap_or_else(|| panic!("no BLOCKED line for {name}: {text}"))
+            .1
+    };
+    assert!(of("calls_refused").ends_with(":ranged") && !of("calls_refused").contains(','), "{text}");
+    assert_eq!(of("main"), "*", "{text}");
+    assert!(of("nested").ends_with(":nested"), "{text}");
+    for name in ["rename", "name_len", "clean"] {
+        assert!(!blocked.iter().any(|(k, _)| k.ends_with(&format!(":{name}"))), "{name} is decided: {text}");
+    }
+    // The census lines and totals are those of a run without the option.
+    let (_, plain) = census_args("blockers", &[]);
+    let without: Vec<&str> = text.lines().filter(|l| !l.starts_with("BLOCKED\t")).collect();
+    assert_eq!(without.join("\n"), String::from_utf8_lossy(&plain.stdout).trim_end(), "{text}");
+}
+
+/// `--function NAMES` prints the graph of each named function with its
+/// fate, and nothing for the others.
+#[test]
+fn function_prints_only_the_named_graphs() {
+    let (_, out) = census_args("function", &["--function", "nested,clean"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let heads: Vec<&str> = text.lines().filter(|l| l.starts_with("OC-FUNCTION\t")).collect();
+    assert_eq!(heads.len(), 2, "{text}");
+    let head = |name: &str| {
+        *heads
+            .iter()
+            .find(|l| l.split('\t').nth(1).unwrap().ends_with(&format!(":{name}")))
+            .unwrap_or_else(|| panic!("{name}: {text}"))
+    };
+    assert_eq!(head("clean").split('\t').nth(3), Some("valid"), "{text}");
+    assert!(head("nested").split('\t').nth(3).unwrap().starts_with("rejected"), "{text}");
+    assert!(text.contains("<<< rejected"), "the rejecting node is marked: {text}");
+    assert!(!text.lines().any(|l| l.starts_with("CENSUS\t") || l.starts_with("oc-census:")), "{text}");
+}
+
+/// `tools/oc_census_sharded.py` merges `--shard K/N` runs into exactly
+/// the output of one `--blockers` run, whatever the number of shards.
+#[test]
+fn shards_merge_to_the_serial_census() {
+    let (file, serial) = census_args("shard_serial", &["--blockers"]);
+    let serial = String::from_utf8_lossy(&serial.stdout).to_string();
+    for n in ["1", "3", "4"] {
+        let merged = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_shard_{n}.txt"));
+        let out = Command::new("python3")
+            .arg(fixtures::root().join("tools/oc_census_sharded.py"))
+            .arg(compiler())
+            .arg(&file)
+            .arg(&merged)
+            .arg(n)
+            .current_dir(fixtures::root())
+            .output()
+            .expect("python3 is needed to merge census shards");
+        assert!(out.status.success(), "{n} shards: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read_to_string(&merged).unwrap(), serial, "{n} shards");
+    }
+}
+
 const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(a: Named, n: usize) -> usize {\n    a.name.len() + n\n}\n\nfn clean(mut a: Named) -> usize {\n    const k = rename(mut a)\n    name_len(a, k)\n}\n\nfn nested(mut a: Named) -> usize {\n    name_len(a, rename(mut a))\n}\n\nfn ranged(n: i64) -> i64 {\n    match n {\n        k @ 1..=3 => k,\n        _ => 0,\n    }\n}\n\nfn calls_refused(n: i64) -> i64 {\n    ranged(n) + 1\n}\n\nfn first[T](take x: T) -> T {\n    x\n}\n\nfn opt(xs: List[String]) -> Option[str] {\n    if xs.is_empty() { None } else { Some(xs[0].as_str()) }\n}\n\nfn uses_opt(xs: List[String]) -> usize {\n    const o = opt(xs)\n    if o is Some(s) {\n        return s.len()\n    }\n    0\n}\n\nfn main() {\n    var a = Named { name: \"n\".to_string(), id: 1 }\n    const k = clean(mut a) + nested(mut a)\n    const j = calls_refused(first(2))\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    println(\"{k} {j} {uses_opt(xs)}\")\n}\n";
