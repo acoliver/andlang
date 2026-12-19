@@ -40,6 +40,7 @@ import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
+import self.oc_guard.{guard_binds_ok, placeholders}
 import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
@@ -525,8 +526,8 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         // A binding the guard makes is in scope in the body even where
         // the guard failed before making it (the source joins the guard's
         // outcomes); the MIR would treat it as made.
-        if chained(b, e) {
-            return Err("oc: a guard with an `is` test that binds (not yet)".to_string())
+        if chained(b, e) && !guard_binds_ok(g, src, b, e) {
+            return Err("oc: a guard with an `is` test that moves, has alternatives that bind, or binds a borrow (not yet)".to_string())
         }
         const ok = label(mut cx)
         const fail = label(mut cx)
@@ -535,6 +536,7 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         // the body is reached from a failed guard too; never looser.
         const out = label(mut cx)
         synth(mut cx, Op.Label(fail))
+        placeholders(g, src, b, mut cx, e)?
         either(mut cx, ok, out)?
         synth(mut cx, Op.Label(out))
         synth(mut cx, Op.Fall(next))

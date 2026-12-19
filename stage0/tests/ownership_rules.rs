@@ -665,11 +665,12 @@ fn batch_seventeen_rules() {
 }
 
 /// An `is` test on the right of `&&` or `||` that binds a borrow is
-/// built when nothing in the function writes, lends `mut`, moves or
-/// reassigns a place overlapping what it borrows (a `ref` alias or loop
-/// element follows to the aliased place): the source checker's wider
-/// liveness for such a binding then has no write to conflict with
-/// (oc_unwritten). Any such write keeps the refusal.
+/// built when nothing before it writes, lends `mut`, moves or reassigns a
+/// place overlapping what it borrows (a `ref` alias or loop element
+/// follows to the aliased place): the left operand, earlier statements
+/// and an enclosing loop, where the source checker's wider liveness for
+/// such a binding reaches (oc_unwritten). Such a write keeps the refusal;
+/// a write after the condition is checked alike by both (batch 36).
 #[test]
 fn batch_eighteen_rules() {
     for (name, source, want, checked) in [
@@ -680,9 +681,9 @@ fn batch_eighteen_rules() {
         ("b18_r_scoped_call_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(xs: List[String], c: bool) -> usize { if c && xs.last() is Some(s) { return s.len() }; 0 }\nfn main() {}\n", "refused", true),
         ("b18_r_loop_write_before", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var x = take k0; var n = 0; var i = 0; while i < 3 { x = K.B; if c && x is .A(s) { n += s.len() }; i += 1 }; n }\nfn main() {}\n", "refused", false),
         ("b18_r_left_writes_scrutinee", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn bump(mut t: K) -> bool { t = K.B; true }\nfn f(take k0: K) -> usize { var t = take k0; if bump(mut t) && t is .A(s) { return s.len() }; 0 }\nfn main() {}\n", "refused", false),
-        ("b18_r_later_write", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var t = take k0; var n = 0; if c && t is .A(s) { n = s.len() }; t = K.B; n }\nfn main() {}\n", "refused", true),
-        ("b18_r_push_aliased_list", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take ys: List[T], i: usize, ok: bool) -> usize { var ts = take ys; var n = 0; ref t = ts[i]; if ok && t.kind is .A(s) { n = s.len() }; ts.push(T { kind: K.B, n: 0 }); n }\nfn main() {}\n", "refused", true),
-        ("b18_r_mut_self_same_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nimpl T { fn f(mut self, ok: bool) -> usize { var k = 0; if ok && self.kind is .A(s) { k = s.len() }; self.kind = K.B; k } }\nfn main() {}\n", "refused", true),
+        ("b18_t_later_write", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var t = take k0; var n = 0; if c && t is .A(s) { n = s.len() }; t = K.B; n }\nfn main() {}\n", "true", true),
+        ("b18_t_push_aliased_list", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take ys: List[T], i: usize, ok: bool) -> usize { var ts = take ys; var n = 0; ref t = ts[i]; if ok && t.kind is .A(s) { n = s.len() }; ts.push(T { kind: K.B, n: 0 }); n }\nfn main() {}\n", "true", true),
+        ("b18_t_mut_self_same_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nimpl T { fn f(mut self, ok: bool) -> usize { var k = 0; if ok && self.kind is .A(s) { k = s.len() }; self.kind = K.B; k } }\nfn main() {}\n", "true", true),
         ("b18_r_pattern_root", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool) -> usize {\n    var o: T? = Some(T { kind: K.A(\"x\".to_string()), n: 0 })\n    var n = 0\n    var k = 0\n    while k < 2 {\n        match o {\n            Some(t) => { if c && t.kind is .A(s) { n += s.len() } },\n            None => {},\n        }\n        o = None\n        k += 1\n    }\n    n\n}\nfn main() {}\n", "refused", false),
         ("b18_r_index_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool, i: usize, j: usize, mut ts: List[T]) -> usize {\n    var n = 0\n    var k = 0\n    while k < 2 {\n        ts[j].n = 1\n        if c && ts[i].kind is .A(s) { n += s.len() }\n        k += 1\n    }\n    n\n}\nfn main() {}\n", "refused", false),
     ] {

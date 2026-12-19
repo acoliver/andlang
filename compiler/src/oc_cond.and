@@ -25,7 +25,7 @@ import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, sy
 import self.oc_flow.{label, contents, region, condition, clone_dest}
 import self.oc_match.{copy_scrutinee, binds, Source}
 import self.oc_pat.{test, commit}
-import self.oc_unwritten.{unwritten}
+import self.oc_unwritten.{unwritten_before}
 
 /// Whether condition `e` has an `is` test that binds or moves, through
 /// `&&` and `||`: built as jumps here.
@@ -215,11 +215,11 @@ fn view_var(g: Globals, src: Sources, b: Body, u: u32) -> bool {
 
 /// Whether condition `e` has, through `&&`, `||` and `!`, an `is` test
 /// whose binding could need protection before the condition: not when
-/// nothing in the body writes what it borrows (oc_unwritten).
+/// nothing before the test writes what it borrows (oc_unwritten).
 fn borrows(g: Globals, src: Sources, b: Body, i: usize, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Is(s, pat, moves) => !moves && keeps(g, src, b, pat) && !protected_input(g, src, b, i, s) && !unwritten(g, src, b, s),
+        .Is(s, pat, moves) => !moves && keeps(g, src, b, pat) && !protected_input(g, src, b, i, s) && !unwritten_before(g, src, b, s, e),
         .Binary(op, l, r) => (op is .And || op is .Or) && (borrows(g, src, b, i, l) || borrows(g, src, b, i, r)),
         .Unary(_, y) => borrows(g, src, b, i, y),
         _ => false,

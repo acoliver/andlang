@@ -157,11 +157,20 @@ fn unbuilt_element_forms_are_refused() {
         ("trait_mode", "trait Poke {\n    fn poke(mut self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(self) {\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    const v = s.name.as_str()\n    s.poke()\n    println(v)\n}\n", false),
         ("elem_trait_mode", "trait Poke {\n    fn poke(self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(mut self) {\n        self.n = 2\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    s.poke()\n    println(\"{s.n}\")\n}\n", true),
         ("elem_view_result", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn name_of(it: Item) -> str { it.name.as_str() }\nfn main() {\n    const v = mk()\n    for it in v {\n        const s = name_of(it)\n        println(s)\n    }\n}\n", true),
-        ("logic_reads_then_is", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var xs = mk()\n    if any(xs) && xs[0] is .A(s) {\n        println(s)\n    }\n    xs.push(T.B(\"z\".to_string()))\n}\n", true),
     ] {
         assert_eq!(verdict(name, source), "refused", "{name}");
         assert_eq!(check_accepts(name, source), accepted, "{name}: check");
     }
+}
+
+/// A write after a condition whose right operand binds a borrow is
+/// checked against the binding by both the source and the MIR (batch 36,
+/// oc_unwritten.written_before): the function is built.
+#[test]
+fn logic_reads_then_is_is_built() {
+    let source = "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var xs = mk()\n    if any(xs) && xs[0] is .A(s) {\n        println(s)\n    }\n    xs.push(T.B(\"z\".to_string()))\n}\n";
+    assert_eq!(verdict("logic_reads_then_is", source), "true");
+    assert!(check_accepts("logic_reads_then_is", source));
 }
 
 /// A shared loop child protects just the iterated place until the common
