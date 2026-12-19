@@ -24,6 +24,7 @@ import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds, extend}
 import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, view_part, view_call}
 import self.oc_leaf.{leafy}
+import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
 import self.oc_slice.{is_slice, slice_inert, slice_lent}
 import self.oc_elem.{collapsed}
@@ -741,9 +742,12 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()
         const (acc, ty) = shared_access(g, src, b, mut cx, p)?
-        // A binding that stands for an element, or a view declared as
-        // the leaf it lies in, lends that leaf.
-        const s = if collapsed(cx, p) || leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
+        // A binding that stands for an element, a grant alias, or a view
+        // declared as the leaf it lies in lends that whole shape.
+        const s = match grant_hold(cx, acc) {
+            Some(h) => grant_shape(cx, h),
+            None => if collapsed(cx, p) || leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? },
+        }
         hold_parent(mut cx, mut earlier, p, acc)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))

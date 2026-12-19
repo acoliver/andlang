@@ -485,7 +485,7 @@ fn batch_eleven_rules() {
         ("b11_c_after_use", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; if role(x.as_str()) is Some(s) { n = s.len(); x.push_str(\"a\") }; n }\nfn main() {}\n", "false", true),
         ("b11_r_return", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { if role(x.as_str()) is Some(s) { return s.len() }; x.push_str(\"a\"); 0 }\nfn main() {}\n", "true", true),
         ("b11_r_break", "fn role(name: str) -> str? { match name { \"Eq\" => Some(\"eq\"), _ => None } }\nfn f(mut x: String) -> usize { var n = 0; while true { if role(x.as_str()) is Some(s) { n = s.len(); break }; x.push_str(\"a\") }; n }\nfn main() {}\n", "true", true),
-        ("b11_r_map_ref", "fn f(mut m: Map[u32, u32]) -> u32 { var n = 0; if m.get(1) is Some(v) { n = v + 0 }; m.insert(2, 3); n }\nfn main() {}\n", "refused", true),
+        ("b11_r_map_ref", "fn f(mut m: Map[u32, u32]) -> u32 { var n = 0; if m.get(1) is Some(v) { n = v + 0 }; m.insert(2, 3); n }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");

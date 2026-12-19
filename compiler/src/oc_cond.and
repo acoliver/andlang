@@ -26,6 +26,7 @@ import self.oc_flow.{label, contents, region, condition, clone_dest}
 import self.oc_match.{copy_scrutinee, binds, Source}
 import self.oc_pat.{test, commit}
 import self.oc_unwritten.{unwritten_before}
+import self.oc_bind.{scoped_scrutinee, scoped_branch, binds_in}
 
 /// Whether condition `e` has an `is` test that binds or moves, through
 /// `&&` and `||`: built as jumps here.
@@ -34,6 +35,17 @@ pub fn chained(b: Body, e: Id[Expr]) -> bool {
     match x.kind {
         .Is(_, pat, moves) => moves || binds(pat),
         .Binary(op, l, r) => (op is .And || op is .Or) && (chained(b, l) || chained(b, r)),
+        _ => false,
+    }
+}
+
+/// Whether condition `e` has, through `&&` and `||`, an `is` test of a
+/// scoped call that binds (oc_bind.scoped_branch): built as jumps too.
+pub fn scoped_chained(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(s, pat, moves) => !moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s),
+        .Binary(op, l, r) => (op is .And || op is .Or) && (scoped_chained(g, src, b, cx, l) || scoped_chained(g, src, b, cx, r)),
         _ => false,
     }
 }
@@ -104,6 +116,12 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
             }
         },
         .Is(s, pat, moves) => {
+            if !moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) {
+                if pat is .Or(_) {
+                    return Err("oc: alternatives that bind, in a condition (not yet)".to_string())
+                }
+                return scoped_branch(g, src, b, mut cx, s, pat, yes, no)
+            }
             if moves || binds(pat) {
                 if pat is .Or(_) && binds(pat) {
                     return Err("oc: alternatives that bind, in a condition (not yet)".to_string())
@@ -219,7 +237,11 @@ fn view_var(g: Globals, src: Sources, b: Body, u: u32) -> bool {
 fn borrows(g: Globals, src: Sources, b: Body, i: usize, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Is(s, pat, moves) => !moves && keeps(g, src, b, pat) && !protected_input(g, src, b, i, s) && !unwritten_before(g, src, b, s, e),
+        .Is(s, pat, moves) => {
+            const scoped_s = g.is_scoped_in(src, b.exprs.get(s).ty) || g.bw_scoped(src, b.exprs.get(s).ty)
+            const needs = keeps(g, src, b, pat) || (scoped_s && binds_in(b, pat))
+            !moves && needs && !protected_input(g, src, b, i, s) && !unwritten_before(g, src, b, s, e)
+        },
         .Binary(op, l, r) => (op is .And || op is .Or) && (borrows(g, src, b, i, l) || borrows(g, src, b, i, r)),
         .Unary(_, y) => borrows(g, src, b, i, y),
         _ => false,
@@ -435,12 +457,22 @@ pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], e
             if !cx.views.is_empty() {
                 return Err("oc: a `const ... else` under a returned view (not yet)".to_string())
             }
-            if pat is .Or(_) && binds(pat) {
+            if pat is .Or(_) && binds_in(b, pat) {
                 return Err("oc: alternatives that bind, in a `const ... else` (not yet)".to_string())
             }
-            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
             const hit = label(mut cx)
             const miss = label(mut cx)
+            // The test of a `const ... else` moves by construction
+            // (check_is); one of a scoped call moves nothing, as it binds
+            // owned copies only, made on the test's edge (oc_bind).
+            if binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) {
+                scoped_branch(g, src, b, mut cx, s, pat, hit, miss)?
+                synth(mut cx, Op.Label(miss))
+                region(g, src, b, mut cx, els, Dest.Discard, hit)?
+                synth(mut cx, Op.Label(hit))
+                return Ok(())
+            }
+            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
             test(g, base, how, pat, hit, miss, mut cx)?
             synth(mut cx, Op.Label(miss))
             region(g, src, b, mut cx, els, Dest.Discard, hit)?

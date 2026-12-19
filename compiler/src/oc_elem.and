@@ -18,6 +18,7 @@ import self.body.{Body}
 import self.types.{Ty}
 import self.core_mem.{place_type}
 import self.globals.{Globals, Sources, SigParam}
+import self.og_facts.{shape_eqb, clone_ty}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{signature, shape, param_shape, result, leaf_result, mir_result}
 import self.og_views_ok.{selectable}
@@ -100,7 +101,7 @@ pub fn library_view(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, 
         const s = param_shape(g, src, p.mode, p.ty)?
         ps.push(take s)
     }
-    const _ = leaves(g, b, sig.params[..], mut ps, args, lent)?
+    const _ = elem_leaves(g, b, sig.params[..], mut ps, args, lent)?
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
     var d = Descriptor { params: ps, returns: mir_result(g, src, sig.ret, method)?, locals: List.new() }
     leaf_result(g, callee as usize, mut d)
@@ -113,18 +114,38 @@ pub fn library_view(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, 
 /// Puts the leaf in `shapes` wherever argument `i` lent a list's leaf
 /// (`lent`) and parameter `i` takes a value of another shape, which is
 /// then an element or a part of one. Whether any was put.
-pub fn leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
+/// Leaf-only adaptation for library calls returning a view (elements only;
+/// a non-leaf scoped grant cannot produce a view with `leaf_result`).
+fn elem_leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
     if lent.len() != params.len() || args.len() != params.len() || shapes.len() != params.len() {
         return Ok(false)
     }
     var any = false
     for i in 0..params.len() {
         if lent[i].1 is .Int(_) && !(shapes[i].1 is .Int(_)) {
-            // Its own type, not only its shape, is the parameter's.
             if arg_ty(g, b, args[i]) != params[i].ty {
                 return Err("oc: an element lent as a value of another type (not yet)".to_string())
             }
             shapes[i] = (shapes[i].0, Tree.Int(()))
+            any = true
+        }
+    }
+    Ok(any)
+}
+
+pub fn leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
+    if lent.len() != params.len() || args.len() != params.len() || shapes.len() != params.len() {
+        return Ok(false)
+    }
+    var any = false
+    for i in 0..params.len() {
+        const mismatch = (lent[i].1 is .Int(_) && !(shapes[i].1 is .Int(_))) || (lent[i].0 is .ByBorrow && shapes[i].0 is .ByBorrow && !shape_eqb(lent[i].1, shapes[i].1))
+        if mismatch {
+            // Its own type, not only its shape, is the parameter's.
+            if arg_ty(g, b, args[i]) != params[i].ty {
+                return Err("oc: an element lent as a value of another type (not yet)".to_string())
+            }
+            shapes[i] = (shapes[i].0, clone_ty(lent[i].1))
             any = true
         }
     }

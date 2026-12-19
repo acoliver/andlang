@@ -46,7 +46,8 @@ fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], mut out: List
                 }
             },
             None => {
-                if !plain(g, src, b.exprs.get(e).ty) {
+                ref ex = b.exprs.get(e)
+                if !(ex.kind is .Str(_)) && !plain(g, src, ex.ty) {
                     return false
                 }
             },

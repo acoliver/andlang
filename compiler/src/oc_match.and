@@ -41,7 +41,7 @@ import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_guard.{guard_binds_ok, placeholders}
-import self.oc_bind.{scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
+import self.oc_bind.{grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold}
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
 import self.oc_mutref.{mut_ref}
@@ -454,6 +454,9 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     }
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     const whole = is_indexed(b, p) || collapsed(cx, p) || leafy(cx, a)
+    if grant_hold(cx, a) is Some(h) {
+        return Ok((a, Source.Granted(h), t))
+    }
     const how = match a {
         .Owner(_) => if whole { Source.WatchedLeaf } else { Source.Watched },
         .Via(_, _) => {
@@ -688,7 +691,9 @@ fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, 
     const sh = shape(g, src, ty)?
     cx.depths[u] = cx.scopes.len()
     add(mut cx, Op.Declare(u))?
-    const rv = if sh is .Int(_) {
+    const rv = if grant_hold(cx, part) is Some(h) {
+        through_grant(mut cx, h, take sh)
+    } else if sh is .Int(_) {
         Rv.Use(Value.Copy(part))
     } else if leaf(how) {
         leaf_copy(mut cx, take part, take sh)

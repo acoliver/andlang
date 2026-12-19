@@ -68,7 +68,8 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
 }
 
 /// Function body `b` calls a function returning a scoped value only as
-/// the scrutinee of a `match` or an `is` test (oc_bind). Any other such
+/// the scrutinee of a `match` or an `is` test (oc_bind; a moving test,
+/// as of a `const ... else`, only where it binds copies). Any other such
 /// call is refused before anything in the body is shaped, so the reason
 /// names it rather than the value's type (`owned_call` guards each call
 /// built as well, including an `is` test oc_bind does not bind). A call
@@ -78,7 +79,7 @@ pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), Str
     protocol_calls(b, mut scrutinees)
     for (_, x) in b.exprs {
         match x.kind {
-            .Match(s, _, false) | .Is(s, _, false) => scrutinees.push(s.index()),
+            .Match(s, _, false) | .Is(s, _, _) => scrutinees.push(s.index()),
             _ => {},
         }
     }

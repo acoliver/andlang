@@ -44,7 +44,7 @@ import self.oc_live.{end_names}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
-import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in}
+import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_mutref.{mut_place}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, evaluated}
 
@@ -853,6 +853,9 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
     const (a, ty) = if g.ir_is_copy(src, b.exprs.get(e).ty) { shared_access(g, src, b, mut cx, p)? } else { place_access(g, src, b, cx, p)? }
     if g.ir_is_copy(src, ty) {
         const sh = shape(g, src, ty)?
+        if grant_hold(cx, a) is Some(h) {
+            return Ok(through_grant(mut cx, h, take sh))
+        }
         if sh is .Int(_) {
             return Ok(Rv.Use(Value.Copy(a)))
         }

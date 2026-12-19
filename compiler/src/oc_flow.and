@@ -19,7 +19,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, binds}
-import self.oc_cond.{chained, if_chain, chain_value, branch_on}
+import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
@@ -45,7 +45,7 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     ref x = b.exprs.get(e)
     match x.kind {
         .Binary(op, l, r) => {
-            if chained(b, e) {
+            if chained(b, e) || scoped_chained(g, src, b, cx, e) {
                 chain_value(g, src, b, mut cx, e, take dest)?
             } else {
                 logic(g, src, b, mut cx, op is .And, l, r, take dest)?
@@ -337,7 +337,7 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
             return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
         }
     }
-    if chained(b, c) {
+    if chained(b, c) || scoped_chained(g, src, b, cx, c) {
         return if_chain(g, src, b, mut cx, c, t, els, take dest)
     }
     if_expr(g, src, b, mut cx, c, t, els, take dest)

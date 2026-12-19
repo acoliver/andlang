@@ -24,6 +24,7 @@ import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns}
+import self.og_values.{default_value}
 import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path, field_path, index_path}
 import self.og_views_ok.{origin_indices, valid_originb}
 import self.og_facts.{clone_ty}
@@ -115,6 +116,100 @@ pub fn scoped_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: 
     Ok(Rv.Use(Value.Move(owner(t))))
 }
 
+/// `s is p` in a condition or a `const ... else`, of scoped call `s` and
+/// a pattern `p` whose bindings are all owned copies: the call is bound
+/// to a hidden slot, tested, and its copies read out under the pin; the
+/// binding then ends on both edges (on the failing one as a jump's), so
+/// nothing run after the test is under its loan.
+pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: Pat, yes: usize, no: usize) -> Result[(), String] {
+    var bound_us = List[u32].new()
+    if !owned_copies(g, src, b, p, mut bound_us) {
+        return Err("oc: a binding of a part of a scoped call result, in a condition, that is not an owned copy (not yet)".to_string())
+    }
+    const flag = temp(mut cx, Tree.Int(()))
+    var temps = List[(usize, usize)].new()
+    for u in bound_us {
+        const sh = shape(g, src, b.locals[u as usize].ty)?
+        temps.push((u as usize, temp(mut cx, take sh)))
+    }
+    const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const h = match loan {
+        Some(h) => h,
+        None => return Err("oc: a scoped test with no binding".to_string()),
+    }
+    const (hit, miss, done, ok) = (label(mut cx), label(mut cx), label(mut cx), label(mut cx))
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    arm_test(g, src, b, base, how, p, hit, miss, mut cx)?
+    fill_scoped_branch(g, src, b, mut cx, h, temps[..], flag, hit, miss, done)?
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(done))
+    cx.ops.push(Op.Release(h))
+    unbind(mut cx, h)
+    synth(mut cx, Op.Branch(owner(flag), ok, no))
+    synth(mut cx, Op.Label(ok))
+    for (u, t) in temps {
+        cx.depths[u] = cx.scopes.len()
+        add(mut cx, Op.Declare(u))?
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
+    }
+    goto(mut cx, yes)
+}
+
+fn fill_scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, h: usize, temps: [(usize, usize)], flag: usize, hit: usize, miss: usize, done: usize) -> Result[(), String] {
+    synth(mut cx, Op.Label(miss))
+    for (u, t) in temps {
+        const sh = shape(g, src, b.locals[u].ty)?
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    }
+    add(mut cx, Op.Assign(Dest.Init(owner(flag)), Rv.Use(Value.Lit(Tree.Int(0)))))?
+    synth(mut cx, Op.Fall(done))
+    synth(mut cx, Op.Label(hit))
+    for (u, t) in temps {
+        const sh = shape(g, src, b.locals[u].ty)?
+        const rv = through_grant(mut cx, h, take sh)
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    }
+    add(mut cx, Op.Assign(Dest.Init(owner(flag)), Rv.Use(Value.Lit(Tree.Int(1)))))?
+    synth(mut cx, Op.Fall(done))
+    Ok(())
+}
+
+/// Whether every binding of pattern `p` is a `const`/`var` of a copy type
+/// that is not a view, through dereferences too; collects the locals.
+fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32]) -> bool {
+    match p {
+        .Bind(u, None) => {
+            ref l = b.locals[u as usize]
+            const ok = (l.kind is .Const || l.kind is .Var) && g.ir_is_copy(src, l.ty) && !scoped_kind(g, src, l.ty) && !g.is_scoped_in(src, l.ty) && !g.bw_scoped(src, l.ty)
+            if ok {
+                out.push(u)
+            }
+            ok
+        },
+        .Bind(_, Some(_)) => false,
+        .Deref(q) => owned_copies(g, src, b, b.pats.get(q), mut out),
+        .Or(_) => !binds_in(b, p),
+        .Tuple(ps) => {
+            for x in ps {
+                if !owned_copies(g, src, b, x, mut out) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if !owned_copies(g, src, b, f.1, mut out) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => true,
+    }
+}
+
 /// The shape of the first origin of scoped callee `d`, which its grant
 /// lends whole (GraphHandoff.scoped_cont11).
 fn first_origin(d: Descriptor) -> Result[Tree[()], String] {
@@ -194,13 +289,19 @@ pub fn through_grant(mut cx: Cx, h: usize, take sh: Tree[()]) -> Rv {
     Rv.Call(Callee.Stand(k), args)
 }
 
-/// Whether access `a` reaches through a scoped binding's grant.
-pub fn grant_access(cx: Cx, a: Access) -> bool {
+/// The scoped binding hold access `a` reaches through, if any.
+pub fn grant_hold(cx: Cx, a: Access) -> usize? {
     match a {
-        .Via(k, _) => if held_of(k) is Some(h) { own_hold(cx, h) } else { false },
-        .Owner(_) => false,
+        .Via(k, _) => match held_of(k) {
+            Some(h) => if own_hold(cx, h) { Some(h) } else { None },
+            None => None,
+        },
+        .Owner(_) => None,
     }
 }
+
+/// Whether access `a` reaches through a scoped binding's grant.
+pub fn grant_access(cx: Cx, a: Access) -> bool { grant_hold(cx, a) is Some(_) }
 
 /// The first of the open bindings jump `k` leaves (all of them for a
 /// `return`; for a `break` or `continue`, those made inside its loop),
@@ -557,11 +658,11 @@ fn copies_only(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
     }
 }
 
-/// `u` is the `ref` part itself: an alias of what the grant lends, read
-/// as its leaf (oc_match.shared_access).
+/// `u` is the `ref` part itself: an alias of what the grant lends
+/// (oc_match.shared_access, oc_build.read_place, oc_args).
 fn alias_grant(b: Body, mut cx: Cx, u: u32, h: usize) -> Result[(), String] {
-    if !(b.locals[u as usize].kind is .Const) || !(grant_shape(cx, h) is .Int(_)) {
-        return Err("oc: a `ref` binding of a scoped call result whose origin is not a leaf (not yet)".to_string())
+    if !(b.locals[u as usize].kind is .Const) {
+        return Err("oc: a non-`const` `ref` binding of a scoped call result (not yet)".to_string())
     }
     cx.aliases[u as usize] = Some((held(h, List.new()), true))
     Ok(())
