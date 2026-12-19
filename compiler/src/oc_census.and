@@ -67,14 +67,14 @@ copy enum Found {
 /// Prints the census of the program, or with `--function NAMES` only the
 /// graph of each named function: then only those are built, the rest
 /// standing in by their signatures, as a frame's check reads no more.
-pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String?, blockers: bool) -> Result[(), String] {
+pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String?, blockers: bool, shard: (usize, usize)?) -> Result[(), String] {
     library_closed(g)?
     const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
     var order = List[usize].new()
     var generic = 0
     for i in 0..g.fns.len() {
-        if generic_definition(g, bodies, i) && function is None {
+        if generic_definition(g, bodies, i) && function is None && shard is None {
             line(g, src, "generic", i, "")
             generic += 1
         }
@@ -86,9 +86,13 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String
         }
     }
     var fates = List[Fate].new()
-    const p = built(g, src, bodies, take index, take trusted, order[..], function, mut fates)
+    const p = built(g, src, bodies, take index, take trusted, order[..], function, shard, mut fates)
     if function is Some(names) {
         dumps(g, src, p, order[..], fates[..], names.as_str())
+        return Ok(())
+    }
+    if shard is Some((si, sn)) {
+        shard_report(g, src, bodies, p, order[..], fates[..], si, sn)
         return Ok(())
     }
     var found = List[Found].new()
@@ -171,6 +175,57 @@ fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], na
             const rejected = if found is .Rejected(pc, _) { Some(pc) } else { None }
             dump(g, src, p, order[k], k, fate.as_str(), end, rejected)
         }
+    }
+}
+
+/// `--shard K/N`: validate only `k % N == K` and print one `SHARD` line
+/// per function (status, index, detail, key, kind, unchecked, callee indices)
+/// so shards merge to the exact same census + closure + blockers.
+fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order: [usize], fates: [Fate], si: usize, sn: usize) {
+    for k in 0..order.len() {
+        if k % sn != si {
+            continue
+        }
+        const i = order[k]
+        const found = find(p, order, fates, k)
+        const (what, detail) = shard_fate(fates[..], k, found)
+        const unchecked = match g.fns[i].inst {
+            Some(inst) => generic_definition(g, bodies, inst.0 as usize),
+            None => false,
+        }
+        var cs = String.new()
+        ref f = fates[k]
+        if f is .Built(calls, _) {
+            for c in calls {
+                if !cs.is_empty() {
+                    cs.push_str(",")
+                }
+                cs.push_str("{c}".as_str())
+            }
+        }
+        const owner = field(g.clause_owner(src, i).as_str())
+        const det = field(detail.as_str())
+        const kind = if g.is_std(g.fns[i].decl.file) { "std {g.fn_kind(src, i)}" } else { g.fn_kind(src, i).to_string() }
+        const unc = if unchecked { "1" } else { "0" }
+        println("SHARD	{k}	{what}	{i}	{det}	{owner}	{kind}	{unc}	{cs}")
+    }
+}
+
+fn shard_fate(fates: [Fate], k: usize, found: Found) -> (String, String) {
+    match found {
+        .Valid => ("valid".to_string(), String.new()),
+        .Rejected(pc, entry) => ("rejected".to_string(), if pc >= entry { "+{pc - entry}" } else { "node {pc}" }),
+        .Table => ("rejected".to_string(), "table".to_string()),
+        .Budget => ("budget".to_string(), String.new()),
+        .Escapes => ("escapes".to_string(), String.new()),
+        .Refused => {
+            ref f = fates[k]
+            match f {
+                .Refused(why, _) => ("refused".to_string(), why.clone()),
+                _ => ("refused".to_string(), String.new()),
+            }
+        },
+        .Unknown(j) => ("unknown".to_string(), "calls function {j}"),
     }
 }
 
@@ -320,7 +375,7 @@ fn library(g: Globals, order: [usize]) -> usize {
 
 /// The graph of the functions `order`, each built on its own (`fates`).
 /// Node 0 is where every stub enters; no frame checked here reaches it.
-fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, mut fates: List[Fate]) -> Program {
+fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate]) -> Program {
     var cx = context(take index, take trusted)
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
@@ -328,11 +383,15 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
     var recv = List[(usize, Access, usize)].new()
     var calls = List[usize].new()
     const base = order.len()
-    for i in order {
+    for k in 0..order.len() {
+        const i = order[k]
         if bodies[i] is Some(b) {
             const asked = match only {
                 Some(names) => named(g.clause_owner(src, i).as_str(), names.as_str()),
-                None => true,
+                None => match shard {
+                    Some((si, sn)) => k % sn == si,
+                    None => true,
+                },
             }
             if !asked {
                 stub(g, src, i, "not asked for".to_string(), mut functions, mut fates)

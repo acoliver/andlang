@@ -39,6 +39,9 @@ pub struct Options {
     /// `oc-census --blockers`: for each undecided function, the few
     /// non-valid functions that keep it undecided.
     pub blockers: bool
+    /// `oc-census --shard K/N`: validate only functions `k % N == K`
+    /// (0 <= K < N), printing per-function `SHARD` records to merge.
+    pub shard: (usize, usize)?
     /// `emit-c --units`: write the C as a build compiles it, as units in
     /// the `-o` directory, for another build driver.
     pub units: bool
@@ -66,7 +69,7 @@ const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -82,10 +85,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             observation_option(mut o, a, args, mut k)?
         } else if a == "--at" || a == "--source" {
             facts_option(mut o, a, args, mut k)?
-        } else if a == "--function" {
-            function_option(mut o, args, mut k)?
-        } else if a == "--blockers" {
-            o.blockers = true
+        } else if a == "--function" || a == "--blockers" || a == "--shard" {
+            census_option(mut o, a, args, mut k)?
         } else if a == "--lib" || a == "--lib=static" {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
@@ -252,6 +253,18 @@ fn facts_option(mut o: Options, option: str, args: [String], mut k: usize) -> Re
     Ok(())
 }
 
+/// `oc-census` query options: `--function`, `--blockers`, `--shard`.
+fn census_option(mut o: Options, a: str, args: [String], mut k: usize) -> Result[(), String] {
+    if a == "--blockers" {
+        o.blockers = true
+        return Ok(())
+    }
+    if a == "--shard" {
+        return shard_option(mut o, args, mut k)
+    }
+    function_option(mut o, args, mut k)
+}
+
 /// `oc-census --function NAME`.
 fn function_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
     if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
@@ -263,6 +276,50 @@ fn function_option(mut o: Options, args: [String], mut k: usize) -> Result[(), S
     o.function = Some(args[k].clone())
     k += 1
     Ok(())
+}
+
+/// `oc-census --shard K/N` (0 <= K < N).
+fn shard_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`--shard` needs K/N".to_string())
+    }
+    if o.shard is Some(_) {
+        return Err("duplicate `--shard`".to_string())
+    }
+    const (i, n) = parse_shard(args[k].as_str())?
+    if n == 0 || i >= n {
+        return Err("`--shard` requires 0 <= K < N".to_string())
+    }
+    o.shard = Some((i, n))
+    k += 1
+    Ok(())
+}
+
+fn parse_shard(s: str) -> Result[(usize, usize), String] {
+    var (a, b, seen_a, seen_b, slash) = (0usize, 0usize, false, false, false)
+    for c in s.chars() {
+        if c == '/' {
+            if slash {
+                return Err("`--shard` expects K/N".to_string())
+            }
+            slash = true
+        } else if c >= '0' && c <= '9' {
+            const d = c as usize - '0' as usize
+            if slash {
+                b = b * 10 + d
+                seen_b = true
+            } else {
+                a = a * 10 + d
+                seen_a = true
+            }
+        } else {
+            return Err("`--shard` expects non-negative integers".to_string())
+        }
+    }
+    if !slash || !seen_a || !seen_b {
+        return Err("`--shard` expects K/N".to_string())
+    }
+    Ok((a, b))
 }
 
 /// Whether the named assumption is valid with the command and other options.
@@ -283,8 +340,8 @@ fn query_usage_problem(o: Options, c: str) -> String? {
     if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
         return Some("`--at` and `--source` apply only to facts".to_string())
     }
-    if (o.function is Some(_) || o.blockers) && c != "oc-census" {
-        return Some("`--function` and `--blockers` apply only to oc-census".to_string())
+    if (o.function is Some(_) || o.blockers || o.shard is Some(_)) && c != "oc-census" {
+        return Some("`--function`, `--blockers` and `--shard` apply only to oc-census".to_string())
     }
     if c == "facts" {
         if o.facts_source is Some(_) && o.facts_at is None {
