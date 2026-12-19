@@ -539,3 +539,27 @@ fn batch_fortythree_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// Two rules (oc_view.still_slot, returned slice views `[T]`):
+/// - a view call borrowing a still `ref` slot (oc_still, standing in for
+///   immutable shared-parameter storage whose lexical depth encloses the
+///   new view) is no longer refused as borrowing a temporary;
+/// - functions returning a shared slice `[T]` get `Returns.View(Shared,
+///   Tree.Int(()), Default)` in `og_types.mir_result` (`cx.base == 2`,
+///   `oc_leaf.viewing`, `oc_view.give_slice`, `oc_args.returned_text`),
+///   returning slices of shared parameters and holding returned-slice
+///   arguments until the call ends.
+#[test]
+fn batch_fortyfour_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b44_t_view_call_from_still_ref", "enum K { A(String), B }\nstruct Item { k: K }\nfn tag_name(k: K) -> str { match k { .A(_) => \"a\", .B => \"b\" } }\nstruct S { items: Arena[Item] }\nimpl S {\n    fn f(self, id: Id[Item]) -> usize {\n        ref x = self.items.get(id)\n        const name = tag_name(x.k)\n        name.len()\n    }\n}\nfn main() { const s = S { items: Arena.new() }; println(\"{s.items.len()}\") }\n", "true", "valid", true),
+        ("b44_t_return_slice_and_pass", "struct S { xs: List[i64] }\nfn view_slice(s: S) -> [i64] { s.xs[..] }\nfn count(xs: [i64]) -> usize { xs.len() }\nimpl S {\n    fn f(self) -> usize { count(view_slice(self)) }\n}\nfn main() { const s = S { xs: List.new() }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b44_f_return_slice_mutated_arg", "struct S { xs: List[i64] }\nfn view_slice(s: S) -> [i64] { s.xs[..] }\nfn use_both(xs: [i64], mut s: S) -> usize { s.xs.clear(); xs.len() }\nimpl S {\n    fn f(mut self) -> usize { use_both(view_slice(self), mut self) }\n}\nfn main() { var s = S { xs: List.new() }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b44_r_return_slice_of_local", "struct S { n: i64 }\nimpl S {\n    fn f(self) -> [i64] {\n        const xs = List[i64].new()\n        xs[..]\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}

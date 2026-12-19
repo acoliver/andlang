@@ -911,8 +911,9 @@ pub fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
 /// Whether `e` is a call whose resolved result is the `str` it returns.
 fn returned_text(g: Globals, b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
-    if x.ty is .Str && x.kind is .Call(f, _) {
-        return g.sigs[f as usize].ret is .Str
+    if x.kind is .Call(f, _) {
+        const ret = g.sigs[f as usize].ret
+        return (x.ty is .Str && ret is .Str) || (x.ty is .Slice(_) && ret is .Slice(_))
     }
     false
 }

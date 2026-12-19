@@ -472,7 +472,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
     }
-    if dest is .Return && (x.ty is .Str || x.ty is .Ref(_) || handing(g, cx, x.ty)) {
+    if dest is .Return && (x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) || handing(g, cx, x.ty)) {
         return give_view(g, src, b, mut cx, e)
     }
     if x.kind is .Print(_, parts) {
@@ -897,7 +897,7 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     match x.kind {
         .Call(callee, args) => {
             const ret = g.sigs[callee as usize].ret
-            if !(ret is .Ref(_) || ret is .Str) || (cx.index[callee as usize] is None && !cx.trusted[callee as usize]) {
+            if !(ret is .Ref(_) || ret is .Str || ret is .Slice(_)) || (cx.index[callee as usize] is None && !cx.trusted[callee as usize]) {
                 return Err("oc: a view from a function outside the graph (not yet)".to_string())
             }
             // The validator goes on after a bound view once for each part

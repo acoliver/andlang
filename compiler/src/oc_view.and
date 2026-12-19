@@ -210,9 +210,10 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     if rv is .Call(_, args) {
         for k in 0..args.len() {
             if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, src, b, e, k) {
-                // Literal storage lasts for the function, not the statement.
+                // Literal storage lasts for the function, not the statement;
+                // a still `ref` slot (oc_still) lives for its binding's scope.
                 const lit = cx.lit
-                if lit is Some(t) && t == q.slot {
+                if (lit is Some(t) && t == q.slot) || (still_slot(cx, q.slot) && cx.depths[q.slot] <= cx.depths[u]) {
                     continue
                 }
                 return Err("oc: a view a call returned that borrows a temporary".to_string())
@@ -507,7 +508,7 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
     if forwarded(g, src, b, mut cx, e)? is Some((n, fs)) {
         return return_view(mut cx, n, clone_path(fs))
     }
-    if !(x.ty is .Str) {
+    if !(x.ty is .Str || x.ty is .Slice(_)) {
         return Err("oc: a `ref` returned from this kind of expression (not yet)".to_string())
     }
     const o = match x.kind {
@@ -582,11 +583,16 @@ fn give_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
 fn give_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
     const y = untrimmed(b, base)
     ref x = b.exprs.get(y)
-    if !(x.kind is .Local(_) && x.ty is .Str) {
-        return Err("oc: a view returned of a slice of this kind (not yet)".to_string())
+    if x.kind is .Local(_) && x.ty is .Str {
+        bounds(g, src, b, mut cx, lo, hi)?
+        return give_text(g, src, b, mut cx, y)
     }
+    const o = of_place(g, src, b, mut cx, y)?
     bounds(g, src, b, mut cx, lo, hi)?
-    give_text(g, src, b, mut cx, y)
+    match o {
+        .Param(.Via(n, fs)) => return_view(mut cx, n, clone_path(fs)),
+        _ => Err("oc: a view returned of a slice of this kind (not yet)".to_string()),
+    }
 }
 
 /// The origin name `w` returns: not a part of a parameter passed `mut`
@@ -951,4 +957,17 @@ fn single_origin(os: [Origin]) -> Result[Origin?, String] {
         }
     }
     Ok(found)
+}
+
+/// Whether temporary slot `slot` holds a still `ref` (oc_still), which
+/// stands in for immutable shared-parameter storage for its binding's scope.
+fn still_slot(cx: Cx, slot: usize) -> bool {
+    for w in 0..cx.stills.len() {
+        if cx.stills[w] {
+            if cx.aliases[w] is Some((.Owner(p), _)) && p.slot == slot {
+                return true
+            }
+        }
+    }
+    false
 }

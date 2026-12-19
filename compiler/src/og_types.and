@@ -629,6 +629,9 @@ pub fn mir_result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Retur
             return Ok(Returns.View(Mode.Exclusive, shape(g, src, inner)?, Origins.Default(method)))
         }
     }
+    if t is .Slice(_) {
+        return Ok(Returns.View(Mode.Shared, Tree.Int(()), Origins.Default(method)))
+    }
     // A scoped aggregate is owned but keeps shared loans on its origins:
     // its view parts are placeholders (scoped_shape).
     if (t is .Struct(_) || t is .Tuple(_) || t is .Enum(_)) && scoped_kind(g, src, t) {

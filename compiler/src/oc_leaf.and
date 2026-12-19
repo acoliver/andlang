@@ -135,8 +135,7 @@ fn inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
 /// Whether a function returning `t` returns a view, shared or `mut`.
 pub fn viewing(g: Globals, t: Ty) -> bool {
     match t {
-        .Str => true,
-        .Ref(_) => true,
+        .Str | .Slice(_) | .Ref(_) => true,
         _ => false,
     }
 }

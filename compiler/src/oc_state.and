@@ -17,7 +17,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     // declarations out of its own block, which oc_view.return_view and
     // oc_hand.hand do not leave (oc_build.build_fn).
     const ret = g.sigs[cx.i].ret
-    cx.base = if ret is .Str || ret is .Ref(_) || returns_scoped(g, src, cx.i) { 2 } else { 1 }
+    cx.base = if ret is .Str || ret is .Slice(_) || ret is .Ref(_) || returns_scoped(g, src, cx.i) { 2 } else { 1 }
     cx.ops = List.new()
     cx.temps = List.new()
     cx.first_temp = b.locals.len()
