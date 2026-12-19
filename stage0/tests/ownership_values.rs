@@ -92,16 +92,18 @@ fn value_pairs() {
     }
 }
 
-/// An argument of a two-phase call that writes or moves the receiver:
-/// `check` accepts both and the MIR rejects them (#217), for a generic
-/// method as for any other.
+/// An argument of a two-phase call that writes or moves a plain local
+/// receiver, for a generic method as for any other. The receiver is lent
+/// after the arguments (batch 33), so a write is sound and the MIR accepts
+/// it; a move still leaves the call a moved receiver, which `check`
+/// accepts (#217) and the MIR rejects.
 #[test]
-fn a_reserved_generic_receiver_is_not_changed() {
-    for (name, source) in [
-        ("generic_receiver_arg_moves", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(eat(take v))\n    println(\"{a}\")\n}\n"),
-        ("generic_receiver_arg_writes", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(grow(mut v))\n    println(\"{a}\")\n}\n"),
+fn a_generic_receiver_is_lent_after_its_arguments() {
+    for (name, source, want) in [
+        ("generic_receiver_arg_moves", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(eat(take v))\n    println(\"{a}\")\n}\n", "false"),
+        ("generic_receiver_arg_writes", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(grow(mut v))\n    println(\"{a}\")\n}\n", "true"),
     ] {
-        assert_eq!(verdict(name, source), "false", "{name}");
+        assert_eq!(verdict(name, source), want, "{name}");
         assert!(check_accepts(name, source), "{name}: check now rejects it; move it to `value_pairs`");
     }
 }
