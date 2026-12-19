@@ -318,7 +318,7 @@ pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
         // A view of an outer region ends there, not above an open block.
-        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) {
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
             return
         }
         release_one_view(mut cx, h)
