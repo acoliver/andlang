@@ -41,6 +41,7 @@ import self.og_graph.{Tree, Atom, Expression, Sink, Node, Program, Descriptor, A
 import self.og_types.{signature}
 import self.og_trust.{library_closed, trusted_fns}
 import self.og_evidence.{Built, frame_alone}
+import self.oc_dump.{dump}
 import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, oc_included}
 
 /// What became of one function of the graph when it was built.
@@ -63,15 +64,17 @@ copy enum Found {
     Unknown(usize),
 }
 
-/// Prints the census of the program.
-pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?]) -> Result[(), String] {
+/// Prints the census of the program, or with `--function NAMES` only the
+/// graph of each named function: then only those are built, the rest
+/// standing in by their signatures, as a frame's check reads no more.
+pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String?, blockers: bool) -> Result[(), String] {
     library_closed(g)?
     const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
     var order = List[usize].new()
     var generic = 0
     for i in 0..g.fns.len() {
-        if generic_definition(g, bodies, i) {
+        if generic_definition(g, bodies, i) && function is None {
             line(g, src, "generic", i, "")
             generic += 1
         }
@@ -83,7 +86,11 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?]) -> Result[(), St
         }
     }
     var fates = List[Fate].new()
-    const p = built(g, src, bodies, take index, take trusted, order[..], mut fates)
+    const p = built(g, src, bodies, take index, take trusted, order[..], function, mut fates)
+    if function is Some(names) {
+        dumps(g, src, p, order[..], fates[..], names.as_str())
+        return Ok(())
+    }
     var found = List[Found].new()
     for k in 0..order.len() {
         found.push(find(p, order[..], fates[..], k))
@@ -97,9 +104,98 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?]) -> Result[(), St
         }
         settled.push(found[k] is .Valid && !unchecked)
     }
+    const kept = settled.clone()
     const closed = closure(fates[..], take settled)
     report(g, src, order[..], fates[..], found[..], closed[..], generic)
+    if blockers {
+        blocked(g, src, order[..], fates[..], kept[..], closed[..])
+    }
     Ok(())
+}
+
+/// `--blockers`: for each function not decided, the functions it reaches
+/// (itself included) that are not valid, when there are at most three:
+/// `BLOCKED`, its key, then theirs; `*` for more.
+fn blocked(g: Globals, src: Sources, order: [usize], fates: [Fate], settled: [bool], closed: [bool]) {
+    for k in 0..order.len() {
+        if !closed[k] {
+            var seen = List[bool].new()
+            for _ in 0..order.len() {
+                seen.push(false)
+            }
+            var stack = List[usize].new()
+            stack.push(k)
+            seen[k] = true
+            var found = List[usize].new()
+            while found.len() <= 3 && stack.pop() is Some(j) {
+                if !settled[j] {
+                    found.push(j)
+                }
+                ref f = fates[j]
+                if f is .Built(calls, _) {
+                    for c in calls {
+                        if !seen[c] {
+                            seen[c] = true
+                            stack.push(c)
+                        }
+                    }
+                }
+            }
+            var text = String.new()
+            if found.len() > 3 {
+                text.push_str("*")
+            } else {
+                for j in found {
+                    if !text.is_empty() {
+                        text.push_str(",")
+                    }
+                    text.push_str(g.clause_owner(src, order[j]).as_str())
+                }
+            }
+            println("BLOCKED\t{g.clause_owner(src, order[k])}\t{text}")
+        }
+    }
+}
+
+/// `--function NAMES`: the graph of each named function, with what became
+/// of it.
+fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], names: str) {
+    for k in 0..order.len() {
+        if named(g.clause_owner(src, order[k]).as_str(), names) {
+            const found = find(p, order, fates, k)
+            ref f = fates[k]
+            const (fate, end) = match f {
+                .Built(_, e) => (fate_text(found), e),
+                .Refused(why, _) => ("refused: {why}", p.functions[k].1),
+            }
+            const rejected = if found is .Rejected(pc, _) { Some(pc) } else { None }
+            dump(g, src, p, order[k], k, fate.as_str(), end, rejected)
+        }
+    }
+}
+
+/// Whether census key `key` is one of the comma-separated `names`, whole
+/// or as its last part.
+fn named(key: str, names: str) -> bool {
+    for n in names.split(",") {
+        if key == n || key.ends_with(":{n}".as_str()) {
+            return true
+        }
+    }
+    false
+}
+
+/// A finding as the census line shows it.
+fn fate_text(f: Found) -> String {
+    match f {
+        .Valid => "valid".to_string(),
+        .Rejected(pc, entry) => if pc >= entry { "rejected +{pc - entry}" } else { "rejected node {pc}" },
+        .Table => "rejected table".to_string(),
+        .Budget => "budget".to_string(),
+        .Escapes => "escapes".to_string(),
+        .Refused => "refused".to_string(),
+        .Unknown(j) => "unknown: calls function {j}",
+    }
 }
 
 /// What the validator makes of graph function `k`.
@@ -224,7 +320,7 @@ fn library(g: Globals, order: [usize]) -> usize {
 
 /// The graph of the functions `order`, each built on its own (`fates`).
 /// Node 0 is where every stub enters; no frame checked here reaches it.
-fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], mut fates: List[Fate]) -> Program {
+fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, mut fates: List[Fate]) -> Program {
     var cx = context(take index, take trusted)
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
@@ -234,6 +330,14 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
     const base = order.len()
     for i in order {
         if bodies[i] is Some(b) {
+            const asked = match only {
+                Some(names) => named(g.clause_owner(src, i).as_str(), names.as_str()),
+                None => true,
+            }
+            if !asked {
+                stub(g, src, i, "not asked for".to_string(), mut functions, mut fates)
+                continue
+            }
             const at = code.len()
             const kept = recv.len()
             var text = String.new()
@@ -252,17 +356,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                     // What it emitted before it was refused is dropped.
                     code.truncate(at)
                     recv.truncate(kept)
-                    var s = signature(g, src, i)
-                    match take s {
-                        Ok(sig) => {
-                            functions.push((take sig, 0))
-                            fates.push(Fate.Refused(take why, true))
-                        },
-                        Err(_) => {
-                            functions.push((Descriptor { params: List.new(), returns: Returns.Owned(Tree.Unit(())), locals: List.new() }, 0))
-                            fates.push(Fate.Refused(take why, false))
-                        },
-                    }
+                    stub(g, src, i, take why, mut functions, mut fates)
                 },
             }
         }
@@ -270,6 +364,21 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
     stand_ins(mut cx, mut functions, mut code)
     const receive = receive_table(code.len(), take recv)
     Program { functions, code, receive }
+}
+
+/// Function `i`, not built, standing in by its signature where it has one.
+fn stub(g: Globals, src: Sources, i: usize, take why: String, mut functions: List[(Descriptor, usize)], mut fates: List[Fate]) {
+    var s = signature(g, src, i)
+    match take s {
+        Ok(sig) => {
+            functions.push((take sig, 0))
+            fates.push(Fate.Refused(take why, true))
+        },
+        Err(_) => {
+            functions.push((Descriptor { params: List.new(), returns: Returns.Owned(Tree.Unit(())), locals: List.new() }, 0))
+            fates.push(Fate.Refused(take why, false))
+        },
+    }
 }
 
 /// One line of the census: the fate, the function's number, a detail,

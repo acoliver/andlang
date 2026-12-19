@@ -155,6 +155,13 @@ are still checked. A frame's check reads only its own code and the
 signatures of what it calls, so a function's verdict there is the one it
 would get in the whole program. A function is counted as decided only
 when everything it reaches is valid too. The census is never a verdict.
+`--function NAME[,NAME...]` builds only the named functions, the rest
+standing in by their signatures, and prints the graph nodes of each,
+marking the node a rejection is at: a question about one function takes
+seconds, not a census. `--blockers` adds a `BLOCKED` line for each
+function not decided, naming the (at most three) functions it reaches
+that are not valid. Work is chosen by that payoff: fixing a function
+decides every function it alone blocks.
 
 ### Scoped result handoff
 

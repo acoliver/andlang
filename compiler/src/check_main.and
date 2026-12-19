@@ -438,7 +438,7 @@ pub fn og_command(o: Options) -> i32 {
     }
     // `oc-census` reports what the MIR pilot makes of each function.
     if o.command == "oc-census" {
-        return match oc_census(g, src, bodies) {
+        return match oc_census(g, src, bodies, o.function, o.blockers) {
             Ok(_) => 0,
             Err(why) => {
                 eprintln("not yet ported: {why}")

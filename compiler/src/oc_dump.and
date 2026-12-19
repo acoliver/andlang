@@ -1,0 +1,43 @@
+// `andlang oc-census --function NAME`: a developer's view of one
+// function of the census graph, to find what the validator rejects. It
+// prints the function's key, what became of it, where it is declared,
+// then each of its nodes as the `CallGraph` term the Rocq export writes.
+// Nothing here is a verdict.
+
+import self.diag.{line_col}
+import self.globals.{Globals, Sources, fn_decl}
+import self.og_graph.{Program}
+import self.og_rocq.{node}
+
+/// The nodes of graph function `k` (function `i` of the program), from
+/// its first node up to `end`, marking `rejected`.
+pub fn dump(g: Globals, src: Sources, p: Program, i: usize, k: usize, fate: str, end: usize, rejected: usize?) {
+    const entry = p.functions[k].1
+    println("OC-FUNCTION\t{g.clause_owner(src, i)}\t{i}\t{fate}\t{place(g, src, i)}")
+    if entry == 0 {
+        // A stub: the function was not built.
+        return
+    }
+    for pc in entry..end {
+        var text = String.new()
+        node(p.code[pc], mut text)
+        const mark = if rejected is Some(r) && r == pc { "  <<< rejected" } else { "" }
+        println("  {pc}\t+{pc - entry}\t{text}{mark}")
+    }
+    // A rejection outside the function's own nodes is shown apart.
+    if rejected is Some(r) && (r < entry || r >= end) && r < p.code.len() {
+        var text = String.new()
+        node(p.code[r], mut text)
+        println("  {r}\t(outside)\t{text}  <<< rejected")
+    }
+}
+
+/// Where function `i` is declared, as `file:line`.
+fn place(g: Globals, src: Sources, i: usize) -> String {
+    ref info = g.fns[i]
+    const file = info.decl.file as usize
+    const start = fn_decl(src, info.decl, info.member).sig_span.start
+    const (line, _) = line_col(src.texts[file].as_str(), start)
+    const name = if file < src.paths.len() { src.paths[file].clone() } else { g.module_label(src, info.decl.file) }
+    "{name}:{line}"
+}

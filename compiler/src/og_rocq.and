@@ -421,7 +421,8 @@ fn accesses(xs: List[Access], mut out: String) {
     out.push_str("]")
 }
 
-fn node(n: Node, mut out: String) {
+/// One node of the graph as its `CallGraph` term.
+pub fn node(n: Node, mut out: String) {
     match n {
         .PassCallback(body, r, f, caps, args, k) => {
             out.push_str("(CallGraph.PassCallback ")

@@ -33,6 +33,12 @@ pub struct Options {
     pub facts_at: String?
     /// `facts --source LABEL`: the user module to query.
     pub facts_source: String?
+    /// `oc-census --function NAME`: dump the graph of each function
+    /// whose census name ends in `NAME`.
+    pub function: String?
+    /// `oc-census --blockers`: for each undecided function, the few
+    /// non-valid functions that keep it undecided.
+    pub blockers: bool
     /// `emit-c --units`: write the C as a build compiles it, as units in
     /// the `-o` directory, for another build driver.
     pub units: bool
@@ -60,7 +66,7 @@ const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -76,6 +82,10 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             observation_option(mut o, a, args, mut k)?
         } else if a == "--at" || a == "--source" {
             facts_option(mut o, a, args, mut k)?
+        } else if a == "--function" {
+            function_option(mut o, args, mut k)?
+        } else if a == "--blockers" {
+            o.blockers = true
         } else if a == "--lib" || a == "--lib=static" {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
@@ -242,6 +252,19 @@ fn facts_option(mut o: Options, option: str, args: [String], mut k: usize) -> Re
     Ok(())
 }
 
+/// `oc-census --function NAME`.
+fn function_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`--function` needs a value".to_string())
+    }
+    if o.function is Some(_) {
+        return Err("duplicate `--function`".to_string())
+    }
+    o.function = Some(args[k].clone())
+    k += 1
+    Ok(())
+}
+
 /// Whether the named assumption is valid with the command and other options.
 fn model_usage_problem(o: Options, command: str) -> String? {
     if o.model is None { return None }
@@ -251,6 +274,25 @@ fn model_usage_problem(o: Options, command: str) -> String? {
     if o.test { return Some("`--model=libc.abs.i32` cannot be combined with `--test`".to_string()) }
     if o.observe is Some(_) || o.alternative is Some(_) {
         return Some("`--model=libc.abs.i32` cannot be combined with observation".to_string())
+    }
+    None
+}
+
+/// What is wrong with the query options of `facts` and `oc-census`.
+fn query_usage_problem(o: Options, c: str) -> String? {
+    if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
+        return Some("`--at` and `--source` apply only to facts".to_string())
+    }
+    if (o.function is Some(_) || o.blockers) && c != "oc-census" {
+        return Some("`--function` and `--blockers` apply only to oc-census".to_string())
+    }
+    if c == "facts" {
+        if o.facts_source is Some(_) && o.facts_at is None {
+            return Some("`--source` needs `--at`".to_string())
+        }
+        if o.out is Some(_) || o.contracts is Some(_) || !o.run_args.is_empty() {
+            return Some("facts accepts only `--release`, `--test`, `--error-format`, `--at` and `--source` options".to_string())
+        }
     }
     None
 }
@@ -273,16 +315,8 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if model_usage_problem(o, c) is Some(msg) {
         return Some(msg)
     }
-    if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
-        return Some("`--at` and `--source` apply only to facts".to_string())
-    }
-    if c == "facts" {
-        if o.facts_source is Some(_) && o.facts_at is None {
-            return Some("`--source` needs `--at`".to_string())
-        }
-        if o.out is Some(_) || o.contracts is Some(_) || !o.run_args.is_empty() {
-            return Some("facts accepts only `--release`, `--test`, `--error-format`, `--at` and `--source` options".to_string())
-        }
+    if query_usage_problem(o, c) is Some(msg) {
+        return Some(msg)
     }
     if o.observe is Some(_) || o.alternative is Some(_) {
         if c != "interp" || o.observe is None || o.out is None {
