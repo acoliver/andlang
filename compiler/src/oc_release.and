@@ -204,3 +204,16 @@ pub fn if_mut_param_alias(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Plac
     synth(mut cx, Op.Label(after))
     Ok(())
 }
+
+/// Whether block `blk` registers a `defer` directly: the alias path keeps
+/// its hold open in `cx.open`, under which a `defer` is not registered
+/// (oc_flow.contents_from), so such a branch keeps the arm path.
+pub fn registers_defer(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if st is .Defer(_) {
+            return true
+        }
+    }
+    false
+}
