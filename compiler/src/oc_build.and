@@ -41,7 +41,7 @@ import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, bind, give_view, granted, returned, field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
-import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
+import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
@@ -682,16 +682,8 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         .Call(callee, args) => call(g, src, b, mut cx, e, callee, args),
         .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
         .Format(parts) => formatted(g, src, b, mut cx, parts),
-        .StrCall(name, args) => {
-            const len = name == "Len" && args.len() == 1 && x.ty is .Int(.Usize)
-            const byte = name == "ByteAt" && args.len() == 2 && x.ty is .Int(.U8) && b.exprs.get(args[1]).ty is .Int(.Usize)
-            const consumer = if len || byte { Consumer.TextRead } else { Consumer.Builtin }
-            var wrapped = List[CallArg].new()
-            for y in args {
-                wrapped.push(CallArg.Borrow(y))
-            }
-            operation(g, src, b, mut cx, consumer, wrapped, x.ty)
-        },
+        .StrCall(name, args) => str_op(g, src, b, mut cx, name, args[..], x.ty),
+        .FloatCall(_, args) => float_op(g, src, b, mut cx, args[..], x.ty),
         .Binary(op, l, r) if !(op is .And || op is .Or) => {
             if x.ty is .Bool && text(b.exprs.get(l).ty) && text(b.exprs.get(r).ty) {
                 return compare_text(g, src, b, mut cx, l, r)
@@ -715,6 +707,21 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             Err("oc: this kind of expression ({kind})".to_string())
         },
     }
+}
+
+fn str_op(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: [Id[Expr]], ty: Ty) -> Result[Rv, String] {
+    const len = name == "Len" && args.len() == 1 && ty is .Int(.Usize)
+    const byte = name == "ByteAt" && args.len() == 2 && ty is .Int(.U8) && b.exprs.get(args[1]).ty is .Int(.Usize)
+    const consumer = if len || byte { Consumer.TextRead } else { Consumer.Builtin }
+    var wrapped = List[CallArg].new()
+    for y in args { wrapped.push(CallArg.Borrow(y)) }
+    operation(g, src, b, mut cx, consumer, wrapped, ty)
+}
+
+fn float_op(g: Globals, src: Sources, b: Body, mut cx: Cx, args: [Id[Expr]], ty: Ty) -> Result[Rv, String] {
+    var wrapped = List[CallArg].new()
+    for y in args { wrapped.push(CallArg.Take(y)) }
+    builtin(g, src, b, mut cx, "", wrapped, ty)
 }
 
 /// An integer, float, character or `bool`: a copy scalar and an integer
@@ -844,7 +851,7 @@ fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fields
 fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     const p = match place_in(b, e) {
         Some(p) => p,
-        None => return read_through(g, src, b, mut cx, e),
+        None => match addr_place(g, src, b, e) { Some(p) => p, None => return read_through(g, src, b, mut cx, e) },
     }
     if is_indexed(b, p) {
         return element_read(g, src, b, mut cx, p)

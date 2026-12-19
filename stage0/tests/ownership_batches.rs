@@ -289,8 +289,8 @@ fn batch_thirtyfour_rules() {
         ("b34_t_copy_binding_view_tail", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        match self {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
         ("b34_t_copy_binding_view_named", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        match self {\n            .Int(t) => { const v = t.name(); v },\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
         ("b34_t_copy_binding_view_return", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        match self {\n            .Int(t) => return t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
-        ("b34_r_copy_binding_of_mut_param", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(mut self) -> str {\n        match self {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { var t = T.Int(I.A); println(t.name()) }\n", "refused", "refused", true),
-        ("b34_r_copy_binding_of_local", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        const x = T.Int(I.A)\n        match x {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.B); println(t.name()) }\n", "refused", "refused", true),
+        ("b34_r_copy_binding_of_mut_param", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(mut self) -> str {\n        match self {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { var t = T.Int(I.A); println(t.name()) }\n", "true", "valid", true),
+        ("b34_r_copy_binding_of_local", "copy enum I { A, B }\nimpl I { fn name(self) -> str { match self { .A => \"a\", .B => \"b\" } } }\ncopy enum T { Int(I), Bool }\nimpl T {\n    fn name(self) -> str {\n        const x = T.Int(I.A)\n        match x {\n            .Int(t) => t.name(),\n            .Bool => \"bool\",\n        }\n    }\n}\nfn main() { const t = T.Int(I.B); println(t.name()) }\n", "true", "valid", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
@@ -405,6 +405,33 @@ fn batch_thirtyeight_rules() {
         ("b38_r_str_call_owned_temp", "fn view(s: String) -> str { s.as_str() }\nfn mk() -> String { \"hi\".to_string() }\nstruct S { n: i64 }\nimpl S { fn f(self) -> usize { const s = view(mk()); s.len() } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "refused", "refused", false),
         ("b38_t_slice_as_str_computed_bounds", "struct S { name: String }\nimpl S { fn f(self, k: usize) -> usize { const sub = self.name.as_str()[k..self.name.len()]; sub.len() } }\nfn main() { const s = S { name: \"abc\".to_string() }; println(\"{s.f(1)}\") }\n", "true", "valid", true),
         ("b38_f_slice_as_str_mutated_while_live", "struct S { name: String }\nimpl S { fn f(self, k: usize) -> usize { var x = \"abc\".to_string(); const sub = x.as_str()[k..x.len()]; x.push_str(\"d\"); sub.len() } }\nfn main() { const s = S { name: \"a\".to_string() }; println(\"{s.f(1)}\") }\n", "false", "rejected", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}
+
+/// Four rules (oc_match.bind_addr/addr_place, oc_build.float_op,
+/// oc_view.all_beside):
+/// - `const u: ref T = &p` (as `Box.get()` lowers to `addrof (p.*)`)
+///   aliases `p` with `stills[u]`, rejecting writes to `p` while `u` is
+///   live; `(*(&p)).f` (`Box.get().field`) reads `p.f` directly;
+/// - `FloatCall` evaluates its copy arguments and returns an owned float;
+/// - returning a `str` from a call whose lent arguments all carry no
+///   storage (`beside`, e.g. `c_uint_type` calling `c_int_type`) stands
+///   for static text via `first_selector`.
+#[test]
+fn batch_thirtynine_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b39_t_box_get_is", "enum E { A(i64), B }\nstruct S { r: Box[E] }\nimpl S { fn f(self) -> bool { self.r.get() is .A(_) } }\nfn main() { const s = S { r: Box.new(E.A(1)) }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b39_t_box_get_field", "struct Inner { n: i64 }\nstruct S { r: Box[Inner] }\nimpl S { fn f(self) -> i64 { self.r.get().n } }\nfn main() { const s = S { r: Box.new(Inner { n: 7 }) }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b39_f_box_get_mutated_while_live", "struct Inner { n: i64 }\nstruct S { r: Box[Inner] }\nimpl S {\n    fn f(mut self) -> i64 {\n        ref x = self.r.get()\n        self.r = Box.new(Inner { n: 2 })\n        x.n\n    }\n}\nfn main() { var s = S { r: Box.new(Inner { n: 1 }) }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b39_t_float_call", "struct S { x: f64 }\nimpl S { fn f(self) -> bool { self.x.is_nan() || !self.x.is_finite() } }\nfn main() { const s = S { x: 1.0 }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b39_r_give_call_local_str", "fn id(s: str) -> str { s }\nstruct S { n: i64 }\nimpl S { fn f(self) -> str { const local = \"hi\".to_string(); id(local.as_str()) } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "refused", "refused", false),
+        ("b39_f_box_local_mutated_while_live", "struct Inner { n: i64 }\nstruct S { n: i64 }\nimpl S {\n    fn f(self) -> i64 {\n        var b = Box.new(Inner { n: 1 })\n        ref x = b.get()\n        b = Box.new(Inner { n: 2 })\n        x.n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b39_t_give_call_static_str", "copy enum K { A, B }\nfn base_name(k: K) -> str { match k { .A => \"a\", .B => \"b\" } }\nstruct S { k: K }\nimpl S { fn f(self) -> str { match self.k { .A => \"x\", _ => base_name(self.k) } } }\nfn main() { const s = S { k: K.B }; println(\"{s.f()}\") }\n", "true", "valid", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");

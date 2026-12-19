@@ -581,7 +581,7 @@ fn choose(take key: String) -> usize { key.len() }
         ("box_deferred", "fn f(take x: Box[Item]) { defer { const _ = read(x.get(), 0) }; const _ = drop_box(take x) }", "false", false),
         ("box_index_bad", "fn f(xs: List[Box[Item]], take key: String) -> usize { const _ = read(xs[choose(take key)].get(), 0); key.len() }", "false", false),
         ("box_callee_bad", "fn bad(x: Item) -> i64 { var n: i64; n + x.tag }\nfn f(x: Box[Item]) -> i64 { bad(x.get()) }", "false", false),
-        ("box_copy", "fn same(n: i64) -> i64 { n }\nfn f(x: Box[i64]) -> i64 { same(x.get()) }", "refused", true),
+        ("box_copy", "fn same(n: i64) -> i64 { n }\nfn f(x: Box[i64]) -> i64 { same(x.get()) }", "true", true),
         ("box_mutable", "fn f(mut x: Box[Item]) -> i64 { read(x.get_mut(), 0) }", "refused", true),
         ("box_take", "fn eat(take x: Item) {}\nfn f(x: Box[Item]) { eat(x.get()) }", "refused", false),
         ("box_view", "fn label(x: Item) -> str { x.text.as_str() }\nfn f(x: Box[Item]) -> str { label(x.get()) }", "refused", false),

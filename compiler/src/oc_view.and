@@ -32,7 +32,7 @@ import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
-import self.oc_match.{shared_access}
+import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
 import self.oc_slice.{slice_inert, viewable, bounds}
 import self.og_types.{signature}
@@ -179,6 +179,11 @@ fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -
 /// a region while it lasts (oc_flow refuses control flow under a held
 /// loan). It ends after the last statement that mentions `u` (end_views).
 pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    // `&p` (such as `Box.get()`, lowered to `addrof (place.*)`): alias `p`.
+    ref ex = b.exprs.get(e)
+    if ex.kind is .AddrOf(p, false) {
+        return bind_addr(g, src, b, mut cx, u as! u32, p)
+    }
     // A `ref` of what cannot change needs no loan: `u` is the slot
     // holding it (oc_still).
     const still = still_call(g, src, b, mut cx, e)?
@@ -251,6 +256,24 @@ pub fn end_view(mut cx: Cx, u: usize) -> Result[(), String] {
         }
     }
     if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
+}
+
+/// Whether every lent argument of call `rv` owns no storage (`beside`)
+/// or is the literal slot, so a `str` result can only be static text.
+fn all_beside(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> bool {
+    if rv is .Call(_, args) {
+        for k in 0..args.len() {
+            const is_lit = match args[k] {
+                .Lend(.Owner(q)) => cx.lit is Some(t) && t == q.slot,
+                _ => false,
+            }
+            if !is_lit && !beside(g, src, b, e, k) {
+                return false
+            }
+        }
+        return true
+    }
+    false
 }
 
 /// Whether argument `k` of call `e` cannot hold what its view result
@@ -529,7 +552,18 @@ fn give_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
             ended_view(mut cx, take rv)?
             return_view(mut cx, n, take fs)
         },
-        None => Err("oc: a view returned from a call, of other than a part of a parameter (not yet)".to_string()),
+        None => {
+            // A `str` call whose lent arguments all carry no storage (`beside`)
+            // can only return static text; stand for it with `first_selector`.
+            if b.exprs.get(e).ty is .Str && all_beside(g, src, b, cx, e, rv) {
+                const d = signature(g, src, cx.i)?
+                if first_selector(d) is Some((n, fs)) {
+                    ended_view(mut cx, take rv)?
+                    return return_view(mut cx, n, take fs)
+                }
+            }
+            Err("oc: a view returned from a call, of other than a part of a parameter (not yet)".to_string())
+        },
     }
 }
 

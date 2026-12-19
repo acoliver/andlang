@@ -19,7 +19,7 @@
 // bindings of each pattern are oc_pat's. A guard on the last arm, and
 // any arm after one that always matches, are refused.
 
-import self.ir.{Expr, ExprKind, Pat, Arm, Place, Proj, Block, LocalKind}
+import self.ir.{copy_place, Expr, ExprKind, Pat, Arm, Place, Proj, Block, LocalKind}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
@@ -610,14 +610,90 @@ pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place)
     alias(mut cx, u as usize, take part, how)
 }
 
+/// `const u: ref T = &p` (including `Box.get()`, which lowers to
+/// `addrof (place.*)`): aliases `p` the way `bind_ref` does, marking
+/// `u` as dereferenced on read (`cx.stills[u]`), so writing `p` while
+/// `u` is live conflicts.
+/// A place reached through `&p` dereferenced (`(*(&p)).f...`, as
+/// `Box.get().field` lowers to): `p` extended with those trailing fields.
+pub fn addr_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Place? {
+    // Only a copy may be read through `&p`; a non-copy would move out of a borrow (E0530).
+    if !g.ir_is_copy(src, b.exprs.get(e).ty) {
+        return None
+    }
+    var fields = List[u32].new()
+    var y = e
+    var done = false
+    while !done {
+        ref x = b.exprs.get(y)
+        match x.kind {
+            .Field(base, f) => {
+                fields.insert(0, f)
+                y = base
+            },
+            .Deref(base) => {
+                ref z = b.exprs.get(base)
+                if z.kind is .AddrOf(p, false) {
+                    var out = copy_place(p)
+                    for f in fields {
+                        out.path.push(Proj.Field(f))
+                    }
+                    return Some(out)
+                }
+                return None
+            },
+            _ => {
+                done = true
+            },
+        }
+    }
+    None
+}
+
+pub fn bind_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    const inner = match l.ty {
+        .Ref(r) => {
+            if g.tables.refs[r as usize].1 {
+                return Err("oc: a `mut ref` address binding (not yet)".to_string())
+            }
+            g.tables.refs[r as usize].0
+        },
+        _ => return Err("oc: a `mut ref` address binding (not yet)".to_string()),
+    }
+    if !(l.kind is .Const) {
+        return Err("oc: a non-`const` `ref` address binding (not yet)".to_string())
+    }
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
+        held_ref_as(g, src, b, mut cx, u, p, inner)?
+        cx.stills[u as usize] = true
+        return Ok(())
+    }
+    const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
+    if inner != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    if !watched(how) {
+        read_whole(mut cx, clone_access(part))?
+    }
+    alias(mut cx, u as usize, take part, how)?
+    cx.stills[u as usize] = true
+    Ok(())
+}
+
 /// `ref u = p` of a part of a parameter passed `mut`: a shared loan of
 /// the part through the parameter's grant, opened here and ended after
 /// the last statement that mentions `u` (oc_view.end_views), as a view a
 /// call returned is. Writing the parameter while `u` is live is refused.
 fn held_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    held_ref_as(g, src, b, mut cx, u, p, b.locals[u as usize].ty)
+}
+
+fn held_ref_as(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, expected: Ty) -> Result[(), String] {
     const whole = is_indexed(b, p)
     const (a, ty) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
-    if !(a is .Via(_, _)) || b.locals[u as usize].ty != ty || g.is_scoped_in(src, ty) {
+    if !(a is .Via(_, _)) || expected != ty || g.is_scoped_in(src, ty) {
         return Err("oc: a `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
     }
     const _ = shape(g, src, ty)?
