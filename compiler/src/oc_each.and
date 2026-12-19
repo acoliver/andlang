@@ -162,22 +162,19 @@ fn text_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Re
 fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
     const k = u as usize
     ref l = b.locals[k]
-    if !(l.ty is .Str) || !fixed(b, u) || cx.dynamic[k] || cx.origins[k].len() != 1 {
+    if !(l.ty is .Str) || cx.dynamic[k] || cx.origins[k].len() != 1 {
         return None
     }
     match cx.origins[k][0] {
         .Place(a) => {
-            if a is .Owner(q) && q.path.is_empty() && q.slot < b.locals.len() && b.locals[q.slot].ty is .String {
+            if fixed(b, u) && a is .Owner(q) && q.path.is_empty() && q.slot < b.locals.len() && b.locals[q.slot].ty is .String {
                 return Some(clone_access(a))
             }
         },
         .Param(a) => {
-            if k < g.sigs[cx.i].params.len() && l.kind is .Param(.Borrow) {
-                ref formal = g.sigs[cx.i].params[k]
-                if formal.mode is .Borrow && formal.ty is .Str {
-                    if a is .Via(n, path) && n == k && path.is_empty() {
-                        return Some(clone_access(a))
-                    }
+            if a is .Via(n, path) && path.is_empty() && held_of(n) is None && shared_grant(g, b, cx, n) {
+                if g.sigs[cx.i].params[n].ty is .Str {
+                    return Some(clone_access(a))
                 }
             }
         },

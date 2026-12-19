@@ -635,3 +635,28 @@ fn batch_fortyseven_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// A `var` `str` local set at its declaration, whose every assignment views
+/// only static text, or that text and slices or copies of one shared `str`
+/// parameter, keeps that parameter's grant as its one origin instead of
+/// dynamic shadows (oc_var.shadows, oc_each.named_text). A shared parameter
+/// cannot change during the call. Two parameters, a local `String`, or a
+/// name not set at its declaration (it or one it copies) keep the old
+/// refusal.
+#[test]
+fn batch_fortyeight_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b48_t_var_str_param_slices_and_chars", "struct S { n: i64 }\nimpl S {\n    fn f(self, digits: str) -> usize {\n        var body = digits\n        if digits.starts_with(\"0x\") { body = digits[2..digits.len()] }\n        var count: usize = 0\n        for c in body.chars() { if c != '_' { count += 1 } }\n        count\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "true", "valid", true),
+        ("b48_t_var_str_static_only_lent", "fn accept(s: str) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, k: i64) -> usize {\n        var code = \"\"\n        if k == 1 { code = \"E0505\" } else if k == 2 { code = \"E0506\" }\n        accept(code)\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "true", "valid", true),
+        ("b48_t_var_str_param_self_slice_loop", "struct S { n: i64 }\nimpl S {\n    fn f(self, t: str) -> usize {\n        var rest = t\n        var n: usize = 0\n        while rest.len() > 1 { rest = rest[1..rest.len()]; n += 1 }\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "true", "valid", true),
+        ("b48_r_var_str_two_params", "struct S { n: i64 }\nimpl S {\n    fn f(self, a: str, b: str, c: bool) -> usize {\n        var s = a\n        if c { s = b }\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", true),
+        ("b48_r_var_str_param_and_local", "struct S { n: i64 }\nimpl S {\n    fn f(self, digits: str, c: bool) -> usize {\n        var local = \"abc\".to_string()\n        var s = digits\n        if c { s = local.as_str() }\n        local.push_str(\"!\")\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", false),
+        ("b48_f_var_str_slice_bound_moved", "fn eat(take x: String) -> usize { 0 }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, digits: str, c: bool) -> usize {\n        var bad = \"x\".to_string()\n        const k = eat(take bad)\n        var body = digits\n        if c { body = digits[bad.len()..1] }\n        body.len() + k\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "false", "rejected", false),
+        ("b48_r_var_str_uninit", "struct S { n: i64 }\nimpl S {\n    fn f(self, digits: str, c: bool) -> usize {\n        var s: str\n        if c { s = digits }\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}

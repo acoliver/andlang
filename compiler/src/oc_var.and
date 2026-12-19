@@ -27,13 +27,14 @@ import self.oc_mir.{Op}
 import self.oc_build.{Cx, add, owner, place_access}
 import self.oc_args.{text_slot}
 import self.oc_index.{is_indexed}
-import self.oc_view.{is_name, fixed, touch, check_depth}
+import self.oc_view.{Origin, is_name, fixed, touch, check_depth, note}
 import self.oc_leaf.{tuple_lets}
 
 /// One `str` local's assignments, flow-insensitively: the places they
 /// view directly and the names they copy.
 struct Assigned {
     places: List[Access]
+    params: List[u32]
     deps: List[u32]
     err: String?
 }
@@ -42,7 +43,7 @@ struct Assigned {
 pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
     var info = List[Assigned].new()
     for _ in 0..b.locals.len() {
-        info.push(Assigned { places: List.new(), deps: List.new(), err: None })
+        info.push(Assigned { places: List.new(), params: List.new(), deps: List.new(), err: None })
     }
     for (_, bl) in b.blocks {
         for st in bl.stmts {
@@ -75,13 +76,19 @@ pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String]
 
 fn assigned(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, e: Id[Expr], mut info: List[Assigned]) {
     var places = List[Access].new()
+    var params = List[u32].new()
     var deps = List[u32].new()
     // Every arm is visited even past one that is refused, so a name an
     // arm copies is still seen (`closure` needs all of them).
     var err: String? = None
-    leaves(g, src, b, cx, e, mut places, mut deps, mut err)
+    leaves(g, src, b, cx, e, mut places, mut params, mut deps, mut err)
     for a in places {
         add_place(mut info[u as usize].places, a)
+    }
+    for p in params {
+        if !info[u as usize].params.contains(p) {
+            info[u as usize].params.push(p)
+        }
     }
     for d in deps {
         info[u as usize].deps.push(d)
@@ -99,7 +106,7 @@ fn fail(mut err: String?, m: str) {
 
 /// The places and names value `e` of type `str` may view; `err` says
 /// the first part that is refused.
-fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: List[Access], mut deps: List[u32], mut err: String?) {
+fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: List[Access], mut params: List[u32], mut deps: List[u32], mut err: String?) {
     ref x = b.exprs.get(e)
     if x.ty is .Never {
         return
@@ -107,13 +114,17 @@ fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: Li
     match x.kind {
         .Str(_) => {},
         .Local(w) => {
-            if is_name(b, w) {
+            if b.locals[w as usize].kind is .Param(.Borrow) && b.locals[w as usize].ty is .Str {
+                if !params.contains(w) {
+                    params.push(w)
+                }
+            } else if is_name(b, w) && !(b.locals[w as usize].kind is .Param(_)) {
                 deps.push(w)
-            }
-            if !is_name(b, w) || b.locals[w as usize].kind is .Param(_) {
+            } else {
                 fail(mut err, "oc: a `var` view of a parameter or binding (not yet)")
             }
         },
+        .Slice(base, _, _, _) => leaves(g, src, b, cx, base, mut places, mut params, mut deps, mut err),
         .Intrinsic(name, args) => {
             if name != "StringAsStr" || args.len() != 1 || !(args[0] is .Borrow(_)) {
                 return fail(mut err, "oc: a `var` view from a built-in (not yet)")
@@ -124,27 +135,27 @@ fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: Li
                 }
             }
         },
-        .Block(blk) => tail(g, src, b, cx, blk, mut places, mut deps, mut err),
+        .Block(blk) => tail(g, src, b, cx, blk, mut places, mut params, mut deps, mut err),
         .If(_, t, els) => {
-            tail(g, src, b, cx, t, mut places, mut deps, mut err)
+            tail(g, src, b, cx, t, mut places, mut params, mut deps, mut err)
             match els {
-                Some(z) => tail(g, src, b, cx, z, mut places, mut deps, mut err),
+                Some(z) => tail(g, src, b, cx, z, mut places, mut params, mut deps, mut err),
                 None => fail(mut err, "oc: a `var` view"),
             }
         },
         .Match(_, arms, _) => {
             for a in arms {
-                leaves(g, src, b, cx, a.body, mut places, mut deps, mut err)
+                leaves(g, src, b, cx, a.body, mut places, mut params, mut deps, mut err)
             }
         },
         _ => fail(mut err, "oc: a `var` view from this kind of expression (not yet)"),
     }
 }
 
-fn tail(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block], mut places: List[Access], mut deps: List[u32], mut err: String?) {
+fn tail(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block], mut places: List[Access], mut params: List[u32], mut deps: List[u32], mut err: String?) {
     ref bl = b.blocks.get(blk)
     match bl.tail {
-        Some(t) => leaves(g, src, b, cx, t, mut places, mut deps, mut err),
+        Some(t) => leaves(g, src, b, cx, t, mut places, mut params, mut deps, mut err),
         None => fail(mut err, "oc: a `var` view from a block without a value (not yet)"),
     }
 }
@@ -213,6 +224,7 @@ fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String
     var todo = List[usize].new()
     todo.push(u)
     var places = List[Access].new()
+    var params = List[u32].new()
     while !todo.is_empty() {
         const w = todo.remove(todo.len() - 1)
         if seen[w] {
@@ -225,9 +237,28 @@ fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String
         for a in info[w].places {
             add_place(mut places, a)
         }
+        for p in info[w].params {
+            if !params.contains(p) {
+                params.push(p)
+            }
+        }
         for d in info[w].deps {
             todo.push(d as usize)
         }
+    }
+    // A `var` view initialized at declaration whose every assignment views
+    // only static text and/or a single shared `str` parameter needs no
+    // dynamic shadows: that parameter is immutable for the whole function.
+    if places.is_empty() && params.len() <= 1 && all_init(b, seen[..]) {
+        if params.len() == 1 {
+            note(mut cx, u, Origin.Param(Access.Via(params[0] as usize, List.new())))
+        } else {
+            note(mut cx, u, Origin.Text)
+        }
+        return Ok(())
+    }
+    if !params.is_empty() {
+        return Err("oc: a `var` view of a parameter or binding (not yet)".to_string())
     }
     const t = text_slot(mut cx)
     var out = List[(usize, Access)].new()
@@ -273,4 +304,29 @@ pub fn touch_all(mut cx: Cx, u: usize) -> Result[(), String] {
         k += 1
     }
     Ok(())
+}
+
+/// Whether every name in `names` (a `var` view and the names it copies) is
+/// declared with an initial value, so none is read before it is assigned.
+/// Flow-insensitive: each local has one `Let`.
+fn all_init(b: Body, names: [bool]) -> bool {
+    for w in 0..names.len() {
+        if names[w] && !has_init(b, w as! u32) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether local `u` is declared with an initial value (`Let(u, Some(_))`),
+/// so it is definitely assigned before any use.
+fn has_init(b: Body, u: u32) -> bool {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Let(v, Some(_)) && v == u {
+                return true
+            }
+        }
+    }
+    false
 }
