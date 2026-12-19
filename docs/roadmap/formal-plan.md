@@ -414,6 +414,27 @@ its prediction.
    function today). It needs `validated12_certified` and
    `validate12_conservative`.
 
+**Measured (2026-12-19, batches 37–46).** Decided counts are compiler
+functions whose every frame is valid, read from each batch's own census
+run. The run went 2,428 (b36) → 2,467 → 2,538 → 2,591 → 2,626 → 2,642 →
+2,653 → 2,686 → 2,693 → 2,706 → 2,729 (b46).
+
+- **Slices 1, 2 and 4 are met by their named targets.** Slice 1 is
+  `borrows_first`, `is_expect_fn` and `RowIndex.present`, via scoped tests
+  in conditions (12ad618a) and scoped `ref` bindings in `if &&` and
+  `const ... else` (4d497438). Slice 2 is `instance` and `pointer_id`,
+  via non-leaf grant aliases (12ad618a); both are valid but still reach
+  undecided functions. Slice 4 is `qualified`, via returned views of
+  still `ref` slots (890fe3dd) and indexed forwarded refs (b28c46f4).
+- **Slice 3 has not been started.** These families are still refused:
+  `(str, str)` (7 functions), `[(str, Option[Span]); 4]`, `[String]`,
+  `[Arg]` and `Option[[Arg]]`.
+- **The predictions were not compared slice by slice**, because the work
+  moved to picking the top of the blocker report each time.
+- **b45's held-argument `view_part` rule was unsound.** Oracle
+  `og_copy_view_bad` became an unsafe verdict, and the rule was reverted
+  (see #233).
+
 The caller premise is that view parts are read only through the grant and
 never stored. It is enforced in one place, and it stays a named premise in
 the rows below until a proof replaces it. Loan-carrying view leaves are
@@ -431,6 +452,7 @@ premises. No report presents an unretired row as proved.
 |---|---|---|
 | `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins). Only the prelude files count as library here (`Globals.is_std`). The imported modules (`std.io`, `std.process`, `std.fs`, …) are checked as graph functions, and a `std` instance that calls program code is too (d9047d7d). Widening trust to them was declined on 2026-12-18. | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
 | Views returned by trusted `std` functions, shared (`Arena.get`, `List.get`) or `mut` (`Arena.get_mut`), lie in the arguments their signatures name and a `mut` one aliases nothing else live (`oc_elem.library_view`, `oc_leaf.forwarded`). This includes the items of the prelude iterators (`ArenaIter`, `MapIter`, `Keys`, `Values`). Under the first row and the scoped-results row, those items lie in the shared source of their `iter`, `keys` or `values`. `oc_proto` therefore reads them as views of that source without emitting the iterator, and only when both functions are `og_trust` stand-ins. | The same: the candidate decides the `std` body, whose own table then shows where its view comes from | before 0.9 |
+| Consuming iteration over a trusted prelude collection (`for x in take xs`, `ListIntoIter`; d697a4a8, `oc_each.owned_elements`). The source moves into a hidden holder, so it counts as moved and any live borrow of it conflicts. Each turn a stand-in hands out a fresh owned item of the binding's shape, which aliases nothing live, and the holder's remaining elements are dropped by the trusted destructor at scope end. This extends the prelude-iterator premise of the row above from shared to consuming iteration. | The same: the candidate decides the `std` `into_iter`/`next` bodies and their destructor | before 0.9 |
 | Scoped results (`GraphHandoff`): a scoped value's views come from the callee's declared origins, and the caller reads them only through the binding's grant | Per-function translation validation of the ownership lowering (row below) shows both on the emitted graphs | before 1.0 |
 | `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
 | The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |

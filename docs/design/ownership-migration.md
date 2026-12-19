@@ -968,8 +968,11 @@ These choices fix the shape of the candidate.
   value of type `Never` (a parameter, a local, a temporary). A
   `Never`-typed call nested in an owned argument, a condition or a
   built value is lowered as returning a unit and does not end its path,
-  so what follows it is still checked. No library function lowers to
-  a call that ends a path: `std.process.exit` is not ported, and a
+  so what follows it is still checked. `std.process.exit(code)`
+  (`ExprKind.Exit`) ends its path in the MIR pilot since d697a4a8: the
+  code is evaluated and discarded, then the path stops like a panic
+  (`Op.Stop`), with no deferred block and no destination on that edge.
+  No other library function lowers to a call that ends a path: a
   library stand-in's result shape refuses `Never`.
   Comparing tables needs equality
   on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range
