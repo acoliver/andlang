@@ -472,7 +472,9 @@ pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], e
                 synth(mut cx, Op.Label(hit))
                 return Ok(())
             }
-            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
+            ref sx = b.exprs.get(s)
+            const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
+            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
             test(g, base, how, pat, hit, miss, mut cx)?
             synth(mut cx, Op.Label(miss))
             region(g, src, b, mut cx, els, Dest.Discard, hit)?

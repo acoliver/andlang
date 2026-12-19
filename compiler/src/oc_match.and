@@ -248,7 +248,9 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
             if !cx.views.is_empty() {
                 return Err("oc: a destructuring binding under a returned view (not yet)".to_string())
             }
-            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
+            ref sx = b.exprs.get(s)
+            const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
+            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
             commit(g, src, b, mut cx, base, how, pat)
         },
         _ => match let_else(b, e) {

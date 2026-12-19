@@ -612,3 +612,26 @@ fn batch_fortysix_rules() {
         assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
     }
 }
+
+/// A `const` pattern binding or `const ... else` reads a non-`take`
+/// scrutinee without moving it when every name it binds is an owned copy
+/// (oc_cond.commit_else, oc_match.destructure: `real_move`). The front end
+/// marks these tests as moving, but neither checker counts a copy-only
+/// pattern as a move. A `take` scrutinee, or a pattern that binds a
+/// non-copy part, still moves.
+#[test]
+fn batch_fortyseven_rules() {
+    for (name, source, want, fate, checked) in [
+        ("b47_t_let_else_copy_from_loop_elem", "enum A { B(i64), C(String) }\nfn eat(take a: A) {}\nstruct S { xs: List[A] }\nimpl S {\n    fn f(self) -> i64 {\n        var sum: i64 = 0\n        for a in self.xs {\n            const .B(n) = a else { return 0 }\n            sum += n\n        }\n        sum\n    }\n}\nfn main() { const s = S { xs: List.new() }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b47_t_destructure_copy_from_noncopy_tuple_elem", "struct S { ms: List[(String, u32)] }\nimpl S {\n    fn f(self) -> u32 {\n        var sum: u32 = 0\n        for (_, m) in self.ms { sum += m }\n        sum\n    }\n}\nfn main() { const s = S { ms: List.new() }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b47_t_let_else_copy_then_take", "enum A { B(i64), C(String) }\nfn eat(take a: A) {}\nstruct S { n: i64 }\nimpl S {\n    fn f(self) -> i64 {\n        var a = A.B(1)\n        const .B(n) = a else { return 0 }\n        eat(take a)\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "true", "valid", true),
+        ("b47_f_let_else_explicit_take_moves", "enum A { B(i64), C(String) }\nfn eat(take a: A) {}\nstruct S { n: i64 }\nimpl S {\n    fn f(self) -> i64 {\n        var a = A.B(1)\n        const .B(n) = take a else { return 0 }\n        eat(take a)\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b47_f_let_else_noncopy_binding_moves", "enum A { B(i64), C(String) }\nfn eat(take a: A) {}\nstruct S { n: i64 }\nimpl S {\n    fn f(self) -> usize {\n        var a = A.C(\"x\".to_string())\n        const .C(t) = a else { return 0 }\n        eat(take a)\n        t.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+        ("b47_f_let_else_copy_after_move", "enum A { B(i64), C(String) }\nfn eat(take a: A) {}\nstruct S { n: i64 }\nimpl S {\n    fn f(self) -> i64 {\n        var a = A.B(1)\n        eat(take a)\n        const .B(n) = a else { return 0 }\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "false", "rejected", false),
+    ] {
+        assert_eq!(check_accepts(name, source), checked, "{name}: check");
+        assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
+        assert_eq!(verdict(name, source), want, "{name}");
+        assert_eq!(census_fate(name, source, "S.f"), fate, "{name}: census");
+    }
+}
