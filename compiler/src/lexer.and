@@ -347,6 +347,30 @@ impl Lexer {
     }
 
     fn token(mut self, c: char, start: usize) -> TokenKind? {
+        const quoted = self.quoted_token(c, start)
+        if quoted is Some(_) {
+            return quoted
+        }
+        if c.is_ascii_digit() {
+            return Some(self.number(start))
+        }
+        if is_ident_start(c) || (c == 'r' && self.peek_at_is(1, '#')) {
+            return Some(self.ident(start))
+        }
+        if !c.is_ascii() && c.is_alphabetic() {
+            return Some(self.non_ascii_ident(start))
+        }
+        if self.punct() is Some(p) {
+            return Some(TokenKind.Punct(p))
+        }
+        self.advance()
+        self.err("E0203", start, self.pos, "unexpected character `{escape_default(c)}`".as_str())
+        None
+    }
+
+    /// A string, byte or character literal starting with `c` here, if
+    /// one does.
+    fn quoted_token(mut self, c: char, start: usize) -> TokenKind? {
         if c == 'r' && (self.peek_at_is(1, '"') || (self.peek_at_is(1, '#') && self.raw_string_ahead())) {
             return Some(self.raw_string(start))
         }
@@ -371,29 +395,20 @@ impl Lexer {
         if c == '\'' {
             return Some(self.char_literal(start))
         }
-        if c.is_ascii_digit() {
-            return Some(self.number(start))
-        }
-        if is_ident_start(c) || (c == 'r' && self.peek_at_is(1, '#')) {
-            return Some(self.ident(start))
-        }
-        if !c.is_ascii() && c.is_alphabetic() {
-            // Non-ASCII identifiers are full-profile ([lex.ident]).
-            loop {
-                match self.peek() {
-                    Some(n) if n.is_alphanumeric() || n == '_' => { self.advance() },
-                    _ => break,
-                }
-            }
-            self.err("E0200", start, self.pos, "non-ASCII identifiers are not yet supported by stage0")
-            return Some(TokenKind.Ident(self.src[start..self.pos].to_string()))
-        }
-        if self.punct() is Some(p) {
-            return Some(TokenKind.Punct(p))
-        }
-        self.advance()
-        self.err("E0203", start, self.pos, "unexpected character `{escape_default(c)}`".as_str())
         None
+    }
+
+    /// A non-ASCII identifier, which is full-profile ([lex.ident]):
+    /// moved past and reported.
+    fn non_ascii_ident(mut self, start: usize) -> TokenKind {
+        loop {
+            match self.peek() {
+                Some(n) if n.is_alphanumeric() || n == '_' => { self.advance() },
+                _ => break,
+            }
+        }
+        self.err("E0200", start, self.pos, "non-ASCII identifiers are not yet supported by stage0")
+        TokenKind.Ident(self.src[start..self.pos].to_string())
     }
 
     /// The longest punctuation token here, moved past.

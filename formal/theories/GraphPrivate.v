@@ -73,9 +73,9 @@ Variables (g : CallGraph.program) (d0 : definition) (P : facts) (c : scope) (gs0
 Variable (stack : list saved).
 Abbreviation FR ls Ss ns := (frame8 d0 P c gs0 ls Ss ns).
 
-Lemma unwind_none8 ns why locks :
+Lemma unwind_none8 ns why locks : (is_view (sym_why why) = false -> locks = []) ->
   decode g (State (FR [] [] ns) stack (Unwind why locks)) = return_step (FR [] [] ns) stack why.
-Proof. reflexivity. Qed.
+Proof. intro Lk. destruct why; try reflexivity. now rewrite Lk. Qed.
 
 Lemma unwind_job8 l a rest r ns why locks :
   decode g (State (FR ((l, a :: rest) :: r) [] ns) stack (Unwind why locks)) =
@@ -311,7 +311,7 @@ Lemma ob_unwind8 ls why locks G nm ns : wfl d0 (map fst ls) -> nrel I nm ns ->
   OB (State (FR ls [] ns) stack (Unwind why locks)) (P ++ G).
 Proof.
   intros W R Lk Un. unfold obligation. destruct ls as [|[l js] r].
-  - rewrite unwind_none8. destruct why; cbn [unw8 sym_why] in Un; try discriminate.
+  - rewrite unwind_none8 by exact Lk. destruct why; cbn [unw8 sym_why] in Un; try discriminate.
     + exact (RetH v G J ns Un).
     + exact (ViewH n fs G J ns Un).
   - destruct js as [|a rest].
@@ -487,7 +487,7 @@ Lemma call8 ls Ss k K fn args G nm ns : wfl d0 (map fst ls) -> nrel I nm ns -> c
 Proof.
   intros W R Ctx Vs Ev. unfold obligation. cbn [eval5] in Ev.
   destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-  destruct (returns d) as [tr|] eqn:Ret; [|discriminate].
+  destruct (returns d) as [tr| |] eqn:Ret; [|discriminate|discriminate].
   destruct (sym_reserve3 d0 (map fst ls) true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
     [|discriminate].
   apply andb_true_iff in Ev as [Ready Args].
@@ -690,7 +690,7 @@ Proof.
     pose proof (pushed_inputs ls Ss d gsym G nm ns W R Vs Ent Ready Dis) as Inp.
     assert (Back : sub (result_at (P ++ G)
         (Saved (rescope (FR ls (L :: Ss) ns) (CU ls Ss)) d (realG3 I C gsym) k) stack) J).
-    { intros k' F' Res. destruct Res as [t' v Res Sv|m t' o n fs q c' Res]; cbn [signature] in Res; [|congruence].
+    { intros k' F' Res. destruct Res as [t' v Res Sv|m t' o n fs q c' Res|t3 o3 n3 ns3 u3 v3 x3 q3 c3 Res]; cbn [signature] in Res; [|congruence|congruence].
       rewrite Ret in Res. injection Res as <-.
       apply (SDeliver g d0 rows P c gs0 stack give ls Ss v k K G nm ns W R Ctx Vs). now rewrite Sv. }
     pose proof (ctx8_settled _ _ _ _ _ _ _ _ _ _ _ _ tr G Ctx Kt) as Kind.
@@ -756,8 +756,8 @@ Proof.
       (ready5_nil _ _ _ _ _ Ready) Dis) as InpC.
     assert (Back : sub (result_at (P ++ G)
         (Saved (rescope (FR ls [L] ns) (CU ls [])) d (realG3 I C gsym) (BindView q)) stack) J).
-    { intros k' F' Res. destruct Res as [t' v Res Sv|m' t' o' n fs q' c' Res Dst Sel Scope];
-        cbn [signature] in Res; rewrite Ret in Res; [discriminate|].
+    { intros k' F' Res. destruct Res as [t' v Res Sv|m' t' o' n fs q' c' Res Dst Sel Scope|t3 o3 n3 ns3 u3 v3 x3 q3 c3 Res];
+        cbn [signature] in Res; rewrite Ret in Res; [discriminate| |discriminate].
       injection Res as <- <- <-. cbn in Dst. injection Dst as <-. cbn in Scope.
       destruct (view_back8 ls nm d gsym G q m tv o n fs c' Ret Cont Ent Sel Scope)
         as [sn [chn [fp [-> Row]]]].
@@ -804,7 +804,7 @@ Lemma ob_computeV8 ls fn args q G nm ns : wfl d0 (map fst ls) -> nrel I nm ns ->
 Proof.
   intros W R V. unfold obligation. unfold view_call8 in V.
   destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-  destruct (returns d) as [tr|m tv o] eqn:Ret; [discriminate|].
+  destruct (returns d) as [tr|m tv o|] eqn:Ret; [discriminate| |discriminate].
   apply andb_true_iff in V as [Vo V].
   destruct (sym_reserve3 d0 (map fst ls) true [] (parameters d) (map plain args)) as [[L gsym]|] eqn:Plan;
     [|discriminate].

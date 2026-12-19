@@ -16,6 +16,11 @@ case "${1:-all}" in
     python3 -B formal/z3/byte_is.py "$ANDC"
     python3 -B formal/z3/bytes_at.py "$ANDC"
     ;;
+  pins)
+    : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
+    shift
+    python3 -B formal/lean/transfer/ownership_pins.py --jobs "${JOBS:-4}" "$@"
+    ;;
   compare)
     # Also support a fresh checkout with no generated Lean sources.
     (cd formal/lean
@@ -28,11 +33,11 @@ case "${1:-all}" in
     make -C formal -j"${JOBS:-4}" dev
     sh formal/lean/cross.sh
     python3 -B formal/lean/transfer/examples.py
-    python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}"
+    python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}" --batch-size "${REPLAY_BATCH_SIZE:-12}"
     if [ -n "${ANDC:-}" ]; then
       python3 -B formal/lean/transfer/long_blocks.py
       python3 -B formal/lean/transfer/scoped_parameters.py
-      python3 -B formal/lean/transfer/ownership_mir.py --jobs "${JOBS:-4}"
+      python3 -B formal/lean/transfer/ownership_mir.py --jobs "${JOBS:-4}" --batch-size "${REPLAY_BATCH_SIZE:-12}"
     fi
     ;;
   all)
@@ -44,5 +49,5 @@ case "${1:-all}" in
     sh formal/verify-conversion.sh compare
     echo 'Conversion checks passed for the implemented scope. See port.py --pending.'
     ;;
-  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare]' >&2; exit 2;;
+  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare|pins]' >&2; exit 2;;
 esac

@@ -9,6 +9,13 @@ CONS = {
 }
 
 
+BASE_CONS = CONS.copy()
+
+def reset():
+    CONS.clear()
+    CONS.update(BASE_CONS)
+
+
 def ident(n):
     if not re.fullmatch("[a-zA-Z_][a-zA-Z_0-9']*", n):
         raise ValueError(n)

@@ -1,0 +1,87 @@
+// `mut ref u = p` of a part of a parameter passed `mut` (gate 3 batch
+// 35): an exclusive loan of the part through the parameter's grant,
+// opened at the binding, after its indices are evaluated, and ended
+// after the last statement that mentions `u` (oc_view.end_views), as a
+// shared `ref` of such a part is (oc_match.held_ref). `u` is an alias of
+// the loan: reads, stores and `mut` loans of its parts go through it,
+// and any use of the parameter while `u` is live conflicts with it.
+//
+// Still refused: a `mut ref` of a local's part, of a shared parameter,
+// of a view a call returned, of a scoped type, and a dereference or an
+// index inside `u`'s own places.
+
+import self.ir.{Place, LocalKind}
+import self.ast.{ParamMode}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Field, Mode}
+import self.og_types.{shape, project}
+import self.oc_mir.{held, held_of}
+import self.oc_build.{Cx, place_access}
+import self.oc_args.{hold}
+import self.oc_index.{is_indexed, indexed}
+import self.oc_elem.{collapsed}
+import self.oc_leaf.{leafy, held_leaf}
+
+/// Binds `mut ref u = p`; `p` must be a part of a parameter passed `mut`.
+pub fn mut_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    if !mut_param_part(b, p) {
+        return Err("oc: a mutable `ref` binding (not yet)".to_string())
+    }
+    const whole = is_indexed(b, p)
+    const (a, ty) = if whole { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    if !(a is .Via(_, _)) || b.locals[u as usize].ty != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a mutable `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    const leaf = whole || collapsed(cx, p) || leafy(cx, a)
+    const h = hold(mut cx, Mode.Exclusive, take a, false)?
+    if leaf {
+        cx.leafy.push(h)
+    }
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.views.push((h, u))
+    cx.aliases[u as usize] = Some((held(h, List.new()), leaf))
+    Ok(())
+}
+
+/// Whether `p` is a part of a parameter passed `mut` that is not a `ref`.
+fn mut_param_part(b: Body, p: Place) -> bool {
+    if p.root is .Local(r) {
+        ref l = b.locals[r as usize]
+        return l.kind is .Param(.Mut) && !(l.ty is .Ref(_))
+    }
+    false
+}
+
+/// Place `p` of `mut ref` local `u`, a part of the loan its alias holds;
+/// the parts of a collapsed leaf are all the leaf.
+pub fn mut_place(g: Globals, b: Body, cx: Cx, u: u32, p: Place) -> Result[(Access, Ty), String] {
+    var h: usize? = None
+    var leaf = false
+    if cx.aliases[u as usize] is Some(x) {
+        leaf = x.1
+        if x.0 is .Via(n, _) {
+            h = held_of(n)
+        }
+    }
+    if h is None {
+        return Err("oc: a mutable `ref` local without its loan".to_string())
+    }
+    var ty = b.locals[u as usize].ty
+    var path = List[Field].new()
+    for pr in p.path {
+        match pr {
+            .Field(f) => {
+                ty = project(g, ty, f, mut path)?
+            },
+            _ => return Err("oc: an indexed or dereferenced part of a mutable `ref` local (not yet)".to_string()),
+        }
+    }
+    const k = h.unwrap()
+    if leaf || held_leaf(cx, k) {
+        path.clear()
+    }
+    Ok((held(k, take path), ty))
+}

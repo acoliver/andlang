@@ -193,7 +193,8 @@ impl Globals {
             .Name(id) => if self.lookup_local(id.name.as_str()) is Some(l) { Some(self.body.locals[l as usize].ty) } else { None },
             .Paren(b) => self.simple_type(src, b),
             .Field(b, name) => {
-                var t = self.resolve(self.simple_type(src, b)?)
+                const base = self.simple_type(src, b)?
+                var t = self.resolve(base)
                 while self.pointee_of(t) is Some(inner) {
                     t = self.resolve(inner)
                 }

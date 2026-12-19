@@ -113,6 +113,22 @@ it to the existing graph and `validate10`.
   conditional origin is a different watch on each path. A view is lent by
   its origin, which needs the name's one definition to fix every place it
   may view, so only names that cannot be reassigned are lent.
+- **An element is its list.** The graph keeps a list, an array or a box
+  as one leaf. An element, a part of one and a `for` or pattern binding of
+  one are the whole list. Lent to a function, the list is lent to a
+  stand-in with the function's signature and the leaf at that parameter;
+  the function itself is checked with its own parameters. Once an element
+  has been found, its list may not change while the element is still to
+  be used where it was found: across a match guard, or while a later
+  index of the same place computes.
+- **A shared parameter already protects its owned storage.** Where a
+  returned `ref` derives only from such storage, the MIR represents the
+  referent by a read-only slot. For example, `arena.get(id)` needs no
+  additional loan across control flow when `arena` is lent shared.
+  The slot belongs to the binding's block: a view of it may not outlive
+  that block, even if never used. This rule does not cover storage
+  reached through a raw pointer or an independent `mut ref` in a scoped
+  value. Where the origin may change, the pilot still requires a loan.
 - **One representation.** At cutover the MIR is the only ownership
   analysis. The `og_*` expression lowering and the old planner (`borrow_*`)
   are removed with the old admission path. Executable Core stays the
@@ -132,6 +148,86 @@ oracle verdict and the 22 pairs, matched by conflict site. If the emitter
 starts growing expression-shape planners again, the vocabulary is the
 problem, and the model slice comes next.
 
+`andlang oc-census` measures the pilot on a whole program, one line for
+each function. Every function is built on its own, and one the builder
+refuses keeps its place as a stub with its true signature, so its callers
+are still checked. A frame's check reads only its own code and the
+signatures of what it calls, so a function's verdict there is the one it
+would get in the whole program. A function is counted as decided only
+when everything it reaches is valid too. The census is never a verdict.
+`--function NAME[,NAME...]` builds only the named functions, the rest
+standing in by their signatures, and prints the graph nodes of each,
+marking the node a rejection is at: a question about one function takes
+seconds, not a census. `--blockers` adds a `BLOCKED` line for each
+function not decided, naming the (at most three) functions it reaches
+that are not valid. Work is chosen by that payoff: fixing a function
+decides every function it alone blocks.
+
+### Scoped result handoff
+
+`first(xs) -> Option[str]` needs protection **before** the caller matches
+`Some(s)`. Otherwise `xs.clear()` between the call and the match could
+invalidate the text. `Owned` describes storage without a loan; `View`
+selects one borrowed place without returning owned storage. Adding a
+watch in the emitter would leave the connection between the result and
+its loan unchecked. The pilot therefore needs a model extension.
+
+[GraphScoped](../../formal/theories/GraphScoped.v) proves the caller's
+part of the handoff for one immutable result and one declared shared
+origin. Given a checked reservation, a matching caller store after
+cleanup and a value of the declared shape, `scoped_back_frame` shows
+that if `scoped_cont` accepts, the corresponding `bind_scoped` succeeds.
+One successor row must contain both the initialized slot and its
+association with the source. The saved grant identifies the whole
+argument lent, even if it is a projection. Pending protections keep
+that argument and the new slot from being moved or changed, including
+through another grant. They do not replace the caller's existing
+protections.
+
+[GraphHandoff](../../formal/theories/GraphHandoff.v) adds the rule
+itself, with `validated11_certified` and `validate11_conservative`
+(every table `validate10` accepts, `validate11` accepts).
+[GraphHandoffAssumptions](../../formal/theories/GraphHandoffAssumptions.v)
+prints both closed under the global context.
+
+- A function may return `Scoped t o`: an owned tree whose shared loans on
+  its declared origins pass to the caller.
+- The callee gives it with the `Hand` sink. `Hand` freezes every declared
+  origin during the callee's cleanup, as `ReturnView` does. A plain
+  `Give` from a scoped callee goes wrong in the semantics.
+- The caller binds it with `BindScoped`, only into a vacant local. The
+  call projects one shared grant through the first origin and opens a
+  block whose queue retires that local. The grant's footprint locks
+  every declared origin and pins the local shared.
+- The caller ends the binding with `EndChild`. That ends the grant and
+  then retires the local, so the value cannot be used after its loan,
+  moved or overwritten while it is live, or escape through `Give`. The
+  controls in `GraphHandoff.Controls` check each of these.
+
+Two obligations stay with the MIR builder as translation premises, and
+`og_check` must mirror the rule before the pilot emits it:
+
+- **Callee:** the handed value's views come from its declared origins.
+- **Caller:** the view parts of a scoped value are read only through the
+  binding's grant and never stored as leaves of the bound local.
+
+The pilot's callee side (`oc_hand`) declares a scoped result with a unit
+placeholder for each view part (`og_types.scoped_shape`) and hands only
+values built of literals, whose view parts are static text, so the callee
+premise holds without tracking where views come from. Any other scoped
+value, one handed past a `defer` or under a held loan, and every caller of
+a scoped function are refused until the caller side is built.
+
+Current limits are conservative:
+
+- The binding's grant goes through the first origin only.
+- A `defer` inside the binding's block needs a nested block.
+- A scoped callee cannot `Hand` while a binding of its own is live.
+
+Scoped enums and independent mutable capabilities stay restricted. In
+particular, the immutable slot does not model updating a lexer's
+position or taking its token list.
+
 ## Decisions for the candidate (2026-12-14)
 
 Gate 1 closed on [`validated10_certified`](../../formal/theories/GraphApply.v).
@@ -139,7 +235,7 @@ These choices fix the shape of the candidate.
 
 - **One transfer, two uses.** Release points are graph nodes (`Borrow`,
   `EndChild`, region exits) chosen by lowering, so last-use inference
-  happens when the graph is built. The row check of `validate10` is
+  happens when the graph is built. The row check of `validate11` is
   closure of the table under a symbolic transfer. Port that transfer to
   Andlang once, following the Rocq slices and names. A worklist over it
   from the requested entry rows yields the table, keeping states that
@@ -149,7 +245,7 @@ These choices fix the shape of the candidate.
   derive. The builder supplies them, and the check verifies them.
 - **Tie to Rocq by oracle.** The port is a hand translation and not a
   proof. A command exports a graph, request and table as a Rocq file whose
-  `Example` asserts `validate10 ... = true`. CI compiles those files for
+  `Example` asserts `validate11 ... = true`. CI compiles those files for
   the ownership pairs, the challenge cases and a fixed sample of compiler
   functions, and for altered tables that must be rejected. Disagreement
   in either direction is a defect. The release claim is "rules proved,
@@ -161,6 +257,18 @@ These choices fix the shape of the candidate.
   conversion to an unsigned index with the existing bounds panic and its
   own acceptance-implies-`certified` proof. Raw negative input stays
   malformed either way.
+
+  *Status (2026-12-19): settled by the first option, with no new proof
+  obligation.* The pilot (`oc_index`) never puts an index value in the
+  graph. A list, array or box is one leaf, so an element is a loan of the
+  whole list, which the validator checks. Each index expression is
+  evaluated into a temporary where the source evaluates it, with its
+  reads and effects. The bounds failure is not a path of its own: it
+  stops the run with a defined panic (CallGraph `Aborted`,
+  `Panics.defined`) after a prefix of a certified path, so nothing
+  follows it to check. That the lowering matches the program is tested,
+  not proved, like the rest of the port. `FnBuilder.here` is decided
+  (valid, census at 2d6c0903).
 - **Evidence layout.** Rows are `row8`: PC, slot facts, levels with
   pending jobs, and private names. Callback evidence is the receiver
   interface, the application-site map and the stand-in descriptors
@@ -338,12 +446,28 @@ These choices fix the shape of the candidate.
   graph (`og_scoped`): each `str` field is a borrowed leaf, as a `str`
   parameter is, viewing text outside the call. That holds only while the
   function never replaces the parameter whole or replaces or lends `mut`
-  one of its `str` fields, so such a function is refused. Lending the
+  one of its `str` fields, so such a function is refused. A slice of
+  such a `str` field, even of a `mut` parameter, therefore views
+  frozen text. It is a name with no loan (`oc_view.frozen_slice`) that
+  is never returned through a `mut` grant. Lending the
   parameter whole `mut` to another function of the graph is allowed, as
   that function is under the same rule; a library stand-in never takes
   such a parameter. No other value of a scoped type has a shape, so a
   field's view cannot be stored anywhere else, and a value of a scoped
-  type held by a local, built or returned stays refused. `andlang
+  type held by a local, built or returned stays refused. The one
+  exception is a fixed value (`oc_fixed`, Gate 3 pilot only). That is a
+  tuple or enum, such as `(str, str)` or `[Arg]?`, whose every view is
+  static text or a view of a shared parameter. A shared parameter of
+  such a type has the same borrowed `str` and slice leaves, and a
+  temporary built from such a value holds no loan, because nothing in
+  the function can end what it views. The temporary reads every
+  condition and non-scoped part it is built from. Its views leave it
+  only as the scoped values above already do. A local of such a `str`
+  struct is fixed in the same way (`oc_fixlocal`) when the call that
+  sets it is given only fixed views. It is then held as the parameter
+  above is held, under the same refusals. It is also never moved,
+  returned or stored whole, and is lent whole only to functions of the
+  graph. `andlang
   og-census` lowers each function it can on its own, standing in for the
   rest, to measure coverage; it is never a verdict.
 - Raw pointers and host bindings: a raw pointer is a copy scalar
@@ -856,8 +980,11 @@ These choices fix the shape of the candidate.
   value of type `Never` (a parameter, a local, a temporary). A
   `Never`-typed call nested in an owned argument, a condition or a
   built value is lowered as returning a unit and does not end its path,
-  so what follows it is still checked. No library function lowers to
-  a call that ends a path: `std.process.exit` is not ported, and a
+  so what follows it is still checked. `std.process.exit(code)`
+  (`ExprKind.Exit`) ends its path in the MIR pilot since d697a4a8: the
+  code is evaluated and discarded, then the path stops like a panic
+  (`Op.Stop`), with no deferred block and no destination on that edge.
+  No other library function lowers to a call that ends a path: a
   library stand-in's result shape refuses `Never`.
   Comparing tables needs equality
   on the shared-name jobs, which `GraphJobs.job_eqb` now decides. `for` over a range

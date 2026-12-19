@@ -437,7 +437,7 @@ Proof.
     + apply andb_true_iff in Sink as [Sink No]. apply andb_true_iff in Sink as [Int Yes].
       destruct v as [z|u|l r]; try discriminate. cbn [route checks].
       destruct (Z.eqb z 0); econstructor; now apply present_in.
-    + destruct (returns d) as [u|] eqn:R; [|discriminate]. apply shape_eqb_spec in Sink.
+    + destruct (returns d) as [u| |] eqn:R; [|discriminate|discriminate]. apply shape_eqb_spec in Sink.
       eapply LReturn; eassumption.
   - change (decode g (at_frame (CallGraph.Unwind (Return v) []))) with
       (return_step frame (s::tail) (Return v)).

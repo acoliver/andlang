@@ -114,6 +114,37 @@ fn check(name: &str) -> Output {
         .unwrap()
 }
 
+/// Static text has a grant in its argument position, even when first
+/// needed inside a branch. Other loans and moves are still checked.
+#[test]
+fn static_text_arguments() {
+    for (name, source, accepted) in [
+        ("lit_after_move", "fn eat(take x: String) {}\nfn f(x: str, s: String, y: str) {}\nfn main() { const s = \"n\".to_string(); eat(take s); f(\"first\", s, \"last\") }\n", false),
+        ("lit_drop", "fn show(a: str) { println(a) }\nfn main() { defer { show(\"end\") }; show(\"begin\") }\n", true),
+        ("lit_first", "fn f(x: str, take s: String, tag: str, n: i64) {}\nfn main() { const s = \"n\".to_string(); f(\"a\", take s, \"b\", s.len() as! i64) }\n", false),
+        ("lit_id", "fn id(a: str) -> str { a }\nfn main() { const x = id(\"hello\"); println(x) }\n", true),
+        ("lit_loop", "fn id(a: str) -> str { a }\nfn main() { for i in 0..2 { const v = id(\"text\"); println(v) }; const v = id(\"more\"); println(v) }\n", true),
+        ("lit_paths", "fn count(a: str, b: str) -> usize { a.len() + b.len() }\nfn f(flag: bool) -> usize {\n    var n: usize = 0\n    if flag { n = count(\"a\", \"b\") }\n    for i in 0..3 { n = n + count(\"c\", \"c\") }\n    const x = \"end\"\n    const y = x\n    n + count(y, \"!\")\n}\nfn main() {}\n", true),
+        ("lit_select", "fn pick(a: str, b: str) -> str { b }\nfn main() { var x = \"owner\".to_string(); const t = pick(\"a\", x.as_str()); x.clear(); println(t) }\n", false),
+        ("lit_select_good", "fn pick(a: str, b: str) -> str { b }\nfn main() { var x = \"owner\".to_string(); const t = pick(\"a\", x.as_str()); println(t); x.clear() }\n", true),
+        ("lit_var", "fn show(a: str) { println(a) }\nfn main() { var x = \"hi\"; show(\"begin\"); println(x); x = \"x\"; show(\"end\"); println(x) }\n", true),
+        ("lit_zero", "fn f(a: str) -> usize { a.len() }\nfn main() { const x = if true { \"hello\" } else { \"\" }; const n = f(x); println(\"{n}\") }\n", true),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), if accepted { "true" } else { "false" }, "{name}");
+        assert_eq!(check(name).status.success(), accepted, "{name}");
+    }
+    // A literal alongside a temporary does not extend the temporary.
+    let out = oc("lit_temp", "fn pick(a: str, b: String) -> str { b.as_str() }\nfn main() { const t = pick(\"a\", \"b\".to_string()); println(t) }\n");
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("borrows a temporary"));
+    assert!(String::from_utf8_lossy(&check("lit_temp").stderr).contains("E0614"));
+    // The shared loan across the intervening literal conflicts at bump.
+    let out = oc("lit_later", "fn bump(mut x: String) -> i64 { x.clear(); 0 }\nfn f(s: str, x: String, tag: str, n: i64) {}\nfn main() { var x = \"n\".to_string(); f(\"a\", x, \"b\", bump(mut x)) }\n");
+    assert_eq!(verdict(&out), "false");
+    assert!(rejected_node(&out).contains(NESTED_MUT));
+}
+
 /// Programs the source rejects, found in review. Each is rejected by the
 /// validator (`false`) or refused (status 3), as listed, and never
 /// accepted; `check` rejects each source.
@@ -126,8 +157,8 @@ fn review_counterexamples_never_validate() {
         // value stays until every field is evaluated.
         ("double_move", format!("{s}fn main() {{\n    var x = S {{ a: \"one\".to_string(), b: \"two\".to_string() }}\n    x = S {{ a: take x.a, b: take x.a }}\n}}\n"), "false"),
         // A unit part of a moved value is not readable.
-        ("unit_part", "struct U { a: (), b: String }\n\nfn f(a: ()) {}\n\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n".to_string(), "3"),
-        ("unit_uninit", "fn f(a: ()) {}\n\nfn main() {\n    var x: ()\n    f(x)\n}\n".to_string(), "3"),
+        ("unit_part", "struct U { a: (), b: String }\n\nfn f(a: ()) {}\n\nfn main() {\n    const x = U { a: (), b: \"hi\".to_string() }\n    const y = take x\n    f(x.a)\n}\n".to_string(), "false"),
+        ("unit_uninit", "fn f(a: ()) {}\n\nfn main() {\n    var x: ()\n    f(x)\n}\n".to_string(), "false"),
         // A field of a wholly moved local cannot be assigned.
         ("moved_parent", "struct T { a: String, b: i64 }\n\nfn main() {\n    var x = T { a: \"one\".to_string(), b: 1 }\n    const old = take x\n    x.b = 2\n    println(\"{x.b}\")\n}\n".to_string(), "false"),
         // E0507: a named move needs `take`.
@@ -263,21 +294,22 @@ fn view_pairs() {
     }
 }
 
-/// A `mut self` receiver written before the method name is reserved
-/// while the other arguments are evaluated: they may read it, and a view
-/// of it may end before the call, but they may not write, move or lend
-/// it `mut`. The source checkers accept `p.add(p.grow())`, `p.add(bump(mut
-/// p.n))` and `p.put(p.size(), p.grow())`, which write the reserved
-/// receiver (also through a parameter's fields), and
-/// `p.add(take_pad(take p))`, which calls a method on a moved value
-/// (#217); the MIR rejects them. The rest agree with `check`. A held
-/// argument keeps the reservation innermost by re-reserving it.
+/// A `mut self` receiver written before the method name is lent at the
+/// call, after the other arguments, when it is a local or parameter with
+/// field projections only: the arguments may read, write or lend it `mut`
+/// (`p.add(p.grow())`, `p.add(bump(mut p.n))`, `p.put(p.size(),
+/// p.grow())`), as the emitted code evaluates them before it uses the
+/// receiver (batch 33). A view an argument keeps, or a move out of it
+/// (`p.add(take_pad(take p))`, which the source checkers accept, #217),
+/// still conflicts at the call. Any other receiver is reserved while the
+/// arguments run, and a held argument keeps that reservation innermost by
+/// re-reserving it.
 #[test]
 fn receiver_pairs() {
     for (name, source) in [
         ("recv_reserved_again_good", "struct Item { n: i64, name: String }\nstruct Holder { items: Item, other: Item }\nstruct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn mix(mut self, q: Pad, a: i64, s: str, b: i64) { self.n = self.n + q.n + a + b }\n}\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    const q = Pad { n: 2, name: \"b\".to_string() }\n    const r = Holder { items: Item { n: 3, name: \"c\".to_string() }, other: Item { n: 4, name: \"d\".to_string() } }\n    p.mix(q, p.size(), r.items.name.as_str(), q.size())\n    println(\"{p.n}\")\n}\n"),
         ("recv_param_nested_good", "struct Item { n: i64 }\nstruct Pair { items: Item, other: Item }\nimpl Item {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + k }\n    fn link(mut self, o: Item, k: i64) -> i64 { self.n = self.n + o.n + k; self.n }\n}\nfn use_pair(mut r: Pair) {\n    r.items.add(r.other.link(r.items, r.items.size()))\n}\nfn main() {\n    var r = Pair { items: Item { n: 1 }, other: Item { n: 2 } }\n    use_pair(mut r)\n    println(\"{r.items.n}\")\n}\n"),
-        ("recv_param_nested_write_bad", "struct Item { n: i64 }\nstruct Pair { items: Item, other: Item }\nimpl Item {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + k }\n    fn link(mut self, o: Item, k: i64) -> i64 { self.n = self.n + o.n + k; self.n }\n}\nfn use_pair(mut r: Pair) {\n    r.items.add(r.items.link(r.other, r.other.size()))\n}\nfn main() {\n    var r = Pair { items: Item { n: 1 }, other: Item { n: 2 } }\n    use_pair(mut r)\n    println(\"{r.items.n}\")\n}\n"),
+        ("recv_param_nested_write_good", "struct Item { n: i64 }\nstruct Pair { items: Item, other: Item }\nimpl Item {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + k }\n    fn link(mut self, o: Item, k: i64) -> i64 { self.n = self.n + o.n + k; self.n }\n}\nfn use_pair(mut r: Pair) {\n    r.items.add(r.items.link(r.other, r.other.size()))\n}\nfn main() {\n    var r = Pair { items: Item { n: 1 }, other: Item { n: 2 } }\n    use_pair(mut r)\n    println(\"{r.items.n}\")\n}\n"),
         ("recv_held_view_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + k }\n}\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    const v = p.name.as_str()\n    p.note(v, p.size())\n}\n"),
         ("recv_read_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(p.size())\n    p.put(p.size(), p.size())\n    println(\"{p.n}\")\n}\n"),
         ("recv_other_mut_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(q.grow())\n    println(\"{q.n}\")\n}\n"),
@@ -285,10 +317,10 @@ fn receiver_pairs() {
         ("recv_nested_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(q.size() + p.size())\n}\n"),
         ("recv_view_after_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    const v = p.name.as_str()\n    println(v)\n    p.add(p.size())\n}\n"),
         ("recv_view_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    const v = p.name.as_str()\n    p.add(p.size())\n    println(v)\n}\n"),
-        ("recv_write_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(p.grow())\n}\n"),
+        ("recv_write_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(p.grow())\n}\n"),
         ("recv_move_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(take_pad(take p))\n}\n"),
-        ("recv_field_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(bump(mut p.n))\n}\n"),
-        ("recv_hold_mut_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.put(p.size(), p.grow())\n}\n"),
+        ("recv_field_write_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(bump(mut p.n))\n}\n"),
+        ("recv_hold_mut_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.put(p.size(), p.grow())\n}\n"),
     ] {
         let out = oc(name, source);
         let want = if name.ends_with("_bad") { "false" } else { "true" };
@@ -534,12 +566,12 @@ fn index_pairs() {
 }
 
 /// An element lent while a later argument writes the list through
-/// control flow is refused (status 3); `check` gives E0603.
+/// control flow must remain protected; `check` gives E0603.
 #[test]
-fn index_write_in_later_argument_is_refused() {
+fn index_write_in_later_argument_is_rejected() {
     let name = "index_arr_assign_bad";
     let out = oc(name, "fn f(a: [i64; 2], n: i64) {}\nfn h(mut xs: List[[i64; 2]]) {\n    f(xs[0], { xs[0][0] = 1; 0 })\n}\nfn main() {}\n");
-    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(verdict(&out), "false");
     assert!(!check(name).status.success());
 }
 
@@ -832,6 +864,68 @@ fn guard_flow_never_validates() {
     }
 }
 
+/// Patterns (oc_pat): alternatives, tuples, structs and nested variants,
+/// tested part by part and bound after; an arm whose alternatives bind
+/// is built once per alternative; a destructuring binding binds in the
+/// current region; a copy aggregate is copied through a stand-in that
+/// reads all of it. Each program is decided as `check` decides it.
+#[test]
+fn sub_pattern_pairs() {
+    for (name, source) in [
+        ("pt_copy_agg_good", "copy struct Sp { lo: i64, hi: i64 }\nstruct Hold { s: Sp, name: String }\nfn wipe(mut h: Hold) {}\nfn main() {\n    var h = Hold { s: Sp { lo: 1, hi: 2 }, name: \"n\".to_string() }\n    const c = h.s\n    wipe(mut h)\n    println(\"{c.lo}\")\n}\n"),
+        ("pt_copy_agg_moved_bad", "copy struct Sp { lo: i64, hi: i64 }\nstruct Hold { s: Sp, name: String }\nfn eat(take h: Hold) {}\nfn main() {\n    const h = Hold { s: Sp { lo: 1, hi: 2 }, name: \"n\".to_string() }\n    eat(take h)\n    const c = h.s\n}\n"),
+        ("pt_copy_agg_uninit_bad", "copy struct Sp { lo: i64, hi: i64 }\nfn main() {\n    var s: Sp\n    const c = s\n}\n"),
+        ("pt_int_tuple_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    const p = (1, 2)\n    const k = match p {\n        (1, x) => x,\n        (_, 2) => 7,\n        _ => 0,\n    }\n    println(\"{k}\")\n}\n"),
+        ("pt_nested_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nenum O { S(Sh), N }\nfn wipe(mut o: O) {}\nfn main() {\n    var o = O.S(mk())\n    match o {\n        .S(.Box(t)) => {\n            wipe(mut o)\n            println(t)\n        },\n        _ => {},\n    }\n}\n"),
+        ("pt_nested_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nenum O { S(Sh), N }\nfn main() {\n    var o = O.S(mk())\n    const k = match o {\n        .S(.Box(t)) => t.len() as! i64,\n        .S(.Line(n)) => n,\n        _ => 0,\n    }\n    println(\"{k}\")\n}\n"),
+        ("pt_or_borrow_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    match s {\n        .Box(t) | .Pair(_, t) => {\n            grow(mut s)\n            println(t)\n        },\n        _ => {},\n    }\n}\n"),
+        ("pt_or_borrow_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    match s {\n        .Box(t) | .Pair(t, _) => println(t),\n        _ => {},\n    }\n    grow(mut s)\n}\n"),
+        ("pt_or_copy_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn root(a: Arg) -> i64 {\n    match a {\n        .B(v) | .T(v) => v,\n        .P(v, s) => v + s.hi,\n        .M(_) => 0,\n    }\n}\nfn main() {\n    const a = Arg.P(1, Sp { lo: 0, hi: 5 })\n    var n = 0\n    if a is .B(x) | .T(x) {\n        n = x\n    }\n    println(\"{root(a)} {n}\")\n}\n"),
+        ("pt_or_nobind_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    const k = match s {\n        .Dot | .Line(_) => 1,\n        .Box(_) | .Pair(_, _) => 2,\n    }\n    if s is .Dot | .Line(_) {\n        grow(mut s)\n    }\n    println(\"{k}\")\n}\n"),
+        ("pt_struct_pat_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn split(take x: Named) -> i64 {\n    const Named { name, n } = x\n    name.len() as! i64 + n\n}\nfn main() {\n    const k = split(Named { name: \"a\".to_string(), n: 2 })\n    println(\"{k}\")\n}\n"),
+        ("pt_tuple_good", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn wide(s: i64) -> (Sp, Sp) { (Sp { lo: 0 - s, hi: s }, Sp { lo: 0, hi: 1 }) }\nfn main() {\n    const (lo, hi) = wide(2)\n    var pair = (\"ab\".to_string(), 3)\n    const (s, k) = take pair\n    println(\"{lo.lo} {hi.hi} {k}\")\n    eat(take s)\n}\n"),
+        ("pt_tuple_reuse_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var pair = (\"ab\".to_string(), 3)\n    const (s, k) = take pair\n    eat(take s)\n    eat(take pair.0)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
+    }
+}
+
+/// Patterns the pilot does not build yet are refused (status 3); `check`
+/// rejects each of these.
+#[test]
+fn pattern_gaps_are_refused() {
+    for (name, source) in [
+        ("pt_or_moved_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    const s = mk()\n    match take s {\n        .Box(t) | .Pair(t, _) => eat(take t),\n        _ => {},\n    }\n    match s {\n        _ => {},\n    }\n}\n"),
+        ("pt_or_view_bad", "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    const v = match s {\n        .Box(t) => t.as_str(),\n        _ => \"none\",\n    }\n    match s {\n        .Dot | .Box(_) => grow(mut s),\n        _ => 0,\n    }\n    println(v)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
+/// The source keeps both outcomes of an `is` test even where the pattern
+/// cannot fail (a struct or tuple of bindings), so what the block assigns
+/// is not assigned after it, and a guarded arm of such alternatives still
+/// leaves the next arm reachable without its guard. The MIR explores both
+/// outcomes too; these programs, each rejected by `check`, never validate.
+#[test]
+fn tests_that_cannot_fail_keep_both_outcomes() {
+    for (name, source) in [
+        ("pt_ref_or_guard", "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    match s {\n        S { x: 1 } | S { x: _ } if { n = 1; false } => {},\n        _ => println(\"{n}\"),\n    }\n}\n"),
+        ("pt_ref_struct_chain", "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    if (s is S { x }) && { n = x; true } {}\n    println(\"{n}\")\n}\n"),
+        ("pt_ref_struct_init", "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    if (s is S { x }) {\n        n = x\n    }\n    println(\"{n}\")\n}\n"),
+        ("pt_ref_struct_move", "struct S { x: i64 }\nfn main() {\n    var t = \"x\".to_string()\n    const old = take t\n    const s = S { x: 1 }\n    if (s is S { x }) {\n        t = \"y\".to_string()\n    }\n    println(t)\n}\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check accepts it");
+    }
+}
+
 /// A view of a local that ends before the name viewing it is refused
 /// (status 3) whether or not the view is used later: the source rejects
 /// it (E0614), while liveness alone would end the name first.
@@ -881,8 +975,8 @@ fn unfaithful_jumps_are_refused() {
 #[test]
 fn unbuilt_forms_are_refused() {
     let out = oc(
-        "or_pattern",
-        "fn main() {\n    const n = 1\n    match n {\n        1 | 2 => {},\n        _ => {},\n    }\n}\n",
+        "bound_pattern",
+        "fn main() {\n    const n = 1\n    match n {\n        k @ 1..=3 => {},\n        _ => {},\n    }\n}\n",
     );
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));

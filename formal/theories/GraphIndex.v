@@ -99,7 +99,7 @@ Definition view_cont8 (rows : list row8) (ls : list lj) nm (d : definition) (gsy
           end) ns
       | None => false
       end
-  | Owned _ => false
+  | Owned _ | Scoped _ _ => false
   end.
 
 Definition finV8 d0 rows ls nm d gsym q :=
@@ -116,7 +116,7 @@ Definition view_call8 g d0 rows (ls : list lj) nm G fn args q :=
                 (parameters d) args G (finV8 d0 rows ls nm d gsym q)
           | None => false
           end
-      | Owned _ => false
+      | Owned _ | Scoped _ _ => false
       end
   | None => false
   end.

@@ -374,6 +374,138 @@ per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
 
+## Gate 3: scoped values after the stop rule (2026-12-19)
+
+The migration's stop rule fired at batch 36 (a8f90ddb). That batch's
+targets each moved on to a scoped-value refusal: `Option[ref V]`,
+`Option[[T]]`, or a view that borrows a temporary. The restricted model
+extension the stop rule names mostly exists already. Stage 2a provides it:
+`Returns.Scoped`, an owned tree whose view parts are placeholders with
+shared loans on the declared origins; `Hand`; `BindScoped` into a vacant
+whole local under a child grant; and `EndChild`, which ends the grant and
+retires the local by name. All of this is proved by
+`GraphHandoff.validated11_certified`. The refusals sit in the builder and
+the descriptor code. So slices 1 to 3 below need no new theorem, only a
+`GraphHandoff.Controls` example for named bindings.
+
+At 6036a994 the census counted 59 compiler functions refused for scoped
+values. Fixing them would decide up to 124 more, counting only functions
+whose whole blocking set is in the family. Views returned from
+temporaries and other returned views add up to 159 more. The payoffs are
+upper bounds from first refusals. Each slice states its predicted and
+measured gain, and the ranking is redone if a slice measures under half
+its prediction.
+
+1. **Named scoped binding.** A scoped local gets `scoped_shape` as its
+   slot. It is set only by `BindScoped`, including `const x = f(..)` and
+   the hidden result of an `is` on the left of `&&`, and ended by
+   `EndChild` at its last use. Predicted +50 (`borrows_first`,
+   `is_expect_fn`, `RowIndex.present`).
+2. **Payloads through any origin.** A copy part is read through the grant.
+   A view part is a name under the binding's hold, never a slot.
+   Predicted +36 (`instance`, `pointer_id`).
+3. **Scoped tuples, view arrays and bare view values.** `(str, str)` and
+   `[str; N]` destructure into names under the grant. Predicted +38.
+4. **Temporary owners for returned views.** A hidden owner lives until
+   its full expression ends; this is builder work in the existing View
+   model. Predicted +82 (`qualified`).
+5. **`validate12`, only if the census asks for it.** It covers forwarding,
+   where a callee hands a scoped value it got from a scoped call (1
+   function today). It needs `validated12_certified` and
+   `validate12_conservative`.
+
+**Measured (2026-12-19, batches 37–46).** Decided counts are compiler
+functions whose every frame is valid, read from each batch's own census
+run. The run went 2,428 (b36) → 2,467 → 2,538 → 2,591 → 2,626 → 2,642 →
+2,653 → 2,686 → 2,693 → 2,706 → 2,729 (b46).
+
+- **Slices 1, 2 and 4 are met by their named targets.** Slice 1 is
+  `borrows_first`, `is_expect_fn` and `RowIndex.present`, via scoped tests
+  in conditions (12ad618a) and scoped `ref` bindings in `if &&` and
+  `const ... else` (4d497438). Slice 2 is `instance` and `pointer_id`,
+  via non-leaf grant aliases (12ad618a); both are valid but still reach
+  undecided functions. Slice 4 is `qualified`, via returned views of
+  still `ref` slots (890fe3dd) and indexed forwarded refs (b28c46f4).
+- **Slice 3 has not been started.** These families are still refused:
+  `(str, str)` (7 functions), `[(str, Option[Span]); 4]`, `[String]`,
+  `[Arg]` and `Option[[Arg]]`.
+- **The predictions were not compared slice by slice**, because the work
+  moved to picking the top of the blocker report each time.
+- **b45's held-argument `view_part` rule was unsound.** Oracle
+  `og_copy_view_bad` became an unsafe verdict, and the rule was reverted
+  (see #233).
+
+**Measured (2026-12-19, batches 47–53).** The run went 2,729 (b46) →
+2,745 (b47–b48) → 2,751 → 2,896 → 2,897 → 2,918 (2d6c0903), about 74% of
+the compiler's 3,950 functions. Each step is one rule with its predicted
+and measured gain in the commit. The largest was a `const` view of an
+`if` over still storage (99f22d7d, +145, predicted 138). `Map.get` came
+from handing a variant literal of origin views (2d6c0903, +21,
+predicted 18).
+
+- **Two unsound certifications were found by review and fixed first,
+  each alone.** A scoped call on a temporary (`mm().get(1) is Some(v)`)
+  was certified on main; e5125294 refuses a temporary at an origin. A
+  view of a copy-typed parameter, which a caller lends as a copy while
+  the call is passed its address, is refused by the `Map.get` rule
+  itself.
+- **The top blockers are now scoped values**: `[(str, Option[Span]);
+  4]`, `Option[[Arg]]` and `[String]`, which is slice 3. Next is a
+  generic instance (`Parser.unexpected`, 13 functions), which the census
+  does not check yet. Slice 3 is the next step, not more `Hand` cases.
+
+**Decision (2026-12-19): names through grants replace hold shapes.**
+A read-only triage of the 22 rejected and 16 budget frames (#233) found:
+- **No memory-safety bug in `compiler/`.** One frame broke E0601,
+  harmlessly; the source was fixed.
+- **The budget frames:** all 16 had one lowering cause, condition
+  temporaries; fixed.
+- **The rejected frames:** 20 of the 22 had one cause. Shared view
+  holds (`ref` locals, match scrutinees, `&&` chains and `for` over
+  parts of `mut` parameters) end by syntactic shape (`early_arms`,
+  `arms_mode`, `selection_end`, `end_views`, `release_dead`,
+  `viewed_later`, `chain_holds`), not by liveness.
+
+That is the stop rule's "shape planners" signal. Moving `Release` by
+liveness cannot fix it inside the region stack, because a dead hold can
+sit under a live grant or block (`EndChild` ends only the innermost
+region). Ending a grant that is not innermost would reopen the whole
+region layer. Instead, a name (`Watch`), which liveness already ends and
+whose pending lock already guards every access, gets anchored through any
+access:
+- a `WatchAt n a fs` job, alongside `Watch`, so conservativity stays
+  trivial;
+- `Touch` of an anchor below the frame base checks readiness instead of
+  reading an integer leaf;
+- `validate12` with `validated12_certified` and `validate12_conservative`.
+
+The proof work is in the `GraphNames`/`GraphPrivate` frame invariants.
+`graph_safety` is unchanged. This is the same core that name-ended scoped
+values need, so slices 2 and 3 build on it. It also turns the
+caller premise below ("read only through the grant") into a checked
+`Touch`.
+
+The order is as follows. Each step keeps the oracles and pairs, reaches
+LOST 0, and states its predicted and measured gain.
+- **S0** (formal): `WatchAt`, the new `Touch`, `validate12` and a
+  `Controls` pair. The census does not move.
+- **S1:** `ref` locals of a `mut` parameter's part become names. The
+  `end_views`/`release_dead`/`viewed_later` branches for them are
+  deleted.
+- **S2:** match scrutinees become names. Delete `early_arms`,
+  `arms_mode`, the `finish_arms` loan, and `Leave`/`Join` for parameter
+  scrutinees.
+- **S3:** `&&` chains become names. Delete `chain_holds`/`release_chain`.
+- **S4:** `for` over a parameter's list becomes an iterator name.
+- **S5:** name-ended scoped values (`BindNamed`), which is slice 3.
+Holds for call arguments and temporaries stay regions, because their
+lifetimes really are nested. Exclusive views (`mut ref`) stay out.
+
+The caller premise is that view parts are read only through the grant and
+never stored. It is enforced in one place, and it stays a named premise in
+the rows below until a proof replaces it. Loan-carrying view leaves are
+not added to `Tree`; type-name special cases and shape planners are out.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
@@ -384,7 +516,10 @@ premises. No report presents an unretired row as proved.
 
 | Trusted at 0.2 | Retired by | Target |
 |---|---|---|
-| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins) | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
+| `std` bodies the Gate 3 candidate skips (`og_trust` stand-ins). Only the prelude files count as library here (`Globals.is_std`). The imported modules (`std.io`, `std.process`, `std.fs`, …) are checked as graph functions, and a `std` instance that calls program code is too (d9047d7d). Widening trust to them was declined on 2026-12-18. | The candidate decides every `std` function. A stand-in remains only as a checked summary of a function whose own table validates. | before 0.9 |
+| Views returned by trusted `std` functions, shared (`Arena.get`, `List.get`) or `mut` (`Arena.get_mut`), lie in the arguments their signatures name and a `mut` one aliases nothing else live (`oc_elem.library_view`, `oc_leaf.forwarded`). This includes the items of the prelude iterators (`ArenaIter`, `MapIter`, `Keys`, `Values`). Under the first row and the scoped-results row, those items lie in the shared source of their `iter`, `keys` or `values`. `oc_proto` therefore reads them as views of that source without emitting the iterator, and only when both functions are `og_trust` stand-ins. | The same: the candidate decides the `std` body, whose own table then shows where its view comes from | before 0.9 |
+| Consuming iteration over a trusted prelude collection (`for x in take xs`, `ListIntoIter`; d697a4a8, `oc_each.owned_elements`). The source moves into a hidden holder, so it counts as moved and any live borrow of it conflicts. Each turn a stand-in hands out a fresh owned item of the binding's shape, which aliases nothing live, and the holder's remaining elements are dropped by the trusted destructor at scope end. This extends the prelude-iterator premise of the row above from shared to consuming iteration. | The same: the candidate decides the `std` `into_iter`/`next` bodies and their destructor | before 0.9 |
+| Scoped results (`GraphHandoff`): a scoped value's views come from the callee's declared origins, and the caller reads them only through the binding's grant | Per-function translation validation of the ownership lowering (row below) shows both on the emitted graphs | before 1.0 |
 | `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
 | The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
 | The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |

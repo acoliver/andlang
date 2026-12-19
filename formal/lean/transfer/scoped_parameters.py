@@ -67,7 +67,7 @@ def replay(compiler):
         name = "run" + mod
         expected[name] = verdict
         trial.append(f"""From ScopedParameters Require {mod}.
-Definition {name} (_ : unit) := GraphApply.validate10 {mod}.g {mod}.ifc {mod}.own {mod}.ph {mod}.evidence 0 {mod}.start {mod}.main_rows {mod}.result {mod}.after.
+Definition {name} (_ : unit) := GraphHandoff.validate11 {mod}.g {mod}.ifc {mod}.own {mod}.ph {mod}.evidence 0 {mod}.start {mod}.main_rows {mod}.result {mod}.after.
 Example same{mod} : {name} tt = {verdict}.
 Proof. exact {mod}.verdict. Qed.
 """)

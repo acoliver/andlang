@@ -1,0 +1,237 @@
+// Scoped results in the ownership MIR (oc_build): a function returning
+// an owned value that keeps shared loans on its origins (og_types
+// mir_result, Returns.Scoped) hands it to its caller (CallGraph `Hand`,
+// formal/theories/GraphHandoff.v). The handed value is checked against
+// the declared shape and its cleanup runs with the origins frozen, as
+// for a returned view, so the function's own block declares nothing
+// (oc_state.reset) and every other region is left before the value is
+// handed (oc_view.leave_body).
+//
+// A value whose view parts are all text literals is handed as a literal:
+// it views nothing a caller lent, and its skeleton (variant tags, literal
+// integers, a unit placeholder for each view part) is a literal. So is a
+// struct literal of a scoped struct whose scoped fields are all `str`
+// (og_scoped.str_scoped), each `str` field a text literal or a shared
+// `str` parameter among the result's declared origins: its owned fields
+// are evaluated in order and moved in, and the value handed is fresh in
+// the shape the result declares (og_types.scoped_shape), each view part
+// a placeholder whose loan the caller keeps on the origins. A view part
+// of a local, of a `mut` parameter or of a parameter not among the
+// origins, a computed part, a call's result, or a value handed past a
+// `defer` or while a loan is held is refused. A caller
+// binds a scoped value only as the scrutinee of an `if .. is` or a
+// `match` (oc_bind); any other use of one is refused (`owned_call`).
+
+import self.ast.{ParamMode}
+import self.ir.{Expr, Proj, Place}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Field}
+import self.og_types.{signature, scoped_kind, scoped_shape}
+import self.og_values.{scoped_value, default_value, put}
+import self.og_scoped.{str_scoped}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add, deliver, owner}
+import self.oc_view.{leave_body}
+import self.oc_leaf.{viewing}
+import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init}
+import self.oc_proto.{protocol_calls}
+
+/// Whether function `i` returns a scoped value (og_types.mir_result).
+pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
+    if signature(g, src, i) is Ok(d) {
+        return d.returns is .Scoped(_, _)
+    }
+    false
+}
+
+/// Whether a value of type `t` the function being built returns is
+/// handed: the function returns a scoped value (its body is wrapped in a
+/// block of its own, oc_state.reset) and `t` is not `Never`.
+pub fn handing(g: Globals, cx: Cx, t: Ty) -> bool {
+    cx.base == 2 && !viewing(g, g.sigs[cx.i].ret) && !(t is .Never)
+}
+
+/// A call of function `callee` whose result is owned. A scoped result
+/// is bound to a local that keeps its origins lent only as a scrutinee
+/// (oc_bind, GraphHandoff.scoped_cont11); anywhere else it is refused,
+/// as is any other result that borrows.
+pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String] {
+    if returns_scoped(g, src, callee) {
+        return Err("oc: a scoped call result (not yet)".to_string())
+    }
+    if g.is_scoped_in(src, g.sigs[callee].ret) {
+        return Err("oc: a call whose result borrows (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// Function body `b` calls a function returning a scoped value only as
+/// the scrutinee of a `match` or an `is` test (oc_bind; a moving test,
+/// as of a `const ... else`, only where it binds copies). Any other such
+/// call is refused before anything in the body is shaped, so the reason
+/// names it rather than the value's type (`owned_call` guards each call
+/// built as well, including an `is` test oc_bind does not bind). A call
+/// setting a fixed scoped struct local is allowed too (oc_fixlocal).
+pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), String] {
+    var scrutinees = fixed_inits(g, src, b, cx)?
+    protocol_calls(b, mut scrutinees)
+    for (_, x) in b.exprs {
+        match x.kind {
+            .Match(s, _, false) | .Is(s, _, _) => scrutinees.push(s.index()),
+            _ => {},
+        }
+    }
+    for (e, x) in b.exprs {
+        if x.kind is .Call(f, _) {
+            if scoped_kind(g, src, g.sigs[f as usize].ret) && returns_scoped(g, src, f as usize) && !scrutinees.contains(e.index()) {
+                return Err("oc: a scoped call result (not yet)".to_string())
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The scoped value `e` the function returns, handed to its caller.
+pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    if !cx.defers.is_empty() {
+        return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
+    }
+    if !cx.open.is_empty() {
+        return Err("oc: a scoped result returned while a loan is held (not yet)".to_string())
+    }
+    const v = match scoped_value(g, src, b, e)? {
+        Some(v) => v,
+        None => built(g, src, b, mut cx, e)?,
+    }
+    leave_body(mut cx)?
+    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))
+}
+
+/// Struct literal `e` whose `str` fields view only the declared origins
+/// (`origin_param`): its owned fields are moved in, in order, and the
+/// value is the fresh skeleton of the result's shape.
+fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Tree[i64], String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Variant(en, v, fields) && scoped_kind(g, src, x.ty) {
+        for fe in fields {
+            payload(g, src, b, mut cx, fe.1)?
+        }
+        var tag = List[Field].new()
+        tag.push(Field.Fst)
+        return Ok(put(default_value(scoped_shape(g, src, x.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag)))
+    }
+    if !(x.ty is .Struct(_)) || !str_scoped(g, src, ParamMode.Borrow, x.ty) {
+        return Err("oc: a scoped result other than a literal of static text or of a struct whose scoped fields are `str` (not yet)".to_string())
+    }
+    match x.kind {
+        .Struct(_, fields) => {
+            for fe in fields {
+                field(g, src, b, mut cx, fe.1)?
+            }
+        },
+        _ => return Err("oc: a scoped result other than a literal of static text or a struct literal (not yet)".to_string()),
+    }
+    Ok(default_value(scoped_shape(g, src, x.ty)?))
+}
+
+/// Field value `e` of a handed struct literal: a `str` is text or a
+/// parameter the result may view; any other value is moved in.
+fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref y = b.exprs.get(e)
+    if !(y.ty is .Str) {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
+    const fixed = match y.kind {
+        .Str(_) => true,
+        .Local(k) => origin_param(g, src, b, cx, k as usize)?,
+        _ => false,
+    }
+    if !fixed {
+        return Err("oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// A payload `e` of a handed variant literal (`built`): a `str` as a
+/// struct's `str` field; a shared `ref` only `&p` of a place, by fields
+/// and indices, of a parameter among the result's declared origins
+/// (`origin_root`), whose indices are evaluated. The caller keeps its
+/// loan on the whole origin, so where in it the view points does not
+/// matter. Any other scoped payload is refused; an owned one is moved in.
+fn payload(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref y = b.exprs.get(e)
+    if y.ty is .Str {
+        return field(g, src, b, mut cx, e)
+    }
+    if !scoped_kind(g, src, y.ty) && !g.is_scoped_in(src, y.ty) {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
+    match y.kind {
+        .AddrOf(p, false) if y.ty is .Ref(_) => origin_place(g, src, b, mut cx, p),
+        _ => Err("oc: a scoped result's view part other than `&p` of a parameter it may view (not yet)".to_string()),
+    }
+}
+
+/// Place `p` of a handed view part (`payload`): of an origin parameter,
+/// by fields and indices; its indices are evaluated. A parameter of a
+/// copy type is refused: a caller may lend it a fresh copy of its
+/// argument, while the call is passed the argument's address, so the
+/// caller's loan would not keep the storage the view is of.
+fn origin_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
+    if !(p.root is .Local(k) && origin_root(g, src, b, cx, k as usize)?) {
+        return Err("oc: a scoped result's view of other than a parameter it may view (not yet)".to_string())
+    }
+    if p.root is .Local(k) && g.ir_is_copy(src, b.locals[k as usize].ty) {
+        return Err("oc: a scoped result's view of a parameter of a copy type (not yet)".to_string())
+    }
+    for q in p.path {
+        match q {
+            .Field(_) => {},
+            .Index(i, _) => deliver(g, src, b, mut cx, i, Dest.Discard)?,
+            .Deref => return Err("oc: a scoped result's view through a `Box` (not yet)".to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// Whether local `k` is a shared `str` parameter of the function being
+/// built that its scoped result may view (`origin_root`).
+fn origin_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> Result[bool, String] {
+    Ok(b.locals[k].ty is .Str && origin_root(g, src, b, cx, k)?)
+}
+
+/// Whether local `k` is a shared parameter of the function being built
+/// that its scoped result may view (Origins: a method's `self`, a
+/// function's borrowed parameters, or those named).
+fn origin_root(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> Result[bool, String] {
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return Ok(false)
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    if !(l.kind is .Param(.Borrow) && formal.mode is .Borrow && formal.ty == l.ty) {
+        return Ok(false)
+    }
+    const d = signature(g, src, cx.i)?
+    if !(d.params[k].0 is .ByBorrow) {
+        return Ok(false)
+    }
+    Ok(match d.returns {
+        .Scoped(_, o) => match o {
+            .Default(method) => !method || k == 0,
+            .Named(ks) => ks.contains(k),
+        },
+        _ => false,
+    })
+}
+
+/// Local `u` set to the value of `e`: a fixed scoped struct local set by
+/// a scoped call (oc_fixlocal), any other into its slot.
+pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    if scoped_local(g, src, b, cx, u) {
+        return fixed_init(g, src, b, mut cx, u, e)
+    }
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
+}

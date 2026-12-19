@@ -565,8 +565,13 @@ impl Lower {
     /// A call of a built-in function.
     fn intrinsic(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
-        const (n, args) = match x.kind {
-            .Intrinsic(n, args) => (n, args[..]),
+        // The name is static text, bound apart from the borrowed arguments.
+        const n = match x.kind {
+            .Intrinsic(n, _) => n,
+            _ => panic("a built-in call of another kind"),
+        }
+        const args = match x.kind {
+            .Intrinsic(_, args) => args[..],
             _ => panic("a built-in call of another kind"),
         }
         match n {
@@ -896,11 +901,13 @@ impl Lower {
                         // A `char` is held as its scalar value; its text is
                         // the character.
                         Some(v) if b.exprs.get(e).ty is .Char => {
-                            vals.push(self.compute(Prim.Text("CharToString"), [self.fb.here(v, span)][..], span, Rule.Format))
+                            const here0 = self.fb.here(v, span)
+                            vals.push(self.compute(Prim.Text("CharToString"), [here0][..], span, Rule.Format))
                         },
                         // An `f32` is written with the digits of an `f32`.
                         Some(v) if b.exprs.get(e).ty is .Float(.F32) => {
-                            vals.push(self.compute(Prim.Text("F32ToString"), [self.fb.here(v, span)][..], span, Rule.Format))
+                            const here0 = self.fb.here(v, span)
+                            vals.push(self.compute(Prim.Text("F32ToString"), [here0][..], span, Rule.Format))
                         },
                         Some(v) => vals.push(v),
                         None => return Ok(false),

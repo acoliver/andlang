@@ -7,7 +7,7 @@ import re
 import sys
 
 from stream import stream
-from translate import decl, expr, ident, ty
+from translate import decl, expr, ident, ty, reset
 
 HEADER = """-- Generated from the Rocq extraction by formal/lean/transfer.
 import Std
@@ -74,7 +74,8 @@ def normalize(text):
     return token.sub(fresh, text)
 
 
-def render(path, locations=None):
+def render(path, locations=None, *, current_locations=False):
+    reset()
     ds = stream(path)
     with StringIO() as dest, redirect_stdout(dest):
         print(HEADER)
@@ -113,7 +114,7 @@ def render(path, locations=None):
             print(CASE)
             if name.startswith("runOg"):
                 call = run["value"]["body"]
-                if call["func"]["name"] != "validate10" or len(call["args"]) != 10:
+                if call["func"]["name"] != "validate11" or len(call["args"]) != 10:
                     raise ValueError("unexpected validator call")
                 for i, arg in enumerate(call["args"]):
                     if i == 5 and arg.get("name") == "O":
@@ -123,7 +124,10 @@ def render(path, locations=None):
                     _, fn, *pcs = locations[name]
                     pc = pcs[0]
                     args = " ".join(expr(call["args"][i]) for i in (0, 2, 3, 4))
-                    print(Path(__file__).with_name("ElementLocation.lean.inc").read_text())
+                    location_code = Path(__file__).with_name("ElementLocation.lean.inc").read_text()
+                    if current_locations:
+                        location_code = location_code.replace("r_node9_ok", "r_node11_ok")
+                    print(location_code)
                     if len(pcs) == 1:
                         print(f"theorem location : onlyAt {args} {fn} {pc} = true := by rfl")
                         print(f"theorem wrongPC : onlyAt {args} {fn} {pc+1} = false := by rfl")

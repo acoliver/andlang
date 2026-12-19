@@ -1,0 +1,101 @@
+//! Text and slices: `str` views of parameters, fields, locals and static text.
+
+use super::pins;
+
+/// A slice, with computed bounds, of a `str` field of a scoped parameter
+/// passed `mut` (batch 27) views text fixed for the call (views_kept refuses
+/// writes and `mut` lends of that field), so it needs no loan: named, copied,
+/// compared. A slice of an owned field, a written `str` field and a returned
+/// slice stay refused; pure `char` predicates are built-ins with a fresh
+/// scalar result.
+#[test]
+fn slice_of_mut_scoped_param_str_field() {
+    pins(&[
+        ("b27_t_slice_name", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; self.toks.push(w.to_string()); w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+        ("b27_t_slice_to_string", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; self.toks.push(self.src[start..self.pos].to_string()); self.toks.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+        ("b27_t_slice_compared", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> bool { const start = self.pos; self.pos += 2; self.src[start..self.pos] == \"ab\" } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+        ("b27_r_owned_field", "scoped struct N { src: str, name: String }\nfn mkn(src: str) -> N { N { src, name: \"ab\".to_string() } }\nimpl N { fn word(mut self) -> usize { const w = self.name[0..self.name.len()]; self.name.push_str(\"x\"); w.len() } }\nfn main() { var n = mkn(\"a\"); println(\"{n.word()}\") }\n", "refused", "refused", true, "N.word"),
+        ("b27_r_src_written", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> usize { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; self.src = \"x\"; w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "refused", "refused", true, "L.word"),
+        ("b27_r_slice_returned", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> str { const start = self.pos; self.pos += 2; const w = self.src[start..self.pos]; w } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "refused", "refused", true, "L.word"),
+        ("b27_t_char_predicates", "scoped struct L { src: str, pos: usize, toks: List[String] }\nfn mk(src: str) -> L { L { src, pos: 0, toks: List.new() } }\nimpl L { fn word(mut self) -> bool { const c = 'a'; self.pos += 1; c.is_alphabetic() && c.is_alphanumeric() && !c.is_numeric() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.word()}\") }\n", "true", "valid", true, "L.word"),
+    ]);
+}
+
+/// Frozen text pairs and returned parameter slices (batch 28): a pair of
+/// fixed views is a frozen local that may be lent; a slice of a parameter may
+/// be returned, a slice of a local may not.
+#[test]
+fn frozen_text_pairs_and_param_slices() {
+    pins(&[
+        ("b28_t_frozen_pair", "scoped struct L { src: str, pos: usize }\nfn mk(src: str) -> L { L { src, pos: 0 } }\nimpl L { fn pair(mut self) -> usize { const start = self.pos; self.pos += 1; const (n, w) = (self.pos, self.src[start..self.pos]); n + w.len() } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.pair()}\") }\n", "true", "valid", true, "L.pair"),
+        ("b28_t_frozen_pair_lent", "scoped struct L { src: str, pos: usize }\nfn mk(src: str) -> L { L { src, pos: 0 } }\nfn k(t: (usize, str)) -> usize { t.0 + t.1.len() }\nimpl L { fn pair(mut self) -> usize { const start = self.pos; self.pos += 1; k((self.pos, self.src[start..self.pos])) } }\nfn main() { var l = mk(\"abcd\"); println(\"{l.pair()}\") }\n", "refused", "valid", true, "L.pair"),
+        ("b28_r_frozen_pair_returned", "scoped struct L { src: str, pos: usize }\nfn mk(src: str) -> L { L { src, pos: 0 } }\nimpl L { fn pair(mut self) -> (usize, str) { const start = self.pos; self.pos += 1; (self.pos, self.src[start..self.pos]) } }\nfn main() { var l = mk(\"abcd\"); const p = l.pair(); println(\"{p.0}\") }\n", "refused", "refused", true, "L.pair"),
+        ("b28_t_param_slice_returned", "fn trim(s: str) -> str { if s.len() > 0 { s[0..s.len() - 1] } else { s } }\nfn main() { const r = trim(\"abc\"); println(\"{r}\") }\n", "true", "valid", true, "trim"),
+        ("b28_r_local_slice_returned", "fn trim(s: str) -> str { const o = s.to_string(); const v = o.as_str(); v[0..1] }\nfn main() { const r = trim(\"abc\"); println(\"{r}\") }\n", "refused", "refused", false, "trim"),
+    ]);
+}
+
+/// `s.as_str()[lo..hi]` with computed bounds (oc_view.slice_name, batch 38)
+/// unwraps `StringAsStr` to watch `s` while the bounds run; mutating `s`
+/// while the slice lives is rejected.
+#[test]
+fn slice_of_as_str_with_computed_bounds() {
+    pins(&[
+        ("b38_t_slice_as_str_computed_bounds", "struct S { name: String }\nimpl S { fn f(self, k: usize) -> usize { const sub = self.name.as_str()[k..self.name.len()]; sub.len() } }\nfn main() { const s = S { name: \"abc\".to_string() }; println(\"{s.f(1)}\") }\n", "true", "valid", true, "S.f"),
+        ("b38_f_slice_as_str_mutated_while_live", "struct S { name: String }\nimpl S { fn f(self, k: usize) -> usize { var x = \"abc\".to_string(); const sub = x.as_str()[k..x.len()]; x.push_str(\"d\"); sub.len() } }\nfn main() { const s = S { name: \"a\".to_string() }; println(\"{s.f(1)}\") }\n", "false", "rejected", false, "S.f"),
+    ]);
+}
+
+/// `for c in xs[i].chars()` over an indexed or shared-parameter `String`
+/// (oc_each.text_source, batch 42) watches the owning list, rejecting a
+/// mutation during iteration, or reads through the shared parameter's
+/// grant.
+#[test]
+fn indexed_or_shared_text_iteration() {
+    pins(&[
+        ("b42_t_chars_indexed_shared", "struct S { names: List[String] }\nimpl S {\n    fn f(self, i: usize) -> usize {\n        var n: usize = 0\n        for c in self.names[i].chars() { if c == 'a' { n += 1 } }\n        n\n    }\n}\nfn main() { const s = S { names: List.new() }; println(\"{s.f(0)}\") }\n", "true", "valid", true, "S.f"),
+        ("b42_f_chars_indexed_mutated", "struct S { n: i64 }\nimpl S {\n    fn f(self, i: usize) -> usize {\n        var xs = List[String].new()\n        xs.push(\"abc\".to_string())\n        var n: usize = 0\n        for c in xs[i].chars() {\n            xs.clear()\n            if c == 'a' { n += 1 }\n        }\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.f(0)}\") }\n", "false", "rejected", false, "S.f"),
+    ]);
+}
+
+/// `xs[i][lo..hi]` with computed base indices (oc_view.slice_name, batch 42)
+/// evaluates those indices before holding the base for the bounds.
+#[test]
+fn slice_with_computed_base_index() {
+    pins(&[
+        ("b42_t_slice_computed_base_index", "struct S { names: List[String] }\nimpl S {\n    fn f(self, i: usize, k: usize) -> usize {\n        const sub = self.names[i].as_str()[k..self.names[i].len()]\n        sub.len()\n    }\n}\nfn main() { const s = S { names: List.new() }; println(\"{s.f(0, 0)}\") }\n", "true", "valid", true, "S.f"),
+    ]);
+}
+
+/// Lending a `str` name whose origins are at most one real origin plus
+/// static text (oc_view.single_origin, batch 43) lends that one origin; two
+/// distinct real origins stay refused.
+#[test]
+fn lend_one_origin_beside_static_text() {
+    pins(&[
+        ("b43_t_lend_param_or_static", "struct S { n: i64 }\nimpl S {\n    fn f(self, what: str) -> String {\n        const op = match what { \"a\" => what, _ => \"other\" }\n        op.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(\"a\").as_str()) }\n", "true", "valid", true, "S.f"),
+        ("b43_t_lend_place_or_static", "struct S { a: String? }\nimpl S {\n    fn f(self) -> String {\n        const cwd = match self.a { Some(d) => d.as_str(), None => \"\" }\n        cwd.to_string()\n    }\n}\nfn main() { const s = S { a: None }; println(s.f().as_str()) }\n", "true", "valid", true, "S.f"),
+        ("b43_f_lend_local_or_static_mutated", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        var a = \"hi\".to_string()\n        const v = if c { a.as_str() } else { \"\" }\n        a.push_str(\"!\")\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "refused", "refused", false, "S.f"),
+        ("b43_r_lend_two_places", "struct S { n: i64 }\nimpl S {\n    fn f(self, c: bool) -> String {\n        const a = \"a\".to_string()\n        const b = \"b\".to_string()\n        const v = if c { a.as_str() } else { b.as_str() }\n        v.to_string()\n    }\n}\nfn main() { const s = S { n: 0 }; println(s.f(true).as_str()) }\n", "refused", "refused", true, "S.f"),
+    ]);
+}
+
+/// A `var` `str` local set at its declaration, whose every assignment views
+/// only static text, or that text and slices or copies of one shared `str`
+/// parameter, keeps that parameter's grant as its one origin instead of
+/// dynamic shadows (oc_var.shadows, oc_each.named_text, batch 48). A shared
+/// parameter cannot change during the call. Two parameters, a local
+/// `String`, or a name not set at its declaration (it or one it copies) keep
+/// the old refusal.
+#[test]
+fn var_str_of_one_shared_param() {
+    pins(&[
+        ("b48_t_var_str_param_slices_and_chars", "struct S { n: i64 }\nimpl S {\n    fn f(self, digits: str) -> usize {\n        var body = digits\n        if digits.starts_with(\"0x\") { body = digits[2..digits.len()] }\n        var count: usize = 0\n        for c in body.chars() { if c != '_' { count += 1 } }\n        count\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "true", "valid", true, "S.f"),
+        ("b48_t_var_str_static_only_lent", "fn accept(s: str) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, k: i64) -> usize {\n        var code = \"\"\n        if k == 1 { code = \"E0505\" } else if k == 2 { code = \"E0506\" }\n        accept(code)\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "true", "valid", true, "S.f"),
+        ("b48_t_var_str_param_self_slice_loop", "struct S { n: i64 }\nimpl S {\n    fn f(self, t: str) -> usize {\n        var rest = t\n        var n: usize = 0\n        while rest.len() > 1 { rest = rest[1..rest.len()]; n += 1 }\n        n\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "true", "valid", true, "S.f"),
+        ("b48_r_var_str_two_params", "struct S { n: i64 }\nimpl S {\n    fn f(self, a: str, b: str, c: bool) -> usize {\n        var s = a\n        if c { s = b }\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", true, "S.f"),
+        ("b48_r_var_str_param_and_local", "struct S { n: i64 }\nimpl S {\n    fn f(self, digits: str, c: bool) -> usize {\n        var local = \"abc\".to_string()\n        var s = digits\n        if c { s = local.as_str() }\n        local.push_str(\"!\")\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", false, "S.f"),
+        ("b48_f_var_str_slice_bound_moved", "fn eat(take x: String) -> usize { 0 }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, digits: str, c: bool) -> usize {\n        var bad = \"x\".to_string()\n        const k = eat(take bad)\n        var body = digits\n        if c { body = digits[bad.len()..1] }\n        body.len() + k\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "false", "rejected", false, "S.f"),
+        ("b48_r_var_str_uninit", "struct S { n: i64 }\nimpl S {\n    fn f(self, digits: str, c: bool) -> usize {\n        var s: str\n        if c { s = digits }\n        s.len()\n    }\n}\nfn main() { const s = S { n: 0 }; println(\"{s.n}\") }\n", "refused", "refused", false, "S.f"),
+    ]);
+}

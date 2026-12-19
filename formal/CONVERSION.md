@@ -6,6 +6,104 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `3a6f0edfa8626e3a222d4eeee91a457dcbf962cb`
+on 2026-12-19. This is the 117-commit upstream delta since
+`f499262d` (390 files, 18,748 added and 1,554 deleted lines). The
+upstream ownership builder, its Gate 3 census and pinned suites,
+scoped return semantics, package/runtime changes, and release gates
+are preserved. No compiler or Rocq source was altered by the
+conversion.
+
+**Validator and executable obligations.** The exporter now emits
+`GraphHandoff.validate11` rather than `GraphApply.validate10`. The
+actual JSON extraction is translated into total Lean, retaining the
+old validator as the input to the new universal conservativity
+theorem. `Pilot/Handoff.lean` proves `validate11_conservative` for
+arbitrary program, interfaces, evidence and main rows, with the
+per-function and per-row implications. This maps the independently
+audited conservativity command, not the certification command.
+
+`GraphScoped.v` / `GraphHandoff.v` supply 29 additional closed
+equations; all 329 previous equations are retained. For the
+upstream normalized `child_of`, the extraction reconstructs the
+exact pre-normalization body from source and Rocq checks definitional
+equality to the original before the extracted body is used. No
+unverified replacement of a validator term is made. `Pilot/HandoffRuns.lean`
+also proves two universal successful executions and thirteen
+universal wrong executions on the actual extracted graph machine.
+The proof does not establish the source lowering premises.
+
+Lean build and independent kernel replay over Std checked 7,591
+declarations and 2,681 theorem constants (358 closed equations).
+Assumptions were only propext, Quot.sound and Classical.choice.
+Fresh extraction matches both generated snapshots. No holes, new
+axioms or solver proof credit. The Rocq development build and
+assumption audits ran from the merged source. The compiler was
+rebuilt from the C seed, and the 248 actual ordinary graph exports
+match the checked-in graphs byte-for-byte. Every ordinary graph
+verdict and the existing rejection-location and join controls were
+replayed in the Lean kernel against the new validator.
+
+**MIR and expanded Gate 3 pins.** The 325-case MIR
+manifest (322 current upstream cases plus three retained controls)
+contains all 35 new source strings, with four upstream-renamed
+receiver-write cases moved from negative to positive. All 325
+were regenerated using the self-hosted compiler: 263 graphs
+(124 accepting and 139 rejecting) and 62 status-3 refusals with
+no graph. All 263 graph verdicts and 140 exact rejection locations
+(including a two-site rejection) passed Rocq evaluation, Lean
+execution and independent Lean kernel replay; adjacent-point
+controls also passed. All 80 pinned interpreter outputs and 296
+source admission controls matched. Refusals receive no proof credit.
+
+The new `pins` mode reads the upstream full-source ownership pins
+directly, checking source admission, census fate where provided,
+and Rocq and independently replayed Lean verdicts. Of 680 such
+pins (372 true, 173 false and 135 refused), 287 were verified
+at the evidence cutoff: 147 accepting graphs, 80 rejecting graphs
+and 60 status-3 refusals. Zero-based half-open verified ranges in
+the ordered collection for this upstream snapshot are [0,116),
+[160,280) and [570,621). The latter includes all 51 scoped pins.
+The remaining ranges [116,160), [280,570) and [621,680) are
+pending (393 rows), not certification failures: some larger
+extraction runs were killed under memory pressure and the remainder
+has not been fully replayed. The runner now retries resource-limited
+batches in smaller groups. Retry outstanding pins on the next
+upstream synchronization, matching by source/name rather than
+assuming indices stay fixed. Template-generated pins and census-only
+rows outside this full-source collection are not covered by this
+new runner.
+
+**Solver and release gates.** The Z3 4.14.0
+experiments passed with actual interpreter replay for compiler
+witnesses, and the debit witnesses were rechecked in Lean.
+No solver result counts as a theorem. The four Lean negative
+controls (unsupported extraction, observation-inventory drift,
+wrong equation and local axiom) all rejected. Both long-block
+verdicts replayed. All upstream release-gate source files are
+unchanged. This is a development and focused verification run,
+not a full release or independent Rocq certification run.
+
+Main advanced again to `a06a95beb3422ecc06063eb7f62ec5ff3218dc08`
+during these checks, introducing the separate WatchAt/TouchAt
+Gate 3 S0 delta. That later revision is not part of the tested
+merge; synchronize and verify it on the next check.
+
+**Open upstream obligations:** the universal
+`GraphHandoff.validated11_certified` theorem and the general
+`GraphScoped`/ `GraphHandoff` semantic-frame and graph-safety proofs
+still require the preexisting abstract graph-certification port.
+The concrete controls above are not substitutes for those results.
+The two combined assumption-audit tuples are deliberately left
+pending (including any remaining non-equality or existential controls).
+The earlier three unconverted CleanupRuns certificate claims remain
+pending. The inventory reports 468 sources, 91 audit files, 35 mapped
+Print Assumptions commands including aliases, and 74 pending. These
+counts are not a parity percentage.
+
+### Previous cleanup delta (through f499262)
+
+
 Upstream synchronized through `f499262dbcbba04432422fff265f9bc84faf427c`
 on 2026-12-15. The delta since `21455ca` adds
 `CleanupRuns.v`, its assumption audit and project entries, and a
@@ -510,7 +608,7 @@ Four negative controls failed as intended. See [the Lean runbook](lean/README.md
 
 The lean mode needs Lean 4.10.0 with Lake and a SHA-256 tool. It works
 independently of Rocq and the compiler when ANDC is unset. The complete
-comparison also uses Rocq 9.3.0, GNU Make, Python 3, z3-solver 4.14.0
+comparison uses Rocq 9.3 (verified here with 9.3.1), GNU Make, Python 3, z3-solver 4.14.0
 (bindings and CLI) and a fresh self-hosted compiler. Use a clean checkout.
 Run these commands at repository root.
 
@@ -531,14 +629,16 @@ JOBS=4 sh formal/verify-conversion.sh all
 
 The all mode checks compiler exports and observations, replay, failure controls,
 solver experiments and the ownership comparison. Use solver or compare for
-a focused run. Use `make -C formal check` separately for fresh Rocq
+a focused run. The optional full-source ownership-pin comparison is
+`JOBS=2 sh formal/verify-conversion.sh pins --batch-size 8`; select a
+subset using `--start`, `--limit` or `--prefix`. Use `make -C formal check` separately for fresh Rocq
 certification. Development artifacts have no certification credit.
 
 ## Work remaining
 
-At this upstream revision the manifest contains 462 sources and 88 audit
-files. There are 104 Print Assumptions commands. 34 have explicit mappings
-including duplicate references to the lexer report, and 70 are still open.
+At this upstream revision the manifest contains 468 sources and 91 audit
+files. There are 109 Print Assumptions commands. 35 have explicit mappings
+including aliases, and 74 are still open.
 Several commands check tuples containing many obligations. Count neither
 aliases nor test cases as additional migrated theorems. The inventory checks
 for drift in named mappings. Kernel replay separately requires the listed

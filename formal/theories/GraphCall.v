@@ -424,7 +424,7 @@ Proof.
       rewrite Step. cbn [route checks]. econstructor; eassumption.
     + apply andb_true_iff in Node as [Public Call]. unfold call_ok in Call.
       destruct (nth_error (CallGraph.functions g) fn) as [[d entry]|] eqn:Fn; [|discriminate].
-      destruct (returns d) as [tr|] eqn:Ret; [|discriminate].
+      destruct (returns d) as [tr| |] eqn:Ret; [|discriminate|discriminate].
       destruct (sym_reserve _ true [] (parameters d) args) as [[L gsym]|] eqn:Plan; [|discriminate].
       apply andb_true_iff in Call as [Ins Gat].
       assert (Step : decode g (State (fr d0 P c gs0) stack (CallGraph.At pc)) =
@@ -487,7 +487,7 @@ Proof.
         (split; [exact (sym_inputs_sound _ _ _ _ _ _ _ Inputs Ins)|]);
         (split; [reflexivity|]); (split; [reflexivity|]); (split; [reflexivity|]);
         (split; [reflexivity|]); (split; [unfold compatible; cbn [signature]; now rewrite Ret|]);
-        intros k' F' R; destruct R as [t' v R Sv|m t' o n fs q c' R]; cbn [signature] in R;
+        intros k' F' R; destruct R as [t' v R Sv|m t' o n fs q c' R|t3 o3 n3 ns3 u3 v3 x3 q3 c3 R]; cbn [signature] in R;
         first [exact (Fin t' v R Sv)|congruence].
     + destruct a; try discriminate. cbn [gather_step route checks].
       apply (IGather g d0 rows P c gs0 stack give d entry (done ++ [(ByBorrow,t)]) ps args
@@ -540,7 +540,7 @@ Proof.
   - exact (IAt g d rows P c gs (s::tail) (give_fn d) entry _ (present_in _ _ _ Entry)).
   - apply frame_stable; [exact Inputs|exact Nodes|].
     intros v G X Give. unfold give_fn in Give.
-    destruct (returns d) as [u|] eqn:Ret; [|discriminate]. apply shape_eqb_spec in Give.
+    destruct (returns d) as [u| |] eqn:Ret; [|discriminate|discriminate]. apply shape_eqb_spec in Give.
     cbn [return_step]. rewrite Sig, Ret, Give, shape_eqb_refl. cbn [route checks].
     split; [cbn; rewrite length_app; lia|].
     replace (firstn (bottom (layout_of (fr d P c gs))) (P ++ G)) with P.

@@ -12,6 +12,7 @@
 // or temporary slot through its owner. Positions count from the
 // function's own grants; the emitter adds the holds open at each point.
 
+import self.types.{Ty}
 import self.og_graph.{Tree, Access, Mode, Field}
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
@@ -36,6 +37,9 @@ pub enum Arg {
 pub enum Callee {
     Graph(usize),
     Stand(usize),
+    /// Graph function `k`, called through the stand-in that takes a
+    /// list's leaf where `k` takes an element (oc_elem).
+    Adapted(usize, usize),
 }
 
 /// What an operation computes.
@@ -58,6 +62,10 @@ pub enum Dest {
     Name(usize),
     /// The view a call returns, held as loan `h` until `Release(h)`.
     View(usize),
+    /// The scoped value a call returns, stored to the vacant temporary
+    /// `slot` under loan `h`, which `Release(h)` ends, retiring the slot
+    /// (CallGraph `BindScoped`, oc_bind).
+    Bind(usize, usize),
 }
 
 /// A region of the function: a block, whose storage it retires when left,
@@ -66,6 +74,9 @@ pub enum Dest {
 pub enum Region {
     Block,
     Loop(usize, usize),
+    /// A shared child surrounding a loop or pattern arms. Normal exits
+    /// release it at the join; jumps out unwind through it.
+    Shared(usize, Access),
 }
 
 /// One ownership operation. Control is explicit: the operations form a
@@ -81,12 +92,21 @@ pub enum Op {
     /// exclusive (not yet emitted).
     Hold(usize, Mode, Access, bool),
     Release(usize),
+    /// Loan `n` ends on a jump's edge only: emitted as `Release`, but the
+    /// operations after the jump, in order, still see it held.
+    Exit(usize),
+    /// Loan `n` ends in a `match` arm that no longer reads through it
+    /// (oc_bind.end_in_arm): emitted as `Release`, but the next arm, in
+    /// order, still sees it held, until the arm's `Join`.
+    Leave(usize),
     Assign(Dest, Rv),
     /// A region begins; it lasts until control leaves it.
     Open(Region),
     /// Leave the innermost region, running its cleanup, then go to the
     /// label.
     Fall(usize),
+    /// `Fall`, at the end of an arm whose loans `Leave` ended.
+    Join(usize),
     /// Leave every region up to the innermost loop's and start it again
     /// at its head, the label before its region.
     Again(usize),
@@ -113,6 +133,8 @@ pub enum Op {
     Use(usize),
     /// Return the view of part `fs` of parameter `n`.
     ReturnView(usize, List[Field]),
+    /// The path ends here: the call before it never returns.
+    Stop,
     /// Go to the first label if the integer leaf is nonzero, otherwise to
     /// the second. Both are reachable as far as ownership is concerned.
     Branch(Access, usize, usize),
@@ -128,6 +150,23 @@ pub struct MFn {
     pub first_temp: usize
     pub ops: List[Op]
     pub temps: List[Tree[()]]
+}
+
+/// A scoped binding being built (`Dest.Bind`, oc_bind): its hold, its
+/// slot and the value's type, the shape of the place its grant lends
+/// (the callee's first origin), how many loops enclosed it, and how many
+/// holds were open before its call: those its arguments left open above
+/// them end with it.
+pub struct Binding {
+    pub hold: usize
+    pub slot: usize
+    pub ty: Ty
+    pub origin: Tree[()]
+    pub loops: usize
+    pub kept: usize
+    /// How many scopes enclose the binding (a jump out falls out of the
+    /// rest first, oc_bind.leave_binds).
+    pub scopes: usize
 }
 
 /// Grant numbers from `HELD` on name the MIR's holds: `Via(HELD + h, fs)`

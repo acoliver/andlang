@@ -8,7 +8,9 @@ mod manifest;
 use crate::source::SourceFile;
 pub use deps::{DependencyError, DependencyGraph, PackageNode};
 pub use graph::{Module, ModuleGraph, ModuleImport};
-pub use manifest::{parse_manifest, Manifest, ManifestError, PackageKind, PackageMetadata, PathDependency};
+pub use manifest::{
+    parse_manifest, Manifest, ManifestError, PackageKind, PackageMetadata, PathDependency, ProviderDependency,
+};
 
 use std::collections::{btree_map::Entry, BTreeMap};
 use std::error::Error;

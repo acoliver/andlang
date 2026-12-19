@@ -8,18 +8,22 @@
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
-import self.og_types.{shape, descriptor}
+import self.og_types.{shape, described}
+import self.og_views_ok.{selectable, first_selector}
 import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
 import self.og_values.{default_value}
-import self.og_trust.{trusted_fns, library_closed}
+import self.og_trust.{trusted_fns, library_closed, foreign}
 import self.og_lower.{Lowered, included}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
+import self.oc_hand.{scoped_calls}
 import self.oc_build.{Cx, build_fn}
+import self.oc_live.{flow_ok, ends_edge}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
 /// `dump`, also each function's MIR as text.
 pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String) -> Result[Lowered, String] {
     library_closed(g)?
+    const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
     var order = List[usize].new()
     for i in 0..g.fns.len() {
@@ -29,7 +33,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
         if generic_definition(g, bodies, i) {
             return Err("oc: a generic definition (in function {i}) (not yet)")
         }
-        if included(g, src, bodies, i) {
+        if oc_included(g, src, bodies, trusted[..], i) {
             index.push(Some(order.len()))
             order.push(i)
         } else {
@@ -42,44 +46,80 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     }
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
-    var cx = Cx {
-        i: 0, index, trusted: trusted_fns(g, src, bodies), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, shadows: List.new(),
-    }
+    var cx = context(take index, take trusted)
     var functions = List[(Descriptor, usize)].new()
     var recv = List[(usize, Access, usize)].new()
+    var calls = List[usize].new()
     const base = order.len()
     for i in order {
         if bodies[i] is Some(b) {
             cx.i = i
-            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut dump)
+            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut dump, mut calls)
             match take d {
                 Ok(pair) => functions.push(take pair),
                 Err(why) => return Err("{why} (in function {i})"),
             }
         }
     }
-    while !cx.stands.is_empty() {
-        var d = cx.stands.remove(0)
-        const value = match d.returns {
-            .Owned(t) => default_value(t),
-            _ => Tree.Unit(0),
-        }
-        functions.push((take d, code.len()))
-        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
-    }
+    stand_ins(mut cx, mut functions, mut code)
     var receive = receive_table(code.len(), take recv)
     const result = shape(g, src, g.sigs[main as usize].ret)?
     Ok(Lowered { program: Program { functions, code, receive }, result })
 }
 
-fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
+/// The builder's state for a program whose graph functions are `index`
+/// and whose trusted library functions are `trusted` (og_trust).
+pub fn context(take index: List[usize?], take trusted: List[bool]) -> Cx {
+    Cx {
+        i: 0, index, trusted, stands: List.new(), ops: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), chain: List.new(), text_temps: List.new(), copies: List.new(),
+    }
+}
+
+/// The library stand-ins the functions built so far use, after them.
+pub fn stand_ins(mut cx: Cx, mut functions: List[(Descriptor, usize)], mut code: List[Node]) {
+    while !cx.stands.is_empty() {
+        var d = cx.stands.remove(0)
+        const at = code.len()
+        // A library view returns a part some argument it may come from
+        // can hold (oc_elem.library_view checked that one exists).
+        const view = first_selector(d)
+        if view is Some((n, fs)) {
+            code.push(Node.ReturnView(n, clone_path(fs)))
+            functions.push((take d, at))
+            continue
+        }
+        // A scoped result is handed: an owned value of its declared shape,
+        // its view parts placeholders (the library-view premise).
+        const (value, sink) = match d.returns {
+            .Owned(t) => (default_value(t), Sink.Give),
+            .Scoped(t, _) => (default_value(t), Sink.Hand),
+            _ => (Tree.Unit(0), Sink.Give),
+        }
+        functions.push((take d, at))
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), sink))
+    }
+}
+
+/// Whether function `i` is a graph function of the MIR: one of the
+/// program's (og_lower), or a library function with a body the graph
+/// cannot trust (it runs program code, as `ne` of a program's `eq` does),
+/// which is then built and checked as the program's are.
+pub fn oc_included(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool], i: usize) -> bool {
+    if included(g, src, bodies, i) {
+        return true
+    }
+    ref f = g.fns[i]
+    bodies[i] is Some(_) && g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_)) && !foreign(g, src, i) && !trusted[i]
+}
+
+pub fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
     ref f = g.fns[i]
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && !f.generics.is_empty() && f.inst is None
 }
 
 /// For each PC, the slot and continuation of the loop region opened there.
-fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Access, usize)?] {
+pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Access, usize)?] {
     var receive = List[(Access, usize)?].new()
     for _ in 0..n {
         receive.push(None)
@@ -93,16 +133,45 @@ fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Acc
 }
 
 /// Function `cx.i`: its MIR emitted at the end of `code`, with its
-/// descriptor (the temporaries after its locals) and entry PC.
-fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String) -> Result[(Descriptor, usize), String] {
-    var d = descriptor(g, src, cx.i, b)?
+/// descriptor (the temporaries after its locals) and entry PC. `calls`
+/// becomes the graph functions it calls.
+pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+    scoped_calls(g, src, b, cx)?
+    var d = described(g, src, cx.i, b, true)?
+    // As its callers require (oc_build.view_call).
+    if !selectable(d) {
+        return Err("oc: a view result no part of a parameter it may come from can hold".to_string())
+    }
     const m = build_fn(g, src, b, mut cx)?
+    // Each alternative declares the same local on its own path. Give it
+    // one slot shape, leaving aliases (no declaration) empty.
+    const first = d.params.len()
+    for u in first..m.first_temp {
+        // A text, slice or `ref` binding is a name, never stored.
+        const named = b.locals[u].ty is .Str || b.locals[u].ty is .Slice(_) || b.locals[u].ty is .Ref(_)
+        if b.locals[u].pattern && cx.depths[u] != 0 && !named {
+            d.locals[u - first] = shape(g, src, b.locals[u].ty)?
+        }
+    }
     for t in m.temps {
         d.locals.push(clone_ty(t))
     }
+    calls.clear()
+    for op in m.ops {
+        if op is .Assign(_, rv) {
+            if rv is .Call(c, _) {
+                if c is .Graph(k) {
+                    calls.push(k)
+                }
+                if c is .Adapted(k, _) {
+                    calls.push(k)
+                }
+            }
+        }
+    }
     const text = mir_text(g, src, m)
     dump.push_str(text.as_str())
-    const entry = emit_fn(m, base, mut code, mut recv)?
+    const entry = emit_fn(m, base, d.returns is .Scoped(_, _), mut code, mut recv)?
     Ok((take d, entry))
 }
 
@@ -110,9 +179,16 @@ fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code
 /// declares its temporaries. Labels are placed first, from the number of
 /// nodes each operation emits, so every jump is known when emitted. A
 /// loop's region names, for its breaks, its unit slot and exit (`recv`).
-fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
+/// `hand`: the function returns a scoped value, which it hands.
+fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
     const entry = code.len()
     code.push(Node.Open(Boundary.Block, entry + 1))
+    // Every path must stay among the function's own nodes: the validator
+    // follows a graph wherever it leads, and past the last node is the
+    // next function's code.
+    if !flow_ok(m.ops[..]) {
+        return Err("oc: a path outside the function or unbalanced regions".to_string())
+    }
     var labels = List[usize].new()
     var pc = code.len()
     for op in m.ops {
@@ -125,8 +201,36 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
         pc += node_count(op)
     }
     var open = List[usize].new()
+    // The loans a jump's edge ended (`Exit`) are held again after it.
+    var gone = List[usize].new()
+    // And those an arm ended (`Leave`) after its `Join`, innermost last.
+    var left = List[List[usize]].new()
+    var prev_leave = false
+    // Regions inside holds and returned views are balanced by flow_ok.
     for op in m.ops {
-        emit_op(op, base, labels[..], mut open, mut code, mut recv)?
+        if op is .Exit(h) {
+            gone.push(h)
+        }
+        if op is .Leave(h) {
+            if !prev_leave {
+                left.push(List.new())
+            }
+            const n = left.len()
+            left[n - 1].push(h)
+        }
+        prev_leave = op is .Leave(_)
+        emit_op(op, base, hand, labels[..], mut open, mut code, mut recv)?
+        if ends_edge(op) {
+            while !gone.is_empty() {
+                open.push(gone.remove(gone.len() - 1))
+            }
+        }
+        if op is .Join(_) && !left.is_empty() {
+            var hs = left.remove(left.len() - 1)
+            while !hs.is_empty() {
+                open.push(hs.remove(hs.len() - 1))
+            }
+        }
     }
     if !open.is_empty() {
         return Err("oc: a hold open at the end of a function".to_string())
@@ -137,31 +241,30 @@ fn emit_fn(m: MFn, base: usize, mut code: List[Node], mut recv: List[(usize, Acc
 fn node_count(op: Op) -> usize {
     match op {
         .Label(_) | .Use(_) => 0,
-        .Release(_) => 2,
+        .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
 }
 
-fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
+fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
-    // A held loan is a region of its own: only branches inside it, which
-    // leave no region, may come before its release.
-    const leaves = op is .Open(_) || op is .Fall(_) || op is .Again(_) || op is .Break(_)
-    if leaves && !open.is_empty() {
-        return Err("oc: a region entered or left while a loan is held".to_string())
-    }
     match op {
         .Label(_) => {},
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
+            .Shared(h, a) => {
+                code.push(Node.Borrow(Mode.Shared, shifted(a, open[..])?, next))
+                open.push(h)
+            },
             .Loop(slot, exit) => {
                 const head = code.len()
                 recv.push((head, Access.Owner(GPlace { slot, path: List.new() }), labels[exit]))
                 code.push(Node.Open(Boundary.Iter(head, head), next))
             },
         },
-        .Fall(l) => code.push(Node.FallTo(labels[l])),
+        .Fall(l) | .Join(l) => code.push(Node.FallTo(labels[l])),
         .Again(_) => code.push(Node.Continue),
+        .Stop => code.push(Node.Perform(Job.Raise, next)),
         .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
         .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) | .WatchMut(_, _) | .EndMut(_) => names(op, open[..], mut code)?,
         .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open[..])?)), Sink.Test(labels[yes], labels[no]))),
@@ -171,7 +274,7 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
             code.push(Node.Borrow(m, shifted(a, open[..])?, next))
             open.push(h)
         },
-        .Release(h) => {
+        .Release(h) | .Exit(h) | .Leave(h) => {
             if open.is_empty() || open[open.len() - 1] != h {
                 return Err("oc: a release out of order".to_string())
             }
@@ -186,15 +289,18 @@ fn emit_op(op: Op, base: usize, labels: [usize], mut open: List[usize], mut code
             const sink = match d {
                 .Discard => Sink.Ignore(next),
                 .To(a) | .Init(a) => Sink.Store(shifted(a, open[..])?, next),
-                .Return => Sink.Give,
+                .Return if hand && !open.is_empty() => return Err("oc: a scoped value handed while a loan is held".to_string()),
+                .Return => if hand { Sink.Hand } else { Sink.Give },
                 .Name(_) => return Err("oc: a view stored".to_string()),
                 .View(_) => Sink.BindView(next),
+                .Bind(_, slot) => Sink.BindScoped(Box.new(Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next))),
             }
             code.push(Node.Eval(e, sink))
-            // A returned view opens a region with its grant (CallGraph
-            // return_step), as a hold does.
-            if d is .View(h) {
-                open.push(h)
+            // A returned view or a scoped binding opens a region with its
+            // grant (CallGraph return_step, GraphHandoff), as a hold does.
+            match d {
+                .View(h) | .Bind(h, _) => open.push(h),
+                _ => {},
             }
         },
     }
@@ -255,7 +361,7 @@ fn expression(rv: Rv, base: usize, open: [usize]) -> Result[Expression, String] 
         .Call(c, args) => {
             const k = match c {
                 .Graph(k) => k,
-                .Stand(n) => base + n,
+                .Stand(n) | .Adapted(_, n) => base + n,
             }
             var out = List[Argument].new()
             for a in args {
@@ -318,11 +424,18 @@ fn op_text(op: Op) -> String {
             "{kind} #{h} {mode} {at}".to_string()
         },
         .Release(h) => "release #{h}".to_string(),
+        .Exit(h) => "exit #{h}".to_string(),
+        .Leave(h) => "leave #{h}".to_string(),
         .Open(r) => match r {
             .Block => "open block".to_string(),
+            .Shared(h, a) => {
+                const at = access_text(a)
+                "open shared #{h} {at}".to_string()
+            },
             .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
         },
         .Fall(l) => "fall L{l}".to_string(),
+        .Join(l) => "join L{l}".to_string(),
         .Again(l) => "again L{l}".to_string(),
         .Break(l) => "break L{l}".to_string(),
         .Watch(n, a) => {
@@ -338,6 +451,7 @@ fn op_text(op: Op) -> String {
         },
         .EndMut(n) => "end mut n{n}".to_string(),
         .Use(n) => "use n{n}".to_string(),
+        .Stop => "stop".to_string(),
         .ReturnView(n, fs) => {
             const t = access_text(Access.Via(n, clone_path(fs)))
             "return view {t}".to_string()
@@ -348,16 +462,21 @@ fn op_text(op: Op) -> String {
         },
         .Label(l) => "L{l}:".to_string(),
         .Assign(d, rv) => {
-            const to = match d {
-                .Discard => "_".to_string(),
-                .To(a) | .Init(a) => access_text(a),
-                .Return => "return".to_string(),
-                .Name(n) => "n{n}".to_string(),
-                .View(h) => "view #{h}".to_string(),
-            }
+            const to = dest_text(d)
             const what = rv_text(rv)
             "{to} = {what}".to_string()
         },
+    }
+}
+
+fn dest_text(d: Dest) -> String {
+    match d {
+        .Discard => "_".to_string(),
+        .To(a) | .Init(a) => access_text(a),
+        .Return => "return".to_string(),
+        .Name(n) => "n{n}".to_string(),
+        .View(h) => "view #{h}".to_string(),
+        .Bind(h, slot) => "bind #{h} s{slot}".to_string(),
     }
 }
 
@@ -368,6 +487,7 @@ fn rv_text(rv: Rv) -> String {
             var out = match c {
                 .Graph(k) => "call f{k}(".to_string(),
                 .Stand(n) => "stand {n}(".to_string(),
+                .Adapted(k, n) => "call f{k} as stand {n}(".to_string(),
             }
             for k in 0..args.len() {
                 if k > 0 {

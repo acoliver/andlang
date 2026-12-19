@@ -1,0 +1,132 @@
+// Copies of a part of a parameter lent shared (gate 3 batch 34). Nothing
+// writes such a part while the function runs, so a `const` copy binding
+// of it and the part hold the same value for the binding's whole life: a
+// call borrowing the binding borrows the part itself, not a temporary
+// copy, and a view the call returns of that argument is a view of the
+// caller's parameter, which the caller may return or name.
+//
+// The binding has the part's value, not its address. That is enough for
+// the only view that may escape here, a `str` (param_part): a copy value
+// holds no text but static text. A `ref` a call returns of the binding
+// is of the binding's own storage, so no rule may let one escape as the
+// part (both checkers accept that today, #217).
+
+import self.body.{Body}
+import self.ir.{Expr}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Field, Descriptor, Mode, Passing, Tree}
+import self.og_types.{shape, signature}
+import self.og_views_ok.{selectorb, origin_indices, paths_of}
+import self.og_facts.{clone_access, clone_path, get_fields_ty}
+import self.oc_mir.{Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add}
+import self.oc_view.{shared_grant}
+import self.oc_args.{Pend}
+
+/// Records `const` copy binding `u` of `part` when `part` is a part of a
+/// parameter passed shared, reached through that parameter's grant.
+pub fn note_copy(g: Globals, b: Body, mut cx: Cx, u: usize, part: Access) {
+    if part is .Via(n, _) {
+        if held_of(n) is None && shared_grant(g, b, cx, n) {
+            cx.copies.push((u, clone_access(part)))
+        }
+    }
+}
+
+/// The part of a parameter that the copy binding `e` names stands for
+/// (note_copy), lent shared in its place.
+pub fn lent_copy(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) {
+        for c in cx.copies {
+            if c.0 == u as usize {
+                ps.push((Passing.ByBorrow, shape(g, src, x.ty)?))
+                return Ok(Some(Pend.Lend(clone_access(c.1), Mode.Shared)))
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The part of a parameter this function may return that the `str`
+/// view call `e`, built as `rv`, returns: the callee's one origin was
+/// lent a part of a parameter passed shared, under which this function's
+/// result can select exactly one part, so the view is within it.
+pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> Result[(usize, List[Field])?, String] {
+    ref x = b.exprs.get(e)
+    const f = match x.kind {
+        .Call(f, _) => f as usize,
+        _ => return Ok(None),
+    }
+    if !(x.ty is .Str) || cx.index[f] is None {
+        return Ok(None)
+    }
+    const d = signature(g, src, f)?
+    const ns = match d.returns {
+        .View(.Shared, _, o) => origin_indices(d.params[..], o),
+        _ => return Ok(None),
+    }
+    const k = if ns.len() == 1 { ns[0] } else { return Ok(None) }
+    const (n, fs) = match lent_at(rv, k) {
+        Some(.Via(n, fs)) => (n, clone_path(fs)),
+        _ => return Ok(None),
+    }
+    if held_of(n) is Some(_) || !shared_grant(g, b, cx, n) {
+        return Ok(None)
+    }
+    const own = signature(g, src, cx.i)?
+    match only_inside(own, n, fs[..]) {
+        Some(path) => Ok(Some((n, path))),
+        None => Ok(None),
+    }
+}
+
+/// The place argument `k` of call `rv` lends at the call, if it does.
+fn lent_at(rv: Rv, k: usize) -> Access? {
+    if rv is .Call(_, args) {
+        if k >= args.len() {
+            return None
+        }
+        if args[k] is .Lend(a) {
+            return Some(clone_access(a))
+        }
+    }
+    None
+}
+
+/// The one part under part `fs` of parameter `n` that a view `d`
+/// returns may select, if exactly one may.
+fn only_inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
+    if d.returns is .View(m, t, o) {
+        if n >= d.params.len() {
+            return None
+        }
+        const sub = get_fields_ty(d.params[n].1, fs)?
+        var found = List[List[Field]].new()
+        for q in paths_of(sub) {
+            var path = List[Field].new()
+            for f in fs {
+                path.push(f)
+            }
+            for f in q {
+                path.push(f)
+            }
+            if selectorb(d.params[..], m, t, o, n, path[..]) {
+                found.push(take path)
+            }
+        }
+        if found.len() == 1 {
+            return found.pop()
+        }
+    }
+    None
+}
+
+/// Holds the view `rv` returns for no longer than its call: what it
+/// views is the part param_part found, which outlives it.
+pub fn ended_view(mut cx: Cx, take rv: Rv) -> Result[(), String] {
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.View(h), rv))?
+    if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
+}

@@ -17,7 +17,7 @@ def main : IO Unit := do
     delta := delta.insert n ci
     if let .thmInfo _ := ci then goals := goals.push n
   let eqs := goals.filter fun n => n.toString.startsWith "Machine.test_"
-  if eqs.size != 329 then throw (IO.userError s!"changed equation count {eqs.size}")
+  if eqs.size != 358 then throw (IO.userError s!"changed equation count {eqs.size}")
   let checked ← Lean.Environment.replay delta base
   let mut state : CollectAxioms.State := {}
   for n in goals do
@@ -26,7 +26,10 @@ def main : IO Unit := do
   for ax in state.axioms do
     unless [`propext, `Classical.choice, `Quot.sound].contains ax do
       throw (IO.userError s!"unexpected assumption {ax}")
-  for root in [`Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
+  for root in [`HandoffRuns.runs, `HandoffRuns.two_origins,
+      `HandoffRuns.late, `HandoffRuns.leave, `HandoffRuns.via, `HandoffRuns.esc, `HandoffRuns.onto, `HandoffRuns.lend_origin, `HandoffRuns.move_origin, `HandoffRuns.write_bound, `HandoffRuns.move_bound, `HandoffRuns.both_bad, `HandoffRuns.plain_give, `HandoffRuns.frozen_hand, `HandoffRuns.frozen_give,
+      `Validator.Handoff.validate11_conservative, `Validator.Handoff.validate11_fn_conservative,
+      `Pilot.Ownership.Graph.certified, `Pilot.Ownership.Graph.noTable,
       `Machine.test_Core1Examples_lookup_executes_0, `Machine.test_Core2Examples_push_len_executes_0,
       `Machine.test_GraphJoin_branch_traces_0, `Machine.test_GraphJoin_branch_traces_1,
       `Machine.test_CleanupRuns_read_first_0, `Machine.test_CleanupRuns_write_first_0,

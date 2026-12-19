@@ -1,0 +1,164 @@
+// Elements in the ownership MIR (oc_build). The graph keeps a list, an
+// array or a box as one leaf, so an element, and any part of one, is the
+// whole list (oc_index), and so is a `for` binding or a pattern binding
+// of an element (oc_each, oc_match). Where the element's own shape is
+// wanted, the leaf stands for it:
+//
+// - Lent to a function, the list is lent, to a stand-in with the
+//   function's signature whose parameter there is the leaf (`adapted`).
+//   The function itself is checked with its own parameters; the caller
+//   lends it more than the element, never less. Its result must not be a
+//   view, which would be of the element.
+// - Copied, a stand-in reads the list and returns the copy (`leaf_copy`).
+// - Matched, each test reads the list (oc_pat), and a binding is a copy
+//   or an alias of the list (oc_match).
+
+import self.ir.{CallArg, Place}
+import self.body.{Body}
+import self.types.{Ty}
+import self.core_mem.{place_type}
+import self.globals.{Globals, Sources, SigParam}
+import self.og_facts.{shape_eqb, clone_ty}
+import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
+import self.og_types.{signature, shape, param_shape, result, leaf_result, mir_result}
+import self.og_views_ok.{selectable}
+import self.og_scoped.{str_scoped}
+import self.oc_mir.{Arg, Callee, Rv}
+import self.oc_build.{Cx, stand}
+
+/// Whether place `p` starts at a binding that stands for an element: all
+/// of it is the list the binding is an alias of.
+pub fn collapsed(cx: Cx, p: Place) -> bool {
+    if p.root is .Local(u) {
+        if cx.aliases[u as usize] is Some(a) {
+            return a.1
+        }
+    }
+    false
+}
+
+/// A copy of a copy-type value of shape `sh` that is an element, or a
+/// part of one, of the list at `a`.
+pub fn leaf_copy(mut cx: Cx, take a: Access, take sh: Tree[()]) -> Rv {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(sh), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Lend(a))
+    Rv.Call(Callee.Stand(k), args)
+}
+
+/// What a call of `callee`, graph function `k`, calls, given how its
+/// arguments `args` were lent (`ps`): `k` itself, or, where an argument
+/// lends a list's leaf for an element the parameter takes whole, the
+/// stand-in with the leaf there.
+pub fn adapted(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, k: usize, args: [CallArg], ps: [(Passing, Tree[()])]) -> Result[Callee, String] {
+    ref sig = g.sigs[callee as usize]
+    var s = signature(g, src, callee as usize)
+    match take s {
+        Ok(found) => {
+            var d = take found
+            if !leaves(g, b, sig.params[..], mut d.params, args, ps)? {
+                return Ok(Callee.Graph(k))
+            }
+            const shared_leaf = match d.returns {
+                .View(.Shared, .Int(_), _) => selectable(d),
+                _ => false,
+            }
+            if !(d.returns is .Owned(_) || shared_leaf) {
+                return Err("oc: an element lent to a call returning a view (not yet)".to_string())
+            }
+            // Only the graph function checks that its text fields stay lent.
+            for p in sig.params {
+                if str_scoped(g, src, p.mode, p.ty) {
+                    return Err("oc: a scoped input to an element adapter (not yet)".to_string())
+                }
+            }
+            Ok(Callee.Adapted(k, stand(mut cx, take d)))
+        },
+        // A callee whose signature has no shape yet is called as it is.
+        Err(_) => Ok(Callee.Graph(k)),
+    }
+}
+
+/// A stand-in with the signature of library function `params -> ret`,
+/// with the leaf where an argument lent one for an element.
+pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam], ret: Ty, args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[usize, String] {
+    var ps = List[(Passing, Tree[()])].new()
+    for p in params {
+        const s = param_shape(g, src, p.mode, p.ty)?
+        ps.push(take s)
+    }
+    const _ = leaves(g, b, params, mut ps, args, lent)?
+    const r = shape(g, src, ret)?
+    Ok(stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() }))
+}
+
+/// A stand-in for library function `callee` returning a view of
+/// its arguments, which the caller protects whole (og_trust: no program
+/// code runs in it). Its descriptor is built as a graph function's is,
+/// so the view's declared shape is the one callers read through.
+pub fn library_view(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[usize, String] {
+    ref sig = g.sigs[callee as usize]
+    var ps = List[(Passing, Tree[()])].new()
+    for p in sig.params {
+        const s = param_shape(g, src, p.mode, p.ty)?
+        ps.push(take s)
+    }
+    const _ = elem_leaves(g, b, sig.params[..], mut ps, args, lent)?
+    const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
+    var d = Descriptor { params: ps, returns: mir_result(g, src, sig.ret, method)?, locals: List.new() }
+    leaf_result(g, callee as usize, mut d)
+    if !selectable(d) {
+        return Err("oc: a library view no part of a parameter it may come from can hold".to_string())
+    }
+    Ok(stand(mut cx, take d))
+}
+
+/// Puts the leaf in `shapes` wherever argument `i` lent a list's leaf
+/// (`lent`) and parameter `i` takes a value of another shape, which is
+/// then an element or a part of one. Whether any was put.
+/// Leaf-only adaptation for library calls returning a view (elements only;
+/// a non-leaf scoped grant cannot produce a view with `leaf_result`).
+fn elem_leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
+    if lent.len() != params.len() || args.len() != params.len() || shapes.len() != params.len() {
+        return Ok(false)
+    }
+    var any = false
+    for i in 0..params.len() {
+        if lent[i].1 is .Int(_) && !(shapes[i].1 is .Int(_)) {
+            if arg_ty(g, b, args[i]) != params[i].ty {
+                return Err("oc: an element lent as a value of another type (not yet)".to_string())
+            }
+            shapes[i] = (shapes[i].0, Tree.Int(()))
+            any = true
+        }
+    }
+    Ok(any)
+}
+
+pub fn leaves(g: Globals, b: Body, params: [SigParam], mut shapes: List[(Passing, Tree[()])], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[bool, String] {
+    if lent.len() != params.len() || args.len() != params.len() || shapes.len() != params.len() {
+        return Ok(false)
+    }
+    var any = false
+    for i in 0..params.len() {
+        const mismatch = (lent[i].1 is .Int(_) && !(shapes[i].1 is .Int(_))) || (lent[i].0 is .ByBorrow && shapes[i].0 is .ByBorrow && !shape_eqb(lent[i].1, shapes[i].1))
+        if mismatch {
+            // Its own type, not only its shape, is the parameter's.
+            if arg_ty(g, b, args[i]) != params[i].ty {
+                return Err("oc: an element lent as a value of another type (not yet)".to_string())
+            }
+            shapes[i] = (shapes[i].0, clone_ty(lent[i].1))
+            any = true
+        }
+    }
+    Ok(any)
+}
+
+fn arg_ty(g: Globals, b: Body, a: CallArg) -> Ty {
+    match a {
+        .Borrow(e) | .Take(e) => b.exprs.get(e).ty,
+        .Mut(p, _) | .MutView(_, p, _) => place_type(g, b, p),
+    }
+}

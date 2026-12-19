@@ -5,26 +5,29 @@
 // returning, retires its storage. A loop's body is a region the loop
 // reopens for each iteration. Both outcomes of every test are reachable.
 //
-// A region cannot begin or end inside a call's arguments while a loan
-// is held for the call (oc_build `Hold`): such an argument is refused.
-// `&&` and `||` only branch, inside one region, and are allowed there.
-// A value delivered out of a block is delivered before the block's
-// storage is retired, which only matters for `defer`, not yet built.
+// A block inside a held operand must rejoin under exactly the same
+// grants (oc_live.flow_ok). An owned return, including the failure arm
+// of `?`, unwinds through the holds without reaching the enclosing call.
 
-import self.ir.{Expr, ExprKind, Block}
+import self.ir.{Stmt, Expr, ExprKind, Block}
 import self.ast.{BinOp}
 import self.body.{Body}
+import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
-import self.oc_match.{match_expr, if_is, binds}
-import self.oc_cond.{chained, if_chain, chain_value}
-import self.oc_view.{end_views, close_views}
+import self.oc_match.{match_expr, if_is, if_is_guarded, scoped_let_else, binds}
+import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on, let_else}
+import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
+import self.oc_proto.{protocol_loop, protocol}
+import self.oc_bind.{owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_defer.{run, leave_loop}
-import self.oc_build.{Cx, Loop, deliver, stmt, temp, owner, unit_to, stand, open_scope, close_scope, add, synth}
+import self.oc_hand.{handing}
+import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth}
+import self.oc_still.{still_dest, still_into}
 
 /// Whether `e` is control flow this module lowers.
 pub fn is_control(k: ExprKind) -> bool {
@@ -43,7 +46,7 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     ref x = b.exprs.get(e)
     match x.kind {
         .Binary(op, l, r) => {
-            if chained(b, e) {
+            if chained(b, e) || scoped_chained(g, src, b, cx, e) {
                 chain_value(g, src, b, mut cx, e, take dest)?
             } else {
                 logic(g, src, b, mut cx, op is .And, l, r, take dest)?
@@ -52,7 +55,15 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
             if !cx.open.is_empty() {
-                return Err("oc: control flow in an argument after a held loan (not yet)".to_string())
+                // A returned view is a child region like an operand hold
+                // (og_check view_sel). A jump may unwind it (oc_live.edges);
+                // an operand hold must be released where it was taken.
+                const nested = x.kind is .Block(_) || x.kind is .If(_, _, _) || x.kind is .Match(_, _, _)
+                const terminal = x.kind is .Return(_) && cx.defers.is_empty()
+                const crossed = x.kind is .Return(_) && !cx.defers.is_empty()
+                if crossed || (operand_held(cx) && !(nested || terminal)) {
+                    return Err("oc: control flow under a returned view or a jump across a held loan (not yet)".to_string())
+                }
             }
             regions(g, src, b, mut cx, e, take dest)?
         },
@@ -66,10 +77,35 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     Ok(())
 }
 
+/// Whether a hold other than a named returned view is open.
+fn operand_held(cx: Cx) -> bool {
+    for h in cx.open {
+        var named = is_bind(cx, h)
+        for v in cx.views {
+            named = named || v.0 == h
+        }
+        if !named {
+            return true
+        }
+    }
+    false
+}
+
 fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    // No value is returned from under a scoped binding (oc_bind): it is
+    // returned once the binding has ended.
+    if dest is .Return && bound_value(g, src, b, cx, e) {
+        const t = temp(mut cx, shape(g, src, x.ty)?)
+        regions(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+        return add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))
+    }
     match x.kind {
         .Block(blk) => {
+            if protocol_loop(b, e) is Some(k) {
+                protocol(g, src, b, mut cx, k)?
+                return unit_to(mut cx, take dest)
+            }
             const after = label(mut cx)
             region(g, src, b, mut cx, blk, take dest, after)?
             synth(mut cx, Op.Label(after))
@@ -77,13 +113,7 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
         },
         .If(c, t, els) => if_any(g, src, b, mut cx, c, t, els, take dest),
         .Match(s, arms, moves) => match_expr(g, src, b, mut cx, s, arms, moves, take dest),
-        .Loop(id, body) => {
-            if !(dest is .Discard) && !(x.ty is .Never) && !(x.ty is .Unit) {
-                return Err("oc: a `loop` with a value (not yet)".to_string())
-            }
-            looped(g, src, b, mut cx, id, None, None, body)?
-            unit_to(mut cx, take dest)
-        },
+        .Loop(id, body) => loop_value(g, src, b, mut cx, id, body, x.ty, take dest),
         .While(id, c, body) => {
             looped(g, src, b, mut cx, id, Some(c), None, body)?
             unit_to(mut cx, take dest)
@@ -96,20 +126,15 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
             each(g, src, b, mut cx, id, idx, v, it, body)?
             unit_to(mut cx, take dest)
         },
-        .Break(id, v) => {
-            if v is Some(_) {
-                return Err("oc: a `break` with a value (not yet)".to_string())
-            }
-            const l = innermost(cx, id)?
-            leave_loop(cx)?
-            add(mut cx, Op.Break(l.exit))
-        },
+        .Break(id, v) => break_loop(g, src, b, mut cx, id, v),
         .Continue(id) => {
             const l = innermost(cx, id)?
-            leave_loop(cx)?
-            if l.step is Some(v) {
+            leave_loop(cx, cx.loops.len())?
+            if l.step is Some((v, _)) {
                 step_counter(g, src, mut cx, v)?
             }
+            const from = jump_out(g, b, cx, x.kind)?
+            const _ = leave_binds(mut cx, from)?
             add(mut cx, Op.Again(l.head))
         },
         .Return(v) => ret(g, src, b, mut cx, v),
@@ -123,7 +148,11 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
     if cx.bodies > 0 {
         return Err("oc: a `return` in a closure (not yet)".to_string())
     }
-    if cx.defers.is_empty() {
+    if !cx.binds.is_empty() {
+        return bound_ret(g, src, b, mut cx, v)
+    }
+    // A scoped value is not handed past a defer (oc_hand.hand refuses).
+    if cx.defers.is_empty() || (v is Some(_) && handing(g, cx, b.exprs.get(v.unwrap()).ty)) {
         return match v {
             Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
             None => unit_to(mut cx, Dest.Return),
@@ -151,6 +180,30 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
     }
 }
 
+/// `return v` from under scoped bindings: the value is computed into a
+/// temporary outside them, which `leave_binds` ends on this edge before
+/// the return (no defer is registered there: `contents` refuses one
+/// under a loan, `control` a return past one).
+fn bound_ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    const _ = jump_out(g, b, cx, ExprKind.Return(v))?
+    match v {
+        Some(r) => {
+            const depth = cx.binds[0].scopes
+            const t = temp_at(mut cx, shape(g, src, b.exprs.get(r).ty)?, depth)
+            deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+            if !cx.live {
+                return Ok(())
+            }
+            const _ = leave_binds(mut cx, 0)?
+            add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))
+        },
+        None => {
+            const _ = leave_binds(mut cx, 0)?
+            unit_to(mut cx, Dest.Return)
+        },
+    }
+}
+
 pub fn label(mut cx: Cx) -> usize {
     const l = cx.labels
     cx.labels += 1
@@ -160,22 +213,56 @@ pub fn label(mut cx: Cx) -> usize {
 
 /// The statements of `blk` and its tail delivered to `dest`.
 pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest) -> Result[(), String] {
+    contents_from(g, src, b, mut cx, blk, 0, take dest)
+}
+
+/// The statements of `blk` starting at `start` and its tail delivered to `dest`.
+pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], start: usize, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     const mark = cx.defers.len()
-    for k in 0..bl.stmts.len() {
+    for k in start..bl.stmts.len() {
         if bl.stmts[k] is .Defer(d) {
+            if !cx.open.is_empty() {
+                return Err("oc: a defer registered under a held loan (not yet)".to_string())
+            }
             if !cx.live {
                 return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
             }
             cx.defers.push((d, cx.loops.len()))
         } else {
-            stmt(g, src, b, mut cx, bl.stmts[k])?
+            if cx.views.is_empty() && cx.defers.len() == mark {
+                if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((t, els)) {
+                    if scoped_let_else(g, src, b, mut cx, t, els, blk, k + 1, clone_dest(dest))? {
+                        close_views(mut cx)
+                        return Ok(())
+                    }
+                    end_views(b, mut cx, blk, k + 1)
+                    continue
+                }
+            }
+            const top = match bl.stmts[k] {
+                .Expr(e) => Some(e),
+                .Let(_, init) => init,
+                _ => None,
+            }
+            cx.at.push((blk, k + 1, top))
+            const r = stmt(g, src, b, mut cx, bl.stmts[k])
+            const _ = cx.at.pop()
+            r?
         }
         end_views(b, mut cx, blk, k + 1)
     }
     if cx.defers.len() == mark {
         match bl.tail {
-            Some(t) => deliver(g, src, b, mut cx, t, take dest)?,
+            Some(t) => {
+                cx.at.push((blk, bl.stmts.len() + 1, Some(t)))
+                const r = match still_dest(cx, dest) {
+                    Some(slot) => still_into(g, src, b, mut cx, t, slot),
+                    None => deliver(g, src, b, mut cx, t, take dest),
+                }
+                const _ = cx.at.pop()
+                r?
+            },
             None => unit_to(mut cx, take dest)?,
         }
     } else {
@@ -190,6 +277,9 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
 fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
     if dest is .Name(_) {
         return Err("oc: a view computed by a block with a `defer` (not yet)".to_string())
+    }
+    if dest is .Return && tail is Some(t) && handing(g, cx, b.exprs.get(t).ty) {
+        return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
     }
     match tail {
         Some(t) => {
@@ -236,6 +326,12 @@ pub fn region(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], tak
 
 fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     const test = condition(g, src, b, mut cx, c)?
+    var arms = List[Id[Block]].new()
+    arms.push(t)
+    if els is Some(x) {
+        arms.push(x)
+    }
+    release_dead(b, mut cx, c, arms[..])
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
@@ -256,22 +352,94 @@ fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Blo
 fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(c)
     if x.kind is .Is(s, pat, moves) {
-        if binds(pat) {
+        if binds(pat) || (!moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)) {
             return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
         }
     }
-    if chained(b, c) {
+    if x.kind is .Binary(.And, l, r) {
+        if if_scoped_and(g, src, b, mut cx, l, r, t, els, clone_dest(dest))? {
+            return Ok(())
+        }
+    }
+    if chained(b, c) || scoped_chained(g, src, b, cx, c) {
         return if_chain(g, src, b, mut cx, c, t, els, take dest)
     }
     if_expr(g, src, b, mut cx, c, t, els, take dest)
+}
+
+/// `if l && (s is pat)` or `if (s is pat) && r` where `s` is a scoped call
+/// whose bindings may borrow its grant (not only owned copies): keeps the
+/// binding open over `t` (and `r` when on the left), ending it on every exit.
+fn if_scoped_and(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr], r: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[bool, String] {
+    ref xl = b.exprs.get(l)
+    if xl.kind is .Is(s, pat, false) && binds_in(b, pat) && !owned_copies_only(g, src, b, pat) && scoped_scrutinee(g, src, b, cx, s) && !(pat is .Or(_)) && !chained(b, r) && !scoped_chained(g, src, b, cx, r) {
+        if_is_guarded(g, src, b, mut cx, s, pat, false, Some(r), t, els, take dest)?
+        return Ok(true)
+    }
+    ref xr = b.exprs.get(r)
+    if xr.kind is .Is(s, pat, false) && binds_in(b, pat) && !owned_copies_only(g, src, b, pat) && scoped_scrutinee(g, src, b, cx, s) && !(pat is .Or(_)) && !chained(b, l) && !scoped_chained(g, src, b, cx, l) {
+        const (mid, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+        const cond = condition(g, src, b, mut cx, l)?
+        synth(mut cx, Op.Branch(owner(cond), mid, no))
+        synth(mut cx, Op.Label(mid))
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+        if_is(g, src, b, mut cx, s, pat, false, t, els, clone_dest(dest))?
+        close_scope(mut cx)
+        synth(mut cx, Op.Fall(after))
+        synth(mut cx, Op.Label(no))
+        match els {
+            Some(z) => region(g, src, b, mut cx, z, take dest, after)?,
+            None => unit_to(mut cx, take dest)?,
+        }
+        synth(mut cx, Op.Label(after))
+        return Ok(true)
+    }
+    Ok(false)
+}
+
+/// Whether statement `st` is `const pat = scoped_call else { els }` with a
+/// non-alternative binding pattern on a scoped call result.
+fn scoped_else_stmt(g: Globals, src: Sources, b: Body, cx: Cx, st: Stmt) -> (Id[Expr], Id[Block])? {
+    const e = match st {
+        .Expr(e) => e,
+        _ => return None,
+    }
+    const (t, els) = let_else(b, e)?
+    ref xt = b.exprs.get(t)
+    match xt.kind {
+        .Is(s, pat, _) => if binds_in(b, pat) && !(pat is .Or(_)) && scoped_scrutinee(g, src, b, cx, s) { Some((t, els)) } else { None },
+        _ => None,
+    }
 }
 
 /// A condition's value, in a fresh temporary the branch tests.
 pub fn condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr]) -> Result[usize, String] {
     var s = shape(g, src, b.exprs.get(c).ty)?
     const t = temp(mut cx, take s)
-    deliver(g, src, b, mut cx, c, Dest.Init(owner(t)))?
+    full_expression(g, src, b, mut cx, c, Dest.Init(owner(t)))?
     Ok(t)
+}
+
+/// `c` delivered to `dest` in a region of its own, so that the
+/// temporaries it makes retire where it ends, on every path, as the
+/// source's temporaries end with their full-expression. Built in the
+/// enclosing region instead, a temporary that only some paths write (an
+/// operand of `&&` or `||`) tells those paths apart until that region
+/// ends, and a chain of k such operands gives up to 2^k rows.
+fn full_expression(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const open = cx.open.len()
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    deliver(g, src, b, mut cx, c, take dest)?
+    if cx.open.len() != open {
+        return Err("oc: a condition that leaves a loan open (not yet)".to_string())
+    }
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(after))
+    synth(mut cx, Op.Label(after))
+    Ok(())
 }
 
 /// `l && r` (`and`) or `l || r`: `r` runs only on one outcome of `l`.
@@ -281,7 +449,7 @@ fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], 
     const end = label(mut cx)
     synth(mut cx, if and { Op.Branch(owner(t), rhs, end) } else { Op.Branch(owner(t), end, rhs) })
     synth(mut cx, Op.Label(rhs))
-    deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+    full_expression(g, src, b, mut cx, r, Dest.Init(owner(t)))?
     // The source knows the value is then only that of `l`; the temporary
     // the branch after it tests would give it both, adding a path the
     // source does not have, where its checks of the paths it does have
@@ -293,9 +461,68 @@ fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], 
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Copy(owner(t)))))
 }
 
-/// A loop: its body region, entered while `c` holds (`while`) or always
-/// (`loop`); `step` is stepped after the body and before a `continue`.
-fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, step: usize?, body: Id[Block]) -> Result[(), String] {
+/// Do not write the destination while evaluating the break expression.
+/// The graph's unit Leave slot is separate from the value carried out.
+fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[Block], ty: Ty, take dest: Dest) -> Result[(), String] {
+    if ty is .Never || ty is .Unit {
+        looped(g, src, b, mut cx, id, None, None, body)?
+        return unit_to(mut cx, take dest)
+    }
+    if !(ty is .Int(_) || ty is .Bool || ty is .Char || ty is .String) || dest is .Name(_) || dest is .View(_) {
+        return Err("oc: a loop result other than an owned scalar (not yet)".to_string())
+    }
+    const t = temp(mut cx, shape(g, src, ty)?)
+    looped(g, src, b, mut cx, id, None, Some((t, ty)), body)?
+    if cx.live {
+        add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
+    }
+    Ok(())
+}
+
+fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr]?) -> Result[(), String] {
+    var depth = cx.loops.len()
+    var outside = cx.scopes.len()
+    while depth > 0 && !(cx.loops[depth - 1].id == Some(id)) {
+        // Only range loops have an ordinary iteration to fall out of
+        // here. In particular, never cross a while-condition barrier.
+        outside = match cx.loops[depth - 1].step {
+            Some((_, d)) => d,
+            None => return Err("oc: a break across a non-range loop (not yet)".to_string()),
+        }
+        depth -= 1
+    }
+    if depth == 0 || (depth < cx.loops.len() && cx.loops[depth - 1].output is None) {
+        return Err("oc: a break without a matching value loop (not yet)".to_string())
+    }
+    leave_loop(cx, depth)?
+    const exit = cx.loops[depth - 1].exit
+    if cx.loops[depth - 1].output is Some((t, ty)) {
+        const e = match v {
+            Some(e) => e,
+            None => return Err("oc: a missing loop result".to_string()),
+        }
+        if !(b.exprs.get(e).ty == ty) {
+            return Err("oc: a break operand of another type (not yet)".to_string())
+        }
+        deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    } else if v is Some(_) {
+        return Err("oc: a `break` with a value (not yet)".to_string())
+    }
+    const from = jump_out(g, b, cx, ExprKind.Break(id, v))?
+    const top = leave_binds(mut cx, from)?
+    // Leave targets the nearest surviving iteration. Retire intervening
+    // scopes on this edge only, never via the range's normal continuation.
+    // flow_ok checks each pop and rejects a Fall across a loan.
+    for _ in outside..top {
+        const next = label(mut cx)
+        add(mut cx, Op.Fall(next))?
+        synth(mut cx, Op.Label(next))
+    }
+    add(mut cx, Op.Break(exit))
+}
+
+/// The body region, entered while `c` holds (`while`) or always (`loop`).
+fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, output: (usize, Ty)?, body: Id[Block]) -> Result[(), String] {
     const slot = temp(mut cx, Tree.Unit(()))
     const exit = label(mut cx)
     const head = label(mut cx)
@@ -303,23 +530,39 @@ fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, 
     synth(mut cx, Op.Open(Region.Loop(slot, exit)))
     open_scope(mut cx)
     const leave = label(mut cx)
+    const miss = label(mut cx)
+    var binds = false
     if c is Some(x) {
-        cx.loops.push(Loop { id: None, step: None, exit, head })
-        const t = condition(g, src, b, mut cx, x)
-        const _ = cx.loops.pop()
-        const test = t?
         const run = label(mut cx)
-        synth(mut cx, Op.Branch(owner(test), run, leave))
+        cx.loops.push(Loop { id: None, step: None, output: None, exit, head })
+        // What an `is` test of the condition binds is in scope in the
+        // body: both are built in one region, which each turn opens and
+        // which is left where the condition fails.
+        if chained(b, x) {
+            binds = true
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            const t = branch_on(g, src, b, mut cx, x, run, miss)
+            const _ = cx.loops.pop()
+            t?
+        } else {
+            const t = condition(g, src, b, mut cx, x)
+            const _ = cx.loops.pop()
+            const test = t?
+            synth(mut cx, Op.Branch(owner(test), run, leave))
+        }
         synth(mut cx, Op.Label(run))
     }
-    cx.loops.push(Loop { id: Some(id), step, exit, head })
+    cx.loops.push(Loop { id: Some(id), step: None, output, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
-    if step is Some(v) {
-        step_counter(g, src, mut cx, v)?
-    }
     synth(mut cx, Op.Again(head))
+    if binds {
+        synth(mut cx, Op.Label(miss))
+        synth(mut cx, Op.Fall(leave))
+        close_scope(mut cx)
+    }
     synth(mut cx, Op.Label(leave))
     synth(mut cx, Op.Fall(exit))
     close_scope(mut cx)
@@ -335,7 +578,12 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
         return Err("oc: a `for` over a range that is not of integers".to_string())
     }
     const slot = v as usize
-    add(mut cx, Op.Declare(slot))?
+    if cx.views.is_empty() {
+        add(mut cx, Op.Declare(slot))?
+    } else {
+        const n = cx.scopes.len()
+        cx.scopes[n - 1].2.push(slot)
+    }
     deliver(g, src, b, mut cx, lo, Dest.Init(owner(slot)))?
     const top = temp(mut cx, Tree.Int(()))
     deliver(g, src, b, mut cx, hi, Dest.Init(owner(top)))?
@@ -355,7 +603,8 @@ fn range(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, lo: Id[
     add(mut cx, Op.Assign(Dest.Init(owner(test)), Rv.Call(Callee.Stand(cmp), args)))?
     synth(mut cx, Op.Branch(owner(test), run, leave))
     synth(mut cx, Op.Label(run))
-    cx.loops.push(Loop { id: Some(id), step: Some(slot), exit, head })
+    const step = Some((slot, cx.scopes.len() - 1))
+    cx.loops.push(Loop { id: Some(id), step, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
@@ -388,8 +637,8 @@ fn step_counter(g: Globals, src: Sources, mut cx: Cx, v: usize) -> Result[(), St
     Ok(())
 }
 
-/// The step of the innermost loop, which must be loop `id`: a jump leaves
-/// the innermost loop's region only. A jump from a `while` condition is
+/// A continue steps only the innermost loop, which must be loop `id`.
+/// A jump from a `while` condition is
 /// refused (`Loop.id`).
 fn innermost(cx: Cx, id: u32) -> Result[Loop, String] {
     const n = cx.loops.len()
@@ -397,7 +646,7 @@ fn innermost(cx: Cx, id: u32) -> Result[Loop, String] {
         return Err("oc: a `break` or `continue` of a loop other than the innermost (not yet)".to_string())
     }
     ref l = cx.loops[n - 1]
-    Ok(Loop { id: l.id, step: l.step, exit: l.exit, head: l.head })
+    Ok(Loop { id: l.id, step: l.step, output: l.output, exit: l.exit, head: l.head })
 }
 
 pub fn clone_dest(d: Dest) -> Dest {
@@ -408,5 +657,6 @@ pub fn clone_dest(d: Dest) -> Dest {
         .Return => Dest.Return,
         .Name(n) => Dest.Name(n),
         .View(h) => Dest.View(h),
+        .Bind(h, slot) => Dest.Bind(h, slot),
     }
 }

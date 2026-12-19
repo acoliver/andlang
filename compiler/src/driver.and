@@ -33,6 +33,15 @@ pub struct Options {
     pub facts_at: String?
     /// `facts --source LABEL`: the user module to query.
     pub facts_source: String?
+    /// `oc-census --function NAME`: dump the graph of each function
+    /// whose census name ends in `NAME`.
+    pub function: String?
+    /// `oc-census --blockers`: for each undecided function, the few
+    /// non-valid functions that keep it undecided.
+    pub blockers: bool
+    /// `oc-census --shard K/N`: validate only functions `k % N == K`
+    /// (0 <= K < N), printing per-function `SHARD` records to merge.
+    pub shard: (usize, usize)?
     /// `emit-c --units`: write the C as a build compiles it, as units in
     /// the `-o` directory, for another build driver.
     pub units: bool
@@ -44,6 +53,7 @@ pub struct Options {
     pub test_interp: bool
     /// Output for a completed suite, separate from diagnostic formatting.
     pub test_format: TestFormat
+    pub package_dirs: List[(String, String)]
 }
 
 pub copy enum TestFormat { Text, Json, Junit }
@@ -55,11 +65,11 @@ pub copy enum Model { LibcAbsI32 }
 /// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
 pub copy enum LibKind { Static, Shared }
 
-const COMMANDS: [str; 16] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census", "oc", "oc-mir"]
+const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census", "oc", "oc-mir", "oc-census"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -75,6 +85,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             observation_option(mut o, a, args, mut k)?
         } else if a == "--at" || a == "--source" {
             facts_option(mut o, a, args, mut k)?
+        } else if a == "--function" || a == "--blockers" || a == "--shard" {
+            census_option(mut o, a, args, mut k)?
         } else if a == "--lib" || a == "--lib=static" {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
@@ -87,6 +99,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.test_interp = true
         } else if a == "--units" {
             o.units = true
+        } else if a == "--package-dir" {
+            package_dir_option(mut o, args, mut k)?
         } else if a == "--test" {
             o.test = true
         } else if a == "--model" || a.starts_with("--model=") {
@@ -94,13 +108,7 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         } else if format_option(a) is Some(f) {
             o.format = f
         } else if a == "--" {
-            if o.command.as_str() == "facts" {
-                return Err("facts does not accept run arguments".to_string())
-            }
-            while k < args.len() {
-                o.run_args.push(args[k].clone())
-                k += 1
-            }
+            run_args_option(mut o, args, mut k)?
         } else if a.starts_with("-") {
             return Err("unknown option `{a}`")
         } else if o.command.is_empty() {
@@ -118,6 +126,17 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
     }
 }
 
+fn run_args_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if o.command.as_str() == "facts" {
+        return Err("facts does not accept run arguments".to_string())
+    }
+    while k < args.len() {
+        o.run_args.push(args[k].clone())
+        k += 1
+    }
+    Ok(())
+}
+
 fn test_format_option(mut o: Options, arg: str) -> Result[(), String] {
     if !(o.test_format is .Text) {
         return Err("duplicate --test-format".to_string())
@@ -127,6 +146,27 @@ fn test_format_option(mut o: Options, arg: str) -> Result[(), String] {
         "--test-format=junit" => TestFormat.Junit,
         _ => return Err("expected --test-format=json or --test-format=junit".to_string()),
     }
+    Ok(())
+}
+
+fn package_dir_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() {
+        return Err("`--package-dir` needs `ALIAS=DIR`".to_string())
+    }
+    const value = args[k].as_str()
+    const split = match value.find("=") {
+        Some(i) if i > 0 && i + 1 < value.len() => i,
+        _ => return Err("`--package-dir` needs `ALIAS=DIR`".to_string()),
+    }
+    const alias = value[0..split]
+    const dir = value[split + 1..value.len()]
+    for entry in o.package_dirs {
+        if entry.0.as_str() == alias {
+            return Err("duplicate `--package-dir` mapping for `{alias}`".to_string())
+        }
+    }
+    o.package_dirs.push((alias.to_string(), dir.to_string()))
+    k += 1
     Ok(())
 }
 
@@ -213,6 +253,75 @@ fn facts_option(mut o: Options, option: str, args: [String], mut k: usize) -> Re
     Ok(())
 }
 
+/// `oc-census` query options: `--function`, `--blockers`, `--shard`.
+fn census_option(mut o: Options, a: str, args: [String], mut k: usize) -> Result[(), String] {
+    if a == "--blockers" {
+        o.blockers = true
+        return Ok(())
+    }
+    if a == "--shard" {
+        return shard_option(mut o, args, mut k)
+    }
+    function_option(mut o, args, mut k)
+}
+
+/// `oc-census --function NAME`.
+fn function_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`--function` needs a value".to_string())
+    }
+    if o.function is Some(_) {
+        return Err("duplicate `--function`".to_string())
+    }
+    o.function = Some(args[k].clone())
+    k += 1
+    Ok(())
+}
+
+/// `oc-census --shard K/N` (0 <= K < N).
+fn shard_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`--shard` needs K/N".to_string())
+    }
+    if o.shard is Some(_) {
+        return Err("duplicate `--shard`".to_string())
+    }
+    const (i, n) = parse_shard(args[k].as_str())?
+    if n == 0 || i >= n {
+        return Err("`--shard` requires 0 <= K < N".to_string())
+    }
+    o.shard = Some((i, n))
+    k += 1
+    Ok(())
+}
+
+fn parse_shard(s: str) -> Result[(usize, usize), String] {
+    var (a, b, seen_a, seen_b, slash) = (0usize, 0usize, false, false, false)
+    for c in s.chars() {
+        if c == '/' {
+            if slash {
+                return Err("`--shard` expects K/N".to_string())
+            }
+            slash = true
+        } else if c >= '0' && c <= '9' {
+            const d = c as usize - '0' as usize
+            if slash {
+                b = b * 10 + d
+                seen_b = true
+            } else {
+                a = a * 10 + d
+                seen_a = true
+            }
+        } else {
+            return Err("`--shard` expects non-negative integers".to_string())
+        }
+    }
+    if !slash || !seen_a || !seen_b {
+        return Err("`--shard` expects K/N".to_string())
+    }
+    Ok((a, b))
+}
+
 /// Whether the named assumption is valid with the command and other options.
 fn model_usage_problem(o: Options, command: str) -> String? {
     if o.model is None { return None }
@@ -222,6 +331,25 @@ fn model_usage_problem(o: Options, command: str) -> String? {
     if o.test { return Some("`--model=libc.abs.i32` cannot be combined with `--test`".to_string()) }
     if o.observe is Some(_) || o.alternative is Some(_) {
         return Some("`--model=libc.abs.i32` cannot be combined with observation".to_string())
+    }
+    None
+}
+
+/// What is wrong with the query options of `facts` and `oc-census`.
+fn query_usage_problem(o: Options, c: str) -> String? {
+    if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
+        return Some("`--at` and `--source` apply only to facts".to_string())
+    }
+    if (o.function is Some(_) || o.blockers || o.shard is Some(_)) && c != "oc-census" {
+        return Some("`--function`, `--blockers` and `--shard` apply only to oc-census".to_string())
+    }
+    if c == "facts" {
+        if o.facts_source is Some(_) && o.facts_at is None {
+            return Some("`--source` needs `--at`".to_string())
+        }
+        if o.out is Some(_) || o.contracts is Some(_) || !o.run_args.is_empty() {
+            return Some("facts accepts only `--release`, `--test`, `--error-format`, `--at` and `--source` options".to_string())
+        }
     }
     None
 }
@@ -238,19 +366,14 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("no source file given".to_string())
     }
     const c = o.command.as_str()
+    if !o.package_dirs.is_empty() && c != "check" && c != "emit-c" && c != "test" {
+        return Some("`--package-dir` applies only to check, emit-c and test".to_string())
+    }
     if model_usage_problem(o, c) is Some(msg) {
         return Some(msg)
     }
-    if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
-        return Some("`--at` and `--source` apply only to facts".to_string())
-    }
-    if c == "facts" {
-        if o.facts_source is Some(_) && o.facts_at is None {
-            return Some("`--source` needs `--at`".to_string())
-        }
-        if o.out is Some(_) || o.contracts is Some(_) || !o.run_args.is_empty() {
-            return Some("facts accepts only `--release`, `--error-format`, `--at` and `--source` options".to_string())
-        }
+    if query_usage_problem(o, c) is Some(msg) {
+        return Some(msg)
     }
     if o.observe is Some(_) || o.alternative is Some(_) {
         if c != "interp" || o.observe is None || o.out is None {
@@ -263,8 +386,8 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
-    if o.test && c != "emit-c" && c != "check" && c != "interp" {
-        return Some("`--test` applies to emit-c and check, not `{c}`")
+    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" {
+        return Some("`--test` applies to emit-c and check, and to facts, not `{c}`")
     }
     if !(o.test_format is .Text) && c != "test" {
         return Some("--test-format applies only to test".to_string())

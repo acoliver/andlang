@@ -118,10 +118,10 @@ fn float_compare(op: BinOp, a: f64, b: f64) -> bool {
     }
 }
 
-fn fit(v: Wide?, t: IntTy, msg: str, span: Span) -> Result[Value, Stop] {
+fn fit(v: Wide?, t: IntTy, take fail: Stop) -> Result[Value, Stop] {
     match v {
         Some(w) if w.fits(t) => Ok(Value.Int(w)),
-        _ => Err(Stop.Panic(msg, span)),
+        _ => Err(fail),
     }
 }
 
@@ -145,9 +145,9 @@ pub fn int_unary(op: UnOp, a: Wide, t: IntTy, span: Span) -> Result[Value, Stop]
 /// An integer operation of type `t` ([types.int.overflow]).
 pub fn int_op(op: BinOp, a: Wide, b: Wide, t: IntTy, span: Span) -> Result[Value, Stop] {
     match op {
-        .Add => fit(a.add(b), t, "attempt to add with overflow", span),
-        .Sub => fit(a.sub(b), t, "attempt to subtract with overflow", span),
-        .Mul => fit(a.mul(b), t, "attempt to multiply with overflow", span),
+        .Add => fit(a.add(b), t, Stop.Panic("attempt to add with overflow", span)),
+        .Sub => fit(a.sub(b), t, Stop.Panic("attempt to subtract with overflow", span)),
+        .Mul => fit(a.mul(b), t, Stop.Panic("attempt to multiply with overflow", span)),
         .Div | .Rem => divide(op, a, b, t, span),
         .Shl | .Shr => shift(op, a, b, t, span),
         .BitAnd => Ok(Value.Int(wrap_bits(a.to_bits() & b.to_bits(), t))),

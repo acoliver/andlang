@@ -1,0 +1,137 @@
+"""Replay the additional upstream Gate 3 full-program pins.
+
+Use the upstream pin scanner's own parsing rules; do not infer verdicts
+from the compiler's output. Each exported graph also gets a Rocq theorem
+and an independent Lean kernel replay. Refusals have no graph and no
+proof credit. Template-built rows and census-only tests remain separate.
+"""
+import argparse
+import concurrent.futures
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+import batch
+import check
+import suite
+
+ROOT = check.FORMAL.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import oc_pinscan as pins
+
+
+def collect():
+    tests = ROOT / "stage0/tests"
+    for f in sorted(tests.glob("ownership_*.rs")) + sorted((tests / "ownership_batches").glob("*.rs")):
+        regex = pins.SIX if f.parent.name == "ownership_batches" else pins.FOUR
+        for m in regex.finditer(f.read_text()):
+            if regex is pins.SIX:
+                name, src, want, fate, checked, func = m.groups()
+            else:
+                name, src, want, checked = m.groups()
+                fate = func = None
+            src = pins.unescape(src)
+            if "fn main" not in src:
+                continue
+            yield (f.stem + "_" + name, src, want, checked == "true", fate, func)
+
+
+def verify(compiler, row):
+    name, src, want, checked, fate, func = row
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ValueError(name)
+    path = Path("OgPin_" + name + ".and").resolve()
+    path.write_text(src)
+    def run(command):
+        return subprocess.run([compiler, command, "--error-format=short", path],
+                              cwd=ROOT, capture_output=True, text=True, timeout=120)
+    admission = run("check")
+    out = run("oc")
+    if (admission.returncode == 0) != checked:
+        raise ValueError(name + ": source check disagreement")
+    if fate is not None:
+        got = pins.census_fate(compiler, path, func)
+        if got != fate:
+            raise ValueError(f"{name}: census fate {got}, expected {fate}")
+    if want == "refused":
+        if out.returncode != 3 or out.stdout:
+            raise ValueError(name + ": expected actual status 3 and no graph")
+        return name, None
+    if want not in ("true", "false") or out.returncode != 0 or f"main_rows result after = {want}." not in out.stdout:
+        raise ValueError(f"{name}: graph disagreement {out.stderr[:180]}")
+    if not checked and want == "true":
+        raise ValueError(name + ": graph accepts a source rejection")
+    graph = path.with_suffix(".v")
+    graph.write_text(out.stdout)
+    subprocess.run(["rocq", "compile", "-q", "-Q", check.FORMAL / "theories", "Core0",
+                    "-Q", ".", "Pin", graph], check=True, timeout=300)
+    return path.stem, want
+
+
+def replay(compiler, rows, jobs):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
+        outputs = list(ex.map(lambda row: verify(compiler, row), rows))
+    expected = {}
+    trial = [check.PRELUDE]
+    for mod, want in outputs:
+        if want is None:
+            continue
+        name = "run" + mod
+        expected[name] = want
+        trial.append(f"""From Pin Require {mod}.
+Definition {name} (_ : unit) := GraphHandoff.validate11 {mod}.g {mod}.ifc {mod}.own {mod}.ph {mod}.evidence 0 {mod}.start {mod}.main_rows {mod}.result {mod}.after.
+Example same_{mod} : {name} tt = {want}.
+Proof. exact {mod}.verdict. Qed.
+""")
+    print(f"Pins: {len(rows)}, graphs: {len(expected)}, unsupported: {len(rows)-len(expected)}", flush=True)
+    if not expected:
+        return
+    trial.append('Extraction "trial.json" both lost ' + " ".join(expected) + ".\n")
+    Path("Trial.v").write_text("".join(trial))
+    subprocess.run(["rocq", "compile", "-q", "-Q", check.FORMAL / "theories", "Core0",
+                    "-Q", ".", "Pin", "Trial.v"], check=True, timeout=300)
+    if suite.render("trial.json") != set(expected) | {"both", "lost"}:
+        raise ValueError("pin extraction graph set changed")
+    if Path("Engine.lean").read_bytes() != (check.LEAN / "Pilot/Validator.lean").read_bytes():
+        raise ValueError("pin validator differs from the reviewed extraction")
+    os.environ["LEAN_PATH"] = str(Path.cwd())
+    subprocess.run(["lean", "-DwarningAsError=true", "-o", "Engine.olean", "Engine.lean"],
+                   check=True, timeout=300)
+    batch.replay("Pins", expected)
+    print(f"Kernel-replayed {len(expected)} pin verdicts", flush=True)
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser()
+    args.add_argument("--prefix", default="", help="select source stem/name prefix")
+    args.add_argument("--batch-size", type=int, default=8)
+    args.add_argument("--jobs", type=int, default=4)
+    args.add_argument("--start", type=int, default=0)
+    args.add_argument("--limit", type=int)
+    opt = args.parse_args()
+    sys.setrecursionlimit(20000)
+    compiler = Path(os.environ["ANDC"]).resolve(strict=True)
+    rows = [row for row in collect() if row[0].startswith(opt.prefix)]
+    if opt.start < 0 or (opt.limit is not None and opt.limit < 1):
+        raise ValueError("bad selection range")
+    rows = rows[opt.start:None if opt.limit is None else opt.start+opt.limit]
+    if not rows or opt.batch_size < 1 or len({r[0] for r in rows}) != len(rows):
+        raise ValueError("empty or duplicated pin selection")
+    print(f"Selected {len(rows)} full-source pins", flush=True)
+    def bounded(group):
+        try:
+            with tempfile.TemporaryDirectory() as work:
+                os.chdir(work)
+                replay(compiler, group, opt.jobs)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            if len(group) == 1 or (isinstance(e, subprocess.CalledProcessError) and e.returncode != -9):
+                raise
+            print("Resource limit: retrying the same pins in smaller batches", flush=True)
+            half = len(group) // 2
+            bounded(group[:half])
+            bounded(group[half:])
+    for i in range(0, len(rows), opt.batch_size):
+        bounded(rows[i:i+opt.batch_size])

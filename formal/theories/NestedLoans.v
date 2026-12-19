@@ -24,7 +24,7 @@ Proof.
   fix IH 3. intros Ss G [a|f args] K Check; cbn [eval_ok] in Check.
   - eapply atom_continuation; exact Check.
   - destruct (nth_error (CallGraph.functions g) f) as [[d pc]|]; [|discriminate].
-    destruct (returns d) as [t|]; [|discriminate].
+    destruct (returns d) as [t| |]; [|discriminate|discriminate].
     destruct (sym_reserve2 d0 true [] (parameters d) (map plain args)) as [[L gs]|];
       [|discriminate].
     apply andb_true_iff in Check as [_ Args].
@@ -71,7 +71,7 @@ Proof.
   - exists [], G, K. exact Check.
   - cbn [eval_ok] in Check.
     destruct (nth_error (CallGraph.functions g) f) as [[d pc]|]; [|discriminate].
-    destruct (returns d) as [t|]; [|discriminate].
+    destruct (returns d) as [t| |]; [|discriminate|discriminate].
     destruct (sym_reserve2 d0 true [] (parameters d) (map plain args)) as [[L gs]|];
       [|discriminate].
     apply andb_true_iff in Check as [_ Args].
@@ -90,7 +90,7 @@ Proof.
   intros Check Path Lookup Plan Grant Pending.
   destruct (checked_descendant _ _ _ _ _ Path _ _ _ Check) as [more [H [J Valid]]].
   cbn [eval_ok] in Valid. rewrite Lookup in Valid.
-  destruct (returns d); [|discriminate]. rewrite Plan in Valid.
+  destruct (returns d); [|discriminate|discriminate]. rewrite Plan in Valid.
   apply andb_true_iff in Valid as [R _]. unfold ready in R.
   apply andb_true_iff in R as [R _]. apply andb_true_iff in R as [_ Clear].
   unfold pend_ok in Clear. apply forallb_forall with (x:=x) in Clear; [|now apply in_somes].

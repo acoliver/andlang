@@ -81,7 +81,9 @@ impl Globals {
             .Enum(e) if self.enums[e as usize].generic is Some((.Option, args)) => (e, args[0]),
             _ => return self.error_expr(span),
         }
-        self.protocol_body(src, label, pat, enumerate, count, eid, item, next, take outer, body, span)
+        const e = self.protocol_body(src, label, pat, enumerate, count, eid, item, next, take outer, body, span)
+        self.protocol_fact(src, mode, enumerate, pat, e)
+        e
     }
 
     /// The loop itself, after the iterator and its `next` call.

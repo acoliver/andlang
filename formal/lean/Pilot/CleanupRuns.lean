@@ -12,7 +12,7 @@ set_option maxHeartbeats 10000000
 theorem printed :
     (∃ entry : Nat, r_cleanup_entry = some entry ∧
         r_cleanup_code entry = some (r_cleanup_literal .r_Z0)) ∧
-      r_run4 r_g3 = some (.r_Done4 r_unit_val [] []) := by
+      r_run4 r_cleanup_printed_graph = some (.r_Done4 r_unit_val [] []) := by
   constructor
   · exact ⟨r_cleanup_entry.getD 0, rfl, rfl⟩
   · exact test_CleanupRuns_Loop_printed_0

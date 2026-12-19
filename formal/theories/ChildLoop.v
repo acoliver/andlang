@@ -92,7 +92,8 @@ Proof.
     split; [reflexivity|]. split; [reflexivity|].
     split; [reflexivity|]. split; [exact Logic.I|].
     intros k F R.
-    destruct R as [t v Returns Shape | m t o n fs q c Returns Dest Selector Scope];
+    destruct R as [t v Returns Shape | m t o n fs q c Returns Dest Selector Scope
+              | t o n ns u v k c Returns];
       try discriminate.
     inversion Returns; subst. parts. split; auto.
 Qed.

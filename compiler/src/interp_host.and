@@ -27,7 +27,7 @@ extern "C" {
     fn and_rt_fs_exists(path: *u8, length: usize, exists: *mut bool) -> i32
     fn and_rt_fs_read_bytes(path: *u8, length: usize, out: *mut *mut u8, out_length: *mut usize) -> i32
     fn and_rt_fs_read_dir(path: *u8, length: usize, out: *mut String) -> i32
-    fn and_rt_command_run(
+    fn and_rt_command_run_ex(
         program: *u8,
         program_length: usize,
         args: *String,
@@ -36,8 +36,12 @@ extern "C" {
         stdout: *mut String,
         stderr: *mut String,
         status: *mut i32,
+        cwd: *u8,
+        cwd_length: usize,
+        env: *String,
+        env_count: usize,
     ) -> i32
-    fn and_rt_command_spawn(
+    fn and_rt_command_spawn_ex(
         program: *u8,
         program_length: usize,
         args: *String,
@@ -45,6 +49,10 @@ extern "C" {
         err_path: *u8,
         err_length: usize,
         pid: *mut i64,
+        cwd: *u8,
+        cwd_length: usize,
+        env: *String,
+        env_count: usize,
     ) -> i32
     fn and_rt_command_wait(pid: i64, status: *mut i32) -> i32
     fn and_rt_env_var(name: *u8, length: usize, out: *mut String) -> bool
@@ -147,10 +155,24 @@ fn host_command(h: HostFn, args: [Value], mut heap: Heap) -> Value {
     const count = int_of(args[3]).mag
     const list = strings_at(heap, args[2], count)
     const argv = list[..].as_ptr()
-    if h is .CommandSpawn {
+    // Both extended calls end in a directory span and a string array.
+    // Keep the array alive until the runtime returns, just like argv.
+    var cwd = std.ptr.null[u8]() as *u8
+    var length: usize = 0
+    var env = List[String].new()
+    if h is .CommandSpawnEx || h is .CommandRunEx {
+        const k = args.len() - 4
+        const (path, size) = span(args, k)
+        cwd = path
+        length = size
+        env = strings_at(heap, args[k + 2], int_of(args[k + 3]).mag)
+    }
+    if h is .CommandSpawn || h is .CommandSpawnEx {
         const (e, m) = span(args, 4)
         var pid = signed(int_of(load(heap, args[6])))
-        const c = unsafe { and_rt_command_spawn(p, n, argv, count as! usize, e, m, std.ptr.addr_of_mut(mut pid)) }
+        const c = unsafe {
+            and_rt_command_spawn_ex(p, n, argv, count as! usize, e, m, std.ptr.addr_of_mut(mut pid), cwd, length, env[..].as_ptr(), env.len())
+        }
         store(mut heap, args[6], Value.Int(small(pid)))
         return code(c)
     }
@@ -158,7 +180,7 @@ fn host_command(h: HostFn, args: [Value], mut heap: Heap) -> Value {
     var raw = int32(load(heap, args[7]))
     const capture = args[4] is .Bool(true)
     const c = unsafe {
-        and_rt_command_run(p, n, argv, count as! usize, capture, std.ptr.addr_of_mut(mut out), std.ptr.addr_of_mut(mut err), std.ptr.addr_of_mut(mut raw))
+        and_rt_command_run_ex(p, n, argv, count as! usize, capture, std.ptr.addr_of_mut(mut out), std.ptr.addr_of_mut(mut err), std.ptr.addr_of_mut(mut raw), cwd, length, env[..].as_ptr(), env.len())
     }
     store(mut heap, args[5], Value.Str(take out))
     store(mut heap, args[6], Value.Str(take err))
@@ -207,7 +229,7 @@ pub fn host_call(h: HostFn, args: [Value], given: [String], mut heap: Heap) -> V
     match h {
         .ArgCount | .Arg | .EnvVar | .Utf8String => host_env(h, args, given, mut heap),
         .FsReadUtf8 | .FsWrite | .FsCopy | .FsOp | .FsExists | .FsReadBytes | .FsReadDir => host_fs(h, args, mut heap),
-        .CommandRun | .CommandSpawn | .CommandWait => host_command(h, args, mut heap),
+        .CommandRun | .CommandRunEx | .CommandSpawn | .CommandSpawnEx | .CommandWait => host_command(h, args, mut heap),
         // Mirror the runtime's saturating counter in the guest's own heap.
         .ArenaGeneration => {
             if heap.last_arena == u64.MAX {

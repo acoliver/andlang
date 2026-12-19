@@ -4,25 +4,34 @@
 // loan becomes an explicit hold of its mode and each pending move
 // happens. A two-phase receiver is reserved instead (`flush`).
 
-import self.ir.{Expr, ExprKind, Stmt, CallArg, Place, Proj, FmtPart}
+import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, Place, Proj, FmtPart}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
-import self.globals.{Globals, Sources, SigParam}
+import self.globals.{Globals, Sources, SigParam, fn_decl}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, access, param_shape, field_path, leaves, index_path, variant_path, project}
-import self.og_facts.{clone_access, clone_ty, clone_path, clone_value, get_fields_ty}
+import self.og_rows.{access_eqb}
+import self.og_types.{shape, access, signature, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
+import self.og_facts.{clone_access, clone_ty, clone_path, get_fields_ty}
 import self.og_values.{literal_value, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
-import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned}
+import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, give_view, granted, returned, untrimmed}
 import self.oc_live.{end_names}
-import self.oc_match.{shared_access, binds}
-import self.oc_build.{Cx, add, temp, owner, deliver, place_access, extend, view_part}
-import self.oc_index.{is_indexed, literal_indices, element_lent}
+import self.oc_match.{shared_access, binds, extend}
+import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, view_part, view_call}
+import self.oc_leaf.{leafy}
+import self.oc_bind.{grant_hold, grant_shape}
+import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
+import self.oc_slice.{is_slice, slice_inert, slice_lent}
+import self.oc_elem.{collapsed}
+import self.og_scoped.{str_scoped}
+import self.oc_fixlocal.{fixed_input}
+import self.oc_fixed.{fixed_lent, fixed_arg}
+import self.oc_lent.{lent_copy}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -37,18 +46,116 @@ pub enum Pend {
     Reserved(Access, usize),
 }
 
-/// The arguments of one call, evaluated left to right, with the
-/// parameter each is passed as. Holds the call needs stay open.
-pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+/// Built-ins whose ownership effects are exactly their argument modes
+/// and an owned result. In particular, a box consumes its input, and
+/// exchange requires initialized exclusive places and leaves them full.
+/// No operation here returns a loan or invokes a user callback.
+pub fn known_builtin(name: str) -> bool {
+    match name {
+        "Clone" | "ToString" | "StringNew" | "StringWithCapacity" | "StringFrom" | "StringClone" => true,
+        "StringPushStr" | "StringPush" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => true,
+        "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
+        "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
+        "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
+        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" => true,
+        "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
+        "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
+        // The text of a copied number: an owned `String`, an integer leaf.
+        "IntToString" | "FloatToString" => true,
+        // A raw pointer is an unchecked integer leaf (og_types): taking one
+        // uses its place in the mode the checker passes it (`addr_of` as
+        // `mut`, like the source checker), and what it reaches is
+        // unchecked; reads and writes through it stay refused.
+        "AsPtr" | "PtrAddrOf" | "PtrNull" | "PtrIsNull" => true,
+        _ => false,
+    }
+}
+
+/// Literal text can share one immutable slot, including the text watched
+/// by dynamic names (oc_var). Only the ownership graph needs this slot.
+pub fn text_slot(mut cx: Cx) -> usize {
+    const lit = cx.lit
+    if lit is Some(t) {
+        return t
+    }
+    const base = cx.base
+    const t = temp_at(mut cx, Tree.Int(()), base)
+    cx.lit = Some(t)
+    t
+}
+
+/// Only a typed string read can borrow a projected text receiver here.
+pub enum Consumer {
+    Function(u32, Ty),
+    Builtin,
+    TextRead,
+}
+
+/// A function needs a grant for each argument, unlike a built-in whose
+/// stand-in may omit static text. A literal has no pending loan to flush:
+/// nothing in later arguments can change its storage.
+pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool, consumer: Consumer) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+    const predicate = match consumer {
+        .Function(f, .Bool) => text_predicate(g, src, b, cx, f as usize, args[..]),
+        _ => false,
+    }
+    const deferred = method && fixed_receiver(args[..])
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for a in args {
         if !inert(g, src, b, a) {
-            flush(mut cx, mut pend, method, plain_read(g, src, b, a))?
+            flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
-        var p = operand(g, src, b, mut cx, a, mut ps)?
+        if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
+            const field = text_field(g, src, b, cx, e)?
+            if field is Some(access) {
+                ps.push((Passing.ByBorrow, Tree.Int(())))
+                pend.push(Pend.Lend(clone_access(access), Mode.Shared))
+                continue
+            }
+        }
+        if consumer is .Function(f, result) {
+            ref formal = g.sigs[f as usize].params[pend.len()]
+            if fixed_lent(g, src, b, cx, formal, a) is Some(e) {
+                pend.push(fixed_arg(g, src, b, mut cx, e, mut ps)?)
+                continue
+            }
+            if formal.ty is .Struct(_) && str_scoped(g, src, formal.mode, formal.ty) {
+                pend.push(scoped_input(g, src, b, cx, f as usize, result, a, mut ps)?)
+                continue
+            }
+            if formal.ty is .Ref(r) {
+                const loan = ref_input(g, src, b, mut cx, a, r, mut ps, mut pend)?
+                pend.push(take loan)
+                continue
+            }
+            if box_input(g, src, b, a, formal) is Some((base, r)) {
+                ref sig = g.sigs[f as usize]
+                if cx.index[f as usize] is None || !(result == sig.ret) || g.is_scoped_in(src, result) || g.bw_scoped(src, result) {
+                    return Err("oc: a boxed input without an owned graph result (not yet)".to_string())
+                }
+                const loan = ref_input(g, src, b, mut cx, CallArg.Borrow(base), r, mut ps, mut pend)?
+                pend.push(take loan)
+                continue
+            }
+        }
+        var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
+        if p is .Static && consumer is .Function(f, _) {
+            const k = pend.len()
+            if !(g.sigs[f as usize].params[k].mode is .Borrow && g.sigs[f as usize].params[k].ty is .Str) {
+                return Err("oc: static text lent to other than a `str` parameter".to_string())
+            }
+            const t = text_slot(mut cx)
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            p = Pend.Ready(Arg.Lend(owner(t)))
+        }
         pend.push(take p)
     }
+    const out = finish_args(mut cx, mut pend)?
+    Ok((out, ps))
+}
+
+fn finish_args(mut cx: Cx, mut pend: List[Pend]) -> Result[List[Arg], String] {
     var out = List[Arg].new()
     while !pend.is_empty() {
         var item = pend.remove(0)
@@ -63,7 +170,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
             },
         }
     }
-    Ok((out, ps))
+    Ok(out)
 }
 
 /// Ends receiver reservation `h`, the innermost hold.
@@ -93,7 +200,8 @@ pub fn hold(mut cx: Cx, m: Mode, take a: Access, reserve: bool) -> Result[usize,
 /// `mut` at the call. The reservation stays the innermost hold, so it
 /// can end just before the call: it is released while later holds open
 /// and reserved again after them, with nothing evaluated in between.
-pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Result[(), String] {
+/// A `deferred` receiver stays pending instead (`fixed_receiver`).
+pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, deferred: bool, read: bool) -> Result[(), String] {
     if method && !pend.is_empty() && pend[0] is .Lend(_, .Exclusive) {
         var first = std.mem.replace(mut pend[0], Pend.Static)
         if first is .Lend(a, _) {
@@ -114,14 +222,52 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
         pend[k] = done
     }
     var lends = false
-    for p in pend {
-        if held_now(p, read) {
+    for k in 0..pend.len() {
+        if held_now(pend[k], read) && !(deferred && k == 0) {
             lends = true
         }
     }
     if !lends {
         return Ok(())
     }
+    const reserved = suspend_receiver(mut cx, mut pend)?
+    for k in 0..pend.len() {
+        if held_now(pend[k], read) && !(deferred && k == 0) {
+            var item = std.mem.replace(mut pend[k], Pend.Static)
+            if item is .Lend(a, m) {
+                const h = hold(mut cx, m, clone_access(a), false)?
+                pend[k] = Pend.Ready(Arg.Held(h))
+            }
+        }
+    }
+    restore_receiver(mut cx, mut pend, reserved)
+}
+
+/// Whether a two-phase receiver is a local's field path. Its borrow
+/// starts after the arguments (check_excl), so they may use it: only a
+/// borrow they keep conflicts with its `mut` loan at the call. Such a
+/// place is the same when lent; an element or a box's contents is
+/// located before the arguments, which may move it, so it is reserved.
+fn fixed_receiver(args: [CallArg]) -> bool {
+    if args.is_empty() || !(args[0] is .Mut(_, _)) {
+        return false
+    }
+    if args[0] is .Mut(p, _) {
+        if !(p.root is .Local(_)) {
+            return false
+        }
+        for r in p.path {
+            if !(r is .Field(_)) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Only the current call's reservation may move above a new operand
+/// loan. No expression may run until the reservation is restored.
+fn suspend_receiver(mut cx: Cx, mut pend: List[Pend]) -> Result[Access?, String] {
     var reserved: Access? = None
     if !pend.is_empty() && pend[0] is .Reserved(_, _) {
         var first = std.mem.replace(mut pend[0], Pend.Static)
@@ -130,18 +276,38 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, read: bool) -> Resu
             reserved = Some(clone_access(a))
         }
     }
-    for k in 0..pend.len() {
-        if held_now(pend[k], read) {
-            var item = std.mem.replace(mut pend[k], Pend.Static)
-            if item is .Lend(a, m) {
-                const h = hold(mut cx, m, clone_access(a), false)?
-                pend[k] = Pend.Ready(Arg.Held(h))
-            }
-        }
-    }
+    Ok(take reserved)
+}
+
+fn restore_receiver(mut cx: Cx, mut pend: List[Pend], reserved: Access?) -> Result[(), String] {
     if reserved is Some(a) {
         const h = hold(mut cx, Mode.Shared, clone_access(a), true)?
         pend[0] = Pend.Reserved(clone_access(a), h)
+    }
+    Ok(())
+}
+
+/// A projection can start borrowing during operand evaluation, before
+/// flush next sees it. Leave the receiver on top for activation.
+pub fn hold_operand(mut cx: Cx, mut earlier: List[Pend], take a: Access) -> Result[usize, String] {
+    const reserved = suspend_receiver(mut cx, mut earlier)?
+    const h = hold(mut cx, Mode.Shared, take a, false)?
+    restore_receiver(mut cx, mut earlier, reserved)?
+    Ok(h)
+}
+
+/// Lending a narrower projection must not end the alias's watch before
+/// the consumer runs. Shared grants and still slots already protect the
+/// parent. If the projection is the whole alias, its loan suffices.
+pub fn hold_parent(mut cx: Cx, mut earlier: List[Pend], p: Place, part: Access) -> Result[(), String] {
+    if p.root is .Local(u) && !cx.stills[u as usize] {
+        const parent = match cx.aliases[u as usize] {
+            Some(alias) if alias.0 is .Owner(_) && !access_eqb(alias.0, part) => Some(clone_access(alias.0)),
+            _ => None,
+        }
+        if take parent is Some(a) {
+            const _ = hold_operand(mut cx, mut earlier, take a)?
+        }
     }
     Ok(())
 }
@@ -157,8 +323,8 @@ pub fn held_now(p: Pend, read: bool) -> bool {
     }
 }
 
-/// Whether argument `a` only reads: a literal, or integers computed from
-/// copies of places and literals.
+/// Whether argument `a` only reads: a literal, a copy of a place, or
+/// integers computed from those.
 pub fn plain_read(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
         .Borrow(e) | .Take(e) => pure(g, src, b, e),
@@ -168,12 +334,16 @@ pub fn plain_read(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
 
 pub fn pure(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
+    // Copying a place of any copy type only reads it, which no pending
+    // shared loan conflicts with.
+    if x.kind is .Local(_) || x.kind is .Field(_, _) || x.kind is .Deref(_) {
+        return plain_place(g, src, b, e, true)
+    }
     if !(x.ty is .Int(_) || x.ty is .Bool) {
         return false
     }
     match x.kind {
         .Int(_) | .Bool(_) => true,
-        .Local(_) | .Field(_, _) => plain_place(g, src, b, e, true),
         .Unary(op, y) => !(op is .Deref) && pure(g, src, b, y),
         .Convert(_, y) => pure(g, src, b, y),
         .Binary(op, l, r) => !(op is .And || op is .Or) && pure(g, src, b, l) && pure(g, src, b, r),
@@ -221,7 +391,7 @@ pub fn inert(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
         // An element's index runs when the argument is evaluated.
         .Mut(p, _) => literal_indices(b, p),
-        .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e),
+        .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e) || slice_inert(b, e),
         .Take(e) => moves_place(b, e) || literal_arg(b, e) || plain_place(g, src, b, e, false),
         .MutView(_, _, _) => false,
     }
@@ -239,7 +409,7 @@ pub fn moves_place(b: Body, e: Id[Expr]) -> bool {
 
 pub fn literal_arg(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
-    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Unit
+    x.kind is .Int(_) || x.kind is .Bool(_) || x.kind is .Char(_) || x.kind is .Unit || x.kind is .Float(_) || x.kind is .FloatLit(_)
 }
 
 /// Whether `e` names a place of a non-copy type (`copy`: of a copy type)
@@ -282,9 +452,241 @@ pub fn viewed(b: Body, e: Id[Expr]) -> Id[Expr] {
     e
 }
 
+/// A projected text argument can also be read by a checked predicate.
+/// All parameters are borrowed leaves, so no element adapter is needed.
+/// The call still checks its actual graph callee, not a purity stand-in.
+fn text_predicate(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, args: [CallArg]) -> bool {
+    ref sig = g.sigs[f]
+    if cx.index[f] is None || !(sig.ret is .Bool) || sig.params.len() != args.len() {
+        return false
+    }
+    ref info = g.fns[f]
+    if info.owner is Some(_) || info.inst is Some(_) || !info.generics.is_empty() || info.invariant_of is Some(_) {
+        return false
+    }
+    ref decl = fn_decl(src, info.decl, info.member)
+    if !decl.pure_ || decl.body is None || decl.extern_c {
+        return false
+    }
+    for i in 0..args.len() {
+        ref p = sig.params[i]
+        if !(p.mode is .Borrow) || !(p.ty is .Str || p.ty is .Int(_) || p.ty is .Bool) {
+            return false
+        }
+        const e = match args[i] {
+            .Borrow(e) => e,
+            _ => return false,
+        }
+        if !(b.exprs.get(e).ty == p.ty) {
+            return false
+        }
+    }
+    true
+}
+
+/// The descriptor has checked views_kept on this parameter (shared or
+/// `mut`). Its direct text field already has a borrowed leaf. Do not
+/// manufacture a view temporary, or infer this through an alias.
+fn text_field(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Str) {
+        return Ok(None)
+    }
+    const (base, field) = match x.kind {
+        .Field(y, i) => (y, i),
+        _ => return Ok(None),
+    }
+    ref parent = b.exprs.get(base)
+    const k = match parent.kind {
+        .Local(u) => u as usize,
+        _ => return Ok(None),
+    }
+    ref l = b.locals[k]
+    if !scoped_param(g, src, b, cx, k) || !(parent.ty == l.ty) {
+        return Ok(None)
+    }
+    if l.ty is .Struct(s) {
+        ref f = g.structs[s as usize].fields[field as usize]
+        if f.ty is .Str && !f.static_ref {
+            const p = place_in(b, e).unwrap()
+            const (a, ty) = place_access(g, src, b, cx, p)?
+            if ty is .Str && a is .Via(n, _) && n == k {
+                return Ok(Some(a))
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Reborrow an existing whole grant, never a scoped value. Both graph
+/// descriptors check views_kept; neither a stand-in nor a returned view
+/// may carry this parameter beyond the call.
+fn scoped_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, arg: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref sig = g.sigs[f]
+    if cx.index[f] is None || !(result == sig.ret) || g.is_scoped_in(src, result) || g.bw_scoped(src, result) {
+        return Err("oc: a scoped input without an owned graph result (not yet)".to_string())
+    }
+    if fixed_input(g, src, b, cx, f, arg, mut ps)? is Some(p) {
+        return Ok(p)
+    }
+    const i = ps.len()
+    ref formal = sig.params[i]
+    if mut_parameter(g, b, cx, arg, formal.mode, formal.ty) is Some(k) {
+        // The whole parameter lent `mut` again (og_scoped): the callee is
+        // in the graph under the same rule, so its `str` fields stay
+        // borrowed leaves that view text outside both calls.
+        const d = signature(g, src, f)?
+        if !(d.returns is .Owned(_) && d.params[i].0 is .ByMut) {
+            return Err("oc: a scoped input without a `mut` graph parameter (not yet)".to_string())
+        }
+        ps.push((Passing.ByMut, clone_ty(d.params[i].1)))
+        return Ok(Pend.Lend(Access.Via(k, List.new()), Mode.Exclusive))
+    }
+    const k = match shared_parameter(g, b, cx, arg, formal.ty) {
+        Some(k) => k,
+        None => return Err("oc: a scoped input without a matching shared parameter grant (not yet)".to_string()),
+    }
+    const d = signature(g, src, f)?
+    if !(d.returns is .Owned(_) && d.params[i].0 is .ByBorrow) || g.ir_is_copy(src, formal.ty) {
+        return Err("oc: a scoped input without a non-copy shared graph parameter (not yet)".to_string())
+    }
+    ps.push((Passing.ByBorrow, clone_ty(d.params[i].1)))
+    Ok(Pend.Lend(Access.Via(k, List.new()), Mode.Shared))
+}
+
+/// Only a direct parameter has its own whole grant. In particular, a
+/// local alias or a closure binding cannot borrow by its slot number.
+/// The parameter lent whole `mut` by `arg`, if it was itself passed
+/// `mut` with the same type, and the formal takes it `mut`.
+fn mut_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, mode: ParamMode, ty: Ty) -> usize? {
+    if !(mode is .Mut) {
+        return None
+    }
+    const k = match arg {
+        .Mut(p, _) => if p.path.is_empty() && p.root is .Local(u) { u as usize } else { return None },
+        _ => return None,
+    }
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return None
+    }
+    ref caller = g.sigs[cx.i].params[k]
+    if l.kind is .Param(.Mut) && caller.mode is .Mut && caller.ty == ty && l.ty == ty {
+        return Some(k)
+    }
+    None
+}
+
+fn shared_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, ty: Ty) -> usize? {
+    const e = match arg {
+        .Borrow(e) => e,
+        _ => return None,
+    }
+    ref x = b.exprs.get(e)
+    const k = match x.kind {
+        .Local(u) => u as usize,
+        _ => return None,
+    }
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return None
+    }
+    ref caller = g.sigs[cx.i].params[k]
+    // A mutable parent can lend shared too. Only the original grant
+    // differs; the callee and any intervening hold still borrow shared.
+    const matches = match l.kind {
+        .Param(.Borrow) => caller.mode is .Borrow,
+        .Param(.Mut) => caller.mode is .Mut,
+        _ => false,
+    }
+    if matches && caller.ty == ty && l.ty == ty && x.ty == ty {
+        return Some(k)
+    }
+    None
+}
+
+/// A shared box access is elaborated as a dereference of the address
+/// of its contents. For a non-copy argument lend that address directly:
+/// ref_input validates the place, evaluates its indices and keeps the
+/// enclosing leaf and any wider parent alias borrowed through the call.
+fn box_input(g: Globals, src: Sources, b: Body, arg: CallArg, formal: SigParam) -> (Id[Expr], u32)? {
+    const e = match arg {
+        .Borrow(e) => e,
+        _ => return None,
+    }
+    ref x = b.exprs.get(e)
+    const base = match x.kind {
+        .Deref(y) => y,
+        _ => return None,
+    }
+    ref addr = b.exprs.get(base)
+    if addr.kind is .AddrOf(p, false) {
+        if p.path.is_empty() || !(p.path[p.path.len() - 1] is .Deref) || !is_indexed(b, p) {
+            return None
+        }
+        if addr.ty is .Ref(r) {
+            const (inner, mutable) = g.tables.refs[r as usize]
+            if !mutable && formal.mode is .Borrow && inner == x.ty && inner == formal.ty && !g.ir_is_copy(src, inner) {
+                return Some((base, r))
+            }
+        }
+    }
+    None
+}
+
+/// Whether local `k` is a scoped struct parameter, shared or `mut`, of
+/// its declared type. A `mut` parameter's `str` field is a borrowed leaf
+/// too: views_kept refuses any write or `mut` lend of it, so only reads
+/// remain.
+pub fn scoped_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> bool {
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern {
+        return false
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    const kind = (l.kind is .Param(.Borrow) && formal.mode is .Borrow) || (l.kind is .Param(.Mut) && formal.mode is .Mut)
+    kind && formal.ty == l.ty && str_scoped(g, src, formal.mode, l.ty)
+}
+
+/// A shared `ref T` lends the original place even when `T` is a copy.
+/// Forward a parameter through its grant, never through a local slot.
+fn ref_input(g: Globals, src: Sources, b: Body, mut cx: Cx, arg: CallArg, r: u32, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    const e = match arg {
+        .Borrow(e) => e,
+        _ => return Err("oc: a `ref` input not passed by borrow".to_string()),
+    }
+    ref x = b.exprs.get(e)
+    const (inner, mutable) = g.tables.refs[r as usize]
+    if mutable || !(x.ty == Ty.Ref(r)) {
+        return Err("oc: a mutable or mismatched `ref` argument".to_string())
+    }
+    const sh = shape(g, src, inner)?
+    match x.kind {
+        .AddrOf(p, false) => {
+            const element = is_indexed(b, p)
+            const (a, t) = if element { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+            if !(t == inner) {
+                return Err("oc: a `ref` argument of a different referent type".to_string())
+            }
+            hold_parent(mut cx, mut earlier, p, a)?
+            const actual = if element || collapsed(cx, p) { Tree.Int(()) } else { sh }
+            ps.push((Passing.ByBorrow, actual))
+            Ok(Pend.Lend(a, Mode.Shared))
+        },
+        .Local(u) => {
+            if ref_param(g, cx.i, b, u) is Some(t) && t == inner {
+                ps.push((Passing.ByBorrow, sh))
+                return Ok(Pend.Lend(Access.Via(u as usize, List.new()), Mode.Shared))
+            }
+            Err("oc: forwarding a local `ref` (not yet)".to_string())
+        },
+        _ => Err("oc: a computed `ref` argument (not yet)".to_string()),
+    }
+}
+
 /// One argument, evaluated now: a pending loan or move, or a finished
 /// argument. With the parameter it is passed as.
-pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     match a {
         .Mut(p, _) => {
             if is_indexed(b, p) {
@@ -293,11 +695,12 @@ pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps
                 return Ok(Pend.Lend(acc, Mode.Exclusive))
             }
             const (acc, ty) = place_access(g, src, b, cx, p)?
-            const s = shape(g, src, ty)?
+            // Part of a list's leaf through a `mut ref`: the leaf is lent.
+            const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
             ps.push((Passing.ByMut, s))
             Ok(Pend.Lend(acc, Mode.Exclusive))
         },
-        .Borrow(e) => lent(g, src, b, mut cx, e, mut ps),
+        .Borrow(e) => lent(g, src, b, mut cx, e, mut ps, mut earlier),
         .Take(e) => given(g, src, b, mut cx, e, mut ps),
         .MutView(_, _, _) => Err("oc: a mutable view argument (not yet)".to_string()),
     }
@@ -306,37 +709,167 @@ pub fn operand(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg, mut ps
 /// An argument lent to a borrow parameter. A non-copy place is lent at
 /// the call or held; a copy is taken now into a temporary, as is any
 /// computed value, and the temporary is lent.
-pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
-    if static_text(b, e) {
+pub fn lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    // A trimmed text lends what it trims, all of which the call may read.
+    lent_text(g, src, b, mut cx, untrimmed(b, e), mut ps, mut earlier)
+}
+
+fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    if static_arg(g, src, b, mut cx, e)? {
         return Ok(Pend.Static)
     }
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
     }
+    if is_slice(b, e) {
+        return slice_lent(g, src, b, mut cx, e, mut ps, mut earlier)
+    }
     if through_call(b, e) && !g.ir_is_copy(src, referent(g, b.exprs.get(e).ty)) {
         // Part of the view a call returns, lent through its loan, which
         // the call this argument is for ends.
         const (acc, ty) = view_part(g, src, b, mut cx, e)?
-        ps.push((Passing.ByBorrow, shape(g, src, ty)?))
+        const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
+        ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Ready(Arg.Lend(acc)))
     }
     if indexed_place(g, src, b, viewed(b, e)) {
         const p = place_in(b, viewed(b, e)).unwrap()
         const (acc, s) = element_lent(g, src, b, mut cx, p, true)?
+        hold_parent(mut cx, mut earlier, p, acc)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
     }
     if lent_place(g, src, b, e) {
         const p = place_in(b, viewed(b, e)).unwrap()
         const (acc, ty) = shared_access(g, src, b, mut cx, p)?
-        const s = shape(g, src, ty)?
+        // A binding that stands for an element, a grant alias, or a view
+        // declared as the leaf it lies in lends that whole shape.
+        const s = match grant_hold(cx, acc) {
+            Some(h) => grant_shape(cx, h),
+            None => if collapsed(cx, p) || leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? },
+        }
+        hold_parent(mut cx, mut earlier, p, acc)?
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Lend(acc, Mode.Shared))
     }
-    const t = evaluated(g, src, b, mut cx, e)?
-    const s = shape(g, src, b.exprs.get(e).ty)?
+    // A computed String lent as str is the owner, not a slot containing
+    // a view. Its evaluation runs now, under the earlier arguments' holds.
+    // A place has already been lent above: never move one to make a view.
+    const y = viewed(b, e)
+    if y.index() != e.index() && place_in(b, y) is Some(_) {
+        return Err("oc: a `String` place not lent as a view".to_string())
+    }
+    // A `str` a call returns: its loan is held until this call ends
+    // (finish), as a formatted operand's is (oc_format.text_part).
+    if returned_text(g, b, e) {
+        return held_text(g, src, b, mut cx, e, mut ps)
+    }
+    if lent_copy(g, src, b, cx, e, mut ps)? is Some(p) {
+        return Ok(p)
+    }
+    const t = evaluated(g, src, b, mut cx, y)?
+    const s = shape(g, src, b.exprs.get(y).ty)?
     ps.push((Passing.ByBorrow, s))
     Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// A `str` argument a call returns, held as a view until the call it is
+/// for ends.
+fn held_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    const rv = view_call(g, src, b, mut cx, e)?
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.View(h), rv))?
+    cx.open.push(h)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Ready(Arg.Held(h)))
+}
+
+/// Whether argument `e` is static text, which is owned by nothing and so
+/// left out of the graph: a literal; a choice among literals, whose
+/// condition or scrutinee (and guards) run now through the ordinary
+/// branch lowering, its value discarded; or a `ref(static) str` field,
+/// which E0611 keeps static, read where it is (as oc_pat.static_bound
+/// reads one) so a moved or unset owner is still caught.
+fn static_arg(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    if static_text(b, e) {
+        return Ok(true)
+    }
+    if literal_choice(b, e) {
+        deliver(g, src, b, mut cx, e, Dest.Discard)?
+        return Ok(true)
+    }
+    if !static_field(g, b, e) || !plain_place(g, src, b, e, true) {
+        return Ok(false)
+    }
+    const p = place_in(b, e).unwrap()
+    if collapsed(cx, p) {
+        return Ok(false)
+    }
+    const (acc, _) = shared_access(g, src, b, mut cx, p)?
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
+    Ok(true)
+}
+
+/// Whether `e` chooses among text literals: an `if` with an `else`, a
+/// `match` or a block, each result of which is a literal or such a choice
+/// and each block of which has no statements.
+fn literal_choice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, t, Some(els)) => literal_block(b, t) && literal_block(b, els),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !static_text(b, a.body) && !literal_choice(b, a.body) {
+                    return false
+                }
+            }
+            !arms.is_empty()
+        },
+        .Block(blk) => literal_block(b, blk),
+        _ => false,
+    }
+}
+
+fn literal_block(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    match bl.tail {
+        Some(y) => bl.stmts.is_empty() && (static_text(b, y) || literal_choice(b, y)),
+        None => false,
+    }
+}
+
+/// Whether `e` reads a `ref(static) str` field of a struct.
+fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Str) {
+        return false
+    }
+    match x.kind {
+        .Field(y, i) => match b.exprs.get(y).ty {
+            .Struct(s) => g.structs[s as usize].fields[i as usize].static_ref,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Integer leaves carry bits, not arithmetic semantics. Keep all 64
+/// bits even for unsigned literals outside the signed carrier's range.
+pub fn scalar_literal(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Value, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Int(w) && x.ty is .Int(_) {
+        return Ok(Value.Lit(Tree.Int(w.to_bits() as! i64)))
+    }
+    // A float is a scalar leaf whose value no ownership rule reads.
+    if x.kind is .Float(_) || x.kind is .FloatLit(_) {
+        return Ok(Value.Lit(Tree.Int(0)))
+    }
+    match literal_value(g, src, b, e)? {
+        Some(v) => Ok(Value.Lit(v)),
+        None => Err("oc: a literal".to_string()),
+    }
 }
 
 /// An argument given to a `take` parameter: a literal, a moved place, or
@@ -346,11 +879,7 @@ pub fn given(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     ps.push((Passing.ByTake, clone_ty(s)))
     ref x = b.exprs.get(e)
     if literal_arg(b, e) {
-        const v = literal_value(g, src, b, e)?
-        return match v {
-            Some(lit) => Ok(Pend.Ready(Arg.Give(Value.Lit(clone_value(lit))))),
-            None => Err("oc: a literal".to_string()),
-        }
+        return Ok(Pend.Ready(Arg.Give(scalar_literal(g, src, b, e)?)))
     }
     if x.kind is .Take(p) {
         const (acc, _) = place_access(g, src, b, cx, p)?
@@ -379,32 +908,57 @@ pub fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
     }
 }
 
-/// `e` evaluated now into a fresh temporary: a copy-type place copied
-/// leaf by leaf, anything else delivered.
+/// Whether `e` is a call whose resolved result is the `str` it returns.
+fn returned_text(g: Globals, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Call(f, _) {
+        const ret = g.sigs[f as usize].ret
+        return (x.ty is .Str && ret is .Str) || (x.ty is .Slice(_) && ret is .Slice(_))
+    }
+    false
+}
+
+/// `e` evaluated now into a fresh temporary: a copy-type place of
+/// integer leaves copied leaf by leaf, anything else delivered.
 pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
     ref x = b.exprs.get(e)
-    if x.ty is .Str || x.ty is .Ref(_) {
+    if x.ty is .Str || x.ty is .Ref(_) || x.ty is .Slice(_) {
         return Err("oc: a view computed into a temporary (not yet)".to_string())
     }
     const s = shape(g, src, x.ty)?
     const t = temp(mut cx, clone_ty(s))
-    if plain_place(g, src, b, e, true) {
-        const p = place_in(b, e).unwrap()
-        const (acc, _) = shared_access(g, src, b, mut cx, p)?
+    // A part of an element has no leaves of its own to copy from
+    // (oc_elem): it is read as a value below.
+    const direct = match place_in(b, e) {
+        Some(q) => !collapsed(cx, q),
+        None => false,
+    }
+    if direct && plain_place(g, src, b, e, true) {
         var paths = List[List[Field]].new()
         leaves(s, List[Field].new()[..], mut paths)
+        // A unit part is still a read of the place: it must hold a value
+        // the copy may read. Only integer leaves have a checked copy
+        // (`CopyInt`), so a value with a unit part is read whole below,
+        // by a stand-in that borrows all of it (oc_build.copied).
+        var unit = false
         for path in paths {
-            // A unit part is still a read of the place: it must hold a
-            // value the copy may read. Only integer leaves have a checked
-            // copy (`CopyInt`) so far.
             if get_fields_ty(s, path[..]) is Some(.Unit(_)) {
-                return Err("oc: a copy of a value with a unit part (not yet)".to_string())
+                unit = true
             }
-            const from = extend(acc, clone_path(path))
-            const into = extend(owner(t), clone_path(path))
-            add(mut cx, Op.Assign(Dest.Init(into), Rv.Use(Value.Copy(from))))?
         }
-        return Ok(t)
+        if !unit {
+            const p = place_in(b, e).unwrap()
+            const (acc, _) = shared_access(g, src, b, mut cx, p)?
+            // A view declared as one collapsed leaf has no parts: every
+            // field is a read of that leaf.
+            const whole = leafy(cx, acc)
+            for path in paths {
+                const from = if whole { clone_access(acc) } else { extend(acc, clone_path(path)) }
+                const into = extend(owner(t), clone_path(path))
+                add(mut cx, Op.Assign(Dest.Init(into), Rv.Use(Value.Copy(from))))?
+            }
+            return Ok(t)
+        }
     }
     deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
     Ok(t)

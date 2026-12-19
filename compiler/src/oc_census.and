@@ -1,0 +1,477 @@
+// The census of the ownership MIR pilot (`andlang oc-census`): what the
+// pilot makes of each function of a program, one tab-separated `CENSUS`
+// line each on stdout, then a line of totals. It only measures; nothing
+// it prints admits a program.
+//
+// Every function is built on its own. One the builder refuses keeps its
+// place in the graph as a stub with its true signature, so the functions
+// that call it are still checked against what it takes and returns. A
+// frame's check reads the nodes its rows are at and the descriptors of
+// what those call (og_evidence.frame_alone). So where every row is at one
+// of the function's own nodes, the verdict on its frame here is the one
+// it would get in the whole program, once the functions it calls are
+// built with these signatures. The emitter keeps every path inside its
+// function (oc_emit.emit_fn); the census does not rely on that, and
+// reports a frame whose rows leave its function as `escapes`:
+//
+//   valid     built, and the validator accepts its frame. The detail is
+//             `open` where that does not yet decide the function: some
+//             function it reaches, directly or not, is not valid, or it
+//             or one of those is an instance of a generic definition,
+//             which is not checked
+//   rejected  built, and the validator rejects its frame, at this offset
+//             from its first node
+//   budget    built, and its table outgrew the row budget before the
+//             validator could accept it: not decided
+//   escapes   built, but its frame's rows leave its own nodes, a defect
+//             of the lowering: not decided
+//   refused   not built: the first thing the builder does not lower yet
+//   unknown   built, but it calls a function whose signature has no
+//             shape yet, so its frame cannot be checked. None has been
+//             seen: so far a caller of such a function is refused itself
+//   generic   a generic definition, which the pilot does not check yet
+//             (its instances are functions of their own)
+//
+// The frame of the program's own call of `main` is not a function's and
+// is not counted. Exit status 0 means the census ran, whatever it found.
+
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Program, Descriptor, Access, Returns}
+import self.og_types.{signature}
+import self.og_trust.{library_closed, trusted_fns}
+import self.og_evidence.{Built, frame_alone}
+import self.oc_dump.{dump}
+import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, oc_included}
+
+/// What became of one function of the graph when it was built.
+enum Fate {
+    /// Built: the graph functions it calls, and where its nodes end.
+    Built(List[usize], usize),
+    /// Refused, for this reason; whether its signature has a shape.
+    Refused(String, bool),
+}
+
+/// The census's finding for one function of the graph.
+copy enum Found {
+    Valid,
+    /// Rejected at this node, with the function's first node.
+    Rejected(usize, usize),
+    Table,
+    Budget,
+    Escapes,
+    Refused,
+    Unknown(usize),
+}
+
+/// Prints the census of the program, or with `--function NAMES` only the
+/// graph of each named function: then only those are built, the rest
+/// standing in by their signatures, as a frame's check reads no more.
+pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String?, blockers: bool, shard: (usize, usize)?) -> Result[(), String] {
+    library_closed(g)?
+    const trusted = trusted_fns(g, src, bodies)
+    var index = List[usize?].new()
+    var order = List[usize].new()
+    var generic = 0
+    for i in 0..g.fns.len() {
+        if generic_definition(g, bodies, i) && function is None && first_shard(shard) {
+            line(g, src, "generic", i, "")
+            generic += 1
+        }
+        if oc_included(g, src, bodies, trusted[..], i) {
+            index.push(Some(order.len()))
+            order.push(i)
+        } else {
+            index.push(None)
+        }
+    }
+    var fates = List[Fate].new()
+    const p = built(g, src, bodies, take index, take trusted, order[..], function, shard, mut fates)
+    if function is Some(names) {
+        dumps(g, src, p, order[..], fates[..], names.as_str())
+        return Ok(())
+    }
+    if shard is Some((si, sn)) {
+        shard_report(g, src, bodies, p, order[..], fates[..], si, sn)
+        return Ok(())
+    }
+    var found = List[Found].new()
+    for k in 0..order.len() {
+        found.push(find(p, order[..], fates[..], k))
+    }
+    // An instance says nothing of the definition it was made from.
+    var settled = List[bool].new()
+    for k in 0..order.len() {
+        const unchecked = match g.fns[order[k]].inst {
+            Some(inst) => generic_definition(g, bodies, inst.0 as usize),
+            None => false,
+        }
+        settled.push(found[k] is .Valid && !unchecked)
+    }
+    const kept = settled.clone()
+    const closed = closure(fates[..], take settled)
+    report(g, src, order[..], fates[..], found[..], closed[..], generic)
+    if blockers {
+        blocked(g, src, order[..], fates[..], kept[..], closed[..])
+    }
+    Ok(())
+}
+
+/// `--blockers`: for each function not decided, the functions it reaches
+/// (itself included) that are not valid, when there are at most three:
+/// `BLOCKED`, its key, then theirs; `*` for more.
+fn blocked(g: Globals, src: Sources, order: [usize], fates: [Fate], settled: [bool], closed: [bool]) {
+    for k in 0..order.len() {
+        if !closed[k] {
+            var seen = List[bool].new()
+            for _ in 0..order.len() {
+                seen.push(false)
+            }
+            var stack = List[usize].new()
+            stack.push(k)
+            seen[k] = true
+            var found = List[usize].new()
+            while found.len() <= 3 && stack.pop() is Some(j) {
+                if !settled[j] {
+                    found.push(j)
+                }
+                ref f = fates[j]
+                if f is .Built(calls, _) {
+                    for c in calls {
+                        if !seen[c] {
+                            seen[c] = true
+                            stack.push(c)
+                        }
+                    }
+                }
+            }
+            var text = String.new()
+            if found.len() > 3 {
+                text.push_str("*")
+            } else {
+                for j in found {
+                    if !text.is_empty() {
+                        text.push_str(",")
+                    }
+                    text.push_str(g.clause_owner(src, order[j]).as_str())
+                }
+            }
+            println("BLOCKED\t{g.clause_owner(src, order[k])}\t{text}")
+        }
+    }
+}
+
+/// `--function NAMES`: the graph of each named function, with what became
+/// of it.
+fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], names: str) {
+    for k in 0..order.len() {
+        if named(g.clause_owner(src, order[k]).as_str(), names) {
+            const found = find(p, order, fates, k)
+            ref f = fates[k]
+            const (fate, end) = match f {
+                .Built(_, e) => (fate_text(found), e),
+                .Refused(why, _) => ("refused: {why}", p.functions[k].1),
+            }
+            const rejected = if found is .Rejected(pc, _) { Some(pc) } else { None }
+            dump(g, src, p, order[k], k, fate.as_str(), end, rejected)
+        }
+    }
+}
+
+/// `--shard K/N`: validate only `k % N == K` and print one `SHARD` line
+/// per function (status, index, detail, key, kind, unchecked, callee indices)
+/// so shards merge to the exact same census + closure + blockers.
+fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order: [usize], fates: [Fate], si: usize, sn: usize) {
+    for k in 0..order.len() {
+        if k % sn != si {
+            continue
+        }
+        const i = order[k]
+        const found = find(p, order, fates, k)
+        const (what, detail) = shard_fate(fates[..], k, found)
+        const unchecked = match g.fns[i].inst {
+            Some(inst) => generic_definition(g, bodies, inst.0 as usize),
+            None => false,
+        }
+        var cs = String.new()
+        ref f = fates[k]
+        if f is .Built(calls, _) {
+            for c in calls {
+                if !cs.is_empty() {
+                    cs.push_str(",")
+                }
+                cs.push_str("{c}".as_str())
+            }
+        }
+        const owner = field(g.clause_owner(src, i).as_str())
+        const det = field(detail.as_str())
+        const kind = if g.is_std(g.fns[i].decl.file) { "std {g.fn_kind(src, i)}" } else { g.fn_kind(src, i).to_string() }
+        const unc = if unchecked { "1" } else { "0" }
+        println("SHARD	{k}	{what}	{i}	{det}	{owner}	{kind}	{unc}	{cs}")
+    }
+}
+
+/// Whether this run prints the program-wide lines (generic definitions):
+/// a whole run, or the first shard, so merged shards print them once.
+fn first_shard(shard: (usize, usize)?) -> bool {
+    match shard {
+        Some((si, _)) => si == 0,
+        None => true,
+    }
+}
+
+fn shard_fate(fates: [Fate], k: usize, found: Found) -> (String, String) {
+    match found {
+        .Valid => ("valid".to_string(), String.new()),
+        .Rejected(pc, entry) => ("rejected".to_string(), if pc >= entry { "+{pc - entry}" } else { "node {pc}" }),
+        .Table => ("rejected".to_string(), "table".to_string()),
+        .Budget => ("budget".to_string(), String.new()),
+        .Escapes => ("escapes".to_string(), String.new()),
+        .Refused => {
+            ref f = fates[k]
+            match f {
+                .Refused(why, _) => ("refused".to_string(), why.clone()),
+                _ => ("refused".to_string(), String.new()),
+            }
+        },
+        .Unknown(j) => ("unknown".to_string(), "calls function {j}, whose signature has no shape"),
+    }
+}
+
+/// Whether census key `key` is one of the comma-separated `names`, whole
+/// or as its last part.
+fn named(key: str, names: str) -> bool {
+    for n in names.split(",") {
+        if key == n || key.ends_with(":{n}".as_str()) {
+            return true
+        }
+    }
+    false
+}
+
+/// A finding as the census line shows it.
+fn fate_text(f: Found) -> String {
+    match f {
+        .Valid => "valid".to_string(),
+        .Rejected(pc, entry) => if pc >= entry { "rejected +{pc - entry}" } else { "rejected node {pc}" },
+        .Table => "rejected table".to_string(),
+        .Budget => "budget".to_string(),
+        .Escapes => "escapes".to_string(),
+        .Refused => "refused".to_string(),
+        .Unknown(j) => "unknown: calls function {j}",
+    }
+}
+
+/// What the validator makes of graph function `k`.
+fn find(p: Program, order: [usize], fates: [Fate], k: usize) -> Found {
+    ref f = fates[k]
+    var end = 0
+    match f {
+        .Refused(_, _) => return Found.Refused,
+        .Built(calls, e) => {
+            end = e
+            for c in calls {
+                ref callee = fates[c]
+                if callee is .Refused(_, false) {
+                    return Found.Unknown(order[c])
+                }
+            }
+        },
+    }
+    const (how, ok, own) = frame_alone(p, k, end, 5000)
+    if !own {
+        return Found.Escapes
+    }
+    if ok {
+        return Found.Valid
+    }
+    match how {
+        .Rejected(pc) => Found.Rejected(pc, p.functions[k].1),
+        .Budget => Found.Budget,
+        // The table was built whole and the check still refused it.
+        .Done => Found.Table,
+    }
+}
+
+/// For each function, whether it and every function it reaches is
+/// `settled`: the largest such set, so functions that only call each
+/// other stay in.
+fn closure(fates: [Fate], take settled: List[bool]) -> List[bool] {
+    var closed = take settled
+    var changed = true
+    while changed {
+        changed = false
+        for k in 0..fates.len() {
+            if closed[k] {
+                ref f = fates[k]
+                if f is .Built(calls, _) {
+                    for c in calls {
+                        if !closed[c] {
+                            closed[k] = false
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    closed
+}
+
+/// One line for each function of the graph, then the totals.
+fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found], closed: [bool], generic: usize) {
+    var (valid, whole, rejected, budget, refused, unknown, escapes) = (0, 0, 0, 0, 0, 0, 0)
+    for k in 0..order.len() {
+        const i = order[k]
+        match found[k] {
+            .Valid => {
+                line(g, src, "valid", i, if closed[k] { "" } else { "open" })
+                valid += 1
+                if closed[k] {
+                    whole += 1
+                }
+            },
+            .Rejected(pc, entry) => {
+                // A node before the function's own would be a jump the
+                // builder left without a label: shown as it is.
+                const at = if pc >= entry { "+{pc - entry}" } else { "node {pc}" }
+                line(g, src, "rejected", i, at.as_str())
+                rejected += 1
+            },
+            .Table => {
+                line(g, src, "rejected", i, "table")
+                rejected += 1
+            },
+            .Budget => {
+                line(g, src, "budget", i, "")
+                budget += 1
+            },
+            .Escapes => {
+                line(g, src, "escapes", i, "")
+                escapes += 1
+            },
+            .Refused => {
+                ref f = fates[k]
+                if f is .Refused(why, _) {
+                    line(g, src, "refused", i, why.as_str())
+                }
+                refused += 1
+            },
+            .Unknown(j) => {
+                line(g, src, "unknown", i, "calls function {j}, whose signature has no shape".as_str())
+                unknown += 1
+            },
+        }
+    }
+    const n = order.len()
+    // Library functions in the graph (calling program code) are counted
+    // apart, so a program's own totals read the same as before.
+    const lib = library(g, order)
+    const libs = if lib == 0 { String.new() } else { "; library functions {lib}" }
+    println("oc-census: {n} functions: valid {valid} ({whole} with everything they reach valid), rejected {rejected}, budget {budget}, escapes {escapes}, refused {refused}, unknown {unknown}; generic definitions {generic}{libs}")
+}
+
+/// How many of the functions `order` the library declares.
+fn library(g: Globals, order: [usize]) -> usize {
+    var n = 0
+    for i in order {
+        if g.is_std(g.fns[i].decl.file) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The graph of the functions `order`, each built on its own (`fates`).
+/// Node 0 is where every stub enters; no frame checked here reaches it.
+fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate]) -> Program {
+    var cx = context(take index, take trusted)
+    var code = List[Node].new()
+    code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
+    var functions = List[(Descriptor, usize)].new()
+    var recv = List[(usize, Access, usize)].new()
+    var calls = List[usize].new()
+    const base = order.len()
+    for k in 0..order.len() {
+        const i = order[k]
+        if bodies[i] is Some(b) {
+            const asked = match only {
+                Some(names) => named(g.clause_owner(src, i).as_str(), names.as_str()),
+                None => match shard {
+                    Some((si, sn)) => k % sn == si,
+                    None => true,
+                },
+            }
+            if !asked {
+                stub(g, src, i, "not asked for".to_string(), mut functions, mut fates)
+                continue
+            }
+            const at = code.len()
+            const kept = recv.len()
+            var text = String.new()
+            cx.i = i
+            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut text, mut calls)
+            match take d {
+                Ok(pair) => {
+                    functions.push(take pair)
+                    var cs = List[usize].new()
+                    for c in calls {
+                        cs.push(c)
+                    }
+                    fates.push(Fate.Built(take cs, code.len()))
+                },
+                Err(why) => {
+                    // What it emitted before it was refused is dropped.
+                    code.truncate(at)
+                    recv.truncate(kept)
+                    stub(g, src, i, take why, mut functions, mut fates)
+                },
+            }
+        }
+    }
+    stand_ins(mut cx, mut functions, mut code)
+    const receive = receive_table(code.len(), take recv)
+    Program { functions, code, receive }
+}
+
+/// Function `i`, not built, standing in by its signature where it has one.
+fn stub(g: Globals, src: Sources, i: usize, take why: String, mut functions: List[(Descriptor, usize)], mut fates: List[Fate]) {
+    var s = signature(g, src, i)
+    match take s {
+        Ok(sig) => {
+            functions.push((take sig, 0))
+            fates.push(Fate.Refused(take why, true))
+        },
+        Err(_) => {
+            functions.push((Descriptor { params: List.new(), returns: Returns.Owned(Tree.Unit(())), locals: List.new() }, 0))
+            fates.push(Fate.Refused(take why, false))
+        },
+    }
+}
+
+/// One line of the census: the fate, the function's number, a detail,
+/// what the function is, and whether it is an instance.
+fn line(g: Globals, src: Sources, what: str, i: usize, detail: str) {
+    const owner = field(g.clause_owner(src, i).as_str())
+    const detail = field(detail)
+    // A library function is told apart from the program's own by its
+    // kind (`std instance`), so no row of the program's changes.
+    const kind = if g.is_std(g.fns[i].decl.file) { "std {g.fn_kind(src, i)}" } else { g.fn_kind(src, i).to_string() }
+    println("CENSUS\t{what}\t{i}\t{detail}\t{owner}\t{kind}")
+}
+
+/// `text` as one field of a line: a tab, a line break or a backslash in
+/// it (a file's name may hold any of them) is written as an escape.
+fn field(text: str) -> String {
+    var out = String.new()
+    for c in text.chars() {
+        match c {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            _ => out.push(c),
+        }
+    }
+    out
+}

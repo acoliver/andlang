@@ -23,6 +23,7 @@ import tempfile
 
 import check
 import suite
+import batch
 
 ROOT = check.FORMAL.parent
 MANIFEST = Path(__file__).with_name("ownership_mir_cases.json")
@@ -53,7 +54,26 @@ def generate(compiler, selected):
     require(hashlib.sha256(fixture.read_bytes()).hexdigest() == data["fixture_sha256"],
             "ownership MIR", "upstream fixture changed; review and update the case manifest")
     require(not set(selected) - data["cases"].keys(), "ownership MIR", "unknown case selection")
-    trial = [check.PRELUDE, "From Core0 Require OgRejected.\n"]
+    trial = [check.PRELUDE, """From Core0 Require OgRejected.
+Open Scope bool_scope.
+Definition only_at11 g own ph (evidence : list (list GraphIndex.row8)) fn pc :=
+  match nth_error (CallGraph.functions g) fn, nth_error evidence fn with
+  | Some (d,_), Some rows =>
+      let ok := GraphHandoff.node11_ok (GraphCallback.inst g own ph) d rows (GraphForward.give3_fn d) in
+      forallb (fun r => OgRejected.at_pc pc r || ok r) rows &&
+        existsb (fun r => OgRejected.at_pc pc r && negb (ok r)) rows
+  | _, _ => false
+  end.
+Definition only_at2_11 g own ph (evidence : list (list GraphIndex.row8)) fn pc1 pc2 :=
+  match nth_error (CallGraph.functions g) fn, nth_error evidence fn with
+  | Some (d,_), Some rows =>
+      let ok := GraphHandoff.node11_ok (GraphCallback.inst g own ph) d rows (GraphForward.give3_fn d) in
+      forallb (fun r => OgRejected.at_pc pc1 r || OgRejected.at_pc pc2 r || ok r) rows &&
+        existsb (fun r => OgRejected.at_pc pc1 r && negb (ok r)) rows &&
+        existsb (fun r => OgRejected.at_pc pc2 r && negb (ok r)) rows
+  | _,_ => false
+  end.
+"""]
     expected = {}
     locations = {}
     refused = 0
@@ -90,7 +110,7 @@ def generate(compiler, selected):
         compile_rocq(path)
         expected[name] = want
         trial.append(f"""From OwnershipMir Require {mod}.
-Definition {name} (_ : unit) := GraphApply.validate10 {mod}.g {mod}.ifc {mod}.own {mod}.ph {mod}.evidence 0 {mod}.start {mod}.main_rows {mod}.result {mod}.after.
+Definition {name} (_ : unit) := GraphHandoff.validate11 {mod}.g {mod}.ifc {mod}.own {mod}.ph {mod}.evidence 0 {mod}.start {mod}.main_rows {mod}.result {mod}.after.
 Example same_{case} : {name} tt = {want}.
 Proof. exact {mod}.verdict. Qed.
 """)
@@ -102,46 +122,78 @@ Proof. exact {mod}.verdict. Qed.
             if "node_contains" in entry:
                 require(entry["node_contains"] in node, case, node)
             args = f"{mod}.g {mod}.own {mod}.ph {mod}.evidence {fn}"
-            locations[name] = (case, fn, pc)
-            trial.append(f"""Example location_{case} : OgRejected.only_at {args} {pc} = true.
+            if "second_pc" in entry:
+                other = entry["second_pc"]
+                locations[name] = (case, fn, pc, other)
+                trial.append(f"""Example location_{case} : only_at2_11 {args} {pc} {other} = true.
 Proof. vm_compute. reflexivity. Qed.
-Example wrong_{case} : OgRejected.only_at {args} {pc+1} = false.
+Example wrong_{case} : only_at2_11 {args} {pc+1} {other} = false.
+Proof. vm_compute. reflexivity. Qed.
+Example wrong2_{case} : only_at2_11 {args} {pc} {other+1} = false.
+Proof. vm_compute. reflexivity. Qed.
+Example single1_{case} : only_at11 {args} {pc} = false.
+Proof. vm_compute. reflexivity. Qed.
+Example single2_{case} : only_at11 {args} {other} = false.
+Proof. vm_compute. reflexivity. Qed.
+""")
+            else:
+                locations[name] = (case, fn, pc)
+                trial.append(f"""Example location_{case} : only_at11 {args} {pc} = true.
+Proof. vm_compute. reflexivity. Qed.
+Example wrong_{case} : only_at11 {args} {pc+1} = false.
 Proof. vm_compute. reflexivity. Qed.
 """)
     trial.append('Extraction "trial.json" both lost ' + " ".join(expected) + ".\n")
     Path("Trial.v").write_text("".join(trial))
     compile_rocq("Trial.v")
-    print(f"Rocq checked {len(expected)} MIR graphs, {len(locations)} rejection locations; "
+    print(f"Rocq checked {len(expected)} MIR graphs, {sum(len(loc)-2 for loc in locations.values())} rejection locations; "
           f"{refused} unsupported exports (no graph)", flush=True)
     return expected, locations
 
 
-def replay(compiler, jobs, selected):
+def replay(compiler, jobs, selected, batch_size=0):
     expected, locations = generate(compiler, selected)
     if not expected:
         return
-    require(suite.render("trial.json", locations) == set(expected) | {"both", "lost"},
+    require(suite.render("trial.json", locations, current_locations=True) == set(expected) | {"both", "lost"},
             "ownership MIR", "unexpected extraction")
     require(Path("Engine.lean").read_bytes() == (check.LEAN / "Pilot/Validator.lean").read_bytes(),
             "ownership MIR", "validator differs from the previously checked validator")
     os.environ["LEAN_PATH"] = str(Path.cwd())
     subprocess.run(["lean", "-DwarningAsError=true", "-o", "Engine.olean", "Engine.lean"],
                    check=True, timeout=300)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        actual = dict(zip(expected, pool.map(partial(check.run, replay=True), expected, expected.values())))
+    if batch_size:
+        groups = [dict(list(expected.items())[i:i+batch_size]) for i in range(0, len(expected), batch_size)]
+        for i, group in enumerate(groups):
+            batch.replay("MirBatch" + str(i), group, locations)
+        actual = expected
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            actual = dict(zip(expected, pool.map(partial(check.run, replay=True), expected, expected.values())))
     require(actual == expected, "ownership MIR", "Lean verdict disagreement")
     print(f"Lean executed and kernel-replayed {len(expected)} MIR verdicts "
           f"({list(actual.values()).count('true')} accepted, {len(locations)} refused), "
-          f"including {len(locations)} rejection locations and adjacent-point controls", flush=True)
+          f"including {sum(len(loc)-2 for loc in locations.values())} rejection locations and adjacent-point controls", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--case", action="append", default=[], help="replay only these named cases")
+    parser.add_argument("--batch-size", type=int, default=0, help="kernel replay multiple graph modules together")
     args = parser.parse_args()
+    if args.batch_size < 0:
+        parser.error("batch size must be nonnegative")
     sys.setrecursionlimit(20000)
     compiler = Path(os.environ["ANDC"]).resolve(strict=True)
-    with tempfile.TemporaryDirectory() as work:
-        os.chdir(work)
-        replay(compiler, args.jobs, args.case)
+    # Bound each Rocq extraction too: one enormous JSON includes every
+    # constructor of every graph and can dominate the replay's memory.
+    selected = args.case or list(json.loads(MANIFEST.read_text())["cases"])
+    if len(selected) != len(set(selected)):
+        parser.error("duplicate case selection")
+    group_size = 3 * args.batch_size if args.batch_size else len(selected)
+    groups = [selected[i:i+group_size] for i in range(0, len(selected), group_size)]
+    for group in groups:
+        with tempfile.TemporaryDirectory() as work:
+            os.chdir(work)
+            replay(compiler, args.jobs, group, args.batch_size)

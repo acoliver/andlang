@@ -42,15 +42,13 @@ pub fn run(g: Globals, src: Sources, b: Body, mut cx: Cx, from: usize) -> Result
     Ok(())
 }
 
-/// A `break` or `continue` of the innermost loop would run the defers
-/// registered inside that loop; it is refused where there are any.
-pub fn leave_loop(cx: Cx) -> Result[(), String] {
-    var from = cx.defers.len()
-    while from > 0 && cx.defers[from - 1].1 == cx.loops.len() {
-        from -= 1
-    }
-    if from < cx.defers.len() {
-        return Err("oc: a `break` or `continue` past a `defer` (not yet)".to_string())
+/// No defer registered inside the target loop or a nested loop may
+/// be skipped. Loop depths start at one, as recorded by contents.
+pub fn leave_loop(cx: Cx, depth: usize) -> Result[(), String] {
+    for d in cx.defers {
+        if d.1 >= depth {
+            return Err("oc: a `break` or `continue` past a `defer` (not yet)".to_string())
+        }
     }
     Ok(())
 }

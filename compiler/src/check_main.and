@@ -27,8 +27,9 @@ import std.path
 import std.fs
 import self.og_lower.{lower_program}
 import self.oc_emit.{oc_program}
+import self.oc_census.{oc_census}
 import self.og_graph.{Request}
-import self.og_evidence.{evidence_each, first_failure, validate10}
+import self.og_evidence.{evidence_each, first_failure, validate11}
 import self.og_census.{frames}
 import self.og_rocq
 
@@ -74,7 +75,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
     var fixes = syntax_edits(o.fix && o.lib is None)
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, mut fixes) {
+    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], mut fixes) {
         Ok(s) => {
             var s = s
             s.library = o.lib is Some(_)
@@ -418,7 +419,7 @@ pub fn flow_command(o: Options) -> i32 {
 /// Runs `andlang og FILE`: the program's ownership graph, lowered from
 /// the checked bodies before move checking (og_lower), with the evidence
 /// tables the ported validator builds and its verdict, as a Rocq file
-/// asserting that `GraphApply.validate10` gives the same verdict
+/// asserting that `GraphHandoff.validate11` gives the same verdict
 /// (og_evidence, og_rocq). Exit status 3 names the first form the
 /// lowering does not handle yet. This is the graph's verdict only: the
 /// command does not run move checking, whose rules the graph does not
@@ -434,6 +435,16 @@ pub fn og_command(o: Options) -> i32 {
     const main = match elaborated(mut g, src, mut bodies, mut fns) {
         Ok(m) => m,
         Err(status) => return status,
+    }
+    // `oc-census` reports what the MIR pilot makes of each function.
+    if o.command == "oc-census" {
+        return match oc_census(g, src, bodies, o.function, o.blockers, o.shard) {
+            Ok(_) => 0,
+            Err(why) => {
+                eprintln("not yet ported: {why}")
+                3
+            },
+        }
     }
     // `og-census` lowers every function it can, standing in for the rest.
     const census = o.command == "og-census"
@@ -463,7 +474,7 @@ pub fn og_command(o: Options) -> i32 {
             if first_failure(built[..]) is Some(w) {
                 eprintln("ownership: {w}")
             }
-            print(og_rocq.oracle_file(l.program, req, ev, validate10(l.program, ev, req)))
+            print(og_rocq.oracle_file(l.program, req, ev, validate11(l.program, ev, req)))
             0
         },
         Err(why) => {

@@ -1,4 +1,4 @@
-"""Cross-check every generated validate10 call against its Rocq theorem."""
+"""Cross-check every generated validate11 call against its Rocq theorem."""
 import argparse
 import concurrent.futures
 import os
@@ -9,11 +9,12 @@ import sys
 import tempfile
 
 import suite
+import batch
 
 LEAN = Path(__file__).resolve().parents[1]
 FORMAL = LEAN.parent
 PRELUDE = """From Stdlib Require Import List Extraction.
-From Core0 Require GraphApply GraphJoin.
+From Core0 Require GraphApply GraphJoin GraphHandoff.
 Import ListNotations.
 Extraction Language JSON.
 Set Extraction Output Directory ".".
@@ -103,11 +104,11 @@ def generate():
         if not re.fullmatch("Og[A-Za-z0-9_]+", n) or "run" + n in expected:
             raise ValueError(n)
         verdict, = re.findall(
-            r"^  GraphApply\.validate10 g ifc own ph evidence 0 start main_rows result after = (true|false)\.$",
+            r"^  GraphHandoff\.validate11 g ifc own ph evidence 0 start main_rows result after = (true|false)\.$",
             code, re.M)
         expected["run" + n] = verdict
         source.append(f"""From Core0 Require {n}.
-Definition run{n} (_ : unit) := GraphApply.validate10 {n}.g {n}.ifc {n}.own {n}.ph {n}.evidence 0 {n}.start {n}.main_rows {n}.result {n}.after.
+Definition run{n} (_ : unit) := GraphHandoff.validate11 {n}.g {n}.ifc {n}.own {n}.ph {n}.evidence 0 {n}.start {n}.main_rows {n}.result {n}.after.
 Example same{n} : run{n} tt = {verdict}.
 Proof. exact {n}.verdict. Qed.
 """)
@@ -150,7 +151,7 @@ Proof. vm_compute. reflexivity. Qed.
     return expected
 
 
-def run(name, expected, *, replay=False):
+def run(name, expected, *, replay=False, verdict_only=False):
     if expected not in ("true", "false"):
         raise ValueError("not a Boolean verdict")
     # Kernel reduction is a separate check from the interpreter run.
@@ -163,13 +164,17 @@ def run(name, expected, *, replay=False):
     if replay or name in LOCATIONS or name in REPLAY_ACCEPTED:
         subprocess.run(["lean", "-j1", "-s65536", "-o", name + ".olean", name + ".lean"],
                        check=True, timeout=300)
-        extra = ["wrongPC2", "singlePC1", "singlePC2"] if len(LOCATIONS.get(name, ())) == 4 else []
+        extra = ["wrongPC2", "singlePC1", "singlePC2"] if "theorem wrongPC2 :" in Path(name + ".lean").read_text() else []
+        if expected == "false" and verdict_only:
+            if name in LOCATIONS or "theorem location :" in Path(name + ".lean").read_text():
+                raise ValueError("cannot skip a required rejection location")
+            extra = ["verdict-only"]
         subprocess.run(["lean", "--run", LEAN / "transfer/ReplayElement.lean", name, expected, *extra],
                        check=True, timeout=300)
     return proc.stdout.strip()
 
 
-def check(jobs):
+def check(jobs, batch_size=0):
     expected = generate()
     if suite.render("trial.json", LOCATIONS) != set(expected):
         raise ValueError("extracted graph set changed")
@@ -177,12 +182,23 @@ def check(jobs):
         raise ValueError("generated validator changed, inspect extraction and regenerate")
     os.environ["LEAN_PATH"] = str(Path.cwd())
     subprocess.run(["lean", "-DwarningAsError=true", "-o", "Engine.olean", "Engine.lean"], check=True)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        actual = dict(zip(expected, pool.map(run, expected, expected.values())))
+    if batch_size:
+        groups = [dict(list(expected.items())[i:i+batch_size]) for i in range(0, len(expected), batch_size)]
+        def verify(item):
+            i, group = item
+            batch.replay("OrdinaryBatch" + str(i), group, LOCATIONS)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            list(pool.map(verify, enumerate(groups)))
+        actual = expected
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            actual = dict(zip(expected, pool.map(
+                lambda pair: run(*pair, replay=True, verdict_only=pair[0] not in LOCATIONS),
+                expected.items())))
     if actual != expected:
         raise ValueError({k: (expected[k], v) for k, v in actual.items() if v != expected[k]})
     accepted = list(actual.values())[2:].count("true")
-    print(f"Lean proved and executed validate10 against {len(actual)-2} Rocq verdicts "
+    print(f"Lean proved and executed validate11 against {len(actual)-2} Rocq verdicts "
           f"({accepted} accepted, {len(actual)-2-accepted} refused) and both join controls")
     print(f"Checked {sum(len(v)-2 for v in LOCATIONS.values())} rejection locations across {len(LOCATIONS)} graphs and adjacent-PC controls in Lean and Rocq")
 
@@ -190,8 +206,11 @@ def check(jobs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=0, help="kernel replay multiple graph modules together")
     args = parser.parse_args()
+    if args.batch_size < 0:
+        parser.error("batch size must be nonnegative")
     sys.setrecursionlimit(20000)
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        check(args.jobs)
+        check(args.jobs, args.batch_size)

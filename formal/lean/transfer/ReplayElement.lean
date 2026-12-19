@@ -15,7 +15,11 @@ def main (args : List String) : IO Unit := do
     if let .axiomInfo _ := ci then throw (IO.userError s!"local axiom {name}")
     delta := delta.insert name ci
   let checked ← Lean.Environment.replay delta base
-  let roots := if expected == "false" then [`verdict, `location, `wrongPC] else [`verdict]
+  let verdictOnly := extra == ["verdict-only"]
+  if verdictOnly && candidate.contains `location then
+    throw (IO.userError "cannot skip a declared location control")
+  let roots := if expected == "false" && !verdictOnly then [`verdict, `location, `wrongPC] else [`verdict]
+  let extra := if verdictOnly then [] else extra
   for root in roots ++ extra.map String.toName do
     let some (.thmInfo _) := checked.find? root | throw (IO.userError s!"missing {root}")
     let state := ((CollectAxioms.collect root).run checked).run ({} : CollectAxioms.State)

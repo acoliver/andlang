@@ -1,0 +1,285 @@
+// Fixed scoped values in the MIR lowering (oc_build): a value of a scoped
+// type, such as `(str, str)` or `[Arg]?`, every view of which is fixed for
+// the whole function. A view is fixed when it is static text, which is
+// never freed, or a view a shared parameter holds or is, which nothing in
+// the function can write: the og_scoped premise for the `str` fields of a
+// shared scoped parameter, applied to tuples and enums. Such a value is
+// built into a temporary of integer leaves with no loans
+// (og_types.fixed_shape). A view of a local is never fixed: the local
+// can change or die while the view is held.
+import self.body.{Body}
+import self.ir.{Expr, Block, CallArg}
+import self.globals.{Globals, Sources, SigParam}
+import self.og_graph.{Tree, Access, Mode, Passing}
+import self.og_types.{fixed_shape, fixed_scoped, scoped_kind}
+import self.og_facts.{clone_ty}
+import self.og_values.{default_value}
+import self.oc_mir.{Value, Arg, Rv, Dest, Op}
+import self.oc_build.{Cx, add, temp, owner, deliver}
+import self.oc_args.{Pend, pure, literal_arg}
+import self.oc_view.{Origin, frozen_field}
+import self.oc_match.{shared_access}
+import self.core_place.{place_in}
+
+/// Whether every view in the value of `e` is fixed: a text literal, a
+/// shared parameter of a view or fixed type, a tuple or variant of fixed
+/// views and pure non-scoped parts, or an `if` or `match` on a pure
+/// condition each result of which is fixed.
+pub fn fixed_view(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    fixed(g, src, b, cx, e, false)
+}
+
+/// `fixed_view`; in a result of a choice (`chosen`), whose parts the
+/// temporary reads before the branch that takes them, a non-scoped part
+/// must read no pattern binding.
+fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Str(_) => true,
+        .Local(u) => fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty,
+        .Tuple(es) => {
+            for y in es {
+                if !fixed_part(g, src, b, cx, y, chosen) {
+                    return false
+                }
+            }
+            true
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                if !fixed_part(g, src, b, cx, f.1, chosen) {
+                    return false
+                }
+            }
+            true
+        },
+        .If(c, t, Some(els)) => pure(g, src, b, c) && fixed_block(g, src, b, cx, t) && fixed_block(g, src, b, cx, els),
+        .Match(s, arms, _) => {
+            if arms.is_empty() || !pure(g, src, b, s) {
+                return false
+            }
+            for a in arms {
+                if a.guard is Some(_) || !fixed(g, src, b, cx, a.body, true) {
+                    return false
+                }
+            }
+            true
+        },
+        .Block(blk) => fixed_block(g, src, b, cx, blk),
+        // A slice of the text a `str` field of a `mut` parameter views
+        // (oc_view.frozen_slice): that text stays fixed for the call.
+        .Slice(base, lo, hi, _) => frozen_field(g, src, b, cx, base) && fixed_bound(g, src, b, lo) && fixed_bound(g, src, b, hi),
+        _ => false,
+    }
+}
+
+fn fixed_bound(g: Globals, src: Sources, b: Body, e: Id[Expr]?) -> bool {
+    match e {
+        Some(y) => pure(g, src, b, y) && unbound(b, y),
+        None => true,
+    }
+}
+
+/// Whether pure `e` reads no pattern binding: the temporary reads it
+/// now, on every path, where a binding of a choice is not yet set.
+fn unbound(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => !b.locals[u as usize].pattern,
+        .Field(y, _) | .Unary(_, y) | .Convert(_, y) => unbound(b, y),
+        .Binary(_, l, r) => unbound(b, l) && unbound(b, r),
+        .Int(_) | .Bool(_) => true,
+        _ => false,
+    }
+}
+
+fn fixed_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
+    if fixed(g, src, b, cx, e, chosen) {
+        return true
+    }
+    !scoped_kind(g, src, b.exprs.get(e).ty) && (literal_arg(b, e) || (pure(g, src, b, e) && (!chosen || unbound(b, e))))
+}
+
+fn fixed_block(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    match bl.tail {
+        Some(y) => bl.stmts.is_empty() && fixed(g, src, b, cx, y, true),
+        None => false,
+    }
+}
+
+/// Local `k` if it is a shared parameter of its declared type whose views
+/// are fixed: a `str` or slice, a fixed tuple or enum, or no view at all.
+fn fixed_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> usize? {
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return None
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    if !(l.kind is .Param(.Borrow) && formal.mode is .Borrow && formal.ty == l.ty) {
+        return None
+    }
+    const t = l.ty
+    if t is .Str || t is .Slice(_) || fixed_scoped(g, src, formal.mode, t) || !scoped_kind(g, src, t) {
+        return Some(k)
+    }
+    None
+}
+
+/// Fixed value `e` built into a fresh temporary: the condition of its
+/// choice runs now (a pure read), then the temporary is set whole to a
+/// literal of its integer leaves, which holds no loan.
+pub fn fixed_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
+    const sh = fixed_shape(g, src, b.exprs.get(e).ty)?
+    reads(g, src, b, mut cx, e)?
+    const t = temp(mut cx, clone_ty(sh))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    var os = List[Origin].new()
+    if view_origins(g, src, b, mut cx, e, mut os)? {
+        cx.text_temps.push((t, os))
+    }
+    Ok(t)
+}
+
+/// Collects into `os` the origin of every scoped leaf of fixed value `e`
+/// if each is a text literal or a frozen slice, so a `str` part of its
+/// temporary names text of those origins (oc_match.bind_part).
+fn view_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut os: List[Origin]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Str(_) => {
+            os.push(Origin.Text)
+            Ok(true)
+        },
+        .Slice(base, _, _, _) => {
+            const (a, _) = shared_access(g, src, b, mut cx, place_in(b, base).unwrap())?
+            os.push(Origin.Param(a))
+            Ok(true)
+        },
+        .Tuple(es) => {
+            for y in es {
+                if scoped_kind(g, src, b.exprs.get(y).ty) && !view_origins(g, src, b, mut cx, y, mut os)? {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                if scoped_kind(g, src, b.exprs.get(f.1).ty) && !view_origins(g, src, b, mut cx, f.1, mut os)? {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        .If(_, t, Some(els)) => Ok(tail_origins(g, src, b, mut cx, t, mut os)? && tail_origins(g, src, b, mut cx, els, mut os)?),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !view_origins(g, src, b, mut cx, a.body, mut os)? {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        .Block(blk) => tail_origins(g, src, b, mut cx, blk, mut os),
+        _ => Ok(false),
+    }
+}
+
+fn tail_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mut os: List[Origin]) -> Result[bool, String] {
+    match b.blocks.get(blk).tail {
+        Some(y) => view_origins(g, src, b, mut cx, y, mut os),
+        None => Ok(false),
+    }
+}
+
+/// The reads a fixed value makes, run now: each condition of a choice
+/// and each non-scoped part, so an unset or moved place is still caught.
+fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        // Every condition and scrutinee in the choice, nested ones too, is
+        // read now: reading one a path would not reach over-approximates.
+        .If(c, t, els) => {
+            deliver(g, src, b, mut cx, c, Dest.Discard)?
+            tail_reads(g, src, b, mut cx, t)?
+            match els {
+                Some(blk) => tail_reads(g, src, b, mut cx, blk),
+                None => Ok(()),
+            }
+        },
+        .Match(s, arms, _) => {
+            deliver(g, src, b, mut cx, s, Dest.Discard)?
+            for a in arms {
+                reads(g, src, b, mut cx, a.body)?
+            }
+            Ok(())
+        },
+        .Block(blk) => tail_reads(g, src, b, mut cx, blk),
+        .Slice(_, lo, hi, _) => {
+            bound_reads(g, src, b, mut cx, lo)?
+            bound_reads(g, src, b, mut cx, hi)
+        },
+        .Tuple(es) => {
+            for y in es {
+                part_reads(g, src, b, mut cx, y)?
+            }
+            Ok(())
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                part_reads(g, src, b, mut cx, f.1)?
+            }
+            Ok(())
+        },
+        _ => Ok(()),
+    }
+}
+
+fn tail_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block]) -> Result[(), String] {
+    match b.blocks.get(blk).tail {
+        Some(y) => reads(g, src, b, mut cx, y),
+        None => Ok(()),
+    }
+}
+
+fn bound_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]?) -> Result[(), String] {
+    match e {
+        Some(y) => deliver(g, src, b, mut cx, y, Dest.Discard),
+        None => Ok(()),
+    }
+}
+
+fn part_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[(), String] {
+    if scoped_kind(g, src, b.exprs.get(y).ty) {
+        return reads(g, src, b, mut cx, y)
+    }
+    deliver(g, src, b, mut cx, y, Dest.Discard)
+}
+
+/// A fixed argument `e` lent to a fixed shared parameter
+/// (og_types.fixed_scoped): a forwarded parameter of that type through
+/// its grant, anything else through a fixed temporary.
+pub fn fixed_arg(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref x = b.exprs.get(e)
+    ps.push((Passing.ByBorrow, fixed_shape(g, src, x.ty)?))
+    if x.kind is .Local(u) && fixed_scoped(g, src, .Borrow, x.ty) {
+        if fixed_param(g, src, b, cx, u as usize) is Some(k) {
+            return Ok(Pend.Lend(Access.Via(k, List.new()), Mode.Shared))
+        }
+    }
+    const t = fixed_temp(g, src, b, mut cx, e)?
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// The argument expression of `a` if it is fixed and lent to a fixed
+/// shared parameter `formal`.
+pub fn fixed_lent(g: Globals, src: Sources, b: Body, cx: Cx, formal: SigParam, a: CallArg) -> Id[Expr]? {
+    if !fixed_scoped(g, src, formal.mode, formal.ty) {
+        return None
+    }
+    match a {
+        .Borrow(e) => if fixed_view(g, src, b, cx, e) { Some(e) } else { None },
+        _ => None,
+    }
+}

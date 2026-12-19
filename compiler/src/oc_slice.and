@@ -1,0 +1,199 @@
+// Slices in the ownership MIR (oc_build). A slice `[T]` is a view, as a
+// `str` is (oc_view): a slice local is a name, never stored, and a slice
+// parameter is a part the caller lent shared. The graph keeps a list, an
+// array or text as one leaf, so a slice of any range of one is that leaf:
+// `xs[lo..hi]` lends its whole base, and an element of a slice is read
+// through what the slice views (oc_index, oc_each).
+//
+// The base is borrowed before its bounds are computed ([expr.order]:
+// operands run left to right), and stays borrowed while the view is used.
+// So a bound that is not a literal runs while the base is held shared: it
+// may read the base (`xs[1..xs.len()]`) and may not write or move it. The
+// source checkers allow both. A bound that writes the base is harmless
+// as the compilers order it today, and one that moves the base leaves a
+// view of freed storage (#217); the MIR rejects each.
+
+import self.ir.{Expr, ExprKind}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Access, Mode, Passing}
+import self.og_types.{shape}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Arg, Dest}
+import self.oc_build.{Cx, deliver, temp, owner}
+import self.oc_args.{Pend, hold_operand, hold_parent, evaluated, viewed, static_text}
+import self.oc_view.{Origin, names, touch, lend}
+import self.oc_index.{is_indexed, literal_indices, indexed}
+import self.oc_match.{shared_access}
+
+/// Whether a range of a place of type `t` can be viewed: text, a list or
+/// an array, or the slice of one.
+pub fn sliceable(g: Globals, t: Ty) -> bool {
+    t is .String || t is .Slice(_) || t is .Array(_) || g.list_elem(t) is Some(_)
+}
+
+/// Whether a range of what access `a` reaches, of type `t`, is a view of
+/// one leaf: text, a list or an array, or the slice of one, or a `str`
+/// part reached through a parameter's grant, which the graph keeps as a
+/// leaf (og_types part_shape). A `str` an owner holds is not a place of
+/// the graph.
+pub fn viewable(g: Globals, src: Sources, a: Access, t: Ty) -> Result[bool, String] {
+    if t is .Str {
+        return Ok(a is .Via(_, _))
+    }
+    Ok(sliceable(g, t) && leaf_shape(g, src, t)? is .Int(_))
+}
+
+/// The shape of what a loop or an index reads the elements of: a slice
+/// is the leaf it views.
+pub fn leaf_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    if t is .Slice(_) {
+        return Ok(Tree.Int(()))
+    }
+    shape(g, src, t)
+}
+
+/// The base and bounds of slice expression `e`.
+fn parts(b: Body, e: Id[Expr]) -> (Id[Expr], Id[Expr]?, Id[Expr]?)? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Slice(base, lo, hi, _) => Some((base, lo, hi)),
+        _ => None,
+    }
+}
+
+pub fn is_slice(b: Body, e: Id[Expr]) -> bool {
+    parts(b, e) is Some(_)
+}
+
+/// Whether a bound computes nothing: absent, or an integer literal.
+fn literal(b: Body, bound: Id[Expr]?) -> bool {
+    match bound {
+        Some(x) => {
+            ref y = b.exprs.get(x)
+            y.kind is .Int(_)
+        },
+        None => true,
+    }
+}
+
+/// Whether evaluating slice `e` does nothing before its view is used:
+/// its bounds are literals and its base is a place no index computes.
+pub fn slice_inert(b: Body, e: Id[Expr]) -> bool {
+    const (base, lo, hi) = match parts(b, e) {
+        Some(p) => p,
+        None => return false,
+    }
+    if !literal(b, lo) || !literal(b, hi) {
+        return false
+    }
+    match place_in(b, base) {
+        Some(p) => literal_indices(b, p),
+        None => false,
+    }
+}
+
+/// Slice `e` lent to a call: its base is lent, pending as a lent place
+/// is where the bounds are literals, else held shared from now while
+/// each bound is computed, until the call ends.
+pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    const (base, lo, hi) = match parts(b, e) {
+        Some(p) => p,
+        None => return Err("oc: a slice".to_string()),
+    }
+    var pend = based(g, src, b, mut cx, base, mut ps, mut earlier)?
+    if literal(b, lo) && literal(b, hi) {
+        return Ok(take pend)
+    }
+    var held = match take pend {
+        .Lend(a, _) => {
+            const h = hold_operand(mut cx, mut earlier, take a)?
+            Pend.Ready(Arg.Held(h))
+        },
+        other => other,
+    }
+    bounds(g, src, b, mut cx, lo, hi)?
+    Ok(take held)
+}
+
+/// The caller already protects the base. Bounds have effects even when
+/// the graph needs only the leaf, not the selected range.
+pub fn bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    bound(g, src, b, mut cx, lo)?
+    bound(g, src, b, mut cx, hi)
+}
+
+fn bound(g: Globals, src: Sources, b: Body, mut cx: Cx, limit: Id[Expr]?) -> Result[(), String] {
+    if limit is Some(x) && !literal(b, limit) {
+        const t = temp(mut cx, Tree.Int(()))
+        deliver(g, src, b, mut cx, x, Dest.Init(owner(t)))?
+    }
+    Ok(())
+}
+
+/// The base of a slice, lent: a view name lends what it views, and a
+/// place lends the leaf it is or is an element of.
+fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    if names(b, base) is Some(u) {
+        return lend(g, src, b, mut cx, u, mut ps)
+    }
+    if is_slice(b, base) {
+        // The inner bounds run first. Pass on the same loan, not a
+        // second argument or a copy of what the inner slice views.
+        return slice_lent(g, src, b, mut cx, base, mut ps, mut earlier)
+    }
+    if static_text(b, base) {
+        return Ok(Pend.Static)
+    }
+    // `as_str()` exposes the String's storage. An indexed String still
+    // borrows its list, including while the bounds are computed.
+    const y = viewed(b, base)
+    const p = match place_in(b, y) {
+        Some(p) => p,
+        None => return computed(g, src, b, mut cx, y, mut ps),
+    }
+    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    if !viewable(g, src, a, t)? {
+        return Err("oc: a slice of this kind of value (not yet)".to_string())
+    }
+    hold_parent(mut cx, mut earlier, p, a)?
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Lend(a, Mode.Shared))
+}
+
+/// A fresh owner, evaluated once before the bounds. Never manufacture
+/// an owner from a returned view or a projection through one.
+fn computed(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref x = b.exprs.get(y)
+    if x.kind is .Array(_) {
+        const t = evaluated(g, src, b, mut cx, y)?
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(owner(t), Mode.Shared))
+    }
+    if x.kind is .Call(f, _) && g.sigs[f as usize].ret == x.ty {
+        if x.ty is .String || g.list_elem(x.ty) is Some(_) {
+            const t = evaluated(g, src, b, mut cx, y)?
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            return Ok(Pend.Lend(owner(t), Mode.Shared))
+        }
+    }
+    Err("oc: a slice of a computed value (not yet)".to_string())
+}
+
+/// What slice name `u` views, read now, with the slice's type: where an
+/// element of the slice is read, it is read from there.
+pub fn slice_access(b: Body, mut cx: Cx, u: u32) -> Result[(Access, Ty), String] {
+    if cx.dynamic[u as usize] {
+        return Err("oc: an element of a `var` slice (not yet)".to_string())
+    }
+    touch(b, mut cx, u)?
+    if cx.origins[u as usize].len() != 1 {
+        return Err("oc: an element of a slice of more than one place (not yet)".to_string())
+    }
+    match cx.origins[u as usize][0] {
+        .Param(a) | .Place(a) => Ok((clone_access(a), b.locals[u as usize].ty)),
+        _ => Err("oc: an element of a slice a call returned (not yet)".to_string()),
+    }
+}

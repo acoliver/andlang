@@ -20,7 +20,14 @@ Inductive result_at (P : facts) (s : saved) (tail : list saved) : pred :=
     returns (signature s) = View m t o -> destination s = BindView q ->
     Core1Typing.selector (parameters (signature s)) m t o n fs ->
     return_scope (current (caller s)) (grants s) (parameters (signature s)) m o n fs = Some c ->
-    result_at P s tail (State (open_region (caller s) Exit.Block c) tail (At q)) P.
+    result_at P s tail (State (open_region (caller s) Exit.Block c) tail (At q)) P
+| ByScoped : forall t o n ns u v x q c,
+    returns (signature s) = Scoped t o -> destination s = BindScoped (Store (Owner (x,[])) q) ->
+    shape v = t -> origin_indices (parameters (signature s)) o = n :: ns ->
+    Core1Typing.selector (parameters (signature s)) Shared u o n [] ->
+    return_scope (current (caller s)) (grants s) (parameters (signature s)) Shared o n [] = Some c ->
+    result_at P s tail (State (bind_block (caller s) c x) tail
+      (Install (Owner (x,[])) v [] (Restore (seal (local (layout_of (caller s)) (x,[])) c) q))) P.
 Definition sub (A B : pred) := forall k F, A k F -> B k F.
 Definition root : pred := fun _ _ => False.
 
@@ -29,6 +36,8 @@ Definition root : pred := fun _ _ => False.
 Definition compatible (P : facts) (s : saved) :=
   match returns (signature s) with
   | Owned _ => True
+  | Scoped _ _ => (exists x q, destination s = BindScoped (Store (Owner (x,[])) q)) /\
+      Core2Typing.inputs_ok P (current (caller s)) (signature s) (grants s)
   | View _ _ _ => (exists q, destination s = BindView q) /\
       Core2Typing.inputs_ok P (current (caller s)) (signature s) (grants s)
   end.

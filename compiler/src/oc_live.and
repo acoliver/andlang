@@ -6,7 +6,7 @@
 // no path bound is harmless (the graph forgets it again), and a name kept
 // longer than it is live only rejects more.
 
-import self.oc_mir.{Op, Dest}
+import self.oc_mir.{Op, Dest, Region}
 
 /// One operation's part in the analysis: its successors, the names it
 /// reads and the name it binds.
@@ -65,12 +65,149 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
     out
 }
 
+/// Region stacks are persistent: zero is the function block and i+1 is
+/// the region opened at i. Its parent is the stack reaching i. Requiring
+/// identical tops at joins thus checks the entire stack, not just depth.
+/// The grant at each operation must also agree with linear emission.
+pub fn flow_ok(ops: [Op]) -> bool {
+    var at = List[usize?].new()
+    var seen = List[usize?].new()
+    var grants = List[usize].new()
+    if !linear(ops, mut at, mut grants) {
+        return false
+    }
+    for _ in 0..ops.len() {
+        seen.push(None)
+    }
+    var todo = List[(usize, usize)].new()
+    todo.push((0, 0))
+    while !todo.is_empty() {
+        const (i, top) = todo.remove(todo.len() - 1)
+        if i >= ops.len() {
+            return false
+        }
+        if seen[i] is Some(old) {
+            if old != top {
+                return false
+            }
+            continue
+        }
+        seen[i] = Some(top)
+        const loan = if top == 0 || child(ops[top - 1]) { top } else { grants[top - 1] }
+        if grants[i] != loan || !edges(ops, at[..], seen[..], i, top, mut todo) {
+            return false
+        }
+    }
+    true
+}
+
+/// The grant at each operation in linear order, and where each label
+/// is. An edge's exits end with it, and the loans an arm left end with
+/// its join (oc_emit restores the stack).
+fn linear(ops: [Op], mut at: List[usize?], mut grants: List[usize]) -> bool {
+    var grant = 0
+    var saved: usize? = None
+    var left = List[usize].new()
+    for i in 0..ops.len() {
+        grants.push(grant)
+        if ops[i] is .Label(l) {
+            while at.len() <= l {
+                at.push(None)
+            }
+            if at[l] is Some(_) {
+                return false
+            }
+            at[l] = Some(i)
+        }
+        if child(ops[i]) {
+            grant = i + 1
+        } else if ops[i] is .Release(_) || ops[i] is .Exit(_) || ops[i] is .Leave(_) {
+            if grant == 0 {
+                return false
+            }
+            if ops[i] is .Exit(_) && saved is None {
+                saved = Some(grant)
+            }
+            if ops[i] is .Leave(_) && !(i > 0 && ops[i - 1] is .Leave(_)) {
+                left.push(grant)
+            }
+            grant = grants[grant - 1]
+        } else if ends_edge(ops[i]) && saved is Some(s) {
+            grant = s
+            saved = None
+        } else if ops[i] is .Join(_) && !left.is_empty() {
+            grant = left.remove(left.len() - 1)
+        }
+    }
+    true
+}
+
+fn child(op: Op) -> bool {
+    op is .Hold(_, _, _, _) || op is .Assign(.View(_), _) || op is .Assign(.Bind(_, _), _) || op is .Open(.Shared(_, _))
+}
+
+/// Fall leaves a block or iteration, never the surrounding child. A
+/// return has no successor: the graph unwinds all intervening regions.
+fn edges(ops: [Op], at: [usize?], seen: [usize?], i: usize, top: usize, mut todo: List[(usize, usize)]) -> bool {
+    ref op = ops[i]
+    if child(op) || op is .Open(_) {
+        todo.push((i + 1, i + 1))
+        return true
+    }
+    match op {
+        .Fall(l) | .Join(l) => return top != 0 && !child(ops[top - 1]) && target(at, l, seen[top - 1].unwrap(), mut todo),
+        .Release(_) | .Exit(_) | .Leave(_) => {
+            if top == 0 || !child(ops[top - 1]) {
+                return false
+            }
+            todo.push((i + 1, seen[top - 1].unwrap()))
+        },
+        .Again(l) | .Break(l) => {
+            var t = top
+            // Unwinding restores lexical children and ends returned-view
+            // loans inside the loop (og_check unw8 pops child levels),
+            // but may not skip an operand hold.
+            while t != 0 && (ops[t - 1] is .Open(.Block) || ops[t - 1] is .Open(.Shared(_, _)) || ops[t - 1] is .Assign(.View(_), _)) {
+                t = seen[t - 1].unwrap()
+            }
+            return t != 0 && ops[t - 1] is .Open(.Loop(_, _)) && target(at, l, seen[t - 1].unwrap(), mut todo)
+        },
+        .Branch(_, y, n) => return target(at, y, top, mut todo) && target(at, n, top, mut todo),
+        .Assign(.Return, _) | .ReturnView(_, _) | .Stop => {},
+        _ => {
+            // A child must have no retirement jobs at EndChild.
+            if op is .Declare(_) && top != 0 && child(ops[top - 1]) {
+                return false
+            }
+            todo.push((i + 1, top))
+        },
+    }
+    true
+}
+
+fn target(at: [usize?], l: usize, top: usize, mut todo: List[(usize, usize)]) -> bool {
+    if l < at.len() && at[l] is Some(i) {
+        todo.push((i, top))
+        return true
+    }
+    false
+}
+
+/// Whether `op` ends a path's edge: nothing after it in order follows it.
+pub fn ends_edge(op: Op) -> bool {
+    match op {
+        .Again(_) | .Break(_) | .ReturnView(_, _) | .Stop => true,
+        .Assign(d, _) => d is .Return,
+        _ => false,
+    }
+}
+
 /// Whether `op` transfers control other than to the next operation.
 fn is_jump(op: Op) -> bool {
     match op {
-        .Fall(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
+        .Fall(_) | .Join(_) | .Branch(_, _, _) | .Again(_) | .Break(_) => true,
         .Assign(d, _) => d is .Return,
-        .ReturnView(_, _) => true,
+        .ReturnView(_, _) | .Stop => true,
         _ => false,
     }
 }
@@ -91,7 +228,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
         var uses = List[usize].new()
         var def: usize? = None
         match ops[i] {
-            .Fall(l) | .Again(l) | .Break(l) => succs.push(at[l]),
+            .Fall(l) | .Join(l) | .Again(l) | .Break(l) => succs.push(at[l]),
             .Branch(_, y, n) => {
                 succs.push(at[y])
                 succs.push(at[n])
@@ -99,7 +236,7 @@ fn analyse(ops: List[Op]) -> List[Step] {
             .Assign(d, _) => if !(d is .Return) && i + 1 < ops.len() {
                 succs.push(i + 1)
             },
-            .ReturnView(_, _) => {},
+            .ReturnView(_, _) | .Stop => {},
             .Watch(n, _) | .WatchMut(n, _) => {
                 def = Some(n)
                 succs.push(i + 1)

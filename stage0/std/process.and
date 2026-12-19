@@ -6,7 +6,7 @@ import std.io.{Error}
 
 extern "C" {
     fn and_rt_process_id() -> u32
-    fn and_rt_command_spawn(
+    fn and_rt_command_spawn_ex(
         program: *u8,
         program_length: usize,
         args: *String,
@@ -14,9 +14,13 @@ extern "C" {
         err_path: *u8,
         err_length: usize,
         pid: *mut i64,
+        cwd: *u8,
+        cwd_length: usize,
+        env: *String,
+        env_count: usize,
     ) -> i32
     fn and_rt_command_wait(pid: i64, status: *mut i32) -> i32
-    fn and_rt_command_run(
+    fn and_rt_command_run_ex(
         program: *u8,
         program_length: usize,
         args: *String,
@@ -25,6 +29,10 @@ extern "C" {
         stdout: *mut String,
         stderr: *mut String,
         status: *mut i32,
+        cwd: *u8,
+        cwd_length: usize,
+        env: *String,
+        env_count: usize,
     ) -> i32
 }
 
@@ -43,6 +51,12 @@ pub struct Command {
     /// The file its stderr goes to when it is spawned, if not this
     /// process's.
     stderr_file: String?,
+    /// The directory its `cwd` sets, if any; this process's otherwise.
+    cwd: String?,
+    /// The environment its `env` sets, as "NAME=value" strings, in the
+    /// order given; this process's environment otherwise.
+    env: List[String],
+    invalid_name: bool,
 }
 
 /// A program started with `Command.spawn`, running until `wait`.
@@ -85,7 +99,7 @@ impl Display for ExitStatus {
 
 impl Command {
     pub fn new(program: str) -> Command {
-        Command { program: program.to_string(), args: List.new(), stderr_file: None }
+        Command { program: program.to_string(), args: List.new(), stderr_file: None, cwd: None, env: List.new(), invalid_name: false }
     }
 
     /// Adds an argument: `Command.new("cc").arg("-c").arg(path)`.
@@ -96,23 +110,72 @@ impl Command {
     }
 
     /// Sends the program's stderr to the file at `path` (created, or
-    /// truncated) when it is spawned.
+    /// truncated) when it is spawned. A relative `path` is in this
+    /// process's directory, even with `cwd`.
     pub fn stderr_to(take self, path: str) -> Command {
         var c = self
         c.stderr_file = Some(path.to_string())
         c
     }
 
+    /// Runs the program in the directory at `path`, instead of this
+    /// process's. A path that does not name a directory is an error when
+    /// the program starts. The program itself is still found from this
+    /// process: a relative path such as `./tool` in its directory, and a
+    /// bare name on its `PATH`.
+    pub fn cwd(take self, path: str) -> Command {
+        var c = self
+        c.cwd = Some(path.to_string())
+        c
+    }
+
+    /// Sets the environment variable `name` to `value` for the program,
+    /// instead of this process's value for it. A repeated `name` keeps the
+    /// last value given. An empty `value` sets an empty string. Names
+    /// must be nonempty and cannot contain `=` or NUL.
+    pub fn env(take self, name: str, value: str) -> Command {
+        var c = self
+        // Check before joining: afterwards an '=' in the name would look
+        // like part of the value. Report errors at launch, as for arguments.
+        if name.is_empty() || name.find("=") is Some(_) {
+            c.invalid_name = true
+            return c
+        }
+        var entry = name.to_string()
+        entry.push_str("=")
+        entry.push_str(value)
+        c.env.push(take entry)
+        c
+    }
+
+    fn validate(self) -> Result[(), Error] {
+        // EINVAL on the supported hosts. NUL bytes are checked by the runtime.
+        if self.invalid_name {
+            return Err(Error.from_code(22))
+        }
+        if self.cwd is Some(path) {
+            if path.as_str().is_empty() {
+                return Err(Error.from_code(22))
+            }
+        }
+        Ok(())
+    }
+
     /// Starts the program, with this process's standard streams (except a
     /// stderr given to `stderr_to`), without waiting for it.
     pub fn spawn(self) -> Result[Child, Error] {
+        self.validate()?
         var pid: i64 = 0
         const err = match self.stderr_file {
             Some(f) => f.as_str(),
             None => "",
         }
+        const cwd = match self.cwd {
+            Some(d) => d.as_str(),
+            None => "",
+        }
         const code = unsafe {
-            and_rt_command_spawn(
+            and_rt_command_spawn_ex(
                 self.program.as_str().as_ptr(),
                 self.program.len(),
                 self.args[..].as_ptr(),
@@ -120,6 +183,10 @@ impl Command {
                 err.as_ptr(),
                 err.len(),
                 std.ptr.addr_of_mut(mut pid),
+                cwd.as_ptr(),
+                cwd.len(),
+                self.env[..].as_ptr(),
+                self.env.len(),
             )
         }
         if code != 0 {
@@ -146,9 +213,14 @@ impl Command {
     }
 
     fn run(self, capture: bool, mut stdout: String, mut stderr: String) -> Result[ExitStatus, Error] {
+        self.validate()?
         var raw: i32 = 0
+        const cwd = match self.cwd {
+            Some(d) => d.as_str(),
+            None => "",
+        }
         const code = unsafe {
-            and_rt_command_run(
+            and_rt_command_run_ex(
                 self.program.as_str().as_ptr(),
                 self.program.len(),
                 self.args[..].as_ptr(),
@@ -157,6 +229,10 @@ impl Command {
                 std.ptr.addr_of_mut(mut stdout),
                 std.ptr.addr_of_mut(mut stderr),
                 std.ptr.addr_of_mut(mut raw),
+                cwd.as_ptr(),
+                cwd.len(),
+                self.env[..].as_ptr(),
+                self.env.len(),
             )
         }
         if code != 0 {

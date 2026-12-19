@@ -10,94 +10,319 @@
 // alias of the part, which a name watches while the binding is used
 // (`Use`, oc_live), so the part cannot be written, moved or lent `mut`
 // meanwhile. An alias is only read: anything else through it is refused
-// (og_types.access refuses the binding as a place of its own).
+// (oc_build.place_access refuses the binding as a place of its own).
 //
 // The graph keeps no tags, so both outcomes of every test are explored.
 // The last arm is not tested: the source checked that the arms cover
 // every value. A guard runs in its arm's region after the bindings and
-// leaves it for the next arm's test where it fails (oc_cond). Nested
-// refutable patterns, or-patterns, a guard on the last arm, and any arm
-// after one that always matches are refused.
+// leaves it for the next arm's test where it fails (oc_cond). Tests and
+// bindings of each pattern are oc_pat's. A guard on the last arm, and
+// any arm after one that always matches, are refused.
 
-import self.ir.{Expr, ExprKind, Pat, Arm, Place, Proj, Block, LocalKind}
+import self.ir.{copy_place, Expr, ExprKind, Pat, Arm, Place, Proj, Block, LocalKind}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
-import self.og_types.{shape, project, variant_path, is_view}
+import self.og_types.{shape, project, scoped_kind}
+import self.oc_fixed.{fixed_view, fixed_temp}
 import self.og_facts.{clone_access, clone_path}
-import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole}
-import self.oc_flow.{label, contents, clone_dest}
-import self.oc_cond.{branch_on, either, chained}
+import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
+import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
+import self.oc_flow.{label, contents, contents_from, clone_dest}
+import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
+import self.oc_format.{text, match_text}
+import self.oc_pat.{test, commit, refutable}
+import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
+import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
+import self.oc_leaf.{leafy}
+import self.oc_slice.{slice_access}
+import self.oc_index.{is_indexed, indexed}
+import self.oc_elem.{collapsed, leaf_copy}
+import self.oc_guard.{guard_binds_ok, placeholders}
+import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold, selection_early, selection_end, arm_start, declare_copies, after_guard}
+import self.oc_proto.{protocol_binds}
+import self.oc_lent.{note_copy}
+import self.oc_mutref.{mut_ref}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
     /// A temporary the match owns: parts are moved out.
     Owned,
+    /// Transfer the non-copy parts after a successful guard. Copies
+    /// already have their slots, initialized before the guard.
+    Transfer,
     /// An owned place: parts are borrowed under a watching name.
     Watched,
     /// A part of a parameter the caller lent shared: borrowed as is.
     Lent,
+    /// An element of a watched list, or a part of one: all of it is the
+    /// list's leaf (oc_elem).
+    WatchedLeaf,
+    /// The same of a list lent shared.
+    LentLeaf,
+    /// A `WatchedLeaf` being matched: this name watches the list while
+    /// any arm may still test the element (`scrutinee`).
+    TestedLeaf(usize),
+    /// A scoped call's value, bound under this hold (oc_bind): its
+    /// patterns are built by the value's type.
+    Scoped(usize),
+    /// What a `ref` part of a scoped value views, all of it the place
+    /// this binding's grant lends, read through it (oc_bind).
+    Granted(usize),
+}
+
+/// Whether the scrutinee is an element, which is its list's leaf.
+pub fn leaf(how: Source) -> bool {
+    how is .WatchedLeaf || how is .LentLeaf || how is .TestedLeaf(_) || how is .Granted(_)
+}
+
+/// Whether a binding of the scrutinee's part watches it.
+pub fn watched(how: Source) -> bool {
+    how is .Watched || how is .WatchedLeaf || how is .TestedLeaf(_)
 }
 
 /// What an arm runs once it has bound its parts.
 enum Body2 {
     Value(Id[Expr]),
     Then(Id[Block]),
+    Rest(Id[Block], usize),
 }
 
 /// `match s { arms }`, its value delivered to `dest`.
 pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], arms: List[Arm], moves: bool, take dest: Dest) -> Result[(), String] {
-    const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
+    // A text compared with literal arms binds nothing: its text is read
+    // once, and each arm's test branches on that read.
+    const text_arms = !moves && text(b.exprs.get(s).ty) && literal_arms(arms[..])
+    const (base, how, loan) = if text_arms {
+        const rv = match_text(g, src, b, mut cx, s)?
+        const t = temp(mut cx, Tree.Int(()))
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
+        (owner(t), Source.Owned, None)
+    } else if copied_out(g, src, b, cx, s, moves, arms[..]) {
+        // A copy read once through a view: no arm can change it between
+        // the tests (no guards), so the view may end before the arms.
+        const t = temp(mut cx, shape(g, src, b.exprs.get(s).ty)?)
+        deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
+        var rest = List[Id[Expr]].new()
+        for arm in arms {
+            rest.push(arm.body)
+        }
+        release_unused(b, mut cx, List[Id[Block]].new()[..], rest[..])
+        (owner(t), Source.Owned, None)
+    } else if !moves && scoped_scrutinee(g, src, b, cx, s) {
+        bind_scrutinee(g, src, b, mut cx, s)?
+    } else {
+        select(g, src, b, mut cx, s, moves, arms_mode(g, src, b, arms[..]))?
+    }
     const after = label(mut cx)
+    const view = if loan is None { arm_view(b, cx, s) } else { None }
+    const early = early_arms(b, if view is Some((h, _)) { Some(h) } else { scoped_loan(cx, loan) }, arms[..])
+    const picked = if early is None { selection_early(g, src, b, cx, loan, how, arms[..]) } else { None }
     for k in 0..arms.len() {
         ref arm = arms[k]
         const last = k + 1 == arms.len()
-        if last && arm.guard is Some(_) {
-            return Err("oc: a guard on the last `match` arm (not yet)".to_string())
-        }
-        var no: usize? = None
-        if !last {
-            const yes = label(mut cx)
-            const n = label(mut cx)
-            // A guarded arm that matches any value is tested by its guard;
-            // the next arm is still reached as the source checks it, from
-            // the state before any guard (flow_branch: every arm starts
-            // from the scrutinee's state).
-            if arm.guard is Some(_) && (arm.pat is .Wild || arm.pat is .Bind(_, None)) {
-                either(mut cx, yes, n)?
-            } else {
-                test(base, arm.pat, yes, n, mut cx)?
-            }
-            synth(mut cx, Op.Label(yes))
-            no = Some(n)
-        }
+        // Failing a test tries the next alternative; failing a guard
+        // skips the rest of this source arm, preserving the guard's effects.
         const guard = match arm.guard {
-            Some(e) => Some((e, no.unwrap())),
+            Some(e) => Some((e, label(mut cx))),
             None => None,
         }
-        commit_region(g, src, b, mut cx, base, how, arm.pat, guard, Body2.Value(arm.body), clone_dest(dest), after)?
-        if no is Some(n) {
-            synth(mut cx, Op.Label(n))
+        // Alternatives that bind are an arm each, binding its own parts.
+        if arm.pat is .Or(alts) && binds(arm.pat) {
+            // Owned alternatives need the selected path for cleanup.
+            if how is .Owned && keeps(g, src, b, arm.pat) {
+                return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
+            }
+            for j in 0..alts.len() {
+                const end = last && j + 1 == alts.len()
+                one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(g, src, b, early, picked, view, arm, alts[j], end))?
+            }
+        } else {
+            one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(g, src, b, early, picked, view, arm, arm.pat, last))?
+        }
+        if guard is Some((_, next)) {
+            synth(mut cx, Op.Label(next))
         }
     }
-    synth(mut cx, Op.Label(after))
+    finish_arms(mut cx, after, if early is Some(_) || picked is Some(_) { None } else { loan })
+}
+
+/// How a `match` selects its scrutinee. Arms with no guard that bind
+/// only copies by value run nothing but checked tests between selection
+/// and their bindings, which copy their parts out at once: as for an
+/// unguarded `is` (`if_is`), a `mut` parameter's part is read in place
+/// and no hold lasts into the arms' bodies.
+fn arms_mode(g: Globals, src: Sources, b: Body, arms: [Arm]) -> Selection {
+    for arm in arms {
+        if arm.guard is Some(_) || keeps(g, src, b, arm.pat) {
+            return Selection.Arms
+        }
+    }
+    Selection.Copies
+}
+
+/// The hold of the binding whose arms each end it: one binds nothing, so
+/// its grant can end at that arm's start, and no guard runs between arms.
+fn early_arms(b: Body, loan: usize?, arms: [Arm]) -> usize? {
+    var free = false
+    for arm in arms {
+        if arm.guard is Some(_) {
+            return None
+        }
+        free = free || !binds_in(b, arm.pat)
+    }
+    if free { loan } else { None }
+}
+
+/// The scrutinee's loan if it is a scoped binding's: only those end in
+/// their arms; any other selection's hold is released at the join.
+fn scoped_loan(cx: Cx, loan: usize?) -> usize? {
+    match loan {
+        Some(h) if own_hold(cx, h) => Some(h),
+        _ => None,
+    }
+}
+
+/// A held view's hold ends at the end of an arm that uses the view.
+fn arm_end(g: Globals, src: Sources, b: Body, early: usize?, picked: usize?, view: (usize, u32)?, arm: Arm, p: Pat, last: bool) -> ArmEnd {
+    if picked is Some(h) {
+        return selection_end(g, src, b, h, arm.guard, p, last)
+    }
+    const body = arm.body
+    const h = match early {
+        Some(h) => h,
+        None => return ArmEnd.Join,
+    }
+    const late = match view {
+        Some((_, u)) => uses_name(b, body, u),
+        None => false,
+    }
+    if late { ArmEnd.Late(h, last) } else { ArmEnd.Early(h, last) }
+}
+
+/// One arm of a `match`: its test, unless it is the last, then its region.
+fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, pat: Pat, guard: (Id[Expr], usize)?, body: Id[Expr], last: bool, take dest: Dest, after: usize, end: ArmEnd) -> Result[(), String] {
+    if last && guard is Some(_) {
+        return Err("oc: a guard on the last `match` arm (not yet)".to_string())
+    }
+    var no: usize? = None
+    if !last {
+        const yes = label(mut cx)
+        const n = label(mut cx)
+        // A guarded arm that matches any value is tested by its guard;
+        // the next arm is still reached as the source checks it, from
+        // the state before any guard (flow_branch: every arm starts from
+        // the scrutinee's state).
+        if guard is Some(_) && !refutable(pat) {
+            either(mut cx, yes, n)?
+        } else {
+            arm_test(g, src, b, base, how, pat, yes, n, mut cx)?
+        }
+        synth(mut cx, Op.Label(yes))
+        no = Some(n)
+    }
+    commit_region(g, src, b, mut cx, base, how, pat, guard, Body2.Value(body), take dest, after, end)?
+    if no is Some(n) {
+        synth(mut cx, Op.Label(n))
+    }
     Ok(())
+}
+
+/// Whether statement `e` is a destructuring binding (`const (a, b) = v`),
+/// which elaboration makes an `is` test of a pattern that always matches.
+pub fn destructures(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(_, pat, _) => !refutable(pat),
+        _ => let_else(b, e) is Some(_),
+    }
+}
+
+/// A destructuring binding: its names are bound in the current region,
+/// in scope to its end, as the statements after it see them.
+pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
+        .Is(s, pat, moves) => {
+            // Under a returned view's loan a local is declared where its
+            // region begins (oc_build.stmt), which `commit` does not do.
+            if !cx.views.is_empty() {
+                return Err("oc: a destructuring binding under a returned view (not yet)".to_string())
+            }
+            ref sx = b.exprs.get(s)
+            const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
+            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
+            commit(g, src, b, mut cx, base, how, pat)
+        },
+        _ => match let_else(b, e) {
+            Some((t, els)) => commit_else(g, src, b, mut cx, t, els),
+            None => Err("oc: a destructuring binding".to_string()),
+        },
+    }
 }
 
 /// `if s is pat { t } else { els }` where `pat` binds parts for `t`.
 pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
-    const (base, how) = scrutinee(g, src, b, mut cx, s, moves)?
-    const yes = label(mut cx)
-    const no = label(mut cx)
-    const after = label(mut cx)
-    test(base, pat, yes, no, mut cx)?
-    synth(mut cx, Op.Label(yes))
-    commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Then(t), clone_dest(dest), after)?
+    if_is_guarded(g, src, b, mut cx, s, pat, moves, None, t, els, take dest)
+}
+
+/// `if s is pat && guard { t } else { els }` (guard optional, binding
+/// nothing): shares the scoped binding's early-release structure with
+/// `if_is` and `match_expr`.
+pub fn if_is_guarded(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, guard: Id[Expr]?, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    if !moves && guard is None && scoped_scrutinee(g, src, b, cx, s) {
+        if single_ref_bind(b, pat) is Some(u) {
+            return if_scoped_ref(g, src, b, mut cx, s, pat, u, t, els, take dest)
+        }
+    }
+    // Only with no tracked view open: a nested alias could otherwise
+    // release an enclosing view inside one branch only (unbalanced).
+    if !moves && guard is None && cx.views.is_empty() && !registers_defer(b, t) && place_in(b, s) is Some(p) {
+        if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) {
+            if single_alias_bind(g, src, b, pat) is Some(u) {
+                return if_mut_param_alias(g, src, b, mut cx, p, pat, u, t, els, take dest)
+            }
+        }
+    }
+    if_is_body(g, src, b, mut cx, s, pat, moves, guard, t, els, take dest)
+}
+
+fn if_is_body(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, moves: bool, guard: Id[Expr]?, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const mode = if keeps(g, src, b, pat) { Selection.Arms } else { Selection.Copies }
+    const (base, how, loan) = if !moves && scoped_scrutinee(g, src, b, cx, s) { bind_scrutinee(g, src, b, mut cx, s)? } else { select(g, src, b, mut cx, s, moves, mode)? }
+    const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+    const early = if scoped_loan(cx, loan) is Some(h) { ArmEnd.Early(h, false) } else { ArmEnd.Join }
+    const grd = match guard {
+        Some(r) => Some((r, no)),
+        None => None,
+    }
+    if pat is .Or(alts) {
+        if guard is Some(_) || (how is .Owned && keeps(g, src, b, pat)) {
+            return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
+        }
+        for k in 0..alts.len() {
+            const miss = if k + 1 == alts.len() { no } else { label(mut cx) }
+            const hit = label(mut cx)
+            arm_test(g, src, b, clone_access(base), how, alts[k], hit, miss, mut cx)?
+            synth(mut cx, Op.Label(hit))
+            commit_region(g, src, b, mut cx, clone_access(base), how, alts[k], None, Body2.Then(t), clone_dest(dest), after, early)?
+            if k + 1 < alts.len() {
+                synth(mut cx, Op.Label(miss))
+            }
+        }
+    } else {
+        arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
+        synth(mut cx, Op.Label(yes))
+        commit_region(g, src, b, mut cx, base, how, pat, grd, Body2.Then(t), clone_dest(dest), after, early)?
+    }
     synth(mut cx, Op.Label(no))
+    if early is .Early(h, _) {
+        const _ = end_in_arm(mut cx, h, true)?
+    }
     match els {
         Some(x) => {
             synth(mut cx, Op.Open(Region.Block))
@@ -108,8 +333,55 @@ pub fn if_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pa
         },
         None => unit_to(mut cx, take dest)?,
     }
-    synth(mut cx, Op.Label(after))
-    Ok(())
+    finish_arms(mut cx, after, if early is .Early(_, _) { None } else { loan })
+}
+
+/// `const pat = scoped_call else { els }; <rest of blk from next>`:
+/// opens the scoped binding over the rest of the block (`Body2.Rest`)
+/// and ends it before `els` and at the block's end.
+pub fn scoped_let_else(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], els: Id[Block], blk: Id[Block], next: usize, take dest: Dest) -> Result[bool, String] {
+    ref xt = b.exprs.get(t)
+    if xt.kind is .Is(s, pat, _) {
+        if single_ref_bind(b, pat) is Some(u) {
+            const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+            const h = match loan {
+                Some(h) => h,
+                None => return Err("oc: a scoped test with no binding".to_string()),
+            }
+            const (hit, miss) = (label(mut cx), label(mut cx))
+            arm_test(g, src, b, clone_access(base), how, pat, hit, miss, mut cx)?
+            synth(mut cx, Op.Label(miss))
+            const e = end_in_arm(mut cx, h, false)?
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            contents(g, src, b, mut cx, els, Dest.Discard)?
+            close_scope(mut cx)
+            reopen(mut cx, take e, hit)
+            synth(mut cx, Op.Label(hit))
+            arm_commit(g, src, b, mut cx, base, how, pat)?
+            cx.depths[u as usize] = cx.scopes.len()
+            cx.views.push((h, u))
+            return Ok(false)
+        }
+        const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+        const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+        const early = if scoped_loan(cx, loan) is Some(h) { ArmEnd.Early(h, false) } else { ArmEnd.Join }
+        arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
+        synth(mut cx, Op.Label(yes))
+        commit_region(g, src, b, mut cx, base, how, pat, None, Body2.Rest(blk, next), clone_dest(dest), after, early)?
+        synth(mut cx, Op.Label(no))
+        if early is .Early(h, _) {
+            const _ = end_in_arm(mut cx, h, true)?
+        }
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+        contents(g, src, b, mut cx, els, take dest)?
+        close_scope(mut cx)
+        synth(mut cx, Op.Fall(after))
+        finish_arms(mut cx, after, if early is .Early(_, _) { None } else { loan })?
+        return Ok(true)
+    }
+    Err("oc: a `const ... else` without its test".to_string())
 }
 
 /// Whether pattern `p` binds anything.
@@ -136,19 +408,118 @@ pub fn binds(p: Pat) -> bool {
     }
 }
 
-/// The place the arms match, and how their bindings receive its parts.
+/// The linear emitter must see the release even if every arm unwinds
+/// past it. Only normal exits reach this join in the graph.
+fn finish_arms(mut cx: Cx, after: usize, loan: usize?) -> Result[(), String] {
+    synth(mut cx, Op.Label(after))
+    if loan is Some(h) {
+        cx.ops.push(Op.Release(h))
+        unbind(mut cx, h)
+    }
+    Ok(())
+}
+
+/// A condition or destructuring binding has no arm join at which to
+/// release a child, so it still requires a watch or an existing loan.
+/// The scrutinee of an `is` test whose bindings are all copies, tested
+/// and committed with nothing run between: a `mut` parameter's part is
+/// read in place, as `if_is` does, with no alias left behind.
+pub fn copy_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, pat: Pat) -> Result[(Access, Source), String] {
+    if moves || keeps(g, src, b, pat) {
+        return scrutinee(g, src, b, mut cx, s, moves)
+    }
+    const (a, how, _) = select(g, src, b, mut cx, s, false, Selection.Copies)?
+    Ok((a, how))
+}
+
+/// Whether the scrutinee of a guardless match that is a whole statement
+/// is a copy-type place read through a view a call returned, tested by
+/// patterns that bind only copies.
+fn copied_out(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], moves: bool, arms: [Arm]) -> bool {
+    if moves || !g.ir_is_copy(src, b.exprs.get(s).ty) || !statement_of(b, cx, s) {
+        return false
+    }
+    const root = match place_in(b, s) {
+        Some(p) => if p.root is .Local(u) { u } else { return false },
+        None => return false,
+    }
+    if granted(cx, root as usize) is None {
+        return false
+    }
+    for arm in arms {
+        if arm.guard is Some(_) || keeps(g, src, b, arm.pat) {
+            return false
+        }
+    }
+    true
+}
+
 pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool) -> Result[(Access, Source), String] {
+    const (a, how, _) = select(g, src, b, mut cx, s, moves, Selection.Existing)?
+    Ok((a, how))
+}
+
+/// How a selection can protect a mutable parameter. A guard can run
+/// arbitrary code before another test, even if no binding borrows.
+copy enum Selection {
+    Existing,
+    Copies,
+    Arms,
+}
+
+/// A parameter grant cannot be watched. A borrowing arm or a guard
+/// needs a shared child through the join, over the whole leaf if indexed.
+fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, mode: Selection) -> Result[(Access, Source, usize?), String] {
+    // A local name's slot holds no text: what it views is read only
+    // through its watches (oc_format.text_part, via match_text).
+    if names(b, s) is Some(u) && !(b.locals[u as usize].kind is .Param(_)) {
+        return Err("oc: a match of a text name with other than literal arms (not yet)".to_string())
+    }
     if !moves {
         if place_in(b, s) is Some(p) {
+            if !(mode is .Existing) && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
+                const whole = is_indexed(b, p)
+                const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+                if !(a is .Via(_, _)) {
+                    return Err("oc: a match without the parameter's grant".to_string())
+                }
+                const how = if whole { Source.LentLeaf } else { Source.Lent }
+                // An unguarded `is` runs only checked reads between
+                // selection and commit. Each binding gets its own copy
+                // before the body runs, so no alias enters either branch.
+                if mode is .Copies {
+                    read_whole(mut cx, clone_access(a))?
+                    return Ok((a, how, None))
+                }
+                const h = cx.holds
+                cx.holds += 1
+                add(mut cx, Op.Open(Region.Shared(h, a)))?
+                return Ok((held(h, List.new()), how, Some(h)))
+            }
             const (a, how, _) = matched_place(g, src, b, mut cx, p)?
             read_whole(mut cx, clone_access(a))?
-            return Ok((a, how))
+            // The element is found once and every arm tests it there, so
+            // its list may not change while a test is still to come: a
+            // guard that replaces the list would leave the next arm
+            // testing freed storage. The source checkers allow that
+            // (#217). A name watches the list, used at each test.
+            if how is .WatchedLeaf {
+                const n = cx.names
+                cx.names += 1
+                add(mut cx, Op.Watch(n, clone_access(a)))?
+                return Ok((a, Source.TestedLeaf(n), None))
+            }
+            return Ok((a, how, None))
         }
+    }
+    if fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) {
+        const t = fixed_temp(g, src, b, mut cx, s)?
+        return Ok((owner(t), Source.Owned, None))
     }
     var sh = shape(g, src, b.exprs.get(s).ty)?
     const t = temp(mut cx, take sh)
     deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
-    Ok((owner(t), Source.Owned))
+    Ok((owner(t), Source.Owned, None))
 }
 
 /// A matched place: an owned local's part is watched, a part of a
@@ -158,50 +529,89 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         .Local(u) => u,
         _ => return Err("oc: a match of a static (not yet)".to_string()),
     }
-    const (a, t) = shared_access(g, src, b, mut cx, p)?
+    // A binding of an element reached through a slice local would
+    // borrow from that local too (oc_view.of_place): refused.
+    if is_indexed(b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
+        return Err("oc: a match of an element of a slice local (not yet)".to_string())
+    }
+    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const whole = is_indexed(b, p) || collapsed(cx, p) || leafy(cx, a)
+    if grant_hold(cx, a) is Some(h) {
+        return Ok((a, Source.Granted(h), t))
+    }
     const how = match a {
-        .Owner(_) => Source.Watched,
+        .Owner(_) => if whole { Source.WatchedLeaf } else { Source.Watched },
         .Via(_, _) => {
-            const lent = b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_)
+            // A name views a parameter's part only where it was lent
+            // shared (oc_view.of_place).
+            const shared = if a is .Via(n, _) { shared_grant(g, b, cx, n) } else { false }
+            // A `mut ref` local's grant is exclusive: a binding through it
+            // would be an alias with no loan while the local writes.
+            const exclusive = b.locals[root as usize].ty is .Ref(r) && g.tables.refs[r as usize].1
+            const lent = shared || b.locals[root as usize].kind is .Param(.Borrow) || cx.aliases[root as usize] is Some(_) || is_name(b, root) || (granted(cx, root as usize) is Some(_) && !exclusive)
+            if exclusive {
+                return Err("oc: a match of a part of a `mut ref` local (not yet)".to_string())
+            }
             if !lent {
                 return Err("oc: a match of a parameter passed `mut` (not yet)".to_string())
             }
-            Source.Lent
+            if whole { Source.LentLeaf } else { Source.Lent }
         },
     }
     Ok((a, how, t))
 }
 
-/// The branch to `yes` or `no` on what pattern `p` of `base` inspects.
-pub fn test(base: Access, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
-    match p {
-        .Variant(_, _, _) => {
-            var tag = List[Field].new()
-            tag.push(Field.Fst)
-            synth(mut cx, Op.Branch(extend(base, tag), yes, no))
-            Ok(())
-        },
-        .Bool(_) | .Int(_) => {
-            synth(mut cx, Op.Branch(clone_access(base), yes, no))
-            Ok(())
-        },
-        .Wild | .Bind(_, None) => Err("oc: an arm after one that always matches (not yet)".to_string()),
-        _ => Err("oc: this kind of pattern (not yet)".to_string()),
+/// Arms whose patterns are text literals or a wildcard, unguarded.
+fn literal_arms(arms: [Arm]) -> bool {
+    for a in arms {
+        if a.guard is Some(_) {
+            return false
+        }
+        match a.pat {
+            .Str(_) | .Wild => {},
+            .Or(alts) => {
+                for x in alts {
+                    if !(x is .Str(_)) {
+                        return false
+                    }
+                }
+            },
+            _ => return false,
+        }
     }
+    true
 }
 
 /// The region of one arm: its bindings, its guard, which leaves the
 /// region for the next arm's test where it fails, then its body.
-fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize) -> Result[(), String] {
+fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize, end: ArmEnd) -> Result[(), String] {
+    // An arm that binds nothing reads nothing through the grant.
+    const (begun, copies) = arm_start(g, src, b, mut cx, end, p)?
+    var start = begun
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
-    commit(g, src, b, mut cx, base, how, p)?
+    declare_copies(mut cx, copies[..])?
+    // An arm reached without a test of its own (the last one, or one
+    // whose pattern always matches) still takes the element apart where
+    // it was found (`scrutinee`).
+    if how is .TestedLeaf(n) && !(p is .Wild) {
+        add(mut cx, Op.Use(n))?
+    }
+    // A failed guard leaves the temporary owning its parts (em_match).
+    // Lend them to the guard, so a tentative binding cannot consume or
+    // change one. Transfer only on the edge entering the body.
+    const tentative = how is .Owned && guard is Some(_)
+    const initial = if tentative { Source.Watched } else { how }
+    // One that ended its binding at its start binds nothing to commit.
+    if start is None {
+        arm_commit(g, src, b, mut cx, clone_access(base), initial, p)?
+    }
     if guard is Some((e, next)) {
         // A binding the guard makes is in scope in the body even where
         // the guard failed before making it (the source joins the guard's
         // outcomes); the MIR would treat it as made.
-        if chained(b, e) {
-            return Err("oc: a guard with an `is` test that binds (not yet)".to_string())
+        if chained(b, e) && !guard_binds_ok(g, src, b, e) {
+            return Err("oc: a guard with an `is` test that moves, has alternatives that bind, or binds a borrow (not yet)".to_string())
         }
         const ok = label(mut cx)
         const fail = label(mut cx)
@@ -210,75 +620,287 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         // the body is reached from a failed guard too; never looser.
         const out = label(mut cx)
         synth(mut cx, Op.Label(fail))
+        placeholders(g, src, b, mut cx, e)?
         either(mut cx, ok, out)?
         synth(mut cx, Op.Label(out))
         synth(mut cx, Op.Fall(next))
         synth(mut cx, Op.Label(ok))
+        if tentative {
+            commit(g, src, b, mut cx, base, Source.Transfer, p)?
+        }
+        if end is .Guarded(h, last) {
+            start = Some(after_guard(mut cx, h, last)?)
+        }
     }
     match body {
         .Value(e) => deliver(g, src, b, mut cx, e, take dest)?,
         .Then(blk) => contents(g, src, b, mut cx, blk, take dest)?,
+        .Rest(blk, next) => contents_from(g, src, b, mut cx, blk, next, take dest)?,
     }
     close_scope(mut cx)
-    synth(mut cx, Op.Fall(after))
+    arm_out(mut cx, end, take start, after)
+}
+
+/// The end of an arm: its fall to the join, where an arm ends its
+/// binding early (`ArmEnd.Early`) after it ends it if it has not yet,
+/// out of the arm's region; the last arm falls through to the join.
+fn arm_out(mut cx: Cx, end: ArmEnd, take start: Ended?, after: usize) -> Result[(), String] {
+    const (h, last) = match end {
+        .Early(h, last) | .Late(h, last) | .Copied(h, last) | .Guarded(h, last) => (h, last),
+        .Join => {
+            synth(mut cx, Op.Fall(after))
+            return Ok(())
+        },
+    }
+    match take start {
+        Some(e) => if last {
+            synth(mut cx, Op.Fall(after))
+        } else {
+            reopen(mut cx, take e, after)
+        },
+        None => {
+            const mid = label(mut cx)
+            synth(mut cx, Op.Fall(mid))
+            synth(mut cx, Op.Label(mid))
+            const e = end_in_arm(mut cx, h, last)?
+            if !last {
+                synth(mut cx, Op.Open(Region.Block))
+                reopen(mut cx, take e, after)
+            }
+        },
+    }
     Ok(())
 }
 
-pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
-    match p {
-        .Wild | .Bool(_) | .Int(_) => Ok(()),
-        .Bind(u, None) => bind_part(g, src, b, mut cx, u, clone_access(base), how),
-        .Variant(en, v, fs) => {
-            for f in fs {
-                if f.1 is .Bind(u, None) {
-                    var path = List[Field].new()
-                    variant_path(g, en, v, f.0, mut path)
-                    bind_part(g, src, b, mut cx, u, extend(base, path), how)?
-                } else if !(f.1 is .Wild) {
-                    return Err("oc: a nested pattern (not yet)".to_string())
-                }
-            }
-            Ok(())
-        },
-        _ => Err("oc: this kind of pattern (not yet)".to_string()),
+/// Unlike a pattern, `ref u = p` aliases even a copy-type place.
+/// Evaluate the indices now and check the place even if `u` is unused.
+/// A shared parameter is already lent for the whole call; an owned
+/// place needs its own watch through the last read of `u`.
+pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    if !(l.kind is .Ref(false)) {
+        return mut_ref(g, src, b, mut cx, u, p)
     }
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
+        return held_ref(g, src, b, mut cx, u, p)
+    }
+    const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
+    if l.ty != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    if !watched(how) {
+        read_whole(mut cx, clone_access(part))?
+    }
+    alias(mut cx, u as usize, take part, how)
+}
+
+/// `const u: ref T = &p` (including `Box.get()`, which lowers to
+/// `addrof (place.*)`): aliases `p` the way `bind_ref` does, marking
+/// `u` as dereferenced on read (`cx.stills[u]`), so writing `p` while
+/// `u` is live conflicts.
+/// A place reached through `&p` dereferenced (`(*(&p)).f...`, as
+/// `Box.get().field` lowers to): `p` extended with those trailing fields.
+pub fn addr_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Place? {
+    // Only a copy may be read through `&p`; a non-copy would move out of a borrow (E0530).
+    if !g.ir_is_copy(src, b.exprs.get(e).ty) {
+        return None
+    }
+    var fields = List[u32].new()
+    var y = e
+    var done = false
+    while !done {
+        ref x = b.exprs.get(y)
+        match x.kind {
+            .Field(base, f) => {
+                fields.insert(0, f)
+                y = base
+            },
+            .Deref(base) => {
+                ref z = b.exprs.get(base)
+                if z.kind is .AddrOf(p, false) {
+                    var out = copy_place(p)
+                    for f in fields {
+                        out.path.push(Proj.Field(f))
+                    }
+                    return Some(out)
+                }
+                return None
+            },
+            _ => {
+                done = true
+            },
+        }
+    }
+    None
+}
+
+pub fn bind_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    const inner = match l.ty {
+        .Ref(r) => {
+            if g.tables.refs[r as usize].1 {
+                return Err("oc: a `mut ref` address binding (not yet)".to_string())
+            }
+            g.tables.refs[r as usize].0
+        },
+        _ => return Err("oc: a `mut ref` address binding (not yet)".to_string()),
+    }
+    if !(l.kind is .Const) {
+        return Err("oc: a non-`const` `ref` address binding (not yet)".to_string())
+    }
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
+        held_ref_as(g, src, b, mut cx, u, p, inner)?
+        cx.stills[u as usize] = true
+        return Ok(())
+    }
+    const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
+    if inner != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    if !watched(how) {
+        read_whole(mut cx, clone_access(part))?
+    }
+    alias(mut cx, u as usize, take part, how)?
+    cx.stills[u as usize] = true
+    Ok(())
+}
+
+/// `ref u = p` of a part of a parameter passed `mut`: a shared loan of
+/// the part through the parameter's grant, opened here and ended after
+/// the last statement that mentions `u` (oc_view.end_views), as a view a
+/// call returned is. Writing the parameter while `u` is live is refused.
+fn held_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    held_ref_as(g, src, b, mut cx, u, p, b.locals[u as usize].ty)
+}
+
+fn held_ref_as(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, expected: Ty) -> Result[(), String] {
+    const whole = is_indexed(b, p)
+    const (a, ty) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+    if !(a is .Via(_, _)) || expected != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    const how = if whole || collapsed(cx, p) || leafy(cx, a) { Source.LentLeaf } else { Source.Lent }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Open(Region.Shared(h, a)))?
+    cx.open.push(h)
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.views.push((h, u))
+    alias(mut cx, u as usize, held(h, List.new()), how)
 }
 
 /// Binding `u` of `part`: a copy is copied; a moved part is moved into
 /// `u`; a borrowed part makes `u` its alias.
-fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take part: Access, how: Source) -> Result[(), String] {
+pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take part: Access, how: Source) -> Result[(), String] {
     ref l = b.locals[u as usize]
     if !(l.kind is .Const || l.kind is .Var) {
         return Err("oc: a `ref` pattern binding (not yet)".to_string())
     }
-    if g.ir_is_copy(src, l.ty) {
-        if !(shape(g, src, l.ty)? is .Int(_)) {
-            return Err("oc: a binding of a copy aggregate (not yet)".to_string())
-        }
-        cx.depths[u as usize] = cx.scopes.len()
-        add(mut cx, Op.Declare(u as usize))?
-        return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Copy(part))))
+    // The element was found when the scrutinee was evaluated, and is
+    // bound where it was found: its list may not have changed since, by
+    // an earlier arm's guard (`scrutinee`).
+    if how is .TestedLeaf(n) {
+        add(mut cx, Op.Use(n))?
     }
-    // The function's descriptor gives a moved binding its own storage and
-    // a borrowing one none (og_types.is_view); both must agree.
-    const moves = how is .Owned
-    if moves == is_view(g, src, b, u) || l.ty is .Str {
-        return Err("oc: a pattern binding the descriptor stores otherwise".to_string())
+    if how is .Granted(h) {
+        return granted_part(g, src, b, mut cx, u, h)
+    }
+    if l.ty is .Str && l.kind is .Const && !cx.dynamic[u as usize] && text_temp(cx, part) is Some(_) {
+        return literal_part(mut cx, u as usize, take part, how)
+    }
+    if g.ir_is_copy(src, l.ty) {
+        if l.kind is .Const && how is .Lent {
+            note_copy(g, b, mut cx, u as usize, part)
+        }
+        return copy_part(g, src, mut cx, u as usize, take part, how, l.ty)
+    }
+    owned_part(b, mut cx, u as usize, take part, how)
+}
+
+/// A binding `u` of a part that is not a copy: a moved part is moved
+/// into it; a borrowed part makes it an alias.
+fn owned_part(b: Body, mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
+    ref l = b.locals[u]
+    const moves = how is .Owned || how is .Transfer
+    if l.ty is .Str {
+        return Err("oc: a `str` pattern binding (not yet)".to_string())
     }
     // A `var` binding of a borrowed place would move its part (E0531).
     if !moves && l.kind is .Var {
         return Err("oc: a `var` binding of a borrowed place".to_string())
     }
     if moves {
-        // Storage of the arm: a view of it may not outlive it (oc_view).
-        cx.depths[u as usize] = cx.scopes.len()
-        add(mut cx, Op.Declare(u as usize))?
-        return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), Rv.Use(Value.Move(part))))
+        // Storage of the arm replaces any tentative alias. A view of
+        // the binding may not outlive this storage (oc_view).
+        cx.aliases[u] = None
+        cx.depths[u] = cx.scopes.len()
+        add(mut cx, Op.Declare(u))?
+        return add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(part))))
     }
-    if how is .Watched {
-        add(mut cx, Op.Watch(u as usize, clone_access(part)))?
+    alias(mut cx, u, take part, how)
+}
+
+/// A copy binding `u` of type `ty`: its part is copied into it, unless
+/// the part is transferred whole.
+fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, how: Source, ty: Ty) -> Result[(), String] {
+    if how is .Transfer {
+        return Ok(())
     }
-    cx.aliases[u as usize] = Some((part, false))
+    const sh = shape(g, src, ty)?
+    cx.depths[u] = cx.scopes.len()
+    add(mut cx, Op.Declare(u))?
+    const rv = if grant_hold(cx, part) is Some(h) {
+        through_grant(mut cx, h, take sh)
+    } else if sh is .Int(_) {
+        Rv.Use(Value.Copy(part))
+    } else if leaf(how) {
+        leaf_copy(mut cx, take part, take sh)
+    } else {
+        copied(mut cx, take part, take sh)
+    }
+    add(mut cx, Op.Assign(Dest.Init(owner(u)), rv))
+}
+
+/// The fixed temporary `part` is in, if every view of it is of a known
+/// origin (oc_fixed.fixed_temp).
+fn text_temp(cx: Cx, part: Access) -> usize? {
+    if part is .Owner(q) {
+        for k in 0..cx.text_temps.len() {
+            if cx.text_temps[k].0 == q.slot {
+                return Some(k)
+            }
+        }
+    }
+    None
+}
+
+/// A `const` name bound to a `str` part of such a temporary views text
+/// of its origins: static text, as a name of a text literal does
+/// (oc_pat.static_bound), or a frozen slice (oc_view.frozen_slice). The
+/// part is still read where it is bound, so a moved scrutinee is caught.
+fn literal_part(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
+    const k = text_temp(cx, part).unwrap()
+    var os = List[Origin].new()
+    for o in cx.text_temps[k].1 {
+        os.push(copy_origin(o))
+    }
+    const t = temp(mut cx, Tree.Int(()))
+    const rv = if leaf(how) { leaf_copy(mut cx, take part, Tree.Int(())) } else { Rv.Use(Value.Copy(part)) }
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    while !os.is_empty() {
+        note(mut cx, u, os.pop().unwrap())
+    }
+    Ok(())
+}
+
+fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
+    if watched(how) {
+        add(mut cx, Op.Watch(u, clone_access(part)))?
+    }
+    cx.aliases[u] = Some((part, leaf(how)))
     Ok(())
 }
 
@@ -289,16 +911,23 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         .Local(u) => u,
         _ => return place_access(g, src, b, cx, p),
     }
+    // A slice name is read where what it views is (oc_slice).
+    if is_name(b, u) && b.locals[u as usize].ty is .Slice(_) {
+        if !p.path.is_empty() {
+            return Err("oc: a part of a slice (not yet)".to_string())
+        }
+        return slice_access(b, mut cx, u)
+    }
     const (base, whole) = match cx.aliases[u as usize] {
         Some(a) => (clone_access(a.0), a.1),
         None => return place_access(g, src, b, cx, p),
     }
     add(mut cx, Op.Use(u as usize))?
-    var ty = b.locals[u as usize].ty
+    var (ty, first) = lead(g, b, cx, u, clone_access(base), p)?
     // Every part of an element is the list it is in.
     if whole {
-        for pr in p.path {
-            if pr is .Field(f) {
+        for k in first..p.path.len() {
+            if p.path[k] is .Field(f) {
                 var ignored = List[Field].new()
                 ty = project(g, ty, f, mut ignored)?
             } else {
@@ -308,7 +937,8 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         return Ok((base, ty))
     }
     var path = List[Field].new()
-    for pr in p.path {
+    for k in first..p.path.len() {
+        ref pr = p.path[k]
         match pr {
             .Field(f) => {
                 ty = project(g, ty, f, mut path)?
@@ -319,7 +949,26 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     Ok((extend(base, path), ty))
 }
 
-fn extend(a: Access, more: List[Field]) -> Access {
+/// The type binding `u`, an alias of `base`, reads at place `p`, and
+/// where `p`'s projections start. A still `ref` (oc_still) is read
+/// through: its place starts by dereferencing it. The `ref` itself is
+/// not a value the slot holds. So is a `ref` binding through a scoped
+/// call's grant (oc_bind).
+fn lead(g: Globals, b: Body, cx: Cx, u: u32, base: Access, p: Place) -> Result[(Ty, usize), String] {
+    const ty = b.locals[u as usize].ty
+    if !cx.stills[u as usize] {
+        return grant_deref(g, cx, base, ty, p)
+    }
+    if p.path.is_empty() || !(p.path[0] is .Deref) {
+        return Err("oc: a `ref` local used as a value (not yet)".to_string())
+    }
+    if ty is .Ref(r) {
+        return Ok((g.tables.refs[r as usize].0, 1))
+    }
+    Ok((ty, 1))
+}
+
+pub fn extend(a: Access, more: List[Field]) -> Access {
     match a {
         .Owner(p) => {
             var path = clone_path(p.path)

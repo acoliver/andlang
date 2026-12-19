@@ -40,6 +40,9 @@ DIRECT = {
 
 
 GROUPS = {
+    "theories/GraphHandoffAssumptions.v": {
+        "validate11_conservative": "Validator.Handoff.validate11_conservative",
+    },
     "theories/OriginsAssumptions.v": {
         "audited": (
             "Origins.originSafety Origins.invalidationExact Origins.exactCheck"

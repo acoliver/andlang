@@ -1,6 +1,6 @@
 // Evidence tables for the ownership graph: built by a worklist over the
 // ported transfer (og_check.node8), and admitted only by the ported
-// `GraphApply.validate10`, which reruns the same transfer on every row.
+// `GraphHandoff.validate11`, which reruns the same transfer on every row.
 // Callback evidence is not ported yet: a graph with callback nodes or a
 // non-empty callback table is rejected.
 import self.og_graph.{Tree, Passing, Returns, Descriptor, Expression, Argument, Node, Program, Row, Request, Evidence,
@@ -31,7 +31,7 @@ fn give_of(d: Descriptor) -> Give {
     }
 }
 
-/// The descriptor of the frame `validate10` checks main's rows in
+/// The descriptor of the frame `validate11` checks main's rows in
 /// (`GraphCheck.main_d`): no parameters, no locals, result `t0`.
 pub fn main_d(t0: Tree[()]) -> Descriptor {
     Descriptor { params: List.new(), returns: Returns.Owned(clone_ty(t0)), locals: List.new() }
@@ -41,7 +41,7 @@ fn start(pc: usize, take g: Facts) -> Row { Row { pc, facts: g, levels: Levels.n
 
 /// How building a frame's table ended: every row's node held, a row's
 /// node was rejected (its PC), or the table outgrew the budget. Only
-/// `validate10` admits; this only reports why a table may not pass.
+/// `validate11` admits; this only reports why a table may not pass.
 pub copy enum Built {
     Done,
     Rejected(usize),
@@ -142,9 +142,9 @@ fn frame_ok(p: Program, d: Descriptor, give: Give, first: Row, rows: [Row]) -> b
     true
 }
 
-/// `GraphApply.validate10` for graphs without callbacks: the only
+/// `GraphHandoff.validate11` for graphs without callbacks: the only
 /// admission. Acceptance implies `certified` by `validated10_certified`.
-pub fn validate10(p: Program, ev: Evidence, req: Request) -> bool {
+pub fn validate11(p: Program, ev: Evidence, req: Request) -> bool {
     if !ev.callbacks.ifc.is_empty() || !ev.callbacks.own.is_empty() || !ev.callbacks.ph.is_empty() {
         return false
     }
@@ -191,6 +191,27 @@ pub fn first_failure(built: [(String, Built)]) -> String? {
         note(each.1, each.0.as_str(), mut why)
     }
     why
+}
+
+/// Function `i`'s frame on its own: how its table was built, whether
+/// `validate11`'s check of that frame accepts it, and whether every row
+/// is at one of the function's own nodes, which end before `end`. A
+/// frame's check reads the nodes its rows are at and the descriptors of
+/// what those call. So where every row is the function's own and the
+/// descriptors are the program's, this is the frame's part of the
+/// program's verdict (oc_census).
+pub fn frame_alone(p: Program, i: usize, end: usize, budget: usize) -> (Built, bool, bool) {
+    ref d = p.functions[i].0
+    const at = p.functions[i].1
+    var (rows, built) = generate(p, d, give_of(d), start(at, entry_facts(d)), budget)
+    var own = true
+    for r in rows {
+        if r.pc < at || r.pc >= end {
+            own = false
+        }
+    }
+    const ok = frame_ok(p, d, give_of(d), start(at, entry_facts(d)), rows[..])
+    (built, ok, own)
 }
 
 /// `evidence`, with how each frame's table was built.

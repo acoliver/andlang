@@ -19,34 +19,50 @@ import self.ir.{Expr, ExprKind, CallArg, Place, Proj, Root, LocalKind, Block}
 import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Place as GPlace}
+import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
-import self.oc_build.{Cx, add, place_access, view_call, stand}
-import self.oc_args.{Pend}
-import self.oc_index.{is_indexed, indexed}
+import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner, release_to, deliver}
+import self.oc_leaf.{leaf_view, forwarded}
+import self.oc_still.{still_call}
+import self.oc_args.{viewed, Pend, hold, scoped_param}
+import self.oc_lent.{param_part, ended_view}
+import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
-import self.oc_flow.{is_control, control}
-import self.oc_match.{shared_access}
+import self.oc_flow.{is_control, control, label}
+import self.oc_bind.{own_hold, unbind}
+import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
+import self.oc_slice.{slice_inert, viewable, bounds}
+import self.og_types.{signature}
+import self.og_views_ok.{first_selector}
+import self.oc_hand.{handing, hand}
+import self.oc_bind.{grant_shape}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
 pub enum Origin {
     Text,
+    /// Static text read out of an array of text. It is as fixed as
+    /// `Text`, but E0611 does not count it as static, so it is never
+    /// stored into a `ref(static) str` field (`field_into`).
+    Element,
     Param(Access),
     Place(Access),
     /// The view a call returned, held as loan `h` (`Dest.View`).
     Grant(usize),
 }
 
-/// Whether local `u` is a name: a `str` declared by `const`, `var` or
-/// as a borrowed parameter.
+/// Whether local `u` is a name: a `str` or a slice (oc_slice) declared
+/// by `const`, `var` or as a borrowed parameter.
 pub fn is_name(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    l.ty is .Str && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow))
+    // A shared `for` binding of text is a name too; only text-array
+    // iteration (oc_each) binds one, to static text.
+    const each = l.ty is .Str && l.kind is .Ref(false) && !l.pattern
+    each || ((l.ty is .Str || l.ty is .Slice(_)) && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow)))
 }
 
 /// Whether name `u` cannot be reassigned.
@@ -54,22 +70,22 @@ pub fn fixed(b: Body, u: u32) -> bool {
     !(b.locals[u as usize].kind is .Var)
 }
 
-/// Whether `e` reads a `str` name.
+/// Whether `e` reads a `str` or slice name.
 pub fn names(b: Body, e: Id[Expr]) -> u32? {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Local(u) => if b.locals[u as usize].ty is .Str { Some(u) } else { None },
+        .Local(u) => if b.locals[u as usize].ty is .Str || b.locals[u as usize].ty is .Slice(_) { Some(u) } else { None },
         _ => None,
     }
 }
 
-/// The origins of each local, empty until it is bound; a `str`
+/// The origins of each local, empty until it is bound; a `str` or slice
 /// parameter views its own grant.
 pub fn param_origins(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
     cx.origins = List.new()
     for k in 0..b.locals.len() {
         var os = List[Origin].new()
-        if k < g.sigs[cx.i].params.len() && b.locals[k].ty is .Str {
+        if k < g.sigs[cx.i].params.len() && (b.locals[k].ty is .Str || b.locals[k].ty is .Slice(_)) {
             const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(k as! u32), path: List.new() })?
             os.push(Origin.Param(a))
         }
@@ -80,6 +96,11 @@ pub fn param_origins(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[()
 
 /// Binds name `u` to the view `e` computes.
 pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    // A trimmed text is a part of the text trimmed: name that.
+    bind_text(g, src, b, mut cx, u, untrimmed(b, e))
+}
+
+fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, Dest.Name(u))
@@ -108,7 +129,7 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
             var k = 0
             while k < cx.origins[w as usize].len() {
                 const o = copy_origin(cx.origins[w as usize][k])
-                outlives(b, cx, u, o)?
+                outlives(cx, u, o)?
                 note(mut cx, u, take o)
                 k += 1
             }
@@ -118,24 +139,39 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
             Ok(())
         },
         .Intrinsic(name, args) => {
-            if name != "StringAsStr" || args.len() != 1 || !(args[0] is .Borrow(_)) {
+            if name != "StringAsStr" || args.len() != 1 {
                 return Err("oc: a view from a built-in ({name}) (not yet)".to_string())
             }
-            const y = match args[0] {
-                .Borrow(y) => y,
-                _ => return Err("oc: a view".to_string()),
+            match args[0] {
+                .Borrow(y) => watch(g, src, b, mut cx, u, y),
+                _ => Err("oc: a view from a built-in ({name}) (not yet)".to_string()),
             }
-            const o = of_place(g, src, b, mut cx, y)?
-            outlives(b, cx, u, o)?
-            if o is .Place(a) {
-                add(mut cx, Op.Watch(u, clone_access(a)))?
+        },
+        // `p[lo..hi]` views all of `p`, read before its bounds run.
+        .Slice(base, lo, hi, _) => {
+            if slice_inert(b, e) && names(b, base) is None {
+                return watch(g, src, b, mut cx, u, base)
             }
-            note(mut cx, u, take o)
-            Ok(())
+            slice_name(g, src, b, mut cx, u, base, lo, hi)
         },
         .Call(_, _) => returned(g, src, b, mut cx, u, e),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Name `u` views place `y`: an owned place is watched, and a part of a
+/// parameter lent shared needs no watch.
+fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
+    if exclusive_param(b, y) {
+        return reborrowed(g, src, b, mut cx, u, y)
+    }
+    const o = of_place(g, src, b, mut cx, y)?
+    outlives(cx, u, o)?
+    if o is .Place(a) {
+        add(mut cx, Op.Watch(u, clone_access(a)))?
+    }
+    note(mut cx, u, take o)
+    Ok(())
 }
 
 /// Binds name `u` to the view call `e` returns: the call's result is a
@@ -144,6 +180,19 @@ pub fn bind(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]
 /// a region while it lasts (oc_flow refuses control flow under a held
 /// loan). It ends after the last statement that mentions `u` (end_views).
 pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    // `&p` (such as `Box.get()`, lowered to `addrof (place.*)`): alias `p`.
+    ref ex = b.exprs.get(e)
+    if ex.kind is .AddrOf(p, false) {
+        return bind_addr(g, src, b, mut cx, u as! u32, p)
+    }
+    // A `ref` of what cannot change needs no loan: `u` is the slot
+    // holding it (oc_still).
+    const still = still_call(g, src, b, mut cx, e)?
+    if still is Some(slot) {
+        cx.aliases[u] = Some((owner(slot), false))
+        cx.stills[u] = true
+        return Ok(())
+    }
     if cx.depths[u] != cx.scopes.len() {
         return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
     }
@@ -160,31 +209,91 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     // `ref` to a value that does: it cannot be inside the temporary.
     if rv is .Call(_, args) {
         for k in 0..args.len() {
-            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, b, e, k) {
+            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, src, b, e, k) {
+                // Literal storage lasts for the function, not the statement;
+                // a still `ref` slot (oc_still) lives for its binding's scope.
+                const lit = cx.lit
+                if (lit is Some(t) && t == q.slot) || (still_slot(cx, q.slot) && cx.depths[q.slot] <= cx.depths[u]) {
+                    continue
+                }
                 return Err("oc: a view a call returned that borrows a temporary".to_string())
             }
         }
     }
+    // A view of a part of a parameter lent shared needs no loan (watch).
+    if param_part(g, src, b, cx, e, rv)? is Some((n, fs)) {
+        ended_view(mut cx, take rv)?
+        note(mut cx, u, Origin.Param(Access.Via(n, fs)))
+        return Ok(())
+    }
+    bind_view(mut cx, u, take rv, leaf_view(g, src, b, e))
+}
+
+/// Binds name `u` to the view `rv` returns, held as a new loan (as a
+/// collapsed leaf if `leaf`, oc_leaf) until its last use (end_views).
+pub fn bind_view(mut cx: Cx, u: usize, take rv: Rv, leaf: bool) -> Result[(), String] {
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?
     cx.open.push(h)
+    if leaf {
+        cx.leafy.push(h)
+    }
     cx.views.push((h, u as! u32))
     note(mut cx, u, Origin.Grant(h))
     Ok(())
 }
 
-/// Whether argument `k` of call `e` cannot hold what its `ref` result
-/// views: the argument owns no storage, and the referent does.
-fn beside(g: Globals, b: Body, e: Id[Expr], k: usize) -> bool {
+/// Ends name `u`'s view if it is still held, at the end of the region it
+/// was bound in; only a path that falls out of the region releases it.
+pub fn end_view(mut cx: Cx, u: usize) -> Result[(), String] {
+    if cx.views.is_empty() || cx.views[cx.views.len() - 1].1 as usize != u {
+        return Ok(())
+    }
+    const (h, _) = cx.views.remove(cx.views.len() - 1)
+    for k in 0..cx.open.len() {
+        if cx.open[k] == h {
+            const _ = cx.open.remove(k)
+            break
+        }
+    }
+    if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
+}
+
+/// Whether every lent argument of call `rv` owns no storage (`beside`)
+/// or is the literal slot, so a `str` result can only be static text.
+fn all_beside(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> bool {
+    if rv is .Call(_, args) {
+        for k in 0..args.len() {
+            const is_lit = match args[k] {
+                .Lend(.Owner(q)) => cx.lit is Some(t) && t == q.slot,
+                _ => false,
+            }
+            if !is_lit && !beside(g, src, b, e, k) {
+                return false
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// Whether argument `k` of call `e` cannot hold what its view result
+/// views: the argument owns no storage and carries no view, while the
+/// result views storage (`str` or `ref` to a type that owns storage).
+fn beside(g: Globals, src: Sources, b: Body, e: Id[Expr], k: usize) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Call(f, _) => {
             ref sig = g.sigs[f as usize]
-            if sig.ret is .Ref(r) {
-                if k < sig.params.len() {
-                    return !g.can_lend(sig.params[k].ty) && g.can_lend(g.tables.refs[r as usize].0)
-                }
+            const needs_storage = match sig.ret {
+                .Str => true,
+                .Ref(r) => g.can_lend(g.tables.refs[r as usize].0),
+                _ => false,
+            }
+            if needs_storage && k < sig.params.len() {
+                const t = sig.params[k].ty
+                return !(t is .Str || t is .Slice(_)) && !g.is_scoped_in(src, t) && !g.bw_scoped(src, t) && !g.can_lend(t)
             }
             false
         },
@@ -208,10 +317,153 @@ pub fn granted(cx: Cx, u: usize) -> usize? {
 pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
-        if cx.open[cx.open.len() - 1] != h || mentioned(b, blk, next, u) {
+        // A view of an outer region ends there, not above an open block.
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_later(b, cx, blk, next, h, u) {
             return
         }
-        cx.views.remove(cx.views.len() - 1)
+        release_one_view(mut cx, h)
+    }
+}
+
+/// After the condition `c` of an `if` that is a whole statement (or its
+/// value), ends the innermost views of this block that neither arm nor
+/// any later statement mentions, and that no other name or alias views
+/// through. Ending them before the arms lets an arm write their origin.
+/// Emission refuses any later access through a released loan.
+pub fn release_dead(b: Body, mut cx: Cx, c: Id[Expr], arms: [Id[Block]]) {
+    if !statement_of(b, cx, c) {
+        return
+    }
+    release_unused(b, mut cx, arms, List[Id[Expr]].new()[..])
+}
+
+/// Whether `c` is the condition or scrutinee of the `if` or `match` that
+/// is the statement being built (or its value).
+pub fn statement_of(b: Body, cx: Cx, c: Id[Expr]) -> bool {
+    if cx.at.is_empty() {
+        return false
+    }
+    const (_, _, top) = cx.at[cx.at.len() - 1]
+    if top is Some(e) {
+        ref x = b.exprs.get(e)
+        return match x.kind {
+            .If(c2, _, _) | .Match(c2, _, _) => c2.index() == c.index(),
+            _ => false,
+        }
+    }
+    false
+}
+
+/// Ends the innermost views of this block that no block in `arms`, no
+/// expression in `rest` and no later statement mentions (release_dead).
+pub fn release_unused(b: Body, mut cx: Cx, arms: [Id[Block]], rest: [Id[Expr]]) {
+    const (blk, next, _) = cx.at[cx.at.len() - 1]
+    var set = List[u32].new()
+    for e in rest {
+        expr_uses(b, e, mut set)
+    }
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+            return
+        }
+        for x in arms {
+            if mentioned(b, x, 0, u) {
+                return
+            }
+        }
+        for w in set {
+            if w == u {
+                return
+            }
+        }
+        release_one_view(mut cx, h)
+    }
+}
+
+/// The innermost held view of this block that the `match` or `if` with
+/// scrutinee or condition `s` (the statement) mentions last: no later
+/// statement mentions it and nothing else views through it, so each arm
+/// may end it (oc_bind.end_in_arm). A view declared outside the loop or
+/// block the statement is in is not one (its depth differs).
+pub fn arm_view(b: Body, cx: Cx, s: Id[Expr]) -> (usize, u32)? {
+    if !statement_of(b, cx, s) || cx.views.is_empty() || cx.open.is_empty() {
+        return None
+    }
+    const (blk, next, _) = cx.at[cx.at.len() - 1]
+    const (h, u) = cx.views[cx.views.len() - 1]
+    if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+        return None
+    }
+    Some((h, u))
+}
+
+/// Whether expression `e` mentions name `u`.
+pub fn uses_name(b: Body, e: Id[Expr], u: u32) -> bool {
+    var set = List[u32].new()
+    expr_uses(b, e, mut set)
+    for w in set {
+        if w == u {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether a name other than `u`, or an alias, reaches through loan `h`.
+pub fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
+    for w in 0..cx.origins.len() {
+        if w != u as usize {
+            for o in cx.origins[w] {
+                if o is .Grant(k) && k == h {
+                    return true
+                }
+            }
+        }
+    }
+    for w in 0..cx.aliases.len() {
+        if w != u as usize {
+            if cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Whether a name other than `u` that views through hold `h` is mentioned
+/// after statement `next` of `blk`. Ending `h` while such a name is still
+/// read would refuse the function; ending it early is never unsound, as a
+/// later read through it is refused when the graph is emitted.
+fn viewed_later(b: Body, cx: Cx, blk: Id[Block], next: usize, h: usize, u: u32) -> bool {
+    for w in 0..b.locals.len() {
+        if w != u as usize && views_through(cx, h, w) && mentioned(b, blk, next, w as! u32) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether name `w` has an origin in hold `h` or is an alias through it.
+fn views_through(cx: Cx, h: usize, w: usize) -> bool {
+    if w < cx.origins.len() {
+        for o in cx.origins[w] {
+            if o is .Grant(k) && k == h {
+                return true
+            }
+        }
+    }
+    w < cx.aliases.len() && cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h)
+}
+
+/// Releases the top view `h` from `cx.views` and `cx.open` (and `cx.binds`
+/// if `h` is a scoped binding).
+pub fn release_one_view(mut cx: Cx, h: usize) {
+    cx.views.remove(cx.views.len() - 1)
+    if own_hold(cx, h) {
+        cx.ops.push(Op.Release(h))
+        unbind(mut cx, h)
+    } else {
         cx.open.remove(cx.open.len() - 1)
         cx.ops.push(Op.Release(h))
     }
@@ -225,13 +477,11 @@ pub fn close_views(mut cx: Cx) {
         if cx.depths[u as usize] != cx.scopes.len() || cx.open[cx.open.len() - 1] != h {
             return
         }
-        cx.views.remove(cx.views.len() - 1)
-        cx.open.remove(cx.open.len() - 1)
-        cx.ops.push(Op.Release(h))
+        release_one_view(mut cx, h)
     }
 }
 
-fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
+pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
     ref bl = b.blocks.get(blk)
     var set = List[u32].new()
     for k in next..bl.stmts.len() {
@@ -250,23 +500,40 @@ fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
 
 /// The `str` value `e` a function returns: a view of part `fs` of
 /// parameter `n`, lent shared by the caller (CallGraph `ReturnView`).
+/// Or, in a function returning a scoped value, the value handed.
 pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    if handing(g, cx, b.exprs.get(e).ty) {
+        return hand(g, src, b, mut cx, e)
+    }
+    give_text(g, src, b, mut cx, untrimmed(b, e))
+}
+
+/// `&p` returned. A pattern alias or an element is the part (leaf) it
+/// stands for.
+fn give_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
+    const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    match a {
+        .Via(n, fs) => {
+            if held_of(n) is Some(_) {
+                return Err("oc: a `ref` returned of a view a call returned (not yet)".to_string())
+            }
+            return_view(mut cx, n, clone_path(fs))
+        },
+        .Owner(_) => Err("oc: a `ref` returned of other than a parameter".to_string()),
+    }
+}
+
+fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     // `&p` (the tail `s.head` of a function returning `ref Item`): a part
     // of a parameter, whose descriptor the validator checks it against.
     if x.kind is .AddrOf(p, false) {
-        const (a, _) = place_access(g, src, b, cx, p)?
-        return match a {
-            .Via(n, fs) => {
-                if held_of(n) is Some(_) {
-                    return Err("oc: a `ref` returned of a view a call returned (not yet)".to_string())
-                }
-                add(mut cx, Op.ReturnView(n, clone_path(fs)))
-            },
-            .Owner(_) => Err("oc: a `ref` returned of other than a parameter".to_string()),
-        }
+        return give_ref(g, src, b, mut cx, p)
     }
-    if !(x.ty is .Str) {
+    if forwarded(g, src, b, mut cx, e)? is Some((n, fs)) {
+        return return_view(mut cx, n, clone_path(fs))
+    }
+    if !(x.ty is .Str || x.ty is .Slice(_)) {
         return Err("oc: a `ref` returned from this kind of expression (not yet)".to_string())
     }
     const o = match x.kind {
@@ -275,7 +542,7 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
                 return Err("oc: a returned view of more than one place (not yet)".to_string())
             }
             touch(b, mut cx, w)?
-            copy_origin(cx.origins[w as usize][0])
+            returnable(g, b, cx, w)?
         },
         .Intrinsic(name, args) => {
             if name != "StringAsStr" || args.len() != 1 {
@@ -286,64 +553,330 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
                 _ => return Err("oc: a view".to_string()),
             }
         },
+        // Static text: returned as the first part of a parameter the
+        // signature allows, which callers then protect (over-approximate).
+        .Str(_) => {
+            const d = signature(g, src, cx.i)?
+            return match first_selector(d) {
+                Some((n, fs)) => return_view(mut cx, n, take fs),
+                None => Err("oc: static text returned with no parameter to stand for".to_string()),
+            }
+        },
+        .Slice(base, lo, hi, _) => return give_slice(g, src, b, mut cx, base, lo, hi),
+        .Call(_, _) => return give_call(g, src, b, mut cx, e),
         _ => return Err("oc: a view returned from this kind of expression (not yet)".to_string()),
     }
     match o {
         .Param(a) => match a {
-            .Via(n, fs) => add(mut cx, Op.ReturnView(n, clone_path(fs))),
+            .Via(n, fs) => return_view(mut cx, n, clone_path(fs)),
             .Owner(_) => Err("oc: a view returned".to_string()),
         },
         _ => Err("oc: a view returned of other than a parameter (not yet)".to_string()),
     }
 }
 
-/// The origin of `p.as_str()`: an owned place, or a part of a parameter
-/// borrowed shared.
+/// A view a call of the graph returns, returned: one of a part of a
+/// parameter lent shared (oc_lent.param_part).
+fn give_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    const before = cx.open.len()
+    const rv = view_call(g, src, b, mut cx, e)?
+    if cx.open.len() != before {
+        return Err("oc: a view call whose arguments are held (not yet)".to_string())
+    }
+    match param_part(g, src, b, cx, e, rv)? {
+        Some((n, fs)) => {
+            ended_view(mut cx, take rv)?
+            return_view(mut cx, n, take fs)
+        },
+        None => {
+            // A `str` call whose lent arguments all carry no storage (`beside`)
+            // can only return static text; stand for it with `first_selector`.
+            if b.exprs.get(e).ty is .Str && all_beside(g, src, b, cx, e, rv) {
+                const d = signature(g, src, cx.i)?
+                if first_selector(d) is Some((n, fs)) {
+                    ended_view(mut cx, take rv)?
+                    return return_view(mut cx, n, take fs)
+                }
+            }
+            Err("oc: a view returned from a call, of other than a part of a parameter (not yet)".to_string())
+        },
+    }
+}
+
+/// A slice, with any bounds, of a `str` name or parameter returned: it
+/// views what its base does, so the bounds run and the base is returned.
+fn give_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    const y = untrimmed(b, base)
+    ref x = b.exprs.get(y)
+    if x.kind is .Local(_) && x.ty is .Str {
+        bounds(g, src, b, mut cx, lo, hi)?
+        return give_text(g, src, b, mut cx, y)
+    }
+    const o = of_place(g, src, b, mut cx, y)?
+    bounds(g, src, b, mut cx, lo, hi)?
+    match o {
+        .Param(.Via(n, fs)) => return_view(mut cx, n, clone_path(fs)),
+        _ => Err("oc: a view returned of a slice of this kind (not yet)".to_string()),
+    }
+}
+
+/// The origin name `w` returns: not a part of a parameter passed `mut`
+/// (frozen_slice), which no descriptor declares yet.
+fn returnable(g: Globals, b: Body, cx: Cx, w: u32) -> Result[Origin, String] {
+    ref o = cx.origins[w as usize][0]
+    if o is .Param(.Via(n, fs)) && !fs.is_empty() && !shared_grant(g, b, cx, n) {
+        return Err("oc: a view returned of a parameter passed `mut` (not yet)".to_string())
+    }
+    Ok(copy_origin(o))
+}
+
+/// The validator retires no slot while a view is returned (og_check
+/// jobs8): leave every region that declares one first, on this edge
+/// only, down to the function's own block, which declares none for a
+/// function returning a view (build_fn). A loan still held is a child
+/// region no Fall may leave, so flow_ok refuses it.
+fn return_view(mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String] {
+    if !cx.defers.is_empty() {
+        return Err("oc: a view returned with a `defer` registered (not yet)".to_string())
+    }
+    leave_body(mut cx)?
+    add(mut cx, Op.ReturnView(n, take fs))
+}
+
+/// Leaves every region down to the function's own block, on this edge
+/// only (return_view; oc_hand.hand).
+pub fn leave_body(mut cx: Cx) -> Result[(), String] {
+    for _ in 1..cx.scopes.len() {
+        const next = label(mut cx)
+        add(mut cx, Op.Fall(next))?
+        synth(mut cx, Op.Label(next))
+    }
+    Ok(())
+}
+
+/// A name for `base[lo..hi]` with computed bounds. A name base is a
+/// name too: its own watch protects what it views while the bounds run.
+/// A place base is held shared while they run, then watched, keeping the
+/// source's order (the base is read first). Indices in the base itself
+/// must be literal: they would run inside the hold.
+fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    ref y = b.exprs.get(base)
+    if names(b, base) is Some(_) {
+        if !(y.kind is .Local(_)) {
+            return Err("oc: a name for a slice of a view of this kind (not yet)".to_string())
+        }
+        bounds(g, src, b, mut cx, lo, hi)?
+        return bind(g, src, b, mut cx, u, base)
+    }
+    if frozen_field(g, src, b, cx, base) {
+        return frozen_slice(g, src, b, mut cx, u, base, lo, hi)
+    }
+    const target = viewed(b, base)
+    const p = match place_in(b, target) {
+        Some(p) => p,
+        None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
+    }
+
+    const o = of_place(g, src, b, mut cx, target)?
+    outlives(cx, u, o)?
+    if o is .Place(a) {
+        const before = cx.open.len()
+        hold(mut cx, Mode.Shared, clone_access(a), false)?
+        bounds(g, src, b, mut cx, lo, hi)?
+        release_to(mut cx, before)?
+        add(mut cx, Op.Watch(u, clone_access(a)))?
+    } else {
+        bounds(g, src, b, mut cx, lo, hi)?
+    }
+    note(mut cx, u, take o)
+    Ok(())
+}
+
+/// Whether `y` is a `str` field of a scoped parameter passed `mut`
+/// (og_scoped.str_scoped). Its descriptor ran views_kept, which refuses
+/// any write or `mut` lend of the parameter whole or of that field, so
+/// the text the field views stays fixed for the call, however the
+/// parameter's owned fields change.
+pub fn frozen_field(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> bool {
+    if !exclusive_param(b, y) || !(b.exprs.get(y).ty is .Str) {
+        return false
+    }
+    const p = place_in(b, y).unwrap()
+    match p.root {
+        .Local(r) => p.path.len() == 1 && p.path[0] is .Field(_) && scoped_param(g, src, b, cx, r as usize),
+        _ => false,
+    }
+}
+
+/// A name for a slice, with any bounds, of fixed text a `str` field of a
+/// `mut` parameter views (frozen_field): it views that text through the
+/// grant, as a part of a parameter lent shared does, and needs no loan;
+/// only the bounds are read now. It may not be returned (give_text).
+fn frozen_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    const (a, _) = shared_access(g, src, b, mut cx, place_in(b, base).unwrap())?
+    if !(a is .Via(_, _)) {
+        return Err("oc: a view of a parameter passed `mut` (not yet)".to_string())
+    }
+    bounds(g, src, b, mut cx, lo, hi)?
+    note(mut cx, u, Origin.Param(a))
+    Ok(())
+}
+
+/// The text a chain of built-in trims of `e` views a part of: `e` if
+/// it is not a trim.
+pub fn untrimmed(b: Body, e: Id[Expr]) -> Id[Expr] {
+    var at = e
+    while true {
+        ref x = b.exprs.get(at)
+        if x.kind is .Intrinsic(name, args) {
+            if (name == "Trim" || name == "TrimStart" || name == "TrimEnd") && args.len() == 1 && args[0] is .Borrow(y) {
+                at = y
+                continue
+            }
+        }
+        return at
+    }
+    at
+}
+
+/// Whether grant `n` is that of a parameter lent shared.
+pub fn shared_grant(g: Globals, b: Body, cx: Cx, n: usize) -> bool {
+    n < g.sigs[cx.i].params.len() && g.sigs[cx.i].params[n].mode is .Borrow && b.locals[n].kind is .Param(.Borrow)
+}
+
+/// Whether `y` is a part of a parameter passed `mut`, reached by fields.
+fn exclusive_param(b: Body, y: Id[Expr]) -> bool {
+    match place_in(b, y) {
+        Some(p) => p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !is_indexed(b, p),
+        None => false,
+    }
+}
+
+/// A name for text in a part of a parameter passed `mut`: a shared
+/// reborrow of that part, held while the name is used, like a view a
+/// call returned (`returned`): end_views and release_dead end it.
+fn reborrowed(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
+    if cx.depths[u] != cx.scopes.len() {
+        return Err("oc: a view of a parameter passed `mut`, bound in an inner region (not yet)".to_string())
+    }
+    const p = place_in(b, y).unwrap()
+    const (a, t) = shared_access(g, src, b, mut cx, p)?
+    if !(a is .Via(_, _)) || !viewable(g, src, a, t)? {
+        return Err("oc: a view of a parameter passed `mut` (not yet)".to_string())
+    }
+    const h = hold(mut cx, Mode.Shared, take a, false)?
+    cx.views.push((h, u as! u32))
+    note(mut cx, u, Origin.Grant(h))
+    Ok(())
+}
+
+/// The origin of `p.as_str()` or `p[lo..hi]`: an owned place, or a part
+/// of a parameter borrowed shared.
 fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
     const p = match place_in(b, y) {
         Some(p) => p,
         None => return Err("oc: a view of a computed `String` (not yet)".to_string()),
     }
+    // A view of an element reached through a slice local borrows from
+    // that local too, and may not outlive it (E0614), however it is then
+    // copied. The origin kept here is only what the slice views, so such
+    // a view is not named. A slice parameter outlives every local.
+    if p.root is .Local(r) {
+        ref l = b.locals[r as usize]
+        if l.ty is .Slice(_) && !(l.kind is .Param(_)) {
+            return Err("oc: a view of an element of a slice local (not yet)".to_string())
+        }
+    }
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-    if !(t is .String) {
-        return Err("oc: a view of a part that is not a `String` (not yet)".to_string())
+    if t is .Slice(_) || !viewable(g, src, a, t)? {
+        return Err("oc: a view of a part that is not text, a list or an array (not yet)".to_string())
     }
     match a {
         .Owner(_) => Ok(Origin.Place(a)),
-        .Via(_, _) => {
-            const root = match p.root {
-                .Local(r) => r,
-                _ => return Err("oc: a view of a static (not yet)".to_string()),
+        .Via(n, _) => {
+            // The grant the access goes through decides, not the name it
+            // is spelled with: a pattern alias of a shared parameter's part
+            // reaches it through that parameter's grant.
+            if shared_grant(g, b, cx, n) {
+                return Ok(Origin.Param(a))
             }
-            if !(b.locals[root as usize].kind is .Param(.Borrow)) {
-                return Err("oc: a view of a parameter passed `mut` (not yet)".to_string())
-            }
-            Ok(Origin.Param(a))
+            Err("oc: a view of a parameter passed `mut` (not yet)".to_string())
         },
     }
 }
 
-/// A view bound to name `u` may not be of a local declared in a region
-/// `u` outlives (E0614), whether or not the view is used later.
-fn outlives(b: Body, cx: Cx, u: usize, o: Origin) -> Result[(), String] {
+fn outlives(cx: Cx, u: usize, o: Origin) -> Result[(), String] {
     if o is .Place(a) {
-        if a is .Owner(p) && p.slot < b.locals.len() && cx.depths[p.slot] > cx.depths[u] {
-            return Err("oc: a view of a local that ends before the view".to_string())
-        }
+        return check_depth(cx, u, a)
     }
     Ok(())
 }
 
-fn copy_origin(o: Origin) -> Origin {
+/// Check storage at the binding, even if the watch ends immediately
+/// (E0614). A still `ref` is represented by a temporary in its block,
+/// so the depth of its slot matters just as a local's does.
+pub fn check_depth(cx: Cx, u: usize, a: Access) -> Result[(), String] {
+    if a is .Owner(p) && cx.depths[p.slot] > cx.depths[u] {
+        return Err("oc: a view of a local that ends before the view".to_string())
+    }
+    Ok(())
+}
+
+pub fn copy_origin(o: Origin) -> Origin {
     match o {
         .Text => Origin.Text,
+        .Element => Origin.Element,
         .Param(a) => Origin.Param(clone_access(a)),
         .Place(a) => Origin.Place(clone_access(a)),
         .Grant(h) => Origin.Grant(h),
     }
 }
 
-fn note(mut cx: Cx, u: usize, take o: Origin) {
+/// Field value `e` stored to `dest`: a name that views only static
+/// text, given to a `ref(static) str` field, stores that text as a text
+/// literal does.
+pub fn field_into(g: Globals, src: Sources, b: Body, mut cx: Cx, static_ref: bool, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    if static_ref && only_text(b, cx, e) {
+        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
+    }
+    deliver(g, src, b, mut cx, e, take dest)
+}
+
+/// Whether `e` reads a fixed name every view of which is static text.
+fn only_text(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    const u = match names(b, e) {
+        Some(u) => u,
+        None => return false,
+    }
+    const k = u as usize
+    if !is_name(b, u) || cx.dynamic[k] || cx.origins[k].is_empty() || !(b.locals[k].ty is .Str) {
+        return false
+    }
+    for o in cx.origins[k] {
+        if !(o is .Text) {
+            return false
+        }
+    }
+    true
+}
+
+/// Name `u` as static text, which no loan protects.
+pub fn static_name(mut cx: Cx, u: usize) {
+    note(mut cx, u, Origin.Text)
+}
+
+/// Name `u` as an element of an array of text (`Origin.Element`).
+pub fn element_name(mut cx: Cx, u: usize) {
+    note(mut cx, u, Origin.Element)
+}
+
+/// Name `u` for the view a `str` part of the value scoped binding `h`
+/// holds: read only through the binding's grant (oc_bind).
+pub fn grant_name(mut cx: Cx, u: usize, h: usize) {
+    note(mut cx, u, Origin.Grant(h))
+}
+
+pub fn note(mut cx: Cx, u: usize, take o: Origin) {
     for x in cx.origins[u] {
         if same(x, o) {
             return
@@ -355,6 +888,7 @@ fn note(mut cx: Cx, u: usize, take o: Origin) {
 fn same(a: Origin, b: Origin) -> bool {
     match a {
         .Text => b is .Text,
+        .Element => b is .Element,
         .Param(x) => b is .Param(y) && access_eqb(x, y),
         .Place(x) => b is .Place(y) && access_eqb(x, y),
         .Grant(h) => b is .Grant(k) && h == k,
@@ -395,7 +929,7 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
             return Err("oc: a view of a call's result on some paths only (not yet)".to_string())
         }
         var ps = List[(Passing, Tree[()])].new()
-        ps.push((Passing.ByBorrow, Tree.Int(())))
+        ps.push((Passing.ByBorrow, grant_shape(cx, h)))
         const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Unit(())), locals: List.new() })
         var args = List[Arg].new()
         args.push(Arg.Held(h))
@@ -415,18 +949,50 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
         return Err("oc: a `var` view lent (not yet)".to_string())
     }
     touch(b, mut cx, u)?
-    if cx.origins[u as usize].len() != 1 {
-        return Err("oc: a view of more than one place lent (not yet)".to_string())
-    }
-    match cx.origins[u as usize][0] {
-        .Text => Ok(Pend.Static),
-        .Param(a) | .Place(a) => {
+    const chosen = single_origin(cx.origins[u as usize][..])?
+    match chosen {
+        None => Ok(Pend.Static),
+        Some(.Param(a)) | Some(.Place(a)) => {
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Lend(clone_access(a), Mode.Shared))
         },
-        .Grant(h) => {
+        Some(.Grant(h)) => {
+            // A scoped binding's grant lends its whole first origin,
+            // which only a parameter of that shape could take.
+            if !(grant_shape(cx, h) is .Int(_)) {
+                return Err("oc: a `str` part of a scoped call result lent from an origin that is not text or a list (not yet)".to_string())
+            }
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Ready(Arg.Held(h)))
         },
+        Some(_) => Ok(Pend.Static),
     }
+}
+
+/// The one non-static origin in `os`, `None` if all are static/element,
+/// or an error if more than one real origin is present.
+fn single_origin(os: [Origin]) -> Result[Origin?, String] {
+    var found: Origin? = None
+    for o in os {
+        if !(o is .Text || o is .Element) {
+            if found is Some(_) {
+                return Err("oc: a view of more than one place lent (not yet)".to_string())
+            }
+            found = Some(copy_origin(o))
+        }
+    }
+    Ok(found)
+}
+
+/// Whether temporary slot `slot` holds a still `ref` (oc_still), which
+/// stands in for immutable shared-parameter storage for its binding's scope.
+fn still_slot(cx: Cx, slot: usize) -> bool {
+    for w in 0..cx.stills.len() {
+        if cx.stills[w] {
+            if cx.aliases[w] is Some((.Owner(p), _)) && p.slot == slot {
+                return true
+            }
+        }
+    }
+    false
 }

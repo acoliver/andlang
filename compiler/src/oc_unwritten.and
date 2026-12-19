@@ -1,0 +1,578 @@
+// Whether the places a condition's `is` test borrows from are left alone
+// by the whole function (oc_cond.path_blind). The source checker
+// (borrow_live) has a binding made on the right of `&&` or `||` borrow
+// from before the whole condition: in the left operand, in earlier
+// statements and in earlier turns of a loop. The MIR builds each operand
+// where it runs and so is more permissive there. When no place
+// overlapping a borrowed one is written, lent `mut`, moved or reassigned
+// in any of those (`written_before`), that wider liveness has no write
+// to conflict with, and both accept the same programs: a write after the
+// test is checked against the binding by both.
+
+import self.ir.{Pat, Expr, ExprKind, Block, Stmt, Place, CallArg, copy_place, local_place}
+import self.finish_body.{children, place_kids}
+import self.core_place.{place_in}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.types.{Ty}
+
+/// The places scrutinee `s` may borrow from, following `ref` aliases and
+/// loop elements to the place they alias; false where that is not known.
+fn lent_places(g: Globals, src: Sources, b: Body, s: Id[Expr], mut out: List[Place]) -> bool {
+    lent_places_d(g, src, b, s, 0, mut out)
+}
+
+fn lent_places_d(g: Globals, src: Sources, b: Body, s: Id[Expr], depth: u32, mut out: List[Place]) -> bool {
+    if depth > 8 {
+        return false
+    }
+    match place_in(b, s) {
+        Some(p) => return rooted(g, src, b, p, depth, mut out),
+        None => {},
+    }
+    ref x = b.exprs.get(s)
+    match x.kind {
+        .Temp(y) | .Deref(y) => lent_places_d(g, src, b, y, depth + 1, mut out),
+        .AddrOf(p, false) => rooted(g, src, b, p, depth + 1, mut out),
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => call_places(g, src, b, args[..], depth + 1, mut out),
+        _ => false,
+    }
+}
+
+/// A call result borrows at most from its arguments: each must be a
+/// place, or a value with no view in it, and none is lent `mut`.
+fn call_places(g: Globals, src: Sources, b: Body, args: [CallArg], depth: u32, mut out: List[Place]) -> bool {
+    for a in args {
+        const e = match a {
+            .Borrow(e) | .Take(e) => e,
+            _ => return false,
+        }
+        match place_in(b, e) {
+            Some(p) => {
+                if !rooted(g, src, b, p, depth, mut out) {
+                    return false
+                }
+            },
+            None => {
+                ref ex = b.exprs.get(e)
+                if !(ex.kind is .Str(_)) && !plain(g, src, ex.ty) {
+                    return false
+                }
+            },
+        }
+    }
+    true
+}
+
+/// Adds place `p` and, when its root local aliases another place, that
+/// place: a shared `ref`, a `const` `ref` initializer, a `for` loop
+/// element (including protocol loops), or a non-moving pattern binding.
+fn rooted(g: Globals, src: Sources, b: Body, p: Place, depth: u32, mut out: List[Place]) -> bool {
+    const u = match p.root {
+        .Local(u) => u,
+        .Static(_) => return false,
+    }
+    out.push(copy_place(p))
+    if depth > 8 {
+        return false
+    }
+    ref l = b.locals[u as usize]
+    match l.kind {
+        .Ref(false) => match ref_target(b, u) {
+            Some(q) => rooted(g, src, b, q, depth + 1, mut out),
+            None => match elem_source(b, u) {
+                Some(q) => rooted(g, src, b, q, depth + 1, mut out),
+                None => false,
+            },
+        },
+        .Ref(true) => false,
+        .Param(.Borrow) => true,
+        .Const => rooted_const(g, src, b, u, depth, mut out),
+        _ => !l.pattern && plain(g, src, l.ty) && !loop_var(b, u),
+    }
+}
+
+fn rooted_const(g: Globals, src: Sources, b: Body, u: u32, depth: u32, mut out: List[Place]) -> bool {
+    ref l = b.locals[u as usize]
+    if proto_source(b, u) is Some(q) {
+        return rooted(g, src, b, q, depth + 1, mut out)
+    }
+    if l.pattern {
+        return pattern_source(g, src, b, u, depth + 1, mut out)
+    }
+    if l.ty is .Ref(r) && !g.tables.refs[r as usize].1 {
+        return match let_init(b, u) {
+            Some(init) => lent_places_d(g, src, b, init, depth + 1, mut out),
+            None => false,
+        }
+    }
+    plain(g, src, l.ty) && !loop_var(b, u)
+}
+
+fn let_init(b: Body, u: u32) -> Id[Expr]? {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Let(v, Some(e)) && v == u {
+                return Some(e)
+            }
+        }
+    }
+    None
+}
+
+fn proto_source(b: Body, u: u32) -> Place? {
+    for f in b.protocol_fors {
+        if !f.consuming && (f.item == u || proto_binds_local(b, f.binds, u)) {
+            return Some(copy_place(f.source))
+        }
+    }
+    None
+}
+
+fn proto_binds_local(b: Body, binds: Id[Expr]?, u: u32) -> bool {
+    const d = match binds {
+        Some(d) => d,
+        None => return false,
+    }
+    ref x = b.exprs.get(d)
+    match x.kind {
+        .Is(_, pat, _) => pat_binds_local(b, pat, u),
+        _ => false,
+    }
+}
+
+fn pattern_source(g: Globals, src: Sources, b: Body, u: u32, depth: u32, mut out: List[Place]) -> bool {
+    var found = false
+    for (_, x) in b.exprs {
+        match x.kind {
+            .Is(s, pat, moves) => if pat_binds_local(b, pat, u) {
+                if moves || !lent_places_d(g, src, b, s, depth, mut out) {
+                    return false
+                }
+                found = true
+            },
+            .Match(s, arms, moves) => {
+                for a in arms {
+                    if pat_binds_local(b, a.pat, u) {
+                        if moves || !lent_places_d(g, src, b, s, depth, mut out) {
+                            return false
+                        }
+                        found = true
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    found
+}
+
+fn pat_binds_local(b: Body, p: Pat, u: u32) -> bool {
+    match p {
+        .Bind(v, sub) => v == u || match sub {
+            Some(q) => pat_binds_local(b, b.pats.get(q), u),
+            None => false,
+        },
+        .Deref(q) => pat_binds_local(b, b.pats.get(q), u),
+        .Tuple(ps) | .Or(ps) => {
+            for x in ps {
+                if pat_binds_local(b, x, u) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if pat_binds_local(b, f.1, u) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// A type with no view in it.
+fn plain(g: Globals, src: Sources, t: Ty) -> bool {
+    !(g.is_scoped_in(src, t) || g.bw_scoped(src, t) || t is .Str || t is .Slice(_) || t is .Ref(_))
+}
+
+/// The place a `ref u = place` statement aliases.
+fn ref_target(b: Body, u: u32) -> Place? {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .LetRef(v, p) {
+                if v == u {
+                    return Some(copy_place(p))
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The array or list place whose elements `ref` local `u` visits,
+/// read-only.
+fn elem_source(b: Body, u: u32) -> Place? {
+    for (_, x) in b.exprs {
+        if x.kind is .ForEach(_, _, v, src, _) {
+            if v == u && src is .Elems(p, false, _) {
+                return Some(copy_place(p))
+            }
+        }
+    }
+    None
+}
+
+/// Whether `u` is the element or index of some other kind of loop.
+fn loop_var(b: Body, u: u32) -> bool {
+    for (_, x) in b.exprs {
+        match x.kind {
+            .ForEach(_, k, v, _, _) => {
+                if v == u || k == Some(u) {
+                    return true
+                }
+            },
+            .For(_, v, _, _, _, _) => {
+                if v == u {
+                    return true
+                }
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether any statement or expression of the body may write, lend
+/// `mut`, move or reassign a place overlapping `p`.
+fn written(b: Body, p: Place) -> bool {
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            match st {
+                .Assign(q, _) | .CompoundAssign(q, _, _, _) => {
+                    if overlaps(p, q) {
+                        return true
+                    }
+                },
+                .LetRef(v, q) => {
+                    if b.locals[v as usize].kind is .Ref(true) && overlaps(p, q) {
+                        return true
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    for (_, x) in b.exprs {
+        if expr_writes(b, x.kind, p) {
+            return true
+        }
+    }
+    false
+}
+
+fn expr_writes(b: Body, k: ExprKind, p: Place) -> bool {
+    match k {
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => args_write(args[..], p),
+        .Take(q) | .Move(q) => overlaps(p, q),
+        .AddrOf(q, m) => m && overlaps(p, q),
+        .Closure(_, _, caps, _, _) => {
+            for c in caps {
+                if c.1 && overlaps(p, local_place(c.0)) {
+                    return true
+                }
+            }
+            false
+        },
+        .ForEach(_, _, _, src, _) => src is .Elems(q, true, _) && overlaps(p, q),
+        .Is(s, _, mv) | .Match(s, _, mv) => mv && moved_place(b, s, p),
+        _ => false,
+    }
+}
+
+fn moved_place(b: Body, s: Id[Expr], p: Place) -> bool {
+    match place_in(b, s) {
+        Some(q) => overlaps(p, q),
+        None => false,
+    }
+}
+
+fn args_write(args: [CallArg], p: Place) -> bool {
+    for a in args {
+        match a {
+            .Mut(q, _) | .MutView(_, q, _) => {
+                if overlaps(p, q) {
+                    return true
+                }
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether two places may share storage: the same root, and one path a
+/// prefix of the other, where any index may be any other. Below an index
+/// distinct fields still overlap, as the source checker treats a write
+/// through an element as a write to its whole list.
+fn overlaps(p: Place, q: Place) -> bool {
+    const same = match p.root {
+        .Local(a) => q.root is .Local(c) && a == c,
+        .Static(a) => q.root is .Static(c) && a == c,
+    }
+    if !same {
+        return false
+    }
+    var k = 0
+    var indexed = false
+    while k < p.path.len() && k < q.path.len() {
+        if !indexed && p.path[k] is .Field(a) && q.path[k] is .Field(c) && a != c {
+            return false
+        }
+        indexed = indexed || !(p.path[k] is .Field(_)) || !(q.path[k] is .Field(_))
+        k += 1
+    }
+    true
+}
+
+/// Whether the scrutinee `s` of `is` test `e` borrows only from places
+/// nothing before the test writes (`written_before`): the source has the
+/// binding live from before the whole condition, so a write after it is
+/// checked alike by both.
+pub fn unwritten_before(g: Globals, src: Sources, b: Body, s: Id[Expr], e: Id[Expr]) -> bool {
+    var places = List[Place].new()
+    if !lent_places(g, src, b, s, mut places) {
+        return false
+    }
+    const up = parents(b)
+    for p in places {
+        if written_before(b, up, p, e) {
+            return false
+        }
+    }
+    true
+}
+
+/// The parent of each expression and block: an expression, or a block's
+/// statement (its tail at the statement count).
+struct Parents {
+    ex: List[Id[Expr]?]
+    st: List[(Id[Block], usize)?]
+    bx: List[Id[Expr]?]
+    bs: List[(Id[Block], usize)?]
+}
+
+fn parents(b: Body) -> Parents {
+    var up = Parents { ex: List.new(), st: List.new(), bx: List.new(), bs: List.new() }
+    for (_, _) in b.exprs {
+        up.ex.push(None)
+        up.st.push(None)
+    }
+    for (_, _) in b.blocks {
+        up.bx.push(None)
+        up.bs.push(None)
+    }
+    for (e, x) in b.exprs {
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        children(x.kind, mut kids, mut blocks)
+        for k in kids {
+            up.ex[k.index()] = Some(e)
+        }
+        for k in blocks {
+            up.bx[k.index()] = Some(e)
+        }
+    }
+    for (id, bl) in b.blocks {
+        for i in 0..bl.stmts.len() {
+            var kids = List[Id[Expr]].new()
+            match stmt_parts(bl.stmts[i], mut kids) {
+                Some(d) => {
+                    up.bs[d.index()] = Some((id, i))
+                },
+                None => {},
+            }
+            for k in kids {
+                up.st[k.index()] = Some((id, i))
+            }
+        }
+        if bl.tail is Some(t) {
+            up.st[t.index()] = Some((id, bl.stmts.len()))
+        }
+    }
+    up
+}
+
+/// Whether a place overlapping `p` may be written before `e` runs, as
+/// far as the source's liveness of a binding made at `e` reaches: in
+/// what is evaluated before `e` within each enclosing expression (the
+/// left operand of `&&`, a statement's other parts), in the statements
+/// before it in each enclosing block, and anywhere in an enclosing loop.
+/// Inside a closure or a deferred block, anywhere in the body.
+fn written_before(b: Body, up: Parents, p: Place, e: Id[Expr]) -> bool {
+    var ex: Id[Expr]? = Some(e)
+    var bk: Id[Block]? = None
+    while true {
+        const (pe, ps) = match ex {
+            Some(x) => (up.ex[x.index()], up.st[x.index()]),
+            None => (up.bx[bk.unwrap().index()], up.bs[bk.unwrap().index()]),
+        }
+        if pe is Some(y) {
+            if before_in(b, p, y, ex, bk) {
+                return true
+            }
+            ex = Some(y)
+            bk = None
+            continue
+        }
+        const (blk, i) = match ps {
+            Some(at) => at,
+            None => return false,
+        }
+        if ex is None {
+            return written(b, p)
+        }
+        if stmts_before(b, p, blk, i, ex.unwrap()) {
+            return true
+        }
+        ex = None
+        bk = Some(blk)
+    }
+    false
+}
+
+/// Within expression `y`, the parts evaluated before its child (`ex` or
+/// block `bk`); a loop's every part, as an earlier turn runs them all.
+fn before_in(b: Body, p: Place, y: Id[Expr], ex: Id[Expr]?, bk: Id[Block]?) -> bool {
+    ref x = b.exprs.get(y)
+    match x.kind {
+        .Loop(_, _) | .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .While(_, _, _) => return expr_sub(b, p, y),
+        .Closure(_, _, _, _, _) => return written(b, p),
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if ex is Some(c) {
+            if k.index() == c.index() {
+                return false
+            }
+        }
+        if expr_sub(b, p, k) {
+            return true
+        }
+    }
+    for k in blocks {
+        if bk is Some(c) {
+            if k.index() == c.index() {
+                return false
+            }
+        }
+        if block_sub(b, p, k) {
+            return true
+        }
+    }
+    false
+}
+
+/// The statements of `blk` before statement `i`, and the other parts of
+/// statement `i` than `ex`.
+fn stmts_before(b: Body, p: Place, blk: Id[Block], i: usize, ex: Id[Expr]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for j in 0..i {
+        if stmt_sub(b, p, bl.stmts[j]) {
+            return true
+        }
+    }
+    if i < bl.stmts.len() {
+        var kids = List[Id[Expr]].new()
+        const _ = stmt_parts(bl.stmts[i], mut kids)
+        for k in kids {
+            if k.index() != ex.index() && expr_sub(b, p, k) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The expressions of statement `st`; the block it defers.
+fn stmt_parts(st: Stmt, mut kids: List[Id[Expr]]) -> Id[Block]? {
+    match st {
+        .Assign(q, v) | .CompoundAssign(q, _, v, _) => {
+            place_kids(q, mut kids)
+            kids.push(v)
+        },
+        .Let(_, init) => if init is Some(v) { kids.push(v) },
+        .Expr(v) => kids.push(v),
+        .LetRef(_, q) => place_kids(q, mut kids),
+        .Defer(d) => return Some(d),
+    }
+    None
+}
+
+/// Whether statement `st`, or anything in it, writes a place overlapping `p`.
+fn stmt_sub(b: Body, p: Place, st: Stmt) -> bool {
+    match st {
+        .Assign(q, _) | .CompoundAssign(q, _, _, _) => {
+            if overlaps(p, q) {
+                return true
+            }
+        },
+        .LetRef(v, q) => {
+            if b.locals[v as usize].kind is .Ref(true) && overlaps(p, q) {
+                return true
+            }
+        },
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    match stmt_parts(st, mut kids) {
+        Some(d) => return block_sub(b, p, d),
+        None => {},
+    }
+    for k in kids {
+        if expr_sub(b, p, k) {
+            return true
+        }
+    }
+    false
+}
+
+fn expr_sub(b: Body, p: Place, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if expr_writes(b, x.kind, p) {
+        return true
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if expr_sub(b, p, k) {
+            return true
+        }
+    }
+    for k in blocks {
+        if block_sub(b, p, k) {
+            return true
+        }
+    }
+    false
+}
+
+fn block_sub(b: Body, p: Place, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if stmt_sub(b, p, st) {
+            return true
+        }
+    }
+    match bl.tail {
+        Some(t) => expr_sub(b, p, t),
+        None => false,
+    }
+}

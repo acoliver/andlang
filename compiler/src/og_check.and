@@ -13,7 +13,7 @@
 import self.og_graph.{Tree, Origins, Place, Mode, Access, Atom, Expression, Argument, Passing, Returns, Descriptor, Src,
     Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row, Field, Writer}
 import self.og_facts.{clone_value, clone_ty, clone_facts, clone_place, clone_path, clone_access, shape_eqb, facts_eqb,
-    clear_facts}
+    clear_facts, get}
 import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, sauth, src_ready, wflb, sext}
 import self.og_views_ok.{view_ok, valid_originb, origin_indices, selectorb, paths_of}
 import self.og_atoms.{Facts, Layers, Plan, atom_in5, nclear, top_atom, top_write, sym_reserve3, ready5}
@@ -44,6 +44,8 @@ enum Why {
     Return(Tree[()]),
     /// `WView`: a view of parameter n at path fs is returned.
     View(usize, List[Field]),
+    /// `GraphHandoff.unwH`: a scoped value of this shape is handed.
+    Hand(Tree[()]),
 }
 
 /// `GraphNames.nl`: the protections a frame's names add.
@@ -222,12 +224,14 @@ fn unw8(p: Program, d: Descriptor, give: Give, ls: Levels, i: usize, nm: Names, 
         return match w {
             .Return(t) => gives(give, t, g),
             .View(n, fs) => view_ok(d, n, fs[..]),
+            .Hand(t) => scoped_ret11(d, t),
             _ => false,
         }
     }
-    // While a view is returned its origins are frozen: no job may touch
-    // a value (`is_view`).
-    const (nm2, g2) = match jobs8(d, ls[i..], w is .View(_, _), ls[i].1[..], nm, g) {
+    // While a view or scoped value is returned its origins are frozen: no
+    // job may touch a value (`is_view`, `unwH`).
+    const frozen = w is .View(_, _) || w is .Hand(_)
+    const (nm2, g2) = match jobs8(d, ls[i..], frozen, ls[i].1[..], nm, g) {
         .Go(n2, g2) => (n2, g2),
         .Accept => return true,
         .Reject => return false,
@@ -374,6 +378,15 @@ fn eval_node(p: Program, d: Descriptor, give: Give, r: Row, e: Expression, k: Si
             .Call(f, args) => view_call8(p, d, r, f, args[..], q, mut needs),
             _ => false,
         },
+        // `GraphHandoff.node11_ok`: node9_ok fails on both sinks.
+        .BindScoped(k2) => return match e {
+            .Call(f, args) => public_bind(k2.get()) && scoped_call11(p, d, r, f, args[..], k2.get(), mut needs),
+            _ => false,
+        },
+        .Hand => return match e {
+            .Atom(a) => hand11(p, d, give, r, a, mut needs),
+            _ => false,
+        },
         .IndexInto(_, _, _) | .IndexMut(_, _, _) | .Carry(_, _, _) => return false,
         _ => {},
     }
@@ -406,7 +419,10 @@ fn scope_node(d: Descriptor, r: Row, op: Node, mut needs: List[Row]) -> bool {
             need(q, r.facts, ls[..], r.names, mut needs)
         },
         .EndChild(q) => {
-            if r.levels.is_empty() || !(r.levels[0].0 is .LChild(_, _, _, _)) || !r.levels[0].1.is_empty() {
+            if !r.levels.is_empty() && !r.levels[0].1.is_empty() {
+                return end11(d, r, q, mut needs)
+            }
+            if r.levels.is_empty() || !(r.levels[0].0 is .LChild(_, _, _, _)) {
                 return false
             }
             const ls = pushed(Level.LHidden, List.new(), r.levels[1..])
@@ -514,7 +530,7 @@ fn view_call8(p: Program, d: Descriptor, r: Row, f: usize, args: [Argument], q: 
 fn view_cont8(callee: Descriptor, plans: [Plan?], r: Row, g: Facts, q: usize, mut needs: List[Row]) -> bool {
     match callee.returns {
         .View(m, t, o) => view_sel(callee, m, t, o, plans, r, g, q, mut needs),
-        .Owned(_) => false,
+        .Owned(_) | .Scoped(_, _) => false,
     }
 }
 
@@ -545,4 +561,190 @@ fn view_sel(callee: Descriptor, m: Mode, t: Tree[()], o: Origins, plans: [Plan?]
         }
     }
     true
+}
+
+// Stage 2a's scoped handoff (formal/theories/GraphHandoff.v): a callee
+// hands an owned value keeping shared loans on its origins; the caller
+// binds it to a vacant whole local under the grant through its first
+// origin, which pins the local until EndChild retires it.
+
+/// `GraphHandoff.scopedb`.
+fn scopedb(d: Descriptor) -> bool {
+    d.returns is .Scoped(_, _) && valid_originb(d.params[..], d.returns)
+}
+
+/// `GraphHandoff.scoped_ret11`.
+fn scoped_ret11(d: Descriptor, t: Tree[()]) -> bool {
+    match d.returns {
+        .Scoped(u, _) => shape_eqb(t, u) && valid_originb(d.params[..], d.returns),
+        _ => false,
+    }
+}
+
+/// `GraphHandoff.hand11`, whose `unwH` is `unw8` with `Why.Hand`.
+fn hand11(p: Program, d: Descriptor, give: Give, r: Row, a: Atom, mut needs: List[Row]) -> bool {
+    if !scopedb(d) {
+        return false
+    }
+    const n = nl(r.names)
+    match top_atom(d, r.levels[..], n[..], r.facts, a) {
+        Some((t, g2)) => unw8(p, d, give, clone_levels(r.levels), 0, r.names, g2, Why.Hand(t), mut needs),
+        None => false,
+    }
+}
+
+/// `CallGraph.public_sink` of `BindScoped k`.
+fn public_bind(k: Sink) -> bool {
+    match k {
+        .Store(a, _) => a is .Owner(q) && q.path.is_empty(),
+        _ => false,
+    }
+}
+
+/// `GraphHandoff.idle`.
+fn idle(t: Tree[bool]) -> bool {
+    match t {
+        .Int(b) | .Unit(b) => !b,
+        .Record(l, r) => idle(l.get()) && idle(r.get()),
+    }
+}
+
+/// `GraphHandoff.vacant`.
+fn vacant(g: Facts, x: usize) -> bool {
+    match get(g, Place { slot: x, path: List.new() }) {
+        Some(t) => idle(t),
+        None => false,
+    }
+}
+
+/// `GraphHandoff.scoped_call11`, mirroring `view_call8`. Owned arguments
+/// are atoms (`atom_ev`).
+fn scoped_call11(p: Program, d: Descriptor, r: Row, f: usize, args: [Argument], k: Sink, mut needs: List[Row]) -> bool {
+    if f >= p.functions.len() {
+        return false
+    }
+    ref callee = p.functions[f].0
+    if !(callee.returns is .Scoped(_, _)) || !valid_originb(callee.params[..], callee.returns) {
+        return false
+    }
+    for a in args {
+        if a is .TakeExpr(e) && e is .Call(_, _) {
+            return false
+        }
+    }
+    const (layer, plans) = match sym_reserve3(d, r.levels[..], callee, args) {
+        Some(x) => x,
+        None => return false,
+    }
+    const n = nl(r.names)
+    var outer = Layers.new()
+    outer.push(clone_ms(n[..]))
+    if !ready5(d, r.levels[..], outer, callee, plans[..], r.facts) {
+        return false
+    }
+    var inner = Layers.new()
+    inner.push(take layer)
+    inner.push(clone_ms(n[..]))
+    const g2 = match args5(p, d, r.levels[..], inner, callee, args, r.facts) {
+        Some(g2) => g2,
+        None => return false,
+    }
+    ready5(d, r.levels[..], outer, callee, plans[..], g2) && scoped_cont11(d, callee, plans[..], r, g2, k, mut needs)
+}
+
+/// `GraphView.vfp` with mode Shared: the footprint locking every origin.
+fn scoped_fp(plans: [Plan?], ns: [usize]) -> List[(Mode, Src)]? {
+    var fp = List[(Mode, Src)].new()
+    for n in ns {
+        if n >= plans.len() {
+            return None
+        }
+        match plans[n] {
+            Some(pl) => fp.push((Mode.Shared, clone_src(pl.1))),
+            None => return None,
+        }
+    }
+    Some(fp)
+}
+
+/// `GraphHandoff.scoped_cont11`.
+fn scoped_cont11(d: Descriptor, callee: Descriptor, plans: [Plan?], r: Row, g: Facts, k: Sink, mut needs: List[Row]) -> bool {
+    if !(callee.returns is .Scoped(_, _)) {
+        return false
+    }
+    const (x, q) = match k {
+        .Store(a, q) => match a {
+            .Owner(pl) => if pl.path.is_empty() { (pl.slot, q) } else { return false },
+            _ => return false,
+        },
+        _ => return false,
+    }
+    const ns = match callee.returns {
+        .Scoped(_, o) => origin_indices(callee.params[..], o),
+        _ => return false,
+    }
+    if ns.is_empty() {
+        return false
+    }
+    const fp = match scoped_fp(plans, ns[..]) {
+        Some(fp) => fp,
+        None => return false,
+    }
+    const (s0, ch0) = match plans[ns[0]] {
+        Some(pl) => (sext(pl.1, List.new()[..]), clone_chain(pl.2)),
+        None => return false,
+    }
+    if !vacant(g, x) {
+        return false
+    }
+    const child = Level.LChild(Mode.Shared, clone_src(s0), clone_chain(ch0), clone_ms(fp[..]))
+    const ls1 = pushed(take child, List.new(), r.levels[..])
+    if !wflb(d, ls1[..]) {
+        return false
+    }
+    const n = nl(r.names)
+    const t = match callee.returns {
+        .Scoped(t, _) => clone_ty(t),
+        _ => return false,
+    }
+    const g2 = match top_write(d, ls1[..], n[..], g, Access.Owner(Place { slot: x, path: List.new() }), t) {
+        Some(g2) => g2,
+        None => return false,
+    }
+    var pinned = List[(Mode, Src)].new()
+    pinned.push((Mode.Shared, Src.Loc(Place { slot: x, path: List.new() })))
+    for e in fp {
+        pinned.push((e.0, clone_src(e.1)))
+    }
+    var js = List[Job].new()
+    js.push(Job.RetireLocal(x))
+    const ls2 = pushed(Level.LChild(Mode.Shared, s0, ch0, pinned), take js, r.levels[..])
+    need(q, g2, ls2[..], r.names, mut needs)
+    true
+}
+
+/// `GraphHandoff.end11`: EndChild of a child whose queue holds only
+/// retirements ends the child, then runs them under the parent.
+fn end11(d: Descriptor, r: Row, q: usize, mut needs: List[Row]) -> bool {
+    if r.levels.is_empty() || !(r.levels[0].0 is .LChild(_, _, _, _)) {
+        return false
+    }
+    ref js = r.levels[0].1
+    if js.is_empty() {
+        return false
+    }
+    for j in js {
+        if !(j is .RetireLocal(_)) {
+            return false
+        }
+    }
+    const ls = pushed(Level.LHidden, List.new(), r.levels[1..])
+    match jobs8(d, ls[..], false, js[..], r.names, r.facts) {
+        .Go(n2, g2) => {
+            need(q, g2, ls[..], n2, mut needs)
+            true
+        },
+        .Accept => true,
+        .Reject => false,
+    }
 }
