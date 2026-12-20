@@ -39,7 +39,8 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
 import self.oc_release.{release_before_call}
-import self.oc_view.{Origin, is_name, bind, give_view, granted, returned, field_into}
+import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
+import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
