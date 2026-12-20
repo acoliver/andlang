@@ -321,12 +321,13 @@ fn batch_seven_rules() {
 }
 
 /// A binding `is` test of a `mut` parameter's place in a `&&`/`||` chain
-/// is matched through a shared hold opened before the chain and released
-/// after the `if`, as a single `if x is P` is: the earlier operands and
-/// both branches run under it, which is stricter than the source
-/// (`b8_c_write_then`, `b8_c_write_else`). Only fields and plain indices
-/// are taken before the chain (`b8_c_calc_index` stays refused).
-/// `check` is the self-hosted checker.
+/// selects the place where it is tested, through the grant, and its
+/// bindings are names (S3, batch 60). It used to be matched through a
+/// hold over the whole chain and both branches, stricter than the source.
+/// A write after the binding's last read (`b8_c_write_then`,
+/// `b8_c_write_else`, `b8_d_while`, `b8_d_wipe_call`) is now accepted.
+/// Only fields and plain indices are selected this way (`b8_c_calc_index`
+/// stays refused). `check` is the self-hosted checker.
 #[test]
 fn batch_eight_rules() {
     for (name, source, want, checked) in [
@@ -341,8 +342,8 @@ fn batch_eight_rules() {
         ("b8_c_write_after", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { const r = if s.cur is Some(n) && n == w { 1 } else { 0 }; s.cur = None; r }\nfn main() {}\n", "true", true),
         ("b8_c_write_before", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if { s.k = 2; true } && s.cur is Some(n) && n == w { 1 } else { 0 } }\nfn main() {}\n", "true", true),
         ("b8_c_write_cond", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && { s.cur = None; true } { see(n) } else { 0 } }\nfn main() {}\n", "false", false),
-        ("b8_c_write_else", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { 1 } else { s.cur = None; 0 } }\nfn main() {}\n", "false", true),
-        ("b8_c_write_then", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { s.cur = None; 1 } else { 0 } }\nfn main() {}\n", "false", true),
+        ("b8_c_write_else", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { 1 } else { s.cur = None; 0 } }\nfn main() {}\n", "true", true),
+        ("b8_c_write_then", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { s.cur = None; 1 } else { 0 } }\nfn main() {}\n", "true", true),
         ("b8_c_write_use", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { s.cur = None; see(n) } else { 0 } }\nfn main() {}\n", "false", false),
         ("b8_d_after_bind", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { var r = 0; if s.cur is Some(n) && n == w { r = see(n) }; wipe(mut s); r }\nfn main() {}\n", "true", true),
         ("b8_d_loop", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { var r = 0; for i in 0..3 { if s.cur is Some(n) && n == w { r += 1 }; s.k += 1 }; r }\nfn main() {}\n", "true", true),
@@ -355,8 +356,8 @@ fn batch_eight_rules() {
         ("b8_d_return", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { return see(n) }; s.cur = None; 0 }\nfn main() {}\n", "true", true),
         ("b8_d_take_mut", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { const x = see(n); s.k = x; x } else { 0 } }\nfn main() {}\n", "true", true),
         ("b8_d_value", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { const b = s.cur is Some(n) && n == w; s.cur = None; if b { 1 } else { 0 } }\nfn main() {}\n", "true", true),
-        ("b8_d_while", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { var r = 0; while s.cur is Some(n) && n == w { s.cur = None; r += 1 }; r }\nfn main() {}\n", "refused", true),
-        ("b8_d_wipe_call", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { wipe(mut s); 1 } else { 0 } }\nfn main() {}\n", "false", true),
+        ("b8_d_while", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { var r = 0; while s.cur is Some(n) && n == w { s.cur = None; r += 1 }; r }\nfn main() {}\n", "true", true),
+        ("b8_d_wipe_call", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, w: str) -> usize { if s.cur is Some(n) && n == w { wipe(mut s); 1 } else { 0 } }\nfn main() {}\n", "true", true),
         ("b8_e_cast", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, i: u32, w: str) -> bool { s.loops[i as usize].label is Some(n) && n == w }\nfn main() {}\n", "true", true),
         ("b8_e_cast_bad", "struct L { label: String?, n: usize }\nstruct S { loops: List[L], cur: String?, k: usize }\nfn see(s: str) -> usize { s.len() }\nfn wipe(mut s: S) { s.cur = None }\nfn f(mut s: S, i: u32, w: str) -> usize { if s.loops[i as usize].label is Some(n) && n == w { s.loops.clear(); see(n) } else { 0 } }\nfn main() {}\n", "false", false),
     ] {

@@ -19,11 +19,10 @@ import self.finish_body.{children, place_kids}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree}
-import self.oc_mir.{Value, Rv, Dest, Op, Region, held}
-import self.oc_index.{is_indexed, indexed}
-import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, synth, place_access}
+import self.oc_mir.{Value, Rv, Dest, Op, Region}
+import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, synth}
 import self.oc_flow.{label, contents, region, condition, clone_dest}
-import self.oc_match.{copy_scrutinee, binds, Source}
+import self.oc_match.{copy_scrutinee, binds, select, Selection}
 import self.oc_pat.{test, commit}
 import self.oc_unwritten.{unwritten_before}
 import self.oc_bind.{scoped_scrutinee, scoped_branch, binds_in}
@@ -56,7 +55,6 @@ pub fn if_chain(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: I
     const no = label(mut cx)
     const other = label(mut cx)
     const after = label(mut cx)
-    const holds = chain_holds(g, src, b, mut cx, c)?
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
     branch_on(g, src, b, mut cx, c, yes, no)?
@@ -72,7 +70,6 @@ pub fn if_chain(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: I
         None => unit_to(mut cx, take dest)?,
     }
     synth(mut cx, Op.Label(after))
-    release_chain(mut cx, holds[..])
     Ok(())
 }
 
@@ -82,7 +79,6 @@ pub fn chain_value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
-    const holds = chain_holds(g, src, b, mut cx, e)?
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
     branch_on(g, src, b, mut cx, e, yes, no)?
@@ -94,7 +90,6 @@ pub fn chain_value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t
     synth(mut cx, Op.Fall(after))
     close_scope(mut cx)
     synth(mut cx, Op.Label(after))
-    release_chain(mut cx, holds[..])
     Ok(())
 }
 
@@ -126,9 +121,13 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
                 if pat is .Or(_) && binds(pat) {
                     return Err("oc: alternatives that bind, in a condition (not yet)".to_string())
                 }
-                const (base, how) = match chained_hold(cx, s) {
-                    Some((h, whole)) => (held(h, List.new()), if whole { Source.LentLeaf } else { Source.Lent }),
-                    None => copy_scrutinee(g, src, b, mut cx, s, moves, pat)?,
+                // A `mut` parameter's place is selected where it is tested,
+                // through the grant: its bindings are names (`select`).
+                const (base, how) = if !moves && keeps(g, src, b, pat) && mut_place(b, s) {
+                    const (a, h, _) = select(g, src, b, mut cx, s, false, Selection.Arms)?
+                    (a, h)
+                } else {
+                    copy_scrutinee(g, src, b, mut cx, s, moves, pat)?
                 }
                 const hit = label(mut cx)
                 test(g, base, how, pat, hit, no, mut cx)?
@@ -323,46 +322,6 @@ fn goto(mut cx: Cx, l: usize) -> Result[(), String] {
     Ok(())
 }
 
-/// A chain's binding `is` test of a `mut` parameter's place is matched
-/// through a shared hold opened before the chain and released after its
-/// join, as `if_is` does for one test (oc_match.select). Earlier operands
-/// and both branches run under it, which is stricter than the source.
-/// Only fields, and indices that are literals or integer locals, are
-/// taken before the chain: reading them early changes no loan.
-fn chain_holds(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr]) -> Result[List[usize], String] {
-    var tests = List[Id[Expr]].new()
-    chain_tests(g, src, b, c, mut tests)
-    var out = List[usize].new()
-    for s in tests {
-        const p = place_in(b, s).unwrap()
-        const whole = is_indexed(b, p)
-        const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
-        if !(a is .Via(_, _)) {
-            return Err("oc: a match without the parameter's grant".to_string())
-        }
-        const h = cx.holds
-        cx.holds += 1
-        add(mut cx, Op.Open(Region.Shared(h, a)))?
-        cx.chain.push((s.index(), h, whole))
-        out.push(h)
-    }
-    Ok(out)
-}
-
-fn chain_tests(g: Globals, src: Sources, b: Body, e: Id[Expr], mut out: List[Id[Expr]]) {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .Binary(op, l, r) => if op is .And || op is .Or {
-            chain_tests(g, src, b, l, mut out)
-            chain_tests(g, src, b, r, mut out)
-        },
-        .Is(s, pat, moves) => if !moves && keeps(g, src, b, pat) && mut_place(b, s) {
-            out.push(s)
-        },
-        _ => {},
-    }
-}
-
 /// A place of a parameter passed `mut` with no dereference and only
 /// plain indices.
 fn mut_place(b: Body, s: Id[Expr]) -> bool {
@@ -395,34 +354,6 @@ fn plain_index(b: Body, i: Id[Expr]) -> bool {
         .Local(_) => ix.ty is .Int(_),
         .Convert(_, y) => ix.ty is .Int(_) && plain_index(b, y),
         _ => false,
-    }
-}
-
-fn chained_hold(cx: Cx, s: Id[Expr]) -> (usize, bool)? {
-    for c in cx.chain {
-        if c.0 == s.index() {
-            return Some((c.1, c.2))
-        }
-    }
-    None
-}
-
-/// After the join: one release per hold, innermost first. The emitter
-/// keeps holds on one stack, so each is released at a single point that
-/// every path reaches (as `if_is` does).
-fn release_chain(mut cx: Cx, holds: [usize]) {
-    var k = holds.len()
-    while k > 0 {
-        k -= 1
-        cx.ops.push(Op.Release(holds[k]))
-        var i = 0
-        while i < cx.chain.len() {
-            if cx.chain[i].1 == holds[k] {
-                const _ = cx.chain.remove(i)
-            } else {
-                i += 1
-            }
-        }
     }
 }
 
