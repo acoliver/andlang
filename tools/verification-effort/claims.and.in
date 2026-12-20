@@ -1,0 +1,32 @@
+pure fn first_lf(s: str, k: usize, end: usize) -> usize
+    requires k <= end && end <= s.len()
+{
+    if k == end || s.byte_at(k) == b'\n' { k } else { first_lf(s, k + 1, end) }
+}
+
+pure fn bound(size: usize, start: usize, limit: usize) -> usize
+    requires start <= size
+{
+    if limit < size - start { start + limit } else { size }
+}
+
+fn window_end(size: usize, start: usize, limit: usize) -> usize
+    requires start <= size
+    ensures result == bound(size, start, limit)
+{
+@window_end@
+}
+
+fn line_end(s: str, start: usize, end: usize) -> usize
+    requires start <= end && end <= s.len()
+    ensures result == first_lf(s, start, end)
+{
+@line_end@
+}
+
+fn advance(s: str, start: usize, limit: usize) -> usize
+    requires start <= s.len()
+    ensures result == first_lf(s, start, bound(s.len(), start, limit)) + (if first_lf(s, start, bound(s.len(), start, limit)) < bound(s.len(), start, limit) { 1 } else { 0 })
+{
+@advance@
+}
