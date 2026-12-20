@@ -149,3 +149,24 @@ fn chained_is_of_mut_param_is_named() {
         ("b60_t_chain_value_then_write", "struct P { o: String?, os: List[String?], n: usize }\nfn bump(mut p: P) -> bool { p.n += 1; true }\nfn wipe(mut p: P) -> bool { p.o = None; p.os = List.new(); true }\nfn f(mut p: P) -> usize {\n    const b = p.o is Some(s) && s.len() > 2\n    p.o = None\n    if b { 1 } else { 0 }\n}\nfn main() {\n    var p = P { o: Some(\"oooooooooooooooooooooooo\".to_string()), os: List.new(), n: 0 }\n    p.os.push(Some(\"ssssssssssssssssssssssss\".to_string()))\n    println(\"{f(mut p)}\")\n}\n", "true", "valid", true, "f"),
     ]);
 }
+
+/// A binding `is` test on the right of `&&` or `||` is refused where
+/// something before it may write what it borrows (oc_cond.path_blind), as
+/// the source's liveness has the binding live before the whole condition.
+/// A write that only reaches a `return` (in what a `return` evaluates, or
+/// in a block that ends in one and jumps nowhere else) reaches no test,
+/// and the source, which follows the flow graph, does not count it either
+/// (oc_unwritten.leaves_function, batch 62).
+#[test]
+fn chained_binding_after_diverging_write() {
+    pins(&[
+        ("b62_r_write_in_earlier_statement", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    p.o = None\n    if c && p.o is Some(s) {\n        return s.len()\n    }\n    1\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "refused", "refused", false, "f"),
+        ("b62_r_mut_call_in_earlier_statement", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    const k = wipe(mut p)\n    if c && p.o is Some(s) {\n        return s.len() + k\n    }\n    1\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "refused", "refused", false, "f"),
+        ("b62_t_write_in_returning_branch", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    if !c {\n        p.o = None\n        return 0\n    }\n    if c && p.o is Some(s) {\n        return s.len()\n    }\n    1\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "true", "valid", true, "f"),
+        ("b62_t_write_in_returned_value", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    if !c {\n        return wipe(mut p)\n    }\n    if c && p.o is Some(s) {\n        return s.len()\n    }\n    1\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "true", "valid", true, "f"),
+        ("b62_t_loop_write_in_returned_value", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    var n: usize = 0\n    for k in 0..3 {\n        if k == 7 {\n            return wipe(mut p)\n        }\n        if c && p.o is Some(s) {\n            n += s.len()\n        }\n    }\n    n\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "true", "valid", true, "f"),
+        ("b62_r_loop_write_reaching_next_turn", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    var n: usize = 0\n    for k in 0..3 {\n        if c && p.o is Some(s) {\n            n += s.len()\n        }\n        if k == 1 {\n            p.o = None\n        }\n    }\n    n\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "refused", "refused", false, "f"),
+        ("b62_r_loop_write_then_break", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    var n: usize = 0\n    for k in 0..3 {\n        if k == 2 {\n            p.o = None\n            break\n        }\n        if c && p.o is Some(s) {\n            n += s.len()\n        }\n    }\n    n\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "refused", "refused", true, "f"),
+        ("b62_r_write_in_left_operand", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    if { p.o = None\n c } && p.o is Some(s) {\n        return s.len()\n    }\n    1\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", "refused", "refused", false, "f"),
+    ]);
+}

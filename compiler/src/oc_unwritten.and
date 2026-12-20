@@ -545,6 +545,10 @@ fn stmt_sub(b: Body, p: Place, st: Stmt) -> bool {
 
 fn expr_sub(b: Body, p: Place, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
+    // What a `return` evaluates leaves the function: it reaches no test.
+    if x.kind is .Return(_) {
+        return false
+    }
     if expr_writes(b, x.kind, p) {
         return true
     }
@@ -565,6 +569,9 @@ fn expr_sub(b: Body, p: Place, e: Id[Expr]) -> bool {
 }
 
 fn block_sub(b: Body, p: Place, blk: Id[Block]) -> bool {
+    if leaves_function(b, blk) {
+        return false
+    }
     ref bl = b.blocks.get(blk)
     for st in bl.stmts {
         if stmt_sub(b, p, st) {
@@ -575,4 +582,67 @@ fn block_sub(b: Body, p: Place, blk: Id[Block]) -> bool {
         Some(t) => expr_sub(b, p, t),
         None => false,
     }
+}
+
+/// Whether every path through block `blk` leaves the function: it ends
+/// in a `return` and nothing in it jumps elsewhere (`break`, `continue`).
+/// No write in it reaches anything after it, as the source's liveness
+/// sees too (it follows the flow graph).
+fn leaves_function(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    var last: Id[Expr]? = bl.tail
+    if last is None && !bl.stmts.is_empty() {
+        ref st = bl.stmts[bl.stmts.len() - 1]
+        if st is .Expr(v) {
+            last = Some(v)
+        }
+    }
+    const t = match last {
+        Some(t) => t,
+        None => return false,
+    }
+    ref x = b.exprs.get(t)
+    x.kind is .Return(_) && !block_jumps(b, blk)
+}
+
+/// Whether anything in block `blk` is a `break` or `continue`.
+fn block_jumps(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        var kids = List[Id[Expr]].new()
+        match stmt_parts(st, mut kids) {
+            Some(d) => if block_jumps(b, d) { return true },
+            None => {},
+        }
+        for k in kids {
+            if expr_jumps(b, k) {
+                return true
+            }
+        }
+    }
+    match bl.tail {
+        Some(t) => expr_jumps(b, t),
+        None => false,
+    }
+}
+
+fn expr_jumps(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Break(_, _) || x.kind is .Continue(_) {
+        return true
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if expr_jumps(b, k) {
+            return true
+        }
+    }
+    for k in blocks {
+        if block_jumps(b, k) {
+            return true
+        }
+    }
+    false
 }
