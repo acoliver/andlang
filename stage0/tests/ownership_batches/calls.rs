@@ -157,3 +157,13 @@ fn b72_pure_scalar_builtins() {
         ("b72_f_pop_under_view", "fn see(s: str) -> usize { s.len() }\nfn f(mut s: String) -> usize {\n    const v = s.as_str()\n    const c = s.pop()\n    see(v) + if c is Some(_) { 1 } else { 0 }\n}\nfn main() { var s = \"abc\".to_string(); const n = f(mut s); println(\"{n}\") }\n", Illegal, "f"),
     ]);
 }
+
+/// A non-copy part of a call's owned result is moved out of its
+/// temporary (gate 3 S5f).
+#[test]
+fn s5f_owned_call_parts() {
+    pins(&[
+        ("s5f_t_move_field", "struct Ctx { olds: List[String], n: usize }\nfn mk() -> Ctx? {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    Some(Ctx { olds: v, n: 2 })\n}\nfn pair() -> (String, usize) { (\"xy\".to_string(), 3) }\nfn eat(take v: List[String]) -> usize { v.len() }\nfn t_move_field() -> usize {\n    const c = mk()\n    const olds = c.unwrap().olds\n    eat(take olds)\n}\nfn t_move_tuple_part() -> usize {\n    const s = pair().0\n    s.len()\n}\nfn main() {\n    const a = t_move_field()\n    const b = t_move_tuple_part()\n    println(\"{a} {b}\")\n}\n", Legal, "t_move_field"),
+        ("s5f_t_move_tuple_part", "struct Ctx { olds: List[String], n: usize }\nfn mk() -> Ctx? {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    Some(Ctx { olds: v, n: 2 })\n}\nfn pair() -> (String, usize) { (\"xy\".to_string(), 3) }\nfn eat(take v: List[String]) -> usize { v.len() }\nfn t_move_field() -> usize {\n    const c = mk()\n    const olds = c.unwrap().olds\n    eat(take olds)\n}\nfn t_move_tuple_part() -> usize {\n    const s = pair().0\n    s.len()\n}\nfn main() {\n    const a = t_move_field()\n    const b = t_move_tuple_part()\n    println(\"{a} {b}\")\n}\n", Legal, "t_move_tuple_part"),
+    ]);
+}

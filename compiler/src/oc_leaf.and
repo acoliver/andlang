@@ -14,9 +14,10 @@ import self.og_facts.{clone_ty, clone_path, get_fields_ty}
 import self.core_place.{place_in}
 import self.borrow_shape.{copy_args}
 import self.oc_mir.{Value, Rv, Dest, Op, Callee, Arg, held_of}
-import self.oc_build.{Cx, add, stand, release_to, view_part, temp, owner, stmt, deliver}
+import self.oc_build.{Cx, add, stand, release_to, view_part, temp, owner, stmt, deliver, copied}
+import self.oc_elem.{leaf_copy}
 import self.oc_view.{touch}
-import self.oc_args.{Consumer, arguments}
+import self.oc_args.{Consumer, arguments, through_call}
 import self.oc_index.{is_indexed, indexed_prefix}
 import self.oc_match.{shared_access}
 
@@ -352,4 +353,29 @@ pub fn rebound(b: Body, u: u32) -> bool {
         }
     }
     false
+}
+
+/// Copy a part of a returned view before releasing its loan. As for a
+/// local, a record or unit must be read whole, not as an integer leaf.
+pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    const before = cx.open.len()
+    const (a, ty) = view_part(g, src, b, mut cx, e)?
+    if !g.ir_is_copy(src, ty) {
+        if through_call(b, e) {
+            return Err("oc: a move out of a view a call returned".to_string())
+        }
+        // A part of a call's owned value, moved out of its temporary.
+        release_to(mut cx, before)?
+        return Ok(Rv.Use(Value.Move(a)))
+    }
+    const sh = shape(g, src, ty)?
+    // A bare `ref` in formatting is not a by-value aggregate read.
+    if !(sh is .Int(_)) && !(b.exprs.get(e).ty == ty) {
+        return Err("oc: a non-scalar view used without a copy".to_string())
+    }
+    const t = temp(mut cx, clone_ty(sh))
+    const rv = if sh is .Int(_) { Rv.Use(Value.Copy(a)) } else if leafy(cx, a) { leaf_copy(mut cx, take a, take sh) } else { copied(mut cx, take a, take sh) }
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    release_to(mut cx, before)?
+    Ok(Rv.Use(Value.Move(owner(t))))
 }

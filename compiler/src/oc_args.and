@@ -967,7 +967,9 @@ pub fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fi
     for f in fields {
         ty = project(g, ty, f, mut path)?
     }
-    if !g.ir_is_copy(src, ty) {
+    // A part of a call's own value is in a fresh temporary: a copy is read
+    // from it, a non-copy part moved out (oc_leaf.read_through).
+    if !g.ir_is_copy(src, ty) && !(x.kind is .Call(_, _) && !(x.ty is .Ref(_))) {
         return Err("oc: a read of a part of a call's value (not yet)".to_string())
     }
     const t = evaluated(g, src, b, mut cx, y)?

@@ -280,3 +280,23 @@ fn s5b_static_scoped_values() {
         ("s5b_f_view_of_param_string_mut", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn g(mut s: String, op: Op) -> usize {\n    const (a, b) = match op {\n        .Eq => (\"lit\", s.as_str()),\n        _ => (\"x\", \"y\"),\n    }\n    s.clear()\n    a.len() + b.len()\n}\nfn f(op: Op) -> usize {\n    var s = \"abc\".to_string()\n    g(mut s, op)\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", IllegalUnbuilt, "g"),
     ]);
 }
+
+/// Programs from an external review of the S5 series (#246). A fixed
+/// scoped call result must not let its arguments go unevaluated (a move
+/// erased, a callee dependency lost from the census); a borrowed non-copy
+/// aggregate must not be moved by value; a callee declared later must not
+/// crash the build; a carried view must not stand for a result its origin
+/// cannot hold. Each was accepted or crashed by a draft and is refused or
+/// rejected here.
+#[test]
+fn s5_review_regressions() {
+    pins(&[
+        ("rv_move_erased", "fn pick(a: str, take s: String) -> str? { if s.len() > 0 { Some(a) } else { None } }\ncopy scoped struct V { data: str, n: usize }\nfn mk(t: str?) -> V { V { data: \"x\", n: 1 } }\nfn f(p: str) -> usize {\n    var s = \"abc\".to_string()\n    const x = s.as_str()\n    const v = mk(pick(p, take s))\n    x.len() + v.n\n}\nfn main() {\n    const a = \"zz\"\n    println(\"{f(a)}\")\n}\n", IllegalUnbuilt, "f"),
+        ("rv_move_erased_use_after", "fn pick(a: str, take s: String) -> str? { if s.len() > 0 { Some(a) } else { None } }\ncopy scoped struct V { data: str, n: usize }\nfn mk(t: str?) -> V { V { data: \"x\", n: 1 } }\nfn f(p: str) -> usize {\n    var s = \"abc\".to_string()\n    const v = mk(pick(p, take s))\n    s.len() + v.n\n}\nfn main() {\n    const a = \"zz\"\n    println(\"{f(a)}\")\n}\n", IllegalUnbuilt, "f"),
+        ("rv_borrowed_result_moved", "fn f(p: Result[str, String]) -> usize {\n    const q = p\n    1\n}\nfn main() { const r: Result[str, String] = Ok(\"a\"); println(\"{f(r)}\") }\n", IllegalUnbuilt, "f"),
+        ("rv_borrowed_tuple_moved", "fn f(p: (str, String?)) -> usize {\n    const q = p\n    1\n}\nfn main() { const r = (\"a\", Some(\"b\".to_string())); println(\"{f(r)}\") }\n", IllegalUnbuilt, "f"),
+        ("rv_order_panic", "fn f(a: str) -> usize {\n    const t = pick(a, 1)\n    if t is Some(u) { u.len() } else { 0 }\n}\nfn pick(a: str, n: usize) -> str? { if n > 0 { Some(a) } else { None } }\n\nfn main() {\n    const a = \"zz\"\n    println(\"{f(a)}\")\n}\n", LegalPending, "f"),
+        ("rv_carried_unit_origin", "copy struct U {}\nfn view(u: U) -> str? { None }\nfn f(u: U) -> usize { view(u).unwrap_or(\"x\").len() }\nfn main() { println(\"{f(U {})}\") }\n", LegalPending, "f"),
+        ("rv_census_refused_callee", "fn pick(a: str, take s: String) -> str? { if s.len() > 0 { Some(a) } else { None } }\ncopy scoped struct V { data: str, n: usize }\nfn mk(t: str?) -> V { V { data: \"x\", n: 1 } }\nfn made() -> String {\n    var s = String.new()\n    for c in \"abc\".chars() { s.push(c) }\n    s\n}\nfn f(p: str) -> usize {\n    const v = mk(pick(p, made()))\n    v.n\n}\nfn main() {\n    const a = \"zz\"\n    println(\"{f(a)}\")\n}\n", LegalPending, "f"),
+    ]);
+}
