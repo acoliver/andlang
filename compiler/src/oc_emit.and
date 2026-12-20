@@ -344,8 +344,8 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut 
         .Label(_) => {},
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
-            .Shared(h, a) => {
-                code.push(Node.Borrow(Mode.Shared, shifted(a, open[..])?, next))
+            .Lent(h, m, a) => {
+                code.push(Node.Borrow(m, shifted(a, open[..])?, next))
                 open.push(h)
             },
             .Loop(slot, exit) => {
@@ -528,9 +528,10 @@ fn op_text(op: Op) -> String {
         .Leave(h) => "leave #{h}".to_string(),
         .Open(r) => match r {
             .Block => "open block".to_string(),
-            .Shared(h, a) => {
+            .Lent(h, m, a) => {
                 const at = access_text(a)
-                "open shared #{h} {at}".to_string()
+                const mode = if m is .Shared { "shared" } else { "mut" }
+                "open {mode} #{h} {at}".to_string()
             },
             .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
         },

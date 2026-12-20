@@ -9,6 +9,7 @@ import self.oc_pat.{test, commit}
 import self.oc_match.{Source}
 import self.globals.{Globals, Sources}
 import self.og_facts.{clone_access}
+import self.og_graph.{Mode}
 import self.oc_mir.{Dest, Op, Region, held}
 import self.oc_flow.{label, contents, clone_dest}
 import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen}
@@ -173,7 +174,7 @@ pub fn if_mut_param_alias(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Plac
     const how = if whole { Source.LentLeaf } else { Source.Lent }
     const h = cx.holds
     cx.holds += 1
-    add(mut cx, Op.Open(Region.Shared(h, a)))?
+    add(mut cx, Op.Open(Region.Lent(h, Mode.Shared, a)))?
     cx.open.push(h)
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
