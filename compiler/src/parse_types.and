@@ -156,9 +156,11 @@ impl Parser {
     /// The length of an array type: a literal or a constant name.
     fn array_len(mut self) -> ArrayLen? {
         const s = self.tok_span()
+        // Parsed while the token is viewed: the arms below advance the parser.
         const tk = self.tok()
-        if tk.kind is .Int(digits, _) {
-            match parse_u64(digits.as_str()) {
+        const literal = if tk.kind is .Int(digits, _) { Some(parse_u64(digits.as_str())) } else { None }
+        if literal is Some(parsed) {
+            match parsed {
                 Some(n) => {
                     self.skip()
                     return Some(ArrayLen.Lit(n))

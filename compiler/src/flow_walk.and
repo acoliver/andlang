@@ -172,8 +172,8 @@ impl Globals {
         // Only the outermost projection can move a field. Its bases are
         // non-places too, so place_flow visits them via flow_kind directly.
         ref projection = self.body.exprs.get(e)
-        if consume && self.flow.quiet == 0 && projection.kind is .Field(base, _) && projection.ty != Ty.Never && !self.ir_is_copy(src, projection.ty) {
-            const span = projection.span
+        const moved = if consume && self.flow.quiet == 0 && projection.kind is .Field(base, _) && projection.ty != Ty.Never && !self.ir_is_copy(src, projection.ty) { Some((base, projection.span)) } else { None }
+        if moved is Some((base, span)) {
             self.check_temporary_move(base, span)
         }
         self.flow_kind(src, e, mut s, consume)

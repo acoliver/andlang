@@ -106,14 +106,15 @@ impl Globals {
             return self.error_expr(span)
         }
         ref ce = self.body.exprs.get(c)
-        const n = match ce.kind {
-            .Int(w) if !w.neg && w.mag <= 4294967295 => w.mag,
-            .Int(_) => {
+        const literal = if ce.kind is .Int(w) { Some(w) } else { None }
+        const n = match literal {
+            Some(w) if !w.neg && w.mag <= 4294967295 => w.mag,
+            Some(_) => {
                 self.error("E0105", file, cspan, "the array length is too large".to_string())
                 return self.error_expr(span)
             },
-            _ if self.resolve(self.ty_of(c)) is .Error => return self.error_expr(span),
-            _ => {
+            None if self.resolve(self.ty_of(c)) is .Error => return self.error_expr(span),
+            None => {
                 self.error_help("E1004", file, cspan, "the length in `[value; length]` must be a constant".to_string(), "use a literal or a `const`")
                 return self.error_expr(span)
             },

@@ -268,8 +268,12 @@ impl Globals {
     fn index_method_named(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], role: str, span: Span) -> Id[Expr]? {
         const st = self.simple_type(src, base)
         const has = if st is Some(t) { self.has_lang_impl(t, role) } else { false }
-        const tid = match self.lang.get(role.to_string()) {
-            Some(.Trait(x)) if has => x,
+        const found = match self.lang.get(role.to_string()) {
+            Some(.Trait(x)) => Some(x),
+            _ => None,
+        }
+        const tid = match found {
+            Some(x) if has => x,
             _ => {
                 const tname = if st is Some(t) { self.show_ty(src, self.resolve(t)) } else { String.new() }
                 self.error_help("E0503", self.body.file, span, "an element of `{tname}` cannot be assigned through indexing", "use `get_mut(k)`, or `insert(k, v)` to replace the value")
@@ -301,23 +305,21 @@ impl Globals {
             },
         }
         ref x = self.body.exprs.get(v)
-        match x.kind {
-            .AddrOf(p, true) => Some((copy_place(p), inner)),
-            _ if self.body.assign_lets is Some(_) => {
-                const tmp = self.declare_hidden("(recv)", span, self.ty_of(v), LocalKind.Const)
-                self.body.locals[tmp as usize].hidden = true
-                var lets = std.mem.replace(mut self.body.assign_lets, None).unwrap()
-                lets.push(Stmt.Let(tmp, Some(v)))
-                self.body.assign_lets = Some(lets)
-                var p = local_place(tmp)
-                p.path.push(Proj.Deref)
-                Some((p, inner))
-            },
-            _ => {
-                self.error("E0503", self.body.file, span, "bind the `mut ref` before passing its target as `mut`".to_string())
-                None
-            },
+        if x.kind is .AddrOf(p, true) {
+            return Some((copy_place(p), inner))
         }
+        if self.body.assign_lets is None {
+            self.error("E0503", self.body.file, span, "bind the `mut ref` before passing its target as `mut`".to_string())
+            return None
+        }
+        const tmp = self.declare_hidden("(recv)", span, self.ty_of(v), LocalKind.Const)
+        self.body.locals[tmp as usize].hidden = true
+        var lets = std.mem.replace(mut self.body.assign_lets, None).unwrap()
+        lets.push(Stmt.Let(tmp, Some(v)))
+        self.body.assign_lets = Some(lets)
+        var p = local_place(tmp)
+        p.path.push(Proj.Deref)
+        Some((p, inner))
     }
 }
 

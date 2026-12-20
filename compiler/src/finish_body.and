@@ -286,7 +286,8 @@ impl Globals {
             self.zonk_fmt_parts(src, e)
         }
         ref s = self.body.exprs.get(e)
-        if s.kind is .SizeOf(t0, align) {
+        const size_of = if s.kind is .SizeOf(t0, align) { Some((t0, align)) } else { None }
+        if size_of is Some((t0, align)) {
             const ft = self.final_ty(src, t0)
             self.body.exprs.get_mut(e).kind = ExprKind.SizeOf(ft, align)
         }
@@ -302,9 +303,14 @@ impl Globals {
     /// value for its final type.
     fn zonk_literal(mut self, e: Id[Expr]) {
         const x = self.body.exprs.get(e)
-        const (span, file) = (x.span, self.body.file)
-        match x.kind {
-            .Int(w) => if x.ty is .Int(t) {
+        const (span, file, ty) = (x.span, self.body.file, x.ty)
+        const f32 = ty is .Float(.F32)
+        // Read while the expression is viewed: the errors below write the body.
+        const int = if x.kind is .Int(w) { Some(w) } else { None }
+        const negated = x.kind is .Unary(.Neg, _) || x.kind is .Unary(.WrappingNeg, _)
+        const float = if x.kind is .FloatLit(text) { Some(if f32 { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }) } else { None }
+        if int is Some(w) {
+            if ty is .Int(t) {
                 if w.neg && !int_min(t).neg {
                     self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{t.name()}`")
                 } else if self.body.huge_literals.contains(e) {
@@ -313,21 +319,19 @@ impl Globals {
                 } else if !w.fits(t) {
                     self.error_help("E0105", file, span, "the literal `{w.to_string()}` does not fit in `{t.name()}`", range_help(t).as_str())
                 }
-            },
-            .Unary(.Neg, _) | .Unary(.WrappingNeg, _) => if x.ty is .Int(t) && !int_min(t).neg {
+            }
+        } else if negated {
+            if ty is .Int(t) && !int_min(t).neg {
                 self.error("E0405", file, span, "the operator `-` is not defined for the unsigned type `{t.name()}`")
-            },
-            .FloatLit(text) => {
-                const f32 = x.ty is .Float(.F32)
-                var v = if f32 { parse_f32(text.as_str()) } else { parse_float(text.as_str()) }
-                if !v.is_finite() {
-                    const name = if f32 { "f32" } else { "f64" }
-                    self.error("E0105", file, span, "the literal does not fit in `{name}`")
-                    v = 0.0
-                }
-                self.body.exprs.get_mut(e).kind = ExprKind.Float(v)
-            },
-            _ => {},
+            }
+        } else if float is Some(parsed) {
+            var v = parsed
+            if !v.is_finite() {
+                const name = if f32 { "f32" } else { "f64" }
+                self.error("E0105", file, span, "the literal does not fit in `{name}`")
+                v = 0.0
+            }
+            self.body.exprs.get_mut(e).kind = ExprKind.Float(v)
         }
     }
 
