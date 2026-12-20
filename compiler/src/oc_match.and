@@ -28,13 +28,13 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project, scoped_kind}
 import self.oc_fixed.{fixed_view, fixed_temp}
-import self.og_facts.{clone_access, clone_path}
+import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
-import self.oc_pat.{test, commit, refutable, tested, tested_at}
+import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
@@ -247,6 +247,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
     ref x = b.exprs.get(e)
     match x.kind {
         .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
+        .Is(s, pat, _) if spread_parts(g, src, b, s, pat) is Some(parts) => spread(g, src, b, mut cx, parts[..]),
         .Is(s, pat, moves) => {
             // Under a returned view's loan a local is declared where its
             // region begins (oc_build.stmt), which `commit` does not do.
@@ -590,10 +591,15 @@ fn literal_arms(arms: [Arm]) -> bool {
 /// The region of one arm: its bindings, its guard, which leaves the
 /// region for the next arm's test where it fails, then its body.
 fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, guard: (Id[Expr], usize)?, take body: Body2, take dest: Dest, after: usize, end: ArmEnd) -> Result[(), String] {
-    // An arm that binds nothing reads nothing through the grant.
+    // An arm that binds nothing reads nothing through the grant; one that
+    // binds only copies reads them first (`stage`).
     var start = arm_start(b, mut cx, end, p)?
+    if start is None && guard is None && tested(how) is None && end is .Early(h, last) && plain_copies(g, src, b, p) {
+        start = Some(stage(g, src, b, mut cx, clone_access(base), how, p, h, last)?)
+    }
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
+    unstage(mut cx)?
     // An arm reached without a test of its own (the last one, or one
     // whose pattern always matches) still takes the element apart where
     // it was found (`scrutinee`).
@@ -848,8 +854,7 @@ fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, 
         return Ok(())
     }
     const sh = shape(g, src, ty)?
-    cx.depths[u] = cx.scopes.len()
-    add(mut cx, Op.Declare(u))?
+    const to = copy_slot(mut cx, u, clone_ty(sh))?
     const rv = if grant_hold(cx, part) is Some(h) {
         through_grant(mut cx, h, take sh)
     } else if sh is .Int(_) {
@@ -859,7 +864,7 @@ fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, 
     } else {
         copied(mut cx, take part, take sh)
     }
-    add(mut cx, Op.Assign(Dest.Init(owner(u)), rv))
+    add(mut cx, Op.Assign(Dest.Init(owner(to)), rv))
 }
 
 /// The fixed temporary `part` is in, if every view of it is of a known

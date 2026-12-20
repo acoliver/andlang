@@ -1,0 +1,175 @@
+{
+  "calls_b61_t_try_value_copy_field": {
+    "graph_contains": [
+      "Syntax.CopyInt"
+    ],
+    "interpreter_stdout": "4\n"
+  },
+  "calls_b61_r_try_value_noncopy_field": {
+    "refusal_diagnostic": "not yet ported: oc: a read of a part of a call's value (not yet) (in function 2)"
+  },
+  "calls_b61_t_block_value_field": {
+    "graph_contains": [
+      "Syntax.CopyInt"
+    ],
+    "interpreter_stdout": "3\n"
+  },
+  "calls_b61_t_if_value_field": {
+    "graph_contains": [
+      "Syntax.CopyInt"
+    ],
+    "interpreter_stdout": "3\n"
+  },
+  "calls_b61_t_match_value_field": {
+    "graph_contains": [
+      "Syntax.CopyInt"
+    ],
+    "interpreter_stdout": "6\n"
+  },
+  "calls_b61_t_try_value_field_in_loop": {
+    "graph_contains": [
+      "Syntax.CopyInt"
+    ],
+    "interpreter_stdout": "12\n"
+  },
+  "patterns_b62_r_write_in_earlier_statement": {
+    "refusal_diagnostic": "not yet ported: oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet) (in function 1)"
+  },
+  "patterns_b62_r_mut_call_in_earlier_statement": {
+    "refusal_diagnostic": "not yet ported: oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet) (in function 1)"
+  },
+  "patterns_b62_t_write_in_returning_branch": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "16\n"
+  },
+  "patterns_b62_t_write_in_returned_value": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "16\n"
+  },
+  "patterns_b62_t_loop_write_in_returned_value": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "48\n"
+  },
+  "patterns_b62_r_loop_write_reaching_next_turn": {
+    "refusal_diagnostic": "not yet ported: oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet) (in function 1)"
+  },
+  "patterns_b62_r_loop_write_then_break": {
+    "refusal_diagnostic": "not yet ported: oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet) (in function 1)"
+  },
+  "patterns_b62_r_write_in_left_operand": {
+    "refusal_diagnostic": "not yet ported: oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet) (in function 1)"
+  },
+  "scoped_b63_t_copy_then_mut_self": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_b63_t_copy_then_wipe_owner": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_b63_t_two_copies_then_wipe_owner": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "9\n"
+  },
+  "scoped_b63_f_view_binding_then_wipe_owner": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ]
+  },
+  "scoped_b63_f_view_binding_dead_then_wipe_owner": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ]
+  },
+  "scoped_b63_t_match_copy_arms_then_mut": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "9\n"
+  },
+  "scoped_b63_f_match_mixed_arms_then_wipe": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ]
+  },
+  "scoped_b63_t_else_after_copy_arm": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "0\n"
+  },
+  "scoped_b63_f_guarded_copy_arm": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ]
+  },
+  "scoped_b63_t_copy_arm_in_loop": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "18\n"
+  },
+  "scoped_b63_t_var_copy_binding": {
+    "graph_contains": [
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_b64_t_param_elem_views": {
+    "graph_contains": [
+      "CallGraph.ReturnView"
+    ],
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_b64_t_param_views_then_write_other": {
+    "graph_contains": [
+      "CallGraph.ReturnView"
+    ],
+    "interpreter_stdout": "10\n"
+  },
+  "scoped_b64_r_mixed_mut_view_then_write": {
+    "refusal_diagnostic": "not yet ported: a value of `(str, str)`, which is scoped (in function 3)"
+  },
+  "scoped_b64_t_mut_arg_part_kept_whole": {
+    "graph_contains": [
+      "CallGraph.ReturnView"
+    ],
+    "interpreter_stdout": "5\n"
+  },
+  "scoped_b64_t_copies_and_views": {
+    "graph_contains": [
+      "CallGraph.ReturnView"
+    ],
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_b64_r_literal_and_param_view": {
+    "refusal_diagnostic": "not yet ported: a value of `(str, str)`, which is scoped (in function 3)"
+  },
+  "scoped_b64_r_var_bindings": {
+    "refusal_diagnostic": "not yet ported: oc: a `var` view of other than a local's `String` (not yet) (in function 3)"
+  },
+  "scoped_b64_r_returned_view_of_other_origin": {
+    "refusal_diagnostic": "not yet ported: a value of `(str, str)`, which is scoped (in function 32)"
+  },
+  "scoped_b64_r_returned_literal_beside_param_view": {
+    "refusal_diagnostic": "not yet ported: a value of `(str, str)`, which is scoped (in function 32)"
+  }
+}

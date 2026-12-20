@@ -27,6 +27,12 @@ import oc_pinscan as pins
 # Gate 3 S1–S4: require actual compiler-emitted symbolic parameter grant jobs,
 # not merely a verdict from a graph that omits the named access.
 GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
+# Gate 3 b61–b64: lowered copy/return branches and one-origin tuple
+# bindings, including deliberate no-graph refusal boundaries.
+LOWERING_CONTROLS = json.loads(Path(__file__).with_name("lowering_pin_cases.json").read_text())
+if GRANT_CONTROLS.keys() & LOWERING_CONTROLS.keys():
+    raise ValueError("duplicate focused pin controls")
+PIN_CONTROLS = {**GRANT_CONTROLS, **LOWERING_CONTROLS}
 
 
 def collect():
@@ -62,18 +68,20 @@ def verify(compiler, row):
         got = pins.census_fate(compiler, path, func)
         if got != fate:
             raise ValueError(f"{name}: census fate {got}, expected {fate}")
+    control = PIN_CONTROLS.get(name, {})
     if want == "refused":
         if out.returncode != 3 or out.stdout:
             raise ValueError(name + ": expected actual status 3 and no graph")
+        if "refusal_diagnostic" in control and out.stderr.strip() != control["refusal_diagnostic"]:
+            raise ValueError(f"{name}: unexpected refusal diagnostic {out.stderr!r}")
         return name, None
     if want not in ("true", "false") or out.returncode != 0 or f"main_rows result after = {want}." not in out.stdout:
         raise ValueError(f"{name}: graph disagreement {out.stderr[:180]}")
     if not checked and want == "true":
         raise ValueError(name + ": graph accepts a source rejection")
-    control = GRANT_CONTROLS.get(name, {})
     for marker in control.get("graph_contains", []):
         if marker not in out.stdout:
-            raise ValueError(f"{name}: missing compiler-emitted grant marker {marker}")
+            raise ValueError(f"{name}: missing compiler-emitted graph marker {marker}")
     if "interpreter_stdout" in control:
         if want != "true" or not checked:
             raise ValueError(name + ": interpreter control must be accepting")
@@ -132,8 +140,14 @@ if __name__ == "__main__":
     sys.setrecursionlimit(20000)
     compiler = Path(os.environ["ANDC"]).resolve(strict=True)
     all_rows = list(collect())
-    if set(GRANT_CONTROLS) - {row[0] for row in all_rows if row[2] in ("true", "false")}:
-        raise ValueError("grant pin manifest contains missing or unsupported pins")
+    graph_names = {row[0] for row in all_rows if row[2] in ("true", "false")}
+    refused_names = {row[0] for row in all_rows if row[2] == "refused"}
+    for name, control in PIN_CONTROLS.items():
+        if "refusal_diagnostic" in control:
+            if name not in refused_names or set(control) != {"refusal_diagnostic"}:
+                raise ValueError(f"{name}: missing or stale refusal control")
+        elif name not in graph_names:
+            raise ValueError(f"{name}: missing or unsupported graph control")
     rows = [row for row in all_rows if row[0].startswith(opt.prefix)]
     if opt.case:
         if opt.start or opt.limit is not None or opt.prefix:

@@ -32,7 +32,7 @@ import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, hel
 import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, call_of, open_scope, close_scope}
 import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
-import self.oc_pat.{test, commit, refutable, goto}
+import self.oc_pat.{test, commit, refutable, goto, copy_slot}
 import self.oc_match.{Source, extend}
 import self.oc_view.{is_name, grant_name}
 import self.oc_hand.{returns_scoped, handing}
@@ -712,10 +712,9 @@ pub fn granted_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, h: us
     ref l = b.locals[u as usize]
     if g.ir_is_copy(src, l.ty) {
         const sh = shape(g, src, l.ty)?
-        cx.depths[u as usize] = cx.scopes.len()
-        add(mut cx, Op.Declare(u as usize))?
+        const to = copy_slot(mut cx, u as usize, clone_ty(sh))?
         const rv = through_grant(mut cx, h, take sh)
-        return add(mut cx, Op.Assign(Dest.Init(owner(u as usize)), rv))
+        return add(mut cx, Op.Assign(Dest.Init(owner(to)), rv))
     }
     if l.ty is .Str || l.kind is .Var {
         return Err("oc: a `str` or `var` binding through a scoped call result (not yet)".to_string())
