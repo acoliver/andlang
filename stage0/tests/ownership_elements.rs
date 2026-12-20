@@ -271,10 +271,12 @@ fn see(x: String) {}
             "match r.spans[0] { Some(_) if clear(mut r.spans) => 1, Some(x) => x.lo, None => 0 }",
             false,
         ),
+        // The loop's name on the list ends before the clear: the path
+        // returns and never reaches the head again (S4, batch 59).
         (
             "mc_outer",
             "for v in r.spans { if r.spans[0] is Some(x) { r.spans.clear(); return x.lo } }; 0",
-            false,
+            true,
         ),
     ] {
         let source = format!("{prelude}fn f(mut r: Row) -> i64 {{ {body} }}\nfn main() {{}}\n");
