@@ -79,3 +79,28 @@ fn part_of_owned_value_expression() {
         ("b61_t_try_value_field_in_loop", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    var t: i64 = 0\n    for i in 0..3 {\n        t += (pair(k + i)?).1\n    }\n    Some(t)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "true", "valid", true, "g"),
     ]);
 }
+
+/// A generic definition that holds no value of a type parameter (no local
+/// of such a type, and no expression of one but a variant with no payload,
+/// or a block or choice yielding one, as `None` of `T?`) has the same
+/// ownership graph for every type, so an instance of it checks it
+/// (oc_emit.unchecked_instance): it is left out of the graph rather than
+/// refusing the program, and its callers are decided. With no instance
+/// nothing checks it, so it is refused (review uyf1d0). A definition
+/// holding a value of a type parameter still is refused, even where an
+/// instance is valid and the source rejects the definition (`dup`)
+/// (batch 65).
+#[test]
+fn param_free_template_checked_by_instances() {
+    pins(&[
+        ("b65_t_none_of_t", "struct P { n: usize }\nimpl P {\n    fn fail[T](mut self, what: str) -> T? {\n        self.n += what.len()\n        None\n    }\n    fn word(mut self) -> String? {\n        if self.n > 3 { return self.fail(\"w\") }\n        Some(\"ok\".to_string())\n    }\n    fn num(mut self) -> i64? {\n        self.fail(\"n\")\n    }\n}\nfn main() { var p = P { n: 0 }; const a = p.word(); const b = p.num(); println(\"{p.n}\") }\n", "true", "valid", true, "P.word"),
+        ("b65_t_branchy_none", "fn none_if[T](c: bool) -> T? {\n    if c { None } else { return None }\n}\nfn main() { const a: String? = none_if(true); const b: i64? = none_if(false); println(\"{a is None}\") }\n", "true", "valid", true, "main"),
+        ("b65_r_holds_t", "fn keep[T](take x: T) -> T? {\n    Some(take x)\n}\nfn main() { const a = keep(1); const b = keep(\"s\".to_string()); println(\"{a is Some(_)}\") }\n", "refused", "valid", true, "main"),
+        ("b65_r_template_source_rejects", "fn dup[T](x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(3); println(\"{p.0 + p.1}\") }\n", "refused", "valid", false, "main"),
+        ("b65_r_t_param_unused", "fn count[T](xs: List[T]) -> usize { xs.len() }\nfn main() { var a = List[i64].new(); a.push(1); println(\"{count(a)}\") }\n", "refused", "valid", true, "main"),
+        ("b65_r_local_of_t_option", "fn mk[T]() -> T? {\n    const r: T? = None\n    r\n}\nfn main() { const a: String? = mk(); println(\"{a is None}\") }\n", "refused", "valid", true, "main"),
+        ("b65_r_uninstantiated_bad", "fn bad[T](n: i64) -> T? {\n    const s = \"abc\".to_string()\n    const t = take s\n    const u = take s\n    None\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", false, "main"),
+        ("b65_r_uninstantiated_impl_bad", "struct Box2[T] { v: T? }\nimpl[T] Box2[T] {\n    fn bad(n: i64) -> i64 {\n        const s = \"abc\".to_string()\n        const t = take s\n        const u = take s\n        n\n    }\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", false, "main"),
+        ("b65_r_uninstantiated_clean", "fn fine[T](n: i64) -> T? {\n    None\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", true, "main"),
+    ]);
+}
