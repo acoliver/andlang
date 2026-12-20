@@ -47,7 +47,7 @@ import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_pl
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_mutref.{mut_place}
-import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, evaluated}
+import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, owned_part}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -122,6 +122,10 @@ pub struct Cx {
     pub text_temps: List[(usize, List[Origin])]
     /// `const` copy bindings of a part of a parameter lent shared, and that part (oc_lent).
     pub copies: List[(usize, Access)]
+    /// Whether an arm's copy bindings are taken before its loan ends, and
+    /// each binding and the temporary it is staged in (oc_pat.copy_slot).
+    pub staging: bool
+    pub staged: List[(usize, usize)]
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
@@ -828,25 +832,6 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         path.clear()
     }
     Ok((held(h, take path), ty))
-}
-
-/// Fields `fields` of owned value `y`, a call's or a proper part's: a fresh
-/// temporary retired with the statement, from which a copy part is read.
-fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fields: [u32]) -> Result[(Access, Ty), String] {
-    ref x = b.exprs.get(y)
-    if !(x.kind is .Call(_, _)) && (fields.is_empty() || x.ty is .Ref(_) || place_in(b, y) is Some(_)) {
-        return Err("oc: a read of a non-place".to_string())
-    }
-    var ty = b.exprs.get(y).ty
-    var path = List[Field].new()
-    for f in fields {
-        ty = project(g, ty, f, mut path)?
-    }
-    if !g.ir_is_copy(src, ty) {
-        return Err("oc: a read of a part of a call's value (not yet)".to_string())
-    }
-    const t = evaluated(g, src, b, mut cx, y)?
-    Ok((extend(owner(t), take path), ty))
 }
 
 /// A read of a place: an integer leaf is copied, a non-copy value moved.

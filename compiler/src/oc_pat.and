@@ -12,6 +12,7 @@ import self.ir.{Pat}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field}
+import self.types.{Ty}
 import self.og_types.{variant_path, field_path, index_path}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
@@ -19,7 +20,7 @@ import self.oc_build.{Cx, synth, add, temp, owner}
 import self.oc_flow.{label}
 import self.oc_cond.{either}
 import self.oc_match.{Source, bind_part, extend, binds, leaf}
-import self.oc_bind.{through_grant}
+import self.oc_bind.{through_grant, arm_commit, end_in_arm, Ended}
 import self.oc_view.{static_name}
 import self.oc_elem.{leaf_copy}
 
@@ -319,4 +320,73 @@ pub fn tested_at(mut cx: Cx, a: Access, whole: bool) -> Result[Source, String] {
     cx.names += 1
     add(mut cx, Op.Watch(n, clone_access(a)))?
     Ok(if whole { Source.TestedLeaf(n) } else { Source.TestedPart(n) })
+}
+
+/// Where copy binding `u` is put: `u` itself, declared in the arm's
+/// region, or while the arm stages its copies (`stage`) a temporary,
+/// moved into `u` once the arm's region is open.
+pub fn copy_slot(mut cx: Cx, u: usize, take sh: Tree[()]) -> Result[usize, String] {
+    if cx.staging {
+        const t = temp(mut cx, take sh)
+        cx.staged.push((u, t))
+        return Ok(t)
+    }
+    cx.depths[u] = cx.scopes.len()
+    add(mut cx, Op.Declare(u))?
+    Ok(u)
+}
+
+/// Whether every binding `p` makes is a copy of a plain value (no view,
+/// no scoped value), with no alternatives.
+pub fn plain_copies(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
+    match p {
+        .Bind(u, sub) => {
+            const t = b.locals[u as usize].ty
+            const plain = !(t is .Str || t is .Slice(_) || t is .Ref(_)) && g.ir_is_copy(src, t) && !g.is_scoped_in(src, t)
+            const kind = b.locals[u as usize].kind is .Const || b.locals[u as usize].kind is .Var
+            plain && kind && (sub is None || plain_copies(g, src, b, b.pats.get(sub.unwrap())))
+        },
+        .Tuple(ps) => {
+            for q in ps {
+                if !plain_copies(g, src, b, q) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if !plain_copies(g, src, b, f.1) {
+                    return false
+                }
+            }
+            true
+        },
+        // A part a `ref` points to is read through it like any other.
+        .Deref(q) => plain_copies(g, src, b, b.pats.get(q)),
+        .Or(_) => false,
+        _ => true,
+    }
+}
+
+/// An arm whose bindings are all copies takes them through the loan into
+/// temporaries, then ends the loan (binding `h`): nothing the arm runs
+/// reads through it after. `unstage` puts them in the bindings.
+pub fn stage(g: Globals, src: Sources, b: Body, mut cx: Cx, take base: Access, how: Source, p: Pat, h: usize, last: bool) -> Result[Ended, String] {
+    cx.staging = true
+    const r = arm_commit(g, src, b, mut cx, take base, how, p)
+    cx.staging = false
+    r?
+    end_in_arm(mut cx, h, last)
+}
+
+/// Each staged copy moved into its binding, in the arm's region.
+pub fn unstage(mut cx: Cx) -> Result[(), String] {
+    while !cx.staged.is_empty() {
+        const (u, t) = cx.staged.remove(0)
+        cx.depths[u] = cx.scopes.len()
+        add(mut cx, Op.Declare(u))?
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
+    }
+    Ok(())
 }
