@@ -1,6 +1,6 @@
 //! Built-in and call results: plain temporaries, floats, static text, exit.
 
-use super::pins;
+use super::{pin::Pin::*, pins};
 
 /// A `str`-returning call may borrow a temporary whose type carries no view
 /// and owns no storage (oc_view.beside, batch 38), such as a copy enum or an
@@ -8,8 +8,8 @@ use super::pins;
 #[test]
 fn str_call_borrowing_plain_temporary() {
     pins(&[
-        ("b38_t_str_call_plain_temp", "copy enum Kind { A, B }\nfn label(k: Kind) -> str { match k { .A => \"a\", .B => \"b\" } }\nstruct S { k: Kind }\nimpl S { fn f(self) -> usize { const s = label(self.k); s.len() } }\nfn main() { const s = S { k: Kind.A }; println(\"{s.f()}\") }\n", "true", "valid", true, "S.f"),
-        ("b38_r_str_call_owned_temp", "fn view(s: String) -> str { s.as_str() }\nfn mk() -> String { \"hi\".to_string() }\nstruct S { n: i64 }\nimpl S { fn f(self) -> usize { const s = view(mk()); s.len() } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "refused", "refused", false, "S.f"),
+        ("b38_t_str_call_plain_temp", "copy enum Kind { A, B }\nfn label(k: Kind) -> str { match k { .A => \"a\", .B => \"b\" } }\nstruct S { k: Kind }\nimpl S { fn f(self) -> usize { const s = label(self.k); s.len() } }\nfn main() { const s = S { k: Kind.A }; println(\"{s.f()}\") }\n", Legal, "S.f"),
+        ("b38_r_str_call_owned_temp", "fn view(s: String) -> str { s.as_str() }\nfn mk() -> String { \"hi\".to_string() }\nstruct S { n: i64 }\nimpl S { fn f(self) -> usize { const s = view(mk()); s.len() } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", IllegalUnbuilt, "S.f"),
     ]);
 }
 
@@ -18,7 +18,7 @@ fn str_call_borrowing_plain_temporary() {
 #[test]
 fn float_call() {
     pins(&[
-        ("b39_t_float_call", "struct S { x: f64 }\nimpl S { fn f(self) -> bool { self.x.is_nan() || !self.x.is_finite() } }\nfn main() { const s = S { x: 1.0 }; println(\"{s.f()}\") }\n", "true", "valid", true, "S.f"),
+        ("b39_t_float_call", "struct S { x: f64 }\nimpl S { fn f(self) -> bool { self.x.is_nan() || !self.x.is_finite() } }\nfn main() { const s = S { x: 1.0 }; println(\"{s.f()}\") }\n", Legal, "S.f"),
     ]);
 }
 
@@ -28,8 +28,8 @@ fn float_call() {
 #[test]
 fn str_from_storage_free_arguments() {
     pins(&[
-        ("b39_r_give_call_local_str", "fn id(s: str) -> str { s }\nstruct S { n: i64 }\nimpl S { fn f(self) -> str { const local = \"hi\".to_string(); id(local.as_str()) } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", "refused", "refused", false, "S.f"),
-        ("b39_t_give_call_static_str", "copy enum K { A, B }\nfn base_name(k: K) -> str { match k { .A => \"a\", .B => \"b\" } }\nstruct S { k: K }\nimpl S { fn f(self) -> str { match self.k { .A => \"x\", _ => base_name(self.k) } } }\nfn main() { const s = S { k: K.B }; println(\"{s.f()}\") }\n", "true", "valid", true, "S.f"),
+        ("b39_r_give_call_local_str", "fn id(s: str) -> str { s }\nstruct S { n: i64 }\nimpl S { fn f(self) -> str { const local = \"hi\".to_string(); id(local.as_str()) } }\nfn main() { const s = S { n: 0 }; println(\"{s.f()}\") }\n", IllegalUnbuilt, "S.f"),
+        ("b39_t_give_call_static_str", "copy enum K { A, B }\nfn base_name(k: K) -> str { match k { .A => \"a\", .B => \"b\" } }\nstruct S { k: K }\nimpl S { fn f(self) -> str { match self.k { .A => \"x\", _ => base_name(self.k) } } }\nfn main() { const s = S { k: K.B }; println(\"{s.f()}\") }\n", Legal, "S.f"),
     ]);
 }
 
@@ -38,7 +38,7 @@ fn str_from_storage_free_arguments() {
 #[test]
 fn process_exit_ends_path() {
     pins(&[
-        ("b40_t_process_exit", "struct S { n: i64 }\nimpl S {\n    fn f(self, fail: bool) -> i64 {\n        if fail { std.process.exit(1) }\n        self.n\n    }\n}\nfn main() { const s = S { n: 3 }; println(\"{s.f(false)}\") }\n", "true", "valid", true, "S.f"),
+        ("b40_t_process_exit", "struct S { n: i64 }\nimpl S {\n    fn f(self, fail: bool) -> i64 {\n        if fail { std.process.exit(1) }\n        self.n\n    }\n}\nfn main() { const s = S { n: 3 }; println(\"{s.f(false)}\") }\n", Legal, "S.f"),
     ]);
 }
 
@@ -52,14 +52,14 @@ fn process_exit_ends_path() {
 #[test]
 fn condition_temporaries_end_with_the_operand() {
     pins(&[
-        ("b56_t_long_or_chain_of_comparisons", "@derive(PartialEq)\ncopy enum Kw { A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P }\nfn start(k: Kw) -> bool {\n    k == Kw.A || k == Kw.B || k == Kw.C || k == Kw.D || k == Kw.E || k == Kw.F || k == Kw.G || k == Kw.H || k == Kw.I || k == Kw.J || k == Kw.K || k == Kw.L || k == Kw.M || k == Kw.N || k == Kw.O\n}\nfn main() { if start(Kw.C) { println(\"y\") } }\n", "true", "valid", true, "start"),
-        ("b56_t_two_or_chains_of_is_tests", "copy enum T { A(i64), B, C, D, E, F, G, H }\nfn many(t: T, u: T) -> i64 {\n    var n = 0\n    const x = t\n    const y = u\n    if x is .A(_) || x is .B || x is .C || x is .D || x is .E || x is .F || x is .G { n += 1 }\n    if y is .A(_) || y is .B || y is .C || y is .D || y is .E || y is .F || y is .G { n += 2 }\n    n\n}\nfn main() { println(\"{many(T.B, T.H)}\") }\n", "true", "valid", true, "many"),
-        ("b56_t_or_chain_of_owned_temporaries", "fn mk(n: i64) -> String { \"x{n}\" }\nfn f(n: i64) -> bool {\n    mk(n).len() > 3 || mk(n + 1).len() > 3 || mk(n + 2).len() > 3 || mk(n + 3).len() > 3\n}\nfn main() { println(\"{f(1)}\") }\n", "true", "valid", true, "f"),
-        ("b56_t_operand_mutates_then_reads", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    s.xs.len() > 2 || { s.xs.clear(); true } || s.xs[0].len() > 1\n}\nfn main() { var s = S { xs: List.new() }; println(\"{f(mut s)}\") }\n", "true", "valid", true, "f"),
-        ("b56_t_while_condition_and_or", "fn f(xs: List[String], ys: List[String]) -> bool {\n    var ok = false\n    while xs.len() > 1 && ys.len() > 1 || xs.is_empty() && !ok { ok = true }\n    ok\n}\nfn main() { println(\"{f(List.new(), List.new())}\") }\n", "true", "valid", true, "f"),
-        ("b56_f_use_after_take_in_operand", "fn eat(take s: String) -> bool { s.len() > 1 }\nfn f(take s: String, k: bool) -> bool {\n    if k || eat(take s) { return true }\n    s.len() > 0\n}\nfn main() { const s = String.from(\"ab\"); const r = f(take s, false); println(\"{r}\") }\n", "false", "rejected", false, "f"),
-        ("b56_f_use_after_take_in_chain", "fn eat(take s: String) -> bool { s.len() > 1 }\nfn f(take s: String, k: bool) -> bool {\n    k || eat(take s) || s.len() > 0\n}\nfn main() { const s = String.from(\"ab\"); const r = f(take s, false); println(\"{r}\") }\n", "false", "rejected", false, "f"),
-        ("b56_f_view_across_mutating_operand", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    ref first = s.xs[0]\n    s.xs.len() > 2 || { s.xs.clear(); true } || first.len() > 1\n}\nfn main() { var s = S { xs: List.new() }; s.xs.push(\"ab\".to_string()); println(\"{f(mut s)}\") }\n", "false", "rejected", false, "f"),
+        ("b56_t_long_or_chain_of_comparisons", "@derive(PartialEq)\ncopy enum Kw { A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P }\nfn start(k: Kw) -> bool {\n    k == Kw.A || k == Kw.B || k == Kw.C || k == Kw.D || k == Kw.E || k == Kw.F || k == Kw.G || k == Kw.H || k == Kw.I || k == Kw.J || k == Kw.K || k == Kw.L || k == Kw.M || k == Kw.N || k == Kw.O\n}\nfn main() { if start(Kw.C) { println(\"y\") } }\n", Legal, "start"),
+        ("b56_t_two_or_chains_of_is_tests", "copy enum T { A(i64), B, C, D, E, F, G, H }\nfn many(t: T, u: T) -> i64 {\n    var n = 0\n    const x = t\n    const y = u\n    if x is .A(_) || x is .B || x is .C || x is .D || x is .E || x is .F || x is .G { n += 1 }\n    if y is .A(_) || y is .B || y is .C || y is .D || y is .E || y is .F || y is .G { n += 2 }\n    n\n}\nfn main() { println(\"{many(T.B, T.H)}\") }\n", Legal, "many"),
+        ("b56_t_or_chain_of_owned_temporaries", "fn mk(n: i64) -> String { \"x{n}\" }\nfn f(n: i64) -> bool {\n    mk(n).len() > 3 || mk(n + 1).len() > 3 || mk(n + 2).len() > 3 || mk(n + 3).len() > 3\n}\nfn main() { println(\"{f(1)}\") }\n", Legal, "f"),
+        ("b56_t_operand_mutates_then_reads", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    s.xs.len() > 2 || { s.xs.clear(); true } || s.xs[0].len() > 1\n}\nfn main() { var s = S { xs: List.new() }; println(\"{f(mut s)}\") }\n", Legal, "f"),
+        ("b56_t_while_condition_and_or", "fn f(xs: List[String], ys: List[String]) -> bool {\n    var ok = false\n    while xs.len() > 1 && ys.len() > 1 || xs.is_empty() && !ok { ok = true }\n    ok\n}\nfn main() { println(\"{f(List.new(), List.new())}\") }\n", Legal, "f"),
+        ("b56_f_use_after_take_in_operand", "fn eat(take s: String) -> bool { s.len() > 1 }\nfn f(take s: String, k: bool) -> bool {\n    if k || eat(take s) { return true }\n    s.len() > 0\n}\nfn main() { const s = String.from(\"ab\"); const r = f(take s, false); println(\"{r}\") }\n", Illegal, "f"),
+        ("b56_f_use_after_take_in_chain", "fn eat(take s: String) -> bool { s.len() > 1 }\nfn f(take s: String, k: bool) -> bool {\n    k || eat(take s) || s.len() > 0\n}\nfn main() { const s = String.from(\"ab\"); const r = f(take s, false); println(\"{r}\") }\n", Illegal, "f"),
+        ("b56_f_view_across_mutating_operand", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    ref first = s.xs[0]\n    s.xs.len() > 2 || { s.xs.clear(); true } || first.len() > 1\n}\nfn main() { var s = S { xs: List.new() }; s.xs.push(\"ab\".to_string()); println(\"{f(mut s)}\") }\n", Illegal, "f"),
     ]);
 }
 
@@ -71,12 +71,12 @@ fn condition_temporaries_end_with_the_operand() {
 #[test]
 fn part_of_owned_value_expression() {
     pins(&[
-        ("b61_t_try_value_copy_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    const n = (pair(k)?).1\n    Some(n + 1)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "true", "valid", true, "g"),
-        ("b61_r_try_value_noncopy_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    const s = (pair(k)?).0\n    Some(s.len() as! i64)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "refused", "refused", true, "g"),
-        ("b61_t_block_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = { const p = mk(k)\n p }.n\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", "true", "valid", true, "g"),
-        ("b61_t_if_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = (if k > 1 { mk(k) } else { mk(0) }).n\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", "true", "valid", true, "g"),
-        ("b61_t_match_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = (match k { 1 => mk(1), _ => mk(k) }).n * 2\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", "true", "valid", true, "g"),
-        ("b61_t_try_value_field_in_loop", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    var t: i64 = 0\n    for i in 0..3 {\n        t += (pair(k + i)?).1\n    }\n    Some(t)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "true", "valid", true, "g"),
+        ("b61_t_try_value_copy_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    const n = (pair(k)?).1\n    Some(n + 1)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", Legal, "g"),
+        ("b61_r_try_value_noncopy_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    const s = (pair(k)?).0\n    Some(s.len() as! i64)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", LegalPending, "g"),
+        ("b61_t_block_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = { const p = mk(k)\n p }.n\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", Legal, "g"),
+        ("b61_t_if_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = (if k > 1 { mk(k) } else { mk(0) }).n\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", Legal, "g"),
+        ("b61_t_match_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = (match k { 1 => mk(1), _ => mk(k) }).n * 2\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", Legal, "g"),
+        ("b61_t_try_value_field_in_loop", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    var t: i64 = 0\n    for i in 0..3 {\n        t += (pair(k + i)?).1\n    }\n    Some(t)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", Legal, "g"),
     ]);
 }
 
@@ -93,15 +93,15 @@ fn part_of_owned_value_expression() {
 #[test]
 fn param_free_template_checked_by_instances() {
     pins(&[
-        ("b65_t_none_of_t", "struct P { n: usize }\nimpl P {\n    fn fail[T](mut self, what: str) -> T? {\n        self.n += what.len()\n        None\n    }\n    fn word(mut self) -> String? {\n        if self.n > 3 { return self.fail(\"w\") }\n        Some(\"ok\".to_string())\n    }\n    fn num(mut self) -> i64? {\n        self.fail(\"n\")\n    }\n}\nfn main() { var p = P { n: 0 }; const a = p.word(); const b = p.num(); println(\"{p.n}\") }\n", "true", "valid", true, "P.word"),
-        ("b65_t_branchy_none", "fn none_if[T](c: bool) -> T? {\n    if c { None } else { return None }\n}\nfn main() { const a: String? = none_if(true); const b: i64? = none_if(false); println(\"{a is None}\") }\n", "true", "valid", true, "main"),
-        ("b65_r_holds_t", "fn keep[T](take x: T) -> T? {\n    Some(take x)\n}\nfn main() { const a = keep(1); const b = keep(\"s\".to_string()); println(\"{a is Some(_)}\") }\n", "refused", "valid", true, "main"),
-        ("b65_r_template_source_rejects", "fn dup[T](x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(3); println(\"{p.0 + p.1}\") }\n", "refused", "valid", false, "main"),
-        ("b65_r_t_param_unused", "fn count[T](xs: List[T]) -> usize { xs.len() }\nfn main() { var a = List[i64].new(); a.push(1); println(\"{count(a)}\") }\n", "refused", "valid", true, "main"),
-        ("b65_r_local_of_t_option", "fn mk[T]() -> T? {\n    const r: T? = None\n    r\n}\nfn main() { const a: String? = mk(); println(\"{a is None}\") }\n", "refused", "valid", true, "main"),
-        ("b65_r_uninstantiated_bad", "fn bad[T](n: i64) -> T? {\n    const s = \"abc\".to_string()\n    const t = take s\n    const u = take s\n    None\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", false, "main"),
-        ("b65_r_uninstantiated_impl_bad", "struct Box2[T] { v: T? }\nimpl[T] Box2[T] {\n    fn bad(n: i64) -> i64 {\n        const s = \"abc\".to_string()\n        const t = take s\n        const u = take s\n        n\n    }\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", false, "main"),
-        ("b65_r_uninstantiated_clean", "fn fine[T](n: i64) -> T? {\n    None\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", true, "main"),
+        ("b65_t_none_of_t", "struct P { n: usize }\nimpl P {\n    fn fail[T](mut self, what: str) -> T? {\n        self.n += what.len()\n        None\n    }\n    fn word(mut self) -> String? {\n        if self.n > 3 { return self.fail(\"w\") }\n        Some(\"ok\".to_string())\n    }\n    fn num(mut self) -> i64? {\n        self.fail(\"n\")\n    }\n}\nfn main() { var p = P { n: 0 }; const a = p.word(); const b = p.num(); println(\"{p.n}\") }\n", Legal, "P.word"),
+        ("b65_t_branchy_none", "fn none_if[T](c: bool) -> T? {\n    if c { None } else { return None }\n}\nfn main() { const a: String? = none_if(true); const b: i64? = none_if(false); println(\"{a is None}\") }\n", Legal, "main"),
+        ("b65_r_holds_t", "fn keep[T](take x: T) -> T? {\n    Some(take x)\n}\nfn main() { const a = keep(1); const b = keep(\"s\".to_string()); println(\"{a is Some(_)}\") }\n", LegalPending, "main"),
+        ("b65_r_template_source_rejects", "fn dup[T](x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(3); println(\"{p.0 + p.1}\") }\n", IllegalUnbuilt, "dup"),
+        ("b65_r_t_param_unused", "fn count[T](xs: List[T]) -> usize { xs.len() }\nfn main() { var a = List[i64].new(); a.push(1); println(\"{count(a)}\") }\n", LegalPending, "main"),
+        ("b65_r_local_of_t_option", "fn mk[T]() -> T? {\n    const r: T? = None\n    r\n}\nfn main() { const a: String? = mk(); println(\"{a is None}\") }\n", LegalPending, "main"),
+        ("b65_r_uninstantiated_bad", "fn bad[T](n: i64) -> T? {\n    const s = \"abc\".to_string()\n    const t = take s\n    const u = take s\n    None\n}\nfn main() { println(\"hi\") }\n", IllegalUnbuilt, "bad"),
+        ("b65_r_uninstantiated_impl_bad", "struct Box2[T] { v: T? }\nimpl[T] Box2[T] {\n    fn bad(n: i64) -> i64 {\n        const s = \"abc\".to_string()\n        const t = take s\n        const u = take s\n        n\n    }\n}\nfn main() { println(\"hi\") }\n", IllegalUnbuilt, "Box2.bad"),
+        ("b65_r_uninstantiated_clean", "fn fine[T](n: i64) -> T? {\n    None\n}\nfn main() { println(\"hi\") }\n", LegalPending, "main"),
     ]);
 }
 
@@ -114,12 +114,12 @@ fn param_free_template_checked_by_instances() {
 #[test]
 fn put_back_lends_siblings() {
     pins(&[
-        ("b70_t_take_then_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.a = \"b\".to_string()\n    n + x.a.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "true", "valid", true, "f"),
-        ("b70_f_moved_whole_then_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn g(take s: S) -> usize { s.n }\nfn f() -> usize {\n    var x = mk()\n    const n = g(take x)\n    x.a = \"b\".to_string()\n    n + x.a.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", false, "f"),
-        ("b70_f_parent_moved_nested_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn h(take k: K) -> usize { k.s.len() }\nfn f() -> usize {\n    var x = mk()\n    const n = h(take x.k)\n    x.k.s = \"z\".to_string()\n    n + x.k.s.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", false, "f"),
-        ("b70_f_store_under_shared_view", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    ref r = x\n    x.a = \"b\".to_string()\n    r.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", false, "f"),
-        ("b70_f_sibling_moved_then_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n = 3\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", true, "f"),
-        ("b70_f_nested_put_back_one_field", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.k.s)\n    x.k.s = \"z\".to_string()\n    n + x.k.s.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", true, "f"),
-        ("b70_f_compound_after_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n += 2\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", true, "f"),
+        ("b70_t_take_then_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.a = \"b\".to_string()\n    n + x.a.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", Legal, "f"),
+        ("b70_f_moved_whole_then_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn g(take s: S) -> usize { s.n }\nfn f() -> usize {\n    var x = mk()\n    const n = g(take x)\n    x.a = \"b\".to_string()\n    n + x.a.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", Illegal, "f"),
+        ("b70_f_parent_moved_nested_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn h(take k: K) -> usize { k.s.len() }\nfn f() -> usize {\n    var x = mk()\n    const n = h(take x.k)\n    x.k.s = \"z\".to_string()\n    n + x.k.s.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", Illegal, "f"),
+        ("b70_f_store_under_shared_view", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    ref r = x\n    x.a = \"b\".to_string()\n    r.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", Illegal, "f"),
+        ("b70_f_sibling_moved_then_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n = 3\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", LegalPending, "f"),
+        ("b70_f_nested_put_back_one_field", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.k.s)\n    x.k.s = \"z\".to_string()\n    n + x.k.s.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", LegalPending, "f"),
+        ("b70_f_compound_after_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n += 2\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", LegalPending, "f"),
     ]);
 }

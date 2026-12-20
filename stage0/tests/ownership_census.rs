@@ -6,35 +6,20 @@ mod fixtures;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::OnceLock;
-
-fn compiler() -> &'static Path {
-    static EXE: OnceLock<PathBuf> = OnceLock::new();
-    EXE.get_or_init(|| fixtures::build_stage1("andlang-oc-census-stage1"))
-}
+#[path = "ownership_batches/pin.rs"]
+pub mod pin;
+use pin::{compiler, pin, Pin::*};
 
 fn census(name: &str, source: &str) -> Output {
-    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_{name}.and"));
-    std::fs::write(&file, source).unwrap();
-    Command::new(compiler())
-        .args(["oc-census", "--error-format=short"])
-        .arg(&file)
-        .current_dir(fixtures::root())
-        .output()
-        .unwrap()
+    pin::run("oc-census", name, source)
 }
 
-/// One function of each fate the census can be made to report. `nested`
-/// lends `a` and then lends it `mut` in a later argument, so its frame is
-/// rejected. `ranged` and `opt` use forms the pilot does not build yet,
-/// and stay in the graph with their signatures, so `calls_refused` is
-/// still checked: its frame is valid, but `open`, as is `main`, which
-/// reaches functions that are not valid. A generic definition is counted
-/// apart from its instance, which is `open` too: the definition is not
-/// checked. When the pilot learns to build one of the
-/// refused forms, replace it here with one it still refuses.
+/// `nested` lends `a` and then lends it `mut` in a later argument.
+/// Its rejection is required. Count all the functions, but derive the
+/// totals from the rows so that building more legal functions is fine.
 #[test]
 fn each_fate_is_reported() {
+    pin("nested", SOURCE, IllegalUnbuilt);
     let out = census("fates", SOURCE);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -50,25 +35,38 @@ fn each_fate_is_reported() {
     for name in ["rename", "name_len", "clean"] {
         assert_eq!(row(name, "normal")[1..4], ["valid", row(name, "normal")[2], ""], "{name}: {text}");
     }
-    // Its definition is not checked, so the instance decides nothing.
-    assert_eq!(row("first", "instance")[1..4], ["valid", row("first", "instance")[2], "open"], "{text}");
-    assert_eq!(row("first", "template")[1], "generic", "{text}");
+    let instance = row("first", "instance");
+    assert_eq!(instance[1], "valid", "{text}");
+    assert!(matches!(instance[3], "" | "open"), "{text}");
+    match row("first", "template")[1] {
+        "generic" => eprintln!("pending #233 first: required fate=valid; actual fate=generic"),
+        "valid" => (),
+        _ => panic!("first: {text}"),
+    }
     let nested = row("nested", "normal");
     assert!(nested[1] == "rejected" && nested[3].starts_with('+'), "{text}");
-    let ranged = row("ranged", "normal");
-    assert!(ranged[1] == "refused" && ranged[3].contains("this kind of pattern"), "{text}");
-    for name in ["opt", "uses_opt"] {
+    for (name, reason) in [("ranged", "this kind of pattern"), ("opt", "scoped"), ("uses_opt", "scoped")] {
         let r = row(name, "normal");
-        assert!(r[1] == "refused" && r[3].contains("scoped"), "{name}: {text}");
+        match r[1] {
+            "valid" => assert!(matches!(r[3], "" | "open"), "{text}"),
+            "refused" if r[3].contains(reason) => {
+                eprintln!("pending #233 {name}: required fate=valid; actual fate=refused ({})", r[3]);
+            }
+            _ => panic!("{name}: {text}"),
+        }
     }
-    for name in ["calls_refused", "main"] {
-        let r = row(name, "normal");
-        assert!(r[1] == "valid" && r[3] == "open", "{name}: {text}");
-    }
-    assert_eq!(
-        text.lines().last().unwrap(),
-        "oc-census: 10 functions: valid 6 (3 with everything they reach valid), rejected 1, budget 0, escapes 0, refused 3, unknown 0; generic definitions 1",
-    );
+    let calls = row("calls_refused", "normal");
+    let detail = if row("ranged", "normal")[1] == "valid" { "" } else { "open" };
+    assert!(calls[1] == "valid" && calls[3] == detail, "{text}");
+    let main = row("main", "normal");
+    assert!(main[1] == "valid" && main[3] == "open", "{text}");
+    assert_eq!(rows.len(), 11, "{text}");
+    let count = |what: &str| rows.iter().filter(|r| r[1] == what).count();
+    let closed = rows.iter().filter(|r| r[1] == "valid" && r[3].is_empty()).count();
+    assert_eq!(text.lines().last().unwrap(), format!(
+        "oc-census: {} functions: valid {} ({closed} with everything they reach valid), rejected 1, budget 0, escapes 0, refused {}, unknown 0; generic definitions {}",
+        rows.len() - count("generic"), count("valid"), count("refused"), count("generic"),
+    ));
 }
 
 /// A program the front end rejects has no census: the diagnostics and
@@ -117,8 +115,14 @@ fn a_function_is_judged_on_its_own_nodes() {
 /// path ended, the second move of `t`, on the loop's next turn, would not
 /// be seen.
 #[test]
-fn a_never_call_of_a_method_that_returns_is_refused() {
-    let (what, why) = fate("never_trait", "trait Stop {\n    fn stop(self) -> Never\n}\n\nstruct S { n: i64 }\n\nimpl Stop for S {\n    fn stop(self) {\n    }\n}\n\nfn eat(take s: String) {}\n\nfn main() {\n    const s = S { n: 1 }\n    const t = \"a long enough string to be on the heap\".to_string()\n    loop {\n        eat(take t)\n        s.stop()\n    }\n}\n", "main");
+fn a_never_call_of_a_method_that_returns_is_not_valid() {
+    let source = "trait Stop {\n    fn stop(self) -> Never\n}\n\nstruct S { n: i64 }\n\nimpl Stop for S {\n    fn stop(self) {\n    }\n}\n\nfn eat(take s: String) {}\n\nfn main() {\n    const s = S { n: 1 }\n    const t = \"a long enough string to be on the heap\".to_string()\n    loop {\n        eat(take t)\n        s.stop()\n    }\n}\n";
+    pin("never_trait", source, IllegalUnbuiltHole);
+    let (what, why) = fate("never_trait", source, "main");
+    if what == "rejected" {
+        assert!(why.starts_with('+'), "{why}");
+        return;
+    }
     assert_eq!(what, "refused", "{why}");
     assert!(
         why.contains("`Never` value from other than a call of a function declared to return it"),
@@ -136,7 +140,8 @@ fn a_never_call_of_a_method_that_returns_is_refused() {
 /// callee is only a stub.
 #[test]
 fn a_view_nothing_can_hold_is_checked_after() {
-    for (tag, source) in [("view_empty", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { stop() }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n"), ("view_empty_loop", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { loop {} }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n"), ("view_empty_stub", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { std.process.exit(1) }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n")] {
+    for (tag, source, expected) in [("view_empty", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { stop() }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n", Illegal), ("view_empty_loop", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { loop {} }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n", Illegal), ("view_empty_stub", "struct Pair { a: i64, b: i64 }\nfn stop() -> Never { loop {} }\nfn view(x: String) -> ref Pair { std.process.exit(1) }\nfn eat(take s: String) {}\n\nfn main() {\n    const x = \"hello\".to_string()\n    const v = view(x)\n    eat(take x)\n    eat(take x)\n}\n", Illegal)] {
+        pin(tag, source, expected);
         let (what, at) = fate(tag, source, "main");
         assert_eq!(what, "rejected", "{tag}: {at}");
     }
@@ -156,10 +161,8 @@ fn census_args(name: &str, args: &[&str]) -> (PathBuf, Output) {
     (file, out)
 }
 
-/// `--blockers` adds, for each function not decided, the functions it
-/// reaches that are not valid. `main` reaches `nested` (rejected), `ranged`,
-/// `opt` and `uses_opt` (refused): more than three, so `*`.
-/// `calls_refused` reaches only `ranged`.
+/// `main` always reaches `nested`. More than three blockers print as `*`.
+/// `calls_refused` depends on `ranged` alone.
 #[test]
 fn blockers_name_what_a_function_waits_on() {
     let (_, out) = census_args("blockers", &["--blockers"]);
@@ -176,8 +179,27 @@ fn blockers_name_what_a_function_waits_on() {
             .unwrap_or_else(|| panic!("no BLOCKED line for {name}: {text}"))
             .1
     };
-    assert!(of("calls_refused").ends_with(":ranged") && !of("calls_refused").contains(','), "{text}");
-    assert_eq!(of("main"), "*", "{text}");
+    let unresolved = |name: &str| blocked.iter().any(|(k, _)| k.ends_with(&format!(":{name}")));
+    let refused = |name: &str| {
+        text.lines().any(|line| line.starts_with("CENSUS\trefused\t") && line.contains(&format!(":{name}\t")))
+    };
+    assert_eq!(unresolved("calls_refused"), refused("ranged"), "{text}");
+    if refused("ranged") {
+        assert!(of("calls_refused").ends_with(":ranged") && !of("calls_refused").contains(','), "{text}");
+    }
+    let mut expected = vec!["nested"];
+    expected.extend(["ranged", "opt", "uses_opt"].into_iter().filter(|n| refused(n)));
+    if unresolved("first") {
+        expected.push("first");
+    }
+    if expected.len() > 3 {
+        assert_eq!(of("main"), "*", "{text}");
+    } else {
+        let mut actual: Vec<_> = of("main").split(',').map(|k| k.rsplit(':').next().unwrap()).collect();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{text}");
+    }
     assert!(of("nested").ends_with(":nested"), "{text}");
     for name in ["rename", "name_len", "clean"] {
         assert!(!blocked.iter().any(|(k, _)| k.ends_with(&format!(":{name}"))), "{name} is decided: {text}");
