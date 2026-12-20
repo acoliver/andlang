@@ -184,19 +184,16 @@ fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
 }
 
 pub fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
-    // A watch can name only an owner. Evaluate indices once before the
-    // head, then borrow the enclosing leaf so every back edge stays
-    // inside the child, even when the selected list is a field of an element.
+    // A list of a parameter passed `mut` is iterated as an owned local's
+    // is, through the grant: indices are evaluated once before the head,
+    // and the item is a name on the list (`WatchAt`), used at each head,
+    // so the list may not change while the loop may run again.
     if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) {
         const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
         if !(a is .Via(_, _)) {
             return Err("oc: iteration without the parameter's grant".to_string())
         }
-        const h = cx.holds
-        cx.holds += 1
-        add(mut cx, Op.Open(Region.Shared(h, a)))?
-        iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), leaf_shape(g, src, ty)?, Binding.Alias(false), body)?
-        return add(mut cx, Op.Release(h))
+        return iterate(g, src, b, mut cx, id, idx, v, take a, leaf_shape(g, src, ty)?, Binding.Alias(true), body)
     }
     const (list, how, ty) = matched_place(g, src, b, mut cx, p)?
     iterate(g, src, b, mut cx, id, idx, v, take list, leaf_shape(g, src, ty)?, Binding.Alias(watched(how)), body)

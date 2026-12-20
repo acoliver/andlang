@@ -6,6 +6,119 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `ad381b07bced3d3d61487bf6d699d734bb5942fd`
+on 2026-12-19. The delta since `8e8346f496195495607ad18fbb847088f6ece702`
+contains Gate 3 S4 (`dad75ed`, list iteration of a mutable
+parameter) and S3 (`ad381b0`, chained `is` tests of a mutable
+parameter's place): 10 files, 74 added and 105 deleted lines.
+Lists are named through the parameter grant instead of held for
+the entire loop; the next head's read prevents mutation on a
+back edge, while a terminating break/return can release the name.
+Chained pattern tests select the place where the test executes
+rather than holding it over the entire condition and branches.
+This is a compiler-emission delta: neither the Rocq model nor
+the Lean validator changed. No new universal theorem or solver
+proof credit is claimed.
+
+The compiler was rebuilt from the seed. All 248 ordinary `og`
+exports matched the upstream oracle bytes. The prior 325 MIR
+`oc` exports, including 263 graphs and 62 status-3 refusals,
+were regenerated with both the previous and current compilers;
+all outputs and diagnostics were identical. All 296 pinned source
+admissions and 80 interpreter outputs matched. The prior graph
+and rejection-location kernel evidence thus remains applicable,
+without claiming a fresh replay of unchanged graphs. The
+three long-block and two scoped-parameter graphs and diagnostics
+were compared with the previous actual compiler and are identical
+as well.
+
+The full-source pin collection now has 734 rows. All 24 added
+or changed tuples (20 additions and four changed expectations)
+emit `WatchAt`, `TouchAt` and symbolic `Par` loan origins.
+The changed expectations are three previous rejections and
+one status-3 refusal that upstream now accepts. The new
+`grant_pin_cases.json` controls require the actual emitted jobs,
+and pin twelve new accepted interpreter results independently
+of the graph verdict. The two new focused groups can be run with
+`verify-conversion.sh pins --prefix loops_b59` and
+`--prefix patterns_b60`; the four changed existing pins are
+in `ownership_rules_b8`. All earlier marker and interpreter
+controls were checked on the current compiler.
+
+The template-built cases in the affected `ownership_elements.rs`
+families were also regenerated from their upstream bodies
+and preludes (67 sources covering shared/indexed mutable-list
+iteration, mutable-root and copied-root patterns, and RHS
+pattern origins). All current source and graph expectations
+matched; 31 graph exports changed. This includes `mc_outer`,
+whose upstream verdict changed from rejected to accepted on a
+terminating path. Separately, the two included `og_for_mut_param`
+oracle source files produce changed `oc` graphs, even though
+their ordinary `og` outputs are unchanged. All 33 affected
+witnesses (17 accepted, 16 rejected) now have persistent
+`s34_*` cases in the MIR manifest, with checked fixture SHA-256,
+actual `WatchAt` graph controls and fresh dual-prover replay.
+All 16 rejection locations were independently computed from
+the failed Rocq rows; pinned operations and adjacent-PC controls
+passed in Lean. The accepted included source also passed its
+pinned interpreter output. The original 325 MIR cases remain
+intact (358 manifest cases total). The 36 unaffected template
+outputs were observed, not credited as new proofs. Other unconverted
+template and census-only fixtures are not claimed covered.
+
+Every current full-source pin matched its upstream source
+admission, actual graph verdict or status-3 refusal, and census
+fate where specified. The 710 unchanged tuples were re-exported
+with both compiler snapshots: 679 byte-identical graph/status
+outputs and 31 changed graph outputs. All 55 new or changed
+graph witnesses (40 accepted, 15 rejected) were freshly
+Rocq-checked, evaluated and independently kernel-replayed in
+Lean. This includes the 31 changed outputs from unchanged source.
+414 prior fully checked rows (191 accepting graphs, 89 rejecting
+graphs, 134 refusals) had byte-identical outputs and matching
+checks; their earlier exact evidence applies. The new 24-case
+grant-control selection and the 31 affected existing cases
+passed completely.
+
+At the evidence cutoff, 469/734 full-source pins were fully
+checked (231 accepting graphs, 104 rejecting graphs, 134
+refusals). All remaining 265 graph replays (173 accepting,
+92 rejecting) are unchanged outputs previously pending from
+the earlier S0 delta; current source admission, census and
+graph verdict checks matched, but those graphs receive no
+proof credit until kernel replay. Current pending zero-based half-open ranges (all other rows checked):
+[0,4), [5,20), [22,64), [65,69), [70,116), [119,122), [123,127),
+[128,129), [131,139), [160,162), [165,174), [175,176), [178,183),
+[184,186), [188,192), [195,196), [198,207), [236,242), [244,245),
+[247,248), [249,255), [263,272), [275,280), [477,484), [485,489),
+[490,496), [576,578), [579,585), [635,636), [637,639), [641,644),
+[646,656), [658,664), [668,671), [691,694), [696,699), [701,702),
+[703,712), [713,716), [717,719), [721,723), [724,727), [728,729).
+All 134 status-3 rows have no graph and no proof credit. On
+another upstream change, compare by name and source digest,
+and re-evaluate the prior unresolved delta if its outputs
+change. The initial universal proof migration is not covered
+by this pin evidence.
+
+Fresh `verify-conversion.sh lean` and `solver` passed with
+the rebuilt compiler. The independent Lean 4.10.0 kernel
+replay over Std checked 7,733 declarations and 2,764 theorem
+constants, with only propext, Quot.sound and Classical.choice
+in the transitive assumptions; all six negative controls
+failed as intended. Z3 4.14.0 witnesses were replayed in the real
+interpreter, and debit witnesses were rechecked in Lean.
+The proof inventory tests also passed.
+
+The upstream compiler files, Rocq sources and release gates
+are byte-identical to upstream. These are targeted verification
+checks, not a full release run. General `validated11_certified`
+and the strengthened symbolic-name, frame and graph safety
+theorems remain unported. The audit inventory remains 470 sources,
+92 audit files, 35 mapped commands including aliases and 75
+pending. No holes, new axioms or solver proof credit were introduced.
+
+### Previous compiler grant-emission delta (through 8e8346f)
+
 Upstream synchronized through `8e8346f496195495607ad18fbb847088f6ece702`
 on 2026-12-19. The delta since `a06a95beb3422ecc06063eb7f62ec5ff3218dc08`
 is the two Gate 3 S1/S2 compiler commits, 15 files (295 insertions,

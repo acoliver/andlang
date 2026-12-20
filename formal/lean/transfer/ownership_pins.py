@@ -24,7 +24,7 @@ ROOT = check.FORMAL.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import oc_pinscan as pins
 
-# S1/S2: require actual compiler-emitted symbolic parameter grant jobs,
+# Gate 3 S1–S4: require actual compiler-emitted symbolic parameter grant jobs,
 # not merely a verdict from a graph that omits the named access.
 GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
 

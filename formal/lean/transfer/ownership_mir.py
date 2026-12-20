@@ -3,8 +3,9 @@
 The case manifest mirrors the source strings and verdicts of the upstream
 ownership_mir.rs tests at the synchronized upstream revision, retaining
 the formerly unsupported foreach, defer and guard cases as positive
-regressions.
-Hash the test source so fixture changes cannot silently leave this replay
+regressions. It also includes affected template-built ownership_elements.rs
+cases from Gate 3 S3/S4.
+Hash each test source so fixture changes cannot silently leave this replay
 behind. The rejection PCs and operations
 are pinned separately from compiler diagnostics. Status 3 has no graph
 and receives no proof credit.
@@ -53,6 +54,11 @@ def generate(compiler, selected):
     fixture = ROOT / "stage0/tests/ownership_mir.rs"
     require(hashlib.sha256(fixture.read_bytes()).hexdigest() == data["fixture_sha256"],
             "ownership MIR", "upstream fixture changed; review and update the case manifest")
+    # S3/S4 also replay the affected template-built ownership_elements
+    # sources. Reject stale copied templates if an upstream fixture changes.
+    for path, digest in data.get("additional_fixtures", {}).items():
+        require(hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == digest,
+                "ownership MIR", f"{path} changed; review affected template cases")
     require(not set(selected) - data["cases"].keys(), "ownership MIR", "unknown case selection")
     trial = [check.PRELUDE, """From Core0 Require OgRejected.
 Open Scope bool_scope.

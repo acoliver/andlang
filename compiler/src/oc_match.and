@@ -461,7 +461,7 @@ pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], mov
 
 /// How a selection can protect a mutable parameter. A guard can run
 /// arbitrary code before another test, even if no binding borrows.
-copy enum Selection {
+pub copy enum Selection {
     Existing,
     Copies,
     Arms,
@@ -469,7 +469,7 @@ copy enum Selection {
 
 /// A parameter grant cannot be watched. A borrowing arm or a guard
 /// needs a shared child through the join, over the whole leaf if indexed.
-fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, mode: Selection) -> Result[(Access, Source, usize?), String] {
+pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, mode: Selection) -> Result[(Access, Source, usize?), String] {
     // A local name's slot holds no text: what it views is read only
     // through its watches (oc_format.text_part, via match_text).
     if names(b, s) is Some(u) && !(b.locals[u as usize].kind is .Param(_)) {

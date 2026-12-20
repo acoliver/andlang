@@ -276,5 +276,185 @@
       "GraphNames.SLoan (GraphForward.Par"
     ],
     "interpreter_stdout": "27\n"
+  },
+  "ownership_rules_b8_c_write_else": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "ownership_rules_b8_c_write_then": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "ownership_rules_b8_d_while": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "ownership_rules_b8_d_wipe_call": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "loops_b59_t_for_param_list_body_writes_other_field": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "48\n"
+  },
+  "loops_b59_t_for_param_list_mut_call_after_loop": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "97\n"
+  },
+  "loops_b59_f_for_param_list_pushed_in_body": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "loops_b59_f_for_param_list_reassigned_in_body": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "loops_b59_t_for_param_list_cleared_then_break": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "loops_b59_f_for_param_list_cleared_then_continue": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "loops_b59_t_for_param_list_cleared_after_loop": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "48\n"
+  },
+  "loops_b59_t_for_param_elem_list": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "loops_b59_f_for_param_elem_list_outer_cleared": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b60_t_chain_binding_then_disjoint_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b60_f_chain_binding_after_wiping_operand": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b60_t_chain_binding_read_then_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b60_f_chain_binding_after_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b60_t_chain_elem_binding_read_then_clear": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b60_f_chain_elem_binding_after_clear": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b60_t_chain_else_writes": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "0\n"
+  },
+  "patterns_b60_t_chain_two_tests": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "48\n"
+  },
+  "patterns_b60_f_chain_two_tests_then_wipe": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b60_t_while_chain_binding": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b60_t_chain_value_then_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "1\n"
   }
 }

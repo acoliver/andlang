@@ -2437,6 +2437,288 @@
         19
       ],
       "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 20);"
+    },
+    "s34_iter_nested": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { for y in p.b { use_pair(x, y); break }; p.b.clear() }; p.a.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_iter_inner_released": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { for y in p.b { use_pair(y, x); continue }; p.a.clear() }; p.a.clear() }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        31
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 6 [(Core2.Lend (Syntax.Via 0 [Syntax.Fst]))]) (CallGraph.Ignore 32));"
+    },
+    "s34_iter_outer_conflict": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { for y in p.b { p.a.clear(); use_pair(x, y) } }; p.a.clear() }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        25
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 6 [(Core2.Lend (Syntax.Via 0 [Syntax.Fst]))]) (CallGraph.Ignore 26));"
+    },
+    "s34_iter_nested_read": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { for y in p.a { use_pair(x, y) } }; p.a.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_iter_defer": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { defer { use_pair(x, x) }; p.b.clear() }; p.a.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_iter_return": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { if x.len() == 0 { return }; break }; p.a.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_iter_overwrite": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { p.a = List[String].new() }; p.a.clear() }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        18
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 8 []) (CallGraph.Store (Syntax.Via 0 [Syntax.Fst]) 19));"
+    },
+    "s34_iter_whole": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { reset(mut p) }; p.a.clear() }\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        18
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 19));"
+    },
+    "s34_iter_argument": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { consume(x, clear(mut p.a)) }; p.a.clear() }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        21
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Via 1 [Syntax.Fst]))]) (CallGraph.Store (Syntax.Owner (4, [])) 22));"
+    },
+    "s34_iter_disjoint": {
+      "source": "struct Pair { a: List[String], b: List[String] }\nfn use_pair(x: String, y: String) {}\nfn clear(mut xs: List[String]) -> usize { xs.clear(); 0 }\nfn reset(mut p: Pair) { p.a.clear() }\nfn consume(x: String, n: usize) {}\nfn f(mut p: Pair) { for x in p.a { consume(x, clear(mut p.b)) }; p.a.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_mp_chain": {
+      "source": "struct Pair { field: String?, other: String, items: List[String?] }\nfn see(s: String) {}\nfn reset(mut p: Pair) { p.field = None }\nfn clear(mut items: List[String?]) -> bool { items.clear(); false }\nfn step(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut p: Pair) { if p.field is Some(s) && s.is_empty() { see(s) } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_mp_chain_bad": {
+      "source": "struct Pair { field: String?, other: String, items: List[String?] }\nfn see(s: String) {}\nfn reset(mut p: Pair) { p.field = None }\nfn clear(mut items: List[String?]) -> bool { items.clear(); false }\nfn step(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut p: Pair) { if p.field is Some(s) && s.is_empty() { p.field = None; see(s) } }\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        33
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Int Syntax.carrier (0)%Z))))) (CallGraph.Store (Syntax.Via 0 [Syntax.Fst]) 34));"
+    },
+    "s34_mp_outer": {
+      "source": "struct Pair { field: String?, other: String, items: List[String?] }\nfn see(s: String) {}\nfn reset(mut p: Pair) { p.field = None }\nfn clear(mut items: List[String?]) -> bool { items.clear(); false }\nfn step(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut p: Pair) { for x in p.items { if p.field is Some(s) { see(s); continue }; p.items.clear() } }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        32
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 6 [(Core2.Lend (Syntax.Via 0 [Syntax.Snd; Syntax.Snd]))]) (CallGraph.Ignore 33));"
+    },
+    "s34_mc_outer": {
+      "source": "copy struct Span { lo: i64, hi: i64 }\nstruct Row { at: Span?, spans: List[Span?], pair: (String, Span)? }\nfn clear(mut xs: List[Span?]) -> bool { xs.clear(); false }\nfn see(x: String) {}\nfn f(mut r: Row) -> i64 { for v in r.spans { if r.spans[0] is Some(x) { r.spans.clear(); return x.lo } }; 0 }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_og_for_mut_param": {
+      "path": "formal/oracle/og_for_mut_param.and",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "interpreter_stdout": "a\n2 3 1\n2\n3 1\n"
+    },
+    "s34_og_for_mut_param_bad": {
+      "path": "formal/oracle/og_for_mut_param_bad.and",
+      "want": "false",
+      "check": false,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        0,
+        28
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 5 [(Core2.Lend (Syntax.Via 0 [])); (Core2.TakeMove (9, []))]) (CallGraph.Ignore 29));"
+    },
+    "s34_rhs_mutable": {
+      "source": "struct Row { item: String? }\nfn wrap(take x: String) -> String? { Some(take x) }\nfn see(x: String) {}\nfn eat(take x: String) {}\nfn f(flag: bool, row: Row, mut m: Row, take x: String) { if flag && m.item is Some(s) { see(s) } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_rhs_mixed": {
+      "source": "struct Row { item: String? }\nfn wrap(take x: String) -> String? { Some(take x) }\nfn see(x: String) {}\nfn eat(take x: String) {}\nfn f(flag: bool, row: Row, mut m: Row, take x: String) { if flag && row.item is Some(s) { see(s) }; if flag && m.item is Some(t) { see(t) } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_select": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { see(x) }; d.rows.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_once": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[choose(take key)].items { see(x); continue } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_moved": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[choose(take key)].items { see(x) }; see(key) }\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        25
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (2, [])))]) CallGraph.Give);"
+    },
+    "s34_each_idx_moved_before": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { see(key); const _ = choose(take key); for x in d.rows[choose(take key)].items { see(x) } }\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        15
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (2, []))]) (CallGraph.Store (Syntax.Owner (4, [])) 16));"
+    },
+    "s34_each_idx_overwrite": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { d.rows[k].items.clear(); see(x) } }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        22
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 [Syntax.Fst]))]) (CallGraph.Ignore 23));"
+    },
+    "s34_each_idx_whole": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { touch(mut d); see(x) } }\nfn main() {}\n",
+      "want": "false",
+      "check": false,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 21));"
+    },
+    "s34_each_idx_back": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { see(x); d.rows.clear(); continue } }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        22
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 [Syntax.Fst]))]) (CallGraph.Ignore 23));"
+    },
+    "s34_each_idx_inner": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].groups[reset(mut d.rows)] { see(x) } }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        16
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 2 [(Core2.Lend (Syntax.Via 1 [Syntax.Fst]))]) (CallGraph.Store (Syntax.Owner (5, [])) 17));"
+    },
+    "s34_each_idx_inner_ok": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].groups[choose(take key)] { see(x) } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_disjoint": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { d.other.clear(); see(x) } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_enumerate": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for (i, x) in d.rows[k].items.enumerate() { if i == k { break }; see(x) }; d.rows.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_nested": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { for y in d.other { see(y); break }; d.other.clear(); see(x) } }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
+    },
+    "s34_each_idx_nested_bad": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { for y in d.other { see(y); break }; d.rows.clear(); see(x) } }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        33
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 [Syntax.Fst]))]) (CallGraph.Ignore 34));"
+    },
+    "s34_each_idx_deferred": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { defer { see(x) }; d.rows.clear() } }\nfn main() {}\n",
+      "want": "false",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt",
+      "location": [
+        4,
+        20
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 [Syntax.Fst]))]) (CallGraph.Ignore 21));"
+    },
+    "s34_each_idx_return": {
+      "source": "struct Row { items: List[String], groups: List[List[String]] }\nstruct Data { rows: List[Row], other: List[String] }\nfn see(x: String) {}\nfn choose(take key: String) -> usize { key.len() }\nfn reset(mut rows: List[Row]) -> usize { rows.clear(); 0 }\nfn touch(mut data: Data) { data.other.clear() }\nfn f(mut d: Data, k: usize, take key: String) { for x in d.rows[k].items { if x.is_empty() { return }; see(x) }; d.rows.clear() }\nfn main() {}\n",
+      "want": "true",
+      "check": true,
+      "graph_contains": "CallGraph.WatchAt"
     }
+  },
+  "additional_fixtures": {
+    "stage0/tests/ownership_elements.rs": "80d184d70ae0377c9e07c94b8883d707622be34953037b30991dd378f318e9d0"
   }
 }
