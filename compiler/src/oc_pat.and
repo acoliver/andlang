@@ -17,7 +17,7 @@ import self.types.{Ty}
 import self.og_types.{variant_path, field_path, index_path, scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, synth, add, temp, owner, stmt}
+import self.oc_build.{Cx, synth, add, temp, owner, stmt, declare}
 import self.oc_flow.{label}
 import self.oc_cond.{either}
 import self.oc_match.{Source, bind_part, extend, binds, leaf}
@@ -333,7 +333,7 @@ pub fn copy_slot(mut cx: Cx, u: usize, take sh: Tree[()]) -> Result[usize, Strin
         return Ok(t)
     }
     cx.depths[u] = cx.scopes.len()
-    add(mut cx, Op.Declare(u))?
+    declare(mut cx, u)?
     Ok(u)
 }
 
@@ -386,7 +386,7 @@ pub fn unstage(mut cx: Cx) -> Result[(), String] {
     while !cx.staged.is_empty() {
         const (u, t) = cx.staged.remove(0)
         cx.depths[u] = cx.scopes.len()
-        add(mut cx, Op.Declare(u))?
+        declare(mut cx, u)?
         add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
     }
     Ok(())

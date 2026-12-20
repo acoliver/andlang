@@ -292,14 +292,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
                     None => Err("oc: a closure local without a value".to_string()),
                 }
             }
-            // Under a returned view's loan, itself a region the loan's end
-            // leaves, the local is declared where its own region begins.
-            if cx.views.is_empty() {
-                add(mut cx, Op.Declare(u as usize))?
-            } else {
-                const n = cx.scopes.len()
-                cx.scopes[n - 1].2.push(u as usize)
-            }
+            declare(mut cx, u as usize)?
             match init {
                 Some(e) => init_local(g, src, b, mut cx, u as usize, e),
                 None => Ok(()),
@@ -649,6 +642,18 @@ pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {
     cx.depths.push(n)
     cx.scopes[n - 1].2.push(slot)
     slot
+}
+
+/// Local `u` declared here. Under a returned view's loan, itself a
+/// region the loan's end leaves, it is declared where its own region
+/// begins, so the two regions nest.
+pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
+    if cx.views.is_empty() {
+        return add(mut cx, Op.Declare(u))
+    }
+    const n = cx.scopes.len()
+    cx.scopes[n - 1].2.push(u)
+    Ok(())
 }
 
 /// A region's operations begin here.

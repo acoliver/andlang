@@ -31,7 +31,7 @@ import self.oc_fixed.{fixed_view, fixed_temp}
 import self.oc_statval.{value_temp}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
+import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{literal_arms, guarded, text, match_text}
@@ -276,11 +276,6 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
         .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
         .Is(s, pat, _) if spread_parts(g, src, b, s, pat) is Some(parts) => spread(g, src, b, mut cx, parts[..]),
         .Is(s, pat, moves) => {
-            // Under a returned view's loan a local is declared where its
-            // region begins (oc_build.stmt), which `commit` does not do.
-            if !cx.views.is_empty() {
-                return Err("oc: a destructuring binding under a returned view (not yet)".to_string())
-            }
             ref sx = b.exprs.get(s)
             const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
             const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
@@ -845,7 +840,7 @@ fn owned_part(b: Body, mut cx: Cx, u: usize, take part: Access, how: Source) -> 
         // the binding may not outlive this storage (oc_view).
         cx.aliases[u] = None
         cx.depths[u] = cx.scopes.len()
-        add(mut cx, Op.Declare(u))?
+        declare(mut cx, u)?
         return add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(part))))
     }
     alias(mut cx, u, take part, how)
