@@ -1,0 +1,140 @@
+{
+  "arithmetic_edges": 6,
+  "borrow_control": {
+    "reason": "ownership: rejected at PC 5 (function 0)",
+    "status": "rejected"
+  },
+  "cases": 2736,
+  "frozen": {
+    "claims.and.in": "9ac6942f8f5a4d2d862ebc9930d8444f624a8c6e3a94f384f0242932fd67f4ae",
+    "oracle.py": "486e01fc0867e7e9443aa38f89578dbc4e83f4041475d14009a7780541857eba",
+    "protocol.md": "ec22e65c3bc3e8f8890c0596e2b3c7565b6bd999b9f350a37f414225d3a149a7"
+  },
+  "functional_controls": {
+    "advance": {
+      "expected": "1 0 1",
+      "first_input": [
+        "\n",
+        0,
+        1
+      ],
+      "mismatches": 1391,
+      "observed": "1 0 0",
+      "ownership": {
+        "status": "accepted"
+      },
+      "postcondition": "panic: postcondition failed: result == first_lf(s, start, bound(s.len(), start, limit)) + (if first_lf(s, start, bound(s.len(), start, limit)) < bound(s.len(), start, limit) { 1 } else { 0 })",
+      "precondition": "panic: precondition failed: start <= s.len()"
+    },
+    "line_end": {
+      "expected": "1 0 1",
+      "first_input": [
+        "\n",
+        0,
+        1
+      ],
+      "mismatches": 1391,
+      "observed": "1 1 1",
+      "ownership": {
+        "reason": "not yet ported: oc: a break across a non-range loop (not yet) (in function 3)",
+        "status": "unsupported"
+      },
+      "postcondition": "panic: postcondition failed: result == first_lf(s, start, end)",
+      "precondition": "panic: precondition failed: start <= end && end <= s.len()"
+    },
+    "window_end": {
+      "expected": "1 1 1",
+      "first_input": [
+        "a",
+        0,
+        1
+      ],
+      "mismatches": 1456,
+      "observed": "0 0 0",
+      "ownership": {
+        "status": "accepted"
+      },
+      "postcondition": "panic: postcondition failed: result == bound(size, start, limit)",
+      "precondition": "panic: precondition failed: start <= size"
+    }
+  },
+  "loop_invariant": "unsupported E0200",
+  "metrics": {
+    "all_spec_loc_per_100_loc": 64.0,
+    "application_loc": 25,
+    "direct_clauses": 6,
+    "direct_clauses_per_100_loc": 24.0,
+    "forward_to_early": {
+      "added": 1,
+      "removed": 1
+    },
+    "forward_to_reverse": {
+      "added": 7,
+      "removed": 6
+    },
+    "helper_loc": 10
+  },
+  "oracle_sha256": "e3f0ae973e95294c8c6d2cc4207e2a526618f8e42a1c7dfc1dcd6ba9f3f5a52d",
+  "revisions": {
+    "early": {
+      "census": "oc-census: 9 functions: valid 8 (4 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0",
+      "check": "passed",
+      "open": [
+        "advance",
+        "sample",
+        "exercise",
+        "main"
+      ],
+      "ownership": {
+        "reason": "not yet ported: oc: a break across a non-range loop (not yet) (in function 3)",
+        "status": "unsupported"
+      },
+      "passed": [
+        "interp/all",
+        "interp/none",
+        "run/all",
+        "run/none"
+      ]
+    },
+    "forward": {
+      "census": "oc-census: 9 functions: valid 9 (9 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 0",
+      "check": "passed",
+      "open": [],
+      "ownership": {
+        "status": "accepted"
+      },
+      "passed": [
+        "interp/all",
+        "interp/none",
+        "run/all",
+        "run/none"
+      ]
+    },
+    "reverse": {
+      "census": "oc-census: 9 functions: valid 9 (9 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 0",
+      "check": "passed",
+      "open": [],
+      "ownership": {
+        "status": "accepted"
+      },
+      "passed": [
+        "interp/all",
+        "interp/none",
+        "run/all",
+        "run/none"
+      ]
+    }
+  },
+  "schema": 1,
+  "static": {
+    "automatic_discharge_percent": null,
+    "generated_obligations": null,
+    "proof_maintenance_edits": null,
+    "requested_functions": [
+      "window_end",
+      "line_end",
+      "advance"
+    ],
+    "status": "verify unavailable"
+  }
+}

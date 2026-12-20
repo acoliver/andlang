@@ -1,0 +1,6 @@
+fn main() {
+    var buffer = "record".to_string()
+    const view = buffer.as_str()
+    buffer.push_str("x")
+    println(view)
+}

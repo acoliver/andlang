@@ -1,0 +1,65 @@
+{
+  "protocol_commit": "234b7c248e9f66d0a70de5c663fcefc3701f9531",
+  "compiler_commit": "eec3118458c87c2b53bb1294ca446cb07a59037b",
+  "actor": "one agent, same author for specification and implementation",
+  "date_utc": "2026-12-20",
+  "observations_utc": [
+    [
+      "06:34:28",
+      "Protocol committed before filling the body slots"
+    ],
+    [
+      "06:34:41",
+      "First forward submission. Human diagnostics unavailable, retried with short diagnostics. Smoke driver printed usize directly, E0401"
+    ],
+    [
+      "06:34:51",
+      "Smoke driver used interpolation. Forward passed check, interp and oc"
+    ],
+    [
+      "06:35:12",
+      "Forward matched oracle under interp all and none, and native all"
+    ],
+    [
+      "06:35:29",
+      "Reverse passed check, interp all and oc. Negative controls exercised"
+    ],
+    [
+      "06:35:37",
+      "Early return passed check and interp all, refused by oc. No verify command"
+    ],
+    [
+      "06:35:51",
+      "Loop invariant syntax probe returned E0200"
+    ],
+    [
+      "06:36:46",
+      "First full automated trial completed, including harness development"
+    ]
+  ],
+  "elapsed_from_freeze_seconds": {
+    "first_forward_smoke_pass": 23,
+    "forward_oracle_pass": 44,
+    "second_algorithm_smoke_and_interpreter_pass": 61,
+    "complete_trial_including_runner_development": 138
+  },
+  "application_body_submissions": {
+    "forward": 1,
+    "reverse": 1,
+    "early": 1
+  },
+  "smoke_driver_repair_edits": 1,
+  "diagnostic_flag_retries": 1,
+  "production_checker_failures_after_driver_fix": 0,
+  "pilot_unsupported_positive_revisions": 1,
+  "positive_revisions_total": 3,
+  "compiler_edits": 0,
+  "custom_proof_exporters": 0,
+  "post_freeze_spec_edits": 0,
+  "static_proof_attempts_completed": 0,
+  "proof_author_hours": null,
+  "human_hours": null,
+  "complete_trial_elapsed_agent_hours_including_harness": 0.0383,
+  "post_trial_packaging_retries": 1,
+  "packaging_retry_reason": "Corrected newline escape in example snapshot test. No application or protocol edits."
+}
