@@ -104,3 +104,22 @@ fn param_free_template_checked_by_instances() {
         ("b65_r_uninstantiated_clean", "fn fine[T](n: i64) -> T? {\n    None\n}\nfn main() { println(\"hi\") }\n", "refused", "valid", true, "main"),
     ]);
 }
+
+/// A store into a part of an owned local lends the rest of the local for a
+/// moment first, so the graph knows it holds a value (batch 70). It lends
+/// each sibling on the path to the part, not the whole, so a part moved
+/// out may be put back. Where a struct of one field is its field in the
+/// graph, a field step adds no sibling and the whole is lent as before:
+/// a move of the outer part must still be seen.
+#[test]
+fn put_back_lends_siblings() {
+    pins(&[
+        ("b70_t_take_then_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.a = \"b\".to_string()\n    n + x.a.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "true", "valid", true, "f"),
+        ("b70_f_moved_whole_then_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn g(take s: S) -> usize { s.n }\nfn f() -> usize {\n    var x = mk()\n    const n = g(take x)\n    x.a = \"b\".to_string()\n    n + x.a.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", false, "f"),
+        ("b70_f_parent_moved_nested_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn h(take k: K) -> usize { k.s.len() }\nfn f() -> usize {\n    var x = mk()\n    const n = h(take x.k)\n    x.k.s = \"z\".to_string()\n    n + x.k.s.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", false, "f"),
+        ("b70_f_store_under_shared_view", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    ref r = x\n    x.a = \"b\".to_string()\n    r.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", false, "f"),
+        ("b70_f_sibling_moved_then_store", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n = 3\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", true, "f"),
+        ("b70_f_nested_put_back_one_field", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.k.s)\n    x.k.s = \"z\".to_string()\n    n + x.k.s.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", true, "f"),
+        ("b70_f_compound_after_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n += 2\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", "false", "rejected", true, "f"),
+    ]);
+}

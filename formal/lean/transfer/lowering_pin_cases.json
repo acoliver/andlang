@@ -740,5 +740,192 @@
       ]
     ],
     "refusal_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 2)"
+  },
+  "calls_b70_t_take_then_put_back": {
+    "graph_contains": [
+      "Core2.TakeMove (0, [Syntax.Fst])",
+      "CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 19",
+      "CallGraph.EndChild 20",
+      "CallGraph.Store (Syntax.Owner (0, [Syntax.Fst])) 22"
+    ],
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "eat",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "mk",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ],
+    "interpreter_stdout": "5\n"
+  },
+  "calls_b70_f_moved_whole_then_store": {
+    "graph_contains": [
+      "Core2.TakeMove (0, [])",
+      "CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 21"
+    ],
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "eat",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "mk",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "g",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+9",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ]
+    ],
+    "rejection_diagnostic": "ownership: rejected at PC 20 (function 3)",
+    "source_error": "error[E0505]: cannot assign to `x.a`: `x` was moved"
+  },
+  "calls_b70_f_parent_moved_nested_store": {
+    "graph_contains": [
+      "CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 21"
+    ],
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "eat",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "mk",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "h",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+9",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ]
+    ],
+    "rejection_diagnostic": "ownership: rejected at PC 20 (function 3)",
+    "source_error": "error[E0505]: cannot assign to `x.k.s`: `x.k` was moved"
+  },
+  "calls_b70_f_store_under_shared_view": {
+    "graph_contains": [
+      "CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 16"
+    ],
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "eat",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "mk",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+9",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ]
+    ],
+    "rejection_diagnostic": "ownership: rejected at PC 18 (function 2)",
+    "source_error": "error[E0603]: cannot assign to `x` while `r` still borrows it"
+  },
+  "text_b69_t_slice_contains": {
+    "graph_contains": [
+      "Core2.Call 2 [(Core2.Lend (Syntax.Owner (1, []))); (Core2.Lend (Syntax.Via 0 []))]"
+    ],
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ],
+    "interpreter_stdout": "true\n"
+  },
+  "text_b69_t_array_contains": {
+    "graph_contains": [
+      "Core2.Call 2 [(Core2.Lend (Syntax.Via 0 []))]"
+    ],
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ],
+    "interpreter_stdout": "true\n"
   }
 }

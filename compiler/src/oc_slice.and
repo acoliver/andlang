@@ -23,7 +23,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Dest, held}
 import self.oc_build.{Cx, deliver, temp, owner}
-import self.oc_args.{Pend, hold_operand, hold_parent, evaluated, viewed, static_text}
+import self.oc_args.{Pend, hold_operand, hold_parent, evaluated, viewed, static_text, text_slot}
 import self.oc_view.{Origin, names, touch, lend}
 import self.oc_index.{is_indexed, literal_indices, indexed}
 import self.oc_match.{shared_access}
@@ -167,6 +167,13 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
 /// an owner from a returned view or a projection through one.
 fn computed(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
     ref x = b.exprs.get(y)
+    // An array of text literals (a `const` table, inlined) holds only
+    // static text: it is lent as the literal slot, which nothing writes.
+    if static_texts(b, y) {
+        const t = text_slot(mut cx)
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(owner(t), Mode.Shared))
+    }
     if x.kind is .Array(_) {
         const t = evaluated(g, src, b, mut cx, y)?
         ps.push((Passing.ByBorrow, Tree.Int(())))
@@ -198,4 +205,19 @@ pub fn slice_access(b: Body, mut cx: Cx, u: u32) -> Result[(Access, Ty), String]
         .Grant(h) => Ok((held(h, List.new()), b.locals[u as usize].ty)),
         _ => Err("oc: an element of a slice of this origin (not yet)".to_string()),
     }
+}
+
+/// Whether `e` is an array literal of text literals only, as a `const`
+/// table is once inlined: static text that nothing owns.
+pub fn static_texts(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Array(es) {
+        for y in es {
+            if !static_text(b, y) {
+                return false
+            }
+        }
+        return true
+    }
+    false
 }

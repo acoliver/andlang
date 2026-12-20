@@ -57,8 +57,9 @@ impl Globals {
     /// bound the trait declares on it.
     pub fn check_assoc_bounds(mut self, src: Sources) {
         for i in 0..self.impls.len() {
-            if self.impls[i].bound is Some(b) {
-                self.impl_assoc_bounds(src, i, b.clone())
+            const bound = if self.impls[i].bound is Some(b) { Some(b.clone()) } else { None }
+            if bound is Some(b) {
+                self.impl_assoc_bounds(src, i, b)
             }
         }
     }

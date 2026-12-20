@@ -47,6 +47,7 @@ import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_pl
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_mutref.{mut_place}
+import self.oc_store.{whole_ready, stepwise}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, owned_part}
 
 /// The state of the function being built, and the program-wide table of
@@ -319,25 +320,14 @@ fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) 
     }
     // A part of an owned local is stored only while the local holds a
     // value ([expr.order]: the value first, then the place). The graph
-    // stores a part whatever its parent holds, so the local is lent for
-    // a moment between the two, which needs all of it: stricter than the
-    // source where a part was moved out and is being put back.
+    // stores a part whatever its parent holds, so the rest of the local
+    // is lent for a moment between the two: the part itself may have
+    // been moved out and be put back, as the source allows.
     const t = temp(mut cx, shape(g, src, ty)?)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
-    whole_ready(mut cx, a)?
+    const parts = stepwise(g, src, b, cx, p)
+    whole_ready(mut cx, a, parts)?
     add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(t)))))
-}
-
-/// Lends the local part `a` is of, shared, and ends the loan: the graph
-/// then knows the local holds all of its value.
-fn whole_ready(mut cx: Cx, a: Access) -> Result[(), String] {
-    if a is .Owner(q) {
-        const h = cx.holds
-        cx.holds += 1
-        add(mut cx, Op.Hold(h, Mode.Shared, Access.Owner(GPlace { slot: q.slot, path: List.new() }), false))?
-        add(mut cx, Op.Release(h))?
-    }
-    Ok(())
 }
 
 /// `p op= e` on an integer: `e` runs, then the place is read, then the
@@ -353,7 +343,8 @@ fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]
         return Err("oc: a compound assignment to other than an integer (not yet)".to_string())
     }
     if !p.path.is_empty() && !is_indexed(b, p) {
-        whole_ready(mut cx, a)?
+        const parts = stepwise(g, src, b, cx, p)
+        whole_ready(mut cx, a, parts)?
     }
     const old = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(old)), Rv.Use(Value.Copy(clone_access(a)))))?

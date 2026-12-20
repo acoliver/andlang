@@ -89,6 +89,24 @@ fn main() {
   `expect-error: E0401 at 23:25`, `expect-warning`, and
   `no-other-diagnostics`.
 
+### Never require a known bug for CI to pass
+
+Tests must assert the behaviour required by the specification. This rule
+applies to fixtures, snapshots, generated expectations and CI scripts.
+A fix must pass the existing test. Never require a crash, wrong result,
+missed diagnostic or refusal of a legal program because the current
+compiler exhibits it.
+
+Keep the reproducer and the correct expectation. If a fix must wait,
+link the open issue and run the case in a separately reported pending
+set. Show the expected and actual outcomes. A known failure stays visible
+and earns no pass. A correct result passes immediately. Promote the case
+to required coverage when fixed. Never hide other failures behind a
+skip, a blanket exception or a pending count.
+
+Keep negative tests for invalid programs and specified safety boundaries.
+Check the intended reason. Unsafe acceptance must always fail CI.
+
 ### The counts are exact
 
 Several tests assert how many programs they covered, so that a fixture
@@ -108,6 +126,10 @@ interpreter runs also changes the `builds_match` totals there. For other
 kinds of fixture, run the tests: a failed assertion prints the number it
 found.
 
+Count coverage exactly. Never require a fixed number of bugs or pending
+cases. A pending case that starts passing must leave the total number
+of cases exercised unchanged.
+
 These lines are where two branches that each add a fixture conflict.
 After a rebase, take the other side's numbers and add your own again.
 
@@ -119,8 +141,8 @@ output, exit status and panic text as the compiled program, byte for
 byte. It does not cover the whole language yet (the count in that test
 says how far it has got): a program it cannot run is refused before
 anything executes, with exit status 3 and `not yet ported: interpreting
-...`. That is counted as pending and is not a failure. A difference is
-a failure.
+...`. Report that limitation as pending under the rule above. A difference
+in execution results is a failure.
 
 ## Tools are written in Andlang
 

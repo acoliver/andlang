@@ -6,6 +6,136 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `769208594a475990d93768542fc2dd8a07236f37`
+on 2026-12-20. Since `eec3118458c87c2b53bb1294ca446cb07a59037b`,
+the upstream delta is b68 (`64bff0e`, copy out of views before
+writes in compiler code), b69 (`7acc458`, static arrays of text
+literals), b70 (`405f5a1`, partial-store sibling holds with the
+collapsed-single-field fallback), and `7692085` (known-bug test
+policy, #248). Neither the Rocq model nor the Lean validator
+changed. The compiler was rebuilt from the seed and checked its
+own compiler sources successfully.
+
+All 248 ordinary actual `og` exports matched the upstream
+oracle bytes. Of the 292 previous actual `oc` outputs
+(248 oracles and 44 paired sources), 282 matched status, graph
+and diagnostics, including the existing receiver-pair no-graph
+error. Ten ordinary oracles changed graph bytes without changing
+verdicts (six true, four false). All ten actual new graphs were
+Rocq-checked and Lean kernel-replayed, with four independent
+rejection-location and adjacent-point checks. These are retained
+as `b70_og_*` entries in `ownership_mir_cases.json`, not replacements
+for the upstream ordinary `og` oracles. Three negative oracles
+still pass the separate source check; the actual graph rejects
+them. This is not a proof of source-check rejection.
+
+Of the 358 prior MIR cases, 352 outputs were identical and six
+changed (one accepted, five rejected). The five negative
+operations now borrow the sibling instead of the whole owner,
+at the same PCs. The updated six cases were Rocq-checked and
+Lean kernel-replayed, including all five rejection locations
+and adjacent controls. All prior source-admission and interpreter
+controls matched. All 67 template-built inputs and five
+long-block/scoped-parameter graphs were unchanged.
+
+Of 794 earlier full-source pin tuples, 786 actual exports were
+byte-identical (including status and diagnostics); all named
+census fates, source admission, runtime and prior pin controls
+matched. All 323 earlier full named censuses were identical.
+Eight graphs changed; five scoped graphs were freshly replayed
+in Rocq and Lean. Three already-pending `ownership_rules_b4_u1`,
+`_u2` and `_u3` graphs compile individually in Rocq but do not
+receive Lean credit: extraction of u1 alone produced a 2.4 GB
+JSON and the translation process was killed on the singleton
+retry. A previous parallel attempt exhausted temporary storage.
+The three remain pending; on upstream changes retry the
+changed inputs when resources permit, rather than count their
+Rocq theorem as a Lean proof.
+
+New b69/b70 cases: twelve upstream pins, six correct graph
+verdicts (three true, three false) and six pending expectations.
+The six correct verdicts were Rocq-checked and independently
+Lean kernel-replayed. Actual graph controls pin static argument
+omission versus a static literal slot, and sibling versus
+whole-owner holds. Negative source controls check the specific
+moved-parent or live-loan conflict. All eight legal new
+programs were run with the real interpreter: the three accepted
+programs print true, true and 5; the five below print the
+specified correct values despite incomplete graph lowering.
+Illegal programs were not executed.
+
+Following the new upstream policy, the new cases with legal
+source but incomplete graph lowering are separate positive
+expectations, not checks that demand the existing defect.
+`ownership_pins.py` records actual outcomes and keeps the
+following six graph expectations pending without pass credit.
+The three actual false graphs for legal inputs were also
+Rocq-checked and Lean kernel-replayed as **observations of
+rejection, not proofs of the legal program's required result**.
+
+| Pin | Required graph | Observed | Interpreter |
+| --- | --- | --- | --- |
+| calls_b70_f_sibling_moved_then_store | true | false, PC 19 fn 2 | 7 |
+| calls_b70_f_nested_put_back_one_field | true | false, PC 18 fn 2 | 3 |
+| calls_b70_f_compound_after_put_back | true | false, PC 20 fn 2 | 7 |
+| text_b69_r_mixed_literal_and_view | true | status 3, scoped array | true |
+| text_b69_r_static_array_to_graph_callee | true | status 3, scoped array | 2 |
+| text_b69_r_view_of_mixed_array_kept | false | status 3, unsupported returned view; source E0601 | not run |
+
+The last case is a negative source-admission check and safe
+refusal, not a graph proof. No new issue is created by this
+branch; these limitations belong to the existing Gate 3
+[shared blockers](https://github.com/acoliver/andlang/issues/233)
+and [test policy](https://github.com/acoliver/andlang/issues/247)
+work. Run `verify-conversion.sh pins --prefix text_b69` and
+`--prefix calls_b70`; the commands currently exit nonzero after
+reporting the three pending expectations in each group. A fixed
+case passes its correct graph expectation immediately. No
+upstream tests or release gates have been modified. For future
+updates, retry these six delta cases and the three changed b4
+graphs, preserve source digests, and use the positive/negative
+expectations in `LEGAL_PENDING`/`NEGATIVE_PENDING` rather than
+the historical observed tuple to attribute newly passing rows.
+
+At cutoff 540 of 806 full-source pins are fully checked
+(267 accepted graphs, 115 rejected graphs, 158 historical
+refusals), including 529 unchanged prior checked rows and eleven
+fresh checked graphs. There are 266 pending rows: 260 older
+graph replays (including the three resource-blocked changed
+b4 rows) and six newly pending graph expectations. Relative to
+the old observed tuples the pending rows are 168 true, 95 false
+and three refused; these are the upstream observations, not
+the required outcomes of the six new controls. Current pending zero-based half-open ranges (all other rows checked):
+[0,4), [5,20), [22,64), [65,69), [70,116), [119,122), [123,127),
+[128,129), [131,139), [160,162), [165,174), [175,176), [178,183),
+[184,186), [188,192), [198,207), [236,242), [244,245), [247,248),
+[249,255), [263,272), [275,280), [477,484), [504,511), [512,518),
+[598,600), [601,607), [671,674), [676,686), [688,694), [698,701),
+[741,744), [746,749), [751,752), [766,769), [770,778), [779,782),
+[783,785), [787,789), [790,793), [794,795).
+All 161 status-3 rows have no graph and no proof credit (158
+previously checked refusal observations, three newly pending).
+
+Both Lean and solver verification wrappers exited successfully.
+Lean kernel replay checked 7,733 declarations and 2,764 theorem
+constants over Std, with only the existing transitive assumptions
+(propext, Quot.sound, Classical.choice). All six negative
+controls were rejected. The solver checks replayed actual
+interpreter witnesses and all five debit witness checks in Lean.
+Solver outcomes remain counterexample and consistency evidence,
+not kernel proofs. The inventory and focused regression tests
+passed: 470 sources, 92 audit files, 35 mapped assumption-audit
+commands including aliases and 75 pending.
+
+Upstream release gates and Rocq reference files remain
+byte-identical to upstream. This is targeted delta verification,
+not full proof parity or full release certification.
+The universal `validated11_certified` and strengthened
+symbolic-name, frame and graph-safety theorems remain unported.
+No new axioms, proof holes or solver proof credit were introduced.
+
+### Previous returned-slice delta (through eec3118)
+
 Upstream synchronized through `eec3118458c87c2b53bb1294ca446cb07a59037b`
 on 2026-12-20. The delta since `5e39ab8bbf38ff91a4a9d9d26750bf2ba59c1bd8`
 is Gate 3 b67 (two files, 23 additions and three deletions):

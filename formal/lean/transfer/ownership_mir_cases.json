@@ -88,7 +88,7 @@
         0,
         9
       ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 10);"
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Fst])) 10);"
     },
     "unmarked_take": {
       "source": "fn eat(take a: String) {}\n\nfn main() {\n    const x = \"x\".to_string()\n    eat(x)\n}\n",
@@ -1739,7 +1739,7 @@
         3,
         17
       ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 18);"
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 18);"
     },
     "vr_part_moved_bad": {
       "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    eat(take p)\n    p.x = 2\n}\n",
@@ -1749,7 +1749,7 @@
         3,
         16
       ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 17);"
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 17);"
     },
     "vr_part_uninit_bad": {
       "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p: P\n    p.x = 2\n}\n",
@@ -1759,7 +1759,7 @@
         3,
         14
       ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 15);"
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 15);"
     },
     "vr_part_value_moves_bad": {
       "source": "struct P { x: i64, s: String }\nfn eat(take p: P) {}\nfn give(take p: P) -> i64 { 1 }\nfn mk() -> P { P { x: 1, s: \"a\".to_string() } }\nfn main() {\n    var p = mk()\n    p.x = give(take p)\n}\n",
@@ -1769,7 +1769,7 @@
         3,
         15
       ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 16);"
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [Syntax.Snd])) 16);"
     },
     "vr_print_deref_good": {
       "source": "struct Node { tag: i64, name: String }\nstruct Pool { head: Node, other: Node }\nfn pick(p: Pool, i: usize) -> ref Node { p.head }\nfn tag(p: Pool) -> ref i64 { p.head.tag }\nfn bump(mut p: Pool) -> usize { p.head.tag += 1; 0 }\nfn main() {\n    const p = Pool { head: Node { tag: 1, name: \"a\".to_string() }, other: Node { tag: 2, name: \"b\".to_string() } }\n    println(\"{tag(p)}\")\n}\n",
@@ -2716,6 +2716,73 @@
       "want": "true",
       "check": true,
       "graph_contains": "CallGraph.WatchAt"
+    },
+    "b70_og_sample1": {
+      "path": "formal/oracle/og_sample1.and",
+      "want": "true",
+      "check": true
+    },
+    "b70_og_flow": {
+      "path": "formal/oracle/og_flow.and",
+      "want": "true",
+      "check": true
+    },
+    "b70_og_view_field": {
+      "path": "formal/oracle/og_view_field.and",
+      "want": "true",
+      "check": true
+    },
+    "b70_og_copy_parts": {
+      "path": "formal/oracle/og_copy_parts.and",
+      "want": "true",
+      "check": true
+    },
+    "b70_og_copy_parts_bad": {
+      "path": "formal/oracle/og_copy_parts_bad.and",
+      "want": "false",
+      "check": false,
+      "location": [
+        0,
+        7
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 8));"
+    },
+    "b70_og_binding_lend": {
+      "path": "formal/oracle/og_binding_lend.and",
+      "want": "true",
+      "check": true
+    },
+    "b70_og_copy_take_bad": {
+      "path": "formal/oracle/og_copy_take_bad.and",
+      "want": "false",
+      "location": [
+        1,
+        14
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (0, [Syntax.Fst])))) (CallGraph.Store (Syntax.Owner (3, [Syntax.Fst])) 15));"
+    },
+    "b70_og_call_view_bad": {
+      "path": "formal/oracle/og_call_view_bad.and",
+      "want": "false",
+      "location": [
+        2,
+        28
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (2, []))); (Core2.Lend (Syntax.Owner (7, [])))]) (CallGraph.BindView 29));"
+    },
+    "b70_og_call_view_hold_bad": {
+      "path": "formal/oracle/og_call_view_hold_bad.and",
+      "want": "false",
+      "location": [
+        3,
+        36
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, []))); (Core2.Lend (Syntax.Owner (1, [])))]) (CallGraph.BindView 37));"
+    },
+    "b70_og_ref_param": {
+      "path": "formal/oracle/og_ref_param.and",
+      "want": "true",
+      "check": true
     }
   },
   "additional_fixtures": {

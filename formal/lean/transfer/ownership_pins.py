@@ -27,13 +27,26 @@ import oc_pinscan as pins
 # Gate 3 S1–S4: require actual compiler-emitted symbolic parameter grant jobs,
 # not merely a verdict from a graph that omits the named access.
 GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
-# Gate 3 b61–b67: lowered copy/return branches, one-origin tuple bindings,
-# parameter-free instances, guarded text reads and returned slice loans,
+# Gate 3 b61–b70: lowered copy/return branches, one-origin tuple bindings,
+# parameter-free instances, guarded text reads, returned slice loans, static
+# text arrays and sibling holds for partial stores,
 # with refusal boundaries.
 LOWERING_CONTROLS = json.loads(Path(__file__).with_name("lowering_pin_cases.json").read_text())
 if GRANT_CONTROLS.keys() & LOWERING_CONTROLS.keys():
     raise ValueError("duplicate focused pin controls")
 PIN_CONTROLS = {**GRANT_CONTROLS, **LOWERING_CONTROLS}
+# New legal cases affected by b69/b70 whose current upstream pin tuples
+# describe a limitation rather than the specified result. They are positive
+# expectations, not regression requirements for the refusal/rejection.
+# Scope is the new delta (CONTRIBUTING.md, #248); old rows are migration backlog.
+LEGAL_PENDING = {
+    "calls_b70_f_sibling_moved_then_store": "7\n",
+    "calls_b70_f_nested_put_back_one_field": "3\n",
+    "calls_b70_f_compound_after_put_back": "7\n",
+    "text_b69_r_mixed_literal_and_view": "true\n",
+    "text_b69_r_static_array_to_graph_callee": "2\n",
+}
+NEGATIVE_PENDING = {"text_b69_r_view_of_mixed_array_kept"}
 
 
 def collect():
@@ -66,6 +79,43 @@ def verify(compiler, row):
     if (admission.returncode == 0) != checked:
         raise ValueError(name + ": source check disagreement")
     control = PIN_CONTROLS.get(name, {})
+    if "source_error" in control:
+        if admission.returncode == 0 or control["source_error"] not in admission.stderr:
+            raise ValueError(name + ": wrong source rejection reason")
+    legal_pending = name in LEGAL_PENDING
+    pending = False
+    if legal_pending:
+        if not checked:
+            raise ValueError(name + ": legal positive expectation must pass source check")
+        actual = run("interp")
+        if actual.returncode != 0 or actual.stdout != LEGAL_PENDING[name]:
+            raise ValueError(name + ": legal interpreter result disagrees")
+        if out.returncode == 3 and not out.stdout and out.stderr.strip().startswith("not yet ported:"):
+            print(f"{name}: expected true, observed unsupported: {out.stderr.strip()}", flush=True)
+            return name, None, True
+        if out.returncode != 0 or not out.stdout:
+            raise ValueError(name + ": export failure is not a supported pending outcome")
+        if "main_rows result after = false." in out.stdout:
+            if not out.stderr.strip().startswith("ownership: rejected at PC "):
+                raise ValueError(name + ": unexplained graph rejection")
+            want = "false"
+            pending = True
+            print(f"{name}: expected true, observed false: {out.stderr.strip()}", flush=True)
+        else:
+            want = "true"
+        # Census is an observation, not a proof. Do not require old rejected
+        # or refused fates after a compiler fix.
+        if not pending and pins.census_fate(compiler, path, func) != "valid":
+            raise ValueError(name + ": accepting graph without valid caller census")
+        fate = None
+    if name in NEGATIVE_PENDING:
+        if checked or "error[E0601]: `s` is passed as `mut` while `v` still borrows it" not in admission.stderr:
+            raise ValueError(name + ": missing live view conflict in source check")
+        if out.returncode == 3 and not out.stdout and out.stderr.strip().startswith("not yet ported:"):
+            print(f"{name}: source rejected; expected false graph, observed unsupported: {out.stderr.strip()}", flush=True)
+            return name, None, True
+        # Allow correct negative graph coverage as soon as it is implemented.
+        want, fate = "false", None
     if fate is not None:
         got = pins.census_fate(compiler, path, func)
         if got != fate:
@@ -85,7 +135,7 @@ def verify(compiler, row):
             raise ValueError(name + ": expected actual status 3 and no graph")
         if "refusal_diagnostic" in control and out.stderr.strip() != control["refusal_diagnostic"]:
             raise ValueError(f"{name}: unexpected refusal diagnostic {out.stderr!r}")
-        return name, None
+        return name, None, False
     if want not in ("true", "false") or out.returncode != 0 or f"main_rows result after = {want}." not in out.stdout:
         raise ValueError(f"{name}: graph disagreement {out.stderr[:180]}")
     if not checked and want == "true":
@@ -109,7 +159,7 @@ def verify(compiler, row):
     graph.write_text(out.stdout)
     subprocess.run(["rocq", "compile", "-q", "-Q", check.FORMAL / "theories", "Core0",
                     "-Q", ".", "Pin", graph], check=True, timeout=300)
-    return path.stem, want
+    return path.stem, want, pending
 
 
 def replay(compiler, rows, jobs):
@@ -117,7 +167,8 @@ def replay(compiler, rows, jobs):
         outputs = list(ex.map(lambda row: verify(compiler, row), rows))
     expected = {}
     trial = [check.PRELUDE]
-    for mod, want in outputs:
+    unresolved = {mod.removeprefix("OgPin_") for mod, _, pending in outputs if pending}
+    for mod, want, _ in outputs:
         if want is None:
             continue
         name = "run" + mod
@@ -129,7 +180,7 @@ Proof. exact {mod}.verdict. Qed.
 """)
     print(f"Pins: {len(rows)}, graphs: {len(expected)}, unsupported: {len(rows)-len(expected)}", flush=True)
     if not expected:
-        return
+        return unresolved
     trial.append('Extraction "trial.json" both lost ' + " ".join(expected) + ".\n")
     Path("Trial.v").write_text("".join(trial))
     subprocess.run(["rocq", "compile", "-q", "-Q", check.FORMAL / "theories", "Core0",
@@ -143,6 +194,7 @@ Proof. exact {mod}.verdict. Qed.
                    check=True, timeout=300)
     batch.replay("Pins", expected)
     print(f"Kernel-replayed {len(expected)} pin verdicts", flush=True)
+    return unresolved
 
 
 if __name__ == "__main__":
@@ -165,6 +217,8 @@ if __name__ == "__main__":
                 raise ValueError(f"{name}: missing or stale refusal control")
         elif name not in graph_names:
             raise ValueError(f"{name}: missing or unsupported graph control")
+    if not (LEGAL_PENDING.keys() | NEGATIVE_PENDING) <= {row[0] for row in all_rows}:
+        raise ValueError("pending positive pin missing")
     rows = [row for row in all_rows if row[0].startswith(opt.prefix)]
     if opt.case:
         if opt.start or opt.limit is not None or opt.prefix:
@@ -180,11 +234,13 @@ if __name__ == "__main__":
     print(f"Selected {len(rows)} full-source pins", flush=True)
     completed = []
     pending = []
+    pending_graph = []
 
     def report(label, group):
         # A source digest makes retry evidence unambiguous when upstream
         # inserts/reorders pins. Status-3 rows still have no graph/proof.
         for name, src, want, *_ in group:
+            want = "true" if name in LEGAL_PENDING else "false" if name in NEGATIVE_PENDING else want
             digest = hashlib.sha256(src.encode()).hexdigest()
             print(f"{label} {name} {want} {digest}", flush=True)
 
@@ -192,7 +248,7 @@ if __name__ == "__main__":
         try:
             with tempfile.TemporaryDirectory() as work:
                 os.chdir(work)
-                replay(compiler, group, opt.jobs)
+                unresolved = replay(compiler, group, opt.jobs)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             if isinstance(e, subprocess.CalledProcessError) and e.returncode != -9:
                 raise
@@ -207,12 +263,16 @@ if __name__ == "__main__":
             bounded(group[:half])
             bounded(group[half:])
         else:
-            completed.extend(group)
-            report("PIN_VERIFIED", group)
+            passed = [row for row in group if row[0] not in unresolved]
+            legal = [row for row in group if row[0] in unresolved]
+            completed.extend(passed)
+            pending_graph.extend(legal)
+            report("PIN_VERIFIED", passed)
+            report("PIN_PENDING_GRAPH", legal)
 
     for i in range(0, len(rows), opt.batch_size):
         bounded(rows[i:i+opt.batch_size])
-    print(f"Completed {len(completed)}/{len(rows)} pins; {len(pending)} resource-limited",
+    print(f"Completed {len(completed)}/{len(rows)} pins; {len(pending)} resource-limited; {len(pending_graph)} graph expectations pending",
           flush=True)
-    if pending:
+    if pending or pending_graph:
         sys.exit(1)

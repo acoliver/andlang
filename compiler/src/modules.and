@@ -211,10 +211,14 @@ impl Globals {
     /// E0306 unless named field `i` of `sid` is accessible here (stage0's
     /// `check_struct_field`).
     pub fn check_struct_field(mut self, src: Sources, sid: u32, i: usize, name: Ident) -> bool {
-        match self.field_denial(src, sid, i) {
-            Some(reason) => {
+        const denial = match self.field_denial(src, sid, i) {
+            Some(reason) => Some("field `{name.name}` is {reason}"),
+            None => None,
+        }
+        match take denial {
+            Some(message) => {
                 const file = self.body.file
-                self.error("E0306", file, name.span, "field `{name.name}` is {reason}")
+                self.error("E0306", file, name.span, take message)
                 false
             },
             None => true,

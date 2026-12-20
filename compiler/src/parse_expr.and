@@ -287,7 +287,8 @@ impl Parser {
     /// comparison.
     fn warn_bitwise_operand(mut self, op: BinOp, side: Id[Expr]) {
         const e_side = self.ast.exprs.get(side)
-        if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) {
+        const bitwise = if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) { Some(inner) } else { None }
+        if bitwise is Some(inner) {
             const s = self.espan(side)
             const msg = "`{inner.symbol()}` mixed with `{op.symbol()}` without parentheses"
             self.error_help("W0201", s, msg.as_str(), "add parentheses to make the intended grouping explicit")
@@ -648,10 +649,13 @@ impl Parser {
             return self.block_like()
         }
         const tk = self.tok()
-        if tk.kind is .Ident(name) {
-            const n = name.clone()
-            self.skip()
-            return Some(self.add_expr(ExprKind.Name(Ident { name: n, span: s }), s))
+        const ident = if tk.kind is .Ident(name) { Some(name.clone()) } else { None }
+        match take ident {
+            Some(n) => {
+                self.skip()
+                return Some(self.add_expr(ExprKind.Name(Ident { name: n, span: s }), s))
+            },
+            None => {},
         }
         if self.at_punct("(") {
             return self.paren_or_tuple()
