@@ -167,3 +167,19 @@ fn s5f_owned_call_parts() {
         ("s5f_t_move_tuple_part", "struct Ctx { olds: List[String], n: usize }\nfn mk() -> Ctx? {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    Some(Ctx { olds: v, n: 2 })\n}\nfn pair() -> (String, usize) { (\"xy\".to_string(), 3) }\nfn eat(take v: List[String]) -> usize { v.len() }\nfn t_move_field() -> usize {\n    const c = mk()\n    const olds = c.unwrap().olds\n    eat(take olds)\n}\nfn t_move_tuple_part() -> usize {\n    const s = pair().0\n    s.len()\n}\nfn main() {\n    const a = t_move_field()\n    const b = t_move_tuple_part()\n    println(\"{a} {b}\")\n}\n", Legal, "t_move_tuple_part"),
     ]);
 }
+
+/// The same hole through the other ways a copy-type argument reaches a
+/// call whose `ref` result may view it: a field of a copy struct element,
+/// a tuple element, a method receiver, a view passed on by a second call,
+/// and a field of a local a later argument moves. Both checkers accept
+/// each one and the compiled run differs from the interpreter (#217).
+#[test]
+fn copy_args_viewed_in_place_shapes() {
+    pins(&[
+        ("cv_copy_struct_field", "copy struct P { a: i64, b: bool }\nfn field(p: P, take xs: List[P]) -> ref i64 { p.a }\nfn main() {\n    var xs = List[P].new()\n    xs.push(P { a: 42, b: true })\n    println(\"{field(xs[0], take xs)}\")\n}\n", IllegalHole, "main"),
+        ("cv_tuple_part", "fn first(t: (i64, bool), take xs: List[(i64, bool)]) -> ref i64 { t.0 }\nfn main() {\n    var xs = List[(i64, bool)].new()\n    xs.push((42, true))\n    println(\"{first(xs[0], take xs)}\")\n}\n", IllegalHole, "main"),
+        ("cv_method_receiver", "copy struct P { a: i64 }\nimpl P {\n    fn part(self, take xs: List[P]) -> ref i64 { self.a }\n}\nfn main() {\n    var xs = List[P].new()\n    xs.push(P { a: 42 })\n    println(\"{xs[0].part(take xs)}\")\n}\n", IllegalHole, "main"),
+        ("cv_view_passed_on", "fn pick(x: i64, take xs: List[i64]) -> ref i64 { x }\nfn same(x: i64) -> ref i64 { x }\nfn main() {\n    var xs = List[i64].new()\n    xs.push(42)\n    println(\"{same(pick(xs[0], take xs))}\")\n}\n", IllegalHole, "main"),
+        ("cv_local_field_owner_moved", "struct B { n: i64, s: String }\nfn eat(take b: B) -> usize { b.s.len() }\nfn pick(x: i64, n: usize) -> ref i64 { x }\nfn main() {\n    const b = B { n: 42, s: \"hello\".to_string() }\n    println(\"{pick(b.n, eat(take b))}\")\n}\n", IllegalHole, "main"),
+    ]);
+}
