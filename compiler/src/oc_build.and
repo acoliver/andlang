@@ -824,11 +824,10 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     if still is Some(slot) {
         return Ok((extend(owner(slot), take path), ty))
     }
-    const before = cx.open.len()
+    // Holds the call opened for its arguments stay open under the view's
+    // own: the consumer releases them all when it ends, so they last at
+    // least as long as the view does (a longer hold only adds locks).
     const rv = view_call(g, src, b, mut cx, y)?
-    if cx.open.len() != before {
-        return Err("oc: a view call whose arguments are held (not yet)".to_string())
-    }
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?
