@@ -29,9 +29,16 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     for i in 0..g.fns.len() {
         // A generic definition's body is checked as written, for every
         // type: its instances' graphs assume what their types allow (a
-        // copy of `T = i64`) and stand in for none of it.
+        // copy of `T = i64`) and stand in for none of it. One that holds
+        // no value of a type parameter has the same graph for every type,
+        // so an instance of it checks it (`unchecked_instance`); with no
+        // instance nothing would.
         if generic_definition(g, bodies, i) {
-            return Err("oc: a generic definition (in function {i}) (not yet)")
+            if !param_free_at(g, bodies[..], i) || !instantiated(g, i) {
+                return Err("oc: a generic definition (in function {i}) (not yet)")
+            }
+            index.push(None)
+            continue
         }
         if oc_included(g, src, bodies, trusted[..], i) {
             index.push(Some(order.len()))
@@ -116,6 +123,58 @@ pub fn oc_included(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool
 pub fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
     ref f = g.fns[i]
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && !f.generics.is_empty() && f.inst is None
+}
+
+/// Whether function `i` is an instance of a generic definition its own
+/// check does not stand for: one that holds a value of a type parameter.
+pub fn unchecked_instance(g: Globals, bodies: List[Body?], i: usize) -> bool {
+    match g.fns[i].inst {
+        Some(inst) => generic_definition(g, bodies, inst.0 as usize) && !param_free_at(g, bodies[..], inst.0 as usize),
+        None => false,
+    }
+}
+
+/// Whether some function is an instance of definition `i`.
+fn instantiated(g: Globals, i: usize) -> bool {
+    for f in g.fns {
+        if f.inst is Some(inst) && inst.0 as usize == i {
+            return true
+        }
+    }
+    false
+}
+
+fn param_free_at(g: Globals, bodies: [Body?], i: usize) -> bool {
+    match bodies[i] {
+        Some(b) => param_free(g, b),
+        None => false,
+    }
+}
+
+/// Whether body `b` holds no value of a type parameter: no local of such
+/// a type, and no expression of one but a variant with no payload, or a
+/// block or choice yielding one (`None` of `T?`). Its ownership graph is
+/// then the same for every type the parameters stand for, but the shape
+/// of payloads it never sets.
+fn param_free(g: Globals, b: Body) -> bool {
+    for l in b.locals {
+        if g.has_params(l.ty) {
+            return false
+        }
+    }
+    for (_, x) in b.exprs {
+        if g.has_params(x.ty) {
+            const ok = match x.kind {
+                .Variant(_, _, fs) => fs.is_empty(),
+                .Block(_) | .If(_, _, _) | .Match(_, _, _) => true,
+                _ => false,
+            }
+            if !ok {
+                return false
+            }
+        }
+    }
+    true
 }
 
 /// For each PC, the slot and continuation of the loop region opened there.

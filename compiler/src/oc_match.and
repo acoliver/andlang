@@ -33,7 +33,7 @@ import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
-import self.oc_format.{text, match_text}
+import self.oc_format.{literal_arms, guarded, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
@@ -97,13 +97,8 @@ enum Body2 {
 
 /// `match s { arms }`, its value delivered to `dest`.
 pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], arms: List[Arm], moves: bool, take dest: Dest) -> Result[(), String] {
-    // A text compared with literal arms binds nothing: its text is read
-    // once, and each arm's test branches on that read.
-    const text_arms = !moves && text(b.exprs.get(s).ty) && literal_arms(arms[..])
-    const (base, how, loan) = if text_arms {
-        const rv = match_text(g, src, b, mut cx, s)?
-        const t = temp(mut cx, Tree.Int(()))
-        add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
+    const reread = text_scrutinee(g, src, b, mut cx, s, moves, arms[..])?
+    const (base, how, loan) = if reread is Some((t, _)) {
         (owner(t), Source.Owned, None)
     } else if copied_out(g, src, b, cx, s, moves, arms[..]) {
         // A copy read once through a view: no arm can change it between
@@ -127,6 +122,12 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
     for k in 0..arms.len() {
         ref arm = arms[k]
         const last = k + 1 == arms.len()
+        // Each arm compares the text anew, after any guard before it ran;
+        // a wildcard compares nothing.
+        if k > 0 && reread is Some((t, true)) && !(arm.pat is .Wild) {
+            const rv = match_text(g, src, b, mut cx, s)?
+            add(mut cx, Op.Assign(Dest.To(owner(t)), take rv))?
+        }
         // Failing a test tries the next alternative; failing a guard
         // skips the rest of this source arm, preserving the guard's effects.
         const guard = match arm.guard {
@@ -151,6 +152,31 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         }
     }
     finish_arms(mut cx, after, if early is Some(_) { None } else { loan })
+}
+
+/// A text compared with literal arms binds nothing: its text is read
+/// into a scalar that each arm's test branches on, and with guards read
+/// anew before each later literal arm (`true`). A guard may change what
+/// a computed text views before a later arm compares it, so only a text
+/// name's, whose view each read checks, may be guarded, and only one no
+/// guard can reassign (a `const` or a parameter passed shared): later
+/// arms compare the text the scrutinee viewed, not what it is set to.
+fn text_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, arms: [Arm]) -> Result[(usize, bool)?, String] {
+    if moves || !text(b.exprs.get(s).ty) || !literal_arms(arms) || (guarded(arms) && !fixed_name(b, s)) {
+        return Ok(None)
+    }
+    const rv = match_text(g, src, b, mut cx, s)?
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
+    Ok(Some((t, guarded(arms))))
+}
+
+/// Whether `s` is a text name nothing can reassign.
+fn fixed_name(b: Body, s: Id[Expr]) -> bool {
+    match names(b, s) {
+        Some(u) => b.locals[u as usize].kind is .Const || b.locals[u as usize].kind is .Param(.Borrow),
+        None => false,
+    }
 }
 
 /// How a `match` selects its scrutinee. Arms with no guard that bind
@@ -565,27 +591,6 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
         },
     }
     Ok((a, how, t))
-}
-
-/// Arms whose patterns are text literals or a wildcard, unguarded.
-fn literal_arms(arms: [Arm]) -> bool {
-    for a in arms {
-        if a.guard is Some(_) {
-            return false
-        }
-        match a.pat {
-            .Str(_) | .Wild => {},
-            .Or(alts) => {
-                for x in alts {
-                    if !(x is .Str(_)) {
-                        return false
-                    }
-                }
-            },
-            _ => return false,
-        }
-    }
-    true
 }
 
 /// The region of one arm: its bindings, its guard, which leaves the

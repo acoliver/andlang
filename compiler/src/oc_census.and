@@ -17,8 +17,9 @@
 //   valid     built, and the validator accepts its frame. The detail is
 //             `open` where that does not yet decide the function: some
 //             function it reaches, directly or not, is not valid, or it
-//             or one of those is an instance of a generic definition,
-//             which is not checked
+//             or one of those is an instance of a generic definition
+//             that holds a value of a type parameter, which is not
+//             checked (oc_emit.unchecked_instance)
 //   rejected  built, and the validator rejects its frame, at this offset
 //             from its first node
 //   budget    built, and its table outgrew the row budget before the
@@ -42,7 +43,7 @@ import self.og_types.{signature}
 import self.og_trust.{library_closed, trusted_fns}
 import self.og_evidence.{Built, frame_alone}
 import self.oc_dump.{dump}
-import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, oc_included}
+import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, unchecked_instance, oc_included}
 
 /// What became of one function of the graph when it was built.
 enum Fate {
@@ -102,10 +103,7 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String
     // An instance says nothing of the definition it was made from.
     var settled = List[bool].new()
     for k in 0..order.len() {
-        const unchecked = match g.fns[order[k]].inst {
-            Some(inst) => generic_definition(g, bodies, inst.0 as usize),
-            None => false,
-        }
+        const unchecked = unchecked_instance(g, bodies, order[k])
         settled.push(found[k] is .Valid && !unchecked)
     }
     const kept = settled.clone()
@@ -189,10 +187,7 @@ fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order
         const i = order[k]
         const found = find(p, order, fates, k)
         const (what, detail) = shard_fate(fates[..], k, found)
-        const unchecked = match g.fns[i].inst {
-            Some(inst) => generic_definition(g, bodies, inst.0 as usize),
-            None => false,
-        }
+        const unchecked = unchecked_instance(g, bodies, i)
         var cs = String.new()
         ref f = fates[k]
         if f is .Built(calls, _) {

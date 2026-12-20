@@ -27,8 +27,8 @@ import oc_pinscan as pins
 # Gate 3 S1–S4: require actual compiler-emitted symbolic parameter grant jobs,
 # not merely a verdict from a graph that omits the named access.
 GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
-# Gate 3 b61–b64: lowered copy/return branches and one-origin tuple
-# bindings, including deliberate no-graph refusal boundaries.
+# Gate 3 b61–b66: lowered copy/return branches, one-origin tuple bindings,
+# parameter-free instances and guarded text reads, with refusal boundaries.
 LOWERING_CONTROLS = json.loads(Path(__file__).with_name("lowering_pin_cases.json").read_text())
 if GRANT_CONTROLS.keys() & LOWERING_CONTROLS.keys():
     raise ValueError("duplicate focused pin controls")
@@ -64,11 +64,21 @@ def verify(compiler, row):
     out = run("oc")
     if (admission.returncode == 0) != checked:
         raise ValueError(name + ": source check disagreement")
+    control = PIN_CONTROLS.get(name, {})
     if fate is not None:
         got = pins.census_fate(compiler, path, func)
         if got != fate:
             raise ValueError(f"{name}: census fate {got}, expected {fate}")
-    control = PIN_CONTROLS.get(name, {})
+    if "census_rows" in control:
+        census = run("oc-census")
+        actual_rows = []
+        for line in census.stdout.splitlines():
+            if not line.startswith("CENSUS\t"):
+                continue
+            tag, status, index, detail, owner, kind = line.split("\t")
+            actual_rows.append([status, detail, owner.rsplit(":", 1)[-1], kind])
+        if census.returncode != 0 or sorted(actual_rows) != sorted(control["census_rows"]):
+            raise ValueError(f"{name}: census closure/instance disagreement {actual_rows!r}")
     if want == "refused":
         if out.returncode != 3 or out.stdout:
             raise ValueError(name + ": expected actual status 3 and no graph")
@@ -82,6 +92,12 @@ def verify(compiler, row):
     for marker in control.get("graph_contains", []):
         if marker not in out.stdout:
             raise ValueError(f"{name}: missing compiler-emitted graph marker {marker}")
+    for marker, count in control.get("graph_occurrences", {}).items():
+        if out.stdout.count(marker) != count:
+            raise ValueError(f"{name}: expected {count} occurrences of {marker}")
+    if "rejection_diagnostic" in control:
+        if want != "false" or out.stderr.strip() != control["rejection_diagnostic"]:
+            raise ValueError(f"{name}: unexpected rejection diagnostic {out.stderr!r}")
     if "interpreter_stdout" in control:
         if want != "true" or not checked:
             raise ValueError(name + ": interpreter control must be accepting")
@@ -144,7 +160,7 @@ if __name__ == "__main__":
     refused_names = {row[0] for row in all_rows if row[2] == "refused"}
     for name, control in PIN_CONTROLS.items():
         if "refusal_diagnostic" in control:
-            if name not in refused_names or set(control) != {"refusal_diagnostic"}:
+            if name not in refused_names or set(control) - {"refusal_diagnostic", "census_rows"}:
                 raise ValueError(f"{name}: missing or stale refusal control")
         elif name not in graph_names:
             raise ValueError(f"{name}: missing or unsupported graph control")

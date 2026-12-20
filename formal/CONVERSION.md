@@ -6,6 +6,99 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `5e39ab8bbf38ff91a4a9d9d26750bf2ba59c1bd8`
+on 2026-12-20. The delta since `f7bede90b41d2782dcefb73897e3de2821b193dc`
+contains two Gate 3 batches (six files, 184 additions and 43
+deletions):
+- b65 (`3413735`): generic definitions that hold no value of a
+  type parameter are omitted from the emitted graph if an instance
+  checks them. Uninstantiated definitions and those holding a
+  parameter-typed value still cause whole-program refusal.
+- b66 (`5e39ab8`): guarded text matches on a fixed name reread
+  that text at later literal arms. Computed scrutinees and
+  reassignable names remain outside the supported boundary.
+
+Neither the Rocq model nor the Lean validator changed. The
+compiler was rebuilt from the seed. All 248 ordinary actual
+`og` exports matched the upstream oracle bytes. All 292 actual
+`oc` outputs (248 oracle inputs and 44 paired sources) were
+byte-identical including status and diagnostics to the previous
+compiler. The known receiver-pair error is unchanged and gets
+no graph or proof credit. The 358 existing MIR inputs (296
+graphs, 62 refusals), 329 source-admission controls and 81
+interpreter results matched; the 67 prior template-built sources
+and five long-block/scoped-parameter graphs also matched.
+These are comparisons of actual compiler output, not fresh
+proofs of unchanged graphs.
+
+The two focused groups in `lowering_pin_cases.json` can be run
+with `verify-conversion.sh pins --prefix calls_b65` and
+`--prefix text_b66`. For b65 the new census controls pin
+template/instance roles, multiplicities and whether callers and
+instances are open or closed, including the uninstantiated
+boundary. Only actual `oc` graphs are proof inputs; the census
+does not prove generic definitions. For b66 the graph controls
+pin the actual repeated read/store jobs, including the absence
+of a later read at the final wildcard, and the observed
+rejection diagnostics. The four rejecting graphs are verified
+as graph verdicts, not independent proofs of the diagnostic PCs.
+The known upstream compiled-versus-interpreted semantic
+difference for a guard changing matched text (#217) remains
+outside this conversion evidence.
+
+All 768 earlier full-source pin tuples had byte-identical
+actual graph, status and diagnostics under both compilers; all
+current source admission, census fate where specified, existing
+graph markers, refusal diagnostics and interpreter controls
+matched. The full census output of all 297 earlier batch pins
+with a named function was also byte-identical. This preserves
+the earlier proof evidence for 505 fully checked rows.
+
+All 20 added pins matched source admission and census fate.
+Nine actual graph verdicts (five accepting, four rejecting)
+were Rocq-checked and independently Lean kernel-replayed.
+All five newly expected interpreter results passed. Eleven
+status-3 refusal rows matched exact diagnostics and had no
+graph; they receive no proof credit.
+
+At cutoff 525 of 788 pins are fully checked (258 accepted
+graphs, 112 rejected graphs, 155 refusals). The remaining 263
+graph replays (171 accepting, 92 rejecting) are unchanged
+pending S0 work; their matching observed outputs get no proof
+credit until replay. No new delta cases remain pending.
+Current pending zero-based half-open ranges (all other rows checked):
+[0,4), [5,20), [22,64), [65,69), [70,116), [119,122), [123,127),
+[128,129), [131,139), [160,162), [165,174), [175,176), [178,183),
+[184,186), [188,192), [198,207), [236,242), [244,245), [247,248),
+[249,255), [263,272), [275,280), [477,484), [500,504), [505,511),
+[591,593), [594,600), [658,659), [660,662), [664,667), [669,679),
+[681,687), [691,694), [734,737), [739,742), [744,745), [758,766),
+[767,770), [771,773), [775,777), [778,781), [782,783).
+All 155 status-3 rows have no graph and no proof credit.
+On another upstream change, compare by name and source digest
+and re-evaluate pending prior delta graphs if outputs change.
+
+Both Lean and solver verification wrappers exited successfully
+with the rebuilt compiler. Lean kernel replay checked 7,733
+declarations and 2,764 theorem constants over Std, with only
+the existing transitive assumptions (propext, Quot.sound,
+Classical.choice). All six negative controls were rejected.
+The Z3 checks replayed actual interpreter witnesses and the five
+debit witnesses against the Lean definitions; solver answers
+remain counterexample/consistency evidence, not kernel proofs.
+The inventory and focused regression tests passed: 470 sources,
+92 audit files, 35 mapped assumption-audit commands including
+aliases and 75 pending.
+
+Upstream release and Rocq reference files remain byte-identical
+to upstream. This is targeted delta verification, not a full
+release or independent census certification. The universal
+`validated11_certified` and strengthened symbolic-name, frame
+and graph-safety theorems remain unported. No proof holes,
+new axioms or solver proof credit were introduced.
+
+### Previous copy/return and tuple lowering delta (through f7bede9)
+
 Upstream synchronized through `f7bede90b41d2782dcefb73897e3de2821b193dc`
 on 2026-12-19. The delta since `ad381b07bced3d3d61487bf6d699d734bb5942fd`
 is four Gate 3 compiler batches (12 files, 419 additions and

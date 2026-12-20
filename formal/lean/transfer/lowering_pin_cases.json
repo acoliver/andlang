@@ -171,5 +171,283 @@
   },
   "scoped_b64_r_returned_literal_beside_param_view": {
     "refusal_diagnostic": "not yet ported: a value of `(str, str)`, which is scoped (in function 32)"
+  },
+  "calls_b65_t_none_of_t": {
+    "interpreter_stdout": "1\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "P.fail",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "P.word",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "P.num",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "P.fail",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "P.fail",
+        "instance"
+      ]
+    ]
+  },
+  "calls_b65_t_branchy_none": {
+    "interpreter_stdout": "true\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "none_if",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "none_if",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "none_if",
+        "instance"
+      ]
+    ]
+  },
+  "calls_b65_r_holds_t": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "keep",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "keep",
+        "instance"
+      ],
+      [
+        "valid",
+        "open",
+        "keep",
+        "instance"
+      ]
+    ]
+  },
+  "calls_b65_r_template_source_rejects": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "dup",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "dup",
+        "instance"
+      ]
+    ]
+  },
+  "calls_b65_r_t_param_unused": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "count",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "count",
+        "instance"
+      ]
+    ]
+  },
+  "calls_b65_r_local_of_t_option": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "mk",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "mk",
+        "instance"
+      ]
+    ]
+  },
+  "calls_b65_r_uninstantiated_bad": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "bad",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ]
+  },
+  "calls_b65_r_uninstantiated_impl_bad": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 32) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "Box2.bad",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ]
+  },
+  "calls_b65_r_uninstantiated_clean": {
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "fine",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ]
+  },
+  "text_b66_t_static_name_guarded": {
+    "interpreter_stdout": "2\n",
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (12, []))": 2
+    }
+  },
+  "text_b66_t_guard_reads_named_view": {
+    "interpreter_stdout": "3\n",
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore": 3,
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, []))": 2
+    }
+  },
+  "text_b66_t_param_text_guarded": {
+    "interpreter_stdout": "2\n",
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, []))": 2
+    }
+  },
+  "text_b66_f_guard_wipes_named_view": {
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore": 2,
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, []))": 2
+    },
+    "rejection_diagnostic": "ownership: rejected at PC 19 (function 2)"
+  },
+  "text_b66_f_wild_guard_wipes_before_literal": {
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore": 2,
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, []))": 2
+    },
+    "rejection_diagnostic": "ownership: rejected at PC 21 (function 2)"
+  },
+  "text_b66_f_guard_wipes_before_last_wildcard": {
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore": 1,
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, []))": 1
+    },
+    "rejection_diagnostic": "ownership: rejected at PC 24 (function 2)"
+  },
+  "text_b66_f_guard_wipe_then_use_in_arm": {
+    "graph_occurrences": {
+      "CallGraph.Eval (Core2.Call 7 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore": 2,
+      "CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Int Syntax.carrier (0)%Z))) (CallGraph.Store (Syntax.Owner (2, []))": 1
+    },
+    "rejection_diagnostic": "ownership: rejected at PC 19 (function 2)"
+  },
+  "text_b66_r_guarded_computed_text": {
+    "refusal_diagnostic": "not yet ported: a value of type `str` (in function 2)"
+  },
+  "text_b66_r_var_name_reassigned_in_guard": {
+    "refusal_diagnostic": "not yet ported: oc: a match of a text name with other than literal arms (not yet) (in function 0)"
+  },
+  "text_b66_r_var_copy_of_param_reassigned": {
+    "refusal_diagnostic": "not yet ported: oc: a match of a text name with other than literal arms (not yet) (in function 0)"
+  },
+  "text_b66_r_var_view_reassigned_after_wipe": {
+    "refusal_diagnostic": "not yet ported: oc: a `var` view of other than a local's `String` (not yet) (in function 0)"
   }
 }
