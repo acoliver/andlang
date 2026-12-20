@@ -3,7 +3,7 @@
 // not invalidate earlier text, even when the view itself is a copy.
 // The result, if any, is delivered only after these loans have ended.
 
-import self.ir.{Expr, FmtPart}
+import self.ir.{Expr, FmtPart, Arm}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -195,4 +195,33 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         _ => return Err("oc: a text operand other than shared text".to_string()),
     }
     Ok(())
+}
+
+/// Whether any of `arms` has a guard.
+pub fn guarded(arms: [Arm]) -> bool {
+    for a in arms {
+        if a.guard is Some(_) {
+            return true
+        }
+    }
+    false
+}
+
+/// Arms whose patterns are text literals or a wildcard. A guard may run
+/// between two arms' comparisons: each compares the text read anew.
+pub fn literal_arms(arms: [Arm]) -> bool {
+    for a in arms {
+        match a.pat {
+            .Str(_) | .Wild => {},
+            .Or(alts) => {
+                for x in alts {
+                    if !(x is .Str(_)) {
+                        return false
+                    }
+                }
+            },
+            _ => return false,
+        }
+    }
+    true
 }
