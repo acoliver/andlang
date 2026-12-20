@@ -147,3 +147,13 @@ fn copy_args_of_other_types() {
         ("cv_index_written_while_viewed", "fn get(xs: List[String], i: usize) -> ref String { xs[i] }\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    v.push(\"bb\".to_string())\n    var k: usize = 1\n    ref r = get(v, k)\n    k = 0\n    println(\"{r} {k}\")\n}\n", Legal, "main"),
     ]);
 }
+
+/// Pure scalar built-ins (ASCII case, powers) and String.pop are known
+/// built-ins: their operands are read, a popped String lent mut (gate 3 b72).
+#[test]
+fn b72_pure_scalar_builtins() {
+    pins(&[
+        ("b72_t_pop_scalar", "fn f(mut s: String, base: f64) -> usize {\n    const c = s.pop()\n    const d = if c is Some(x) { x.to_ascii_lowercase() } else { 'a' }\n    const p = base.powf(3.0)\n    s.len() + if p > 7.0 { 1 } else { 0 } + if d == 'c' { 1 } else { 0 }\n}\nfn main() { var s = \"abC\".to_string(); const n = f(mut s, 2.0); println(\"{n}\") }\n", Legal, "f"),
+        ("b72_f_pop_under_view", "fn see(s: str) -> usize { s.len() }\nfn f(mut s: String) -> usize {\n    const v = s.as_str()\n    const c = s.pop()\n    see(v) + if c is Some(_) { 1 } else { 0 }\n}\nfn main() { var s = \"abc\".to_string(); const n = f(mut s); println(\"{n}\") }\n", Illegal, "f"),
+    ]);
+}

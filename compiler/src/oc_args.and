@@ -53,11 +53,12 @@ pub enum Pend {
 pub fn known_builtin(name: str) -> bool {
     match name {
         "Clone" | "ToString" | "StringNew" | "StringWithCapacity" | "StringFrom" | "StringClone" => true,
-        "StringPushStr" | "StringPush" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => true,
+        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => true,
         "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
         "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
         "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
-        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" => true,
+        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" | "ToAsciiLowercase" | "ToAsciiUppercase" => true,
+        "Powi" | "Powf" => true,
         "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
         "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
         // The text of a copied number: an owned `String`, an integer leaf.
