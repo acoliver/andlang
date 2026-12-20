@@ -21,7 +21,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
-import self.oc_mir.{Arg, Dest}
+import self.oc_mir.{Arg, Dest, held}
 import self.oc_build.{Cx, deliver, temp, owner}
 import self.oc_args.{Pend, hold_operand, hold_parent, evaluated, viewed, static_text}
 import self.oc_view.{Origin, names, touch, lend}
@@ -183,7 +183,8 @@ fn computed(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut ps: 
 }
 
 /// What slice name `u` views, read now, with the slice's type: where an
-/// element of the slice is read, it is read from there.
+/// element of the slice is read, it is read from there. A slice a call
+/// returned is read through the call's loan, which must still be held.
 pub fn slice_access(b: Body, mut cx: Cx, u: u32) -> Result[(Access, Ty), String] {
     if cx.dynamic[u as usize] {
         return Err("oc: an element of a `var` slice (not yet)".to_string())
@@ -194,6 +195,7 @@ pub fn slice_access(b: Body, mut cx: Cx, u: u32) -> Result[(Access, Ty), String]
     }
     match cx.origins[u as usize][0] {
         .Param(a) | .Place(a) => Ok((clone_access(a), b.locals[u as usize].ty)),
-        _ => Err("oc: an element of a slice a call returned (not yet)".to_string()),
+        .Grant(h) => Ok((held(h, List.new()), b.locals[u as usize].ty)),
+        _ => Err("oc: an element of a slice of this origin (not yet)".to_string()),
     }
 }
