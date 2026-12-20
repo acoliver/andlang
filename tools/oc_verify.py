@@ -20,6 +20,8 @@ the run with exit status 1:
 6. tools/oc_pinscan.py: every pinned row, with no mismatch;
 7. the census of `compiler/` (tools/oc_census_sharded.py): no function
    valid in BASE_CENSUS is lost, and none becomes rejected or over budget.
+   A function absent from the new census whose definition is gone from
+   its module's source is reported as deleted, not lost.
 
 It prints one line per stage and the measured numbers a commit message may
 quote. Logs and the new census go to DIR (default target/oc-verify).
@@ -107,15 +109,30 @@ def load(path):
     return d
 
 
+def defined(key):
+    """Whether census key `u0:module:Type.name` still names a function
+    defined in compiler/src/module.and."""
+    parts = key.split(':')
+    if len(parts) != 3:
+        return True
+    src = ROOT / 'compiler' / 'src' / f'{parts[1]}.and'
+    if not src.exists():
+        return False
+    name = parts[2].rsplit('.', 1)[-1]
+    return re.search(rf'\bfn {re.escape(name)}\b', src.read_text()) is not None
+
+
 def census(andc, base, out):
     new = out / 'census'
     if run([sys.executable, 'tools/oc_census_sharded.py', andc, 'compiler', str(new), '8'], out / 'census.log'):
         fail('census', out / 'census.log')
     a, b = load(base), load(new)
     decided = lambda d: sum(1 for s, w in d.values() if s == 'valid' and w == '')
-    lost = [k[0] for k, (s, _) in a.items() if s == 'valid' and b.get(k, ('', ''))[0] != 'valid']
+    deleted = [k[0] for k in a if k not in b and not defined(k[0])]
+    lost = [k[0] for k, (s, _) in a.items() if s == 'valid' and b.get(k, ('', ''))[0] != 'valid' and k[0] not in deleted]
     worse = [k[0] for k, (s, _) in b.items() if s in ('rejected', 'budget') and a.get(k, ('', ''))[0] not in ('rejected', 'budget')]
-    print(f'census: decided {decided(a)} -> {decided(b)}, LOST {len(lost)}, newly rejected/budget {len(worse)} ({new})')
+    gone = f', deleted {len(deleted)} {deleted[:12]}' if deleted else ''
+    print(f'census: decided {decided(a)} -> {decided(b)}, LOST {len(lost)}, newly rejected/budget {len(worse)}{gone} ({new})')
     if lost or worse:
         fail(f'census: lost {lost[:12]}, newly rejected/budget {worse[:12]}')
 

@@ -78,7 +78,7 @@ fn leaf_test(base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: C
     if !supported(p) {
         return Err("oc: this kind of pattern (not yet)".to_string())
     }
-    if how is .TestedLeaf(n) {
+    if tested(how) is Some(n) {
         add(mut cx, Op.Use(n))?
     }
     const t = temp(mut cx, Tree.Int(()))
@@ -96,6 +96,10 @@ fn leaf_test(base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: C
 pub fn test(g: Globals, base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: Cx) -> Result[(), String] {
     if leaf(how) && !(p is .Wild || p is .Bind(_, _)) {
         return leaf_test(base, how, p, yes, no, mut cx)
+    }
+    // A part a guard may change is read where it is tested.
+    if how is .TestedPart(n) {
+        add(mut cx, Op.Use(n))?
     }
     match p {
         .Variant(en, v, fs) => {
@@ -287,7 +291,7 @@ fn static_bound(b: Body, mut cx: Cx, static_ref: bool, p: Pat, take at: Access, 
     if !(b.locals[u].kind is .Const) || cx.dynamic[u] || how is .Granted(_) {
         return Ok(false)
     }
-    if how is .TestedLeaf(n) {
+    if tested(how) is Some(n) {
         add(mut cx, Op.Use(n))?
     }
     if !(how is .Transfer) {
@@ -297,4 +301,22 @@ fn static_bound(b: Body, mut cx: Cx, static_ref: bool, p: Pat, take at: Access, 
     }
     static_name(mut cx, u)
     Ok(true)
+}
+
+/// The name that watches the scrutinee while arms test it, used at each
+/// test and commit.
+pub fn tested(how: Source) -> usize? {
+    match how {
+        .TestedLeaf(n) | .TestedPart(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// The scrutinee at `a`, watched by a fresh name used at every test
+/// (`TestedLeaf`/`TestedPart`).
+pub fn tested_at(mut cx: Cx, a: Access, whole: bool) -> Result[Source, String] {
+    const n = cx.names
+    cx.names += 1
+    add(mut cx, Op.Watch(n, clone_access(a)))?
+    Ok(if whole { Source.TestedLeaf(n) } else { Source.TestedPart(n) })
 }
