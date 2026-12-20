@@ -37,7 +37,15 @@ isolated pass never authorizes a program.
 Write down the order of effects, which loans remain live and where each
 temporary ends. Select a legal example, its closest illegal neighbor and
 a nearby operation still outside the supported fragment. Use existing
-examples when possible. Check the exact conflict and expected refusal reason.
+examples when possible. Check the exact conflict and record the reason
+for any unsupported result.
+
+Follow the [CI rule for known bugs](../../CONTRIBUTING.md#never-require-a-known-bug-for-ci-to-pass).
+A legal program needs a positive test. For example, [`rx_while`](https://github.com/acoliver/andlang/issues/247)
+must be able to pass when the pilot validates an early return through a
+`while` loop with a postcondition. Keep the illegal neighbor as a separate
+negative test. Apply the same expectations to the Rust suites and the
+pin scan.
 
 When several syntax forms need the same rule, try one shared lowering
 helper on a small family. For example, compare a computed first argument
@@ -66,8 +74,10 @@ cmp "$work/conflict.v" formal/theories/OgHeadLendBad.v
 ```
 
 An `og` exit of zero means export succeeded. Inspect the verdict inside
-the graph and the rejection site. An unsupported form should exit 3,
-name the reason and emit no graph. Never execute a known illegal case.
+the graph and the rejection site. When lowering cannot produce evidence,
+require exit 3, a reason and no graph. Test this safety property separately
+from whether a particular legal program is supported. Never execute a
+known illegal case.
 Use the [paired comparison](../../tools/ownership_diff.md) for broader
 coverage. A changed graph needs review before updating its checked-in
 copy. For a pure optimization require identical output.
@@ -95,7 +105,7 @@ same cases before adding another exception.
 
 ```text
 Base and candidate SHA, target, input set and mode
-Rule and representative caller, expected legal/conflict/refusal results
+Rule and representative caller, required verdict, observed verdict and open issues
 Newly validated and lost functions, new inputs, remaining failures by cause
 Local timings by phase, CI run and status, independent review findings
 Next blocker and why it comes first
