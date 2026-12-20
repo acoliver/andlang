@@ -795,7 +795,7 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
     ref call = b.exprs.get(y)
     if !(call.kind is .Call(_, _)) {
-        return Err("oc: a read of a non-place".to_string())
+        return owned_part(g, src, b, mut cx, y, fields[..])
     }
     var ty = match call.ty {
         .Ref(r) => g.tables.refs[r as usize].0,
@@ -830,10 +830,13 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     Ok((held(h, take path), ty))
 }
 
-/// Fields `fields` of the value call `y` returns (not a view): the
-/// value is a fresh temporary, retired with the statement, and only a
-/// copy of a part is read from it (`read_through`).
+/// Fields `fields` of owned value `y`, a call's or a proper part's: a fresh
+/// temporary retired with the statement, from which a copy part is read.
 fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fields: [u32]) -> Result[(Access, Ty), String] {
+    ref x = b.exprs.get(y)
+    if !(x.kind is .Call(_, _)) && (fields.is_empty() || x.ty is .Ref(_) || place_in(b, y) is Some(_)) {
+        return Err("oc: a read of a non-place".to_string())
+    }
     var ty = b.exprs.get(y).ty
     var path = List[Field].new()
     for f in fields {

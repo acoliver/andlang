@@ -62,3 +62,20 @@ fn condition_temporaries_end_with_the_operand() {
         ("b56_f_view_across_mutating_operand", "struct S { xs: List[String] }\nfn f(mut s: S) -> bool {\n    ref first = s.xs[0]\n    s.xs.len() > 2 || { s.xs.clear(); true } || first.len() > 1\n}\nfn main() { var s = S { xs: List.new() }; s.xs.push(\"ab\".to_string()); println(\"{f(mut s)}\") }\n", "false", "rejected", false, "f"),
     ]);
 }
+
+/// A field of an owned value that is neither a place nor a call (`(f()?).1`,
+/// a block's, an `if`'s or a `match`'s value) is read as a call's value is
+/// (oc_build.owned_part): the value is evaluated into a temporary retired
+/// with the statement, and only a copy part is read from it; a non-copy
+/// part stays refused (batch 61).
+#[test]
+fn part_of_owned_value_expression() {
+    pins(&[
+        ("b61_t_try_value_copy_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    const n = (pair(k)?).1\n    Some(n + 1)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "true", "valid", true, "g"),
+        ("b61_r_try_value_noncopy_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    const s = (pair(k)?).0\n    Some(s.len() as! i64)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "refused", "refused", true, "g"),
+        ("b61_t_block_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = { const p = mk(k)\n p }.n\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", "true", "valid", true, "g"),
+        ("b61_t_if_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = (if k > 1 { mk(k) } else { mk(0) }).n\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", "true", "valid", true, "g"),
+        ("b61_t_match_value_field", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64 {\n    const n = (match k { 1 => mk(1), _ => mk(k) }).n * 2\n    n\n}\nfn main() { println(\"{g(3)}\") }\n", "true", "valid", true, "g"),
+        ("b61_t_try_value_field_in_loop", "struct P { s: String, n: i64 }\nfn pair(k: i64) -> (String, i64)? { if k > 0 { Some((\"abcdefghijklmnop\".to_string(), k)) } else { None } }\nfn mk(k: i64) -> P { P { s: \"zzzzzzzzzzzzzzzz\".to_string(), n: k } }\nfn g(k: i64) -> i64? {\n    var t: i64 = 0\n    for i in 0..3 {\n        t += (pair(k + i)?).1\n    }\n    Some(t)\n}\nfn main() { const r = g(3)\n if r is Some(v) { println(\"{v}\") } }\n", "true", "valid", true, "g"),
+    ]);
+}
