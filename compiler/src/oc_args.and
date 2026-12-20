@@ -26,7 +26,7 @@ import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, view
 import self.oc_leaf.{leafy}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
-import self.oc_slice.{is_slice, slice_inert, slice_lent}
+import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
 import self.oc_elem.{collapsed}
 import self.og_scoped.{str_scoped}
 import self.oc_fixlocal.{fixed_input}
@@ -786,13 +786,13 @@ fn held_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
 }
 
 /// Whether argument `e` is static text, which is owned by nothing and so
-/// left out of the graph: a literal; a choice among literals, whose
+/// left out of the graph: a literal or an array of literals; a choice among literals, whose
 /// condition or scrutinee (and guards) run now through the ordinary
 /// branch lowering, its value discarded; or a `ref(static) str` field,
 /// which E0611 keeps static, read where it is (as oc_pat.static_bound
 /// reads one) so a moved or unset owner is still caught.
 fn static_arg(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
-    if static_text(b, e) {
+    if static_text(b, e) || static_texts(b, e) {
         return Ok(true)
     }
     if literal_choice(b, e) {

@@ -127,3 +127,18 @@ fn guarded_text_match_rereads_its_name() {
         ("b66_r_var_view_reassigned_after_wipe", "fn f(mut s: String) -> usize {\n    var t = s.as_str()\n    match t {\n        \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\" if { s.clear(); s.push_str(\"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\"); t = \"q\"; false } => 1,\n        \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\" => 2,\n        _ => 3,\n    }\n}\nfn main() { var s = \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\".to_string(); println(\"{f(mut s)}\") }\n", "refused", "refused", true, "f"),
     ]);
 }
+
+/// An array of text literals, as a `const [str; N]` table is once inlined,
+/// holds only static text (batch 69): lent to a call it is left out of the
+/// graph like a literal, and sliced it is lent as the literal slot, which
+/// nothing writes. An array mixing literals with views stays refused.
+#[test]
+fn static_text_tables() {
+    pins(&[
+        ("b69_t_slice_contains", "fn f(x: str) -> bool { [\"a\", \"bb\"][..].contains(x) }\nfn main() { const r = f(\"bb\"); println(\"{r}\") }\n", "true", "valid", true, "f"),
+        ("b69_t_array_contains", "fn f(x: str) -> bool { [\"a\", \"bb\"].contains(x) }\nfn main() { const r = f(\"bb\"); println(\"{r}\") }\n", "true", "valid", true, "f"),
+        ("b69_r_mixed_literal_and_view", "fn f(x: str, mut s: String) -> bool { const r = [x, s.as_str()][..].contains(\"a\"); s.clear(); r }\nfn main() { var s = \"q\".to_string(); const r = f(\"a\", mut s); println(\"{r}\") }\n", "refused", "refused", true, "f"),
+        ("b69_r_static_array_to_graph_callee", "fn g(xs: [str; 2], k: usize) -> usize { xs[k].len() }\nfn f(k: usize) -> usize { g([\"a\", \"bb\"], k) }\nfn main() { const r = f(1); println(\"{r}\") }\n", "refused", "refused", true, "f"),
+        ("b69_r_view_of_mixed_array_kept", "fn g(xs: [str]) -> str { xs[0] }\nfn f(mut s: String) -> usize { const v = g([s.as_str(), \"b\"][..]); s.clear(); v.len() }\nfn main() { var s = \"qqqq\".to_string(); const r = f(mut s); println(\"{r}\") }\n", "refused", "refused", false, "f"),
+    ]);
+}
