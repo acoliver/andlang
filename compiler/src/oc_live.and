@@ -36,15 +36,16 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
         }
     }
     var out = List[Op].new()
-    var rest = take ops
+    const other = other_targets(steps[..])
     var i = 0
-    while !rest.is_empty() {
-        const op = rest.remove(0)
+    for op in take ops {
         const after = union_of(steps[i].succs[..], live[..], count)
         if op is .Label(_) {
             out.push(take op)
-            const before = preds_out(i, steps[..], live[..], count)
-            ends(mut out, before[..], live[i][..], writer[..])
+            if !other[i].is_empty() {
+                const before = union_of(other[i][..], live[..], count)
+                ends(mut out, before[..], live[i][..], writer[..])
+            }
         } else if is_jump(op) {
             ends(mut out, live[i][..], after[..], writer[..])
             out.push(take op)
@@ -317,26 +318,27 @@ fn union_of(succs: [usize], live: [List[bool]], count: usize) -> List[bool] {
     bits
 }
 
-/// The names live after some predecessor of operation `i`.
-fn preds_out(i: usize, steps: [Step], live: [List[bool]], count: usize) -> List[bool] {
-    var bits = no_names(count)
-    for p in 0..steps.len() {
-        var into = false
-        for s in steps[p].succs {
-            if s == i {
-                into = true
-            }
-        }
-        if into {
-            const out = union_of(steps[p].succs[..], live, count)
-            for k in 0..count {
-                if out[k] {
-                    bits[k] = true
+/// At a label i, ends only needs names live after a predecessor but
+/// dead at i. The contribution from i itself cancels. Only a different
+/// successor of that predecessor can contribute. Index those edges once
+/// per function. A single-successor edge can never add an End here.
+fn other_targets(steps: [Step]) -> List[List[usize]] {
+    var out = List[List[usize]].new()
+    for _ in 0..steps.len() {
+        out.push(List[usize].new())
+    }
+    for step in steps {
+        if step.succs.len() > 1 {
+            for target in step.succs {
+                for other in step.succs {
+                    if target != other {
+                        out[target].push(other)
+                    }
                 }
             }
         }
     }
-    bits
+    out
 }
 
 /// An `End` for each name in `before` not in `after`.

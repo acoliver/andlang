@@ -1,0 +1,2 @@
+CENSUS	budget	0		u0:nine-views:main	normal
+oc-census: 1 functions: valid 0 (0 with everything they reach valid), rejected 0, budget 1, escapes 0, refused 0, unknown 0; generic definitions 0

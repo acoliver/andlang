@@ -1,0 +1,12 @@
+alias.and mismatches caught ['origin', 'operand', 'release', 'alias', 'read', 'mode', 'call']
+view.and mismatches caught ['origin', 'edge', 'operand', 'release', 'read', 'mode', 'move', 'call']
+1 views 25 rows 2 max per PC 2 abstract choices 23 factored records accepted
+2 views 54 rows 4 max per PC 4 abstract choices 36 factored records accepted
+3 views 111 rows 8 max per PC 8 abstract choices 49 factored records accepted
+4 views 224 rows 16 max per PC 16 abstract choices 62 factored records accepted
+5 views 449 rows 32 max per PC 32 abstract choices 75 factored records accepted
+6 views 898 rows 64 max per PC 64 abstract choices 88 factored records accepted
+7 views 1795 rows 128 max per PC 128 abstract choices 101 factored records accepted
+8 views 3588 rows 256 max per PC 256 abstract choices 114 factored records accepted
+9 views 5001 rows 256 max per PC 512 abstract choices incomplete factored records budget
+Both writes to possible owners rejected

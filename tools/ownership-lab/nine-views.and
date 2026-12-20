@@ -1,0 +1,23 @@
+fn main() {
+    var a = "a".to_string()
+    var b = "b".to_string()
+    const flag = a.len() > 0
+    const v0 = if flag { a.as_str() } else { b.as_str() }
+    const v1 = if flag { a.as_str() } else { b.as_str() }
+    const v2 = if flag { a.as_str() } else { b.as_str() }
+    const v3 = if flag { a.as_str() } else { b.as_str() }
+    const v4 = if flag { a.as_str() } else { b.as_str() }
+    const v5 = if flag { a.as_str() } else { b.as_str() }
+    const v6 = if flag { a.as_str() } else { b.as_str() }
+    const v7 = if flag { a.as_str() } else { b.as_str() }
+    const v8 = if flag { a.as_str() } else { b.as_str() }
+    println(v0)
+    println(v1)
+    println(v2)
+    println(v3)
+    println(v4)
+    println(v5)
+    println(v6)
+    println(v7)
+    println(v8)
+}

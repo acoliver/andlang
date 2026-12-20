@@ -1,0 +1,5 @@
+calls=3906 ops=438966 liveness=1.234504 fixed=0.621895 pred=0.150990 generate=181.941958 frames=3906 rows=420083 unique=365243 repeat=17861 peak=209 peakrows=4780
+
+real	8m30.424s
+user	8m27.853s
+sys	0m1.974s

@@ -1,0 +1,37 @@
+u0:main:main	refused: a value of type `str`
+u0:ast_dump:dump	valid
+u0:ast_dump:block	valid
+u0:ast_dump:expr	valid
+u0:ast_dump:arm	valid
+u0:interp:call	valid
+u0:interp:guard	valid
+u0:lexer:lex	valid
+u0:oc_build:build_fn	valid
+u0:oc_build:finish	valid
+u0:oc_build:view_part	valid
+u0:oc_build:read	valid
+u0:oc_build:call	valid
+u0:oc_census:find	valid
+u0:oc_census:field	valid
+u0:oc_closure:call	valid
+u0:oc_dump:dump	valid
+u0:oc_each:read	valid
+u0:oc_emit:emit_fn	valid
+u0:oc_emit:emit_op	valid
+u0:oc_emit:op_text	valid
+u0:oc_flow:condition	valid
+u0:oc_hand:field	valid
+u0:oc_live:end_names	valid
+u0:oc_live:analyse	valid
+u0:oc_live:live_in	valid
+u0:oc_match:match_expr	valid
+u0:oc_slice:slice_access	valid
+u0:oc_view:release_dead	valid
+u0:og_atoms:top_write	valid
+u0:og_evidence:validate11	valid
+u0:og_lower:end_names	valid
+u0:og_lower:expr	valid
+u0:og_lower:read	valid
+u0:og_lower:call	valid
+u0:token:dump	valid
+std:fs:read	refused: oc: a read through a dereference of other than a call (not yet)

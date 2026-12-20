@@ -1,0 +1,8 @@
+fn main() {
+    var owner = "hello".to_string()
+    const a = owner.as_str()
+    const b = a
+    println(b)
+    owner.push_str("!")
+    println(owner)
+}

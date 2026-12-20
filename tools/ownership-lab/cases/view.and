@@ -1,0 +1,11 @@
+fn main() {
+    var a = "a".to_string()
+    var b = "b".to_string()
+    var c = "c".to_string()
+    const flag = a.len() > 0
+    const s = if flag { a.as_str() } else { b.as_str() }
+    c.push_str("!")
+    println("{s} {c}")
+    a.push_str("x")
+    b.push_str("y")
+}
