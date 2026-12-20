@@ -34,7 +34,7 @@ import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{text, match_text}
-import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage}
+import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
@@ -247,6 +247,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
     ref x = b.exprs.get(e)
     match x.kind {
         .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
+        .Is(s, pat, _) if spread_parts(g, src, b, s, pat) is Some(parts) => spread(g, src, b, mut cx, parts[..]),
         .Is(s, pat, moves) => {
             // Under a returned view's loan a local is declared where its
             // region begins (oc_build.stmt), which `commit` does not do.

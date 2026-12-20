@@ -251,7 +251,11 @@ fn batch_six_rules() {
 /// `var` bindings are not split (`b7_v_move`), and a `var` assigned from
 /// a split view keeps that view's places (`b7_w01`). A `const` array of
 /// text literals, or a static one, is iterated with each element as
-/// static text; it has no other use. `check` is the self-hosted checker.
+/// static text; it has no other use. Since batch 64 a tuple whose every
+/// element reads only parameters passed shared, lent only shared, and
+/// whose views are all of one such parameter, is split too
+/// (`b22_r_split_param_views`); views of two parameters are not
+/// (`b7_t_calls`). `check` is the self-hosted checker.
 #[test]
 fn batch_seven_rules() {
     for (name, source, want, checked) in [
@@ -780,7 +784,7 @@ fn batch_twentytwo_rules() {
         ("b22_t_if_literal_tuple", "fn f(c: bool) -> usize { const (a, b) = if c { (\"x\", \"y\") } else { (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(true); println(\"{n}\") }\n", "true", true),
         ("b22_t_match_literal_tuple", "fn f(c: i64) -> usize { const (a, b) = match c { 1 => (\"x\", \"y\"), _ => (\"p\", \"q\") }; a.len() + b.len() }\nfn main() { const n = f(1); println(\"{n}\") }\n", "true", true),
         ("b22_t_match_str_params", "fn f(s: str, t: str) -> usize { match (s, t) { (\"a\", \"b\") => 1, _ => 0 } }\nfn main() { const n = f(\"a\", \"b\"); println(\"{n}\") }\n", "true", true),
-        ("b22_r_split_param_views", "fn f(p: [String]) -> usize { const (m, g) = (p[1].as_str(), p[2].as_str()); m.len() + g.len() }\nfn main() {}\n", "refused", true),
+        ("b22_r_split_param_views", "fn f(p: [String]) -> usize { const (m, g) = (p[1].as_str(), p[2].as_str()); m.len() + g.len() }\nfn main() {}\n", "true", true),
         ("b22_t_some_shared_slice", "fn k(args: [i64]?) -> usize { 0 }\nfn f(xs: [i64]) -> usize { k(Some(xs)) }\nfn main() {}\n", "true", true),
         ("b22_t_none_arg", "fn k(args: [i64]?) -> usize { 0 }\nfn main() { const n = k(None); println(\"{n}\") }\n", "true", true),
         ("b22_t_forwarded_option", "fn k(args: [i64]?) -> usize { 0 }\nfn f(args: [i64]?) -> usize { k(args) }\nfn main() { const n = f(None); println(\"{n}\") }\n", "true", true),
