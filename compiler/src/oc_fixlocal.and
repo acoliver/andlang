@@ -27,8 +27,8 @@ import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, owner, deliver}
-import self.oc_args.{Pend, pure}
-import self.oc_fixed.{fixed_view}
+import self.oc_args.{Pend, pure, lent_place}
+import self.oc_fixed.{fixed_view, reads}
 import self.oc_hand.{returns_scoped}
 
 /// Whether local `u` is a `var` or `const` of a scoped struct type whose
@@ -93,7 +93,10 @@ fn fixed_call(g: Globals, src: Sources, b: Body, cx: Cx, u: usize, e: Id[Expr]) 
 
 fn fixed_arg(g: Globals, src: Sources, b: Body, cx: Cx, a: CallArg) -> bool {
     match a {
-        .Borrow(y) => if scoped_kind(g, src, b.exprs.get(y).ty) { fixed_view(g, src, b, cx, y) } else { pure(g, src, b, y) },
+        // A place lent by address (an array) stays borrowed through the
+        // later arguments, a loan this local's literal does not stand
+        // for; only a value read whole now may be admitted.
+        .Borrow(y) => if scoped_kind(g, src, b.exprs.get(y).ty) { fixed_view(g, src, b, cx, y) } else { pure(g, src, b, y) && !lent_place(g, src, b, y) },
         .Take(y) => !scoped_kind(g, src, b.exprs.get(y).ty),
         _ => false,
     }
@@ -161,18 +164,25 @@ fn whole(p: Place, u: u32) -> bool {
     p.root is .Local(k) && k == u && p.path.is_empty()
 }
 
-/// Fixed local `u` set by the call `e` (`fixed_call`): each argument that
-/// is not a fixed view is read or moved in order, then the slot is set
-/// whole to a literal of its shape, which holds no loan.
+/// Fixed local `u` set by the call `e` (`fixed_call`): each argument is
+/// evaluated in order (a fixed view through the reads it makes, any
+/// other read or moved), then the slot is set whole to a literal of its
+/// shape, which holds no loan. The call itself is not emitted, so its
+/// callee is recorded as reached: a dependency of this function.
 pub fn fixed_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     if !fixed_call(g, src, b, cx, u, e) {
         return Err("oc: a scoped struct local not set by a call from fixed views (not yet)".to_string())
     }
     ref x = b.exprs.get(e)
-    if x.kind is .Call(_, args) {
+    if x.kind is .Call(f, args) {
+        if cx.index[f as usize] is Some(n) {
+            cx.reached.push(n)
+        }
         for a in args {
             match a {
-                .Borrow(y) => if !scoped_kind(g, src, b.exprs.get(y).ty) {
+                .Borrow(y) => if scoped_kind(g, src, b.exprs.get(y).ty) {
+                    reads(g, src, b, mut cx, y)?
+                } else {
                     deliver(g, src, b, mut cx, y, Dest.Discard)?
                 },
                 .Take(y) => deliver(g, src, b, mut cx, y, Dest.Discard)?,

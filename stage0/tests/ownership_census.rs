@@ -253,3 +253,32 @@ fn shards_merge_to_the_serial_census() {
 }
 
 const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(a: Named, n: usize) -> usize {\n    a.name.len() + n\n}\n\nfn clean(mut a: Named) -> usize {\n    const k = rename(mut a)\n    name_len(a, k)\n}\n\nfn nested(mut a: Named) -> usize {\n    name_len(a, rename(mut a))\n}\n\nfn ranged(n: i64) -> i64 {\n    match n {\n        k @ 1..=3 => k,\n        _ => 0,\n    }\n}\n\nfn calls_refused(n: i64) -> i64 {\n    ranged(n) + 1\n}\n\nfn first[T](take x: T) -> T {\n    x\n}\n\nfn opt(xs: List[String]) -> Option[str] {\n    if xs.is_empty() { None } else { Some(xs[0].as_str()) }\n}\n\nfn uses_opt(xs: List[String]) -> usize {\n    const o = opt(xs)\n    if o is Some(s) {\n        return s.len()\n    }\n    0\n}\n\nfn main() {\n    var a = Named { name: \"n\".to_string(), id: 1 }\n    const k = clean(mut a) + nested(mut a)\n    const j = calls_refused(first(2))\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    println(\"{k} {j} {uses_opt(xs)}\")\n}\n";
+
+/// A fixed scoped local is set without emitting its call
+/// (oc_fixlocal.fixed_init), but its callee is still reached: when the
+/// callee is refused, the caller is valid only with something open, never
+/// closed. The census once read dependencies only from emitted calls, so
+/// `f` and `main` counted as closed over a refused `mk` (#246).
+#[test]
+fn a_fixed_local_still_depends_on_its_call() {
+    let src = "copy scoped struct V { data: str, n: usize }\nfn mk(p: str) -> V {\n    var s = String.new()\n    for c in \"abc\".chars() { s.push(c) }\n    V { data: p, n: s.len() }\n}\nfn f() -> usize { const v = mk(\"hi\"); v.n }\nfn main() { println(\"{f()}\") }\n";
+    assert_eq!(fate("fixed_dep_mk", src, "mk").0, "refused");
+    for name in ["f", "main"] {
+        let (verdict, detail) = fate(&format!("fixed_dep_{name}"), src, name);
+        assert!(verdict != "valid" || detail == "open", "{name}: {verdict} {detail}");
+    }
+}
+
+/// What the census says of a function does not depend on the order of
+/// declarations. The preflight of a scoped call once read the state the
+/// previous function left, and panicked when `f` came before `mk` (#246).
+#[test]
+fn a_verdict_does_not_depend_on_declaration_order() {
+    let callee = "fn mk(p: str) -> V { var n: usize = 0; for c in p.chars() { n += c.len_utf8() }; V { data: p, n } }\n";
+    let caller = "fn f(p: str) -> usize { const t = p; const v = mk(t); v.n }\n";
+    let head = "copy scoped struct V { data: str, n: usize }\n";
+    let tail = "fn main() { const s = \"xx\"; println(\"{f(s)}\") }\n";
+    let before = fate("order_before", &format!("{head}{callee}{caller}{tail}"), "f");
+    let after = fate("order_after", &format!("{head}{caller}{callee}{tail}"), "f");
+    assert_eq!(before, after);
+}

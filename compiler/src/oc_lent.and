@@ -12,7 +12,9 @@
 // part (both checkers accept that today, #217).
 
 import self.body.{Body}
-import self.ir.{Expr}
+import self.ir.{Expr, CallArg}
+import self.types.{Ty}
+import self.core_place.{place_in}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Descriptor, Mode, Passing, Tree}
 import self.og_types.{shape, signature}
@@ -21,7 +23,7 @@ import self.og_facts.{clone_access, clone_path, get_fields_ty}
 import self.oc_mir.{Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add}
 import self.oc_view.{shared_grant}
-import self.oc_args.{Pend}
+import self.oc_args.{Pend, viewed}
 
 /// Records `const` copy binding `u` of `part` when `part` is a part of a
 /// parameter passed shared, reached through that parameter's grant.
@@ -129,4 +131,86 @@ pub fn ended_view(mut cx: Cx, take rv: Rv) -> Result[(), String] {
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?
     if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
+}
+
+/// Whether argument `a`, the `k`th of a call of `f` whose value has type
+/// `result`, is a copy-type place a `ref` result of the call may view.
+/// The lowering lends such an argument as a copy in a temporary, but the
+/// call receives the place's address: a view the call returns is of the
+/// place, which a later argument or the caller can change or free, not
+/// of the temporary. Only an array is lent in place (oc_args.lent_place).
+pub fn copied_origin(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: CallArg, result: Ty) -> bool {
+    if !(result is .Ref(_)) {
+        return false
+    }
+    const y = match a {
+        .Borrow(e) => viewed(b, e),
+        _ => return false,
+    }
+    ref x = b.exprs.get(y)
+    if place_in(b, y) is None || !g.ir_is_copy(src, x.ty) || x.ty is .Array(_) {
+        return false
+    }
+    // A view (`str`, a slice, a `ref`, a pointer or a function) is lent
+    // through what it views, by the lowering's view rules, not copied.
+    if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) || x.ty is .Ptr(_) || x.ty is .Fn(_) {
+        return false
+    }
+    // A `ref T` points at a `T`: storage of a type with no `T` in it, a
+    // `usize` index lent beside a list, is never what it views.
+    const target = match result {
+        .Ref(r) => g.tables.refs[r as usize].0,
+        _ => return false,
+    }
+    if !may_hold(g, x.ty, target, 0) {
+        return false
+    }
+    match signature(g, src, f) {
+        Ok(d) => match d.returns {
+            .View(_, _, o) => origin_indices(d.params[..], o).contains(k),
+            _ => true,
+        },
+        Err(_) => true,
+    }
+}
+
+/// Whether a value of type `t` may contain a `target`: `t` is one, or a
+/// struct, tuple, enum or array with a part that may. A scalar or other
+/// plain data of another type cannot; anything else (a view, a pointer, a
+/// box, a generic) is assumed to.
+fn may_hold(g: Globals, t: Ty, target: Ty, depth: usize) -> bool {
+    if t == target || depth > 8 {
+        return true
+    }
+    match t {
+        .Int(_) | .Float(_) | .Bool | .Char | .Unit | .Never => false,
+        .Struct(s) => {
+            for f in g.structs[s as usize].fields {
+                if may_hold(g, f.ty, target, depth + 1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if may_hold(g, e, target, depth + 1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if may_hold(g, f.ty, target, depth + 1) {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        .Array(a) => may_hold(g, g.tables.arrays[a as usize].0, target, depth + 1),
+        _ => true,
+    }
 }

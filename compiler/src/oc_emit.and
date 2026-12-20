@@ -17,6 +17,7 @@ import self.og_lower.{Lowered, included}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
 import self.oc_hand.{scoped_calls}
 import self.oc_build.{Cx, build_fn}
+import self.oc_state.{reset}
 import self.oc_live.{flow_ok, ends_edge}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
@@ -79,7 +80,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(take index: List[usize?], take trusted: List[bool]) -> Cx {
     Cx {
         i: 0, index, trusted, stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), reached: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
     }
 }
 
@@ -195,6 +196,9 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
 pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+    // The preflight reads only state set for this function: what a
+    // previous function left would make its verdict depend on order.
+    reset(g, src, b, mut cx)?
     scoped_calls(g, src, b, cx)?
     var d = described(g, src, cx.i, b, true)?
     // As its callers require (oc_build.view_call).
@@ -216,6 +220,9 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
         d.locals.push(clone_ty(t))
     }
     calls.clear()
+    for k in cx.reached {
+        calls.push(k)
+    }
     for op in m.ops {
         if op is .Assign(_, rv) {
             if rv is .Call(c, _) {

@@ -26,7 +26,7 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
-import self.og_types.{shape, project, scoped_kind}
+import self.og_types.{shape, project, scoped_kind, copy_parts}
 import self.oc_fixed.{fixed_view, fixed_temp}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
@@ -538,7 +538,10 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
             return Ok((a, how, None))
         }
     }
-    if fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) {
+    // Its temporary owns every part, so only a value whose non-view parts
+    // are all copies may stand in it: a `String` part of a borrowed value
+    // is not the function's to move.
+    if fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) && copy_parts(g, src, b.exprs.get(s).ty) {
         const t = fixed_temp(g, src, b, mut cx, s)?
         return Ok((owner(t), Source.Owned, None))
     }

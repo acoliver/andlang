@@ -123,3 +123,27 @@ fn put_back_lends_siblings() {
         ("b70_f_compound_after_put_back", "struct K { s: String }\nstruct S { a: String, k: K, n: usize }\nfn eat(take x: String) -> usize { x.len() }\nfn mk() -> S { S { a: \"aaaa\".to_string(), k: K { s: \"kk\".to_string() }, n: 1 } }\nfn f() -> usize {\n    var x = mk()\n    const n = eat(take x.a)\n    x.n += 2\n    x.a = \"c\".to_string()\n    n + x.n\n}\nfn main() { const r = f(); println(\"{r}\") }\n", LegalPending, "f"),
     ]);
 }
+
+/// A copy-type argument that a call's `ref` result may view is passed
+/// by address. Lent as a copy in a temporary, the view seemed to be of
+/// the temporary, so moving the list the element lies in, in a later
+/// argument, went unseen (the compiled run reads freed memory; both
+/// checkers accept it, #217). It is now lent where it is. An argument
+/// whose type cannot hold the referent, such as an index beside a list,
+/// is still copied (#246).
+#[test]
+fn copy_args_viewed_in_place() {
+    pins(&[
+        ("cv_element_then_list_taken", "fn pick(x: i64, take xs: List[i64]) -> ref i64 {\n    x\n}\nfn main() {\n    var xs = List[i64].new()\n    xs.push(42)\n    println(\"{pick(xs[0], take xs)}\")\n}\n", IllegalHole, "main"),
+        ("cv_named_element_then_list_taken", "fn pick(x: i64, take xs: List[i64]) -> ref i64 {\n    x\n}\nfn main() {\n    var xs = List[i64].new()\n    xs.push(42)\n    ref r = pick(xs[0], take xs)\n    println(\"{r}\")\n}\n", IllegalHole, "main"),
+    ]);
+}
+
+/// An index lent beside the list a `ref` result views is not what it
+/// views, and may be written while the view lives.
+#[test]
+fn copy_args_of_other_types() {
+    pins(&[
+        ("cv_index_written_while_viewed", "fn get(xs: List[String], i: usize) -> ref String { xs[i] }\nfn main() {\n    var v = List[String].new()\n    v.push(\"a\".to_string())\n    v.push(\"bb\".to_string())\n    var k: usize = 1\n    ref r = get(v, k)\n    k = 0\n    println(\"{r} {k}\")\n}\n", Legal, "main"),
+    ]);
+}

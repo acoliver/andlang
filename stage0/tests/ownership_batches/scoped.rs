@@ -186,3 +186,80 @@ fn tuple_of_settled_parts_is_split() {
         ("b64_r_returned_literal_beside_param_view", "struct S { name: String }\nimpl S {\n    fn pick(self, q: [String]) -> str {\n        const (a, b) = (\"lit\", q[0].as_str())\n        a\n    }\n}\nfn main() {\n    var xs = List[String].new()\n    xs.push(\"hello\".to_string())\n    const s = S { name: \"nn\".to_string() }\n    println(s.pick(xs[..]))\n}\n", IllegalUnbuilt, "S.pick"),
     ]);
 }
+
+/// A fixed scoped value stands for no loan, but producing it must keep
+/// its effects: a fixed local's call evaluates every argument (a moved
+/// place read by a choice is caught), and a borrowed value with a
+/// non-copy part is never matched from an owned temporary (E0530 is not
+/// lost). From an external review of the pilot (#246).
+#[test]
+fn fixed_values_keep_effects() {
+    pins(&[
+        ("fx_choice_reads_moved", "copy scoped struct V { data: str, n: usize }\nstruct R { flag: bool, s: String }\nfn consume(take r: R) {}\nfn mk(p: str) -> V { V { data: p, n: 1 } }\nfn f() -> usize {\n    const r = R { flag: true, s: String.new() }\n    consume(take r)\n    const v = mk(if r.flag { \"a\" } else { \"b\" })\n    v.n\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("fx_borrowed_tuple_part_moved", "fn eat(take s: String) -> usize { s.len() }\nfn f(p: (str, String)) -> usize {\n    const (_, s) = p\n    eat(take s)\n}\nfn main() { const n = f((\"a\", \"b\".to_string())); println(\"{n}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_borrowed_result_err_moved", "fn eat(take s: String) -> usize { s.len() }\nfn f(p: Result[str, String]) -> usize {\n    if p is Err(s) { eat(take s) } else { 0 }\n}\nfn main() { const n = f(Err(\"abc\".to_string())); println(\"{n}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_borrowed_result_forwarded", "fn eat(take s: String) -> usize { s.len() }\nfn f(p: Result[str, String]) -> usize {\n    match p { Err(s) => eat(take s), Ok(_) => 0, }\n}\nfn main() { const n = f(Ok(\"abc\")); println(\"{n}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_borrowed_result_uncalled", "fn eat(take s: String) -> usize { s.len() }\nfn f(p: Result[str, String]) -> usize {\n    match p { Err(s) => eat(take s), Ok(_) => 0, }\n}\nfn main() { println(\"done\") }\n", IllegalUnbuilt, "f"),
+        ("fx_borrowed_slice_pair_moved", "fn eat(take s: String) -> usize { s.len() }\nfn f(p: ([u32], String)) -> usize {\n    match p { (xs, s) => eat(take s) + xs.len(), }\n}\nfn main() { var v = List[u32].new(); const n = f((v[..], \"b\".to_string())); println(\"{n}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_borrowed_result_local", "fn eat(take s: String) -> usize { s.len() }\nfn f(p: Result[str, String]) -> usize {\n    match p { Err(s) => eat(take s), Ok(_) => 0, }\n}\nfn main() { const r: Result[str, String] = Err(\"abc\".to_string()); println(\"{f(r)}\") }\n", IllegalUnbuilt, "f"),
+    ]);
+}
+
+/// A value made from a borrowed parameter copies it. Where that
+/// parameter has a non-copy, non-view part (`(str, String)`,
+/// `Result[str, String]`), wrapping, choosing, testing or passing it in a
+/// fixed value would move that part out of the caller's storage (E0530);
+/// no fixed value stands for that. Forwarding the parameter itself lends
+/// its grant. From an external review of the pilot (#246).
+#[test]
+fn fixed_values_own_nothing() {
+    pins(&[
+        ("fx_pack_moves_part", "fn see(q: ((str, String), bool)) -> usize { 1 }\nfn f(p: (str, String)) -> usize { see((p,true)) }\nfn main() { const r = f((\"key\", \"word\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_choice_moves_part", "fn see(q: (str, String)) -> usize { 1 }\nfn f(p: (str, String)) -> usize { see(if true { p } else { p }) }\nfn main() { const r = f((\"key\", \"word\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_option_moves_part", "fn see(q: Option[(str, String)]) -> usize { 1 }\nfn f(p: (str, String)) -> usize { see(Some(p)) }\nfn main() { const r = f((\"key\", \"word\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_block_moves_part", "fn see(q: (str, String)) -> usize { 1 }\nfn f(p: (str, String)) -> usize { see({ p }) }\nfn main() { const r = f((\"key\", \"word\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_match_moves_result", "fn see(x: Result[str, String]) -> usize { 1 }\nfn f(p: Result[str, String]) -> usize { see(match true { true => p, false => p, }) }\nfn main() { const r = f(Err(\"hi\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_slice_pair_option", "fn see(q: ([u32], List[u32])?) -> usize { 5 }\nfn f(p: ([u32], List[u32])) -> usize { see(Some(p)) }\nfn main() { var a = List[u32].new(); a.push(3); const r = f((a[..], List[u32].new())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_is_test_moves", "fn f(p: Result[str, String]) -> usize { if Some(p) is Some(_) { 1 } else { 0 } }\nfn main() { const r = f(Err(\"hi\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_is_test_slice_pair", "fn f(p: ([u32], String)) -> usize { if Some(p) is Some(_) { 1 } else { 0 } }\nfn main() { var a = List[u32].new(); const r = f((a[..], \"dog\".to_string())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_local_arg_option", "copy scoped struct V { data: str, n: usize }\nfn mk(q: (str, String)?) -> V { V { data: \"fixed\", n: 1 } }\nfn f(p: (str, String)) -> usize { const v = mk(Some(p)); v.n }\nfn main() { const r = f((\"hi\",String.new())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_local_arg_choice", "copy scoped struct V { data: str, n: usize }\nfn mk(q: (str, String)) -> V { V { data: \"fixed\", n: 1 } }\nfn f(p: (str, String)) -> usize { const v = mk(if true { p } else { p }); v.n }\nfn main() { const r = f((\"hi\",String.new())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_local_arg_slice_pair", "copy scoped struct V { data: str, n: usize }\nfn mk(q: ([u32], String)?) -> V { V { data: \"fixed\", n: 1 } }\nfn f(p: ([u32], String)) -> usize { const v = mk(Some(p)); v.n }\nfn main() { var a = List[u32].new(); const r = f((a[..], String.new())); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_forward_whole_param", "fn see(q: (str, String)) -> usize { 1 }\nfn f(p: (str, String)) -> usize { see(p) }\nfn main() { const r = f((\"key\", \"word\".to_string())); println(\"{r}\") }\n", LegalPending, "f"),
+        ("fx_copy_parts_wrapped", "fn see(q: Option[(str, usize)]) -> usize { if q is Some((s, n)) { s.len() + n } else { 0 } }\nfn f(p: (str, usize)) -> usize { see(Some(p)) }\nfn main() { const r = f((\"keyword\", 5)); println(\"{r}\") }\n", LegalPending, "f"),
+    ]);
+}
+
+/// An enum is a copy only as declared (`copy enum`), whatever its
+/// payloads (7.2). A borrowed parameter holding an ordinary enum beside a
+/// view is not a fixed value: wrapping, choosing, testing, destructuring
+/// or passing it to a fixed struct's constructor would move the enum out
+/// of the caller's storage (E0530). The `copy enum` control is decided.
+/// From an external review of the pilot (#246).
+#[test]
+fn fixed_values_nominal_enums() {
+    pins(&[
+        ("fx_enum_wrapped", "enum E { A(usize), Z }\nfn see(x: Option[(str, E)]) -> usize { 9 }\nfn f(p: (str, E)) -> usize { see(Some(p)) }\nfn main() { const r = f((\"e\", E.A(2))); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_enum_chosen", "enum E { A(usize), Z }\nfn see(x: (str, E)) -> usize { 9 }\nfn f(p: (str, E)) -> usize { see(if false { p } else { p }) }\nfn main() { const r = f((\"e\", E.Z)); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_enum_is_test", "enum E { A(usize), Z }\n\nfn f(p: (str, E)) -> usize { if Some(p) is Some(_) { 1 } else { 0 } }\nfn main() { const r = f((\"x\", E.Z)); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_enum_destructured", "enum E { A(usize), Z }\nfn use_e(take e: E) -> usize { 1 }\nfn f(p: (str, E)) -> usize { const (_, e) = p; use_e(take e) }\nfn main() { const r = f((\"a\", E.A(4))); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_enum_fixed_local", "copy scoped struct V { data: str, n: usize }\nenum E { A(usize), Z }\nfn mk(x: (str, E)?) -> V { V { data: \"x\", n: 1 } }\nfn f(p: (str, E)) -> usize { const a = mk(Some(p)); a.n }\nfn main() { const r = f((\"a\", E.Z)); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_enum_nested_is", "enum E { A(usize), Z }\n\nfn f(p: ([u32], E?)) -> usize { if Some(p) is Some(_) { 2 } else { 0 } }\nfn main() { var xs = List[u32].new(); xs.push(3); const r = f((xs[..], Some(E.Z))); println(\"{r}\") }\n", IllegalUnbuilt, "f"),
+        ("fx_copy_enum_wrapped", "copy enum E { A(usize), Z }\nfn see(x: Option[(str, E)]) -> usize { 9 }\nfn f(p: (str, E)) -> usize { see(Some(p)) }\nfn main() { const r = f((\"e\", E.A(2))); println(\"{r}\") }\n", Legal, "f"),
+    ]);
+}
+
+/// An array argument is lent by address and stays borrowed through the
+/// later arguments. A fixed scoped local set by a call stands for no
+/// loan, so it may not take one: moving or growing the array's owner in a
+/// later argument reads freed storage, which both checkers allow (#217;
+/// the compiled run differs from the interpreter). From an external
+/// review of the pilot (#246).
+#[test]
+fn fixed_locals_keep_array_loans() {
+    pins(&[
+        ("fx_array_arg_owner_moved", "copy scoped struct V { data: str, n: usize }\nstruct A { a: [usize; 2], s: String }\nfn mk(p: str, a: [usize; 2], take y: String) -> V { V { data: p, n: a[0] } }\nfn change(take x: A) -> String { x.s }\nfn f() -> usize { const x = A { a: [3, 4], s: String.new() }; const v = mk(\"p\", x.a, change(take x)); v.n }\nfn main() { const n = f(); println(\"{n}\") }\n", IllegalUnbuiltHole, "f"),
+        ("fx_array_arg_list_grown", "copy scoped struct V { data: str, n: usize }\nstruct A { a: [usize; 2], s: String }\nfn mk(p: str, a: [usize; 2], take y: String) -> V { V { data: p, n: a[0] } }\nfn change(mut x: List[A]) -> String { x.clear(); for i in 0..512 { x.push(A { a: [9, 8], s: String.new() }) }; String.new() }\nfn f() -> usize { var x = List[A].new(); x.push(A { a: [3, 4], s: String.new() }); ref t = x[0]; const v = mk(\"p\", t.a, change(mut x)); v.n }\nfn main() { const n = f(); println(\"{n}\") }\n", IllegalUnbuiltHole, "f"),
+        ("fx_array_arg_returned_ref", "copy scoped struct V { data: str, n: usize }\nstruct A { a: [usize; 2], s: String }\nfn mk(p: str, a: [usize; 2], take y: String) -> V { V { data: p, n: a[0] } }\nfn change(mut x: List[A]) -> String { x.clear(); for i in 0..512 { x.push(A { a: [9, 8], s: String.new() }) }; String.new() }\nfn top(x: List[A]) -> ref A { x[0] }\nfn f() -> usize { var x = List[A].new(); x.push(A { a: [3, 4], s: String.new() }); ref t = top(x); const v = mk(\"p\", t.a, change(mut x)); v.n }\nfn main() { const n = f(); println(\"{n}\") }\n", IllegalUnbuiltHole, "f"),
+    ]);
+}
