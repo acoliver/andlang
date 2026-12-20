@@ -170,3 +170,19 @@ fn chained_binding_after_diverging_write() {
         ("b62_r_write_in_left_operand", "struct P { o: String?, n: usize }\nfn wipe(mut p: P) -> usize { p.o = None; 0 }\nfn f(mut p: P, c: bool) -> usize {\n    if { p.o = None\n c } && p.o is Some(s) {\n        return s.len()\n    }\n    1\n}\nfn main() { var p = P { o: Some(\"oooooooooooooooo\".to_string()), n: 0 }; println(\"{f(mut p, true)}\") }\n", IllegalUnbuilt, "f"),
     ]);
 }
+
+/// A guard's later `&&` operands may bind copies of values with no views;
+/// only the leftmost test's names are made on the failed-guard edge, so a
+/// body that reads a later binding is rejected (E0510) (gate 3 S5k).
+#[test]
+fn s5k_guard_later_bindings() {
+    pins(&[
+        ("s5k_t_second_conjunct_binds", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() == 1 && xs[0] is .B(e) && e > 2 => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(v[..], 0)} {f(v[..], 1)}\") }\n", Legal, "f"),
+        ("s5k_t_binding_used_in_guard_only", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .T(e) && e + k == 3 => 10,\n        n => n,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.T(3)); println(\"{f(v[..], 0)} {f(v[..], 4)}\") }\n", Legal, "f"),
+        ("s5k_t_binding_then_write_list", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(mut xs: List[A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .B(e) && e > 2 => {\n            xs.clear()\n            10\n        },\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(mut v, 0)}\") }\n", Legal, "f"),
+        ("s5k_t_or_without_bindings", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.is_empty() || xs[0] is .N => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.N); println(\"{f(v[..], 0)}\") }\n", Legal, "f"),
+        ("s5k_f_second_binding_used_in_body", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .B(e) => e,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(v[..], 0)}\") }\n", Illegal, "f"),
+        ("s5k_l_or_with_binding", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.is_empty() || xs[0] is .B(e) && e > 1 => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(4)); println(\"{f(v[..], 0)}\") }\n", LegalPending, "f"),
+        ("s5k_l_second_binds_string", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nenum S { W(String), N }\nfn f(xs: List[S], k: u32) -> usize {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .W(s) && s.len() > 1 => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[S].new(); v.push(S.W(\"abc\".to_string())); println(\"{f(v, 0)}\") }\n", LegalPending, "f"),
+    ]);
+}
