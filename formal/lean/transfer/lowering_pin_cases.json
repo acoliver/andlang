@@ -449,5 +449,296 @@
   },
   "text_b66_r_var_view_reassigned_after_wipe": {
     "refusal_diagnostic": "not yet ported: oc: a `var` view of other than a local's `String` (not yet) (in function 0)"
+  },
+  "views_b67_t_elem_of_returned_slice": {
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "members",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "val",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "see",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wipe",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ],
+    "interpreter_stdout": "16\n",
+    "graph_contains": [
+      "(CallGraph.ReturnView 0 [Syntax.Snd; Syntax.Fst])",
+      "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.BindView 37))",
+      "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 38))",
+      "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 40))",
+      "(CallGraph.EndChild 43)"
+    ]
+  },
+  "views_b67_t_recursive_part": {
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "members",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "val",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "see",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wipe",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "part",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ],
+    "interpreter_stdout": "9\n",
+    "graph_contains": [
+      "(CallGraph.ReturnView 0 [Syntax.Snd; Syntax.Fst])",
+      "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.BindView 49))",
+      "(CallGraph.Eval (Core2.Call 10 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 51))",
+      "(CallGraph.Eval (Core2.Call 10 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 54))",
+      "(CallGraph.EndChild 58)"
+    ]
+  },
+  "views_b67_t_elem_then_write_other": {
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "members",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "val",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "see",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wipe",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ]
+    ],
+    "interpreter_stdout": "7\n",
+    "graph_contains": [
+      "(CallGraph.ReturnView 0 [Syntax.Snd; Syntax.Fst])",
+      "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.BindView 36))",
+      "(CallGraph.Eval (Core2.Call 8 [(Core2.Lend (Syntax.Via 0 []))]) (CallGraph.Ignore 37))",
+      "(CallGraph.EndChild 39)",
+      "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Via 1 []))]) (CallGraph.Ignore 41))"
+    ]
+  },
+  "views_b67_r_mut_slice_elem_then_wipe": {
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "members",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "val",
+        "normal"
+      ],
+      [
+        "refused",
+        "oc: a view of a parameter passed `mut` (not yet)",
+        "kids",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "see",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wipe",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+6",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 2)"
+  },
+  "views_b67_r_mut_slice_elem_dead_then_wipe": {
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "members",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "val",
+        "normal"
+      ],
+      [
+        "refused",
+        "oc: a view of a parameter passed `mut` (not yet)",
+        "kids",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "see",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wipe",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 2)"
+  },
+  "views_b67_r_wipe_while_slice_live": {
+    "census_rows": [
+      [
+        "valid",
+        "",
+        "members",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "val",
+        "normal"
+      ],
+      [
+        "refused",
+        "oc: a view of a parameter passed `mut` (not yet)",
+        "kids",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "see",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wipe",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+7",
+        "f",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 2)"
   }
 }

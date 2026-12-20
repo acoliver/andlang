@@ -6,6 +6,92 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `eec3118458c87c2b53bb1294ca446cb07a59037b`
+on 2026-12-20. The delta since `5e39ab8bbf38ff91a4a9d9d26750bf2ba59c1bd8`
+is Gate 3 b67 (two files, 23 additions and three deletions):
+the compiler reads elements of a returned slice through
+the held grant for the slice. The existing full-program
+refusal boundary for a view returned from a `mut` parameter
+remains.
+
+Neither the Rocq model nor the Lean validator changed. The
+focused `views_b67` group in `lowering_pin_cases.json` pins
+the actual ReturnView, BindView, loan access and EndChild
+jobs for two element reads, a recursive call with an element,
+and an element read before a separate mutation. Expected
+interpreter outputs are 16, 9 and 7 respectively. The three
+mutable-parameter return cases pin status 3, exact diagnostics,
+the function's observed census fate and the transitive open
+boundary: two live-view cases reject locally and the
+last-use-before-mutation case is locally valid but open.
+Census results are observations, not proofs of these refused
+whole programs. Reproduce with
+`verify-conversion.sh pins --prefix views_b67`.
+
+The compiler was rebuilt from the seed. All 248 ordinary
+actual `og` exports matched the upstream oracle bytes.
+All 292 earlier actual `oc` outputs (248 oracle inputs
+and 44 paired sources) were byte-identical in status,
+graph and diagnostics. The pre-existing receiver-pair
+no-graph error is unchanged. All 358 existing MIR inputs
+(296 graphs and 62 refusals) were unchanged; 329 source
+admission controls and 81 interpreter outputs matched.
+All 67 template-built sources and five long-block/scoped
+parameter graphs also matched. These comparisons preserve
+applicable prior evidence and are not fresh proofs of
+unchanged graphs.
+
+All 788 prior full-source pin tuples had byte-identical actual
+graphs, status and diagnostics; source admission, named census
+fate, previously pinned graph jobs, diagnostic and interpreter
+controls matched. The full census outputs of all 317 earlier
+batch pins with a named function were also byte-identical.
+The proof evidence for the 525 previously fully checked rows
+therefore remains applicable.
+
+All six new pins matched the expected checks; the three
+accepting actual graphs were Rocq-checked and independently
+Lean kernel-replayed. All three interpreter outputs matched.
+The remaining three are whole-program status-3 refusals with
+no graph and no proof credit. The caller-level census fates
+are not substitutions for actual emitted proof inputs.
+
+At cutoff 531 of 794 pins are fully checked (261 accepted
+graphs, 112 rejected graphs, 158 refusals). The outstanding
+263 graph replays (171 accepting, 92 rejecting) are unchanged
+pending S0 work, not new obligations. No new delta cases
+remain pending. Current pending zero-based half-open ranges (all other rows checked):
+[0,4), [5,20), [22,64), [65,69), [70,116), [119,122), [123,127),
+[128,129), [131,139), [160,162), [165,174), [175,176), [178,183),
+[184,186), [188,192), [198,207), [236,242), [244,245), [247,248),
+[249,255), [263,272), [275,280), [477,484), [500,504), [505,511),
+[591,593), [594,600), [658,659), [660,662), [664,667), [669,679),
+[681,687), [691,694), [734,737), [739,742), [744,745), [758,766),
+[767,770), [771,773), [775,777), [778,781), [782,783).
+All 158 status-3 rows have no graph and no proof credit.
+On another upstream change compare by name and source digest,
+and re-evaluate pending prior delta graphs if outputs change.
+
+Both Lean and solver verification wrappers exited successfully.
+Lean kernel replay checked 7,733 declarations and 2,764
+theorem constants over Std, with only the existing transitive
+assumptions (propext, Quot.sound, Classical.choice). All six
+negative controls were rejected. The solver checks replayed
+actual interpreter witnesses and all five debit witness checks
+in Lean. Solver outcomes remain counterexample and consistency
+evidence, not kernel proofs. The inventory and focused
+regression tests passed: 470 sources, 92 audit files, 35 mapped
+assumption-audit commands including aliases and 75 pending.
+
+Upstream release gates and Rocq reference files remain
+byte-identical to upstream. This is targeted delta verification,
+not full proof parity or a full release certification.
+The universal `validated11_certified` and strengthened
+symbolic-name, frame and graph-safety theorems remain unported.
+No new axioms, proof holes or solver proof credit were introduced.
+
+### Previous instances and guarded text delta (through 5e39ab8)
+
 Upstream synchronized through `5e39ab8bbf38ff91a4a9d9d26750bf2ba59c1bd8`
 on 2026-12-20. The delta since `f7bede90b41d2782dcefb73897e3de2821b193dc`
 contains two Gate 3 batches (six files, 184 additions and 43

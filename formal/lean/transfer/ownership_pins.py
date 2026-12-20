@@ -27,8 +27,9 @@ import oc_pinscan as pins
 # Gate 3 S1–S4: require actual compiler-emitted symbolic parameter grant jobs,
 # not merely a verdict from a graph that omits the named access.
 GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
-# Gate 3 b61–b66: lowered copy/return branches, one-origin tuple bindings,
-# parameter-free instances and guarded text reads, with refusal boundaries.
+# Gate 3 b61–b67: lowered copy/return branches, one-origin tuple bindings,
+# parameter-free instances, guarded text reads and returned slice loans,
+# with refusal boundaries.
 LOWERING_CONTROLS = json.loads(Path(__file__).with_name("lowering_pin_cases.json").read_text())
 if GRANT_CONTROLS.keys() & LOWERING_CONTROLS.keys():
     raise ValueError("duplicate focused pin controls")
