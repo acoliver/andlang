@@ -263,3 +263,20 @@ fn fixed_locals_keep_array_loans() {
         ("fx_array_arg_returned_ref", "copy scoped struct V { data: str, n: usize }\nstruct A { a: [usize; 2], s: String }\nfn mk(p: str, a: [usize; 2], take y: String) -> V { V { data: p, n: a[0] } }\nfn change(mut x: List[A]) -> String { x.clear(); for i in 0..512 { x.push(A { a: [9, 8], s: String.new() }) }; String.new() }\nfn top(x: List[A]) -> ref A { x[0] }\nfn f() -> usize { var x = List[A].new(); x.push(A { a: [3, 4], s: String.new() }); ref t = top(x); const v = mk(\"p\", t.a, change(mut x)); v.n }\nfn main() { const n = f(); println(\"{n}\") }\n", IllegalUnbuiltHole, "f"),
     ]);
 }
+
+/// A scoped value whose views are all text literals is built into a
+/// temporary with no loans; arms, statements and early exits are lowered
+/// as usual (gate 3 S5b).
+#[test]
+fn s5b_static_scoped_values() {
+    pins(&[
+        ("s5b_t_arm_with_statements", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    var n = 0\n    const (a, b) = match op {\n        .Eq => {\n            n += 1\n            (\"lit\", \"z\")\n        },\n        _ => (\"x\", \"y\"),\n    }\n    a.len() + b.len() + n\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", Legal, "f"),
+        ("s5b_t_early_return_arm", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    const (a, b) = match op {\n        .Eq => (\"lit\", \"z\"),\n        _ => return 7,\n    }\n    a.len() + b.len()\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", Legal, "f"),
+        ("s5b_t_owned_part_moved_out", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    const (a, s) = match op {\n        .Eq => (\"lit\", \"own\".to_string()),\n        _ => (\"x\", \"yy\".to_string()),\n    }\n    eat(take s)\n    a.len()\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", Legal, "f"),
+        ("s5b_t_option_literal", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    const o: str? = match op {\n        .Eq => Some(\"a\"),\n        _ => None,\n    }\n    if o is Some(t) { t.len() } else { 0 }\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", LegalPending, "f"),
+        ("s5b_f_arm_moves_then_used", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    var s = \"q\".to_string()\n    const (a, b) = match op {\n        .Eq => {\n            eat(take s)\n            (\"lit\", \"z\")\n        },\n        _ => (\"x\", \"y\"),\n    }\n    a.len() + b.len() + s.len()\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", Illegal, "f"),
+        ("s5b_f_mixed_view_of_local", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    var s = \"hello\".to_string()\n    const (a, b) = match op {\n        .Eq => (\"lit\", s.as_str()),\n        _ => (\"x\", \"y\"),\n    }\n    s.clear()\n    a.len() + b.len()\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", IllegalUnbuilt, "f"),
+        ("s5b_f_owned_part_used_after_move", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    const (a, s) = match op {\n        .Eq => (\"lit\", \"own\".to_string()),\n        _ => (\"x\", \"yy\".to_string()),\n    }\n    eat(take s)\n    a.len() + s.len()\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", Illegal, "f"),
+        ("s5b_f_view_of_param_string_mut", "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn g(mut s: String, op: Op) -> usize {\n    const (a, b) = match op {\n        .Eq => (\"lit\", s.as_str()),\n        _ => (\"x\", \"y\"),\n    }\n    s.clear()\n    a.len() + b.len()\n}\nfn f(op: Op) -> usize {\n    var s = \"abc\".to_string()\n    g(mut s, op)\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n", IllegalUnbuilt, "g"),
+    ]);
+}
