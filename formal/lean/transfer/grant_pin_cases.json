@@ -1,0 +1,280 @@
+{
+  "ownership_rules_b24_t_guard_arm_mut_call": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_t_ref_param_part_then_disjoint_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "2\n"
+  },
+  "params_b57_f_ref_param_part_written_then_used": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_t_ref_param_elem_last_use_then_clear": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "4\n"
+  },
+  "params_b57_f_ref_param_elem_cleared_then_used": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_t_ref_param_part_read_in_loop": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "6\n"
+  },
+  "params_b57_f_ref_param_part_written_in_loop": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_t_ref_param_copy_arg_before_mut_arg": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "4\n"
+  },
+  "params_b57_t_ref_param_part_in_branch": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "2\n"
+  },
+  "params_b57_f_ref_param_match_binding_after_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_f_ref_param_is_binding_after_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_f_ref_param_nested_ref_after_replace": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_f_ref_param_for_list_reassigned_in_body": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_f_ref_param_elem_struct_binding_after_clear": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_f_ref_param_is_binding_across_mut_conjunct": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_t_ref_param_is_binding_used_then_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "16\n"
+  },
+  "params_b57_f_ref_param_for_print_list_reassigned": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "params_b57_t_ref_param_for_then_reassign": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "18\n"
+  },
+  "params_b57_f_ref_param_nested_elem_ref_after_clear": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b49_t_guard_mutates_owner": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b49_t_guard_binds": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b49_t_noncopy_binding_body_clears": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b49_t_field_selection_unchanged": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "1\n"
+  },
+  "patterns_b58_t_guard_then_mut_call_in_arm": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b58_t_binding_used_then_write": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b58_f_write_then_binding": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_writes_scrutinee_then_retest": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_writes_scrutinee_fires": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_writes_list_then_elem_retest": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_t_elem_binding_used_then_clear": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "24\n"
+  },
+  "patterns_b58_f_elem_clear_then_binding": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_mut_call_then_binding": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_assigns_field_scrutinee": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_mut_call_sets_scrutinee": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_replaces_payload": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_replaces_scrutinee_parent": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_f_guard_writes_mut_self_scrutinee": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ]
+  },
+  "patterns_b58_t_guard_writes_other_field": {
+    "graph_contains": [
+      "CallGraph.WatchAt",
+      "CallGraph.TouchAt",
+      "GraphNames.SLoan (GraphForward.Par"
+    ],
+    "interpreter_stdout": "27\n"
+  }
+}

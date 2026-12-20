@@ -612,9 +612,9 @@
       "check": false,
       "location": [
         3,
-        25
+        27
       ],
-      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 26));"
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 28));"
     },
     "pat_copy_bind_good": {
       "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    var x = mk()\n    match x {\n        Shape.Named(_, k) => {\n            x = Shape.Dot\n            println(\"{k}\")\n        },\n        _ => {},\n    }\n}\n",
@@ -632,9 +632,9 @@
       "check": false,
       "location": [
         3,
-        22
+        24
       ],
-      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 23));"
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 25));"
     },
     "pat_is_moved_bad": {
       "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    eat_shape(take x)\n    if x is Shape.Dot {\n        println(\"d\")\n    }\n}\nfn eat_shape(take x: Shape) {\n}\n",
@@ -657,9 +657,9 @@
       "check": false,
       "location": [
         3,
-        36
+        38
       ],
-      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 37));"
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 39));"
     },
     "pat_moved_scrut_bad": {
       "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    const y = take x\n    match x {\n        Shape.Dot => {},\n        _ => {},\n    }\n}\n",
@@ -677,9 +677,9 @@
       "check": false,
       "location": [
         3,
-        34
+        38
       ],
-      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (1, [])) 35));"
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (1, [])) 39));"
     },
     "pat_take_match_good": {
       "source": "enum Shape { Dot, Named(String, i64), Pair(String, String) }\nfn eat(take s: String) {}\nfn see(s: String) {}\nfn mk() -> Shape { Shape.Named(\"t\".to_string(), 3) }\n\nfn main() {\n    const x = mk()\n    match take x {\n        Shape.Named(n, k) => eat(take n),\n        Shape.Pair(a, b) => {\n            eat(take a)\n            see(b)\n        },\n        Shape.Dot => {},\n    }\n}\n",
@@ -713,9 +713,9 @@
       "check": false,
       "location": [
         3,
-        25
+        27
       ],
-      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 26));"
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Unit Syntax.carrier tt) (@Syntax.Record Syntax.carrier (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z)) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Int Syntax.carrier (0)%Z))))))) (CallGraph.Store (Syntax.Owner (0, [])) 28));"
     },
     "pat_var_of_place": {
       "source": "enum E { A(String), B }\nfn main() {\n    const x = E.A(\"x\".to_string())\n    if x is E.A(var s) { println(s) }\n}\n",
@@ -1179,9 +1179,9 @@
       "check": false,
       "location": [
         0,
-        19
+        21
       ],
-      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (1)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Unit Syntax.carrier tt))))) (CallGraph.Store (Syntax.Owner (1, [])) 20));"
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.Lit (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (1)%Z) (@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (0)%Z) (@Syntax.Unit Syntax.carrier tt))))) (CallGraph.Store (Syntax.Owner (1, [])) 22));"
     },
     "index_arr_arg_bad": {
       "source": "fn f(a: [i64; 2], n: i64) {}\nfn g(mut a: [i64; 2]) -> i64 { a[0] = 1; 0 }\nfn h(mut xs: List[[i64; 2]]) {\n    f(xs[0], g(mut xs[0]))\n}\nfn main() {}\n",
@@ -2062,9 +2062,9 @@
       "check": false,
       "location": [
         3,
-        24
+        26
       ],
-      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 25));"
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Store (Syntax.Owner (2, [])) 27));"
     },
     "ic_guard_good": {
       "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    var it = It.Num(5)\n    const k = match it {\n        .Num(n) if big(n) => n,\n        .Name(s) if s.len() > 1 => 2,\n        _ => 0,\n    }\n    wipe(mut it)\n    println(\"{k}\")\n}\n",
@@ -2167,7 +2167,7 @@
       "want": "false",
       "location": [
         3,
-        35
+        37
       ],
       "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
     },
@@ -2325,9 +2325,9 @@
       "check": false,
       "location": [
         4,
-        26
+        28
       ],
-      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 27));"
+      "operation": "(CallGraph.Eval (Core2.Call 3 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 29));"
     },
     "pt_nested_good": {
       "source": "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nenum O { S(Sh), N }\nfn main() {\n    var o = O.S(mk())\n    const k = match o {\n        .S(.Box(t)) => t.len() as! i64,\n        .S(.Line(n)) => n,\n        _ => 0,\n    }\n    println(\"{k}\")\n}\n",
@@ -2341,10 +2341,10 @@
       "check": false,
       "location": [
         3,
-        22
+        24
       ],
-      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 23));",
-      "second_pc": 34
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 25));",
+      "second_pc": 37
     },
     "pt_or_borrow_good": {
       "source": "enum Sh { Dot, Line(i64), Box(String), Pair(String, String) }\ncopy struct Sp { lo: i64, hi: i64 }\nenum Arg { B(i64), T(i64), P(i64, Sp), M(String) }\nstruct Named { name: String, n: i64 }\nfn grow(mut s: Sh) -> i64 { 0 }\nfn eat(take s: String) {}\nfn mk() -> Sh { Sh.Box(\"b\".to_string()) }\nfn main() {\n    var s = mk()\n    match s {\n        .Box(t) | .Pair(t, _) => println(t),\n        _ => {},\n    }\n    grow(mut s)\n}\n",
@@ -2404,9 +2404,9 @@
       "check": false,
       "location": [
         0,
-        28
+        31
       ],
-      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (1, [])))) (CallGraph.Ignore 29));"
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (1, [])))) (CallGraph.Ignore 32));"
     },
     "pt_ref_struct_chain": {
       "source": "struct S { x: i64 }\nfn main() {\n    const s = S { x: 1 }\n    var n: i64\n    if (s is S { x }) && { n = x; true } {}\n    println(\"{n}\")\n}\n",

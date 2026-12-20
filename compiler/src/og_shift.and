@@ -84,6 +84,7 @@ fn shift_job(take j: Job, k: usize) -> Job {
     match take j {
         .Inspect(a) => Job.Inspect(shift_atom(take a, k)),
         .Assign(acc, a) => Job.Assign(shift_access(take acc, k), shift_atom(take a, k)),
+        .WatchAt(n, acc, fs) => Job.WatchAt(n, shift_access(take acc, k), fs),
         other => other,
     }
 }

@@ -6,6 +6,113 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `8e8346f496195495607ad18fbb847088f6ece702`
+on 2026-12-19. The delta since `a06a95beb3422ecc06063eb7f62ec5ff3218dc08`
+is the two Gate 3 S1/S2 compiler commits, 15 files (295 insertions,
+212 deletions). S1 names references to parts of mutable parameters;
+S2 names mutable-parameter match scrutinees rather than holding
+their entire region. The compiler now emits `WatchAt`, `TouchAt`,
+and symbolic `Par` loan origins in real graph witnesses. The formal
+Rocq sources and Lean validator are unchanged since S0; no new
+universal proof or solver proof credit is claimed. The compiler,
+new upstream census deletion check, pinned suites, and release
+gates are unmodified by the conversion.
+
+The compiler was rebuilt from the seed. All 248 ordinary actual
+graph exports were byte-for-byte identical to their upstream
+oracles; their prior kernel replays remain applicable to the
+unchanged graph and validator. All 325 MIR inputs were re-exported
+using both the previous and current compilers, with 296 source
+checks and 80 interpreter results matching the pinned expectations.
+244 graph exports and their diagnostics were identical, and all
+62 no-graph status-3 refusals were unchanged. The other 19 graphs
+(8 accepting, 11 rejecting) were independently checked in Rocq
+and evaluated and kernel-replayed in Lean. The 12 shifted rejection
+locations were independently derived by computing failed rows
+in Rocq; the manifest changes preserve the rejected operations
+and both rejection sites of the two-site control. All adjacent-PC
+controls passed. The two scoped-parameter graph verdicts were
+freshly replayed.
+
+Fresh `verify-conversion.sh lean` and `solver` passed with the
+rebuilt compiler (Lean 4.10.0, Z3 4.14.0). Lean independently
+replayed 7,733 declarations and 2,764 theorem constants over
+Std; only propext, Quot.sound and Classical.choice appear in
+the transitive assumptions, and all six negative controls failed
+as intended. Solver witnesses were replayed in the real interpreter
+(and debit witnesses rechecked in Lean); no solver result is
+counted as a proof. The upstream census removed-function
+classifier was exercised on five truly removed functions, two
+retained functions and an unrecognized key, without changing it.
+
+The full-source pin collection now contains 714 rows. All 39
+added or changed pins (34 additions and five changed/renamed
+expectations) are the upstream S1/S2 cases. The conversion adds
+focused checks that 38 of them really emit both name-access jobs
+and `GraphNames.SLoan (GraphForward.Par ...)`, with 12 accepting
+execution controls pinned to their expected interpreter outputs.
+The remaining owned-scrutinee rejection is a separate local
+owner case, not a parameter-grant witness. `ownership_pins.py`
+also accepts repeated exact `--case` selections for stable retry
+accounting. The controls are included by default in
+`verify-conversion.sh pins`. For focused replay, select
+`--prefix params_b57`, `--prefix patterns_b58`,
+`--prefix patterns_b49`, or an exact named pin.
+
+Every current full-source pin matched its upstream source admission,
+census fate (where specified), and actual exported verdict or status-3
+refusal. For unchanged pin tuples, the old and new compiler outputs
+were compared directly: 655 identical and 20 changed. All 59 new or
+changed graph witnesses (28 accepted, 31 rejected) were freshly
+Rocq-checked and kernel-replayed in Lean, including 20 graphs of
+unchanged source whose emitter output changed. The new 39-case
+grant-control selection passed in full. Of the previously verified
+pins, 285 were byte-identical (168 accepting, 59 rejecting, 58
+refused); their exact earlier evidence applies without pretending
+to rerun their proofs. Another 77 previous pending no-graph pins
+were checked against the live compiler (status 3, empty graph output,
+source check and census); they receive no proof credit.
+
+At the evidence cutoff, 421/714 pins were fully checked (196
+accepting graphs, 90 rejecting graphs, 135 refusals). The remaining
+293 are graph replays from the previous S0 upstream delta, not new
+S1/S2 cases: the actual compiler outputs and expected checks all
+match, but the graph proofs are not counted until kernel replay.
+Current pending zero-based half-open ranges (all other rows checked):
+[0,4), [5,20), [22,64), [65,69), [70,116), [119,122), [123,127),
+[128,130), [131,139), [160,162), [165,174), [175,176), [178,183),
+[184,186), [188,192), [195,196), [198,207), [208,224), [225,228),
+[229,232), [233,242), [244,245), [247,248), [249,255), [263,272),
+[275,280), [477,484), [485,489), [490,496), [562,564), [567,569),
+[570,576), [615,616), [617,619), [621,624), [626,636), [638,644),
+[648,651), [671,674), [676,679), [681,682), [683,692), [693,696),
+[697,699), [701,703), [704,707), [708,709).
+All 135 status-3 rows have no graph and no proof credit. On another
+upstream change, compare by pin name and source digest, not by
+index alone, and retry unresolved prior delta proofs if resources
+permit. Template-built pins and census-only rows remain outside
+this full-source collection.
+
+All three long-block actual compiler graphs and diagnostics were
+byte-identical to the S0 outputs. The earlier released-case kernel
+proof therefore still applies. The previous resource-limited
+later-rejection case was retried independently and passed full
+Lean kernel replay including the rejected PC and adjacent control.
+The deferred rejection was also freshly kernel-replayed with
+its exact rejection location and adjacent control.
+
+The upstream release gates remain intact. This is a focused
+conversion verification, not a claimed full release run. The
+general `validated11_certified` proof, including the strengthened
+symbolic-name relation and frame/safety proofs, remains unported;
+concrete graph evaluation and kernel reduction are not the
+general certification theorem. The inventory remains 470
+sources, 92 audit files, 35 mapped assumption-audit commands
+(including aliases) and 75 pending. No proof holes or new axioms
+were introduced.
+
+### Previous names-through-grants delta (through a06a95b)
+
 Upstream synchronized through `a06a95beb3422ecc06063eb7f62ec5ff3218dc08`
 on 2026-12-19. This is the separate Gate 3 S0 delta since
 `3a6f0edfa8626e3a222d4eeee91a457dcbf962cb`: one commit, 262 files,

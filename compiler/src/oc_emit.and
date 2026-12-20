@@ -189,17 +189,8 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
     if !flow_ok(m.ops[..]) {
         return Err("oc: a path outside the function or unbalanced regions".to_string())
     }
-    var labels = List[usize].new()
-    var pc = code.len()
-    for op in m.ops {
-        if op is .Label(n) {
-            while labels.len() <= n {
-                labels.push(0)
-            }
-            labels[n] = pc
-        }
-        pc += node_count(op)
-    }
+    const vias = grant_names(m.ops[..])?
+    const labels = label_pcs(m.ops[..], code.len(), vias[..])
     var open = List[usize].new()
     // The loans a jump's edge ended (`Exit`) are held again after it.
     var gone = List[usize].new()
@@ -219,7 +210,7 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
             left[n - 1].push(h)
         }
         prev_leave = op is .Leave(_)
-        emit_op(op, base, hand, labels[..], mut open, mut code, mut recv)?
+        emit_op(op, base, hand, labels[..], vias[..], mut open, mut code, mut recv)?
         if ends_edge(op) {
             while !gone.is_empty() {
                 open.push(gone.remove(gone.len() - 1))
@@ -238,15 +229,50 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
     Ok(entry)
 }
 
-fn node_count(op: Op) -> usize {
+/// The PC of each label, the function's code starting at `start`.
+fn label_pcs(ops: [Op], start: usize, vias: [usize]) -> List[usize] {
+    var labels = List[usize].new()
+    var pc = start
+    for op in ops {
+        if op is .Label(n) {
+            while labels.len() <= n {
+                labels.push(0)
+            }
+            labels[n] = pc
+        }
+        pc += node_count(op, vias)
+    }
+    labels
+}
+
+/// The names watched through a grant (`WatchAt`), whose uses are checked
+/// by `TouchAt`. A name watched both ways is refused.
+fn grant_names(ops: [Op]) -> Result[List[usize], String] {
+    var vias = List[usize].new()
+    var locals = List[usize].new()
+    for op in ops {
+        if op is .Watch(n, a) {
+            if a is .Via(_, _) { vias.push(n) } else { locals.push(n) }
+        }
+    }
+    for n in vias {
+        if locals.contains(n) {
+            return Err("oc: a name watched both through a grant and locally".to_string())
+        }
+    }
+    Ok(vias)
+}
+
+fn node_count(op: Op, vias: [usize]) -> usize {
     match op {
+        .Use(n) if vias.contains(n) => 1,
         .Label(_) | .Use(_) => 0,
         .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
 }
 
-fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
+fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
         .Label(_) => {},
@@ -266,7 +292,7 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usiz
         .Again(_) => code.push(Node.Continue),
         .Stop => code.push(Node.Perform(Job.Raise, next)),
         .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
-        .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) | .WatchMut(_, _) | .EndMut(_) => names(op, open[..], mut code)?,
+        .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) | .WatchMut(_, _) | .EndMut(_) => names(op, open[..], vias, mut code)?,
         .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open[..])?)), Sink.Test(labels[yes], labels[no]))),
         .Declare(s) => code.push(Node.Declare(s, next)),
         // A reservation is a shared hold (oc_build.flush).
@@ -307,16 +333,24 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], mut open: List[usiz
     Ok(())
 }
 
-/// An operation on view names, or the return of a view.
-fn names(op: Op, open: [usize], mut code: List[Node]) -> Result[(), String] {
+/// An operation on view names, or the return of a view. A name watched
+/// through a grant (`vias`) is a `WatchAt`, its uses `TouchAt`.
+fn names(op: Op, open: [usize], vias: [usize], mut code: List[Node]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
         .Watch(n, a) => match a {
             .Owner(p) => code.push(Node.Perform(Job.Watch(n, clone_place(p), List.new()), next)),
-            .Via(_, _) => return Err("oc: a watch of a parameter's part".to_string()),
+            .Via(_, _) => code.push(Node.Perform(Job.WatchAt(n, shifted(a, open)?, List.new()), next)),
         },
-        .Alias(n, m) => code.push(Node.Perform(Job.Alias(n, m), next)),
-        .Touch(n) => code.push(Node.Perform(Job.Touch(n), next)),
+        .Alias(n, m) => {
+            if vias.contains(n) || vias.contains(m) {
+                return Err("oc: an alias of a name watched through a grant (not yet)".to_string())
+            }
+            code.push(Node.Perform(Job.Alias(n, m), next))
+        },
+        .Touch(n) => code.push(Node.Perform(if vias.contains(n) { Job.TouchAt(n) } else { Job.Touch(n) }, next)),
+        // A read through a name watched through a grant is checked as one.
+        .Use(n) if vias.contains(n) => code.push(Node.Perform(Job.TouchAt(n), next)),
         .End(n) => code.push(Node.Perform(Job.Last(n), next)),
         .WatchMut(n, a) => match a {
             .Owner(p) => code.push(Node.Perform(Job.WatchMut(n, clone_place(p), List.new()), next)),

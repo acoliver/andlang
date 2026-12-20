@@ -8,6 +8,7 @@ proof credit. Template-built rows and census-only tests remain separate.
 import argparse
 import concurrent.futures
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -22,6 +23,10 @@ import suite
 ROOT = check.FORMAL.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import oc_pinscan as pins
+
+# S1/S2: require actual compiler-emitted symbolic parameter grant jobs,
+# not merely a verdict from a graph that omits the named access.
+GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
 
 
 def collect():
@@ -65,6 +70,16 @@ def verify(compiler, row):
         raise ValueError(f"{name}: graph disagreement {out.stderr[:180]}")
     if not checked and want == "true":
         raise ValueError(name + ": graph accepts a source rejection")
+    control = GRANT_CONTROLS.get(name, {})
+    for marker in control.get("graph_contains", []):
+        if marker not in out.stdout:
+            raise ValueError(f"{name}: missing compiler-emitted grant marker {marker}")
+    if "interpreter_stdout" in control:
+        if want != "true" or not checked:
+            raise ValueError(name + ": interpreter control must be accepting")
+        actual = run("interp")
+        if actual.returncode != 0 or actual.stdout != control["interpreter_stdout"]:
+            raise ValueError(f"{name}: interpreter disagreement {actual.stdout!r} {actual.stderr!r}")
     graph = path.with_suffix(".v")
     graph.write_text(out.stdout)
     subprocess.run(["rocq", "compile", "-q", "-Q", check.FORMAL / "theories", "Core0",
@@ -108,6 +123,7 @@ Proof. exact {mod}.verdict. Qed.
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("--prefix", default="", help="select source stem/name prefix")
+    args.add_argument("--case", action="append", default=[], help="select exact pin name (repeatable)")
     args.add_argument("--batch-size", type=int, default=8)
     args.add_argument("--jobs", type=int, default=4)
     args.add_argument("--start", type=int, default=0)
@@ -115,7 +131,16 @@ if __name__ == "__main__":
     opt = args.parse_args()
     sys.setrecursionlimit(20000)
     compiler = Path(os.environ["ANDC"]).resolve(strict=True)
-    rows = [row for row in collect() if row[0].startswith(opt.prefix)]
+    all_rows = list(collect())
+    if set(GRANT_CONTROLS) - {row[0] for row in all_rows if row[2] in ("true", "false")}:
+        raise ValueError("grant pin manifest contains missing or unsupported pins")
+    rows = [row for row in all_rows if row[0].startswith(opt.prefix)]
+    if opt.case:
+        if opt.start or opt.limit is not None or opt.prefix:
+            raise ValueError("combine neither prefix nor range with exact names")
+        if len(set(opt.case)) != len(opt.case) or set(opt.case) - {row[0] for row in rows}:
+            raise ValueError("unknown or duplicated exact pin name")
+        rows = [row for row in rows if row[0] in opt.case]
     if opt.start < 0 or (opt.limit is not None and opt.limit < 1):
         raise ValueError("bad selection range")
     rows = rows[opt.start:None if opt.limit is None else opt.start+opt.limit]

@@ -849,7 +849,7 @@ fn batch_twentyfour_rules() {
         ("b24_t_copy_arm_mut_call", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn subst(mut s: S, o: u32) -> u32 { s.n += 1; o + s.n }\nfn a(mut s: S, idx: usize) -> u32? { const owner = match s.fns[idx].owner { Some(o) => Some(subst(mut s, o)), None => None }; owner }\nfn main() {}\n", "true", true),
         ("b24_t_copy_arm_write_matched", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn a(mut s: S, idx: usize) -> u32 { match s.fns[idx].owner { Some(o) => { s.fns[idx].owner = None; o + 1 }, None => 0 } }\nfn main() {}\n", "true", true),
         ("b24_f_noncopy_arm_mut_call", "struct G { name: String?, n: u32 }\nfn bump(mut s: G) { s.name = None }\nfn a(mut s: G) -> usize { match s.name { Some(t) => { bump(mut s); t.len() }, None => 0 } }\nfn main() {}\n", "false", false),
-        ("b24_f_guard_arm_mut_call", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn subst(mut s: S, o: u32) -> u32 { s.n += 1; o + s.n }\nfn a(mut s: S, idx: usize) -> u32 { match s.fns[idx].owner { Some(o) if o > 0 => subst(mut s, o), _ => 0 } }\nfn main() {}\n", "false", true),
+        ("b24_t_guard_arm_mut_call", "struct F { owner: u32? }\nstruct S { fns: List[F], n: u32 }\nfn subst(mut s: S, o: u32) -> u32 { s.n += 1; o + s.n }\nfn a(mut s: S, idx: usize) -> u32 { match s.fns[idx].owner { Some(o) if o > 0 => subst(mut s, o), _ => 0 } }\nfn main() {}\n", "true", true),
     ] {
         assert_eq!(check_accepts(name, source), checked, "{name}: check");
         assert!(checked || want != "true", "{name}: the graph accepts what the checker rejects");
