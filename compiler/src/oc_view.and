@@ -30,6 +30,7 @@ import self.oc_still.{still_call}
 import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
+import self.oc_named.{bound_result}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
@@ -174,14 +175,8 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
         cx.stills[u] = true
         return Ok(())
     }
-    if cx.depths[u] != cx.scopes.len() {
-        return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
-    }
     const before = cx.open.len()
     const rv = view_call(g, src, b, mut cx, e)?
-    if cx.open.len() != before {
-        return Err("oc: a view call whose arguments are held (not yet)".to_string())
-    }
     // A computed argument lives in a temporary the statement retires
     // ([own.drop]), so a view derived from it may not outlive the
     // statement (E0614). The result derives from every borrowed argument,
@@ -202,12 +197,23 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
         }
     }
     // A view of a part of a parameter lent shared needs no loan (watch).
-    if param_part(g, src, b, cx, e, rv)? is Some((n, fs)) {
+    if cx.open.len() == before && param_part(g, src, b, cx, e, rv)? is Some((n, fs)) {
         ended_view(mut cx, take rv)?
         note(mut cx, u, Origin.Param(Access.Via(n, fs)))
         return Ok(())
     }
-    bind_view(mut cx, u, take rv, leaf_view(g, src, b, e))
+    // Else one of a parameter's or a local's part is a name (oc_named).
+    const kept = match bound_result(g, src, b, mut cx, u, e, take rv, before)? {
+        Some(r) => r,
+        None => return Ok(()),
+    }
+    if cx.open.len() != before {
+        return Err("oc: a view call whose arguments are held (not yet)".to_string())
+    }
+    if cx.depths[u] != cx.scopes.len() {
+        return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
+    }
+    bind_view(mut cx, u, take kept, leaf_view(g, src, b, e))
 }
 
 /// Name `u` bound to name `w`: it views what `w` views, and where `w`

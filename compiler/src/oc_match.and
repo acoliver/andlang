@@ -967,7 +967,7 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
 /// call's grant (oc_bind).
 fn lead(g: Globals, b: Body, cx: Cx, u: u32, base: Access, p: Place) -> Result[(Ty, usize), String] {
     const ty = b.locals[u as usize].ty
-    if !cx.stills[u as usize] {
+    if !cx.stills[u as usize] && !cx.derefs[u as usize] {
         return grant_deref(g, cx, base, ty, p)
     }
     if p.path.is_empty() || !(p.path[0] is .Deref) {

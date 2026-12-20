@@ -102,6 +102,9 @@ pub struct Cx {
     // Graph functions a call reaches that is not emitted as a call
     // (oc_fixlocal.fixed_init): still dependencies of this function.
     pub reached: List[usize]
+    /// For each local, whether it is a `ref` named on what it views
+    /// (oc_named): an alias of that part, read through the `ref`.
+    pub derefs: List[bool]
     /// The defers registered in the blocks being built, innermost last,
     /// with how many loops enclose each (oc_defer).
     pub defers: List[(Id[Block], usize)]

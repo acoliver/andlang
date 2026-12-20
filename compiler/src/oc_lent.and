@@ -98,7 +98,7 @@ fn lent_at(rv: Rv, k: usize) -> Access? {
 
 /// The one part under part `fs` of parameter `n` that a view `d`
 /// returns may select, if exactly one may.
-fn only_inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
+pub fn only_inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
     if d.returns is .View(m, t, o) {
         if n >= d.params.len() {
             return None
