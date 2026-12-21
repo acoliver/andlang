@@ -140,7 +140,7 @@ refer to them:
 A call the compiler cannot see into is one of three things, and reports
 say which:
 
-1. **A host binding.** The runtime primitives `std` is built on (23
+1. **A host binding.** The runtime primitives `std` is built on (24
    `and_rt_*` functions today). The interpreter is itself an Andlang
    program linked with the same runtime, so a binding is a call to the
    very function the compiled program calls. Trust in it is the
@@ -785,6 +785,159 @@ with a checker warning, so such a program showed as a differing run.
 One corpus program has a warning. Neither fault hid an unsafe
 acceptance in the programs re-swept since.
 
+**Decision (2026-12-21): calls of foreign functions.** Not in the
+pilot yet. `parse_float` and `parse_f32` are refused because they call
+C's `atof` and `strtof`. Two more compiler functions are refused for the
+same reason: the path resolver in `packages.and` (`realpath`, `free`)
+and `write_evidence` in `interp_evidence.and` (`link`). The pilot
+decides a foreign call only when the callee is a runtime host binding,
+by symbol and arity (`og_trust.host_binding`). The same function with
+`and_rt_cstr_len` in place of `atof` is valid today.
+
+What a verdict at such a call covers. It covers the caller's own
+operations as the graph has them: the arguments' moves, loans,
+reservations and temporaries, in order, as for any call. That the graph
+has them right is the lowering's row under "Trust is temporary", tested
+and not proved. The verdict covers nothing the C function does. A raw
+pointer is a copy scalar in the graph, and what it points to is not
+followed ([own.excl]). Both type checkers accept a program that passes
+the address of a list element to `free` and then reads the list. They
+also accept one that takes a `mut` pointer to a `String`, then borrows
+the `String`, then passes the pointer to C while the borrow is live. A
+pointer result is a scalar too: it grants nothing and may point into an
+argument.
+
+The rule:
+
+1. **Which calls.** A direct call of a foreign function that is not a
+   host binding, whose parameters are declared without a mode and whose
+   parameter and result types are each an integer, a float, `bool`,
+   `char` or a raw pointer. The result may also be `()`. Everything else
+   stays refused. That includes four things the type checker's FFI rule
+   (E0910) allows: a `@repr(C)` struct, which can have a destructor, a C
+   function pointer, a `take` parameter and a result of `Never`.
+2. **How.** The call goes through the ordinary call builder, with a
+   stand-in built from the signature. Argument evaluation, moves, loans,
+   reservations and the ends of temporaries are those of any call. Only
+   the choice of target changes. This is in the ownership MIR only. The
+   older lowering keeps its refusal, so the new class stays out of
+   `og_trust.trusted_fns`, which both lowerings read.
+3. **Where.** Only in an executable, and only when no source of the
+   compilation defines an `extern "C"` function with a body. The sources
+   are the program, its packages, the library and generated code, used
+   or not. The compiler allows `@export` on such functions only, so
+   exports need no separate test. Every `--lib` build is excluded,
+   because a library's roots are its exports. This removes the declared
+   ways for C to call Andlang code. It does not show there are no
+   others: the generated C `main` is one, and linked C code is not
+   scanned.
+4. **Reporting.** Each call of this kind is recorded when the call is
+   built, on the calling function: the call site, the declaration and
+   its C symbol, and whether the call is in `unsafe` or the declaration
+   is `@safe`. The record cannot be read back from the graph. Stand-ins
+   are shared by descriptor (`oc_build.stand`), so a foreign function
+   would be one callee with any host binding or library function of the
+   same shape. The symbols a function reaches are the union over its
+   calls: through wrappers, recursion and instances, and after census
+   shards are merged. They are printed on a line of their own for every
+   function that reaches one, whatever its fate. The list of a function
+   that reaches a refused function may be short, since nothing is known
+   of what a refused function calls. Such a function is open in any
+   case. A function's fate does not change: rejected stays rejected and
+   open stays open. A function that would be closed and reaches such a
+   call is reported as admitted under foreign premises.
+   Its census row carries a detail of its own in place of the empty
+   detail of a closed function, so the tools that count closed rows
+   (`tools/oc_verify.py`, the sharded merge) do not count it. `oc`'s
+   verdict for a program stays true or false, with a note of the
+   symbols, and the sweep treats that true as any other.
+
+The premises, named by C symbol. They are the ones the verdict depends
+on. Everything else `unsafe` code owes ([ffi.extern], Appendix A) still
+holds and is not restated. Each is the obligation of the `unsafe` block
+at the call site, or of `@safe` on the declaration, which asserts them
+for every argument value, a null or dangling pointer included. The
+compiler checks neither.
+
+- The declaration matches the linked function's prototype and ABI
+  ([ub.ffi]), and its results are valid values of their types
+  ([ub.invalid]).
+- Each call returns to its caller at most once, in the ordinary way. It
+  does not return twice, jump past an Andlang frame or unwind into one.
+  A jump past a frame skips its drops and `defer`s. A call may end the
+  process instead, and nothing is then claimed about drops.
+- It leaves the state the checker tracks as the graph has it, during the
+  call and afterwards, by any route: a pointer it was given, one it
+  kept, a thread or a handler it started. It frees, moves and
+  reallocates nothing the program still owns, and it does nothing a live
+  borrow forbids ([ub.alias]). Memory it hands out or takes back itself,
+  as `realpath` and `free` do, is outside the graph.
+- It runs no code of the program, during the call or later, on this
+  thread or another, including code that then aborts. Rule 3 removes the
+  declared ways only.
+
+Status. By 2.5 such a call is neither a binding nor a model, so every
+claim that reaches it is unsupported, and the verdict is the checker's
+admission only. A declared model, when selected, makes the claims it
+covers conditional on it by name and discharges nothing. A checked
+bridge to the function actually linked discharges what it covers of
+these premises (`F`). What the caller owes at each site is separate. A
+runtime binding in its place moves the provider's premises to the
+runtime's row. The premises are listed under "Trust is temporary" below.
+
+Limit on evidence. The interpreter refuses a function that contains a
+call of a foreign function without a model, even on a branch that is
+not taken. Compiled and interpreted runs therefore cannot be compared
+for this rule, and the sweep reports such a program as not interpreted,
+neither agreeing nor differing. Only a function that is never called
+escapes the refusal. The rule rests on the argument above, on pinned
+rows and on review.
+
+The host-binding test is tightened first. Today a program's own
+declaration of a runtime symbol counts as the binding by name and
+arity. Its types are not compared: `and_rt_cstr_len` declared as
+`(x: i32) -> i32` is valid, with no mark. A declaration outside the
+library is to count as the binding only when the library declares that
+symbol with the same parameter and result types. Any other declaration
+of a runtime symbol is refused. The interpreter is stricter still. It
+runs a binding only from the library's declaration, or from generated
+code for the two argument functions.
+
+Before any acceptance is enabled, these are pinned. Each row asserts
+the reason for its refusal or the mark it expects, because a refusal
+for some other reason does not exercise the rule. No program that
+breaks a C function's contract is run natively.
+
+- Which calls: the same body with `atof` and with a host binding, the
+  shapes of both parsers, a `@safe` call, each allowed type as a
+  parameter and as a result, and a wrong declaration of a runtime
+  symbol.
+- The caller's operations: an argument that conflicts with a live loan
+  is still rejected (both type checkers report E0601), and an argument
+  that moves still moves when the result is unused (E0505 on a later
+  use).
+- The refusals: a `@repr(C)` struct, a C function pointer, a `take`
+  parameter, a result of `Never`, an `extern "C"` body in an unused
+  function of a package, a `--lib` build and the older lowering.
+- The report: two foreign functions with one signature, and a foreign
+  and a library function of one shape, keep their own symbols through a
+  wrapper, a recursive pair and an instance. A rejected function and an
+  open function that reach a foreign call keep their fates. The sharded
+  census equals the serial one.
+
+Effect on the count. At e40cce82 the type checker's recursive component
+had 236 functions and called both parsers. Those functions and their
+callers will carry the mark when they are decided. They are reported in
+their own column and do not join the closed total.
+
+Declined: runtime bindings for `atof` and `strtof`, one each. They would
+move the two parsers under the runtime's row with no mark, by adding to
+the runtime for the pilot's sake
+([#246](https://github.com/acoliver/andlang/issues/246)), and every
+other call of C would stay refused. At the cutover a program the old
+checker accepted and the enforced one rejects is a real bug or is listed
+with a justification (v0.2 plan, (b)3).
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
@@ -803,6 +956,7 @@ premises. No report presents an unretired row as proved.
 | The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
 | The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |
 | Runtime host bindings (`and_rt_*`) | The trusted base of 2.5, with declared models where results depend on them | named premise at 0.9, minimised before 1.0 |
+| Foreign functions that are not host bindings (decided 2026-12-21, not in the pilot yet). A direct call of one with a signature of scalars and raw pointers is to be a stand-in, only in an executable with no `extern "C"` function body. The premises, named by C symbol, are in the decision above: the declaration matches the linked function; each call returns at most once, in the ordinary way; the state the checker tracks is left as the graph has it, then and later; no code of the program is run. A function that reaches such a call is reported as admitted under foreign premises and counted apart. | A checked bridge to the function actually linked (2.5, `F`), for what it covers. A declared model makes the claims conditional and does not retire the row. A host binding in its place moves the provider's premises to the row above. | named by symbol in every report from 0.2; the compiler's own (`atof`, `strtof`, `realpath`, `free`, `mkdtemp`, `link`) bridged or bound before 1.0 |
 
 ## 7. Evidence to collect beyond the lexer
 
