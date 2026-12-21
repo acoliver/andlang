@@ -242,3 +242,28 @@ fn copy_args_read_by_address_loop_var() {
         ("ca_loop_var_list_taken", "fn at(v: List[String], k: usize, n: i64) -> ref String { v[k] }\nfn gone(take ks: List[usize]) -> i64 { 0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var ks = List[usize].new()\n    ks.push(0)\n    for k in ks {\n        println(\"{at(v, k, gone(take ks))}\")\n        break\n    }\n}\n", IllegalUnbuiltHole, "main"),
     ]);
 }
+
+/// A `var` copy local passed where the result cannot view it, while a
+/// later argument lends it `mut`. For copy types borrow and take are
+/// observably the same (7.5), so the call should see the value from before
+/// that argument ran. Compiled code and the interpreter pass the local's
+/// address and the call sees the later value (#217). Legal. The pilot
+/// refuses it for now: its graph takes the copy in order, which is not
+/// what the program does.
+#[test]
+fn copy_args_read_by_address_written() {
+    pins(&[
+        ("ca_var_written_by_later_arg", "fn bump(mut k: usize) -> i64 { k = 1\n    0 }\nfn at(v: List[String], k: usize, n: i64) -> ref String { v[k] }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var k: usize = 0\n    println(\"{at(v, k, bump(mut k))}\")\n}\n", LegalPending, "main"),
+        ("ca_var_struct_rewritten_by_later_arg", "copy struct K { i: usize, pad: usize }\nfn at(v: List[String], k: usize, n: i64) -> ref String { v[k] }\nfn bump(mut k: K) -> i64 { k = K { i: 1, pad: 9 }\n    0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var k = K { i: 0, pad: 7 }\n    println(\"{at(v, k.i, bump(mut k))}\")\n}\n", LegalPending, "main"),
+    ]);
+}
+
+/// A `mut` argument in another local reaches no part of the copy local
+/// the call reads, and an owned result takes its copy in order.
+#[test]
+fn copy_args_read_by_address_apart() {
+    pins(&[
+        ("ca_mut_receiver_other_local", "struct S { items: List[String], n: usize }\nimpl S {\n    fn slot(mut self, k: usize) -> ref String { self.n = self.n + 1\n        self.items[k] }\n}\nfn main() {\n    var s = S { items: List[String].new(), n: 0 }\n    s.items.push(\"yes\".to_string())\n    var k: usize = 0\n    println(\"{s.slot(k)}\")\n    k = 1\n    println(\"{k}\")\n}\n", Legal, "main"),
+        ("ca_owned_result_copies_in_order", "fn bump(mut k: usize) -> i64 { k = 1\n    0 }\nfn at(v: List[String], k: usize, n: i64) -> String { v[k].clone() }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var k: usize = 0\n    println(\"{at(v, k, bump(mut k))}\")\n}\n", Legal, "main"),
+    ]);
+}

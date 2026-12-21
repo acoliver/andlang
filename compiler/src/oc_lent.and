@@ -12,7 +12,7 @@
 // part (both checkers accept that today, #217).
 
 import self.body.{Body}
-import self.ir.{Expr, CallArg}
+import self.ir.{Expr, CallArg, Place}
 import self.types.{Ty}
 import self.core_place.{place_in}
 import self.core_fn.{borrowed_by_address}
@@ -201,8 +201,9 @@ pub fn exposed(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, 
     for k in 0..args.len() {
         if args[k] is .Borrow(e) {
             if by_address(g, src, b, f, k, args[k]) && !viewable(g, src, b, f, k, args[k], result) && !settled(g, src, b, cx, e) {
+                const q = place_in(b, viewed(b, e)).unwrap()
                 for j in 0..args.len() {
-                    if j != k && !harmless(g, src, b, args[j], j < k) {
+                    if j != k && !harmless(g, src, b, cx, args[j], j < k, q) {
                         return true
                     }
                 }
@@ -215,10 +216,12 @@ pub fn exposed(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, 
 /// Whether nothing can move, free or change copy place `e` while this
 /// function runs: a part of a parameter lent shared; a field path of a
 /// binding that stands for such a part (a loop variable over a slice
-/// parameter); or a field path of a copy-type local with storage of its
-/// own, which owns nothing and is never moved from. A binding that
-/// stands for a part of a local (a loop variable over a local list) is
-/// not: it points into that local's storage.
+/// parameter); or a field path of a `const` copy-type local with storage
+/// of its own, which owns nothing, is never moved from and is never
+/// written. A binding that stands for a part of a local (a loop variable
+/// over a local list) is not: it points into that local's storage. A
+/// `var` local is not either: a later argument may lend it `mut`, and the
+/// call then reads what that argument wrote (#217).
 fn settled(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
     const p = place_in(b, viewed(b, e)).unwrap()
     const u = match p.root {
@@ -240,20 +243,54 @@ fn settled(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
         return false
     }
     ref l = b.locals[u]
-    !(l.kind is .Ref(_) || l.ty is .Ref(_) || l.ty is .Ptr(_)) && g.ir_is_copy(src, l.ty)
+    l.kind is .Const && !(l.ty is .Ref(_) || l.ty is .Ptr(_)) && g.ir_is_copy(src, l.ty)
 }
 
 /// Whether argument `a` of a call gives neither its evaluation nor the
-/// callee a way to move, free or change another argument's place: one
-/// evaluated `earlier` than that place and passed shared or as a copy, or
-/// a later one that only reads (a literal, pure arithmetic, a named
-/// view, a place whose indices are pure).
-fn harmless(g: Globals, src: Sources, b: Body, a: CallArg, earlier: bool) -> bool {
+/// callee a way to move, free or change copy place `q`, another argument
+/// of the call: one evaluated `earlier` than `q` and passed shared or as
+/// a copy; a later one that only reads (a literal, pure arithmetic, a
+/// named view, a place whose indices are pure); or a place lent `mut`
+/// that is `apart` from `q`.
+fn harmless(g: Globals, src: Sources, b: Body, cx: Cx, a: CallArg, earlier: bool, q: Place) -> bool {
     match a {
         .Borrow(e) => earlier || static_text(b, e) || literal_arg(b, e) || pure(g, src, b, e) || names(b, e) is Some(_) || reads_place(g, src, b, e),
         .Take(e) => g.ir_is_copy(src, b.exprs.get(e).ty) && (earlier || literal_arg(b, e) || pure(g, src, b, e) || reads_place(g, src, b, e)),
-        _ => false,
+        .Mut(p, _) => apart(g, src, b, cx, p, q),
+        .MutView(_, _, _) => false,
     }
+}
+
+/// Whether places `p` and `q` lie in different locals, each with storage
+/// of its own, and no index of `p` is computed by anything but pure
+/// arithmetic: exclusive access to `p` then reaches no part of `q`.
+fn apart(g: Globals, src: Sources, b: Body, cx: Cx, p: Place, q: Place) -> bool {
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    const w = match q.root {
+        .Local(w) => w as usize,
+        _ => return false,
+    }
+    if u == w || !own_storage(b, cx, u) || !own_storage(b, cx, w) {
+        return false
+    }
+    for r in p.path {
+        if r is .Index(x, _) {
+            if !pure(g, src, b, x) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Whether local `u` is no binding into another place: not a `ref`, a
+/// pointer, or an alias (a pattern binding, a loop variable).
+fn own_storage(b: Body, cx: Cx, u: usize) -> bool {
+    ref l = b.locals[u]
+    cx.aliases[u] is None && !(l.kind is .Ref(_)) && !(l.ty is .Ref(_) || l.ty is .Ptr(_))
 }
 
 /// Whether evaluating `e` only reads a place: no index of it is computed
