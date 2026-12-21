@@ -102,16 +102,16 @@ def merge(texts):
     for k in range(n):
         if closed[k]:
             continue
-        seen, stack, found = {k}, [k], []
-        while len(found) <= 3 and stack:
-            j = stack.pop()
-            if not settled[j]:
-                found.append(j)
-            for c in rows[j]['calls']:
+        # Every row lists its callees: a refused function's are read from
+        # its source (oc_census `source_calls`), so a blocker behind one is
+        # still found. The set is printed whole, in the census's order.
+        seen, stack = {k}, [k]
+        while stack:
+            for c in rows[stack.pop()]['calls']:
                 if c not in seen:
                     seen.add(c)
                     stack.append(c)
-        text = '*' if len(found) > 3 else ','.join(unfield(rows[j]['key']) for j in found)
+        text = ','.join(unfield(rows[j]['key']) for j in sorted(seen) if not settled[j])
         lines.append(f"BLOCKED\t{unfield(rows[k]['key'])}\t{text}")
     return '\n'.join(lines) + '\n'
 

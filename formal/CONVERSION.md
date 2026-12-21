@@ -6,6 +6,71 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `ae7380c0b31d441e1a4bbe2097e5c43b44b92c6b`
+on 2026-12-21. One commit since
+`696160844c3ebc99b963d96f63531c432e5ad14d`: the ownership
+census now prints complete blocker sets, including sources reached
+through refused functions; the sharded merger follows the same
+reporting rule. No ownership model, validator, solver, formal case
+inventory, or release gate changed. This is a diagnostic/source-call
+metadata change, not additional ownership admission.
+
+### Focused census delta verification
+
+Rebuilt both compiler heads using the checked-in C bootstrap and
+checked the merged compiler against its own source. The new
+[census blocker transfer check](lean/transfer/census_blockers.py)
+ran the actual compiler on the updated upstream census fixture and
+a legal five-blocker control. It independently recomputes the finite
+transitive reachability relation from actual shard rows and checks
+complete, ordered, unique blocker sets and exact serial/sharded
+agreement (1, 3 and 4 shards). It checks the known source-call edges
+in the legal control, including repeated edges and paths through
+the refused function. Both programs retain identical check, typed
+IR, OC status/output and ordinary census output across the two
+compiler heads.
+
+Both cases passed: the upstream fixture has ten non-template
+rows and seven blocker sets, including all five blockers of main
+and both blockers of the scoped-result caller. The legal control
+has seven rows and seven blocker sets. The refused range-pattern
+body now reports all four of its refused callees and itself, and
+both its callers report those same five names with no duplicates.
+The independent expected interpreter output (10 followed by a
+newline) matched actual execution under both compilers. This legal
+control still has no whole-program ownership graph: it receives
+no graph proof credit. The rejected upstream fixture was not
+executed.
+
+One separate legal angle-generics control's exact emitted graph
+digest matches the previous kernel-replayed evidence in
+`lean/transfer/angle_evidence.tsv`; both compiler interpreters
+also produce its expected output. No new Lean theorem, axiom,
+solver witness, or proof credit was introduced. Lean, Rocq, Z3 and
+Cargo were unavailable in this run, so no fresh kernel replay,
+solver suite or Rust integration suite is claimed. Prior ledger
+evidence is unchanged. Indirect calls through function values and
+implicit destructor calls are outside this upstream source-call
+metadata; these tests are not a universal completeness proof.
+Existing pending rows (including generic definitions and the
+foreign-call design below) remain pending, as the relevant
+lowering/acceptance rules have not changed.
+
+Reproduce the focused diagnostic check:
+
+```sh
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh blockers --before /absolute/path/to/prior/andc
+```
+
+This optional check does not alter or replace release gates.
+The previous compiler argument enables the ordinary-output
+regression comparisons.
+
+### Previous foreign-call decision (through 69616084)
+
+Historical evidence at conversion commit `a5895782`; its design
+obligations remain outstanding.
+
 Upstream synchronized through `696160844c3ebc99b963d96f63531c432e5ad14d`
 on 2026-12-21. This delta is the documentation-only Gate 3
 [foreign-call decision](../docs/roadmap/formal-plan.md), following

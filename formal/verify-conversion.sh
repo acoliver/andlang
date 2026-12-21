@@ -26,6 +26,11 @@ case "${1:-all}" in
     shift
     python3 -B formal/lean/transfer/angle_generics.py "$@"
     ;;
+  blockers)
+    : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
+    shift
+    python3 -B formal/lean/transfer/census_blockers.py "$@"
+    ;;
   compare)
     # Also support a fresh checkout with no generated Lean sources.
     (cd formal/lean
@@ -54,5 +59,5 @@ case "${1:-all}" in
     sh formal/verify-conversion.sh compare
     echo 'Conversion checks passed for the implemented scope. See port.py --pending.'
     ;;
-  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare|pins|angle]' >&2; exit 2;;
+  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare|pins|angle|blockers]' >&2; exit 2;;
 esac
