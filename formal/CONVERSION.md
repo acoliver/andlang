@@ -6,6 +6,57 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `696160844c3ebc99b963d96f63531c432e5ad14d`
+on 2026-12-21. This delta is the documentation-only Gate 3
+[foreign-call decision](../docs/roadmap/formal-plan.md), following
+`b7c0b68f6403401ca417ba8d11dd28db42b5eb31`. No compiler,
+proof model, generated graph, case inventory, solver, or release
+gate changed. The previously verified evidence below carries unchanged;
+no new kernel, interpreter or solver runs are claimed for this
+documentation update.
+
+### Pending foreign-call transfer obligations
+
+The upstream decision is prospective, not an implemented acceptance
+rule. Preserve the current refusal of unsupported foreign calls.
+When the corresponding compiler/model delta arrives:
+
+- Check the tightened host-binding recognition and the specified
+  scalar/raw-pointer signature and executable-only eligibility rules,
+  including all required refusals. Keep the older lowering's refusal.
+- Replay the new pinned caller-side ownership graphs in Rocq and the
+  Lean kernel, including loan conflicts, moves, and scope of
+  temporaries. Check the actual source admission against the normative
+  expectations; graph validity alone does not establish lowering
+  correctness or anything about the foreign callee.
+- Check actual report and census output independently of graph
+  verdicts. Preserve distinct C symbols despite shared stand-ins,
+  propagate premises through callers and recursion, verify serial and
+  sharded census agreement, and keep admitted-under-foreign-premises
+  rows outside the unconditional closed count. Rejected and open
+  outcomes must retain their fates.
+- Record the ABI/value, ordinary return, tracked-state preservation
+  and no-callback premises by symbol. No foreign-provider assumption
+  is discharged by a caller-side graph or a solver result. A declared
+  model makes the covered claim conditional; a checked bridge to the
+  actual linked function is required for discharge. Do not add Lean
+  axioms for these premises.
+- For unmodeled foreign calls the interpreter's specified refusal is
+  not a successful runtime comparison. Track it as not interpreted,
+  not as agreement or as an interpreter-replayed solver witness.
+  Do not execute inputs violating native-call contracts.
+
+These are outstanding upstream design obligations, not proven or
+implemented capabilities of this conversion. No new compiler-generated
+cases or formal theorem statements exist in the delta to port or replay.
+Revisit when upstream implements the decision.
+
+### Previous angle-generics delta (through b7c0b68)
+
+The following verification is historical evidence at conversion
+commit `869d130d`; the implementation and evidence artifacts are
+byte-identical in this documentation-only merge.
+
 Upstream synchronized through `b7c0b68f6403401ca417ba8d11dd28db42b5eb31`
 on 2026-12-21. Four commits since
 `f497d77da9aa8fd032907b3ba0824b4762def888`, including merge #251:
