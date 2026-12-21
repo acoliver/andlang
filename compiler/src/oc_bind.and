@@ -192,7 +192,7 @@ pub fn owned_copies_only(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
     owned_copies(g, src, b, p, mut ignored)
 }
 
-fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32]) -> bool {
+pub fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32]) -> bool {
     match p {
         .Bind(u, None) => {
             ref l = b.locals[u as usize]
