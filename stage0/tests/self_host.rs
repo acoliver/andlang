@@ -29,7 +29,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 fn files() -> Vec<(String, String)> {
     let root = repo_root();
     let mut paths = Vec::new();
-    for dir in ["tests", "stage0/std", "compiler"] {
+    for dir in ["tests", "std", "compiler"] {
         sources(&root.join(dir), &mut paths);
     }
     let files: Vec<(String, String)> = paths
@@ -728,8 +728,7 @@ fn bootstrap_c_builds_the_compiler() {
     let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
     let compilers = distinct_c_compilers();
     assert!(!compilers.is_empty(), "no C compiler");
-    // Diverse double-compiling needs two C compilers; the Linux CI runner
-    // has GCC and Clang.
+    // Diverse double-compiling needs two C compilers (Linux CI: GCC and Clang).
     if cfg!(target_os = "linux") {
         assert!(compilers.len() >= 2, "only {compilers:?}: diverse double-compiling needs GCC and Clang");
     }
@@ -744,13 +743,14 @@ fn bootstrap_c_builds_the_compiler() {
                 .unwrap();
             assert!(status.success(), "{cc} failed on {}", c.display());
         };
-        let emit = |exe: &Path, c: &Path| {
-            let out = Command::new(exe)
-                .args(["emit-c", "compiler", "-o"])
-                .arg(c)
-                .current_dir(&root)
-                .output()
-                .unwrap();
+        // Seed invocations pin the new root paths (seed defaults: old `stage0/`).
+        let emit = |exe: &Path, c: &Path, seed: bool| {
+            let mut cmd = Command::new(exe);
+            cmd.args(["emit-c", "compiler", "-o"]).arg(c).current_dir(&root);
+            if seed {
+                cmd.env("ANDLANG_STD_DIR", root.join("std")).env("ANDLANG_RUNTIME_DIR", root.join("runtime"));
+            }
+            let out = cmd.output().unwrap();
             assert!(out.status.success(), "{}: {}", exe.display(), String::from_utf8_lossy(&out.stderr));
         };
         let (b0, b1) =
@@ -758,9 +758,9 @@ fn bootstrap_c_builds_the_compiler() {
         let (c0, c1) =
             (dir.join(format!("andlang-bootstrap0-{cc}.c")), dir.join(format!("andlang-bootstrap1-{cc}.c")));
         build(&root.join("bootstrap/andlang.c"), &b0);
-        emit(&b0, &c0);
+        emit(&b0, &c0, true);
         build(&c0, &b1);
-        emit(&b1, &c1);
+        emit(&b1, &c1, false);
         assert!(
             std::fs::read(&c1).unwrap() == want.as_bytes(),
             "the compiler built from bootstrap/andlang.c by {cc} emits different C"
@@ -803,8 +803,8 @@ fn stage2_c_is_deterministic() {
     let emit = |dir: &Path, file: &Path, moved: bool| {
         let mut c = fixtures::emit_c(stage2(), dir, file);
         if moved {
-            c.env("ANDLANG_STD_DIR", root.join("stage0/std"))
-                .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+            c.env("ANDLANG_STD_DIR", root.join("std"))
+                .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
                 .env("ANDLANG_HASH_SEED", "different")
                 .env("LC_ALL", "C")
                 .env("TZ", "Pacific/Kiritimati")
@@ -850,8 +850,8 @@ fn stage2_rebuilds_one_unit_after_a_body_edit() {
             .args(["build", "--release", "--error-format=short", "compiler", "-o", "andc"])
             .current_dir(&dir)
             .env("ANDLANG_CACHE_DIR", &cache)
-            .env("ANDLANG_STD_DIR", root.join("stage0/std"))
-            .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+            .env("ANDLANG_STD_DIR", root.join("std"))
+            .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

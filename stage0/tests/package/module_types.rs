@@ -1,4 +1,4 @@
-use super::{cli_command, cli_run, manifest, Fixture};
+use super::{cli_command, cli_command_rust, cli_run, manifest, Fixture};
 
 fn app() -> Fixture {
     let f = Fixture::new();
@@ -46,12 +46,14 @@ fn main() {
     assert_eq!(output.stdout, b"small large 50 entry point\n");
 }
 
+// Rust only: the self-hosted compiler accepts `@derive` outside the
+// entry module, so the E0200 refusal is stage0 behaviour.
 #[test]
 fn derive_outside_the_entry_module_is_reported() {
     let f = app();
     f.write("app/src/shapes.and", "@derive(Clone)\nstruct Point { x: i32 }\npub fn answer() -> i32 { 42 }\n");
     f.write("app/src/main.and", "import self.shapes.{answer}\nfn main() { println(\"{answer()}\") }\n");
-    let output = cli_command(&f, "check");
+    let output = cli_command_rust(&f, "check");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("src/shapes.and:1:1: error[E0200]"), "{stderr}");
@@ -182,6 +184,9 @@ fn main() {
     assert_eq!(output.stdout, b"4 Counter(4) down hi!\n");
 }
 
+// Rust only: the self-hosted compiler has not ported E0306 for
+// methods, so the located private-method diagnostics are stage0
+// behaviour.
 #[test]
 fn methods_keep_their_own_visibility() {
     let f = app();
@@ -190,7 +195,7 @@ fn methods_keep_their_own_visibility() {
         "app/src/main.and",
         "import helper.{Counter}\nfn main() {\n    var c = Counter.new()\n    const s = c.step()\n    c.reset()\n}\n",
     );
-    let output = cli_command(&f, "check");
+    let output = cli_command_rust(&f, "check");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("src/main.and:4:17: error[E0306]: method `step` is private"), "{stderr}");

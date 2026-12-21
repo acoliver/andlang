@@ -48,8 +48,8 @@ pub fn unit_name(path: &str) -> String {
 macro_rules! prelude {
     ($($path:literal),+ $(,)?) => {
         /// The standard prelude, compiled with every program ([std.prelude]).
-        pub const PRELUDE: &str = concat!($(include_str!(concat!("../", $path))),+);
-        const STD_SOURCES: &[(&str, &str)] = &[$(($path, include_str!(concat!("../", $path)))),+];
+        pub const PRELUDE: &str = concat!($(include_str!(concat!("../../", $path))),+);
+        const STD_SOURCES: &[(&str, &str)] = &[$(($path, include_str!(concat!("../../", $path)))),+];
     };
 }
 

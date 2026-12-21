@@ -63,8 +63,7 @@ pub struct Sources {
     pub file_name: String
     /// The name of each user package, by package number.
     pub pkg_names: List[String]
-    /// The format diagnostics are rendered in. Stage0's human format is
-    /// not ported.
+    /// The format diagnostics are rendered in.
     pub format: Format
     /// Built as a library (`--lib`): no `main`; the `@export` functions
     /// are its roots.

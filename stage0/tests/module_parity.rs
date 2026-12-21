@@ -114,8 +114,8 @@ fn check(compiler: &Path, app: &Path) -> (Option<i32>, String, String) {
     let out = Command::new(compiler)
         .args(["check", "--error-format=short", "."])
         .current_dir(app)
-        .env("ANDLANG_STD_DIR", root.join("stage0/std"))
-        .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+        .env("ANDLANG_STD_DIR", root.join("std"))
+        .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
         .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("module-parity-cache"))
         .output()
         .unwrap();
@@ -367,8 +367,8 @@ fn json_diagnostics(compiler: &Path, command: &str, path: &Path) -> (Option<i32>
     let out = Command::new(compiler)
         .args([command, "--error-format=json", &fixtures::rel(path)])
         .current_dir(&root)
-        .env("ANDLANG_STD_DIR", root.join("stage0/std"))
-        .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+        .env("ANDLANG_STD_DIR", root.join("std"))
+        .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
         .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("json-parity-cache"))
         .output()
         .unwrap();
@@ -450,8 +450,8 @@ fn syntax_fixes_match_stage0() {
                     .arg(&path)
                     .current_dir(fixtures::root())
                     .env("ANDLANG_CACHE_DIR", dir.join("cache"))
-                    .env("ANDLANG_STD_DIR", fixtures::root().join("stage0/std"))
-                    .env("ANDLANG_RUNTIME_DIR", fixtures::root().join("stage0/runtime"))
+                    .env("ANDLANG_STD_DIR", fixtures::root().join("std"))
+                    .env("ANDLANG_RUNTIME_DIR", fixtures::root().join("runtime"))
                     .output()
                     .unwrap();
                 assert_eq!(out.status.code(), Some(1), "{exe:?}: {out:?}");
@@ -482,10 +482,12 @@ fn syntax_fixes_do_not_escape_the_entry_file() {
     let module = "pub fn f() { let x = 1 }\n";
     std::fs::write(&entry, main).unwrap();
     std::fs::write(&child, module).unwrap();
-    for (path, args, code, diagnostic) in [
-        (&dir, vec!["--fix", "--error-format=short"], 1, "E0108"),
-        (&child, vec!["--error-format=json"], 1, "E0108"),
-        (&child, vec!["--fix"], 3, "not yet ported"),
+    // An imported file is not an edit target until it is itself the input.
+    for (path, args, expected) in [
+        (&dir, vec!["--fix", "--error-format=short"], module),
+        (&dir, vec!["--fix"], module),
+        (&child, vec!["--error-format=json"], module),
+        (&child, vec!["--fix"], "pub fn f() { const x = 1 }\n"),
     ] {
         let out = Command::new(self_hosted())
             .arg("check")
@@ -493,14 +495,14 @@ fn syntax_fixes_do_not_escape_the_entry_file() {
             .arg(path)
             .current_dir(fixtures::root())
             .env("ANDLANG_CACHE_DIR", dir.join("cache"))
-            .env("ANDLANG_STD_DIR", fixtures::root().join("stage0/std"))
-            .env("ANDLANG_RUNTIME_DIR", fixtures::root().join("stage0/runtime"))
+            .env("ANDLANG_STD_DIR", fixtures::root().join("std"))
+            .env("ANDLANG_RUNTIME_DIR", fixtures::root().join("runtime"))
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(code), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains(diagnostic), "{out:?}");
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("E0108"), "{out:?}");
         assert_eq!(std::fs::read_to_string(&entry).unwrap(), main);
-        assert_eq!(std::fs::read_to_string(&child).unwrap(), module);
+        assert_eq!(std::fs::read_to_string(&child).unwrap(), expected);
     }
 }
 
@@ -538,8 +540,8 @@ fn facts(dir: &Path, args: &[&str], status: i32) -> String {
         .args(["facts", "--error-format=json", "."])
         .args(args)
         .current_dir(dir)
-        .env("ANDLANG_STD_DIR", root.join("stage0/std"))
-        .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+        .env("ANDLANG_STD_DIR", root.join("std"))
+        .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
         .env("ANDLANG_CACHE_DIR", dir.join("cache"))
         .output()
         .unwrap();

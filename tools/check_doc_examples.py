@@ -13,15 +13,27 @@ Conventions for code blocks:
 Placeholders: `{ ... }` bodies and lines consisting only of `...` are
 replaced with `todo()` before parsing, so examples can elide bodies.
 
-Usage: tools/check_doc_examples.py [-v] [--stage0 PATH]
+Usage: tools/check_doc_examples.py [-v] [--stage0 PATH] [--stage2 PATH]
 
 With --stage0, every block that tree-sitter accepts is also given to the
 stage0 compiler (`check --syntax-only`); its first diagnostic must be E0200
 ("not yet supported") or none, never a syntax error ([gram.check]).
 
+With --stage2, every block that tree-sitter accepts is also given to the
+self-hosted compiler as `parse`. `parse` runs the lexer and parser only,
+the same front end stage0's `check --syntax-only` stops after, and never
+runs the checker, so it is the syntax-only equivalent for stage2, which
+has no `--syntax-only` option. As with --stage0 and stage0's
+syntax_corpus test, only the first error diagnostic is judged: it must
+be E0200 ("not yet supported") or there must be none. Later diagnostics
+are recovery fallout after an unsupported construct, not new syntax
+judgments. Warnings do not fail the gate, matching `phase_dump` in
+compiler/src/main.and.
+
 Exit status 0 if every block parses, 1 otherwise.
 """
 
+import os
 import pathlib
 import re
 import subprocess
@@ -113,12 +125,46 @@ def stage0_first_code(stage0, path):
     return None, ""
 
 
+def stage2_first_error(stage2, path):
+    """Run `stage2 parse path` and return its first error diagnostic.
+
+    `parse` prints one `error CODE START END` line per lexer or parser
+    diagnostic on stdout and exits 1 when any diagnostic has an `E` code.
+    Warnings (for example W0201) also print but do not fail, as in
+    compiler/src/main.and's phase_dump. Only the first error is judged,
+    as stage0's syntax_corpus test judges the first diagnostic: when an
+    unsupported construct (E0200) aborts a parse, the recovery that
+    follows reports further errors that are not new syntax judgments.
+    The return is (code, output) with code None when there is no error,
+    or "crash" when the run produced no error line and a nonzero exit
+    status, such as an unreadable file.
+    """
+    r = subprocess.run(
+        [stage2, "parse", str(path)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "ANDLANG_CACHE_DIR": str(path.parent)},
+    )
+    out = r.stdout + r.stderr
+    for line in r.stdout.splitlines():
+        m = re.match(r"error ([EW]\d+) \d+ \d+$", line)
+        if m and m.group(1).startswith("E"):
+            return m.group(1), out
+    if r.returncode != 0:
+        return "crash", out
+    return None, ""
+
+
 def main():
     verbose = "-v" in sys.argv
     stage0 = None
     if "--stage0" in sys.argv:
         stage0 = str(pathlib.Path(sys.argv[sys.argv.index("--stage0") + 1]).resolve())
+    stage2 = None
+    if "--stage2" in sys.argv:
+        stage2 = str(pathlib.Path(sys.argv[sys.argv.index("--stage2") + 1]).resolve())
     stage0_failures = []
+    stage2_failures = []
     found = list(blocks())
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -134,10 +180,15 @@ def main():
                 ok, out = parses(p)
             if not ok:
                 failures.append((src, line, p.read_text(), out.strip()))
-            elif stage0:
-                code, err = stage0_first_code(stage0, p)
-                if code not in (None, "E0200"):
-                    stage0_failures.append((src, line, p.read_text(), err.strip()))
+            else:
+                if stage0:
+                    code, err = stage0_first_code(stage0, p)
+                    if code not in (None, "E0200"):
+                        stage0_failures.append((src, line, p.read_text(), err.strip()))
+                if stage2:
+                    code, err = stage2_first_error(stage2, p)
+                    if code not in (None, "E0200"):
+                        stage2_failures.append((src, line, p.read_text(), err.strip()))
     for src, line, code, out in failures:
         print(f"FAIL {src}:{line}")
         if verbose:
@@ -150,11 +201,19 @@ def main():
             print(code)
             print(out)
             print("-" * 60)
+    for src, line, code, out in stage2_failures:
+        print(f"STAGE2 {src}:{line}")
+        if verbose:
+            print(code)
+            print(out)
+            print("-" * 60)
     total = len(found)
     print(f"{total - len(failures)}/{total} andlang blocks parse")
     if stage0:
         print(f"stage0: {len(stage0_failures)} blocks rejected with a non-E0200 diagnostic")
-    return 1 if failures or stage0_failures else 0
+    if stage2:
+        print(f"stage2: {len(stage2_failures)} blocks rejected with a non-E0200 diagnostic")
+    return 1 if failures or stage0_failures or stage2_failures else 0
 
 
 if __name__ == "__main__":

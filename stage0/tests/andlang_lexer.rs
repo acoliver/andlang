@@ -2,6 +2,9 @@
 //! (tests/maturity/andlang_lexer) produces the same token dump as stage0's
 //! lexer on every UTF-8 source file in tests/ and std/.
 
+mod fixtures;
+
+use fixtures::compiler::{command_for, selected};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,17 +37,17 @@ fn andlang_lexer_matches_stage0_on_all_sources() {
     let dir = std::env::temp_dir().join(format!("andlang-lexer-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("andlang_lexer");
-    let status = Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let sel = selected();
+    let status = command_for(&sel)
         .args(["build", "--release", "tests/maturity/andlang_lexer", "-o"])
         .arg(&exe)
-        .current_dir(&root)
         .status()
         .unwrap();
     assert!(status.success(), "building andlang_lexer failed");
 
     let mut files = Vec::new();
     sources(&root.join("tests"), &mut files);
-    sources(&root.join("stage0/std"), &mut files);
+    sources(&root.join("std"), &mut files);
     let files: Vec<(String, String)> = files
         .iter()
         .filter_map(|p| {

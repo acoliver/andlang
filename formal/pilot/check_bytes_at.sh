@@ -4,8 +4,8 @@ set -eu
 compiler=$1
 r=$2
 case "$compiler:$r" in /*:/*) ;; *) echo 'Use absolute paths for stage1 and scratch' >&2; exit 2 ;; esac
-export ANDLANG_STD_DIR="${ANDLANG_STD_DIR:-$PWD/stage0/std}"
-export ANDLANG_RUNTIME_DIR="${ANDLANG_RUNTIME_DIR:-$PWD/stage0/runtime}"
+export ANDLANG_STD_DIR="${ANDLANG_STD_DIR:-$PWD/std}"
+export ANDLANG_RUNTIME_DIR="${ANDLANG_RUNTIME_DIR:-$PWD/runtime}"
 mkdir "$r"
 mkdir -p "$r/positive/pilot"
 git rev-parse HEAD > "$r/revision"
@@ -144,9 +144,9 @@ python3 -B formal/pilot/test_export_bytes_at.py "$r/positive.core"
 lower_mutant() {
     kind=$1
     dir="$r/$kind"
-    mkdir -p "$dir/pilot" "$dir/stage0"
+    mkdir -p "$dir/pilot"
     cp -R compiler "$dir/compiler"
-    cp -R stage0/std "$dir/stage0/std"
+    cp -R std "$dir/std"
     python3 - "$dir/compiler/src/lexer.and" "$kind" <<'PY'
 from pathlib import Path
 import sys

@@ -15,6 +15,11 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          # The seed is an older compiler that still looks under
+          # stage0/; set the root std/ and runtime/ before its first
+          # invocation, as tools/bootstrap does on POSIX hosts.
+          $env:ANDLANG_STD_DIR = (Join-Path $PWD 'std')
+          $env:ANDLANG_RUNTIME_DIR = (Join-Path $PWD 'runtime')
           $env:CC = 'gcc -Wl,--stack,33554432'
           gcc -dumpmachine
           gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -ffp-contract=off '-Wa,-mbig-obj' '-Wl,--stack,33554432' bootstrap/windows.c -o seed.exe

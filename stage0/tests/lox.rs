@@ -3,6 +3,9 @@
 //! runner (`tool/bin/test.dart`) judges jlox. The suite is vendored in
 //! tests/maturity/lox_interpreter/lox (see its README).
 
+mod fixtures;
+
+use fixtures::compiler::selected;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -128,10 +131,10 @@ fn lox_interpreter_passes_the_crafting_interpreters_suite() {
     let dir = std::env::temp_dir().join(format!("andlang-lox-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("lox_interpreter");
-    let status = Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let sel = selected();
+    let status = fixtures::compiler::command_for(&sel)
         .args(["build", "--release", "tests/maturity/lox_interpreter", "-o"])
         .arg(&exe)
-        .current_dir(&root)
         .status()
         .unwrap();
     assert!(status.success(), "building lox_interpreter failed");

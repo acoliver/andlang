@@ -21,7 +21,7 @@ pub struct Options {
     pub release: bool
     /// The contract level, if given: 0 none, 1 safety, 2 all.
     pub contracts: i32?
-    /// `--error-format`: human (the default, not ported), short or json.
+    /// `--error-format`: human (the default), short or json.
     pub format: Format
     pub run_args: List[String]
     /// `--lib`: build a library instead of an executable.
