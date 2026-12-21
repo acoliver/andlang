@@ -158,6 +158,36 @@ fn std_dir() -> String {
     if env.get("ANDLANG_STD_DIR") is Some(d) { d } else { "stage0/std".to_string() }
 }
 
+/// The language version of the standard library in `dir`, from its
+/// `language-version` marker file: `v0.2` (angle-bracket generics) when
+/// the file says so, v0.1 when it is absent. A present marker that
+/// cannot be read or names anything else is an error, never a silent
+/// v0.1: a std that claims a version must be parsed as that version.
+fn std_angle(dir: str) -> Result[bool, String] {
+    const marker = path.join(dir, "language-version")
+    match fs.exists(marker.as_str()) {
+        Ok(true) => parse_std_marker(marker.as_str()),
+        Ok(false) => Ok(false),
+        Err(e) => Err("error[E0003]: cannot check `{marker}`: {e}"),
+    }
+}
+
+/// The version named by the marker at `marker`: `v0.1` or `v0.2`, with
+/// an optional final newline. Anything else, including an unreadable
+/// file, is an error naming the marker and the bad value.
+fn parse_std_marker(marker: str) -> Result[bool, String] {
+    const text = match fs.read_to_string(marker) {
+        Ok(t) => t,
+        Err(e) => return Err("error[E0003]: cannot read `{marker}`: {e}"),
+    }
+    const value = if !text.is_empty() && text.byte_at(text.len() - 1) == 10 { text.as_str()[..text.len() - 1] } else { text.as_str() }
+    match value {
+        "v0.1" => Ok(false),
+        "v0.2" => Ok(true),
+        _ => Err("error[E0203]: unknown language version `{value}` in `{marker}`: expected v0.1 or v0.2"),
+    }
+}
+
 /// The sources of a program: a standalone `.and` file, or a package
 /// directory, configured for a debug build (`debug_assertions`) or not,
 /// and for its tests (`andlang test`) or not. A library package has no
@@ -167,8 +197,9 @@ fn std_dir() -> String {
 /// file ([ffi.lib]).
 /// The sources of a program with the standalone file's language
 /// version: `angle` is v0.2. A package directory ignores it; each of its
-/// packages takes its manifest's `language-version`, and the standard
-/// library is v0.1.
+/// packages takes its manifest's `language-version`. The standard
+/// library takes its own from the `language-version` marker in the
+/// selected std directory, v0.1 when the marker is absent.
 pub fn sources_version(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format, mappings: [(String, String)], angle: bool, mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
     if file.ends_with(".and") {
         if !mappings.is_empty() {
@@ -202,6 +233,12 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     var (user, text, warnings) = load(file, shown.as_str(), debug, test, format, entry_angle, mut syntax_fixes)?
     var problems = List[Problem].new()
     const (derived, generated) = generated_source(mut user, text.as_str(), test, pkgs[0].library, mut problems)
+    // The std marker is read once, here, and shared by the imported
+    // modules and the bundled prelude below: every std file parses as
+    // the selected std, and a bad marker fails the load before any
+    // module is parsed under the wrong version.
+    const std_dir = std_dir()
+    const std_is_angle = std_angle(std_dir.as_str())?
     var m = Modules { files: List.new(), texts: List.new(), labels: List.new(), ids: List.new(), paths: List.new(), disk: List.new(), warnings, debug, test, format }
     m.paths.push(take shown)
     m.disk.push(file.to_string())
@@ -209,7 +246,7 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
     m.ids.push(0)
     m.files.push(take user)
     m.texts.push(text.clone())
-    load_modules(mut m, src_dir, pkgs[..])?
+    load_modules(mut m, src_dir, pkgs[..], std_is_angle)?
     var files = m.files
     var texts = m.texts
     var paths = m.paths
@@ -228,13 +265,13 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
         paths.push(file_name.clone())
     }
     const std_first = files.len() as! u32
-    const dir = std_dir()
     for name in STD_FILES {
         const shown = "std/{name}"
         // The standard prelude is not the package under test, so it never
         // sees `cfg(test)`: it is configured as `build` configures it,
-        // whatever the command is ([items.test]).
-        const (ast, t, _) = load(path.join(dir.as_str(), name).as_str(), shown.as_str(), debug, false, format, false, mut ignored)?
+        // whatever the command is ([items.test]). Its version is the
+        // std directory's marker, never the caller's selection.
+        const (ast, t, _) = load(path.join(std_dir.as_str(), name).as_str(), shown.as_str(), debug, false, format, std_is_angle, mut ignored)?
         files.push(take ast)
         texts.push(take t)
         paths.push(take shown)
@@ -377,7 +414,7 @@ fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, packag
 /// diagnostics and then the errors of its imports; the imports of a
 /// module with a syntax error are not followed. Any error fails the load,
 /// with every diagnostic.
-fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(), String] {
+fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package], std_is_angle: bool) -> Result[(), String] {
     var ignored = syntax_edits(false)
     var seen = List[String].new()
     seen.push(m.labels[0].clone())
@@ -401,7 +438,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package]) -> Result[(),
             seen.push(label.clone())
             const file = module_path(label.as_str(), src_dir, pkgs)
             const shown = display_path(label.as_str())
-            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()), m.format, module_angle(label.as_str(), pkgs[..]), mut ignored)?
+            var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()), m.format, module_angle(label.as_str(), pkgs[..], std_is_angle), mut ignored)?
             match take read {
                 .Parsed(ast, t, w) => {
                     slots.push(diags.len())
@@ -440,11 +477,13 @@ fn module_imports(m: Modules, k: usize, loaded: [(String, Ast, String, u32)], sr
     imported(m.format, at.1.imports[..], shown.as_str(), at.2.as_str(), package, label_package(at.0.as_str()), aliases[..])
 }
 
-/// The language version of the package a user module belongs to. The
-/// standard library is always v0.1; a standalone file is package 0.
-fn module_angle(label: str, pkgs: [Package]) -> bool {
+/// The language version of a module: `std_is_angle` for a standard
+/// module (from the selected std directory's marker), else the
+/// manifest's `language-version` of the package its label names. A
+/// standalone file is package 0.
+fn module_angle(label: str, pkgs: [Package], std_is_angle: bool) -> bool {
     if label.starts_with("std:") {
-        return false
+        return std_is_angle
     }
     const n = label_package(label) as usize
     n < pkgs.len() && pkgs[n].angle
