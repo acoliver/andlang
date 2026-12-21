@@ -281,3 +281,17 @@ fn s5l_call_element() {
         ("s5l_f_index_uses_moved", "fn mk(xs: [u32]) -> List[u32] {\n    var out = List[u32].new()\n    for t in xs { out.push(t) }\n    out\n}\nfn grow(mut xs: List[u32]) -> usize { xs.push(1); 0 }\nfn eat(take xs: List[u32]) -> usize { xs.len() - 1 }\nfn f() -> u32 {\n    var xs = List[u32].new()\n    xs.push(5)\n    const y = take xs\n    mk(y[..])[eat(take y)] + mk(y[..])[0]\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
     ]);
 }
+
+/// An element of a slice a call returns, where the index expression
+/// moves the list the slice was lent from. Both checkers accept each
+/// program; the compiled run reads freed storage and the interpreter
+/// panics (#217). From review t0m97t.
+#[test]
+fn call_slice_result_index_moves_origin() {
+    pins(&[
+        ("cs_index_moves_origin", "\nfn eat(take xs: List[u32]) -> usize { xs.len() - 1 }\nfn sub(xs: [u32]) -> [u32] { xs }\nfn main() {\n    var xs = List[u32].new()\n    xs.push(5)\n    xs.push(6)\n    println(\"{sub(xs[..])[eat(take xs)]}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("cs_as_argument", "\nfn sub(xs: [u32]) -> [u32] { xs }\nfn eat(take xs: List[u32]) -> usize { xs.len() - 1 }\nfn dbl(n: u32) -> u32 { n * 2 }\nfn main() {\n    var xs = List[u32].new()\n    xs.push(5)\n    xs.push(6)\n    println(\"{dbl(sub(xs[..])[eat(take xs)] as u32)}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("cs_var_initialiser", "\nfn sub(xs: [u32]) -> [u32] { xs }\nfn eat(take xs: List[u32]) -> usize { xs.len() - 1 }\nfn main() {\n    var xs = List[u32].new()\n    xs.push(5)\n    xs.push(6)\n    var v = sub(xs[..])[eat(take xs)]\n    println(\"{v}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("cs_condition", "\nfn sub(xs: [u32]) -> [u32] { xs }\nfn eat(take xs: List[u32]) -> usize { xs.len() - 1 }\nfn main() {\n    var xs = List[u32].new()\n    xs.push(5)\n    xs.push(6)\n    if sub(xs[..])[eat(take xs)] == 6 {\n        println(\"six\")\n    }\n}\n", IllegalUnbuiltHole, "main"),
+    ]);
+}

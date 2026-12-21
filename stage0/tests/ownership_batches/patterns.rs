@@ -186,3 +186,62 @@ fn s5k_guard_later_bindings() {
         ("s5k_l_second_binds_string", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nenum S { W(String), N }\nfn f(xs: List[S], k: u32) -> usize {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .W(s) && s.len() > 1 => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[S].new(); v.push(S.W(\"abc\".to_string())); println(\"{f(v, 0)}\") }\n", LegalPending, "f"),
     ]);
 }
+
+/// An element of a slice local, matched by patterns that bind only
+/// copies: nothing borrows from the slice local, so the match reads the
+/// element where the slice views it. The list is named at each test, so
+/// a guard may not change it before a later arm tests the element.
+#[test]
+fn slice_local_element_copies() {
+    pins(&[
+        ("sl_param_list", "copy enum A { B(usize), T(usize) }\nfn first(xs: List[A]) -> usize {\n    const s = xs[..]\n    match s[0] {\n        .B(e) => e,\n        .T(e) => e + 1,\n    }\n}\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    println(\"{first(xs)}\")\n}\n", Legal, "first"),
+        ("sl_slice_from_match_arm", "copy enum A { B(usize), T(usize) }\nenum K { I(usize, List[A]), O }\nstruct X { kind: K }\nfn pick(x: X) -> usize {\n    const args = match x.kind {\n        .I(_, args) => args[..],\n        _ => panic(\"other\"),\n    }\n    match args[0] {\n        .B(e) => e,\n        .T(e) => e + 1,\n    }\n}\nfn main() {\n    var l = List[A].new()\n    l.push(A.T(4))\n    const x = X { kind: K.I(1, l) }\n    println(\"{pick(x)}\")\n}\n", Legal, "pick"),
+        ("sl_local_list_moved_after", "copy enum A { B(usize), T(usize) }\nfn eat(take xs: List[A]) -> usize { xs.len() }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) => e,\n        .T(e) => e + 1,\n    }\n    println(\"{n} {eat(take xs)}\")\n}\n", Legal, "main"),
+        ("sl_guard_reads_binding", "copy enum A { B(usize), T(usize) }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) if e > 9 => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n}\")\n}\n", Legal, "main"),
+        ("sl_body_changes_list_after_copy", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) => {\n            const w = wipe(mut xs)\n            e\n        },\n        .T(e) => e + 50,\n    }\n    println(\"{n} {xs.len()}\")\n}\n", Legal, "main"),
+        ("sl_is_copy_then_clear", "copy enum A { B(usize), T(usize) }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    if s[0] is .B(e) {\n        xs.clear()\n        println(\"{e} {xs.len()}\")\n    }\n}\n", Legal, "main"),
+        ("sl_guard_over_param_list", "copy enum A { B(usize), T(usize) }\nfn f(xs: List[A], lim: usize) -> usize {\n    const s = xs[..]\n    match s[0] {\n        .B(e) if e > lim => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n}\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    println(\"{f(xs, 9)}\")\n}\n", Legal, "f"),
+    ]);
+}
+
+/// A guard that clears, regrows or takes the list between two tests of
+/// the element. Both checkers accept each program: the slice local is not
+/// mentioned again, so they count its borrow as ended. The compiled run
+/// tests freed storage and panics with no arm matched; the interpreter
+/// prints the first value (#217).
+#[test]
+fn slice_local_element_guard_changes_list() {
+    pins(&[
+        ("sl_guard_regrows_local", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) if wipe(mut xs) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+        ("sl_guard_takes_local", "copy enum A { B(usize), T(usize) }\nfn eat(take xs: List[A]) -> bool { xs.len() > 99 }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) if eat(take xs) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+        ("sl_guard_regrows_field_list", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nstruct H { items: List[A], n: usize }\nfn main() {\n    var h = H { items: List[A].new(), n: 0 }\n    h.items.push(A.B(4))\n    const s = h.items[..]\n    const n = match s[0] {\n        .B(e) if wipe(mut h.items) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+        ("sl_guard_regrows_mut_param", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn f(mut xs: List[A]) -> usize {\n    const s = xs[..]\n    match s[0] {\n        .B(e) if wipe(mut xs) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n}\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    println(\"{f(mut xs)}\")\n}\n", IllegalHole, "f"),
+        ("sl_guard_regrows_mut_param_field", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nstruct H { items: List[A], n: usize }\nfn f(mut h: H) -> usize {\n    const s = h.items[..]\n    match s[0] {\n        .B(e) if wipe(mut h.items) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n}\nfn main() {\n    var h = H { items: List[A].new(), n: 0 }\n    h.items.push(A.B(4))\n    println(\"{f(mut h)}\")\n}\n", IllegalHole, "f"),
+        ("sl_guard_resets_mut_param", "copy enum A { B(usize), T(usize) }\nstruct H { items: List[A], n: usize }\nfn reset(mut h: H) -> bool { h.items.clear()\n    for j in 0..512 { h.items.push(A.T(9)) }\n    false }\nfn f(mut h: H) -> usize {\n    const s = h.items[..]\n    match s[0] {\n        .B(e) if reset(mut h) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n}\nfn main() {\n    var h = H { items: List[A].new(), n: 0 }\n    h.items.push(A.B(4))\n    println(\"{f(mut h)}\")\n}\n", IllegalHole, "f"),
+        ("sl_guard_regrows_under_subslice", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    xs.push(A.B(5))\n    const s = xs[..]\n    const t = s[1..]\n    const n = match t[0] {\n        .B(e) if wipe(mut xs) => e + 100,\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+    ]);
+}
+
+/// A non-copy part bound from an element of a slice local, used after
+/// the arm moves, regrows or clears the list. Both checkers accept each
+/// program and the compiled run differs from the interpreter (#217). The
+/// pilot still refuses a binding that borrows through a slice local.
+#[test]
+fn slice_local_element_binding_outlives_list() {
+    pins(&[
+        ("sl_binding_list_moved", "enum A { B(String), T(usize) }\nfn eat(take xs: List[A]) -> usize { xs.len() }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(\"hello\".to_string()))\n    const s = xs[..]\n    match s[0] {\n        .B(t) => {\n            const n = eat(take xs)\n            println(\"{t} {n}\")\n        },\n        .T(e) => println(\"{e}\"),\n    }\n}\n", IllegalUnbuiltHole, "main"),
+        ("sl_binding_list_regrown", "enum A { B(String), T(usize) }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(\"hello\".to_string()))\n    const s = xs[..]\n    match s[0] {\n        .B(t) => {\n            xs.clear()\n            for j in 0..512 { xs.push(A.T(1)) }\n            println(\"{t}\")\n        },\n        .T(e) => println(\"{e}\"),\n    }\n}\n", IllegalUnbuiltHole, "main"),
+        ("sl_binding_mut_param_cleared", "enum A { B(String), T(usize) }\nfn f(mut xs: List[A]) -> usize {\n    const s = xs[..]\n    match s[0] {\n        .B(t) => {\n            xs.clear()\n            for j in 0..512 { xs.push(A.T(1)) }\n            t.len()\n        },\n        .T(e) => e,\n    }\n}\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(\"hello\".to_string()))\n    println(\"{f(mut xs)}\")\n}\n", IllegalUnbuiltHole, "f"),
+    ]);
+}
+
+/// The same element while the list is changed or moved with the slice
+/// local still in use: both checkers reject each one.
+#[test]
+fn slice_local_element_rejected() {
+    pins(&[
+        ("sl_list_regrown_before_match", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const w = wipe(mut xs)\n    const n = match s[0] {\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n} {w}\")\n}\n", Illegal, "main"),
+        ("sl_list_taken_before_match", "copy enum A { B(usize), T(usize) }\nfn eat(take xs: List[A]) -> bool { xs.len() > 99 }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    const w = eat(take xs)\n    const n = match s[0] {\n        .B(e) => e,\n        .T(e) => e + 50,\n    }\n    println(\"{n} {w}\")\n}\n", Illegal, "main"),
+        ("sl_chain_regrows_between_tests", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    if s[0] is .B(e) && !wipe(mut xs) && s[0] is .B(k) {\n        println(\"{e} {k}\")\n    }\n}\n", Illegal, "main"),
+    ]);
+}

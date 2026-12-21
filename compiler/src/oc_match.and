@@ -186,12 +186,16 @@ fn fixed_name(b: Body, s: Id[Expr]) -> bool {
 /// unguarded `is` (`if_is`), a `mut` parameter's part is read in place
 /// and no hold lasts into the arms' bodies.
 fn arms_mode(g: Globals, src: Sources, b: Body, arms: [Arm]) -> Selection {
+    var mode = Selection.Copies
     for arm in arms {
-        if arm.guard is Some(_) || keeps(g, src, b, arm.pat) {
+        if keeps(g, src, b, arm.pat) {
             return Selection.Arms
         }
+        if arm.guard is Some(_) {
+            mode = Selection.Guarded
+        }
     }
-    Selection.Copies
+    mode
 }
 
 /// The hold of the binding whose arms each end it: one binds nothing, so
@@ -487,6 +491,8 @@ pub fn scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], mov
 pub copy enum Selection {
     Existing,
     Copies,
+    /// Some arm has a guard, and every binding is still a copy.
+    Guarded,
     Arms,
 }
 
@@ -519,7 +525,7 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
                 const how = tested_at(mut cx, clone_access(a), whole)?
                 return Ok((a, how, None))
             }
-            const (a, how, _) = matched_place(g, src, b, mut cx, p)?
+            const (a, how, _) = matched_place(g, src, b, mut cx, p, mode is .Copies || mode is .Guarded)?
             read_whole(mut cx, clone_access(a))?
             // The element is found once and every arm tests it there, so
             // its list may not change while a test is still to come: a
@@ -527,7 +533,7 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
             // testing freed storage. The source checkers allow that
             // (#217). A name watches the list, used at each test.
             // So may a part's, by a guard, before a later arm's test.
-            if how is .WatchedLeaf || (how is .Watched && mode is .Arms) {
+            if how is .WatchedLeaf || (how is .Watched && (mode is .Arms || mode is .Guarded)) {
                 const named = tested_at(mut cx, clone_access(a), how is .WatchedLeaf)?
                 return Ok((a, named, None))
             }
@@ -544,14 +550,15 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
 
 /// A matched place: an owned local's part is watched, a part of a
 /// parameter lent shared is not; a binding's part is matched as that.
-pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(Access, Source, Ty), String] {
+pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, copies: bool) -> Result[(Access, Source, Ty), String] {
     const root = match p.root {
         .Local(u) => u,
         _ => return Err("oc: a match of a static (not yet)".to_string()),
     }
     // A binding of an element reached through a slice local would
-    // borrow from that local too (oc_view.of_place): refused.
-    if is_indexed(b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
+    // borrow from that local too (oc_view.of_place): refused, unless
+    // every binding is a copy (`copies`), which borrows nothing.
+    if !copies && is_indexed(b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
         return Err("oc: a match of an element of a slice local (not yet)".to_string())
     }
     const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
@@ -689,7 +696,7 @@ pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place)
     if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
         return held_ref(g, src, b, mut cx, u, p)
     }
-    const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
+    const (part, how, ty) = matched_place(g, src, b, mut cx, p, false)?
     if l.ty != ty || g.is_scoped_in(src, ty) {
         return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
     }
@@ -759,7 +766,7 @@ pub fn bind_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place
         cx.stills[u as usize] = true
         return Ok(())
     }
-    const (part, how, ty) = matched_place(g, src, b, mut cx, p)?
+    const (part, how, ty) = matched_place(g, src, b, mut cx, p, false)?
     if inner != ty || g.is_scoped_in(src, ty) {
         return Err("oc: a `ref` binding of a view or a different type (not yet)".to_string())
     }
