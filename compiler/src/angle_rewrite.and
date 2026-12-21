@@ -1,18 +1,23 @@
 // Checked v0.1-to-v0.2 preview: `andlang fmt --to-angle FILE`, or
 // `andlang fmt --to-angle PACKAGE RELATIVE_SOURCE` for one loaded
-// `src/...` source of a package. Nothing is written. Each form is
-// checked in normal and test mode as v0.1; the checker marks are the
-// union of the two checks, and a file that checks in only one mode is
-// refused. A package file is refused when its root package is v0.2,
-// when the path is not a loaded root-package source in a check, or
-// when it has an item neither check sees (an inactive `cfg` item may
-// hide unmarked generic sites). Only parser `generic_opens` and
-// checker `generic_uses` sites are turned; indexing, slicing, array
-// literals and `[T]` types keep `[]`. The converted text is verified
-// to re-read as v0.2 at exactly the rewritten positions, then
-// formatted as v0.2, before anything is printed. The source text is
-// the loader's stored text for the file, so every offset used by the
-// checks, the raw parse, and the edit is in the same bytes.
+// source of a package: a `src/...` source of the root package, or a
+// `std/NAME.and` standard library source the package's checks loaded
+// (an imported `std:` module, or a bundled prelude file). Nothing is
+// written. Each form is checked in normal and test mode as v0.1; the
+// checker marks are the union of the two checks, and a file that
+// checks in only one mode is refused. A package file is refused when
+// its root package is v0.2, when the path is not a loaded
+// root-package source in a check, or when it has an item neither
+// check sees (an inactive `cfg` item may hide unmarked generic
+// sites). A std file is refused when the selected standard library
+// is already v0.2 or when no check loaded it as a std source.
+// Only parser `generic_opens` and checker `generic_uses` sites are
+// turned; indexing, slicing, array literals and `[T]` types keep
+// `[]`. The converted text is verified to re-read as v0.2 at exactly
+// the rewritten positions, then formatted as v0.2, before anything
+// is printed. The source text is the loader's stored text for the
+// file, so every offset used by the checks, the raw parse, and the
+// edit is in the same bytes.
 
 import std.fs
 import std.path
@@ -23,6 +28,7 @@ import self.token.{Diag, Token}
 import self.driver.{parse_options}
 import self.check_main.{program_sources, owned, warned_unported}
 import self.globals.{new_globals, file_angle, Sources}
+import self.loader.{std_dir}
 import self.body.{Body}
 import self.fmt.{format_version}
 
@@ -62,7 +68,7 @@ fn standalone(path: str) -> i32 {
         eprintln("andlang fmt --to-angle: {path} cannot be converted: the entry file is not file 0 in both checks")
         return 1
     }
-    const (source, bom) = match loader_text(normal.1, nfile, tested.1, tfile) {
+    const (source, bom) = match loaded_text(normal.1, nfile, tested.1, tfile) {
         Ok(t) => t,
         Err(why) => {
             eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
@@ -78,53 +84,65 @@ fn standalone(path: str) -> i32 {
 }
 
 fn package_file(package: str, rel: str) -> i32 {
-    if !rel.ends_with(".and") || rel.starts_with("/") || rel.contains("..") || !rel.starts_with("src/") {
+    if !rel.ends_with(".and") || rel.starts_with("/") || rel.contains("..") {
         eprintln("usage: andlang fmt --to-angle PACKAGE RELATIVE_SOURCE")
         return 2
     }
-    const disk = path.join(package, rel)
+    if rel.starts_with("src/") {
+        return package_source(package, rel)
+    }
+    if rel.starts_with("std/") && !rel[4..rel.len()].contains("/") {
+        return package_source(package, rel)
+    }
+    eprintln("usage: andlang fmt --to-angle PACKAGE RELATIVE_SOURCE")
+    2
+}
+
+fn package_source(package: str, rel: str) -> i32 {
     const (normal, tested) = match check_pair(package) {
         Ok(c) => c,
         Err(status) => return status,
     }
     // Resolve in each check separately: file ids need not agree.
-    ref nsrc = normal.1
-    const nfile = match resolve_loaded(nsrc, disk.as_str()) {
+    const (nfile, tfile) = match resolve_pair(package, normal.1, tested.1, rel) {
         Ok(f) => f,
         Err(why) => {
-            eprintln("andlang fmt --to-angle: {disk} cannot be converted: {why}")
+            eprintln("andlang fmt --to-angle: {rel} cannot be converted: {why}")
             return 1
         },
-    }
-    ref tsrc = tested.1
-    const tfile = match resolve_loaded(tsrc, disk.as_str()) {
-        Ok(f) => f,
-        Err(why) => {
-            eprintln("andlang fmt --to-angle: {disk} cannot be converted: {why}")
-            return 1
-        },
-    }
-    if !is_root(normal.1, nfile) || !is_root(tested.1, tfile) {
-        eprintln("andlang fmt --to-angle: {disk} cannot be converted: the path is not a loaded source of the root package")
-        return 1
     }
     if file_angle(normal.1, nfile) || file_angle(tested.1, tfile) {
-        eprintln("andlang fmt --to-angle: {disk} cannot be converted: its package already uses language-version v0.2")
+        eprintln("andlang fmt --to-angle: {rel} cannot be converted: the selected source already uses language-version v0.2")
         return 1
     }
-    const (source, bom) = match loader_text(normal.1, nfile, tested.1, tfile) {
+    const (source, bom) = match loaded_text(normal.1, nfile, tested.1, tfile) {
         Ok(t) => t,
         Err(why) => {
-            eprintln("andlang fmt --to-angle: {disk} cannot be converted: {why}")
+            eprintln("andlang fmt --to-angle: {rel} cannot be converted: {why}")
             return 1
         },
     }
     if unseen_items(normal.1, nfile, tested.1, tfile, source.as_str()) {
-        eprintln("andlang fmt --to-angle: {disk} cannot be converted: it has an item neither the normal nor the test check sees, so its generic sites are not all marked")
+        eprintln("andlang fmt --to-angle: {rel} cannot be converted: it has an item neither the normal nor the test check sees, so its generic sites are not all marked")
         return 1
     }
     const uses = package_uses(normal.0, nfile, tested.0, tfile)
-    preview(disk.as_str(), source.as_str(), uses[..], bom)
+    preview(rel, source.as_str(), uses[..], bom)
+}
+
+fn resolve_pair(package: str, normal: Sources, tested: Sources, rel: str) -> Result[(u32, u32), String] {
+    if rel.starts_with("src/") {
+        const disk = path.join(package, rel)
+        const nfile = resolve_loaded(normal, disk.as_str())?
+        const tfile = resolve_loaded(tested, disk.as_str())?
+        if !is_root(normal, nfile) || !is_root(tested, tfile) {
+            return Err("the path is not a loaded source of the root package".to_string())
+        }
+        return Ok((nfile, tfile))
+    }
+    const nfile = resolve_std(normal, rel)?
+    const tfile = resolve_std(tested, rel)?
+    Ok((nfile, tfile))
 }
 
 fn resolve_loaded(src: Sources, disk: str) -> Result[u32, String] {
@@ -136,17 +154,64 @@ fn resolve_loaded(src: Sources, disk: str) -> Result[u32, String] {
     Err("the path is not a loaded source of the package".to_string())
 }
 
+fn resolve_std(src: Sources, rel: str) -> Result[u32, String] {
+    for i in 0..src.paths.len() {
+        if src.paths[i].as_str() == rel && is_std(src, i as! u32) {
+            return Ok(i as! u32)
+        }
+    }
+    Err("the path is not a loaded source of the standard library".to_string())
+}
+
 fn is_root(src: Sources, file: u32) -> bool {
     (file as usize) < src.labels.len() && src.labels[file as usize].as_str().starts_with("u0:")
 }
 
-fn loader_text(normal: Sources, nfile: u32, tested: Sources, tfile: u32) -> Result[(String, bool), String] {
+fn is_std(src: Sources, file: u32) -> bool {
+    if (file as usize) < src.labels.len() && src.labels[file as usize].as_str().starts_with("std:") {
+        return true
+    }
+    is_bundled_std(src, file)
+}
+
+/// A bundled prelude file: at or past `std_first` and past the
+/// labelled (user and imported) files. Unlike an imported module, a
+/// bundled file has no `disk` entry: the loader appends it without a
+/// label or a disk path, so its on-disk location is the selected
+/// std directory plus its display path.
+fn is_bundled_std(src: Sources, file: u32) -> bool {
+    file >= src.std_first && (file as usize) >= src.labels.len()
+}
+
+/// The loader's stored text for the file, confirmed against the disk
+/// bytes it was loaded from. The disk path is the one the loader
+/// recorded for the file, except for a bundled prelude file, which
+/// has none: its path is the selected std directory joined with the
+/// display path the loader recorded (`std/NAME.and`, so the part
+/// after `std/`). Both checks must have loaded the same bytes, and
+/// the file must not have changed since.
+fn loaded_text(normal: Sources, nfile: u32, tested: Sources, tfile: u32) -> Result[(String, bool), String] {
     const ntext = normal.texts[nfile as usize].clone()
     const ttext = tested.texts[tfile as usize].clone()
     if ntext.as_str() != ttext.as_str() {
         return Err("the normal and test checks loaded different bytes for the file".to_string())
     }
-    const disk = normal.disk[nfile as usize].clone()
+    const bundled = is_bundled_std(normal, nfile) || is_bundled_std(tested, tfile)
+    const disk = if bundled {
+        if !is_bundled_std(normal, nfile) || !is_bundled_std(tested, tfile)
+            || (nfile as usize) >= normal.paths.len() || (tfile as usize) >= tested.paths.len() {
+            return Err("the file has no disk path".to_string())
+        }
+        const shown = normal.paths[nfile as usize].clone()
+        if shown.as_str() != tested.paths[tfile as usize].as_str() || !shown.as_str().starts_with("std/") {
+            return Err("the file has no disk path".to_string())
+        }
+        path.join(std_dir().as_str(), shown.as_str()[4..shown.len()])
+    } else if (nfile as usize) >= normal.disk.len() || (tfile as usize) >= tested.disk.len() {
+        return Err("the file has no disk path".to_string())
+    } else {
+        normal.disk[nfile as usize].clone()
+    }
     const raw = match fs.read_to_string(disk.as_str()) {
         Ok(t) => t,
         Err(e) => return Err("cannot read `{disk}`: {e}".to_string()),

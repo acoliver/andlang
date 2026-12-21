@@ -330,3 +330,269 @@ fn package_preview_usage_errors_write_nothing() {
     }
     assert_eq!(&snapshot(&root), &before, "usage errors edited the package");
 }
+
+/// The package that loads the standard library for the std preview
+/// tests: it imports `std.env` (a bundled module) and uses `List`,
+/// so every bundled prelude file and `env` are loaded by both
+/// checks. `std.fs` and `std.path` are not imported, and `std/arena`
+/// is never loaded by any current compiler.
+const STD_PROBE: &str = "import std.env\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    println(\"{xs.len()} {env.target_os().len()}\")\n}\n";
+
+fn std_package(dir: &Path) -> PathBuf {
+    let root = dir.join("std-probe");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "andlang.toml",
+        "[package]\nname = \"std_probe\"\nversion = \"1.0.0\"\nedition = \"2027\"\n",
+    );
+    write(&root, "src/main.and", STD_PROBE);
+    root
+}
+
+fn fmt_std(root: &Path, rel: &str) -> Output {
+    run(&["fmt", "--to-angle", root.to_str().unwrap(), rel])
+}
+
+#[test]
+fn std_prelude_converts_from_package_marks() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-std-prelude");
+    let root = std_package(&dir);
+    let before = snapshot(&root);
+    let out = fmt_std(&root, "std/prelude.and");
+    assert!(out.status.success(), "prelude preview failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let converted = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        converted.contains("pub enum Option<T> { None, Some(T) }"),
+        "prelude enum not converted:\n{converted}"
+    );
+    assert!(
+        converted.contains("pub enum Result<T, E> { Ok(T), Err(E) }"),
+        "prelude Result not converted:\n{converted}"
+    );
+    assert!(converted.contains("impl<T> Option<T>"), "prelude impl not converted:\n{converted}");
+    assert!(!converted.contains("pub enum Option[T]"), "prelude left in [] notation:\n{converted}");
+    assert_untouched(&root, &before);
+}
+
+#[test]
+fn std_imported_module_converts_from_package_marks() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-std-env");
+    let root = std_package(&dir);
+    let before = snapshot(&root);
+    let out = fmt_std(&root, "std/env.and");
+    assert!(out.status.success(), "env preview failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let converted = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(converted.contains("pub fn args() -> List<String>"), "env args not converted:\n{converted}");
+    assert!(!converted.contains("List[String]"), "env left in [] notation:\n{converted}");
+    assert_untouched(&root, &before);
+}
+
+#[test]
+fn std_bundled_list_converts_generic_calls() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-std-list");
+    let root = std_package(&dir);
+    let before = snapshot(&root);
+    let out = fmt_std(&root, "std/list.and");
+    assert!(out.status.success(), "list preview failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let converted = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(converted.contains("pub struct List<T>"), "list struct not converted:\n{converted}");
+    assert!(converted.contains("std.mem.alloc<T>(n)"), "list generic call not converted:\n{converted}");
+    assert!(converted.contains("std.ptr.null<T>()"), "list null call not converted:\n{converted}");
+    // Comments name `List[T]` in prose; only code sites convert.
+    assert!(
+        !converted.contains("pub struct List[T]") && !converted.contains("fn new() -> List[T]"),
+        "list left in [] notation:\n{converted}"
+    );
+    assert_untouched(&root, &before);
+}
+
+#[test]
+fn std_preview_refuses_unloaded_and_lookalike_names() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-std-refusals");
+    let root = std_package(&dir);
+    let before = snapshot(&root);
+    for rel in [
+        "std/fs.and",       // not imported by this package
+        "std/arena.and",    // seed-only compat file, never loaded
+        "std/nope.and",     // no such std file
+        "std/sub/env.and",  // nested path, not a std identity
+        "std/env.rs",       // wrong extension
+        "std/prelude.and ", // trailing space
+        "std//prelude.and", // double slash
+        "src/../std/prelude.and",
+    ] {
+        let out = fmt_std(&root, rel);
+        assert!(
+            !out.status.success(),
+            "std preview accepted {rel}:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "std preview printed stdout for {rel}:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(!out.stderr.is_empty(), "std preview gave no diagnostic for {rel}");
+    }
+    assert_eq!(&snapshot(&root), &before, "std refusals edited the package");
+}
+
+/// A package that imports every bundled `std.*` module, so all 13 real
+/// std files the loader can load are previewable: the eight bundled
+/// prelude files plus the five imported modules. `std/arena.and` is
+/// not one of them; no current compiler loads it. Its caller stays
+/// bracket syntax, so its checks load the checked-in std at v0.1.
+const STD_ALL_PROBE: &str = "import std.env\nimport std.fs\nimport std.io\nimport std.path\nimport std.process\nimport std.process.{Command}\n\nfn main() {\n    const joined = path.join(\"a\", \"b\")\n    const ext = path.extension(\"a.txt\").unwrap_or(\"none\")\n    println(\"{joined} {ext} {env.target_os()} {process.id()} {io.stdout().flush().is_ok()}\")\n    const _ = fs.exists(\"no-such\").unwrap_or(false)\n    const _ = Command.new(\"echo\").arg(\"x\").status().is_ok()\n}\n";
+
+fn std_all_package(dir: &Path) -> PathBuf {
+    let root = dir.join("std-all-probe");
+    let _ = std::fs::remove_dir_all(&root);
+    write(
+        &root,
+        "andlang.toml",
+        "[package]\nname = \"std_all_probe\"\nversion = \"1.0.0\"\nedition = \"2027\"\n",
+    );
+    write(&root, "src/main.and", STD_ALL_PROBE);
+    root
+}
+
+fn fmt_std_with_std_dir(root: &Path, rel: &str, std_dir: &Path) -> Output {
+    Command::new(compiler())
+        .current_dir(fixtures::root())
+        .args(["fmt", "--to-angle", root.to_str().unwrap(), rel])
+        .env("ANDLANG_STD_DIR", std_dir)
+        .output()
+        .unwrap()
+}
+
+fn check_package_with_std(root: &Path, std_dir: &Path) -> Output {
+    Command::new(compiler())
+        .current_dir(fixtures::root())
+        .args(["check", "--error-format=short"])
+        .arg(root)
+        .env("ANDLANG_STD_DIR", std_dir)
+        .output()
+        .unwrap()
+}
+
+fn check_package(root: &Path) -> Output {
+    Command::new(compiler())
+        .current_dir(fixtures::root())
+        .args(["check", "--error-format=short"])
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+/// The checked-in std, at the repo root after the Gate 7 move
+/// (`std/`), or `stage0/std` today.
+fn checked_in_std() -> PathBuf {
+    let root = fixtures::root();
+    if root.join("std").is_dir() {
+        root.join("std")
+    } else {
+        root.join("stage0/std")
+    }
+}
+
+/// All 13 real std files the loader loads, in `STD_FILES` order plus
+/// the imported `std.*` modules. No `arena.and`: nothing loads it.
+const ALL_STD_FILES: [&str; 13] = [
+    "prelude.and",
+    "primitives.and",
+    "tuple_cmp.and",
+    "tuple_clone_fmt_hash.and",
+    "list.and",
+    "map.and",
+    "arena_id.and",
+    "ffi.and",
+    "env.and",
+    "fs.and",
+    "io.and",
+    "path.and",
+    "process.and",
+];
+
+#[test]
+fn std_preview_refuses_an_already_angle_marked_std() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-std-already-angle");
+    let root = std_all_package(&dir);
+    let before = snapshot(&root);
+    let checked_in = checked_in_std();
+
+    // Build a real angle std: preview every loaded std file from the
+    // bracket std, and save each successful preview's stdout. This
+    // uses the default std (no marker), so the previews convert from
+    // the checked-in bracket sources.
+    let angle_std = dir.join("angle-std");
+    let _ = std::fs::remove_dir_all(&angle_std);
+    std::fs::create_dir_all(&angle_std).unwrap();
+    for file in ALL_STD_FILES {
+        let out = fmt_std(&root, &format!("std/{file}"));
+        assert!(
+            out.status.success(),
+            "preview of std/{file} failed while building the angle std:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !out.stdout.is_empty(),
+            "preview of std/{file} printed no converted source while building the angle std"
+        );
+        assert!(
+            std::fs::write(angle_std.join(file), &out.stdout).is_ok(),
+            "could not save the converted std/{file}"
+        );
+    }
+    // The previews themselves wrote nothing into the caller package.
+    assert_eq!(&snapshot(&root), &before, "building the angle std edited the package");
+
+    // Mark the converted std v0.2. Only now is the refusal a property
+    // of a genuinely angle std, not of bracket sources parsed as v0.2.
+    std::fs::write(angle_std.join("language-version"), "v0.2\n").unwrap();
+
+    // Prove the converted library actually works: a bracket caller
+    // checks against it through ANDLANG_STD_DIR.
+    let out = check_package_with_std(&root, &angle_std);
+    assert!(
+        out.status.success(),
+        "bracket caller did not check against the converted v0.2 std:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "check against the converted v0.2 std wrote stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Now previewing an already-v0.2 file must refuse, specifically
+    // because it is already v0.2, with empty stdout.
+    for rel in ["std/prelude.and", "std/list.and", "std/env.and"] {
+        let out = fmt_std_with_std_dir(&root, rel, &angle_std);
+        assert!(
+            !out.status.success(),
+            "std preview accepted {rel} under a v0.2 marker:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "std preview printed stdout for {rel} under a v0.2 marker:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("already uses language-version v0.2"),
+            "std preview for {rel} did not refuse because the source is already v0.2:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(&snapshot(&root), &before, "v0.2-marker refusals edited the package");
+    assert!(!checked_in.join("language-version").exists(), "the checked-in std gained a marker");
+    // The caller itself is untouched and still checks at the default
+    // bracket std, so the marker never leaked into the caller.
+    let out = check_package(&root);
+    assert!(
+        out.status.success(),
+        "caller no longer checks at the default std:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
