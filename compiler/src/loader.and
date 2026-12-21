@@ -154,7 +154,7 @@ fn render_syntax_diag(format: Format, shown: str, body: str, d: Diag, mut fixes:
     rendered(format, shown, body, d.code.as_str(), d.start, d.end, d.message.as_str(), d.help, fix_extra(d.fix))
 }
 
-fn std_dir() -> String {
+pkg fn std_dir() -> String {
     if env.get("ANDLANG_STD_DIR") is Some(d) { d } else { "stage0/std".to_string() }
 }
 
