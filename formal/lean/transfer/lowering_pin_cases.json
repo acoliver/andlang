@@ -1024,5 +1024,48 @@
   "scoped_s5b_f_owned_part_used_after_move": {
     "source_error": "error[E0505]: use of moved value `s`",
     "rejection_diagnostic": "ownership: rejected at PC 27 (function 1)"
+  },
+  "calls_ca_index_then_literal": {
+    "graph_contains": [
+      "CallGraph.ReturnView",
+      "CallGraph.BindView",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt",
+      "Syntax.Via",
+      "CallGraph.Borrow"
+    ],
+    "interpreter_stdout": "yes\n"
+  },
+  "calls_ca_effect_before_index": {
+    "graph_contains": [
+      "CallGraph.ReturnView",
+      "CallGraph.BindView",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt",
+      "Syntax.Via",
+      "CallGraph.Borrow"
+    ],
+    "interpreter_stdout": "yes\n"
+  },
+  "calls_ca_slice_of_element_live": {
+    "graph_contains": [
+      "CallGraph.ReturnView",
+      "CallGraph.BindView",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt",
+      "Syntax.Via"
+    ],
+    "interpreter_stdout": "73\n"
+  },
+  "calls_ca_local_index_other_list_taken": {
+    "graph_contains": [
+      "CallGraph.ReturnView",
+      "CallGraph.BindView",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt",
+      "Syntax.Via",
+      "CallGraph.Borrow"
+    ],
+    "interpreter_stdout": "no\n"
   }
 }
