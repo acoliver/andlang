@@ -15,6 +15,7 @@ import self.body.{Body}
 import self.ir.{Expr, CallArg}
 import self.types.{Ty}
 import self.core_place.{place_in}
+import self.core_fn.{borrowed_by_address}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Descriptor, Mode, Passing, Tree}
 import self.og_types.{shape, signature}
@@ -22,8 +23,8 @@ import self.og_views_ok.{selectorb, origin_indices, paths_of}
 import self.og_facts.{clone_access, clone_path, get_fields_ty}
 import self.oc_mir.{Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add}
-import self.oc_view.{shared_grant}
-import self.oc_args.{Pend, viewed}
+import self.oc_view.{shared_grant, names}
+import self.oc_args.{Pend, viewed, pure, static_text, literal_arg}
 
 /// Records `const` copy binding `u` of `part` when `part` is a part of a
 /// parameter passed shared, reached through that parameter's grant.
@@ -133,16 +134,16 @@ pub fn ended_view(mut cx: Cx, take rv: Rv) -> Result[(), String] {
     if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
 }
 
-/// Whether argument `a`, the `k`th of a call of `f` whose value has type
-/// `result`, is a copy-type place a `ref` result of the call may view.
-/// The lowering lends such an argument as a copy in a temporary, but the
-/// call receives the place's address: a view the call returns is of the
-/// place, which a later argument or the caller can change or free, not
-/// of the temporary. Only an array is lent in place (oc_args.lent_place).
-pub fn copied_origin(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: CallArg, result: Ty) -> bool {
-    if !(result is .Ref(_)) {
-        return false
-    }
+/// Whether argument `a`, the `k`th of a call of `f`, is a copy-type place
+/// the call receives by address, by the compiler's own rule
+/// (core_fn.borrowed_by_address: every borrowed parameter of a function
+/// whose result may borrow). The call reads the place itself: a later
+/// argument that moves or frees its owner would leave the call reading
+/// freed storage, which both checkers allow (#217). An array or a
+/// non-copy place is lent in place already (oc_args.lent_place), and a
+/// view (`str`, a slice, a `ref`, a pointer or a function) through what
+/// it views, by the lowering's view rules.
+pub fn by_address(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: CallArg) -> bool {
     const y = match a {
         .Borrow(e) => viewed(b, e),
         _ => return false,
@@ -151,18 +152,34 @@ pub fn copied_origin(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: C
     if place_in(b, y) is None || !g.ir_is_copy(src, x.ty) || x.ty is .Array(_) {
         return false
     }
-    // A view (`str`, a slice, a `ref`, a pointer or a function) is lent
-    // through what it views, by the lowering's view rules, not copied.
-    if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) || x.ty is .Ptr(_) || x.ty is .Fn(_) {
+    if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) || x.ty is .Ptr(_) || x.ty is .Fn(_) || shape(g, src, x.ty) is Err(_) {
         return false
     }
-    // A `ref T` points at a `T`: storage of a type with no `T` in it, a
-    // `usize` index lent beside a list, is never what it views.
+    ref p = g.sigs[f].params[k]
+    borrowed_by_address(p.mode, p.ty, g.holds_ref(g.sigs[f].ret))
+}
+
+/// Whether the result of that call, of type `result`, may view such an
+/// argument after the call. A `ref T` points at a `T`: storage of a type
+/// with no `T` in it, a `usize` index lent beside a list, is never what
+/// it views, and neither is an argument that is no origin of the result.
+/// Any other borrowing result is assumed to view it. Such an argument is
+/// lent where it is, and the result borrows from it. One the result
+/// cannot view is still copied, so the result does not depend on it
+/// (`exposed` refuses the calls where that is not enough).
+pub fn viewable(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: CallArg, result: Ty) -> bool {
+    if !by_address(g, src, b, f, k, a) {
+        return false
+    }
     const target = match result {
         .Ref(r) => g.tables.refs[r as usize].0,
+        _ => return true,
+    }
+    const ty = match a {
+        .Borrow(e) => b.exprs.get(viewed(b, e)).ty,
         _ => return false,
     }
-    if !may_hold(g, x.ty, target, 0) {
+    if !may_hold(g, ty, target, 0) {
         return false
     }
     match signature(g, src, f) {
@@ -172,6 +189,88 @@ pub fn copied_origin(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: C
         },
         Err(_) => true,
     }
+}
+
+/// Whether the call of `f` reads through its address (`by_address`) a
+/// copy place that its result cannot view (`viewable`), so that the
+/// argument is a copy and nothing keeps the place borrowed, while another
+/// argument may move, free or change that place before the call reads
+/// it. Such a call is refused: holding the place until the call ends
+/// needs a returned view bound over open argument holds (not yet).
+pub fn exposed(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, args: [CallArg]) -> bool {
+    for k in 0..args.len() {
+        if args[k] is .Borrow(e) {
+            if by_address(g, src, b, f, k, args[k]) && !viewable(g, src, b, f, k, args[k], result) && !settled(g, src, b, cx, e) {
+                for j in 0..args.len() {
+                    if j != k && !harmless(g, src, b, args[j], j < k) {
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether nothing can move, free or change copy place `e` while this
+/// function runs: a part of a parameter lent shared; a field path of a
+/// binding that stands for such a part (a loop variable over a slice
+/// parameter); or a field path of a copy-type local with storage of its
+/// own, which owns nothing and is never moved from. A binding that
+/// stands for a part of a local (a loop variable over a local list) is
+/// not: it points into that local's storage.
+fn settled(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    const p = place_in(b, viewed(b, e)).unwrap()
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    if shared_grant(g, b, cx, u) {
+        return true
+    }
+    for r in p.path {
+        if !(r is .Field(_)) {
+            return false
+        }
+    }
+    if cx.aliases[u] is Some(alias) {
+        if alias.0 is .Via(n, _) {
+            return held_of(n) is None && shared_grant(g, b, cx, n)
+        }
+        return false
+    }
+    ref l = b.locals[u]
+    !(l.kind is .Ref(_) || l.ty is .Ref(_) || l.ty is .Ptr(_)) && g.ir_is_copy(src, l.ty)
+}
+
+/// Whether argument `a` of a call gives neither its evaluation nor the
+/// callee a way to move, free or change another argument's place: one
+/// evaluated `earlier` than that place and passed shared or as a copy, or
+/// a later one that only reads (a literal, pure arithmetic, a named
+/// view, a place whose indices are pure).
+fn harmless(g: Globals, src: Sources, b: Body, a: CallArg, earlier: bool) -> bool {
+    match a {
+        .Borrow(e) => earlier || static_text(b, e) || literal_arg(b, e) || pure(g, src, b, e) || names(b, e) is Some(_) || reads_place(g, src, b, e),
+        .Take(e) => g.ir_is_copy(src, b.exprs.get(e).ty) && (earlier || literal_arg(b, e) || pure(g, src, b, e) || reads_place(g, src, b, e)),
+        _ => false,
+    }
+}
+
+/// Whether evaluating `e` only reads a place: no index of it is computed
+/// by anything but pure arithmetic.
+fn reads_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    const p = match place_in(b, viewed(b, e)) {
+        Some(p) => p,
+        None => return false,
+    }
+    for r in p.path {
+        if r is .Index(x, _) {
+            if !pure(g, src, b, x) {
+                return false
+            }
+        }
+    }
+    true
 }
 
 /// Whether a value of type `t` may contain a `target`: `t` is one, or a

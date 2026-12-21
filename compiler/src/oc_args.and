@@ -32,7 +32,7 @@ import self.oc_static.{static_read}
 import self.og_scoped.{str_scoped}
 import self.oc_fixlocal.{fixed_input}
 import self.oc_fixed.{fixed_lent, fixed_arg}
-import self.oc_lent.{lent_copy, copied_origin}
+import self.oc_lent.{lent_copy, viewable, exposed}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -100,6 +100,11 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
     const predicate = match consumer {
         .Function(f, .Bool) => text_predicate(g, src, b, cx, f as usize, args[..]),
         _ => false,
+    }
+    if consumer is .Function(f, result) {
+        if exposed(g, src, b, cx, f as usize, result, args[..]) {
+            return Err("oc: a copy place a call reads by address while another argument may change it (not yet)".to_string())
+        }
     }
     const deferred = method && fixed_receiver(args[..])
     var pend = List[Pend].new()
@@ -762,11 +767,11 @@ pub fn place_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, mut p
 
 /// Argument `a` for the next parameter of function `f`, whose call has
 /// type `result`, when that parameter is passed in a way of its own:
-/// a copy place the call's `ref` result may view (lent where it is: the
-/// call receives its address), a fixed scoped value, a scoped struct, a
+/// a copy place the call's result may view (lent where it is: the call
+/// receives its address), a fixed scoped value, a scoped struct, a
 /// `ref` or a box. None when it is an ordinary operand.
 fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result: Ty, a: CallArg, mut ps: List[(Passing, Tree[()])], mut pend: List[Pend]) -> Result[Pend?, String] {
-    if copied_origin(g, src, b, f as usize, pend.len(), a, result) && a is .Borrow(e) {
+    if viewable(g, src, b, f as usize, pend.len(), a, result) && a is .Borrow(e) {
         return Ok(Some(place_lent(g, src, b, mut cx, place_in(b, viewed(b, e)).unwrap(), mut ps, mut pend)?))
     }
     ref formal = g.sigs[f as usize].params[pend.len()]

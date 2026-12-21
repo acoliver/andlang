@@ -183,3 +183,62 @@ fn copy_args_viewed_in_place_shapes() {
         ("cv_local_field_owner_moved", "struct B { n: i64, s: String }\nfn eat(take b: B) -> usize { b.s.len() }\nfn pick(x: i64, n: usize) -> ref i64 { x }\nfn main() {\n    const b = B { n: 42, s: \"hello\".to_string() }\n    println(\"{pick(b.n, eat(take b))}\")\n}\n", IllegalHole, "main"),
     ]);
 }
+
+/// A function whose result may borrow receives every borrowed argument by
+/// address, so the call itself reads a copy-type argument's place. A later
+/// argument that frees the place's owner leaves the call reading freed
+/// storage: an index read from a list that the next argument takes, and a
+/// slice of a copy struct element whose list the next argument takes. Both
+/// checkers accept each one and the compiled run differs from the
+/// interpreter (#217, #246).
+#[test]
+fn copy_args_read_by_address() {
+    pins(&[
+        ("ca_index_owner_taken", "fn at(v: List[String], k: usize, n: i64) -> ref String { v[k] }\nfn gone(take keys: List[usize]) -> i64 { 0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var keys = List[usize].new()\n    keys.push(0)\n    println(\"{at(v,keys[0],gone(take keys))}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("ca_index_owner_taken_branch", "fn at(v: List[String], k: usize, n: i64) -> ref String { if k == 0 { v[0] } else { v[1] } }\nfn gone(take keys: List[usize]) -> i64 { 0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var keys = List[usize].new()\n    keys.push(0)\n    println(\"{at(v,keys[0],gone(take keys))}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("ca_slice_of_element_owner_taken", "copy struct A { data: [i64; 2] }\nfn get(a: A, take v: List[A]) -> [i64] { a.data[..] }\nfn use(s: [i64]) -> i64 { s[0] }\nfn main() {\n    var v = List[A].new()\n    v.push(A { data: [73, 5] })\n    println(\"{use(get(v[0], take v))}\")\n}\n", IllegalHole, "main"),
+    ]);
+}
+
+/// The same hole when the callee itself frees the owner before it reads
+/// the argument through its address, or the owner is taken by the same
+/// call. Both checkers accept each one and the compiled run differs from
+/// the interpreter (#217, #246).
+#[test]
+fn copy_args_read_by_address_callee() {
+    pins(&[
+        ("ca_callee_frees_index_owner", "fn eat(take keys: List[usize]) -> i64 { 0 }\nfn at(v: List[String], k: usize, take keys: List[usize]) -> ref String {\n    const n = eat(take keys)\n    v[k]\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var keys = List[usize].new()\n    keys.push(0)\n    println(\"{at(v, keys[0], take keys)}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("ca_callee_frees_field_owner", "copy struct K { i: usize, pad: usize }\nfn eat(take ks: List[K]) -> i64 { 0 }\nfn at(v: List[String], k: usize, take ks: List[K]) -> ref String {\n    const n = eat(take ks)\n    v[k]\n}\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var ks = List[K].new()\n    ks.push(K { i: 0, pad: 7 })\n    println(\"{at(v, ks[0].i, take ks)}\")\n}\n", IllegalUnbuiltHole, "main"),
+        ("ca_field_owner_taken_same_call", "struct K { i: usize, s: String }\nfn at(v: List[String], k: usize, take b: K) -> ref String { v[k] }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    const b = K { i: 0, s: String.new() }\n    println(\"{at(v, b.i, take b)}\")\n}\n", IllegalUnbuiltHole, "main"),
+    ]);
+}
+
+/// The same calls with nothing freed between the argument and the call.
+#[test]
+fn copy_args_read_by_address_legal() {
+    pins(&[
+        ("ca_index_then_literal", "fn at(v: List[String], k: usize, n: usize) -> ref String { v[k] }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    var keys = List[usize].new()\n    keys.push(0)\n    const n = keys.len()\n    println(\"{at(v, keys[0], n)}\")\n}\n", Legal, "main"),
+        ("ca_effect_before_index", "fn at(v: List[String], n: i64, k: usize) -> ref String { v[k] }\nfn count(xs: List[usize]) -> i64 { 0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    var keys = List[usize].new()\n    keys.push(0)\n    println(\"{at(v, count(keys), keys[0])}\")\n}\n", Legal, "main"),
+        ("ca_slice_of_element_live", "copy struct A { data: [i64; 2] }\nfn get(a: A) -> [i64] { a.data[..] }\nfn use(s: [i64]) -> i64 { s[0] }\nfn main() {\n    var v = List[A].new()\n    v.push(A { data: [73, 5] })\n    println(\"{use(get(v[0]))}\")\n}\n", Legal, "main"),
+    ]);
+}
+
+/// A copy-type local owns no storage a later argument could free.
+#[test]
+fn copy_args_read_by_address_local() {
+    pins(&[
+        ("ca_local_index_other_list_taken", "fn at(v: List[String], k: usize, take keys: List[usize]) -> ref String { v[k] }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var keys = List[usize].new()\n    keys.push(0)\n    const k: usize = 1\n    println(\"{at(v, k, take keys)}\")\n}\n", Legal, "main"),
+    ]);
+}
+
+/// A loop variable over a local list points into the list. Read by
+/// address while a later argument regrows or takes the list, it is read
+/// from freed storage. Both checkers accept each one and the compiled run
+/// differs from the interpreter (#217, #246).
+#[test]
+fn copy_args_read_by_address_loop_var() {
+    pins(&[
+        ("ca_loop_var_list_regrown", "fn at(v: List[String], k: usize, n: i64) -> ref String { v[k] }\nfn wipe(mut ks: List[usize]) -> i64 { ks.clear()\n    for j in 0..512 { ks.push(1) }\n    0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var ks = List[usize].new()\n    ks.push(0)\n    for k in ks {\n        println(\"{at(v, k, wipe(mut ks))}\")\n        break\n    }\n}\n", IllegalUnbuiltHole, "main"),
+        ("ca_loop_var_list_taken", "fn at(v: List[String], k: usize, n: i64) -> ref String { v[k] }\nfn gone(take ks: List[usize]) -> i64 { 0 }\nfn main() {\n    var v = List[String].new()\n    v.push(\"yes\".to_string())\n    v.push(\"no\".to_string())\n    var ks = List[usize].new()\n    ks.push(0)\n    for k in ks {\n        println(\"{at(v, k, gone(take ks))}\")\n        break\n    }\n}\n", IllegalUnbuiltHole, "main"),
+    ]);
+}
