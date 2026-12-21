@@ -78,18 +78,17 @@ impl Parser {
             path.push(self.ident("a type name")?)
         }
         const s = join(path[0].span, path[path.len() - 1].span)
-        if self.at_punct("[") && !self.at_nl() {
+        if self.at_generic_open() && !self.at_nl() {
             return self.type_args(take path, s)
         }
         Some(self.add_type(TypeExpr.Path(path, s)))
     }
 
-    /// `[T, Item = U]` after a type name.
+    /// Generic arguments after a type name, in either notation.
     fn type_args(mut self, take path: List[Ident], s: Span) -> Id[TypeExpr]? {
-        self.attach()
-        self.skip()
+        self.open_generic()
         var args = List[Id[TypeExpr]].new()
-        while !self.at_punct("]") {
+        while !self.at_generic_close() {
             const tk = self.tok()
             if tk.kind is .Int(..) {
                 // `Simd[f32, 8]`: const generics are full-profile ([gen.const]).
@@ -104,11 +103,12 @@ impl Parser {
             } else {
                 args.push(self.type_expr()?)
             }
-            if !self.eat_punct(",") && !self.at_punct("]") {
-                return self.unexpected("`,` or `]`")
+            if !self.eat_punct(",") && !self.at_generic_close() {
+                const closer = if self.ast.angle { "`>`" } else { "`]`" }
+                return self.unexpected("`,` or {closer}".as_str())
             }
         }
-        const close = self.bump()
+        const close = self.close_generic()?
         if args.is_empty() {
             self.error("E0203", join(s, close), "expected at least one type argument")
             return None
@@ -456,14 +456,19 @@ impl Parser {
         }
         self.attach()
         self.skip() // (
+        self.delim_open()
         var fields = List[FieldPat].new()
         var rest = false
         const saved = self.no_struct
         self.no_struct = false
         const ok = self.variant_fields(mut fields, mut rest)
         self.no_struct = saved
-        ok?
+        if ok.is_none() {
+            self.delim_close()
+            return None
+        }
         const close = self.bump()
+        self.delim_close()
         Some(self.add_pat(Pat.Variant(path, dot, name, Some(fields), rest, join(start, close))))
     }
 
@@ -500,14 +505,19 @@ impl Parser {
     /// `Path { field, field: pattern, .. }`
     fn struct_pat(mut self, take path: List[Ident], start: Span) -> Id[Pat]? {
         self.skip() // {
+        self.delim_open()
         var fields = List[FieldPat].new()
         var rest = false
         const saved = self.no_struct
         self.no_struct = false
         const ok = self.struct_pat_fields(mut fields, mut rest)
         self.no_struct = saved
-        ok?
+        if ok.is_none() {
+            self.delim_close()
+            return None
+        }
         const close = self.bump()
+        self.delim_close()
         Some(self.add_pat(Pat.Struct(path, fields, rest, join(start, close))))
     }
 

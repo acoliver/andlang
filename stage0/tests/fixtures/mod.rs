@@ -50,6 +50,10 @@ pub struct Headers {
     pub since: Option<String>,
     /// The last milestone whose behaviour the fixture tests.
     pub until: Option<String>,
+    /// `// language-version:` beside `since`: the notation a fixture is
+    /// written in (`v0.1` `[]` or `v0.2` `<>`), forwarded to the compiler.
+    /// It does not affect eligibility, which `since`/`until` alone decide.
+    pub language_version: Option<String>,
     pub stdout: Option<Vec<u8>>,
     pub stderr: Option<Vec<u8>>,
     pub stderr_contains: Vec<String>,
@@ -139,6 +143,7 @@ pub fn headers(path: &Path) -> Result<Headers, String> {
             "spec" => h.spec = value.split(',').map(|s| s.trim().to_string()).collect(),
             "since" => h.since = Some(value.trim().to_string()),
             "until" => h.until = Some(value.trim().to_string()),
+            "language-version" => h.language_version = Some(value.trim().to_string()),
             "profile" => {}
             "stdout" => h.stdout = Some(unescape(value)),
             "stdout-file" => {
@@ -221,8 +226,13 @@ pub fn check_diagnostics(
     expect_exit: i32,
 ) -> Result<(), String> {
     let command = if h.test_command { "test" } else { "check" };
-    let out =
-        compiler.args([command, "--error-format=short", &rel(path)]).output().map_err(|e| e.to_string())?;
+    let out = compiler
+        .arg(command)
+        .arg("--error-format=short")
+        .args(language_version_arg(h))
+        .arg(rel(path))
+        .output()
+        .map_err(|e| e.to_string())?;
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let got = diagnostics(&stderr);
     let mut problems = Vec::new();
@@ -266,11 +276,43 @@ pub fn observe(compiler: Command, command: &str, path: &Path, h: &Headers) -> Re
     start(compiler, command, path, h)?.wait_with_output().map_err(|e| e.to_string())
 }
 
+/// The `--language-version` argument for a fixture, if it declares one:
+/// nothing for untagged fixtures.
+fn language_version_arg(h: &Headers) -> Vec<String> {
+    h.language_version.as_ref().map(|v| vec![format!("--language-version={v}")]).unwrap_or_default()
+}
+
+/// Whether `path` is written in v0.2: its own `// language-version:`
+/// header, else the nearest enclosing `andlang.toml`'s
+/// `language-version` (a package's version, as the compiler reads it).
+/// The other harness reads `language_version` directly and needs no
+/// fallback: fmt fixtures are plain files whose header is their only
+/// source of version, but a corpus file may sit in a package.
+pub fn is_v02(path: &Path) -> bool {
+    if headers(path).is_ok_and(|h| h.language_version.as_deref() == Some("v0.2")) {
+        return true;
+    }
+    let mut dir = path.parent().map(Path::to_path_buf);
+    while let Some(d) = dir.take() {
+        let manifest = d.join("andlang.toml");
+        if manifest.is_file() {
+            return std::fs::read_to_string(&manifest)
+                .is_ok_and(|t| t.lines().any(|l| l.trim() == r#"language-version = "v0.2""#));
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    false
+}
+
 /// Starts `compiler COMMAND FILE -- ARGS` on a run fixture and gives it
 /// its stdin.
 fn start(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Child, String> {
     let mut child = compiler
-        .args([command, "--error-format=short", &rel(path), "--"])
+        .arg(command)
+        .arg("--error-format=short")
+        .args(language_version_arg(h))
+        .arg(rel(path))
+        .arg("--")
         .env_remove("ANDLANG_BACKTRACE")
         .args(&h.args)
         .stdin(Stdio::piped())

@@ -1,0 +1,453 @@
+// The checked v0.1-to-v0.2 rewrite preview: `andlang fmt --to-angle FILE`
+// prints the file with generic brackets `[]` rewritten as `<>`, and
+// changes nothing on disk. The file is loaded and checked as v0.1 in
+// both configurations the preview can see: normal, and test mode,
+// where `@test` functions and `cfg(test)` items are compiled in. A
+// generic call only test mode checks is still a generic call, so the
+// checker marks are the union of the two checks, and a file that
+// checks in only one configuration is refused rather than converted
+// partially. Every bracket the rewrite turns is one the parser or
+// the checker recognized as generic: declaration and type lists come
+// from the parser's `generic_opens` marks, expression lists from the
+// checker's `generic_uses` (the end of each base the checker resolved
+// as generic arguments), including bases inside string interpolations,
+// which the parser lexes separately and the checker still marks.
+// Indexing, slicing, array literals and `[T]` types keep their
+// brackets. The converted text is then run through `format_version`
+// as v0.2, so a conversion that would not parse in the new notation
+// is refused instead of printed.
+//
+// A converted `<` can also re-read a comparison as generic arguments
+// under v0.2, where `<` after a name opens a generic list: a v0.1
+// `f(a < b, c > (d))` would come out as the generic call `a<b, c>(d)`.
+// So before anything is printed, the converted text is parsed as v0.2
+// and the generic opens it records must be exactly the intended
+// rewrite sites, at the same byte positions; a mismatch, or a parse
+// failure, refuses the conversion with the repair instead of printing
+// text whose meaning changed.
+
+import std.fs
+import self.lexer.{lex}
+import self.parser.{parse_version, punct_of}
+import self.token.{Diag, Token}
+import self.driver.{parse_options}
+import self.check_main.{program_sources, owned, warned_unported}
+import self.globals.{new_globals}
+import self.body.{Body}
+import self.fmt.{format_version}
+
+/// Runs `andlang fmt --to-angle FILE`: exactly one standalone `.and`
+/// file, no other flag. Prints the converted file to stdout; the status
+/// is 1 if the file does not check as v0.1 or cannot be converted, and
+/// 2 for a usage or I/O error.
+pub fn to_angle_command(args: [String]) -> i32 {
+    if args.len() != 1 || args[0].as_str().starts_with("-") || !args[0].as_str().ends_with(".and") {
+        eprintln("usage: andlang fmt --to-angle FILE")
+        return 2
+    }
+    const path = args[0].clone()
+    const text = match fs.read_to_string(path.as_str()) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln("error[E0003]: {path}: {e}")
+            return 2
+        },
+    }
+    // The checks this preview stands on, through the same option parser
+    // as every other command: `check --error-format=short FILE` as
+    // v0.1 (no `--language-version`), in normal mode and in test mode.
+    // Either failure refuses the whole preview: a generic call inside
+    // a `@test` function or a `cfg(test)` item is a generic call, and
+    // a file that checks in only one configuration must not get a
+    // silently partial conversion.
+    const normal = match check_uses(path.as_str(), false) {
+        Ok(u) => u,
+        Err(status) => return status,
+    }
+    const tested = match check_uses(path.as_str(), true) {
+        Ok(u) => u,
+        Err(status) => return status,
+    }
+    var uses = normal
+    for u in tested {
+        uses.push(u)
+    }
+    // The entry file's text, as the loader stored it (without a byte
+    // order mark, whose offsets the parser and checker used).
+    const bom = text.as_str().starts_with("\u{feff}")
+    const source = if bom { text.as_str()[3..text.len()] } else { text.as_str() }
+    preview(path.as_str(), source, uses[..], bom)
+}
+
+/// The checker's `generic_uses` for `path` checked as v0.1, in test
+/// mode (`--test`) or normal mode. The exit status if the check
+/// fails, so a preview never converts a file that does not check in
+/// either configuration.
+fn check_uses(path: str, test: bool) -> Result[List[(u32, usize)], i32] {
+    var argv = List[String].new()
+    argv.push("check".to_string())
+    argv.push("--error-format=short".to_string())
+    if test {
+        argv.push("--test".to_string())
+    }
+    argv.push(path.to_string())
+    const o = match parse_options(argv[..]) {
+        Ok(o) => o,
+        Err(_) => {
+            eprintln("usage: andlang fmt --to-angle FILE")
+            return Err(2)
+        },
+    }
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return Err(status),
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    const status = match owned(mut g, src, mut bodies) {
+        Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
+        Err(status) => status,
+    }
+    if status != 0 {
+        return Err(status)
+    }
+    Ok(g.generic_uses.clone())
+}
+
+fn preview(path: str, source: str, uses: [(u32, usize)], bom: bool) -> i32 {
+    const (converted, intended) = match convert(source, uses) {
+        Ok(c) => c,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return 1
+        },
+    }
+    // The converted text, before formatting, must re-read as v0.2 with
+    // generic lists exactly where the rewrite put them: a `<` that a
+    // comparison leaves behind must not become a generic open, and a
+    // converted `<` must not become a comparison. Refuse before stdout.
+    match verify_v02(converted.as_str(), intended[..]) {
+        Ok(()) => {},
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return 1
+        },
+    }
+    var final_text = String.new()
+    if bom {
+        final_text.push_str("\u{feff}")
+    }
+    final_text.push_str(converted.as_str())
+    match format_version(final_text.as_str(), true) {
+        Ok(out) => {
+            print(out)
+            0
+        },
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            1
+        },
+    }
+}
+
+/// `text` with each generic bracket pair replaced by `<>`, and the
+/// sorted, deduplicated opening positions of every generic list the
+/// rewrite turned. The opening positions are the parser's
+/// `generic_opens` marks plus, for each checker use in file 0, the
+/// `[` after the base's end, found in the token stream that holds it
+/// (the file's, or an interpolation's). The matching `]` is found by
+/// counting bracket tokens in that same stream, so comments, strings
+/// and nested lists cannot confuse the pairing. The edits replace
+/// single bytes, so the converted text has the same length and every
+/// position is preserved.
+fn convert(text: str, uses: [(u32, usize)]) -> Result[(String, List[usize]), String] {
+    const (toks, ldiags) = lex(text)
+    if !ldiags.is_empty() {
+        return Err("it has lexical errors".to_string())
+    }
+    const (toks2, _) = lex(text)
+    const (ast, pdiags) = parse_version(take toks2, false)
+    if has_parse_errors(pdiags[..]) {
+        return Err("it has syntax errors".to_string())
+    }
+    const intended = intended_opens(text, toks[..], ast.marks.generic_opens[..], uses)?
+    const edits = bracket_edits(text, toks[..], intended[..])?
+    Ok((apply_edits(text, edits[..])?, intended))
+}
+
+/// The sorted, deduplicated opening positions of every generic list:
+/// the parser's `generic_opens` marks plus, for each checker use in
+/// file 0, the `[` after the base's end.
+fn intended_opens(text: str, tokens: [Token], marks: [usize], uses: [(u32, usize)]) -> Result[List[usize], String] {
+    var opens = List[usize].new()
+    for at in marks {
+        opens.push(at)
+    }
+    for u in uses {
+        if u.0 == 0 {
+            opens.push(generic_open(text, tokens, u.1)?)
+        }
+    }
+    opens.sort()
+    var intended = List[usize].new()
+    for at in opens {
+        if intended.is_empty() || intended[intended.len() - 1] != at {
+            intended.push(at)
+        }
+    }
+    Ok(intended)
+}
+
+/// One edit per bracket of each intended open, sorted by position.
+fn bracket_edits(text: str, tokens: [Token], intended: [usize]) -> Result[List[(usize, usize, String)], String] {
+    var edits = List[(usize, usize, String)].new()
+    for at in intended {
+        const close = if inside_string(tokens, at) {
+            interp_close(tokens, text, at)?
+        } else {
+            top_close(tokens, at)?
+        }
+        edits.push((at, at + 1, "<".to_string()))
+        edits.push((close.0, close.1, ">".to_string()))
+    }
+    edits.sort()
+    Ok(edits)
+}
+
+/// The `(start, end)` of the `]` matching the `[` at `at`, in the
+/// top-level token stream.
+fn top_close(tokens: [Token], at: usize) -> Result[(usize, usize), String] {
+    const open = match token_at(tokens, at) {
+        Some(i) => i,
+        None => return Err("a generic bracket is not a token".to_string()),
+    }
+    if punct_of(tokens[open]) != "[" {
+        return Err("a generic bracket is not `[`".to_string())
+    }
+    const close = match matching_close(tokens, open) {
+        Some(i) => i,
+        None => return Err("a generic bracket has no matching `]`".to_string()),
+    }
+    Ok((tokens[close].start, tokens[close].end))
+}
+
+/// Applies sorted single-byte edits, refusing overlaps.
+fn apply_edits(text: str, edits: [(usize, usize, String)]) -> Result[String, String] {
+    var out = String.new()
+    var at: usize = 0
+    for e in edits {
+        if e.0 < at || e.1 > text.len() {
+            return Err("generic bracket edits overlap".to_string())
+        }
+        out.push_str(text[at..e.0])
+        out.push_str(e.2.as_str())
+        at = e.1
+    }
+    out.push_str(text[at..text.len()])
+    Ok(out)
+}
+
+/// The opening `[` of the generic list after the base ending at
+/// `from`. A base inside a string interpolation is not a top-level
+/// token, so its bracket is found in the interpolation's own source
+/// (`bracket_in`); anything else uses the next top-level token, and
+/// any other next token means the record does not describe this text,
+/// so the conversion fails closed.
+fn generic_open(text: str, tokens: [Token], from: usize) -> Result[usize, String] {
+    if inside_string(tokens, from) {
+        const (start, _, src) = interp_part(text, tokens, from)?
+        return Ok(start + bracket_in(src.as_str(), from - start)?)
+    }
+    const i = bracket_after(tokens, from)?
+    Ok(tokens[i].start)
+}
+
+/// The opening `[` of the generic list after the base ending at
+/// `from` in an interpolation source `src`, whose tokens are lexed on
+/// their own. A base inside a nested string literal recurses into
+/// its interpolation part, whose span must still match `src`.
+fn bracket_in(src: str, from: usize) -> Result[usize, String] {
+    const (toks, ldiags) = lex(src)
+    if !ldiags.is_empty() {
+        return Err("an interpolation has lexical errors".to_string())
+    }
+    if inside_string(toks[..], from) {
+        const (start, _, inner) = interp_part(src, toks[..], from)?
+        return Ok(start + bracket_in(inner.as_str(), from - start)?)
+    }
+    const i = bracket_after(toks[..], from)?
+    Ok(toks[i].start)
+}
+
+/// The `(start, end)` of the `]` matching the `[` at `open`, which
+/// lies inside a string interpolation: resolved by lexing the
+/// containing interpolation's source, never by scanning string text.
+fn interp_close(tokens: [Token], text: str, open: usize) -> Result[(usize, usize), String] {
+    const (start, _, src) = interp_part(text, tokens, open)?
+    const (s, e) = close_in_src(src.as_str(), open - start)?
+    Ok((start + s, start + e))
+}
+
+/// The `(start, end)` of the `]` matching the `[` at `open` in an
+/// interpolation source `src`, whose tokens are lexed on their own.
+/// A bracket inside a nested string literal recurses into its
+/// interpolation part, whose span must still match `src`.
+fn close_in_src(src: str, open: usize) -> Result[(usize, usize), String] {
+    const (toks, ldiags) = lex(src)
+    if !ldiags.is_empty() {
+        return Err("an interpolation has lexical errors".to_string())
+    }
+    if inside_string(toks[..], open) {
+        const (start, _, inner) = interp_part(src, toks[..], open)?
+        const (s, e) = close_in_src(inner.as_str(), open - start)?
+        return Ok((start + s, start + e))
+    }
+    const i = match token_at(toks[..], open) {
+        Some(i) => i,
+        None => return Err("a generic bracket inside an interpolation is not a token".to_string()),
+    }
+    if punct_of(toks[i]) != "[" {
+        return Err("a generic bracket inside an interpolation is not `[`".to_string())
+    }
+    const close = match matching_close(toks[..], i) {
+        Some(c) => c,
+        None => return Err("a generic bracket inside an interpolation has no matching `]`".to_string()),
+    }
+    Ok((toks[close].start, toks[close].end))
+}
+
+/// The interpolation part of the string token containing byte `at`,
+/// as `(start, end, source)`, with the source verified against
+/// `text`: the part's recorded span must still be the text it claims
+/// to be, or the conversion refuses instead of guessing where the
+/// bracket is. The recorded spans of multi-line strings do not line
+/// up this way, so a generic call in a multi-line interpolation is
+/// refused rather than risked.
+fn interp_part(text: str, tokens: [Token], at: usize) -> Result[(usize, usize, String), String] {
+    for i in 0..tokens.len() {
+        ref t = tokens[i]
+        if t.kind is .Str(_, _) && t.start < at && at < t.end {
+            if t.kind is .Str(_, ps) {
+                for p in ps {
+                    match p {
+                        .Interp(start, end, src, _) if start <= at && at < end => {
+                            if text[start..start + src.len()] != src.as_str() {
+                                return Err("an interpolation position does not match its source".to_string())
+                            }
+                            return Ok((start, end, src.clone()))
+                        },
+                        _ => {},
+                    }
+                }
+            }
+            return Err("a generic bracket inside a string literal is not in an interpolation".to_string())
+        }
+    }
+    Err("a generic bracket inside a string literal has no string token".to_string())
+}
+
+/// Whether byte `at` lies strictly inside a string token: a generic
+/// bracket there is inside an interpolation, not a top-level token.
+fn inside_string(tokens: [Token], at: usize) -> bool {
+    for i in 0..tokens.len() {
+        ref t = tokens[i]
+        if t.kind is .Str(_, _) && t.start < at && at < t.end {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether parsing `converted` as v0.2 opens generic lists exactly at
+/// `intended`, every rewrite site. The edits replaced single bytes, so
+/// a position the v0.1 parse or checker marked as generic must still
+/// be marked there, and no other position may be. The only opens that
+/// can appear or disappear are expression ones: an unparenthesized
+/// comparison whose `>` is followed by `(` is re-read as a generic
+/// call. The comparison itself is untouched by the rewrite, so a
+/// mismatch means the v0.2 reading changes its meaning.
+fn verify_v02(converted: str, intended: [usize]) -> Result[(), String] {
+    const (toks, ldiags) = lex(converted)
+    if !ldiags.is_empty() {
+        return Err("the converted text has lexical errors".to_string())
+    }
+    const (toks2, _) = lex(converted)
+    const (ast, pdiags) = parse_version(take toks2, true)
+    if has_parse_errors(pdiags[..]) {
+        return Err("the converted text does not parse as v0.2; a comparison may be re-read as generic arguments, so parenthesize each comparison (for example `f((a < b), (c > (d)))`) and retry".to_string())
+    }
+    var found = List[usize].new()
+    for at in ast.marks.generic_opens {
+        found.push(at)
+    }
+    found.sort()
+    var found_unique = List[usize].new()
+    for at in found {
+        if found_unique.is_empty() || found_unique[found_unique.len() - 1] != at {
+            found_unique.push(at)
+        }
+    }
+    if found_unique.len() != intended.len() {
+        return Err("the v0.2 parse of the converted text opens generic lists at a different set of positions than the rewrite intended, so a comparison or a generic call would change meaning; parenthesize each comparison (for example `f((a < b), (c > (d)))`) and retry".to_string())
+    }
+    for i in 0..found_unique.len() {
+        if found_unique[i] != intended[i] {
+            return Err("the v0.2 parse of the converted text opens a generic list at a different position than the rewrite intended, so a comparison or a generic call would change meaning; parenthesize each comparison (for example `f((a < b), (c > (d)))`) and retry".to_string())
+        }
+    }
+    Ok(())
+}
+
+fn has_parse_errors(diags: [Diag]) -> bool {
+    for d in diags {
+        if !d.code.as_str().starts_with("W") {
+            return true
+        }
+    }
+    false
+}
+
+/// The token index of the first token starting at or after `from`,
+/// which must be a `[`: the bracket immediately after a base the
+/// checker resolved as generic arguments. Any other next token, or no
+/// token at all, is an error: the checker record does not describe
+/// this text, and the conversion fails closed.
+fn bracket_after(tokens: [Token], from: usize) -> Result[usize, String] {
+    for i in 0..tokens.len() {
+        if tokens[i].start >= from {
+            if punct_of(tokens[i]) == "[" {
+                return Ok(i)
+            }
+            return Err("the next token after a base the checker resolved as generic arguments is not `[`".to_string())
+        }
+    }
+    Err("no token follows a base the checker resolved as generic arguments".to_string())
+}
+
+/// The token whose start is `at`, if any.
+fn token_at(tokens: [Token], at: usize) -> usize? {
+    for i in 0..tokens.len() {
+        if tokens[i].start == at {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// The token index of the `]` matching the `[` at token `open`, counting
+/// bracket tokens only.
+fn matching_close(tokens: [Token], open: usize) -> usize? {
+    var depth: usize = 0
+    for i in open..tokens.len() {
+        const p = punct_of(tokens[i])
+        if p == "[" {
+            depth += 1
+        } else if p == "]" {
+            depth -= 1
+            if depth == 0 {
+                return Some(i)
+            }
+        }
+    }
+    None
+}

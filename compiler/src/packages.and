@@ -60,6 +60,9 @@ pub struct Package {
     /// Whether it is a library package ([pkg.manifest]). Asked of the root
     /// package only; false for the others.
     pub library: bool
+    /// Its manifest's `language-version = "v0.2"`: angle-bracket generics.
+    /// Each package carries its own; the standard library is always v0.1.
+    pub angle: bool
 }
 
 /// Whether `p` is a file and not a directory.
@@ -241,7 +244,7 @@ fn numbered(take order: List[(String, Manifest)]) -> Result[List[Package], Strin
             }
         }
         const library = k == 0 && is_library(e.0.as_str(), e.1)
-        out.push(Package { dir: e.0.clone(), name: e.1.name.clone(), deps, library })
+        out.push(Package { dir: e.0.clone(), name: e.1.name.clone(), deps, library, angle: e.1.angle })
     }
     Ok(out)
 }

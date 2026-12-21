@@ -22,6 +22,9 @@ pub struct Manifest {
     /// The manifest has a `kind`, and whether it lists `bin`.
     pub kind_given: bool
     pub kind_bin: bool
+    /// `[package] language-version = "v0.2"`: angle-bracket generics.
+    /// Absent, or `"v0.1"`, means `[]`.
+    pub angle: bool
 }
 
 /// The table an entry is in.
@@ -46,6 +49,8 @@ struct Parser {
     name: String?
     version: String?
     edition: String?
+    angle_seen: bool
+    angle: bool
     kind_seen: bool
     kind_bin: bool
     deps: List[(String, String)]
@@ -101,8 +106,8 @@ pub fn parse_manifest(text: str) -> Result[Manifest, String] {
     const body = if marked { text[3..text.len()] } else { text }
     var p = Parser {
         input: body.to_string(), pos: 0, section: 0, package_seen: false, dependencies_seen: false,
-        workspace_seen: false, name: None, version: None, edition: None, kind_seen: false,
-        kind_bin: false, deps: List.new(), providers: List.new(), generated: List.new(),
+        workspace_seen: false, name: None, version: None, edition: None, angle_seen: false,
+        angle: false, kind_seen: false, kind_bin: false, deps: List.new(), providers: List.new(), generated: List.new(),
     }
     p.parse()?
     const name = match p.name {
@@ -118,7 +123,7 @@ pub fn parse_manifest(text: str) -> Result[Manifest, String] {
     const deps = std.mem.replace(mut p.deps, List.new())
     const providers = std.mem.replace(mut p.providers, List.new())
     const generated = std.mem.replace(mut p.generated, List.new())
-    Ok(Manifest { name, deps, providers, generated, kind_given: p.kind_seen, kind_bin: p.kind_bin })
+    Ok(Manifest { name, deps, providers, generated, kind_given: p.kind_seen, kind_bin: p.kind_bin, angle: p.angle })
 }
 
 impl Parser {
@@ -297,6 +302,9 @@ impl Parser {
             self.kind_seen = true
             return self.parse_kinds()
         }
+        if key == "language-version" {
+            return self.parse_language_version(offset)
+        }
         if key != "name" && key != "version" && key != "edition" {
             return Err(self.error_at(offset, "unsupported [package] key `{key}`"))
         }
@@ -322,6 +330,28 @@ impl Parser {
             self.edition = Some(value)
         }
         Ok(())
+    }
+
+    /// `language-version = "v0.1" | "v0.2"`: the package's own generic
+    /// notation, independent of `edition` and of other packages. Absent
+    /// means v0.1. Values are the same spellings as the CLI selector.
+    fn parse_language_version(mut self, offset: usize) -> Result[(), String] {
+        if self.angle_seen {
+            return Err(self.error_at(offset, "duplicate package key `language-version`"))
+        }
+        self.angle_seen = true
+        const value = match self.parse_string() {
+            Ok(v) => v,
+            Err(_) => return Err(self.error_at(offset, "package `language-version` must be a quoted string")),
+        }
+        match value.as_str() {
+            "v0.1" => Ok(()),
+            "v0.2" => {
+                self.angle = true
+                Ok(())
+            },
+            _ => Err(self.error_at(offset, "unknown language version `{value}`: expected v0.1 or v0.2")),
+        }
     }
 
     /// `kind = ["lib", "bin"]`: checked; whether it lists `bin` is kept.

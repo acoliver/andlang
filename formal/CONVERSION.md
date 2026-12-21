@@ -6,6 +6,86 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `b7c0b68f6403401ca417ba8d11dd28db42b5eb31`
+on 2026-12-21. Four commits since
+`f497d77da9aa8fd032907b3ba0824b4762def888`, including merge #251:
+per-source v0.2 angle generics, migration preview, formatting tests,
+and explicit callee-name ownership transfer. No upstream Rocq model,
+Lean validator or ownership pin inventory changed. The rebuilt
+compiler passed its source self-check.
+
+### Dual-syntax upstream delta
+
+The new [angle transfer check](lean/transfer/angle_generics.py)
+compares actual v0.1 and v0.2 compiler outputs for 12 legal source
+pairs: seven existing ownership pins evaluated under both versions,
+four focused generics/comparison controls, and a mixed-package case
+with the app and dependency versions swapped. All 12 matched on
+source admission, IR bytes, ownership graph output/status/diagnostics,
+named census, and actual interpreter results; all interpreter outputs
+also matched independently specified expected output. The ambiguous
+comparison preview correctly refused without editing its input. Both
+new upstream formatting fixtures matched exactly and were idempotent.
+
+Ten pairs produced identical valid whole-program graphs; their
+new-version graph bytes were Rocq-checked and independently replayed
+in the Lean kernel using the existing reviewed validator extraction.
+The other two, `angle_id_call` and `angle_index_generic`, remain
+pending because the compiler refuses to export generic definitions
+(status 3). They receive no graph proof credit. This is finite
+dual-syntax evidence, not a universal parser or rewrite equivalence
+proof. The separate [angle ledger](lean/transfer/angle_evidence.tsv)
+records exact source (or combined package) and graph digests and
+evidence; the ten replays do not inflate the existing pin coverage.
+
+Reproduce with the compiler rebuilt from the merged checkout:
+
+```sh
+ANDC=/absolute/path/to/andc sh formal/verify-conversion.sh angle --evidence /tmp/angle-evidence.tsv
+```
+
+This optional focused command intentionally exits nonzero until both
+graph expectations are satisfied. Retry these two unresolved upstream
+delta cases when relevant compiler inputs change. It does not replace
+or weaken any release gate and is not part of the existing default
+conversion check. The upstream Rust integration suite was not run
+because Cargo was unavailable; the focused tests used the actual
+rebuilt compiler, not a mock.
+
+### Existing pin evidence and independent checks
+
+All 1,140 prior full-source pins were classified (517 named census
+observations): 858 OK, 6 improved, 276 pending, zero mismatches.
+Source admission, graph bytes/status/diagnostics and named census
+were unchanged across the upstream delta. Actual whole-program graph
+outputs: 568 true, 312 false, 260 status-3 refusals.
+The [pin evidence ledger](lean/transfer/pin_evidence.tsv) carries
+all 521 prior Lean graph verdicts (335 true, 186 false); 439 satisfy
+both normative source and graph expectations and 82 have an unresolved
+expectation. There are 260 no-graph rows, 356 unreplayed rows and
+3 resource-pending graph rows. The 121 previously unresolved delta rows
+remain tracked for retry by exact source digest. No existing migration
+backlog replay or proof parity is claimed. Runtime controls in
+`lowering_pin_cases.json` still require normative interpreter results;
+a graph alone is not runtime proof.
+
+All 248 ordinary actual OG, 292 ordinary OC, 375 MIR, 67 template
+and five long-block/scoped outputs were unchanged. Inventory and
+focused port tests passed. Lean kernel replay checked 7,738 declarations
+and 2,768 theorem constants with the existing transitive assumptions
+(propext, Quot.sound, Classical.choice); all six negative controls
+were rejected. Solver checks passed, including actual interpreter
+witness replay and five debit witnesses checked in Lean. Solver
+results confer no kernel proof credit. No new axioms or holes.
+Upstream release gates, compiler sources and Rocq reference files
+are preserved. Universal and strengthened graph-safety theorems
+remain unported.
+
+### Previous Gate 3 delta (through f497d77)
+
+Historical evidence at conversion commit `3f6da5a`; its ledger counts
+are superseded by the current evidence above.
+
 Upstream synchronized through `f497d77da9aa8fd032907b3ba0824b4762def888`
 on 2026-12-21. Two commits since
 `7c4f9451ff30ecf233169c6107bb45e3c57f8a27`: Gate 3 wide integer

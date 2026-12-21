@@ -10,6 +10,7 @@ impl Parser {
 
     pkg fn block(mut self) -> Block? {
         const open = self.expect_punct("{{")?
+        self.delim_open()
         var stmts = List[Stmt].new()
         const saved = self.no_struct
         self.no_struct = false
@@ -20,6 +21,7 @@ impl Parser {
             if self.at_eof() {
                 self.error("E0203", open, "unclosed `{{`")
                 self.no_struct = saved
+                self.delim_close()
                 return None
             }
             if self.at_punct(";") {
@@ -41,6 +43,7 @@ impl Parser {
         }
         self.no_struct = saved
         const close = self.bump()
+        self.delim_close()
         Some(Block { stmts, span: join(open, close) })
     }
 
