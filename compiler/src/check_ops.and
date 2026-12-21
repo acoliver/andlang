@@ -397,7 +397,7 @@ impl Globals {
             // Any other callee (stage0's `builtin_call` without a path).
             _ => return self.unsupported_call(src, args, c.span, span),
         }
-        self.named_call(src, callee, name, args, c.span, span)
+        self.named_call(src, callee, take name, args, c.span, span)
     }
 
     /// A `base<...>(args)` call in an angle file that `special_call`
