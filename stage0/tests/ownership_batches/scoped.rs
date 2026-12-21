@@ -300,3 +300,55 @@ fn s5_review_regressions() {
         ("rv_census_refused_callee", "fn pick(a: str, take s: String) -> str? { if s.len() > 0 { Some(a) } else { None } }\ncopy scoped struct V { data: str, n: usize }\nfn mk(t: str?) -> V { V { data: \"x\", n: 1 } }\nfn made() -> String {\n    var s = String.new()\n    for c in \"abc\".chars() { s.push(c) }\n    s\n}\nfn f(p: str) -> usize {\n    const v = mk(pick(p, made()))\n    v.n\n}\nfn main() {\n    const a = \"zz\"\n    println(\"{f(a)}\")\n}\n", LegalPending, "f"),
     ]);
 }
+
+/// A handed `str` field or payload chosen among text literals by
+/// `if`, `match` or a block views nothing. The choice is evaluated for
+/// its conditions, statements and early exits.
+#[test]
+fn handed_str_field_chosen_among_literals() {
+    pins(&[
+        ("hf_block_statements", "fn f(xs: List[usize]) -> str? {\n    Some({\n        var n: usize = 0\n        for x in xs { n += x }\n        if n > 2 { \"big\" } else { \"small\" }\n    })\n}\nfn main() {\n    var xs = List[usize].new()\n    xs.push(5)\n    match f(xs) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", Legal, "f"),
+        ("hf_cond_lends_mut", "fn bump(mut n: usize) -> bool { n += 1\n    n > 1 }\nfn f(mut n: usize) -> str? {\n    Some(if bump(mut n) { \"high\" } else { \"low\" })\n}\nfn main() {\n    var n: usize = 1\n    match f(mut n) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n    println(\"{n}\")\n}\n", Legal, "f"),
+        ("hf_cond_reads_list", "fn f(xs: List[usize]) -> str? {\n    Some(if xs.len() > 1 { \"many\" } else { \"few\" })\n}\nfn main() {\n    var xs = List[usize].new()\n    xs.push(1)\n    match f(xs) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", Legal, "f"),
+        ("hf_struct_field_if", "copy scoped struct V { data: str, n: usize }\nfn mk(p: str, big: bool) -> V {\n    V { data: if big { \"big\" } else { \"small\" }, n: p.len() }\n}\nfn main() {\n    const v = mk(\"abc\", true)\n    println(\"{v.n}\")\n}\n", Legal, "mk"),
+        ("hf_written_order_read_then_move", "copy scoped struct V { data: str, n: usize }\nfn eat(take xs: List[usize]) -> bool { xs.len() > 1 }\nfn mk(p: str) -> V {\n    var xs = List[usize].new()\n    xs.push(p.len())\n    V { n: xs.len(), data: if eat(take xs) { \"many\" } else { \"few\" } }\n}\nfn main() {\n    const v = mk(\"abc\")\n    println(\"{v.n}\")\n}\n", Legal, "mk"),
+    ]);
+}
+
+/// The same, where the function is valid and its caller is still
+/// refused: the scoped call borrows a temporary.
+#[test]
+fn handed_str_field_chosen_callers_pending() {
+    pins(&[
+        ("hf_option_if", "fn f(wide: bool, denied: bool) -> str? {\n    if !denied {\n        return None\n    }\n    Some(if wide { \"outside\" } else { \"private\" })\n}\nfn main() {\n    match f(true, true) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "f"),
+        ("hf_option_match", "fn f(k: usize) -> str? {\n    Some(match k {\n        0 => \"zero\",\n        1 => \"one\",\n        _ => \"many\",\n    })\n}\nfn main() {\n    match f(7) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "f"),
+        ("hf_arm_returns", "fn f(k: usize) -> str? {\n    Some(match k {\n        0 => \"zero\",\n        1 => return None,\n        _ => \"many\",\n    })\n}\nfn main() {\n    match f(1) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "f"),
+        ("hf_nested_choice", "fn f(a: bool, b: bool) -> str? {\n    Some(if a { if b { \"x\" } else { return None } } else { \"y\" })\n}\nfn main() {\n    match f(true, false) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "f"),
+    ]);
+}
+
+/// The choice's effects still count, in the order the fields are
+/// written: a move in its condition before a later field or choice reads
+/// the value, a second move in an arm, a view of a local in an arm. Both
+/// checkers reject each one.
+#[test]
+fn handed_str_field_chosen_rejected() {
+    pins(&[
+        ("hf_cond_moves_then_field_reads", "copy scoped struct V { data: str, n: usize }\nfn eat(take xs: List[usize]) -> bool { xs.len() > 1 }\nfn mk(p: str) -> V {\n    var xs = List[usize].new()\n    xs.push(p.len())\n    V { data: if eat(take xs) { \"many\" } else { \"few\" }, n: xs.len() }\n}\nfn main() {\n    const v = mk(\"abc\")\n    println(\"{v.n}\")\n}\n", Illegal, "mk"),
+        ("hf_arm_moves_twice", "fn eat(take xs: List[usize]) -> bool { xs.len() > 1 }\nfn f(k: bool) -> str? {\n    var xs = List[usize].new()\n    xs.push(1)\n    Some(if eat(take xs) { if eat(take xs) { \"a\" } else { \"b\" } } else { \"c\" })\n}\nfn main() {\n    match f(true) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", IllegalUnbuilt, "f"),
+        ("hf_arm_views_local", "fn f(k: bool) -> str? {\n    const s = \"local\".to_string()\n    Some(if k { s.as_str() } else { \"lit\" })\n}\nfn main() {\n    match f(true) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", IllegalUnbuilt, "f"),
+        ("hf_written_order_move_then_read", "copy scoped struct V { n: usize, data: str }\nfn eat(take xs: List[usize]) -> bool { xs.len() > 1 }\nfn mk(p: str) -> V {\n    var xs = List[usize].new()\n    xs.push(p.len())\n    V { data: if eat(take xs) { \"many\" } else { \"few\" }, n: xs.len() }\n}\nfn main() {\n    const v = mk(\"abc\")\n    println(\"{v.n}\")\n}\n", Illegal, "mk"),
+        ("hf_second_choice_reads_moved", "copy scoped struct W { a: str, b: str }\nfn eat(take xs: List[usize]) -> bool { xs.len() > 1 }\nfn mk(p: str) -> W {\n    var xs = List[usize].new()\n    xs.push(p.len())\n    W { a: if eat(take xs) { \"many\" } else { \"few\" }, b: if xs.len() > 0 { \"some\" } else { \"none\" } }\n}\nfn main() {\n    const w = mk(\"abc\")\n    println(\"{w.a.len()}\")\n}\n", IllegalUnbuilt, "mk"),
+    ]);
+}
+
+/// A guard inside the choice changes the list between two tests of an
+/// element reached through a slice local. Both checkers accept each
+/// program and the compiled run panics with no arm matched (#217).
+#[test]
+fn handed_str_field_chosen_guard_changes_list() {
+    pins(&[
+        ("hf_guard_changes_list_in_struct", "copy scoped struct V { data: str, n: usize }\ncopy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn mk(p: str) -> V {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    V { data: match s[0] {\n        .B(e) if wipe(mut xs) => \"first\",\n        .B(e) => \"second\",\n        .T(e) => \"third\",\n    }, n: p.len() }\n}\nfn main() {\n    const v = mk(\"abc\")\n    println(\"{v.n}\")\n}\n", IllegalHole, "mk"),
+        ("hf_guard_changes_list_in_option", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn f() -> str? {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    Some(match s[0] {\n        .B(e) if wipe(mut xs) => \"first\",\n        .B(e) => \"second\",\n        .T(e) => \"third\",\n    })\n}\nfn main() {\n    match f() {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", IllegalUnbuiltHole, "f"),
+    ]);
+}

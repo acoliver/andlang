@@ -1142,5 +1142,32 @@
   },
   "patterns_sl_guard_over_param_list": {
     "interpreter_stdout": "4\n"
+  },
+  "scoped_hf_block_statements": {
+    "interpreter_stdout": "some\n"
+  },
+  "scoped_hf_cond_lends_mut": {
+    "interpreter_stdout": "some\n2\n"
+  },
+  "scoped_hf_cond_reads_list": {
+    "interpreter_stdout": "some\n"
+  },
+  "scoped_hf_struct_field_if": {
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_hf_written_order_read_then_move": {
+    "interpreter_stdout": "1\n"
+  },
+  "scoped_hf_option_if": {
+    "interpreter_stdout": "some\n"
+  },
+  "scoped_hf_option_match": {
+    "interpreter_stdout": "some\n"
+  },
+  "scoped_hf_arm_returns": {
+    "interpreter_stdout": "none\n"
+  },
+  "scoped_hf_nested_choice": {
+    "interpreter_stdout": "none\n"
   }
 }

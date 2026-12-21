@@ -696,6 +696,84 @@ Stop rule: if stage 1 cannot be done without changing a verdict, the
 sites differ in more than their argument handling, and the differences
 are listed here before any stage goes on.
 
+**Correction (2026-12-21): the ranking was cut short, and the order
+changes.** `oc-census --blockers` prints `*` for a caller with more than
+three blockers, so the tables above ranked 134 of the 479 open callers.
+It also stops at a refused function: nothing is recorded of what a
+refused function calls, so a blocker behind one is not listed. The sets
+below are the report with its cap lifted, joined with the source call
+graph at e40cce82. That graph has direct calls and calls of generic
+instances. Calls through function values (14 sites) are not followed,
+so a set may still be short.
+
+| Blockers per caller | Callers |
+|---|---:|
+| 1 | 47 |
+| 2 or 3 | 12 |
+| 4 to 9 | 145 |
+| 10 to 16 | 2 |
+| exactly the same 17 | 253 |
+| those 17 and more | 20 |
+
+Deciding exactly those 17 functions closes at most 262 of the 479. One
+strongly connected component of the call graph has 236 functions: 223
+open callers and 13 of the 17. The other four (`is_two_pow_64`,
+`parse_float`, `parse_f32`, `field_denial`) are called from it. So no
+member closes until all 17 are decided. The 17, by what refuses them:
+
+| Refusal | Functions |
+|---|---|
+| a value of type `[Arg]` | `skip_args`, `variant_expr`, `prelude_ctor`, `enum_path_expr` |
+| a scoped value | `expr_hint_inner` (`Option[[Arg]]`); `interp_parts` and `fmt_part` (`Option[str]`); `protocol_for`, `protocol_iter` and `std_generic_call` (`(str, str)`) |
+| a value of type `str` | `str_call` |
+| a call of a function outside the graph | `parse_float`, `parse_f32` |
+| a value with a destructor (`ListIntoIter[Stmt]`) | `assign` |
+| an integer literal above the largest `i64` | `is_two_pow_64` |
+| a pattern or `ref` alias used as its own storage | `field_type` |
+| a scoped result's `str` field | `field_denial` |
+
+Two smaller groups follow. 56 callers share `em_closure_signature`,
+`em_int_intrinsic`, `fn_c_parts` and `Strings.name`. 55 share
+`Parser.jump`, `Parser.member` and the parser's four generic
+definitions.
+
+The first version of this entry (dc535c3d) gave 15 functions and 235
+callers. It used the report alone, which missed `fmt_part` and
+`protocol_iter` behind refused functions.
+
+So "the order stands" above was wrong. The call builder's remaining
+stages predict 0 and at most +6, against at most +262 here. The new
+order:
+
+1. **The 17.** Each rule is measured by how many of the 17 remain. Three
+   close callers alone: `field_denial` 4, `is_two_pow_64` 2,
+   `parse_float` 1. The rest arrive with the last one. A function
+   decided here may then be refused for something else, so 262 is an
+   upper bound.
+2. **The call builder's stages 2 to 4**, as designed above. Stage 1's
+   first slice is in (e40cce82). The refusal that stands in for stage 2
+   is safe meanwhile.
+
+`--blockers` is to print full sets and to follow the calls of a refused
+function, so the ranking does not depend on a scratch build again.
+
+**Measured (2026-12-21, the 17).** Sixteen remain.
+
+| Function | Rule | Predicted | Measured |
+|---|---|---:|---:|
+| `field_denial` | a handed `str` field may be chosen among text literals (4a4ff81f) | +5 | +5 |
+
+Closed went 3,355 → 3,360 with nothing lost. The commit passed the full
+verify and a sweep of 1,092 programs, on which the pilot answers true
+for none of the 451 that both checkers reject or that run differently.
+
+Its review did not finish. The review run reached its limit and
+returned no report. Its 132 programs were kept and I ran the property
+checks on them myself, with no finding, but that is my check and not a
+reviewer's. The commit was pushed on that basis. A second review of the
+pushed commit is running, and a finding from it is fixed forward or the
+commit is reverted.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
