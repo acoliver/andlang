@@ -161,8 +161,9 @@ fn census_args(name: &str, args: &[&str]) -> (PathBuf, Output) {
     (file, out)
 }
 
-/// `main` always reaches `nested`. More than three blockers print as `*`.
-/// `calls_refused` depends on `ranged` alone.
+/// `main` always reaches `nested`. Every blocker is listed, however many.
+/// `calls_refused` depends on `ranged` alone. A refused function's calls
+/// are followed: `uses_opt` waits on `opt` as well as on itself.
 #[test]
 fn blockers_name_what_a_function_waits_on() {
     let (_, out) = census_args("blockers", &["--blockers"]);
@@ -192,13 +193,22 @@ fn blockers_name_what_a_function_waits_on() {
     if unresolved("first") {
         expected.push("first");
     }
-    if expected.len() > 3 {
-        assert_eq!(of("main"), "*", "{text}");
-    } else {
-        let mut actual: Vec<_> = of("main").split(',').map(|k| k.rsplit(':').next().unwrap()).collect();
-        actual.sort_unstable();
-        expected.sort_unstable();
-        assert_eq!(actual, expected, "{text}");
+    let names = |name: &str| -> Vec<&str> {
+        let mut v: Vec<_> = of(name).split(',').map(|k| k.rsplit(':').next().unwrap()).collect();
+        v.sort_unstable();
+        v
+    };
+    expected.sort_unstable();
+    assert_eq!(names("main"), expected, "{text}");
+    assert!(!text.lines().any(|l| l.starts_with("BLOCKED	") && l.ends_with("	*")), "{text}");
+    // A refused `opt` keeps `uses_opt` undecided whether or not `uses_opt`
+    // is built itself.
+    if refused("opt") {
+        let mut waits = vec!["opt"];
+        if refused("uses_opt") {
+            waits.push("uses_opt");
+        }
+        assert_eq!(names("uses_opt"), waits, "{text}");
     }
     assert!(of("nested").ends_with(":nested"), "{text}");
     for name in ["rename", "name_len", "clean"] {

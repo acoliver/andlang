@@ -36,8 +36,8 @@ pub struct Options {
     /// `oc-census --function NAME`: dump the graph of each function
     /// whose census name ends in `NAME`.
     pub function: String?
-    /// `oc-census --blockers`: for each undecided function, the few
-    /// non-valid functions that keep it undecided.
+    /// `oc-census --blockers`: for each undecided function, the
+    /// functions it reaches that keep it undecided.
     pub blockers: bool
     /// `oc-census --shard K/N`: validate only functions `k % N == K`
     /// (0 <= K < N), printing per-function `SHARD` records to merge.

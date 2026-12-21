@@ -44,13 +44,15 @@ import self.og_trust.{library_closed, trusted_fns}
 import self.og_evidence.{Built, frame_alone}
 import self.oc_dump.{dump}
 import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, unchecked_instance, oc_included}
+import self.emit_walk.{preorder, callees}
 
 /// What became of one function of the graph when it was built.
 enum Fate {
     /// Built: the graph functions it calls, and where its nodes end.
     Built(List[usize], usize),
-    /// Refused, for this reason; whether its signature has a shape.
-    Refused(String, bool),
+    /// Refused, for this reason; whether its signature has a shape; the
+    /// graph functions its source calls (`source_calls`).
+    Refused(String, bool, List[usize]),
 }
 
 /// The census's finding for one function of the graph.
@@ -116,38 +118,16 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String
 }
 
 /// `--blockers`: for each function not decided, the functions it reaches
-/// (itself included) that are not valid, when there are at most three:
-/// `BLOCKED`, its key, then theirs; `*` for more.
+/// (itself included) that are not valid or are unchecked instances:
+/// `BLOCKED`, its key, then theirs, in census order. What a refused
+/// function reaches is read from its source (`source_calls`).
 fn blocked(g: Globals, src: Sources, order: [usize], fates: [Fate], settled: [bool], closed: [bool]) {
     for k in 0..order.len() {
         if !closed[k] {
-            var seen = List[bool].new()
-            for _ in 0..order.len() {
-                seen.push(false)
-            }
-            var stack = List[usize].new()
-            stack.push(k)
-            seen[k] = true
-            var found = List[usize].new()
-            while found.len() <= 3 && stack.pop() is Some(j) {
-                if !settled[j] {
-                    found.push(j)
-                }
-                ref f = fates[j]
-                if f is .Built(calls, _) {
-                    for c in calls {
-                        if !seen[c] {
-                            seen[c] = true
-                            stack.push(c)
-                        }
-                    }
-                }
-            }
+            const waits = waits_on(fates, settled, k)
             var text = String.new()
-            if found.len() > 3 {
-                text.push_str("*")
-            } else {
-                for j in found {
+            for j in 0..order.len() {
+                if waits[j] {
                     if !text.is_empty() {
                         text.push_str(",")
                     }
@@ -159,6 +139,35 @@ fn blocked(g: Globals, src: Sources, order: [usize], fates: [Fate], settled: [bo
     }
 }
 
+/// For each function, whether `k` reaches it (itself included) and it is
+/// not `settled`.
+fn waits_on(fates: [Fate], settled: [bool], k: usize) -> List[bool] {
+    var seen = List[bool].new()
+    var waits = List[bool].new()
+    for _ in 0..fates.len() {
+        seen.push(false)
+        waits.push(false)
+    }
+    var stack = List[usize].new()
+    stack.push(k)
+    seen[k] = true
+    while stack.pop() is Some(j) {
+        waits[j] = !settled[j]
+        ref f = fates[j]
+        match f {
+            .Built(calls, _) | .Refused(_, _, calls) => {
+                for c in calls {
+                    if !seen[c] {
+                        seen[c] = true
+                        stack.push(c)
+                    }
+                }
+            },
+        }
+    }
+    waits
+}
+
 /// `--function NAMES`: the graph of each named function, with what became
 /// of it.
 fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], names: str) {
@@ -168,7 +177,7 @@ fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], na
             ref f = fates[k]
             const (fate, end) = match f {
                 .Built(_, e) => (fate_text(found), e),
-                .Refused(why, _) => ("refused: {why}", p.functions[k].1),
+                .Refused(why, _, _) => ("refused: {why}", p.functions[k].1),
             }
             const rejected = if found is .Rejected(pc, _) { Some(pc) } else { None }
             dump(g, src, p, order[k], k, fate.as_str(), end, rejected)
@@ -190,13 +199,15 @@ fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order
         const unchecked = unchecked_instance(g, bodies, i)
         var cs = String.new()
         ref f = fates[k]
-        if f is .Built(calls, _) {
-            for c in calls {
-                if !cs.is_empty() {
-                    cs.push_str(",")
+        match f {
+            .Built(calls, _) | .Refused(_, _, calls) => {
+                for c in calls {
+                    if !cs.is_empty() {
+                        cs.push_str(",")
+                    }
+                    cs.push_str("{c}".as_str())
                 }
-                cs.push_str("{c}".as_str())
-            }
+            },
         }
         const owner = field(g.clause_owner(src, i).as_str())
         const det = field(detail.as_str())
@@ -225,7 +236,7 @@ fn shard_fate(fates: [Fate], k: usize, found: Found) -> (String, String) {
         .Refused => {
             ref f = fates[k]
             match f {
-                .Refused(why, _) => ("refused".to_string(), why.clone()),
+                .Refused(why, _, _) => ("refused".to_string(), why.clone()),
                 _ => ("refused".to_string(), String.new()),
             }
         },
@@ -262,12 +273,12 @@ fn find(p: Program, order: [usize], fates: [Fate], k: usize) -> Found {
     ref f = fates[k]
     var end = 0
     match f {
-        .Refused(_, _) => return Found.Refused,
+        .Refused(_, _, _) => return Found.Refused,
         .Built(calls, e) => {
             end = e
             for c in calls {
                 ref callee = fates[c]
-                if callee is .Refused(_, false) {
+                if callee is .Refused(_, false, _) {
                     return Found.Unknown(order[c])
                 }
             }
@@ -347,7 +358,7 @@ fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found
             },
             .Refused => {
                 ref f = fates[k]
-                if f is .Refused(why, _) {
+                if f is .Refused(why, _, _) {
                     line(g, src, "refused", i, why.as_str())
                 }
                 refused += 1
@@ -398,7 +409,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                 },
             }
             if !asked {
-                stub(g, src, i, "not asked for".to_string(), mut functions, mut fates)
+                stub(g, src, i, "not asked for".to_string(), List.new(), mut functions, mut fates)
                 continue
             }
             const at = code.len()
@@ -419,7 +430,8 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                     // What it emitted before it was refused is dropped.
                     code.truncate(at)
                     recv.truncate(kept)
-                    stub(g, src, i, take why, mut functions, mut fates)
+                    var cs = source_calls(b, cx.index[..])
+                    stub(g, src, i, take why, take cs, mut functions, mut fates)
                 },
             }
         }
@@ -429,19 +441,40 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
     Program { functions, code, receive }
 }
 
-/// Function `i`, not built, standing in by its signature where it has one.
-fn stub(g: Globals, src: Sources, i: usize, take why: String, mut functions: List[(Descriptor, usize)], mut fates: List[Fate]) {
+/// Function `i`, not built, standing in by its signature where it has one;
+/// `calls` are the graph functions its source calls.
+fn stub(g: Globals, src: Sources, i: usize, take why: String, take calls: List[usize], mut functions: List[(Descriptor, usize)], mut fates: List[Fate]) {
     var s = signature(g, src, i)
     match take s {
         Ok(sig) => {
             functions.push((take sig, 0))
-            fates.push(Fate.Refused(take why, true))
+            fates.push(Fate.Refused(take why, true, take calls))
         },
         Err(_) => {
             functions.push((Descriptor { params: List.new(), returns: Returns.Owned(Tree.Unit(())), locals: List.new() }, 0))
-            fates.push(Fate.Refused(take why, false))
+            fates.push(Fate.Refused(take why, false, take calls))
         },
     }
+}
+
+/// The graph functions the body of a function calls or names, read from
+/// its source as the emitter reads them (emit_walk.callees). This is what
+/// a refused function reaches, since nothing was built for it. Not
+/// followed: a call through a function value, and a destructor run where
+/// a value's scope ends.
+fn source_calls(b: Body, index: [usize?]) -> List[usize] {
+    var fns = List[u32].new()
+    for e in preorder(b) {
+        ref x = b.exprs.get(e)
+        callees(x.kind, mut fns)
+    }
+    var out = List[usize].new()
+    for c in fns {
+        if index[c as usize] is Some(k) {
+            out.push(k)
+        }
+    }
+    out
 }
 
 /// One line of the census: the fate, the function's number, a detail,
