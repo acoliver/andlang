@@ -641,6 +641,61 @@ an element of a slice local, is still refused. And the checkers accept
 a guard that changes the list between two tests of such an element,
 which the pilot rejects (#217).
 
+**Design (2026-12-21): the shared call builder.** At bcb428d0 sixteen
+functions build a call value. They fall into five groups:
+
+| Group | Where | Arguments |
+|---|---|---|
+| A call the source writes, of a graph or trusted function | `oc_build.call_of` (also reached from `view_call` and `oc_bind.bind_scrutinee`), `oc_still.build_into`, `oc_leaf.forwarded` | `oc_args.arguments` |
+| A formatting method of a value in a format string | `oc_format.method_call` | holds the value itself |
+| A built-in or operator, through a stand-in | `oc_build.operation` | `oc_args.arguments` |
+| A stand-in the lowering invents for a read, a copy or a loop step | eleven functions in `oc_build`, `oc_leaf`, `oc_index`, `oc_flow`, `oc_view`, `oc_elem`, `oc_each` and `oc_bind` | built by hand, one or two operands |
+| No call value at all | `oc_closure.call`, which lowers the closure's body in place after copying each argument; `oc_fixlocal.fixed_init`, which evaluates the arguments and emits nothing | their own |
+
+The builder covers the first two groups and `fixed_init`. Built-ins
+already share `arguments`. The invented stand-ins are not calls of the
+program and stay where they are. Closure calls stay in place too.
+
+Argument holds open in `oc_args.flush` and `hold_operand`. They close
+in three different places: `oc_build.finish`, `oc_named.bound_result`
+and `oc_bind.unbind`. A caller that binds the view a call returns
+refuses when a hold is still open (`oc_view.returned`, `give_call`).
+That refusal is what made holding by-address reads cost 61 frames. The
+callee dependency is read off the emitted calls, so `fixed_init`, which
+emits none, records it by hand.
+
+The builder is one function those sites call. It evaluates
+the arguments in order, opens what must stay borrowed, records the
+callee, checks the descriptor, emits the call and returns the result
+with a record of what is still open. Result adaptation (owned, a bound
+view, a scoped scrutinee, a fixed local) then happens in one place and
+may not skip any of those steps. The stages, each with LOST 0, a corpus
+sweep and a review:
+
+1. **Route every site through one entry point**, with no change in
+   behaviour. The census and every corpus verdict stay identical.
+2. **By-address reads protected by a name.** A name watches the place
+   from the argument's evaluation and is used after the call, so
+   liveness ends it. A name does not sit in the region stack, so a
+   returned view can still be bound. This replaces `oc_lent.exposed`.
+   Predicted census gain 0: `exposed` refuses no compiler function
+   today. It refuses 36 corpus programs, which should become true or
+   false.
+3. **A bound view over open argument holds**, kept beneath the binding
+   as `oc_bind` already keeps them beneath a scoped binding. b73, b73b
+   and the seven restores are retried here.
+4. **A scoped result consumed whole by a taking call.** Four of the five
+   functions refused for a scoped call result pass it straight to
+   `unwrap` or `unwrap_or` (`Strings.name`, `em_int_intrinsic`,
+   `dump_fn_sites`, `publish_evidence`); the fifth binds it to a
+   `const` (`observed_ensures`). Predicted at most +6 for `Strings.name`
+   and `em_int_intrinsic` and the 4 callers the first alone blocks. The
+   other 56 also need `em_closure_signature`, a scoped value.
+
+Stop rule: if stage 1 cannot be done without changing a verdict, the
+sites differ in more than their argument handling, and the differences
+are listed here before any stage goes on.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
