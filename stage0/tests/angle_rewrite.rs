@@ -268,6 +268,52 @@ fn v01_comparison_trap_is_refused_not_rewritten() {
 }
 
 #[test]
+fn cast_before_comparison_is_refused_until_cast_is_parenthesized() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-rewrite-cast-comparison");
+    // `id.index as usize < 3` is a cast then a comparison in v0.1.
+    // Under v0.2 the `<` after a cast type re-reads as generic
+    // arguments, so the preview must refuse with no stdout. Wrapping
+    // only the whole comparison does not help: the cast still sits
+    // directly before `<`. Parenthesizing the cast operand does.
+    let unparenthesized = r#"struct Id { index: u32 }
+fn f(id: Id) -> bool { id.index as usize < 3 }
+fn main() { println("{f(Id { index: 1 })}") }
+"#;
+    let path = scratch(&dir, "cast.and", unparenthesized);
+    let before = std::fs::read(&path).unwrap();
+    let out = fmt_to_angle(&path);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "fmt --to-angle accepted an unparenthesized cast before `<`:\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(out.stdout.is_empty(), "cast refusal printed stdout:\n{}", String::from_utf8_lossy(&out.stdout));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cast"), "cast refusal gave no cast-specific reason:\n{stderr}");
+    assert!(stderr.contains("parenthesize"), "cast refusal gave no actionable reason:\n{stderr}");
+    assert_eq!(std::fs::read(&path).unwrap(), before, "cast refusal edited the input");
+    assert_refused(
+        &dir,
+        "cast-outer-only.and",
+        r#"struct Id { index: u32 }
+fn f(id: Id) -> bool { (id.index as usize < 3) }
+fn main() { println("{f(Id { index: 1 })}") }
+"#,
+    );
+    // The parenthesized cast converts cleanly and dumps to the same
+    // `ir` as the original (convert_and_compare checks both).
+    let converted = convert_and_compare(
+        &dir,
+        r#"struct Id { index: u32 }
+fn f(id: Id) -> bool { (id.index as usize) < 3 }
+fn main() { println("{f(Id { index: 1 })}") }
+"#,
+    );
+    assert!(converted.contains("(id.index as usize) < 3"), "parenthesized cast changed:\n{converted}");
+}
+
+#[test]
 fn single_and_multi_parameter_generics_convert() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-rewrite-single-multi");
     let converted = convert_and_compare(

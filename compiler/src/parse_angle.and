@@ -4,7 +4,7 @@
 // closes with `>`, and the next token cannot continue a comparison.
 // Declaration and type positions open the list without a trial.
 
-import self.ast.{Expr, ExprKind, Span, join}
+import self.ast.{BinOp, Expr, ExprKind, Span, join}
 import self.parser.{Parser, punct_of}
 import self.token.{Token, TokenKind}
 
@@ -192,5 +192,25 @@ impl Parser {
         }
         self.gt_bases.len() > 1 && self.delim_depth == self.gt_bases[self.gt_bases.len() - 2]
             && self.at_generic_close()
+    }
+}
+
+impl Parser {
+    /// Whether the chained comparison is a struct-literal trap:
+    /// left `<`, current `>`, and `{ field:` follows. Pure
+    /// lookahead; nothing is consumed.
+    pkg fn is_struct_literal_trap(self, lhs: Id[Expr], op: BinOp) -> bool {
+        if !(op is .Gt) {
+            return false
+        }
+        const e_lhs = self.ast.exprs.get(lhs)
+        match e_lhs.kind {
+            .Binary(prev, ..) if prev is .Lt => {},
+            _ => return false,
+        }
+        if !self.nth_punct(1, "{{") || !self.nth_ident(2) || !self.nth_punct(3, ":") {
+            return false
+        }
+        self.ast.angle
     }
 }

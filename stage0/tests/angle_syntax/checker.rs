@@ -148,6 +148,172 @@ fn v02_valid_generic_calls_still_check_and_dump_ir() {
 }
 
 #[test]
+fn v02_trap_reports_only_e0204_but_other_errors_stay() {
+    // The trap is one parsed argument, so the outer call's arity is
+    // noise: only E0204.
+    let trap = scratch(
+        "trap-only.and",
+        "fn f(a: bool, b: bool) -> bool { a && b }
+fn main() {
+    const a = 1
+    const b = 2
+    const c = 3
+    const d = 4
+    const trap = f(a < b, c > (d))
+}
+",
+    );
+    assert_rejected_check_and_ir(&trap, "error[E0204]", "error[E0402]");
+    trap_keeps_unrelated_errors();
+}
+
+fn trap_keeps_unrelated_errors() {
+    // An unrelated bad-arity call keeps its E0402, and an unknown
+    // name inside the trap still reports its own diagnostic.
+    let both = scratch(
+        "trap-and-arity.and",
+        "fn f(a: bool, b: bool) -> bool { a && b }
+fn main() {
+    const a = 1
+    const b = 2
+    const c = 3
+    const d = 4
+    const trap = f(a < b, c > (d))
+    const bad = f(1)
+}
+",
+    );
+    let out = check_versioned(&both, Some("v0.2"));
+    assert_eq!(out.status.code(), Some(1), "trap and bad arity should reject");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error[E0204]"),
+        "expected E0204:
+{stderr}"
+    );
+    assert!(
+        stderr.contains(":8:17: error[E0402]: `f` takes 2 arguments but 1 was given"),
+        "the unrelated bad-arity call keeps its E0402:
+{stderr}"
+    );
+
+    let missing = scratch(
+        "trap-missing.and",
+        "fn f(a: bool, b: bool) -> bool { a && b }
+fn main() {
+    const a = 1
+    const b = 2
+    const c = 3
+    const d = 4
+    const trap = f(a < b, c > (missing))
+}
+",
+    );
+    let out = check_versioned(&missing, Some("v0.2"));
+    assert_eq!(out.status.code(), Some(1), "trap with unknown name should reject");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error[E0204]"),
+        "expected E0204:
+{stderr}"
+    );
+    assert!(
+        stderr.contains("error[E0305]: unknown name `missing`"),
+        "the unknown name inside the trap still reports:
+{stderr}"
+    );
+    assert!(
+        !stderr.contains("error[E0402]"),
+        "no outer-call E0402:
+{stderr}"
+    );
+    trap_keeps_nested_arity();
+}
+
+#[test]
+fn v02_valid_two_type_arg_call_as_single_argument_keeps_outer_arity() {
+    // A valid `pair<i32, str>(...)` is not a trap: no E0204 is
+    // reported for it, so the outer arity error stays.
+    let two = scratch(
+        "valid-generic-two-args.and",
+        "fn pair<T, U>(take a: T, take b: U) -> (T, U) { (a, b) }\nfn take2(x: i32, y: i32) -> i32 { x + y }\nfn main() {\n    const x = take2(pair<i32, str>(1, \"ok\"))\n}\n",
+    );
+    let out = check_versioned(&two, Some("v0.2"));
+    assert_eq!(out.status.code(), Some(1), "one argument for two parameters should reject");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error[E0402]: `take2` takes 2 arguments but 1 was given"),
+        "the outer E0402 must stay for a valid generic call:\n{stderr}"
+    );
+    assert!(!stderr.contains("error[E0204]"), "a valid generic call must not report E0204:\n{stderr}");
+
+    let zero = scratch(
+        "valid-generic-zero-args.and",
+        "fn pair<T, U>(take a: T, take b: U) -> (T, U) { (a, b) }\nfn nothing() -> i32 { 0 }\nfn main() {\n    const x = nothing(pair<i32, str>(1, \"ok\"))\n}\n",
+    );
+    let out = check_versioned(&zero, Some("v0.2"));
+    assert_eq!(out.status.code(), Some(1), "one argument for zero parameters should reject");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error[E0402]: `nothing` takes 0 arguments but 1 was given"),
+        "the outer E0402 must stay for a valid generic call:\n{stderr}"
+    );
+    assert!(!stderr.contains("error[E0204]"), "a valid generic call must not report E0204:\n{stderr}");
+}
+
+#[test]
+fn v02_trap_suppression_is_not_reused_for_a_second_outer_call() {
+    // A trap in one statement does not excuse arity in another.
+    let path = scratch(
+        "trap-then-arity.and",
+        "fn f(a: bool, b: bool) -> bool { a && b }\nfn main() {\n    const a = 1\n    const b = 2\n    const c = 3\n    const d = 4\n    const trap = f(a < b, c > (d))\n    const bad = f(1)\n}\n",
+    );
+    let out = check_versioned(&path, Some("v0.2"));
+    assert_eq!(out.status.code(), Some(1), "trap plus bad arity should reject");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[E0204]"), "expected E0204:\n{stderr}");
+    assert!(
+        stderr.contains(":8:17: error[E0402]: `f` takes 2 arguments but 1 was given"),
+        "the second call keeps its E0402:\n{stderr}"
+    );
+}
+
+fn trap_keeps_nested_arity() {
+    // Nested arity inside the trap's call argument stays: `g(1)`
+    // reports its own E0402 while the outer `f` arity is suppressed.
+    let nested = scratch(
+        "trap-nested-arity.and",
+        "fn f(a: bool, b: bool) -> bool { a && b }
+fn g(x: i32, y: i32) -> i32 { x + y }
+fn main() {
+    const a = 1
+    const b = 2
+    const c = 3
+    const trap = f(a < b, c > (g(1)))
+}
+",
+    );
+    let out = check_versioned(&nested, Some("v0.2"));
+    assert_eq!(out.status.code(), Some(1), "nested arity should reject");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("error[E0204]"),
+        "expected E0204:
+{stderr}"
+    );
+    assert!(
+        stderr.contains(":7:32: error[E0402]: `g` takes 2 arguments but 1 was given"),
+        "the nested `g` call keeps its E0402:
+{stderr}"
+    );
+    assert!(
+        !stderr.contains("`f` takes 2 arguments"),
+        "the outer `f` arity is suppressed:
+{stderr}"
+    );
+}
+
+#[test]
 fn v02_qualified_angle_calls_resolve_at_the_base() {
     // A module-qualified generic function checks; a non-generic
     // qualified function is E0204 at its member, and a missing
@@ -233,4 +399,88 @@ fn v01_bracket_forms_keep_their_stage0_diagnostics() {
         "expected stage0 E0200:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn v02_generic_struct_literal_is_rejected() {
+    // `{` is not a generic-list follower, so the targeted
+    // chained-comparison path reports the annotation rewrite.
+    // The rewrite itself checks.
+    let path = scratch(
+        "cell.and",
+        r#"struct Cell<T> { value: T }
+fn main() {
+    const cell = Cell<i32> { value: 0 }
+}
+"#,
+    );
+    let out = check_versioned(&path, Some("v0.2"));
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected rejection, got:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(":3:26: error[E0202]: generic arguments do not belong on a struct literal in v0.2"),
+        "expected the annotation guidance at the `>` of the `Cell<i32>` literal:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("comparison operators cannot be chained"),
+        "the struct-literal rejection must not read as a chained comparison:\n{stderr}"
+    );
+
+    let out = Command::new(compiler())
+        .current_dir(fixtures::root())
+        .args(["check", "--error-format=json", "--language-version=v0.2"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(r#""help":"for example: write `const p: Cell<i32> = Cell { value: 0 }`""#),
+        "the help must show the example spec repair, with generic args:\n{stderr}"
+    );
+    assert!(!stderr.contains("const p: Cell ="), "the help must not drop the generic arguments:\n{stderr}");
+
+    let repaired = scratch(
+        "cell-repaired.and",
+        r#"struct Cell<T> { value: T }
+fn main() {
+    const p: Cell<i32> = Cell { value: 0 }
+    println("{p.value}")
+}
+"#,
+    );
+    assert_check_ok(&repaired, Some("v0.2"));
+}
+
+#[test]
+fn v02_comparison_into_block_is_two_call_args() {
+    // `{{` is not a generic-list follower, so the `<` and `>` here
+    // stay comparisons: two call arguments, the second a `>` whose
+    // right-hand side is a block. The struct-literal trap above
+    // requires a `{ field:` shape, which a block does not have.
+    let path = scratch(
+        "block-arg.and",
+        r#"fn f(a: bool, b: bool) -> bool { a && b }
+fn main() {
+    const a = 1
+    const b = 2
+    const c = 3
+    const d = 4
+    const x = f(a < b, c > { const v = d; v })
+    println("{x}")
+}
+"#,
+    );
+    let tree = parse_tree_v02(&path);
+    let call = binding_init(&tree, "x");
+    assert_eq!(call.label, "call");
+    let args = call_args(call);
+    assert_eq!(args.len(), 2);
+    assert_binary(args[0], "<", "name a", "name b");
+    assert_binary(args[1], ">", "name c", "blockexpr");
+    assert_check_ok(&path, Some("v0.2"));
 }

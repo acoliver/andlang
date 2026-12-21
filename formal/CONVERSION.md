@@ -6,6 +6,101 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `dfc20b11d8d528c48161619fc07e00c49f24277c`
+on 2026-12-21. Eight commits since `026b6462` (merges #253–255):
+the std directory now controls its own syntax version, the checked
+angle preview selects a single loaded source in a package, casts
+before comparisons receive a checked rewrite refusal, and angle
+diagnostics distinguish struct literal annotations and suppress
+only the redundant outer arity diagnostic. No Rocq theory, Lean
+validator, solver query, formal case inventory, or release gate
+changed. The merged compiler rebuilt using the previous compiler
+and passed its source self-check.
+
+### Package preview, syntax diagnostics and std-marker delta
+
+The [focused transfer runner](lean/transfer/angle_package_delta.py)
+uses the actual upstream fixture sources. Seventeen angle diagnostic
+cases reject at check, IR and OC with no output and the required
+diagnostic distinctions, including original name/field errors,
+redundant versus genuine arity errors, and the struct annotation
+repair. Both chained-comparison versions retain their diagnostic.
+The JSON help for the generic struct literal includes the type
+arguments. No rejected input was executed.
+
+The loaded multi-module package preview converted the main and
+sibling source, with indexing intact, mixed-version dependency and
+test-only generic marks. The source snapshots did not change during
+preview. Unloaded sources, dependency files, inactive cfg items,
+already-v0.2 packages, missing inputs and invalid relative paths
+were refused with no converted text. No edits were made by the
+preview. The original package and its converted copy (in the same
+scratch directory) agree byte-for-byte on the typed IR, ownership
+census and OC refusal. The interpreter independently produces
+`10 41 1` followed by a newline for both; the prior compiler also
+agrees on the original. The sibling test-only generic mark
+was checked separately.
+
+The cast comparison preview refuses both misplaced-parenthesis
+variants. Parenthesizing the cast itself produces equivalent typed
+IR, census, graph, and interpreter output across language versions.
+The annotated struct literal repair and the generic derive control
+also agree with the prior compiler, with actual interpreter results
+`0` and `true` respectively (each followed by a newline).
+The std-marker controls cover absence, explicit versions with and
+without a newline, incompatible prelude/import syntax, the v0.1
+caller with a v0.2 std, malformed and unreadable markers, and the
+real checked-in std and a scratch copy with an incompatible module.
+These are loader/source checks only for edited std trees; none of
+those libraries was executed. Malformed markers fail check, IR and
+OC without emitting an artifact.
+
+### Evidence and limits
+
+The [delta ledger](lean/transfer/angle_package_evidence.tsv) records
+four legal runtime controls. The repaired cast and struct literal
+each produce a true OC graph observation, but remain
+`pending_kernel` until both Rocq extraction and fresh Lean kernel
+replay pass. The package and derived generic type both still refuse
+OC at a generic definition; they remain `no_graph`, despite the
+actual matching runtime and IR. These are additional concrete
+instances of the existing generic-definition limitation, not proof
+credit or a new acceptance rule. No solver obligations or witnesses
+were introduced by this delta. Lean, Rocq, Z3 and Cargo were not
+available in this environment; no Rust integration-suite execution,
+fresh kernel replay, or solver proof credit is claimed. No new
+axioms or proof holes were added. The four host-signature replay
+cases below also remain pending.
+
+All 1,140 existing whole-source pins were re-observed against their
+exact source/graph digests, admission, graph status and 517 named
+census verdicts; zero changed (858 OK, six improved, 276 pending).
+The 12 previous dual-syntax controls also retain their exact
+source, converted source and graph digests (ten previously
+replayed graphs and two graphless cases). Because the library
+loader changed, the 20 host-signature cases and their altered-library
+controls were also re-observed: the host ledger is byte-identical,
+and the genuine library interpreter control still prints true.
+Those older graph proofs are not re-credited.
+
+To reproduce the new focused check and finish the pending graph
+replay with proof tools installed:
+
+```sh
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh angle-package --before /absolute/path/to/prior/andc --evidence /tmp/angle-package-evidence.tsv
+```
+
+The prior compiler argument is optional. The command exits
+nonzero while any positive control is graphless or awaits replay.
+It neither changes the default conversion workflow nor replaces
+upstream release checks. The previously unconverted work remains
+unchanged.
+
+### Previous host-signature delta (through 026b6462)
+
+Historical evidence at conversion commit `83da43eb`.
+
 Upstream synchronized through `026b6462386c2739a62eda51138f2e52dec8112e`
 on 2026-12-21. One commit since
 `ae7380c0b31d441e1a4bbe2097e5c43b44b92c6b`: host bindings
