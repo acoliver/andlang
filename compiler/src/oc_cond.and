@@ -383,11 +383,6 @@ pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], e
     ref x = b.exprs.get(t)
     match x.kind {
         .Is(s, pat, moves) => {
-            // Under a returned view's loan a local is declared where its
-            // region begins (oc_build.stmt), which `commit` does not do.
-            if !cx.views.is_empty() {
-                return Err("oc: a `const ... else` under a returned view (not yet)".to_string())
-            }
             if pat is .Or(_) && binds_in(b, pat) {
                 return Err("oc: alternatives that bind, in a `const ... else` (not yet)".to_string())
             }

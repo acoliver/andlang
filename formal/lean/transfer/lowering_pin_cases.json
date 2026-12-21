@@ -927,5 +927,102 @@
       ]
     ],
     "interpreter_stdout": "true\n"
+  },
+  "calls_b72_t_pop_scalar": {
+    "graph_contains": [
+      "CallGraph.Borrow",
+      "Syntax.Exclusive",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt"
+    ],
+    "interpreter_stdout": "4\n"
+  },
+  "calls_s5f_t_move_field": {
+    "graph_contains": [
+      "Syntax.Move",
+      "Syntax.Fst"
+    ],
+    "interpreter_stdout": "1 2\n"
+  },
+  "calls_s5f_t_move_tuple_part": {
+    "graph_contains": [
+      "Syntax.Move",
+      "Syntax.Fst"
+    ],
+    "interpreter_stdout": "1 2\n"
+  },
+  "loops_b75_t_break_then_use": {
+    "graph_contains": [
+      "CallGraph.Borrow",
+      "Syntax.Exclusive",
+      "CallGraph.Leave",
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "9\n"
+  },
+  "views_s5_t_two_results_first_ends": {
+    "graph_contains": [
+      "CallGraph.ReturnView",
+      "CallGraph.BindView",
+      "CallGraph.EndChild",
+      "GraphNames.SLoan"
+    ],
+    "interpreter_stdout": "9\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 2
+    }
+  },
+  "patterns_s5k_t_second_conjunct_binds": {
+    "graph_contains": [
+      "CallGraph.Borrow",
+      "Syntax.CopyInt",
+      "CallGraph.Test",
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "10 1\n"
+  },
+  "scoped_s5b_t_owned_part_moved_out": {
+    "graph_contains": [
+      "Syntax.Move",
+      "Syntax.Fst",
+      "Syntax.Snd"
+    ],
+    "interpreter_stdout": "3 1\n"
+  },
+  "views_s5j_t_destructure_copies_then_write": {
+    "graph_contains": [
+      "CallGraph.BindView",
+      "Syntax.CopyInt",
+      "CallGraph.EndChild"
+    ],
+    "interpreter_stdout": "2\n"
+  },
+  "text_b69_r_view_of_mixed_array_kept": {
+    "source_error": "error[E0601]: `s` is passed as `mut` while `v` still borrows it"
+  },
+  "calls_b72_f_pop_under_view": {
+    "source_error": "error[E0601]: `s` is passed as `mut` while `v` still borrows it",
+    "rejection_diagnostic": "ownership: rejected at PC 9 (function 1)"
+  },
+  "loops_b75_f_moved_list": {
+    "source_error": "error[E0505]: use of moved value `fs`",
+    "rejection_diagnostic": "ownership: rejected at PC 20 (function 2)"
+  },
+  "loops_b75_f_push_in_body": {
+    "source_error": "error[E0601]: `fs` is passed as `mut` while `x` still borrows it",
+    "rejection_diagnostic": "ownership: rejected at PC 28 (function 2)"
+  },
+  "views_s5_f_write_before_last_read": {
+    "source_error": "error[E0601]: `a` is passed as `mut` while `x` still borrows it",
+    "rejection_diagnostic": "ownership: rejected at PC 24 (function 2)"
+  },
+  "patterns_s5k_f_second_binding_used_in_body": {
+    "source_error": "error[E0510]: `e` is used before it is definitely assigned",
+    "rejection_diagnostic": "ownership: rejected at PC 30 (function 1)"
+  },
+  "scoped_s5b_f_owned_part_used_after_move": {
+    "source_error": "error[E0505]: use of moved value `s`",
+    "rejection_diagnostic": "ownership: rejected at PC 27 (function 1)"
   }
 }

@@ -690,6 +690,30 @@ pub fn fixed_scoped(g: Globals, src: Sources, m: ParamMode, t: Ty) -> bool {
     m is .Borrow && (t is .Tuple(_) || t is .Enum(_)) && scoped_kind(g, src, t) && fixed_parts(g, src, t)
 }
 
+/// Whether every part of `t` that is not a view is a copy: a fixed
+/// value of it (fixed_shape) can be rebuilt in a fresh temporary that
+/// owns nothing the source value owned. A `String` part, say, belongs to
+/// whoever lends the value and is never the temporary's. Only a tuple,
+/// whose copying is structural, is taken apart; an enum or struct is a
+/// copy only as the language declares it (`copy enum`), whatever its
+/// payloads, so `enum E { A(usize) }` is not one (7.2).
+pub fn copy_parts(g: Globals, src: Sources, t: Ty) -> bool {
+    if t is .Str || t is .Slice(_) || g.ir_is_copy(src, t) {
+        return true
+    }
+    match t {
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if !copy_parts(g, src, e) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
 fn fixed_parts(g: Globals, src: Sources, t: Ty) -> bool {
     if !scoped_kind(g, src, t) || t is .Str || t is .Slice(_) {
         return true

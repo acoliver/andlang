@@ -898,7 +898,7 @@
       "source": "fn view(s: String) -> str { s.as_str() }\nfn main() {\n    var s = \"hello\".to_string()\n    const t = view(s)\n    const u = view(t.to_string())\n    println(u)\n}\n",
       "want": "3",
       "check": false,
-      "diagnostic": "not yet ported: oc: a view call whose arguments are held (not yet) (in function 1)"
+      "diagnostic": "not yet ported: oc: a view a call returned that borrows a temporary (in function 1)"
     },
     "each_read_good": {
       "source": "fn see(s: String) {}\nfn eat(take xs: List[String]) {}\nfn mk() -> List[String] {\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    xs\n}\n\nfn main() {\n    var xs = mk()\n    var ns = List[i64].new()\n    ns.push(1)\n    for x in xs {\n        see(x)\n        println(x)\n    }\n    xs.push(\"z\".to_string())\n}\n",
@@ -2783,9 +2783,78 @@
       "path": "formal/oracle/og_ref_param.and",
       "want": "true",
       "check": true
+    },
+    "s5k_og_copy_view_bad": {
+      "path": "formal/oracle/og_copy_view_bad.and",
+      "want": "false",
+      "location": [
+        1,
+        13
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.Lend (Syntax.Via 0 [])); (Core2.Lend (Syntax.Owner (1, []))); (Core2.TakeMove (1, []))]) (CallGraph.BindView 14));"
+    },
+    "s5k_pin_calls_b72_f_pop_under_view": {
+      "source": "fn see(s: str) -> usize { s.len() }\nfn f(mut s: String) -> usize {\n    const v = s.as_str()\n    const c = s.pop()\n    see(v) + if c is Some(_) { 1 } else { 0 }\n}\nfn main() { var s = \"abc\".to_string(); const n = f(mut s); println(\"{n}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        9
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.Lend (Syntax.Via 1 []))]) (CallGraph.Store (Syntax.Owner (2, [])) 10));"
+    },
+    "s5k_pin_loops_b75_f_moved_list": {
+      "source": "struct F { cfg: usize, name: String }\nfn mk() -> List[F] { var v = List[F].new(); v.push(F { cfg: 0, name: \"a\".to_string() }); v.push(F { cfg: 5, name: \"b\".to_string() }); v }\nfn eat(take v: List[F]) {}\nfn f() -> usize {\n    var fs = mk()\n    eat(take fs)\n    for x in mut fs { x.cfg = 1 }\n    0\n}\nfn main() { const r = f(); println(\"{r}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        20
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Exclusive (Syntax.Owner (0, [])) 21);"
+    },
+    "s5k_pin_loops_b75_f_push_in_body": {
+      "source": "struct F { cfg: usize, name: String }\nfn mk() -> List[F] { var v = List[F].new(); v.push(F { cfg: 0, name: \"a\".to_string() }); v.push(F { cfg: 5, name: \"b\".to_string() }); v }\nfn eat(take v: List[F]) {}\nfn f() -> usize {\n    var fs = mk()\n    for x in mut fs {\n        fs.push(F { cfg: 1, name: \"c\".to_string() })\n        x.cfg = 1\n    }\n    fs.len()\n}\nfn main() { const r = f(); println(\"{r}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        28
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 5 [(Core2.Lend (Syntax.Owner (0, []))); (Core2.TakeMove (4, []))]) (CallGraph.Ignore 29));"
+    },
+    "s5k_pin_views_s5_f_write_before_last_read": {
+      "source": "fn head(s: str) -> str { s[0..1] }\nfn mk(t: str) -> String { t.to_string() }\nfn f() -> usize {\n    var a = mk(\"xyz\")\n    var b = mk(\"pqr\")\n    const x = head(a.as_str())\n    const y = head(b.as_str())\n    a.push_str(\"more more more more more more\")\n    x.len() + y.len()\n}\nfn main() { println(\"{f()}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        2,
+        24
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 5 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 25));"
+    },
+    "s5k_pin_patterns_s5k_f_second_binding_used_in_body": {
+      "source": "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .B(e) => e,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(v[..], 0)}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        30
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (2, [])))) CallGraph.Give);"
+    },
+    "s5k_pin_scoped_s5b_f_owned_part_used_after_move": {
+      "source": "copy enum Op { Eq, Ne, Lt }\nfn eat(take s: String) {}\nfn f(op: Op) -> usize {\n    const (a, s) = match op {\n        .Eq => (\"lit\", \"own\".to_string()),\n        _ => (\"x\", \"yy\".to_string()),\n    }\n    eat(take s)\n    a.len() + s.len()\n}\nfn main() { println(\"{f(Op.Eq)} {f(Op.Ne)}\") }\n",
+      "want": "false",
+      "check": false,
+      "location": [
+        1,
+        27
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 4 [(Core2.Lend (Syntax.Owner (2, [])))]) (CallGraph.Store (Syntax.Owner (6, [])) 28));"
     }
   },
   "additional_fixtures": {
-    "stage0/tests/ownership_elements.rs": "80d184d70ae0377c9e07c94b8883d707622be34953037b30991dd378f318e9d0"
+    "stage0/tests/ownership_elements.rs": "29909ccaa4bf2c262d3278156e9c6c8ea1122fa41ef4a174aabf08278c5b3acd"
   }
 }

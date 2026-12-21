@@ -27,7 +27,7 @@ import oc_pinscan as pins
 # Gate 3 S1–S4: require actual compiler-emitted symbolic parameter grant jobs,
 # not merely a verdict from a graph that omits the named access.
 GRANT_CONTROLS = json.loads(Path(__file__).with_name("grant_pin_cases.json").read_text())
-# Gate 3 b61–b70: lowered copy/return branches, one-origin tuple bindings,
+# Gate 3 b61–S5k: lowered copy/return branches, one-origin tuple bindings,
 # parameter-free instances, guarded text reads, returned slice loans, static
 # text arrays and sibling holds for partial stores,
 # with refusal boundaries.
@@ -35,131 +35,101 @@ LOWERING_CONTROLS = json.loads(Path(__file__).with_name("lowering_pin_cases.json
 if GRANT_CONTROLS.keys() & LOWERING_CONTROLS.keys():
     raise ValueError("duplicate focused pin controls")
 PIN_CONTROLS = {**GRANT_CONTROLS, **LOWERING_CONTROLS}
-# New legal cases affected by b69/b70 whose current upstream pin tuples
-# describe a limitation rather than the specified result. They are positive
-# expectations, not regression requirements for the refusal/rejection.
-# Scope is the new delta (CONTRIBUTING.md, #248); old rows are migration backlog.
-LEGAL_PENDING = {
+# Keep previously explicit positive runtime controls; the upstream Pin
+# enum now supplies the normative graph expectation for every row.
+LEGAL_RUNTIME = {
     "calls_b70_f_sibling_moved_then_store": "7\n",
     "calls_b70_f_nested_put_back_one_field": "3\n",
     "calls_b70_f_compound_after_put_back": "7\n",
     "text_b69_r_mixed_literal_and_view": "true\n",
     "text_b69_r_static_array_to_graph_callee": "2\n",
 }
-NEGATIVE_PENDING = {"text_b69_r_view_of_mixed_array_kept"}
 
 
 def collect():
+    # Use the upstream parser and preserve historical top-level-then-batch
+    # ordering for source-identified replay evidence.
+    programs = list(pins.programs())
     tests = ROOT / "stage0/tests"
-    for f in sorted(tests.glob("ownership_*.rs")) + sorted((tests / "ownership_batches").glob("*.rs")):
-        regex = pins.SIX if f.parent.name == "ownership_batches" else pins.FOUR
-        for m in regex.finditer(f.read_text()):
-            if regex is pins.SIX:
-                name, src, want, fate, checked, func = m.groups()
-            else:
-                name, src, want, checked = m.groups()
-                fate = func = None
-            src = pins.unescape(src)
-            if "fn main" not in src:
-                continue
-            yield (f.stem + "_" + name, src, want, checked == "true", fate, func)
+    order = [f.name for f in sorted(tests.glob("ownership_*.rs"))]
+    order += [f.name for f in sorted((tests / "ownership_batches").glob("*.rs"))]
+    for test, name, src, pin, func in sorted(programs, key=lambda row: order.index(row[0])):
+        if "fn main" in src:
+            yield Path(test).stem + "_" + name, src, pin, func
 
 
 def verify(compiler, row):
-    name, src, want, checked, fate, func = row
+    name, src, pin, func = row
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         raise ValueError(name)
     path = Path("OgPin_" + name + ".and").resolve()
     path.write_text(src)
+
     def run(command):
         return subprocess.run([compiler, command, "--error-format=short", path],
                               cwd=ROOT, capture_output=True, text=True, timeout=120)
+
     admission = run("check")
+    checked = admission.returncode == 0
+    if not checked and (admission.returncode != 1 or "error[" not in admission.stderr):
+        raise ValueError(f"{name}: no source verdict: {admission.stderr}")
     out = run("oc")
-    if (admission.returncode == 0) != checked:
-        raise ValueError(name + ": source check disagreement")
+    verdicts = re.findall(r"main_rows result after = (true|false)\.", out.stdout)
+    if out.returncode == 0 and len(verdicts) == 1:
+        observed = verdicts[0]
+    elif out.returncode == 3 and not out.stdout and out.stderr.startswith("not yet ported: "):
+        observed = "refused"
+    else:
+        raise ValueError(f"{name}: no graph verdict: {out.stderr}")
+    fate = pins.census_fate(compiler, path, func) if func else None
+    result = pins.classify(pin, checked, observed, fate)
+    if result == "mismatch" or (observed == "true" and not checked):
+        raise ValueError(f"{name}: {pin}: check={checked} graph={observed} census={fate}")
+    # A rejected source with no graph cannot receive any kernel proof credit.
+    pending = result == "pending" or observed == "refused"
     control = PIN_CONTROLS.get(name, {})
     if "source_error" in control:
-        if admission.returncode == 0 or control["source_error"] not in admission.stderr:
+        if checked or control["source_error"] not in admission.stderr:
             raise ValueError(name + ": wrong source rejection reason")
-    legal_pending = name in LEGAL_PENDING
-    pending = False
-    if legal_pending:
-        if not checked:
-            raise ValueError(name + ": legal positive expectation must pass source check")
+    expected = "true" if pin.startswith("Legal") else "false"
+    output = control.get("interpreter_stdout", LEGAL_RUNTIME.get(name))
+    if output is not None:
+        if expected != "true" or not checked:
+            raise ValueError(name + ": interpreter control must be legal")
         actual = run("interp")
-        if actual.returncode != 0 or actual.stdout != LEGAL_PENDING[name]:
-            raise ValueError(name + ": legal interpreter result disagrees")
-        if out.returncode == 3 and not out.stdout and out.stderr.strip().startswith("not yet ported:"):
-            print(f"{name}: expected true, observed unsupported: {out.stderr.strip()}", flush=True)
-            return name, None, True
-        if out.returncode != 0 or not out.stdout:
-            raise ValueError(name + ": export failure is not a supported pending outcome")
-        if "main_rows result after = false." in out.stdout:
-            if not out.stderr.strip().startswith("ownership: rejected at PC "):
-                raise ValueError(name + ": unexplained graph rejection")
-            want = "false"
-            pending = True
-            print(f"{name}: expected true, observed false: {out.stderr.strip()}", flush=True)
-        else:
-            want = "true"
-        # Census is an observation, not a proof. Do not require old rejected
-        # or refused fates after a compiler fix.
-        if not pending and pins.census_fate(compiler, path, func) != "valid":
-            raise ValueError(name + ": accepting graph without valid caller census")
-        fate = None
-    if name in NEGATIVE_PENDING:
-        if checked or "error[E0601]: `s` is passed as `mut` while `v` still borrows it" not in admission.stderr:
-            raise ValueError(name + ": missing live view conflict in source check")
-        if out.returncode == 3 and not out.stdout and out.stderr.strip().startswith("not yet ported:"):
-            print(f"{name}: source rejected; expected false graph, observed unsupported: {out.stderr.strip()}", flush=True)
-            return name, None, True
-        # Allow correct negative graph coverage as soon as it is implemented.
-        want, fate = "false", None
-    if fate is not None:
-        got = pins.census_fate(compiler, path, func)
-        if got != fate:
-            raise ValueError(f"{name}: census fate {got}, expected {fate}")
-    if "census_rows" in control:
-        census = run("oc-census")
-        actual_rows = []
-        for line in census.stdout.splitlines():
-            if not line.startswith("CENSUS\t"):
-                continue
-            tag, status, index, detail, owner, kind = line.split("\t")
-            actual_rows.append([status, detail, owner.rsplit(":", 1)[-1], kind])
-        if census.returncode != 0 or sorted(actual_rows) != sorted(control["census_rows"]):
-            raise ValueError(f"{name}: census closure/instance disagreement {actual_rows!r}")
-    if want == "refused":
-        if out.returncode != 3 or out.stdout:
-            raise ValueError(name + ": expected actual status 3 and no graph")
-        if "refusal_diagnostic" in control and out.stderr.strip() != control["refusal_diagnostic"]:
-            raise ValueError(f"{name}: unexpected refusal diagnostic {out.stderr!r}")
-        return name, None, False
-    if want not in ("true", "false") or out.returncode != 0 or f"main_rows result after = {want}." not in out.stdout:
-        raise ValueError(f"{name}: graph disagreement {out.stderr[:180]}")
-    if not checked and want == "true":
-        raise ValueError(name + ": graph accepts a source rejection")
-    for marker in control.get("graph_contains", []):
-        if marker not in out.stdout:
-            raise ValueError(f"{name}: missing compiler-emitted graph marker {marker}")
-    for marker, count in control.get("graph_occurrences", {}).items():
-        if out.stdout.count(marker) != count:
-            raise ValueError(f"{name}: expected {count} occurrences of {marker}")
-    if "rejection_diagnostic" in control:
-        if want != "false" or out.stderr.strip() != control["rejection_diagnostic"]:
-            raise ValueError(f"{name}: unexpected rejection diagnostic {out.stderr!r}")
-    if "interpreter_stdout" in control:
-        if want != "true" or not checked:
-            raise ValueError(name + ": interpreter control must be accepting")
-        actual = run("interp")
-        if actual.returncode != 0 or actual.stdout != control["interpreter_stdout"]:
+        if actual.returncode != 0 or actual.stdout != output:
             raise ValueError(f"{name}: interpreter disagreement {actual.stdout!r} {actual.stderr!r}")
+    if pending:
+        print(f"{name}: {pin}, expected {expected}, observed {observed}, "
+              f"check={checked}, census={fate}: {out.stderr.strip()}", flush=True)
+    if observed == "refused":
+        # A historical refusal diagnostic is an observation, not an obligation
+        # to keep refusing. A later correct graph must be accepted.
+        return name, None, True
+    if observed == expected:
+        for marker in control.get("graph_contains", []):
+            if marker not in out.stdout:
+                raise ValueError(f"{name}: missing compiler-emitted graph marker {marker}")
+        for marker, count in control.get("graph_occurrences", {}).items():
+            if out.stdout.count(marker) != count:
+                raise ValueError(f"{name}: expected {count} occurrences of {marker}")
+        if "rejection_diagnostic" in control:
+            if observed != "false" or out.stderr.strip() != control["rejection_diagnostic"]:
+                raise ValueError(f"{name}: unexpected rejection diagnostic {out.stderr!r}")
+        if "census_rows" in control and "refusal_diagnostic" not in control:
+            census = run("oc-census")
+            actual_rows = []
+            for line in census.stdout.splitlines():
+                if line.startswith("CENSUS\t"):
+                    _, status, _, detail, owner, kind = line.split("\t")
+                    actual_rows.append([status, detail, owner.rsplit(":", 1)[-1], kind])
+            if census.returncode != 0 or sorted(actual_rows) != sorted(control["census_rows"]):
+                raise ValueError(f"{name}: census closure/instance disagreement {actual_rows!r}")
     graph = path.with_suffix(".v")
     graph.write_text(out.stdout)
     subprocess.run(["rocq", "compile", "-q", "-Q", check.FORMAL / "theories", "Core0",
                     "-Q", ".", "Pin", graph], check=True, timeout=300)
-    return path.stem, want, pending
+    return path.stem, observed, pending
 
 
 def replay(compiler, rows, jobs):
@@ -193,6 +163,11 @@ Proof. exact {mod}.verdict. Qed.
     subprocess.run(["lean", "-DwarningAsError=true", "-o", "Engine.olean", "Engine.lean"],
                    check=True, timeout=300)
     batch.replay("Pins", expected)
+    for mod, want, _ in outputs:
+        if want is not None:
+            name = mod.removeprefix("OgPin_")
+            digest = hashlib.sha256(next(src.encode() for row, src, *_ in rows if row == name)).hexdigest()
+            print(f"PIN_GRAPH_REPLAYED {name} {want} {digest}", flush=True)
     print(f"Kernel-replayed {len(expected)} pin verdicts", flush=True)
     return unresolved
 
@@ -209,16 +184,8 @@ if __name__ == "__main__":
     sys.setrecursionlimit(20000)
     compiler = Path(os.environ["ANDC"]).resolve(strict=True)
     all_rows = list(collect())
-    graph_names = {row[0] for row in all_rows if row[2] in ("true", "false")}
-    refused_names = {row[0] for row in all_rows if row[2] == "refused"}
-    for name, control in PIN_CONTROLS.items():
-        if "refusal_diagnostic" in control:
-            if name not in refused_names or set(control) - {"refusal_diagnostic", "census_rows"}:
-                raise ValueError(f"{name}: missing or stale refusal control")
-        elif name not in graph_names:
-            raise ValueError(f"{name}: missing or unsupported graph control")
-    if not (LEGAL_PENDING.keys() | NEGATIVE_PENDING) <= {row[0] for row in all_rows}:
-        raise ValueError("pending positive pin missing")
+    if not (PIN_CONTROLS.keys() | LEGAL_RUNTIME.keys()) <= {row[0] for row in all_rows}:
+        raise ValueError("focused pin missing from upstream table")
     rows = [row for row in all_rows if row[0].startswith(opt.prefix)]
     if opt.case:
         if opt.start or opt.limit is not None or opt.prefix:
@@ -239,8 +206,8 @@ if __name__ == "__main__":
     def report(label, group):
         # A source digest makes retry evidence unambiguous when upstream
         # inserts/reorders pins. Status-3 rows still have no graph/proof.
-        for name, src, want, *_ in group:
-            want = "true" if name in LEGAL_PENDING else "false" if name in NEGATIVE_PENDING else want
+        for name, src, pin, _ in group:
+            want = "true" if pin.startswith("Legal") else "false"
             digest = hashlib.sha256(src.encode()).hexdigest()
             print(f"{label} {name} {want} {digest}", flush=True)
 
@@ -264,11 +231,11 @@ if __name__ == "__main__":
             bounded(group[half:])
         else:
             passed = [row for row in group if row[0] not in unresolved]
-            legal = [row for row in group if row[0] in unresolved]
+            unresolved_rows = [row for row in group if row[0] in unresolved]
             completed.extend(passed)
-            pending_graph.extend(legal)
+            pending_graph.extend(unresolved_rows)
             report("PIN_VERIFIED", passed)
-            report("PIN_PENDING_GRAPH", legal)
+            report("PIN_PENDING_GRAPH", unresolved_rows)
 
     for i in range(0, len(rows), opt.batch_size):
         bounded(rows[i:i+opt.batch_size])

@@ -11,7 +11,7 @@ import self.body.{Body}
 import self.ir.{Expr, Block, CallArg}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Access, Mode, Passing}
-import self.og_types.{fixed_shape, fixed_scoped, scoped_kind}
+import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Arg, Rv, Dest, Op}
@@ -36,7 +36,11 @@ fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -
     ref x = b.exprs.get(e)
     match x.kind {
         .Str(_) => true,
-        .Local(u) => fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty,
+        // A value made from a parameter copies it: one with a non-copy,
+        // non-view part (a `String`) would be moved out of its caller's
+        // storage, which no fixed value stands for. Forwarding the
+        // parameter itself lends its grant (`fixed_arg`).
+        .Local(u) => fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty && copy_parts(g, src, x.ty),
         .Tuple(es) => {
             for y in es {
                 if !fixed_part(g, src, b, cx, y, chosen) {
@@ -195,7 +199,7 @@ fn tail_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], m
 
 /// The reads a fixed value makes, run now: each condition of a choice
 /// and each non-scoped part, so an unset or moved place is still caught.
-fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+pub fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     match x.kind {
         // Every condition and scrutinee in the choice, nested ones too, is
@@ -232,6 +236,9 @@ fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
             }
             Ok(())
         },
+        // Anything else is read with no effect only if it owns nothing: a
+        // non-copy, non-view part would be moved to make the value.
+        _ if !copy_parts(g, src, x.ty) => Err("oc: a fixed value that would move a non-copy part (not yet)".to_string()),
         _ => Ok(()),
     }
 }
@@ -279,7 +286,17 @@ pub fn fixed_lent(g: Globals, src: Sources, b: Body, cx: Cx, formal: SigParam, a
         return None
     }
     match a {
-        .Borrow(e) => if fixed_view(g, src, b, cx, e) { Some(e) } else { None },
+        .Borrow(e) => if fixed_view(g, src, b, cx, e) || forwarded(g, src, b, cx, e) { Some(e) } else { None },
         _ => None,
+    }
+}
+
+/// Whether `e` is a shared parameter of a fixed type passed on whole:
+/// `fixed_arg` lends its grant, which moves nothing, whatever it owns.
+fn forwarded(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => fixed_scoped(g, src, .Borrow, x.ty) && fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty,
+        _ => false,
     }
 }

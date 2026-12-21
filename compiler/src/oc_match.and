@@ -26,11 +26,12 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
-import self.og_types.{shape, project, scoped_kind}
+import self.og_types.{shape, project, scoped_kind, copy_parts}
 import self.oc_fixed.{fixed_view, fixed_temp}
+import self.oc_statval.{value_temp}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied}
+import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
 import self.oc_format.{literal_arms, guarded, text, match_text}
@@ -275,11 +276,6 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
         .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
         .Is(s, pat, _) if spread_parts(g, src, b, s, pat) is Some(parts) => spread(g, src, b, mut cx, parts[..]),
         .Is(s, pat, moves) => {
-            // Under a returned view's loan a local is declared where its
-            // region begins (oc_build.stmt), which `commit` does not do.
-            if !cx.views.is_empty() {
-                return Err("oc: a destructuring binding under a returned view (not yet)".to_string())
-            }
             ref sx = b.exprs.get(s)
             const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
             const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
@@ -538,13 +534,11 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
             return Ok((a, how, None))
         }
     }
-    if fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) {
-        const t = fixed_temp(g, src, b, mut cx, s)?
-        return Ok((owner(t), Source.Owned, None))
-    }
-    var sh = shape(g, src, b.exprs.get(s).ty)?
-    const t = temp(mut cx, take sh)
-    deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
+    // Its temporary owns every part, so only a value whose non-view parts
+    // are all copies may stand in it: a `String` part of a borrowed value
+    // is not the function's to move.
+    const fixed = fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) && copy_parts(g, src, b.exprs.get(s).ty)
+    const t = if fixed { fixed_temp(g, src, b, mut cx, s)? } else { value_temp(g, src, b, mut cx, s)? }
     Ok((owner(t), Source.Owned, None))
 }
 
@@ -846,7 +840,7 @@ fn owned_part(b: Body, mut cx: Cx, u: usize, take part: Access, how: Source) -> 
         // the binding may not outlive this storage (oc_view).
         cx.aliases[u] = None
         cx.depths[u] = cx.scopes.len()
-        add(mut cx, Op.Declare(u))?
+        declare(mut cx, u)?
         return add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(part))))
     }
     alias(mut cx, u, take part, how)
@@ -964,7 +958,7 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
 /// call's grant (oc_bind).
 fn lead(g: Globals, b: Body, cx: Cx, u: u32, base: Access, p: Place) -> Result[(Ty, usize), String] {
     const ty = b.locals[u as usize].ty
-    if !cx.stills[u as usize] {
+    if !cx.stills[u as usize] && !cx.derefs[u as usize] {
         return grant_deref(g, cx, base, ty, p)
     }
     if p.path.is_empty() || !(p.path[0] is .Deref) {

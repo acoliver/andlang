@@ -23,9 +23,10 @@ import self.globals.{Globals, Sources, SigParam}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, stored_access, ref_lead, param_shape, field_path, leaves, index_path, variant_path, project, signature, text_array}
+import self.og_types.{shape, stored_access, ref_lead, param_shape, field_path, leaves, index_path, variant_path, project, signature, text_array, scoped_kind, fixed_shape}
+import self.oc_statval.{static_value}
 import self.og_views_ok.{selectable}
-import self.oc_leaf.{copied_test, split_tuple, literal_texts, held_leaf, leafy, leaf_view, viewing, taken, rebound}
+import self.oc_leaf.{read_through, copied_test, split_tuple, literal_texts, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
 import self.og_adapt.{matched}
 import self.oc_elem.{adapted, library, library_view, collapsed, leaf_copy}
@@ -39,7 +40,8 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
 import self.oc_release.{release_before_call}
-import self.oc_view.{Origin, is_name, bind, give_view, granted, returned, field_into}
+import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
+import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
@@ -98,6 +100,12 @@ pub struct Cx {
     /// For each local, whether it is a `ref` standing still (oc_still):
     /// an alias of a slot holding what it views.
     pub stills: List[bool]
+    // Graph functions a call reaches that is not emitted as a call
+    // (oc_fixlocal.fixed_init): still dependencies of this function.
+    pub reached: List[usize]
+    /// For each local, whether it is a `ref` named on what it views
+    /// (oc_named): an alias of that part, read through the `ref`.
+    pub derefs: List[bool]
     /// The defers registered in the blocks being built, innermost last,
     /// with how many loops enclose each (oc_defer).
     pub defers: List[(Id[Block], usize)]
@@ -284,14 +292,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
                     None => Err("oc: a closure local without a value".to_string()),
                 }
             }
-            // Under a returned view's loan, itself a region the loan's end
-            // leaves, the local is declared where its own region begins.
-            if cx.views.is_empty() {
-                add(mut cx, Op.Declare(u as usize))?
-            } else {
-                const n = cx.scopes.len()
-                cx.scopes[n - 1].2.push(u as usize)
-            }
+            declare(mut cx, u as usize)?
             match init {
                 Some(e) => init_local(g, src, b, mut cx, u as usize, e),
                 None => Ok(()),
@@ -475,7 +476,9 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         return call_closure(g, src, b, mut cx, callee, args, e, take dest)
     }
     if x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _) {
-        const lit = literal_value(g, src, b, e)?
+        // A scoped aggregate has a shape only in a fixed temporary
+        // (oc_statval), where it is built part by part.
+        const lit = if shape(g, src, x.ty) is Err(_) && static_value(g, src, b, e) { None } else { literal_value(g, src, b, e)? }
         if lit is Some(v) {
             add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))?
             return Ok(())
@@ -604,7 +607,12 @@ fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take
         .Variant(en, v, fields) => {
             var tag = List[Field].new()
             tag.push(Field.Fst)
-            const skeleton = put(default_value(shape(g, src, sx.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
+            const sh = match shape(g, src, sx.ty) {
+                Ok(t) => t,
+                Err(_) if static_value(g, src, b, e) => fixed_shape(g, src, sx.ty)?,
+                Err(m) => return Err(m),
+            }
+            const skeleton = put(default_value(sh), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
             add(mut cx, Op.Assign(Dest.Init(clone_access(base)), Rv.Use(Value.Lit(skeleton))))?
             for (fi, fe) in fields {
                 var path = List[Field].new()
@@ -634,6 +642,18 @@ pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {
     cx.depths.push(n)
     cx.scopes[n - 1].2.push(slot)
     slot
+}
+
+/// Local `u` declared here. Under a returned view's loan, itself a
+/// region the loan's end leaves, it is declared where its own region
+/// begins, so the two regions nest.
+pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
+    if cx.views.is_empty() {
+        return add(mut cx, Op.Declare(u))
+    }
+    const n = cx.scopes.len()
+    cx.scopes[n - 1].2.push(u)
+    Ok(())
 }
 
 /// A region's operations begin here.
@@ -742,26 +762,6 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     builtin(g, src, b, mut cx, "", wrapped, ty)
 }
 
-/// Copy a part of a returned view before releasing its loan. As for a
-/// local, a record or unit must be read whole, not as an integer leaf.
-pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
-    const before = cx.open.len()
-    const (a, ty) = view_part(g, src, b, mut cx, e)?
-    if !g.ir_is_copy(src, ty) {
-        return Err("oc: a move out of a view a call returned".to_string())
-    }
-    const sh = shape(g, src, ty)?
-    // A bare `ref` in formatting is not a by-value aggregate read.
-    if !(sh is .Int(_)) && !(b.exprs.get(e).ty == ty) {
-        return Err("oc: a non-scalar view used without a copy".to_string())
-    }
-    const t = temp(mut cx, clone_ty(sh))
-    const rv = if sh is .Int(_) { Rv.Use(Value.Copy(a)) } else if leafy(cx, a) { leaf_copy(mut cx, take a, take sh) } else { copied(mut cx, take a, take sh) }
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
-    release_to(mut cx, before)?
-    Ok(Rv.Use(Value.Move(owner(t))))
-}
-
 /// Part `e` (fields and dereferences of a call returning a shared `ref`)
 /// of the view the call returns, reached through the call's loan, which
 /// stays held: the caller ends it. With the part's type.
@@ -809,11 +809,10 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     if still is Some(slot) {
         return Ok((extend(owner(slot), take path), ty))
     }
-    const before = cx.open.len()
+    // Holds the call opened for its arguments stay open under the view's
+    // own: the consumer releases them all when it ends, so they last at
+    // least as long as the view does (a longer hold only adds locks).
     const rv = view_call(g, src, b, mut cx, y)?
-    if cx.open.len() != before {
-        return Err("oc: a view call whose arguments are held (not yet)".to_string())
-    }
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.View(h), rv))?

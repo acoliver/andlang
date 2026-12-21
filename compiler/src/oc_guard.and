@@ -4,10 +4,9 @@
 // may not have been made. A binding is allowed where it has storage of
 // its own: a copy of any scrutinee, or a part of a fresh value with no
 // view in it (a call result, as oc_cond.protected_input accepts), and only
-// in the leftmost operand of the guard's `&&` chain, whose names the source
-// counts as made after a failed guard. On the edge each such binding is
-// given a placeholder of its shape, so it is made on every path into the
-// body; the extra path only adds checks.
+// in an operand of the guard's `&&` chain, not under `||`. On the edge each
+// such binding is given a placeholder of its shape, so it is made on every
+// path into the body; the extra path only adds checks.
 
 import self.ir.{Expr, ExprKind, Pat}
 import self.core_place.{place_in}
@@ -22,37 +21,26 @@ import self.oc_cond.{keeps}
 import self.oc_match.{binds}
 
 /// Whether guard `e` binds only where a placeholder can stand for what it
-/// binds. Only the leftmost operand of its `&&` chain may bind: the source
-/// checker counts that test's names as made after a failed guard, and any
-/// other name the guard binds as not definitely assigned (E0510).
+/// binds: each `is` test of its `&&` chain binds only names with storage
+/// of their own (`test_ok`), and none under `||` binds. The source checker
+/// counts the leftmost test's names as made after a failed guard, and any
+/// other name the guard binds as not definitely assigned (E0510), so the
+/// body never reads those; a placeholder only adds a path.
 pub fn guard_binds_ok(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
-    const first = leftmost(b, e)
-    if !others_bind_nothing(b, e, first) {
-        return false
-    }
-    ref x = b.exprs.get(first)
+    ref x = b.exprs.get(e)
     match x.kind {
         .Is(s, pat, moves) => !(moves || binds(pat)) || test_ok(g, src, b, s, pat, moves),
-        _ => true,
+        .Binary(op, l, r) if op is .And => guard_binds_ok(g, src, b, l) && guard_binds_ok(g, src, b, r),
+        _ => binds_nothing(b, e),
     }
 }
 
-/// The leftmost operand of the `&&` chain `e`.
-fn leftmost(b: Body, e: Id[Expr]) -> Id[Expr] {
+/// Whether no `is` test of `e` through `&&` and `||` binds or moves.
+fn binds_nothing(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Binary(op, l, _) => if op is .And { leftmost(b, l) } else { e },
-        _ => e,
-    }
-}
-
-/// Whether no `is` test of `e` through `&&` and `||`, but `first`, binds
-/// or moves.
-fn others_bind_nothing(b: Body, e: Id[Expr], first: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .Is(_, pat, moves) => e.index() == first.index() || !(moves || binds(pat)),
-        .Binary(op, l, r) => !(op is .And || op is .Or) || (others_bind_nothing(b, l, first) && others_bind_nothing(b, r, first)),
+        .Is(_, pat, moves) => !(moves || binds(pat)),
+        .Binary(op, l, r) => !(op is .And || op is .Or) || (binds_nothing(b, l) && binds_nothing(b, r)),
         _ => true,
     }
 }
@@ -120,16 +108,16 @@ fn guard_locals(b: Body, e: Id[Expr], mut out: List[u32]) {
         .Is(_, pat, _) => {
             const _ = bound_locals(pat, mut out)
         },
-        .Binary(op, l, r) => if op is .And || op is .Or {
-            guard_locals(b, l, mut out)
-            guard_locals(b, r, mut out)
-        },
+        .Binary(op, l, _) if op is .And => guard_locals(b, l, mut out),
         _ => {},
     }
 }
 
-/// On the edge from a failed guard into the body: each name the guard
-/// binds is made, holding a placeholder of its shape.
+/// On the edge from a failed guard into the body: each name the leftmost
+/// test of the guard's `&&` chain binds is made, holding a placeholder of
+/// its shape. The source counts only those as made after a failed guard
+/// (E0510); any other binding stays unmade on that edge, so a body that
+/// reads it is rejected.
 pub fn placeholders(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     var us = List[u32].new()
     guard_locals(b, e, mut us)

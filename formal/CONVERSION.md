@@ -6,6 +6,148 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `b8953032b2851f8b079611f2796a0e584ff96f6e`
+on 2026-12-20, since `769208594a475990d93768542fc2dd8a07236f37`.
+The delta consists of #247's explicit ownership pin classifications,
+fixed scoped-value effects, scalar built-ins and String.pop (b72),
+static text fields (b74), exclusive foreach grants (b75), returned
+view origin names and held arguments (S5/S5c), text-literal scoped
+values (S5b), moves out of call-result parts (S5f), declarations at
+the start of returned-view regions (S5j), guard conjunct bindings
+(S5k), and the additional copy-argument holes. No Rocq theorem/model
+or Lean validator changed. The seed-built compiler passed its own
+source check.
+
+### Pin expectation policy and current coverage
+
+`ownership_pins.py` now uses `tools/oc_pinscan.py`'s parser and
+normative Pin enum rather than the removed FOUR/SIX observed-verdict
+tuple parser. A legal program requires a true graph and source
+admission; an illegal program requires a false graph and source
+rejection. Pending legal rejections and illegal source-admission
+holes do not satisfy the expectation, even when their actual graph
+is independently kernel-replayed. Status 3 remains an observation
+of no graph, never a proof. A correct improvement is accepted
+immediately instead of requiring the earlier refusal. Existing
+runtime/source-error controls are preserved; historical refusal
+diagnostics and incomplete census are not frozen as requirements.
+
+All 1,067 full-source rows were run through the new scanner's
+classification (444 named census observations): 818 OK, six
+improved, 243 pending, zero mismatches. Actual whole graphs: 542
+true, 291 false, 234 status-3 refusals. Of the 806 old pin rows,
+804 have identical source text; 792 of those have identical
+compiler export status, graph bytes and diagnostics. Twelve
+changed exports and two modified sources are in this delta.
+There are 261 additional rows: 109 new literal inputs and 152
+previously existing inputs newly exposed by the scanner's explicit
+enum. Compared against the prior compiler, three of those 152
+have changed exports and 149 are unchanged. The unchanged old
+migration backlog was not kernel-replayed on this update.
+Ten existing named census outputs changed, including three
+census-only changes; their current classifications are observed
+but not credited as graph proofs.
+
+The exact current source and actual graph digests, normative pin
+types, source admission, census fate, upstream classifications,
+proof evidence and delta scopes are in
+[`formal/lean/transfer/pin_evidence.tsv`](lean/transfer/pin_evidence.tsv).
+Use that ledger instead of historical range offsets below, which
+refer to earlier scanner versions. `replayed` means actual graph
+Rocq theorem plus independent Lean kernel replay in this update;
+`carried` means byte-identical graph evidence from an earlier
+replay. `no_graph` is a status-3 observation, `not_replayed` is
+unconverted/unreplayed, and `resource_pending` is the known
+extraction resource limit. Upstream `pending` does not become a
+passing expectation merely because its graph was replayed.
+
+At cutoff 466 of 1,067 rows have actual Lean graph verdict
+evidence (304 true, 162 false; 82 freshly replayed,
+384 carried). Only 398 satisfy both the specified
+graph and source expectation with kernel evidence; 68
+are graph observations with an unresolved expectation. There are
+234 no-graph rows, 364 unreplayed graph rows and
+3 resource-pending graph rows. These are deliberately
+different from the previous 540/806 metric, which included 158
+historical status-3 refusal checks and older observed verdicts.
+
+The actual new/changed-input or changed-export scope is 126 rows:
+111 new/modified literal inputs, twelve changed prior same-source
+exports and three changed previously unenumerated inputs. 82 actual
+graphs were freshly kernel-replayed; 44 were no-graph refusals,
+and 0 actual graphs remain unreplayed. Of these 126, 59 satisfy
+both specified admission and graph expectations with kernel evidence;
+67 remain unresolved as complete checks.
+Every new or changed graph in the delta was kernel-replayed.
+
+The six earlier b69/b70 pending expectations are still pending:
+their graphs, refusal diagnostics, legal interpreter results and
+source rejection are unchanged; the three already replayed false
+legal graphs are observations only. The three earlier b4 resource
+limits also have unchanged export bytes. Do not rerun their
+multi-gigabyte extractions merely because unrelated main commits
+landed; retry if the graph or available resources change. Newly
+enumerated existing unchanged inputs and the prior conversion
+backlog remain outside this targeted replay. On later upstream
+changes, consult the ledger and retry changed/unresolved delta
+rows by exact name/source digest; no credit for a status-3 row.
+
+### Independent graph and runtime controls
+
+All 248 actual ordinary `og` exports still match upstream oracle
+bytes. Of 292 prior actual `oc` outputs, 291 are byte-identical:
+`OgCopyViewBad` now emits a false graph instead of refusing.
+It was Rocq-checked and Lean kernel-replayed with its rejection
+location and adjacent-point control. Source admission still
+accepts this illegal source; this is recorded as an observation,
+not a test requiring the source hole.
+
+Of 368 previous MIR cases, 362 outputs were identical and six
+changed (four true, one false, one status-3 diagnostic). The five
+new graphs were freshly replayed, with the negative location and
+adjacent point checked. The changed refusal now explicitly reports
+a returned view borrowing a temporary; no proof credit. The source
+and prior interpreter controls matched. The six new selected
+negative source-and-graph controls for b72, b75, S5, S5b and S5k
+also receive independent rejection location and adjacent-point
+checks through `ownership_mir.py`. These are additional obligations
+for the same pin programs, not six extra distinct pin verdicts.
+
+Eight focused new legal pin controls use graph operation markers
+and independently specified real interpreter outputs (4, 1 2,
+1 2, 9, 9, 10 1, 3 1, 2). They cover scalar pop, call-result parts,
+mutable loop exit, independent returned views, later guard bindings,
+literal scoped parts and returned-view destructuring. Six negative
+controls pin the specific source error and rejected graph, including
+moved value, live loan and definitely-assigned errors. Illegal
+programs were not executed.
+
+All 67 prior template-built sources were compared; one unsupported
+mutable-element template has a changed refusal diagnostic, no
+graph. The reviewed template literals are unchanged, with the
+fixture hash updated for the upstream pin policy; the other 66
+exports and the five long-block/scoped-parameter actual graphs
+are byte-identical. No unconverted template input is claimed
+covered.
+
+Both Lean and solver verification wrappers passed. Lean kernel
+replay checked 7,733 declarations and 2,764 theorem constants
+over Std with only the existing transitive assumptions
+(propext, Quot.sound, Classical.choice); all six negative controls
+were rejected. The solver wrapper ran actual interpreter witness
+replay and Lean's five debit witness checks. Solver results are
+counterexample/consistency evidence, not proof credit. The port
+inventory and focused tests passed (470 sources, 92 audit files,
+35 mapped assumption-audit commands and 75 pending).
+
+Upstream release gates and Rocq reference files remain byte-identical.
+This is targeted delta verification, not proof parity or release
+certification. The universal `validated11_certified` and strengthened
+symbolic-name, frame and graph-safety theorems remain unported.
+No new axioms, holes or solver proof credit.
+
+### Previous b68–b70 delta (through 7692085)
+
 Upstream synchronized through `769208594a475990d93768542fc2dd8a07236f37`
 on 2026-12-20. Since `eec3118458c87c2b53bb1294ca446cb07a59037b`,
 the upstream delta is b68 (`64bff0e`, copy out of views before
@@ -91,11 +233,10 @@ work. Run `verify-conversion.sh pins --prefix text_b69` and
 `--prefix calls_b70`; the commands currently exit nonzero after
 reporting the three pending expectations in each group. A fixed
 case passes its correct graph expectation immediately. No
-upstream tests or release gates have been modified. For future
-updates, retry these six delta cases and the three changed b4
-graphs, preserve source digests, and use the positive/negative
-expectations in `LEGAL_PENDING`/`NEGATIVE_PENDING` rather than
-the historical observed tuple to attribute newly passing rows.
+upstream tests or release gates have been modified. At that cutoff the six delta cases and three changed b4 graphs
+were pending. The current evidence above supersedes the old
+`LEGAL_PENDING`/`NEGATIVE_PENDING` lists with the upstream
+Pin enum and source-identified ledger.
 
 At cutoff 540 of 806 full-source pins are fully checked
 (267 accepted graphs, 115 rejected graphs, 158 historical

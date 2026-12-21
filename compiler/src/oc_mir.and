@@ -74,9 +74,9 @@ pub enum Dest {
 pub enum Region {
     Block,
     Loop(usize, usize),
-    /// A shared child surrounding a loop or pattern arms. Normal exits
-    /// release it at the join; jumps out unwind through it.
-    Shared(usize, Access),
+    /// A child loan, in its mode, surrounding a loop or pattern arms.
+    /// Normal exits release it at the join; jumps out unwind through it.
+    Lent(usize, Mode, Access),
 }
 
 /// One ownership operation. Control is explicit: the operations form a

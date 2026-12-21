@@ -1,0 +1,89 @@
+// Static scoped values (gate 3 S5, scoped values): a value of a scoped
+// type, such as `(str, str)` or `(str, Ty)`, whose every view is a text
+// literal. Static text is never freed and nothing writes it, so its views
+// need no loan: the value is built by the ordinary lowering, arms,
+// statements and early exits included, into a temporary whose view parts
+// are integer leaves (og_types.fixed_shape; a literal is such a leaf,
+// oc_build). A `str` part bound from it is a name of static text
+// (oc_fixed.named_part).
+
+import self.body.{Body}
+import self.ir.{Expr, Block}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_types.{fixed_shape, scoped_kind, shape}
+import self.oc_mir.{Dest}
+import self.oc_build.{Cx, temp, owner, deliver}
+import self.oc_view.{Origin}
+
+/// Whether every view in the value of `e` is a text literal: `e` has no
+/// view, or is a literal, or a tuple or variant of such parts, or a block,
+/// `if` or `match` each of whose results is one or leaves (`Never`).
+pub fn static_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Never || !scoped_kind(g, src, x.ty) {
+        return true
+    }
+    match x.kind {
+        .Str(_) => true,
+        .Tuple(es) => {
+            for y in es {
+                if !static_value(g, src, b, y) {
+                    return false
+                }
+            }
+            true
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                if !static_value(g, src, b, f.1) {
+                    return false
+                }
+            }
+            true
+        },
+        .Block(blk) => static_block(g, src, b, blk),
+        .If(_, t, Some(els)) => static_block(g, src, b, t) && static_block(g, src, b, els),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !static_value(g, src, b, a.body) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn static_block(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
+    match b.blocks.get(blk).tail {
+        Some(y) => static_value(g, src, b, y),
+        None => false,
+    }
+}
+
+/// Static value `e` of type `t` (`static_value`) built into a fresh
+/// temporary, each view part of which is a name of static text.
+pub fn static_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
+    const k = temp(mut cx, fixed_shape(g, src, t)?)
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(k)))?
+    var os = List[Origin].new()
+    os.push(Origin.Text)
+    cx.text_temps.push((k, take os))
+    Ok(k)
+}
+
+/// Scrutinee `s` built into a fresh temporary: of its own shape, or, for a
+/// scoped value whose views are all static text, of its fixed shape
+/// (oc_statval).
+pub fn value_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[usize, String] {
+    const ty = b.exprs.get(s).ty
+    if shape(g, src, ty) is Err(_) && static_value(g, src, b, s) {
+        return static_temp(g, src, b, mut cx, s, ty)
+    }
+    var sh = shape(g, src, ty)?
+    const t = temp(mut cx, take sh)
+    deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
+    Ok(t)
+}

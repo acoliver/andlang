@@ -28,7 +28,9 @@ import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner, rel
 import self.oc_leaf.{leaf_view, forwarded}
 import self.oc_still.{still_call}
 import self.oc_args.{viewed, Pend, hold, scoped_param}
+import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
+import self.oc_named.{bound_result}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
@@ -108,36 +110,16 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
     if cx.dynamic[u] {
         return bind_leaf(b, mut cx, u, e)
     }
+    if static_read(g, src, b, mut cx, e)? {
+        note(mut cx, u, Origin.Text)
+        return Ok(())
+    }
     match x.kind {
         .Str(_) => {
             note(mut cx, u, Origin.Text)
             Ok(())
         },
-        .Local(w) => {
-            if !is_name(b, w) {
-                return Err("oc: a view of a `str` of this kind (not yet)".to_string())
-            }
-            if granted(cx, w as usize) is Some(_) {
-                return Err("oc: a name for a view a call returned, named again (not yet)".to_string())
-            }
-            // A name copying a `var` view is itself one (oc_var.plan); a
-            // fixed name here could not keep what that may view.
-            if cx.dynamic[w as usize] {
-                return Err("oc: a fixed name for a `var` view (not yet)".to_string())
-            }
-            const watched = all_places(cx, w as usize)?
-            var k = 0
-            while k < cx.origins[w as usize].len() {
-                const o = copy_origin(cx.origins[w as usize][k])
-                outlives(cx, u, o)?
-                note(mut cx, u, take o)
-                k += 1
-            }
-            if watched {
-                add(mut cx, Op.Alias(u, w as usize))?
-            }
-            Ok(())
-        },
+        .Local(w) => named_again(b, mut cx, u, w as usize),
         .Intrinsic(name, args) => {
             if name != "StringAsStr" || args.len() != 1 {
                 return Err("oc: a view from a built-in ({name}) (not yet)".to_string())
@@ -193,14 +175,8 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
         cx.stills[u] = true
         return Ok(())
     }
-    if cx.depths[u] != cx.scopes.len() {
-        return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
-    }
     const before = cx.open.len()
     const rv = view_call(g, src, b, mut cx, e)?
-    if cx.open.len() != before {
-        return Err("oc: a view call whose arguments are held (not yet)".to_string())
-    }
     // A computed argument lives in a temporary the statement retires
     // ([own.drop]), so a view derived from it may not outlive the
     // statement (E0614). The result derives from every borrowed argument,
@@ -221,12 +197,51 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
         }
     }
     // A view of a part of a parameter lent shared needs no loan (watch).
-    if param_part(g, src, b, cx, e, rv)? is Some((n, fs)) {
+    if cx.open.len() == before && param_part(g, src, b, cx, e, rv)? is Some((n, fs)) {
         ended_view(mut cx, take rv)?
         note(mut cx, u, Origin.Param(Access.Via(n, fs)))
         return Ok(())
     }
-    bind_view(mut cx, u, take rv, leaf_view(g, src, b, e))
+    // Else one of a parameter's or a local's part is a name (oc_named).
+    const kept = match bound_result(g, src, b, mut cx, u, e, take rv, before)? {
+        Some(r) => r,
+        None => return Ok(()),
+    }
+    if cx.open.len() != before {
+        return Err("oc: a view call whose arguments are held (not yet)".to_string())
+    }
+    if cx.depths[u] != cx.scopes.len() {
+        return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
+    }
+    bind_view(mut cx, u, take kept, leaf_view(g, src, b, e))
+}
+
+/// Name `u` bound to name `w`: it views what `w` views, and where `w`
+/// watches places, is an alias of `w`, so each use of either keeps them.
+fn named_again(b: Body, mut cx: Cx, u: usize, w: usize) -> Result[(), String] {
+    if !is_name(b, w as! u32) {
+        return Err("oc: a view of a `str` of this kind (not yet)".to_string())
+    }
+    if granted(cx, w) is Some(_) {
+        return Err("oc: a name for a view a call returned, named again (not yet)".to_string())
+    }
+    // A name copying a `var` view is itself one (oc_var.plan); a fixed
+    // name here could not keep what that may view.
+    if cx.dynamic[w] {
+        return Err("oc: a fixed name for a `var` view (not yet)".to_string())
+    }
+    const watched = all_places(cx, w)?
+    var k = 0
+    while k < cx.origins[w].len() {
+        const o = copy_origin(cx.origins[w][k])
+        outlives(cx, u, o)?
+        note(mut cx, u, take o)
+        k += 1
+    }
+    if watched {
+        add(mut cx, Op.Alias(u, w))?
+    }
+    Ok(())
 }
 
 /// Binds name `u` to the view `rv` returns, held as a new loan (as a
@@ -830,34 +845,6 @@ pub fn copy_origin(o: Origin) -> Origin {
         .Place(a) => Origin.Place(clone_access(a)),
         .Grant(h) => Origin.Grant(h),
     }
-}
-
-/// Field value `e` stored to `dest`: a name that views only static
-/// text, given to a `ref(static) str` field, stores that text as a text
-/// literal does.
-pub fn field_into(g: Globals, src: Sources, b: Body, mut cx: Cx, static_ref: bool, e: Id[Expr], take dest: Dest) -> Result[(), String] {
-    if static_ref && only_text(b, cx, e) {
-        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
-    }
-    deliver(g, src, b, mut cx, e, take dest)
-}
-
-/// Whether `e` reads a fixed name every view of which is static text.
-fn only_text(b: Body, cx: Cx, e: Id[Expr]) -> bool {
-    const u = match names(b, e) {
-        Some(u) => u,
-        None => return false,
-    }
-    const k = u as usize
-    if !is_name(b, u) || cx.dynamic[k] || cx.origins[k].is_empty() || !(b.locals[k].ty is .Str) {
-        return false
-    }
-    for o in cx.origins[k] {
-        if !(o is .Text) {
-            return false
-        }
-    }
-    true
 }
 
 /// Name `u` as static text, which no loan protects.

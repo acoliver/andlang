@@ -1,0 +1,156 @@
+// Named results (gate 3 S5): a view a call of the graph returns, bound to
+// a local, is protected by a name, not by a loan held in a region. A
+// region-held loan could only end at its region's end, in nesting order;
+// a name ends where the source's borrow does, in any order. The call's
+// loan ends with the call, and:
+// - if the view's one origin was lent from a part of a parameter passed
+//   shared, nothing in the function can change that part, so the local
+//   names it with no lock at all, as a view of the part itself would be
+//   (`fixed_result`);
+// - if it was lent from a local's place, the local is a name watching that
+//   place, so it may not be written, lent `mut` or moved until the name's
+//   last use, where liveness (oc_live) ends the watch (`named_result`).
+//
+// This uses only the name jobs the graph already proves (Watch, WatchAt,
+// Touch, TouchAt, Last; GraphNames, GraphWatch). The view lies inside the
+// watched place (the callee's origin was lent it, GraphView.view_ok), and
+// every read of the view is a use of the name, so nothing writes, lends
+// `mut` or moves any part of it while the name is live.
+
+import self.body.{Body}
+import self.ir.{Expr}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Descriptor}
+import self.og_types.{signature}
+import self.og_views_ok.{origin_indices}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Rv, Op, held_of}
+import self.oc_build.{Cx, add, release_to}
+import self.oc_lent.{ended_view}
+import self.oc_view.{Origin, is_name, note, check_depth, shared_grant}
+
+/// Binds local `u` to view call `e`, built as `rv` with the holds above
+/// `before` open for its arguments, as a fixed or named result if it is
+/// one; else gives `rv` back.
+pub fn bound_result(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], take rv: Rv, before: usize) -> Result[Rv?, String] {
+    const (a, leaf) = match origin_arg(g, src, b, cx, e, rv)? {
+        Some(o) => o,
+        None => return Ok(Some(take rv)),
+    }
+    // A `ref` reads its referent's parts through the place, and a name
+    // that may be watched, sliced or indexed reads it as a leaf: either
+    // needs one. Text of a shared parameter's part is fixed, never
+    // watched, and read only whole (oc_format.text_part).
+    const text = is_name(b, u as! u32) && b.locals[u].ty is .Str
+    if !leaf && !(text && fixed_part(g, b, cx, a)) {
+        return Ok(Some(take rv))
+    }
+    if fixed_part(g, b, cx, a) {
+        ended_view(mut cx, take rv)?
+        release_to(mut cx, before)?
+        return fixed_result(b, mut cx, u, a)
+    }
+    if !named_place(b, cx, a) || cx.dynamic[u] {
+        return Ok(Some(take rv))
+    }
+    const name = is_name(b, u as! u32)
+    if !name && !(b.locals[u].ty is .Ref(_) && b.locals[u].kind is .Const) {
+        return Ok(Some(take rv))
+    }
+    check_depth(cx, u, a)?
+    ended_view(mut cx, take rv)?
+    release_to(mut cx, before)?
+    add(mut cx, Op.Watch(u, clone_access(a)))?
+    if name {
+        note(mut cx, u, Origin.Place(a))
+        return Ok(None)
+    }
+    cx.depths[u] = cx.scopes.len()
+    cx.aliases[u] = Some((a, true))
+    cx.derefs[u] = true
+    Ok(None)
+}
+
+/// `u` views a part of a parameter passed shared: a name of the part, or,
+/// for a `ref`, an alias of it as one leaf that reads through the `ref`
+/// (as a still `ref` does, oc_still).
+fn fixed_result(b: Body, mut cx: Cx, u: usize, a: Access) -> Result[Rv?, String] {
+    if is_name(b, u as! u32) {
+        if cx.dynamic[u] {
+            return Err("oc: a `var` view of a call's result (not yet)".to_string())
+        }
+        note(mut cx, u, Origin.Param(clone_access(a)))
+        return Ok(None)
+    }
+    if !(b.locals[u].ty is .Ref(_)) || !(b.locals[u].kind is .Const) {
+        return Err("oc: a view of a call's result bound to a local of this kind (not yet)".to_string())
+    }
+    cx.depths[u] = cx.scopes.len()
+    cx.aliases[u] = Some((clone_access(a), true))
+    cx.stills[u] = true
+    Ok(None)
+}
+
+/// Whether `a` is a part of a parameter passed shared, reached through
+/// its own grant.
+fn fixed_part(g: Globals, b: Body, cx: Cx, a: Access) -> bool {
+    if a is .Via(n, _) {
+        return held_of(n) is None && shared_grant(g, b, cx, n)
+    }
+    false
+}
+
+/// Whether `a` is a place a name may watch: a local's place
+/// (not a temporary's), or a part of a parameter passed `mut` reached
+/// through its own grant (WatchAt).
+fn named_place(b: Body, cx: Cx, a: Access) -> bool {
+    const watchable = match a {
+        .Owner(q) => q.slot < cx.first_temp,
+        .Via(n, _) => held_of(n) is None && n < b.locals.len() && b.locals[n].kind is .Param(.Mut),
+    }
+    watchable
+}
+
+/// The place the shared view call `e` (`rv`) keeps borrowed: the whole
+/// argument its one origin was lent from at the call; and whether that
+/// is one leaf.
+fn origin_arg(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> Result[(Access, bool)?, String] {
+    ref x = b.exprs.get(e)
+    const f = match x.kind {
+        .Call(f, _) => f as usize,
+        _ => return Ok(None),
+    }
+    // The descriptor of what the graph calls: the function, or the
+    // stand-in that takes its arguments as the caller lends them.
+    match rv {
+        .Call(.Graph(_), _) => {
+            const d = signature(g, src, f)?
+            Ok(lent_part(b, e, d, rv))
+        },
+        .Call(.Stand(s), _) | .Call(.Adapted(_, s), _) => Ok(lent_part(b, e, cx.stands[s], rv)),
+        _ => Ok(None),
+    }
+}
+
+/// `origin_arg` for the call `rv` of `e`, whose callee has descriptor `d`.
+fn lent_part(b: Body, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access, bool)? {
+    ref x = b.exprs.get(e)
+    const ns = match d.returns {
+        .View(.Shared, _, o) => origin_indices(d.params[..], o),
+        _ => return None,
+    }
+    if ns.len() != 1 {
+        return None
+    }
+    const k = ns[0]
+    if !(x.kind is .Call(_, args) && k < args.len() && args[k] is .Borrow(_)) {
+        return None
+    }
+    // The view keeps the whole argument borrowed ([own.ref.return]).
+    if rv is .Call(_, out) && k < out.len() {
+        if out[k] is .Lend(l) {
+            return Some((clone_access(l), d.params[k].1 is .Int(_)))
+        }
+    }
+    None
+}
