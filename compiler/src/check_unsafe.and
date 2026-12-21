@@ -9,7 +9,7 @@
 import self.ast.{Expr as AstExpr, Block as AstBlock, Arg, Span, ParamMode, BinOp}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, CallArg, Place, Proj}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, file_angle}
 import self.const_expr.{cexpr}
 import self.check_type_exprs.{is_type_expr}
 
@@ -169,7 +169,7 @@ impl Globals {
         const c = cexpr(src, self.body.file, callee)
         const (base, targ, ntargs) = match c.kind {
             .Instantiate(b, ts) => (b, if ts.is_empty() { callee } else { ts[0] }, ts.len()),
-            .Index(b, i) => (b, i, 1),
+            .Index(b, i) if !file_angle(src, self.body.file) => (b, i, 1),
             _ => return None,
         }
         const path = self.unbound_path(src, base)?
@@ -183,13 +183,20 @@ impl Globals {
         }
         const want = if f == "alloc" { 1 } else { 0 }
         if ntargs != 1 || args.len() != want {
-            self.unported("E0402 for `std.{m}.{f}`")
+            if ntargs != 1 {
+                const was = if ntargs == 1 { "was" } else { "were" }
+                const msg = "`std.{m}.{f}` takes 1 type argument but {ntargs} {was} given"
+                self.error("E0402", self.body.file, span, take msg)
+            } else {
+                self.unported("E0402 for `std.{m}.{f}`")
+            }
             return Some(self.error_expr(span))
         }
         const t = match self.simple_type_arg(src, targ) {
             Some(t) => t,
             None => return Some(self.error_expr(span)),
         }
+        self.mark_generic(src, self.body.file, base)
         if sizes {
             return Some(self.add_expr(ExprKind.SizeOf(t, f == "align_of"), Ty.Int(IntTy.Usize), span))
         }
@@ -211,7 +218,7 @@ impl Globals {
     /// an expression that is not a type is not ported.
     fn simple_type_arg(mut self, src: Sources, e: Id[AstExpr]) -> Ty? {
         if !is_type_expr(src, self.body.file, e) {
-            self.unported("E0401 for a type argument")
+            self.error("E0401", self.body.file, cexpr(src, self.body.file, e).span, "expected a type argument".to_string())
             return None
         }
         const st = self.body.self_ty

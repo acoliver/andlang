@@ -40,7 +40,7 @@ struct Shape {
 
 /// The impls of all derives in `ast`, parsed from `text`, and where each
 /// is. Unknown trait names are left to the checker.
-pub fn generate(ast: Ast, text: str) -> (String, List[Derived]) {
+pub fn generate(ast: Ast, text: str, angle: bool) -> (String, List[Derived]) {
     var out = String.new()
     var derived = List[Derived].new()
     for item in ast.items {
@@ -63,7 +63,7 @@ pub fn generate(ast: Ast, text: str) -> (String, List[Derived]) {
                     .Unit => 2,
                 }
                 const shape = Shape { is_enum: false, kind, fields, variants: List.new() }
-                derive_all(mut out, mut derived, ast, text, s.name.name.as_str(), s.generics[..], s.derives[..], shape)
+                derive_all(mut out, mut derived, ast, text, s.name.name.as_str(), s.generics[..], s.derives[..], shape, angle)
             },
             .Enum(e) => {
                 var variants = List[(String, List[String?])].new()
@@ -77,7 +77,7 @@ pub fn generate(ast: Ast, text: str) -> (String, List[Derived]) {
                     variants.push((v.name.name.clone(), fields))
                 }
                 const shape = Shape { is_enum: true, kind: 0, fields: List.new(), variants }
-                derive_all(mut out, mut derived, ast, text, e.name.name.as_str(), e.generics[..], e.derives[..], shape)
+                derive_all(mut out, mut derived, ast, text, e.name.name.as_str(), e.generics[..], e.derives[..], shape, angle)
             },
             _ => {},
         }
@@ -85,7 +85,7 @@ pub fn generate(ast: Ast, text: str) -> (String, List[Derived]) {
     (out, derived)
 }
 
-fn derive_all(mut out: String, mut derived: List[Derived], ast: Ast, text: str, name: str, generics: [GenericParam], derives: [Ident], shape: Shape) {
+fn derive_all(mut out: String, mut derived: List[Derived], ast: Ast, text: str, name: str, generics: [GenericParam], derives: [Ident], shape: Shape, angle: bool) {
     for d in derives {
         const tr = d.name.as_str()
         if !DERIVABLE.contains(tr) {
@@ -98,17 +98,19 @@ fn derive_all(mut out: String, mut derived: List[Derived], ast: Ast, text: str, 
             "Ord" => ordering(shape, false),
             "Clone" => clone_body(name, shape),
             "Default" => default_body(name, shape),
-            "Debug" => debug(name, shape),
+            "Debug" => debug(name, shape, angle),
             _ => hash(shape),
         }
         const start = out.len()
-        out.push_str("{impl_header(ast, text, tr, name, generics)} {{\n{body}}}\n")
+        out.push_str("{impl_header(ast, text, tr, name, generics, angle)} {{\n{body}}}\n")
         derived.push(Derived { start, end: out.len(), attr: d.span, context: "the derived `{tr}` impl" })
     }
 }
 
-/// `impl[T: Bound + Trait] Trait for Name[T]`.
-fn impl_header(ast: Ast, text: str, tr: str, name: str, generics: [GenericParam]) -> String {
+/// `impl[T: Bound + Trait] Trait for Name[T]`, or with angle brackets
+/// in v0.2. The bounds keep the declaration's own source text, which is
+/// in the same version as the impl; only the delimiters change.
+fn impl_header(ast: Ast, text: str, tr: str, name: str, generics: [GenericParam], angle: bool) -> String {
     if generics.is_empty() {
         return "impl {tr} for {name}"
     }
@@ -127,7 +129,11 @@ fn impl_header(ast: Ast, text: str, tr: str, name: str, generics: [GenericParam]
     }
     const ps = params.join(COMMA)
     const xs = args.join(COMMA)
-    "impl[{ps}] {tr} for {name}[{xs}]"
+    if angle {
+        "impl<{ps}> {tr} for {name}<{xs}>"
+    } else {
+        "impl[{ps}] {tr} for {name}[{xs}]"
+    }
 }
 
 /// The access to field `i` of a struct value.
@@ -362,8 +368,9 @@ fn debug_fields(fields: [String?], base: str) -> String {
     parts.join(", ")
 }
 
-fn debug(name: str, shape: Shape) -> String {
-    var s = "    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{\n".to_string()
+fn debug(name: str, shape: Shape, angle: bool) -> String {
+    const sig = if angle { "    fn fmt(self, mut f: Formatter) -> Result<(), FmtError> {{\n".to_string() } else { "    fn fmt(self, mut f: Formatter) -> Result[(), FmtError] {{\n".to_string() }
+    var s = sig
     if !shape.is_enum {
         const text = match shape.kind {
             0 if shape.fields.is_empty() => "{name} {{{{}}}}",
