@@ -49,6 +49,7 @@ import self.ir_dump
 import self.body
 import self.check_body
 import self.check_ops
+import self.check_angle
 import self.finish_body
 import self.check_loops
 import self.check_methods

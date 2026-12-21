@@ -158,8 +158,12 @@ impl Globals {
         if args.len() == n {
             return true
         }
+        const before = self.problems.len()
         for a in args {
             const _ = self.expr(src, a.value)
+        }
+        if self.trap_e0204(src, n, args, before) {
+            return false
         }
         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
         const s = if n == 1 { "" } else { "s" }
