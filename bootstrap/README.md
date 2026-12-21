@@ -115,6 +115,36 @@ Use forward slashes in package paths. This host port targets local drives,
 pure Andlang programs and the C backend. MSVC, cross compilation, UNC
 paths and Windows stack overflow diagnostics remain outside this check.
 
+## Bridge preflight and cutover rehearsal
+
+`tools/check-bootstrap-bridge BRIDGE_DIR CURRENT_DIR [--keep]` is an
+opt-in check, separate from the default build in `tools/bootstrap`.
+It does not fetch, tag, or modify either input.
+
+`BRIDGE_DIR` is a snapshot of the frozen bracket bridge, with
+`stage0`, `compiler`, `std` and `runtime` using `[]` generics.
+`CURRENT_DIR` is a snapshot of the current compiler. The script
+copies only the paths it needs into independent private temporary
+directories, with isolated caches. Build caches, `.git`, `.scratch`
+and symlinks are not copied.
+
+When both paths name the same directory, this is a preflight run. It
+exercises both build paths on one tree and proves nothing about a
+frozen bridge building newer sources. Distinct directories make it a
+cutover rehearsal: the bridge compiler builds the current compiler
+sources while using the frozen bridge `std` and `runtime`, and the
+current snapshot is checked with its own `tools/bootstrap --verify`
+using the current `std` and `runtime`. The two emit-c results must
+be byte-identical, and both built compilers run
+`tests/run/hello.and`.
+
+A pass is a rehearsal result only. It does not complete Gate 7 steps
+F or G, and it does not replace the stage0 oracle tests. The script
+needs `cargo` and a C11 compiler, and it builds with
+`cargo build --offline --locked`, so it runs without network access
+when the pinned toolchain is installed. Use `--keep` to inspect the
+temporary directory after a run.
+
 ## Temporary bridge for phantom parameters
 
 The C seed reads `std/arena.and` when `ANDLANG_STD_DIR` points at the

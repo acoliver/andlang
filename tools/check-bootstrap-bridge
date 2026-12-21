@@ -1,0 +1,76 @@
+#!/bin/sh
+# Compare the Rust bridge and C seed paths without changing either snapshot.
+set -eu
+
+usage() {
+    echo "usage: $0 BRIDGE_DIR CURRENT_DIR [--keep]" >&2
+    exit 2
+}
+
+case $# in
+    2) ;;
+    3) [ "$3" = --keep ] || usage ;;
+    *) usage ;;
+esac
+
+bridge_src=$(CDPATH='' cd -- "$1" && pwd -P)
+current_src=$(CDPATH='' cd -- "$2" && pwd -P)
+mode='cutover rehearsal'
+if [ "$bridge_src" = "$current_src" ]; then mode=preflight; fi
+printf 'Checking bootstrap paths (%s)\n' "$mode"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-bootstrap-bridge.XXXXXX")
+work=$(cd "$work" && pwd -P)
+if [ "${3:-}" = --keep ]; then
+    echo "Keeping $work" >&2
+else
+    trap 'rm -rf -- "$work"' EXIT
+fi
+trap 'exit 1' INT TERM HUP
+
+# Limit each copy to build inputs. In particular, leave any other worktrees
+# in .scratch and Cargo's target directory out of the rehearsal.
+snapshot() {
+    src=$1
+    dest=$2
+    shift 2
+    for path in compiler/andlang.toml compiler/src std runtime "$@"; do
+        mkdir -p "$dest/$(dirname "$path")"
+        cp -RP "$src/$path" "$dest/$path"
+    done
+    if [ -n "$(find "$dest" -type l -print)" ]; then
+        echo "Unexpected symlink in snapshot of $src" >&2
+        exit 1
+    fi
+}
+
+bridge=$work/bridge
+current=$work/current
+snapshot "$bridge_src" "$bridge" Cargo.toml Cargo.lock rust-toolchain.toml \
+    stage0/Cargo.toml stage0/src docs/spec
+snapshot "$current_src" "$current" andlang.toml andlang.lock bootstrap/andlang.c \
+    tools/bootstrap tests/run/hello.and
+
+# Only the frozen compiler reads frozen sources and library syntax. Once
+# built, both current compilers must see exactly the same current inputs.
+cd "$bridge"
+export CARGO_TARGET_DIR="$work/cargo-target"
+export ANDLANG_STD_DIR="$bridge/std" ANDLANG_RUNTIME_DIR="$bridge/runtime"
+export ANDLANG_CACHE_DIR="$work/bridge-cache"
+cargo build --offline --locked
+"$CARGO_TARGET_DIR/debug/andlang" build --release --error-format=short compiler -o "$work/bridge-compiler"
+cd "$current"
+"$work/bridge-compiler" build --release --error-format=short compiler -o "$work/bridge-current"
+
+export ANDLANG_STD_DIR="$current/std" ANDLANG_RUNTIME_DIR="$current/runtime"
+export ANDLANG_CACHE_DIR="$work/current-cache"
+"$work/bridge-current" emit-c compiler -o "$work/bridge-current.c"
+./tools/bootstrap "$work/seed" --verify
+cmp "$work/bridge-current.c" "$work/seed/stage3.c"
+
+printf 'Hello, world!\n' > "$work/expected"
+for compiler in "$work/bridge-current" "$work/seed/andlang3"; do
+    ANDLANG_CACHE_DIR="$compiler-cache" "$compiler" run tests/run/hello.and > "$work/hello"
+    cmp "$work/expected" "$work/hello"
+done
+printf 'Bootstrap paths agree (%s)\n' "$mode"
