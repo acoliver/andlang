@@ -605,6 +605,42 @@ The order from here, each step with its predicted and measured gain:
    and two scoped call results, and `expr_hint_inner` and `json_borrow`
    are the same family. Predicted +74 for those five functions' callers.
 
+**Measured (2026-12-21, steps 1 and 2).** Closed went 3,274 (22b139f6)
+→ 3,279 (e308c545) → 3,355 (da478a42), with nothing lost.
+
+| Step | Rule | Predicted | Measured |
+|---|---|---:|---:|
+| 1 | an element of a list a call returns (e308c545) | +3 | +3 |
+| 2 | an element of a slice local, matched where every binding is a copy (da478a42) | at most +76 | +76 |
+
+Step 1 was measured before its prediction was written down, so only
+step 2 tests the ranking. Both commits passed the full verify, a sweep
+of the kept corpus and a review that kept its programs. The sweep for
+da478a42 covered 931 programs: the checkers agree on 928, and the pilot
+answers true on none of the 373 that both reject or that run
+differently compiled and interpreted.
+
+At da478a42, 51 compiler functions are refused and 479 valid functions
+still reach one. 134 of the 479 are ranked:
+
+| Blocker set | Callers closed when the whole set is decided |
+|---|---:|
+| `em_closure_signature` + `em_int_intrinsic` + `Strings.name` | 56 |
+| `expr_hint_inner` (`Option[[Arg]]`) | 10 |
+| `json_borrow` (`[(str, Option[Span]); 4]`) | 8 |
+| `oc_unwritten.parents` (a library iterator item pattern) | 6 |
+| `fn_c_parts` (`[String]`) | 6 |
+
+The order stands, so the shared call builder is next. Two of the three
+functions in the first set are refused for a scoped call result. The
+rules tried for call results on 2026-12-20 were suspended as unsound
+until calls are built in one place, so that set waits for the builder.
+
+Step 2 left two things open. A binding that is not a copy, taken from
+an element of a slice local, is still refused. And the checkers accept
+a guard that changes the list between two tests of such an element,
+which the pilot rejects (#217).
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
