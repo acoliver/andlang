@@ -1067,5 +1067,59 @@
       "CallGraph.Borrow"
     ],
     "interpreter_stdout": "no\n"
+  },
+  "calls_ca_var_written_by_later_arg": {
+    "interpreter_stdout": "yes\n",
+    "interpreter_pending": true
+  },
+  "calls_ca_var_struct_rewritten_by_later_arg": {
+    "interpreter_stdout": "yes\n",
+    "interpreter_pending": true
+  },
+  "calls_ca_mut_receiver_other_local": {
+    "graph_contains": [
+      "CallGraph.ReturnView",
+      "CallGraph.BindView",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt",
+      "Syntax.Via"
+    ],
+    "interpreter_stdout": "yes\n1\n"
+  },
+  "calls_ca_owned_result_copies_in_order": {
+    "graph_contains": [
+      "CallGraph.Borrow",
+      "CallGraph.EndChild",
+      "Syntax.CopyInt",
+      "Syntax.Move"
+    ],
+    "interpreter_stdout": "yes\n"
+  },
+  "calls_s5l_t_index_mutates_base_arg": {
+    "graph_contains": [
+      "CallGraph.Store",
+      "Syntax.CopyInt",
+      "Syntax.Move",
+      "Syntax.Via"
+    ],
+    "interpreter_stdout": "5\n"
+  },
+  "calls_s5l_t_option_elements": {
+    "graph_contains": [
+      "CallGraph.Store",
+      "Syntax.CopyInt",
+      "Syntax.Move",
+      "Syntax.Via"
+    ],
+    "interpreter_stdout": "7\n"
+  },
+  "calls_s5l_f_base_arg_moved_before": {
+    "source_error": "error[E0505]: use of moved value `xs`"
+  },
+  "calls_s5l_f_index_into_freed": {
+    "source_error": "error[E0505]: use of moved value `xs`"
+  },
+  "calls_s5l_f_index_uses_moved": {
+    "source_error": "error[E0505]: use of moved value `y`"
   }
 }

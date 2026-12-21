@@ -16,7 +16,7 @@ import self.og_types.{shape, project}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
 import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add, release_to}
-import self.oc_args.{hold}
+import self.oc_args.{hold, evaluated}
 import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
 
@@ -195,6 +195,29 @@ pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> 
     if !g.ir_is_copy(src, ty) {
         return Err("oc: a move out of a list element".to_string())
     }
+    read_element(g, src, mut cx, take a, ty)
+}
+
+/// `f(..)[i]`, a copy element of the list a call returns: the call's own
+/// value is evaluated into a fresh temporary, then the index, and the
+/// element is read from that temporary's list leaf as from a local's.
+pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv?, String] {
+    ref x = b.exprs.get(e)
+    const (base, i) = match x.kind {
+        .Index(base, i) => (base, i),
+        _ => return Ok(None),
+    }
+    ref y = b.exprs.get(base)
+    if !(y.kind is .Call(_, _)) || y.ty is .Ref(_) || g.list_elem(y.ty) is None || !g.ir_is_copy(src, x.ty) {
+        return Ok(None)
+    }
+    const t = evaluated(g, src, b, mut cx, base)?
+    index(g, src, b, mut cx, i)?
+    Ok(Some(read_element(g, src, mut cx, owner(t), x.ty)?))
+}
+
+/// The value of copy element type `ty` of the list at `a`.
+fn read_element(g: Globals, src: Sources, mut cx: Cx, take a: Access, ty: Ty) -> Result[Rv, String] {
     const s = shape(g, src, ty)?
     if s is .Int(_) {
         return Ok(Rv.Use(Value.Copy(a)))

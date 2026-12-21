@@ -97,8 +97,17 @@ def verify(compiler, row):
         if expected != "true" or not checked:
             raise ValueError(name + ": interpreter control must be legal")
         actual = run("interp")
-        if actual.returncode != 0 or actual.stdout != output:
-            raise ValueError(f"{name}: interpreter disagreement {actual.stdout!r} {actual.stderr!r}")
+        if actual.returncode != 0:
+            raise ValueError(f"{name}: interpreter failed {actual.stdout!r} {actual.stderr!r}")
+        if actual.stdout != output:
+            # Some newly specified legal cases have a known runtime semantics
+            # gap as well as a pending graph. Keep the correct expected output,
+            # not the observed defect; a later fix passes immediately.
+            if not (control.get("interpreter_pending") and pin.startswith("LegalPending")):
+                raise ValueError(f"{name}: interpreter disagreement {actual.stdout!r} {actual.stderr!r}")
+            pending = True
+            print(f"{name}: interpreter expectation pending: expected {output!r}, "
+                  f"observed {actual.stdout!r}", flush=True)
     if pending:
         print(f"{name}: {pin}, expected {expected}, observed {observed}, "
               f"check={checked}, census={fate}: {out.stderr.strip()}", flush=True)

@@ -6,6 +6,97 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `e308c54503a479a0b04d5d586c435fbdbb72242b`
+on 2026-12-21. Three commits since
+`fa5894396e60e613df3f4ed7236302db65b312ce`: copy locals read by address
+and exposed to subsequent mutable lends, the Gate 3 roadmap update, and
+S5l (indexing a copy element of an owned list result via a fresh
+temporary). Upstream adds nine ownership pins. Neither the Rocq model
+nor the Lean validator changed. The rebuilt compiler passed self-check.
+
+### Upstream delta verification
+
+Compared the previous 1,079 full-source pins on both compilers: source
+admission, graph bytes/status/diagnostics, named census outputs and
+prior focused controls all match. The new proof scope is nine pins,
+with seven whole-program graphs (four true, three false). Every one
+was Rocq-checked and independently Lean kernel-replayed. The four
+legal graphs also satisfy source admission and named census; their
+actual interpreter output matches the independent expected output.
+All three negative graphs reject and the source checker reports the
+specific moved-value error; the negative programs were not executed.
+
+Two additional legal pending cases have both a graph-export gap and a
+runtime semantics gap. The source checker admits them, but the pilot
+refuses to emit a graph. The real interpreter reports the later value,
+rather than the value from before the subsequent argument's mutation,
+contrary to the specified copy semantics described by upstream #217.
+The required output is `yes`; the observed output is `no`.
+The replay control keeps the required output and explicitly flags
+the discrepancy as pending while the upstream row is `LegalPending`.
+It does not pin the defective output as a passing regression, and
+the command exits nonzero until the expectations are actually met.
+An interpreter crash remains a test failure. No proof credit for these
+two cases. The other seven cases satisfy the normative graph and source
+expectations, including actual runtime output on legal inputs.
+All nine rows are recorded by source digest.
+
+### Current coverage and remaining work
+
+All 1,088 full-source pins were classified (465 named census observations):
+829 OK, 6 improved, 253 pending, zero mismatches.
+Actual whole-program graph outputs: 550 true, 295 false,
+243 status-3 refusals. The previous 92 unresolved delta rows
+identified by `prior_delta_retry` were reclassified against the actual
+current compiler. No old unchanged graph was re-replayed merely to
+address the existing migration backlog.
+
+The [pin evidence ledger](lean/transfer/pin_evidence.tsv) tracks
+exact source and graph digests, normative expectations, source
+admission, named census, classification, proof evidence and scope.
+`replayed` is an actual compiler output Rocq theorem plus independent
+Lean kernel replay in this update; `carried` is byte-identical earlier
+graph evidence. `no_graph`, `not_replayed` and `resource_pending`
+are not proofs. The runtime pending controls are in
+`lowering_pin_cases.json` and must also satisfy the required output
+before a full pin replay can pass; a graph alone is not runtime proof.
+
+At cutoff 486 rows have actual Lean graph verdict evidence
+(317 true, 169 false; 7 freshly replayed,
+479 carried). Of these, 414 satisfy both the specified
+source admission and graph expectations, 72 are independently
+replayed graph observations with an unresolved expectation.
+There are 243 no-graph rows, 356 unreplayed graph rows
+and 3 resource-pending graph rows. The three earlier
+resource-blocked b4 graphs are unchanged; retry their extraction only
+on a changed input or available resources. Retry unresolved upstream
+delta rows by exact source digest on future upstream changes.
+
+### Independent verification
+
+All 248 ordinary actual `og` exports match the upstream Rocq oracle
+bytes. All 292 actual `oc` ordinary/pair outputs, 375 prior MIR
+outputs, 67 prior template-built sources and five long-block/scoped
+parameter outputs are byte-identical, including unsupported output
+diagnostics. Existing source and interpreter controls match.
+
+Lean and solver verification wrappers, inventory and focused port
+tests passed. Lean kernel replay checked 7,733 declarations and 2,764
+theorem constants over Std with only the existing transitive assumptions
+(propext, Quot.sound, Classical.choice); all six negative controls
+were rejected. The solver wrapper ran actual interpreter witness replay
+and checked the five debit witnesses in Lean. Solver results are
+counterexample/consistency evidence, not kernel proof credit.
+No new axioms or holes; upstream release gates and Rocq reference files
+remain byte-identical. Targeted delta verification is not proof
+parity or release certification. The universal and strengthened
+graph-safety theorems remain unported.
+
+### Previous copy-argument delta (through fa58943)
+
+Historical evidence at conversion commit `068c96a`; its ledger counts
+are superseded by the current evidence above.
+
 Upstream synchronized through `fa5894396e60e613df3f4ed7236302db65b312ce`
 on 2026-12-20. The single-commit delta since
 `b8953032b2851f8b079611f2796a0e584ff96f6e` changes the compiler's
