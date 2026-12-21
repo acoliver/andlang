@@ -440,10 +440,7 @@ pub fn og_command(o: Options) -> i32 {
     if o.command == "oc-census" {
         return match oc_census(g, src, bodies, o.function, o.blockers, o.shard) {
             Ok(_) => 0,
-            Err(why) => {
-                eprintln("not yet ported: {why}")
-                3
-            },
+            Err(why) => not_ported(why.as_str()),
         }
     }
     // `og-census` lowers every function it can, standing in for the rest.
@@ -451,19 +448,21 @@ pub fn og_command(o: Options) -> i32 {
     // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
     // `oc-mir` prints that MIR.
     var mir = String.new()
-    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir) } else { lower_program(g, src, bodies, main, census) }
+    var premises = List[String].new()
+    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises) } else { lower_program(g, src, bodies, main, census) }
     if o.command == "oc-mir" {
         print(mir.as_str())
         match take lowered {
             Ok(_) => return 0,
-            Err(why) => {
-                eprintln("not yet ported: {why}")
-                return 3
-            },
+            Err(why) => return not_ported(why.as_str()),
         }
     }
     match take lowered {
         Ok(l) => {
+            if !premises.is_empty() {
+                const names = premises.join(", ")
+                eprintln("ownership: under premises about the foreign functions {names}")
+            }
             const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
             // The oracle records the admitting check's own answer on the
             // printed tables; why a table did not build is only reported.
@@ -477,11 +476,14 @@ pub fn og_command(o: Options) -> i32 {
             print(og_rocq.oracle_file(l.program, req, ev, validate11(l.program, ev, req)))
             0
         },
-        Err(why) => {
-            eprintln("not yet ported: {why}")
-            3
-        },
+        Err(why) => not_ported(why.as_str()),
     }
+}
+
+/// Reports the first form the lowering does not handle, with its status.
+fn not_ported(why: str) -> i32 {
+    eprintln("not yet ported: {why}")
+    3
 }
 
 /// Checks the program and runs move checking on every body, keeping the

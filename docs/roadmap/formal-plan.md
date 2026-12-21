@@ -806,14 +806,19 @@ with a checker warning, so such a program showed as a differing run.
 One corpus program has a warning. Neither fault hid an unsafe
 acceptance in the programs re-swept since.
 
-**Decision (2026-12-21): calls of foreign functions.** Not in the
-pilot yet. `parse_float` and `parse_f32` are refused because they call
-C's `atof` and `strtof`. Two more compiler functions are refused for the
-same reason: the path resolver in `packages.and` (`realpath`, `free`)
-and `write_evidence` in `interp_evidence.and` (`link`). The pilot
-decides a foreign call only when the callee is a runtime host binding,
-by symbol and arity (`og_trust.host_binding`). The same function with
-`and_rt_cstr_len` in place of `atof` is valid today.
+**Decision (2026-12-21): calls of foreign functions.** In the pilot
+(`og_trust.foreign_fns`). `parse_float` and `parse_f32` were refused
+because they call C's `atof` and `strtof`. Two more compiler functions
+were refused for the same reason: the path resolver in `packages.and`
+(`realpath`, `free`) and `write_evidence` in `interp_evidence.and`
+(`link`). The pilot decided a foreign call only when the callee was a
+runtime host binding (`og_trust.host_binding`).
+
+Measured on the compiler: six functions are now valid under foreign
+premises and none joins the closed total. They are the two parsers, the
+three functions that waited only on them, and `write_evidence`. The path
+resolver (`packages.canonical`) is still refused, now for a pointer
+cast.
 
 What a verdict at such a call covers. It covers the caller's own
 operations as the graph has them: the arguments' moves, loans,
@@ -853,9 +858,9 @@ The rule:
    others: the generated C `main` is one, and linked C code is not
    scanned.
 4. **Reporting.** Each call of this kind is recorded when the call is
-   built, on the calling function: the call site, the declaration and
-   its C symbol, and whether the call is in `unsafe` or the declaration
-   is `@safe`. The record cannot be read back from the graph. Stand-ins
+   built: the calling function, the call site and the declaration, which
+   gives the C symbol and whether it is `@safe`. Only the symbols are
+   printed. The record cannot be read back from the graph. Stand-ins
    are shared by descriptor (`oc_build.stand`), so a foreign function
    would be one callee with any host binding or library function of the
    same shape. The symbols a function reaches are the union over its
@@ -929,7 +934,7 @@ of either is refused. The interpreter is stricter still. It runs a
 binding only from the library's declaration, or from generated code for
 the two argument functions.
 
-Before any acceptance is enabled, these are pinned. Each row asserts
+These are pinned (`stage0/tests/ownership_foreign.rs`). Each row asserts
 the reason for its refusal or the mark it expects, because a refusal
 for some other reason does not exercise the rule. No program that
 breaks a C function's contract is run natively.
@@ -982,7 +987,7 @@ premises. No report presents an unretired row as proved.
 | The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
 | The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |
 | Runtime host bindings (`and_rt_*`) | The trusted base of 2.5, with declared models where results depend on them | named premise at 0.9, minimised before 1.0 |
-| Foreign functions that are not host bindings (decided 2026-12-21, not in the pilot yet). A direct call of one with a signature of scalars and raw pointers is to be a stand-in, only in an executable with no `extern "C"` function body. The premises, named by C symbol, are in the decision above: the declaration matches the linked function; each call returns at most once, in the ordinary way; the state the checker tracks is left as the graph has it, then and later; no code of the program is run. A function that reaches such a call is reported as admitted under foreign premises and counted apart. | A checked bridge to the function actually linked (2.5, `F`), for what it covers. A declared model makes the claims conditional and does not retire the row. A host binding in its place moves the provider's premises to the row above. | named by symbol in every report from 0.2; the compiler's own (`atof`, `strtof`, `realpath`, `free`, `mkdtemp`, `link`) bridged or bound before 1.0 |
+| Foreign functions that are not host bindings (decided 2026-12-21). A direct call of one with a signature of scalars and raw pointers is a stand-in, only in an executable with no `extern "C"` function body. The premises, named by C symbol, are in the decision above: the declaration matches the linked function; each call returns at most once, in the ordinary way; the state the checker tracks is left as the graph has it, then and later; no code of the program is run. A function that reaches such a call is reported as admitted under foreign premises and counted apart. | A checked bridge to the function actually linked (2.5, `F`), for what it covers. A declared model makes the claims conditional and does not retire the row. A host binding in its place moves the provider's premises to the row above. | named by symbol in every report from 0.2; the compiler's own (`atof`, `strtof`, `realpath`, `free`, `mkdtemp`, `link`) bridged or bound before 1.0 |
 
 ## 7. Evidence to collect beyond the lexer
 
