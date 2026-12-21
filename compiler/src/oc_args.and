@@ -15,7 +15,7 @@ import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, P
 import self.og_rows.{access_eqb}
 import self.og_types.{shape, access, signature, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
 import self.og_facts.{clone_access, clone_ty, clone_path, get_fields_ty}
-import self.og_values.{literal_value, default_value, put}
+import self.og_values.{literal_bits, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
 import self.oc_flow.{is_control, control, contents}
@@ -863,7 +863,7 @@ pub fn scalar_literal(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[
     if x.kind is .Float(_) || x.kind is .FloatLit(_) {
         return Ok(Value.Lit(Tree.Int(0)))
     }
-    match literal_value(g, src, b, e)? {
+    match literal_bits(g, src, b, e)? {
         Some(v) => Ok(Value.Lit(v)),
         None => Err("oc: a literal".to_string()),
     }

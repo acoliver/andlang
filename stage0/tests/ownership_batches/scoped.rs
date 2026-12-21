@@ -352,3 +352,15 @@ fn handed_str_field_chosen_guard_changes_list() {
         ("hf_guard_changes_list_in_option", "copy enum A { B(usize), T(usize) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn f() -> str? {\n    var xs = List[A].new()\n    xs.push(A.B(4))\n    const s = xs[..]\n    Some(match s[0] {\n        .B(e) if wipe(mut xs) => \"first\",\n        .B(e) => \"second\",\n        .T(e) => \"third\",\n    })\n}\nfn main() {\n    match f() {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", IllegalUnbuiltHole, "f"),
     ]);
 }
+
+/// A literal scoped value a function hands back may carry an integer
+/// part above the largest i64 too. The function is valid; its caller is
+/// still refused, because the scoped call borrows a temporary. A use
+/// after a move before the literal is handed is still rejected.
+#[test]
+fn wide_integer_part_in_a_handed_literal() {
+    pins(&[
+        ("il_handed_wide_literal", "fn f(k: bool) -> (str, u64)? {\n    if k {\n        return None\n    }\n    Some((\"top\", 18446744073709551615))\n}\nfn main() {\n    match f(false) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "f"),
+        ("il_handed_wide_after_move", "fn eat(take xs: List[u64]) -> usize { xs.len() }\nfn f(k: bool) -> (str, u64)? {\n    var xs = List[u64].new()\n    xs.push(1)\n    const n = eat(take xs)\n    if k {\n        return None\n    }\n    println(\"{xs.len() + n}\")\n    Some((\"top\", 9223372036854775808))\n}\nfn main() {\n    match f(false) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", IllegalUnbuilt, "f"),
+    ]);
+}

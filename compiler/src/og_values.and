@@ -60,26 +60,36 @@ fn literal_part(b: Body, e: Id[Expr]) -> bool {
 
 /// The value of `e` if it is `literal_only`; None otherwise.
 pub fn literal_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64]?, String] {
-    valued(g, src, b, e, false)
+    valued(g, src, b, e, false, false)
+}
+
+/// `literal_value` for the ownership MIR: an integer part above the
+/// largest `i64` keeps its 64 bits in the signed leaf, as a scalar does
+/// (oc_args.scalar_literal). The MIR emits no index node, so the only
+/// property of an integer the validator's verdict depends on is whether
+/// it is zero, which the bits preserve.
+pub fn literal_bits(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64]?, String] {
+    valued(g, src, b, e, false, true)
 }
 
 /// The value of a scoped `e` if it is `literal_only`, in the shape a
 /// scoped result has (og_types.scoped_shape): a text literal that is a
 /// part of a scoped part is static, so its placeholder holds nothing.
 pub fn scoped_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Tree[i64]?, String] {
-    valued(g, src, b, e, true)
+    valued(g, src, b, e, true, true)
 }
 
 /// `literal_value`; with `views`, parts of scoped types take their
-/// scoped shapes.
-fn valued(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool) -> Result[Tree[i64]?, String] {
+/// scoped shapes; with `wide`, an integer above the largest `i64` keeps
+/// its bits (`literal_bits`).
+fn valued(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool, wide: bool) -> Result[Tree[i64]?, String] {
     if !literal_only(b, e) {
         return Ok(None)
     }
     ref x = b.exprs.get(e)
     match x.kind {
         .Int(w) => {
-            if !w.neg && w.mag > 9223372036854775807 {
+            if !wide && !w.neg && w.mag > 9223372036854775807 {
                 return Err("an integer literal above the largest `i64`".to_string())
             }
             return Ok(Some(Tree.Int(w.to_bits() as! i64)))
@@ -96,14 +106,14 @@ fn valued(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool) -> Result
             for fe in fields {
                 var path = List[Field].new()
                 field_path(g, s, fe.0, mut path)
-                value = put(value, path[..], part(g, src, b, fe.1, views, scoped)?)
+                value = put(value, path[..], part(g, src, b, fe.1, views, scoped, wide)?)
             }
         },
         .Tuple(parts) => {
             for i in 0..parts.len() {
                 var path = List[Field].new()
                 index_path(i, parts.len(), mut path)
-                value = put(value, path[..], part(g, src, b, parts[i], views, scoped)?)
+                value = put(value, path[..], part(g, src, b, parts[i], views, scoped, wide)?)
             }
         },
         .Variant(en, v, fields) => {
@@ -113,7 +123,7 @@ fn valued(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool) -> Result
             for fe in fields {
                 var path = List[Field].new()
                 variant_path(g, en, v, fe.0, mut path)
-                value = put(value, path[..], part(g, src, b, fe.1, views, scoped)?)
+                value = put(value, path[..], part(g, src, b, fe.1, views, scoped, wide)?)
             }
         },
         _ => {},
@@ -143,12 +153,12 @@ pub fn put(t: Tree[i64], path: [Field], take v: Tree[i64]) -> Tree[i64] {
 }
 
 /// Part `e` of a literal; `scoped`: of a scoped one.
-fn part(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool, scoped: bool) -> Result[Tree[i64], String] {
+fn part(g: Globals, src: Sources, b: Body, e: Id[Expr], views: bool, scoped: bool, wide: bool) -> Result[Tree[i64], String] {
     ref x = b.exprs.get(e)
     if x.kind is .Str(_) {
         return Ok(if scoped { Tree.Unit(0) } else { Tree.Int(0) })
     }
-    match valued(g, src, b, e, views)? {
+    match valued(g, src, b, e, views, wide)? {
         Some(v) => Ok(v),
         None => Err("a literal".to_string()),
     }

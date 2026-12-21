@@ -31,7 +31,7 @@ import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
 import self.oc_hand.{handing, init_local}
 import self.og_facts.{clone_access, clone_ty, clone_value}
-import self.og_values.{literal_value, default_value, put}
+import self.og_values.{literal_bits, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held}
 import self.oc_flow.{is_control, control, contents, label}
@@ -475,7 +475,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     if x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _) {
         // A scoped aggregate has a shape only in a fixed temporary
         // (oc_statval), where it is built part by part.
-        const lit = if shape(g, src, x.ty) is Err(_) && static_value(g, src, b, e) { None } else { literal_value(g, src, b, e)? }
+        const lit = if shape(g, src, x.ty) is Err(_) && static_value(g, src, b, e) { None } else { literal_bits(g, src, b, e)? }
         if lit is Some(v) {
             add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))?
             return Ok(())
