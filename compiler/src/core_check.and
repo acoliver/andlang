@@ -108,7 +108,7 @@ fn valid_ensure(p: CoreProgram, parent: CoreFn, c: CoreEnsure) -> bool {
             }
         }
     }
-    if predicate.predicate is Some(id) && id.index as usize < p.clauses.len() {
+    if predicate.predicate is Some(id) && (id.index as usize) < p.clauses.len() {
         return id.index == c.clause.index && p.clauses[id.index as usize].kind is .Ensures
     }
     false

@@ -444,7 +444,7 @@ fn verify_v02(converted: str, intended: [usize]) -> Result[(), String] {
     }
     const (ast, pdiags) = parse_version(take toks, true)
     if has_parse_errors(pdiags[..]) {
-        return Err("the converted text does not parse as v0.2; a comparison may be re-read as generic arguments, so parenthesize each comparison (for example `f((a < b), (c > (d)))`) and retry".to_string())
+        return Err("the converted text does not parse as v0.2; a comparison may be re-read as generic arguments, so parenthesize each comparison (for example `f((a < b), (c > (d)))`), and parenthesize the operand of a cast before a comparison (for example `(x as usize) < n`) and retry".to_string())
     }
     var found = List[usize].new()
     for at in ast.marks.generic_opens {
