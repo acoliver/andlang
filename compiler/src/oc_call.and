@@ -1,0 +1,97 @@
+// Calls the source writes, of a function of the graph or of a library
+// function standing in for its signature (og_trust): the one place
+// their arguments are evaluated and the callee chosen. The caller gets
+// the call as a value and decides what its result becomes: an owned
+// value (oc_build.finish), a held view (oc_view), a scoped scrutinee
+// (oc_bind).
+
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_types.{signature}
+import self.og_views_ok.{selectable}
+import self.og_adapt.{matched}
+import self.oc_mir.{Callee, Rv}
+import self.oc_build.{Cx}
+import self.oc_args.{Consumer, arguments}
+import self.oc_elem.{adapted, library, library_view}
+import self.oc_leaf.{viewing}
+import self.oc_hand.{owned_call, returns_scoped}
+import self.oc_release.{release_before_call}
+
+/// A call of a function of the graph, or of a library function standing
+/// in for its signature.
+pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+    owned_call(g, src, callee as usize)?
+    call_of(g, src, b, mut cx, e, callee, args)
+}
+
+/// A call of a function of the graph returning a view, which the caller
+/// holds (oc_view.bind).
+pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(callee, args) => {
+            const ret = g.sigs[callee as usize].ret
+            if !(ret is .Ref(_) || ret is .Str || ret is .Slice(_)) || (cx.index[callee as usize] is None && !cx.trusted[callee as usize]) {
+                return Err("oc: a view from a function outside the graph (not yet)".to_string())
+            }
+            // The validator goes on after a bound view once for each part
+            // of a parameter the view may be of. Where no part can hold
+            // it, it would go on nowhere and check nothing after the call.
+            // A signature with no shape is refused for that reason.
+            const d = signature(g, src, callee as usize)?
+            if !selectable(d) {
+                return Err("oc: a view no part of a parameter it may come from can hold".to_string())
+            }
+            call_of(g, src, b, mut cx, e, callee, args)
+        },
+        _ => Err("oc: a view from this kind of call (not yet)".to_string()),
+    }
+}
+
+pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+    ref sig = g.sigs[callee as usize]
+    // The graph lends by the callee's parameter modes. A trait's method
+    // may be implemented with another mode than it declares (#219), and
+    // the source checks the call by the trait's: `s.poke()` declared
+    // `mut self` and implemented `self` would be checked here as shared.
+    if matched(g, callee, args[..]) is Err(_) {
+        return Err("oc: a call whose arguments do not match its function's parameters".to_string())
+    }
+    for p in sig.params {
+        if p.ty is .Ref(_) {
+            if cx.index[callee as usize] is None || !(sig.ret == b.exprs.get(e).ty) {
+                return Err("oc: a `ref` input without a matching graph result".to_string())
+            }
+            if g.is_scoped_in(src, sig.ret) || g.bw_scoped(src, sig.ret) {
+                // Only forward a single existing parameter grant. ref_input
+                // checks the local and referent; view_call checks that the
+                // shared result has a selectable origin before binding it.
+                if sig.ret is .Ref(_) && args.len() == 1 && args[0] is .Borrow(y) {
+                    ref actual = b.exprs.get(y)
+                    if actual.kind is .Local(_) {
+                        continue
+                    }
+                }
+                return Err("oc: a view through other than a forwarded `ref` parameter (not yet)".to_string())
+            }
+        }
+    }
+    var method = false
+    for c in b.two_phase {
+        if c.index() == e.index() {
+            method = true
+        }
+    }
+    const (out, ps) = arguments(g, src, b, mut cx, args, method, Consumer.Function(callee, b.exprs.get(e).ty))?
+    release_before_call(b, mut cx, e, out[..])
+    const target = match cx.index[callee as usize] {
+        Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
+        // Trusted library stand-in (og_trust).
+        None if cx.trusted[callee as usize] && (viewing(g, sig.ret) || returns_scoped(g, src, callee as usize)) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
+        None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
+        None => return Err("oc: a call of a function outside the graph".to_string()),
+    }
+    Ok(Rv.Call(target, out))
+}
