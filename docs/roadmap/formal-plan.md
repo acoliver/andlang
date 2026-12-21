@@ -696,6 +696,51 @@ Stop rule: if stage 1 cannot be done without changing a verdict, the
 sites differ in more than their argument handling, and the differences
 are listed here before any stage goes on.
 
+**Correction (2026-12-21): the ranking was cut short, and the order
+changes.** `oc-census --blockers` prints `*` for a caller with more than
+three blockers, so the tables above ranked 134 of the 479 open callers
+and said nothing about the other 345. Run with the cap lifted at
+e40cce82, every open caller has its full set:
+
+| Blockers per caller | Callers |
+|---|---:|
+| 1 | 65 |
+| 2 or 3 | 124 |
+| 4 to 9 | 36 |
+| exactly the same 15 | 235 |
+| those 15 and more | 19 |
+
+Deciding exactly those 15 functions closes at most 262 of the 479. The
+235 are the type checker's mutually recursive core, so none of them
+closes until all 15 are decided. The 15, by what refuses them:
+
+| Refusal | Functions |
+|---|---|
+| a value of type `[Arg]` | `skip_args`, `variant_expr`, `prelude_ctor`, `enum_path_expr` |
+| a scoped value | `expr_hint_inner` (`Option[[Arg]]`), `interp_parts` (`Option[str]`), `protocol_for` and `std_generic_call` (`(str, str)`) |
+| a value of type `str` | `str_call` |
+| a call of a function outside the graph | `parse_float`, `parse_f32` |
+| a value with a destructor (`ListIntoIter[Stmt]`) | `assign` |
+| an integer literal above the largest `i64` | `is_two_pow_64` |
+| a pattern or `ref` alias used as its own storage | `field_type` |
+| a scoped result's `str` field | `field_denial` |
+
+So "the order stands" above was wrong. The call builder's remaining
+stages predict 0 and at most +6, against at most +262 here. The new
+order:
+
+1. **The 15.** Each rule is measured by how many of the 15 remain, and
+   by the callers it closes alone (`expr_hint_inner` 10, `field_denial`
+   4, `skip_args` 3, `field_type` 3, `is_two_pow_64` 2). The 235 arrive
+   with the last one. A function decided here may then be refused for
+   something else, so 262 is an upper bound.
+2. **The call builder's stages 2 to 4**, as designed above. Stage 1's
+   first slice is in (e40cce82). The refusal that stands in for stage 2
+   is safe meanwhile.
+
+`--blockers` is to print full sets, so the ranking does not depend on a
+scratch build again.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
