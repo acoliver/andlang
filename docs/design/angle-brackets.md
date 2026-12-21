@@ -173,3 +173,26 @@ and checks the follower before committing. `check_ops.and` uses lookup
   generic delimiters identified in the old syntax. Preserve indexing,
   slicing and arrays. Check generated sources and syntax-error fixtures
   separately where marks are missing.
+
+## The standard library's own version
+
+A std directory carries a `language-version` marker file, read by the
+self-hosted loader from the selected std directory (`ANDLANG_STD_DIR`,
+or `stage0/std` by default). The marker names the notation the prelude
+and imported `std.*` modules are parsed in: `v0.1` or `v0.2`, with an
+optional final newline. An absent marker means v0.1. A present marker
+that cannot be read or names anything else is an error, not a silent
+v0.1.
+
+The marker is independent of the caller's selection. A standalone
+file's `--language-version` and a package's manifest
+`language-version` choose only the caller's notation; std always
+follows its own marker, so a v0.1 program can import a v0.2 std and a
+v0.2 program can import a v0.1 std. The checked-in std carries no
+marker until the flip, so it stays v0.1.
+
+To migrate a std copy, rewrite its generics to `<>` and then write
+`v0.2` to the marker. The compiler then parses the prelude and
+imported modules with angle generics, and the bracket forms are
+rejected. The rewrite must be done on the copy as a whole: a single
+file is not a program the loader can check on its own.
