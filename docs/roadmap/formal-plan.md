@@ -757,6 +757,23 @@ order:
 `--blockers` is to print full sets and to follow the calls of a refused
 function, so the ranking does not depend on a scratch build again.
 
+**Measured (2026-12-21, the 17).** Sixteen remain.
+
+| Function | Rule | Predicted | Measured |
+|---|---|---:|---:|
+| `field_denial` | a handed `str` field may be chosen among text literals (4a4ff81f) | +5 | +5 |
+
+Closed went 3,355 → 3,360 with nothing lost. The commit passed the full
+verify and a sweep of 1,092 programs, on which the pilot answers true
+for none of the 451 that both checkers reject or that run differently.
+
+Its review did not finish. The review run reached its limit and
+returned no report. Its 132 programs were kept and I ran the property
+checks on them myself, with no finding, but that is my check and not a
+reviewer's. The commit was pushed on that basis. A second review of the
+pushed commit is running, and a finding from it is fixed forward or the
+commit is reverted.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
