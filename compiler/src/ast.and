@@ -411,6 +411,8 @@ pub struct Ast {
     pub exprs: Arena[Expr]
     pub pats: Arena[Pat]
     pub types: Arena[TypeExpr]
+    /// Whether the file was parsed as v0.2 (angle-bracket generics).
+    pub angle: bool
     /// What the formatter needs from the parser that tokens alone do not
     /// say (docs/design/tooling.md).
     pub marks: Marks
@@ -426,11 +428,18 @@ pub struct Marks {
     /// First tokens of items, statements and match arms: a line starting
     /// with one does not continue the previous line.
     pub starts: List[usize]
+    /// Opening brackets of every generic argument or parameter list the
+    /// parser recognized, in either notation (v0.1 `[`, v0.2 `<`).
+    pub generic_opens: List[usize]
+    /// Closing brackets of those same lists, by byte position. A split
+    /// token such as `>>` records the byte of its first `>` for the list
+    /// it closes.
+    pub generic_closes: List[usize]
 }
 
 pub fn new_ast() -> Ast {
     Ast {
         imports: List.new(), items: List.new(), exprs: Arena.new(), pats: Arena.new(), types: Arena.new(),
-        marks: Marks { attached: List.new(), prefix: List.new(), starts: List.new() },
+        angle: false, marks: Marks { attached: List.new(), prefix: List.new(), starts: List.new(), generic_opens: List.new(), generic_closes: List.new() },
     }
 }

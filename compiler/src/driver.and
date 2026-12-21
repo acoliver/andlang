@@ -54,6 +54,11 @@ pub struct Options {
     /// Output for a completed suite, separate from diagnostic formatting.
     pub test_format: TestFormat
     pub package_dirs: List[(String, String)]
+    /// `--language-version=v0.2`: angle-bracket generics. The default
+    /// (`v0.1`) is `[]`. Only a standalone file takes it; a package's
+    /// files take their package's manifest instead.
+    pub angle: bool
+    pub version_seen: bool
 }
 
 pub copy enum TestFormat { Text, Json, Junit }
@@ -69,7 +74,7 @@ const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new() }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new(), angle: false, version_seen: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -105,6 +110,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.test = true
         } else if a == "--model" || a.starts_with("--model=") {
             model_option(mut o, a)?
+        } else if a.starts_with("--language-version") {
+            language_version_option(mut o, a)?
         } else if format_option(a) is Some(f) {
             o.format = f
         } else if a == "--" {
@@ -404,7 +411,30 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.units && o.out is None {
         return Some("`--units` needs `-o` with the directory to write".to_string())
     }
+    if o.version_seen && !o.file.ends_with(".and") {
+        return Some("`--language-version` applies only to a standalone file, not a package; a package's version is its manifest's `language-version`".to_string())
+    }
     None
+}
+
+/// `--language-version=v0.1|v0.2`, accepted before `--` only (after it the
+/// loop has collected run arguments, so it never reaches this). The
+/// standalone form only; a package's version comes from its manifest.
+fn language_version_option(mut o: Options, option: str) -> Result[(), String] {
+    if o.version_seen {
+        return Err("duplicate `--language-version`".to_string())
+    }
+    if !option.starts_with("--language-version=") {
+        return Err("`--language-version` needs a value as `--language-version=v0.1` or `--language-version=v0.2`".to_string())
+    }
+    if option == "--language-version=v0.2" {
+        o.angle = true
+    } else if option != "--language-version=v0.1" {
+        const v = option[19..option.len()]
+        return Err("unknown language version `{v}`: expected v0.1 or v0.2".to_string())
+    }
+    o.version_seen = true
+    Ok(())
 }
 
 /// The status to exit with for a program that ended with `st`: its exit

@@ -14,7 +14,8 @@ import std.fs
 import std.process
 import self.lexer.{lex}
 import self.token.{Diag, dump}
-import self.parser.{parse}
+import self.parser.{parse_version}
+import self.parse_angle
 import self.parse_items
 import self.parse_attrs
 import self.parse_stmt
@@ -25,6 +26,7 @@ import self.check_discard
 import self.fmt
 import self.fmt_print
 import self.fmt_space
+import self.angle_rewrite.{to_angle_command}
 import self.types
 import self.cfg
 import self.globals
@@ -247,7 +249,7 @@ import self.oc_fixlocal
 import self.oc_lent
 import self.oc_mutref
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
+const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -257,13 +259,13 @@ fn source(text: str) -> str {
 
 /// The dump of one phase for `text`, and whether it found errors. A file
 /// with lexical errors is not parsed, as in stage0.
-fn phase_dump(phase: str, text: str) -> (String, bool) {
+fn phase_dump(phase: str, text: str, angle: bool) -> (String, bool) {
     const (tokens, diags) = lex(text)
     if phase == "lex" || !diags.is_empty() {
         const out = if phase == "lex" { dump(tokens[..], diags[..]) } else { lex_errors(diags[..]) }
         return (out, !diags.is_empty())
     }
-    const (ast, pdiags) = parse(take tokens)
+    const (ast, pdiags) = parse_version(take tokens, angle)
     var errors = false
     for d in pdiags {
         if d.code.as_str().starts_with("E") {
@@ -282,7 +284,7 @@ fn lex_errors(diags: [Diag]) -> String {
     out
 }
 
-fn dump_files(phase: str, paths: [String]) -> i32 {
+fn dump_files(phase: str, paths: [String], angle: bool) -> i32 {
     var status = 0
     for path in paths {
         if paths.len() > 1 {
@@ -290,7 +292,7 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
         }
         match fs.read_to_string(path.as_str()) {
             Ok(text) => {
-                const (out, errors) = phase_dump(phase, source(text.as_str()))
+                const (out, errors) = phase_dump(phase, source(text.as_str()), angle)
                 print(out)
                 if errors && status == 0 {
                     status = 1
@@ -312,7 +314,10 @@ fn usage_error(message: str) -> Never {
 
 // These commands bypass parse_options. Validate the whole list before
 // opening any file, including when the option follows a writable path.
+// `fmt --to-angle` is validated by its own command, which takes exactly
+// one file and no other flag.
 fn check_file_options(args: [String]) {
+    var seen_version = false
     for arg in args {
         const a = arg.as_str()
         if a == "--model" || a.starts_with("--model=") {
@@ -321,19 +326,61 @@ fn check_file_options(args: [String]) {
         if a == "--test-format" || a.starts_with("--test-format=") {
             usage_error("--test-format applies only to test")
         }
+        if a.starts_with("--language-version") {
+            if seen_version {
+                usage_error("duplicate `--language-version`")
+            }
+            seen_version = true
+            if a != "--language-version=v0.1" && a != "--language-version=v0.2" {
+                usage_error("`--language-version` needs `--language-version=v0.1` or `--language-version=v0.2`")
+            }
+        }
+        if a == "--to-angle" {
+            usage_error("`--to-angle` needs exactly one file and no other flag")
+        }
+        if a == "--" {
+            usage_error("`--` is not accepted by this command")
+        }
     }
+}
+
+/// The `--language-version` of `args`: v0.2, or v0.1 by default.
+fn file_angle(args: [String]) -> bool {
+    for a in args {
+        if a.as_str() == "--language-version=v0.2" {
+            return true
+        }
+    }
+    false
+}
+
+/// `args` without the version selector; every file is a path, as before.
+fn file_args(args: [String]) -> List[String] {
+    var out = List[String].new()
+    for a in args {
+        if !a.as_str().starts_with("--language-version") {
+            out.push(a.clone())
+        }
+    }
+    out
 }
 
 fn main() {
     const args = env.args()
+    if args.len() >= 3 && args[1].as_str() == "fmt" && args[2].as_str() == "--to-angle" {
+        process.exit(to_angle_command(args[3..args.len()]))
+    }
     if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") {
         check_file_options(args[2..args.len()])
     }
     if args.len() >= 2 && args[1].as_str() == "fmt" {
-        process.exit(fmt.fmt_command(args[2..args.len()]))
+        process.exit(fmt.fmt_command(file_args(args[2..args.len()])[..], file_angle(args[2..args.len()])))
     }
-    if args.len() >= 3 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
-        const status = dump_files(args[1].as_str(), args[2..args.len()])
+    if args.len() >= 2 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
+        if file_args(args[2..args.len()]).is_empty() {
+            usage_error("`{args[1]}` needs at least one FILE".as_str())
+        }
+        const status = dump_files(args[1].as_str(), file_args(args[2..args.len()])[..], file_angle(args[2..args.len()]))
         if status != 0 {
             process.exit(status)
         }

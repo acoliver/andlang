@@ -32,14 +32,34 @@ pub struct Parser {
     /// takes a label only if `name` is one of them ([gram.expr]).
     pkg labels: List[String]
     pkg ast: Ast
+    /// Tokens split while closing a `<...>` list (`>>` into `>` `>`), to
+    /// undo when a tentative parse fails.
+    pkg split_log: List[(usize, Token)]
+    /// Delimiter depth of the enclosing generic-argument trial for each
+    /// open list, innermost last; a `>` closes a list only at its depth.
+    pkg gt_bases: List[usize]
+    /// Current `()`, `[]` and `{{` delimiter depth.
+    pkg delim_depth: usize
+    /// `<` positions whose generic-argument trial already failed, as
+    /// (token position, delimiter depth, enclosing list's base depth):
+    /// a retry in the same context would re-parse the same suffix.
+    pkg angle_failed: List[(usize, usize, usize)]
 }
 
 /// The syntax tree of a token stream, and the syntax errors.
 pub fn parse(take toks: List[Token]) -> (Ast, List[Diag]) {
+    parse_version(take toks, false)
+}
+
+/// The syntax tree of a token stream parsed as language version `angle`
+/// (v0.2, angle-bracket generics) or v0.1 (`[]`), and the syntax errors.
+/// The angle hooks themselves live in `parse_angle.and`.
+pub fn parse_version(take toks: List[Token], angle: bool) -> (Ast, List[Diag]) {
     var p = Parser {
         toks, pos: 0, diags: List.new(), no_struct: false, span_override: None, labels: List.new(),
-        ast: new_ast(),
+        ast: new_ast(), split_log: List.new(), gt_bases: List.new(), delim_depth: 0, angle_failed: List.new(),
     }
+    p.ast.angle = angle
     p.file()
     (take p.ast, take p.diags)
 }
@@ -339,6 +359,19 @@ impl Parser {
         s
     }
 
+    /// Enters a `()`, `[]` or `{{` delimiter: `>` closes a generic list
+    /// only at the depth it opened at.
+    pkg fn delim_open(mut self) {
+        self.delim_depth += 1
+    }
+
+    /// Leaves a `()`, `[]` or `{{` delimiter.
+    pkg fn delim_close(mut self) {
+        if self.delim_depth > 0 {
+            self.delim_depth -= 1
+        }
+    }
+
     /// Moves past the current token.
     pkg fn skip(mut self) {
         const _ = self.bump()
@@ -607,6 +640,10 @@ impl Parser {
         const saved_toks = drain(mut self.toks)
         const saved_pos = self.pos
         const saved_override = self.span_override
+        // Trial keys and split positions belong to the current token stream.
+        const saved_failed = drain(mut self.angle_failed)
+        const saved_splits = drain(mut self.split_log)
+        const saved_gt = drain(mut self.gt_bases)
         const saved_labels = drain(mut self.labels)
         self.toks = toks
         self.pos = 0
@@ -626,6 +663,9 @@ impl Parser {
         self.toks = saved_toks
         self.pos = saved_pos
         self.span_override = saved_override
+        self.angle_failed = saved_failed
+        self.split_log = saved_splits
+        self.gt_bases = saved_gt
         self.labels = saved_labels
         self.no_struct = saved_no_struct
         if trailing {

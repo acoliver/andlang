@@ -14,7 +14,7 @@ import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
 import self.types.{Ty}
 import self.ast.{Span}
-import self.loader.{sources, syntax_edits}
+import self.loader.{sources_version, syntax_edits}
 import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
@@ -75,7 +75,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
     var fixes = syntax_edits(o.fix && o.lib is None)
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], mut fixes) {
+    match sources_version(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], o.angle, mut fixes) {
         Ok(s) => {
             var s = s
             s.library = o.lib is Some(_)

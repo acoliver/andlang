@@ -6,7 +6,7 @@
 import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Place, Proj, Stmt, LocalKind, local_place, copy_place}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, file_angle}
 import self.const_expr.{cexpr}
 import self.check_type_exprs.{is_type_expr}
 
@@ -53,10 +53,12 @@ impl Globals {
     }
 
     pub fn index_expr(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> Id[Expr] {
-        var one = List[Id[AstExpr]].new()
-        one.push(index)
-        if self.generic_fn_value(src, base, one[..], span) is Some(e) {
-            return e
+        if !file_angle(src, self.body.file) {
+            var one = List[Id[AstExpr]].new()
+            one.push(index)
+            if self.generic_fn_value(src, base, one[..], span) is Some(e) {
+                return e
+            }
         }
         if self.index_method(src, base, index, span) is Some(e) {
             return self.deref_value(e)
@@ -360,6 +362,10 @@ impl Globals {
         if self.generic_fn_value(src, base, args, span) is Some(e) {
             return e
         }
+        if file_angle(src, self.body.file) {
+            self.angle_instantiate(src, base, args[..], span)
+            return self.error_expr(span)
+        }
         const before = self.error_count()
         const b0 = self.expr(src, base)
         if self.error_count() == before {
@@ -374,5 +380,42 @@ impl Globals {
             }
         }
         self.error_expr(span)
+    }
+
+    /// `base<...>` (not called) in an angle file, after `generic_fn_value`
+    /// declined: E0204 if the base names a non-generic value, else the
+    /// base's own error (an undeclared name stays E0305, not E0204).
+    /// The base check is unmuted: a field or name that does not exist
+    /// keeps its original diagnostic. A generic type path (`List<i32>`
+    /// as a type) is not checked as a value here, and its arguments are
+    /// type arguments, not values.
+    fn angle_instantiate(mut self, src: Sources, base: Id[AstExpr], args: [Id[AstExpr]], span: Span) {
+        if self.nongeneric_value(src, base) is Some(_) {
+            self.angle_generic_error_exprs(src, base, args[..])
+            return
+        }
+        if self.generic_type_base(src, base) {
+            for a in args {
+                if !is_type_expr(src, self.body.file, a) {
+                    self.error("E0401", self.body.file, cexpr(src, self.body.file, a).span, "expected a type argument".to_string())
+                }
+            }
+            const _ = self.expr(src, base)
+            return
+        }
+        const before = self.error_count()
+        const v = self.expr(src, base)
+        if self.error_count() != before || self.resolve(self.ty_of(v)) is .Error {
+            return
+        }
+        // A value that resolves cleanly but is not a generic function
+        // or type path: E0405 for indexing it, as in the v0.1 path.
+        const indexable = self.resolve(self.ty_of(v)) is .Str || self.resolve(self.ty_of(v)) is .String || self.elem_of(self.ty_of(v)) is Some(_) || self.has_lang_impl(self.ty_of(v), "index")
+        if indexable {
+            self.error_help("E0405", self.body.file, span, "an index is one expression, but this gives {args.len()}", "index once per dimension: `a[i][j]`")
+        } else {
+            const msg = "the type `{self.show_ty(src, self.ty_of(v))}` cannot be indexed"
+            self.error("E0405", self.body.file, span, take msg)
+        }
     }
 }

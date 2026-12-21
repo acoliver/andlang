@@ -7,7 +7,7 @@ import self.ast.{Expr as AstExpr, Arg, Ident, ArrayLen, Span}
 import self.ir.{Expr}
 import self.modules.{Qualified}
 import self.types.{Ty}
-import self.globals.{Globals, Sources, Generic}
+import self.globals.{Globals, Sources, Generic, file_angle, fn_decl}
 import self.const_expr.{cexpr}
 import self.parser.{parse_u64}
 
@@ -51,7 +51,7 @@ pub fn is_type_expr(src: Sources, file: u32, e: Id[AstExpr]) -> bool {
             }
             ok
         },
-        .Index(base, index) => path_idents(src, file, base) is Some(_) && is_type_expr(src, file, index),
+        .Index(base, index) => !file_angle(src, file) && path_idents(src, file, base) is Some(_) && is_type_expr(src, file, index),
         .Unit => true,
         .Tuple(xs) => {
             var ok = true
@@ -78,6 +78,7 @@ impl Globals {
                 self.path_type(src, file, path[..], span, self_ty)
             },
             .Instantiate(base, args) => {
+                self.mark_generic(src, file, base)
                 var tys = List[Ty].new()
                 for a in args {
                     tys.push(self.expr_type(src, file, a, self_ty))
@@ -85,7 +86,8 @@ impl Globals {
                 const path = path_idents(src, file, base).unwrap()
                 self.generic_of_tys(src, file, path[..], take tys, span)
             },
-            .Index(base, index) => {
+            .Index(base, index) if !file_angle(src, file) => {
+                self.mark_generic(src, file, base)
                 var tys = List[Ty].new()
                 tys.push(self.expr_type(src, file, index, self_ty))
                 const path = path_idents(src, file, base).unwrap()
@@ -133,7 +135,7 @@ impl Globals {
                 }
                 b
             },
-            .Index(b, i) => {
+            .Index(b, i) if !file_angle(src, self.body.file) => {
                 targs.push(i)
                 b
             },
@@ -147,24 +149,66 @@ impl Globals {
             },
             .NotModule => return None,
         }
+        // In an angle file a non-generic function is reported as E0204
+        // at its base by `call` (a comparison repair), not as E0402 for
+        // a type-argument count here. The v0.1 `[]` form keeps E0402.
+        if file_angle(src, self.body.file) && self.fns[f as usize].generics.is_empty() {
+            return None
+        }
+        const tys = match self.explicit_tys(src, targs[..], span) {
+            Some(t) => t,
+            None => return Some(self.error_expr(span)),
+        }
+        const known = match self.known_for(src, f, tys, span) {
+            Some(k) => k,
+            None => {
+                self.skip_args(src, Some(args))
+                return Some(self.error_expr(span))
+            },
+        }
+        self.mark_generic(src, self.body.file, base)
+        Some(self.call_known(src, f, known[..], None, span, args, span))
+    }
+}
+
+impl Globals {
+    /// Records a bracket form the checker resolved as generic arguments.
+    pub fn mark_generic(mut self, src: Sources, file: u32, base: Id[AstExpr]) {
+        ref bx = cexpr(src, file, base)
+        self.generic_uses.push((file, bx.span.end))
+    }
+
+    /// The type arguments of `targs`, resolved as types; None after
+    /// reporting E0401 for the first one that is not a type.
+    pub fn explicit_tys(mut self, src: Sources, targs: [Id[AstExpr]], span: Span) -> List[Ty]? {
         var tys = List[Ty].new()
         for t in targs {
             if !is_type_expr(src, self.body.file, t) {
-                self.unported("E0401 for a type argument")
-                return Some(self.error_expr(span))
+                self.error("E0401", self.body.file, cexpr(src, self.body.file, t).span, "expected a type argument".to_string())
+                return None
             }
             const st = self.body.self_ty
             tys.push(self.expr_type(src, self.body.file, t, st))
         }
+        Some(tys)
+    }
+
+    /// `f`'s generic parameters bound to the resolved `tys`, or None
+    /// after reporting E0402 for a count mismatch.
+    pub fn known_for(mut self, src: Sources, f: u32, tys: List[Ty], span: Span) -> List[(u32, Ty)]? {
         const n = self.fns[f as usize].generics.len()
         if tys.len() != n {
-            self.unported("E0402 for type arguments")
-            return Some(self.error_expr(span))
+            ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+            const was = if tys.len() == 1 { "was" } else { "were" }
+            const s = if n == 1 { "" } else { "s" }
+            const msg = "`{d.name.name}` takes {n} type argument{s} but {tys.len()} {was} given"
+            self.error("E0402", self.body.file, span, take msg)
+            return None
         }
         var known = List[(u32, Ty)].new()
         for k in 0..n {
             known.push((self.fns[f as usize].generics[k], tys[k]))
         }
-        Some(self.call_known(src, f, known[..], None, span, args, span))
+        Some(known)
     }
 }

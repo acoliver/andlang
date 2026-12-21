@@ -4,10 +4,11 @@
 import self.ast.{Expr as AstExpr, ExprKind as A, Block as AstBlock, Arg, StrPiece, Span, BinOp, UnOp, ParamMode, Ident}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Block, FmtPart, CallArg, Builtin, builtin_named, copy_place}
-import self.globals.{Globals, Sources, Entry, Generic}
+import self.globals.{Globals, Sources, Entry, Generic, file_angle}
 import self.body.{Class, Var}
 import self.const_expr.{cexpr}
 import self.check_assert.{is_assert}
+import self.check_type_exprs.{is_type_expr}
 import self.modules.{Qualified}
 
 fn is_comparison(op: BinOp) -> bool { op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge }
@@ -293,6 +294,9 @@ impl Globals {
         if self.prelude_callee(src, callee) is Some(id) {
             return Some(self.prelude_ctor(src, id, Some(args), None, span))
         }
+        if file_angle(src, self.body.file) && self.angle_generic_call(src, callee, args, span) is Some(e) {
+            return Some(e)
+        }
         if self.explicit_generic_call(src, callee, args, span) is Some(e) {
             return Some(e)
         }
@@ -387,25 +391,84 @@ impl Globals {
             return self.call_value(src, v, id.name.as_str(), args, span)
         }
         const name = match c.kind {
-            .Name(id) if self.lookup_local(id.name.as_str()) is None => id.name.clone(),
+            .Name(id) if self.lookup_local(id.name.as_str()) is None => id.clone(),
             .Field(base, m) => return self.field_call(src, callee, base, m.clone(), args, hint, span),
+            .Instantiate(base, targs) if file_angle(src, self.body.file) => return self.instantiate_call(src, base, targs[..], args, c.span, span),
             // Any other callee (stage0's `builtin_call` without a path).
-            _ => {
-                if self.plain_args(src, args) {
-                    self.error("E0200", self.body.file, c.span, "calling this kind of expression is not yet supported by stage0".to_string())
-                }
-                return self.error_expr(span)
-            },
+            _ => return self.unsupported_call(src, args, c.span, span),
         }
-        const item = self.lookup(name.as_str())
+        self.named_call(src, callee, name, args, c.span, span)
+    }
+
+    /// A `base<...>(args)` call in an angle file that `special_call`
+    /// did not handle: a generic function or type path already
+    /// resolved there, so this is a nongeneric value, a type
+    /// instantiation, a base that already reported, or a clean
+    /// base that stage0 rejects with E0200.
+    fn instantiate_call(mut self, src: Sources, base: Id[AstExpr], targs: [Id[AstExpr]], args: [Arg], cspan: Span, span: Span) -> Id[Expr] {
+        if self.nongeneric_value(src, base) is Some(_) {
+            self.angle_generic_error(src, base, args[..])
+            return self.error_expr(span)
+        }
+        if self.generic_type_base(src, base) {
+            // A type instantiation as a callee (`List<i32>.new()`
+            // is a Field, not this arm; `S<i32>(..)` is): check
+            // the arguments as types, then keep the base's own
+            // diagnostic (a struct constructor by angle form is
+            // rejected by the base check, not by E0405 here).
+            for t in targs {
+                if !is_type_expr(src, self.body.file, t) {
+                    self.error("E0401", self.body.file, cexpr(src, self.body.file, t).span, "expected a type argument".to_string())
+                }
+            }
+            const _ = self.expr(src, base)
+            for a in args {
+                const _ = self.expr(src, a.value)
+            }
+            return self.error_expr(span)
+        }
+        if self.base_has_error(src, base) {
+            for a in args {
+                const _ = self.expr(src, a.value)
+            }
+            return self.error_expr(span)
+        }
+        // A base that resolves cleanly but is not a generic
+        // function or type path: stage0's E0200 for calling
+        // this kind of expression, not an E0405 invented for
+        // the angle form. The type arguments are still
+        // checked as expressions, as in the v0.1 path.
+        for t in targs {
+            const _ = self.expr(src, t)
+        }
+        if self.plain_args(src, args) {
+            self.error("E0200", self.body.file, cspan, "calling this kind of expression is not yet supported by stage0".to_string())
+        }
+        self.error_expr(span)
+    }
+
+    /// E0200 for calling a callee that is not a name, field or
+    /// angle instantiation, after checking the arguments.
+    fn unsupported_call(mut self, src: Sources, args: [Arg], cspan: Span, span: Span) -> Id[Expr] {
+        if self.plain_args(src, args) {
+            self.error("E0200", self.body.file, cspan, "calling this kind of expression is not yet supported by stage0".to_string())
+        }
+        self.error_expr(span)
+    }
+
+    /// A bare-name call: a function, tuple struct, `Self`, a panic
+    /// built-in, an assertion or a printing built-in, else
+    /// `not_callable`. A module name is checked as an expression.
+    fn named_call(mut self, src: Sources, callee: Id[AstExpr], take id: Ident, args: [Arg], cspan: Span, span: Span) -> Id[Expr] {
+        const item = self.lookup(id.name.as_str())
         match item {
-            Some(.Fn(i)) => return self.user_call(src, i, name.as_str(), args, span),
+            Some(.Fn(i)) => return self.user_call(src, i, id.name.as_str(), args, span),
             Some(.Struct(sid)) => return self.tuple_struct(src, sid, args, span),
             // E0401: a module is not a value.
             Some(.Module(_)) => return self.expr(src, callee),
             _ => {},
         }
-        const n = name.as_str()
+        const n = id.name.as_str()
         if n == "Self" && self.body.self_ty is Some(.Struct(sid)) {
             return self.tuple_struct(src, sid, args, span)
         }
@@ -418,15 +481,15 @@ impl Globals {
         if !self.plain_args(src, args) {
             return self.error_expr(span)
         }
-        match builtin_named(name.as_str()) {
-            Some(b) if !(item is Some(.Const(_))) && !(item is Some(.Static(_))) => self.print_call(src, b, name.as_str(), args, span),
-            _ => self.not_callable(src, Ident { name, span: c.span }, item, span),
+        match builtin_named(id.name.as_str()) {
+            Some(b) if !(item is Some(.Const(_))) && !(item is Some(.Static(_))) => self.print_call(src, b, id.name.as_str(), args, span),
+            _ => self.not_callable(src, Ident { name: id.name, span: cspan }, item, span),
         }
     }
 
     /// A name that is not a function (stage0's `builtin_call` after the
     /// built-ins): E0401 for a constant or static, else E0305.
-    fn not_callable(mut self, src: Sources, id: Ident, item: Entry?, span: Span) -> Id[Expr] {
+    fn not_callable(mut self, src: Sources, take id: Ident, item: Entry?, span: Span) -> Id[Expr] {
         const file = self.body.file
         match item {
             Some(.Const(_)) | Some(.Static(_)) => self.error("E0401", file, id.span, "`{id.name}` is a value, not a function"),
@@ -775,5 +838,154 @@ impl Globals {
             return None
         }
         Some(CallArg.MutView(view, p, span))
+    }
+}
+
+impl Globals {
+    /// Whether `base` names a value that cannot take generic
+    /// arguments: a local, a constant, a static, or a non-generic
+    /// function (bare or module-qualified). A field of a value
+    /// (`r.x<...>`) is a value too, not a function or type path. Some()
+    /// if so. Names the checker has no entry for are not nongeneric
+    /// values: their base check reports the original error.
+    pub fn nongeneric_value(mut self, src: Sources, base: Id[AstExpr]) -> Ident? {
+        ref bx = cexpr(src, self.body.file, base)
+        match bx.kind {
+            .Name(n) if self.lookup_local(n.name.as_str()) is Some(_) => Some(n.clone()),
+            .Name(n) => match self.lookup(n.name.as_str()) {
+                Some(.Fn(i)) if self.fns[i as usize].generics.is_empty() => Some(n.clone()),
+                Some(.Const(_)) | Some(.Static(_)) => Some(n.clone()),
+                _ => None,
+            },
+            .Field(b, m) => {
+                const mb = cexpr(src, self.body.file, b)
+                match mb.kind {
+                    // A field of a local (or of anything that is not a
+                    // module, type or trait path) is a value.
+                    .Name(root) if self.lookup_local(root.name.as_str()) is Some(_) => Some(m.clone()),
+                    .Name(root) if self.lookup_local(root.name.as_str()) is None => {
+                        if self.env_lookup(root.name.as_str()) is Some(_) {
+                            return Some(m.clone())
+                        }
+                        if self.type_path(src, b) is Some(_) {
+                            return None
+                        }
+                        match self.lookup(root.name.as_str()) {
+                            Some(.Module(_)) => match self.qualified_function(src, b, m) {
+                                .Fn(f) if self.fns[f as usize].generics.is_empty() => Some(m.clone()),
+                                .Fn(_) => None,
+                                .Other => Some(m.clone()),
+                                .NotModule => None,
+                            },
+                            Some(.Trait(_)) => None,
+                            Some(.Const(_)) | Some(.Static(_)) => Some(m.clone()),
+                            Some(_) => None,
+                            None => Some(m.clone()),
+                        }
+                    },
+                    _ => None,
+                }
+            },
+            _ => None,
+        }
+    }
+
+    /// E0204 for `base<...>(args)`: the parser committed to generic
+    /// arguments, but the base is a nongeneric value. The type arguments
+    /// are still checked as expressions, so a bad name inside them is
+    /// reported on its own; only the base's own error suppresses E0204.
+    /// The call arguments are checked as expressions too.
+    pub fn angle_generic_error(mut self, src: Sources, base: Id[AstExpr], args: [Arg]) {
+        self.angle_generic_error_base(src, base, true)
+        for a in args {
+            const _ = self.expr(src, a.value)
+        }
+    }
+
+    /// E0204 for `base<...>` not called: the type arguments are checked
+    /// as expressions, not as types, because the base is a value and
+    /// the `<` was a comparison that the parser committed as generic
+    /// arguments. The uncalled form does not claim a call follows.
+    pub fn angle_generic_error_exprs(mut self, src: Sources, base: Id[AstExpr], args: [Id[AstExpr]]) {
+        self.angle_generic_error_base(src, base, false)
+        for a in args {
+            const _ = self.expr(src, a)
+        }
+    }
+
+    /// Whether checking `base` alone reports an error, keeping that
+    /// diagnostic. The caller's caller must not then add a second one
+    /// for the same base.
+    pub fn base_has_error(mut self, src: Sources, base: Id[AstExpr]) -> bool {
+        const before = self.error_count()
+        const _ = self.expr(src, base)
+        self.error_count() != before
+    }
+
+    fn angle_generic_error_base(mut self, src: Sources, base: Id[AstExpr], called: bool) {
+        ref bx = cexpr(src, self.body.file, base)
+        // The base check is unmuted: a field or name the base names
+        // that does not exist must be reported with its original
+        // diagnostic (E0305/E0403/E0401), not swallowed by a mute.
+        // E0204 is only added when the base itself resolves cleanly;
+        // a base that failed keeps its own error and no E0204.
+        const before = self.error_count()
+        const v = self.expr(src, base)
+        if self.error_count() != before || self.resolve(self.ty_of(v)) is .Error {
+            return
+        }
+        const name = match bx.kind {
+            .Name(n) => n.name.clone(),
+            .Field(_, m) => m.name.clone(),
+            _ => "this".to_string(),
+        }
+        // The reason names the token that made the parser commit:
+        // a call's `>(` when a call follows, or the closing `>` of
+        // the generic list when it does not. The help always gives
+        // the comparison repair.
+        const reason = if called { ", because `>(` follows" } else { ", because `>` closes the list" }
+        const msg = "`<` after `{name}` starts generic arguments here{reason}; for comparisons, parenthesize them"
+        self.error_help("E0204", self.body.file, bx.span, take msg, "parenthesize each comparison: `f((a < b), (c > (d)))`")
+    }
+
+    /// A call of `base<...>(args)` in an angle file: a generic function
+    /// names one directly, or None if `callee` is not such a call. A
+    /// non-generic function is left for `call`'s `Instantiate` arm,
+    /// which reports E0204.
+    fn angle_generic_call(mut self, src: Sources, callee: Id[AstExpr], args: [Arg], span: Span) -> Id[Expr]? {
+        ref c = cexpr(src, self.body.file, callee)
+        const base = match c.kind {
+            .Instantiate(b, _) => b,
+            _ => return None,
+        }
+        match self.fn_named(src, base) {
+            .Fn(f) if !self.fns[f as usize].generics.is_empty() => {
+                self.explicit_generic_call(src, callee, args, span)
+            },
+            .Fn(_) | .NotModule => None,
+            .Other => {
+                self.skip_args(src, Some(args))
+                Some(self.error_expr(span))
+            },
+        }
+    }
+
+    /// Whether `base` names a generic function whose instantiation the
+    /// checker still resolves as a type (a struct, enum or alias
+    /// constructor): `List<i32>.new()`, `E<i32>.V(..)`, `S<i32>(..)`.
+    /// Such a base is not a nongeneric value, and its generic arguments
+    /// are type arguments, not expressions to check as values. Any other
+    /// shape returns false, leaving the call to `call`'s Instantiate
+    /// arm for its own diagnostic.
+    pub fn generic_type_base(mut self, src: Sources, base: Id[AstExpr]) -> bool {
+        ref bx = cexpr(src, self.body.file, base)
+        match bx.kind {
+            .Name(n) if self.lookup_local(n.name.as_str()) is None => match self.lookup(n.name.as_str()) {
+                Some(.Struct(_)) | Some(.Enum(_)) | Some(.Alias(_)) => true,
+                _ => false,
+            },
+            .Field(b, _) => self.type_path(src, b) is Some(_),
+            _ => false,
+        }
     }
 }
