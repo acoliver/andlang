@@ -512,6 +512,99 @@ never stored. It is enforced in one place, and it stays a named premise in
 the rows below until a proof replaces it. Loan-carrying view leaves are
 not added to `Tree`; type-name special cases and shape planners are out.
 
+**Measured (2026-12-20, 76920859 to 22b139f6).**
+Closed counts are distinct compiler function identities, each commit's
+census run on that commit's own source: 3,210 (76920859) → 3,267
+(b8953032) → 3,272 (fa589439) → 3,274 (22b139f6). Of the 64 added, 38 are
+pre-existing functions and all 38 came from the first series; the rest
+are new helpers net of deletions. 26 of the 38 came from one rule (S5j),
+and 25 of the 38 are callers that were already valid.
+
+- **Landed:** fixed scoped values keep the effects that produce them;
+  pure scalar built-ins; `ref(static) str` fields; `for` over `mut`
+  elements; S5 for a returned view bound to a local (the whole
+  argument, 7.6.2, ended by liveness); S5b static scoped values; S5c a
+  view used in place keeps its argument holds; S5f owned parts of a
+  call's result; S5j declarations under a returned view; S5k copies
+  bound by a guard's later operands.
+- **S5 is not done.** An `is Some(x)` arm on a scoped scrutinee keeps
+  its child region to the end of the arm, so the shared-result rule is
+  not yet uniform across syntax.
+- **Held:** optional slice parameters as fixed values (b73, b73b), which
+  three of four reviews implicated; the three suspended rules (fixed
+  call results, carried views, fixed scoped consts); and the restore of
+  seven functions b68 rewrote, whose original bodies every build in the
+  series rejects.
+
+**Defects found in this pass, and what found each.**
+
+| Defect | Found by |
+|---|---|
+| A fixed value skipped evaluating arguments, moved borrowed parts, lost a callee dependency and read state before its reset | four independent reviews |
+| A copy-type argument a `ref` result may view was lent as a copy (true on a program reading freed storage) | the formal oracle `OgCopyViewBad`, once S5c stopped refusing the call |
+| A copy-type argument the result cannot view, read through its address after a later argument freed its owner (true on the pushed head b8953032) | programs two interrupted review runs had left on disk |
+| The first fix refused every loop variable | the full verify, on pinned legal row `b9_m_loop` |
+| Per-step census figures measured against the wrong source tree | the full verify's own census |
+
+Rules adopted from these:
+- A commit's census is run from a worktree checked out at that commit.
+- Before every push, the kept program corpus is swept with the previous
+  head and the candidate. No program a checker rejects, or whose compiled
+  run differs from the interpreter, may be true. The corpus holds 684
+  programs today. The two checkers agree on 681 of them: both reject
+  172, and 128 more run differently compiled and interpreted.
+- A reviewer keeps its programs, and about a third of them should be
+  accepted by both checkers and misbehave when run. Programs from a
+  review run that failed are still swept.
+
+**Arguments read by address.** A function whose result may borrow
+receives every borrowed argument by address
+(`emit_types.param_by_pointer`), so the call itself reads a copy-type
+argument's place. An argument the result may view is lent where it is.
+One it cannot view is copied, and the call is refused when another
+argument could move, free or change the place first (`oc_lent.exposed`).
+Refusing is a stopgap:
+- The rule that fits is a shared hold of the place until the call ends.
+  Tried, it lost 61 valid frames, because a returned view cannot yet be
+  bound while argument holds are open. This is the first requirement of
+  the shared call builder.
+- By 7.5, borrow and take are observably the same for copy types, so
+  such an argument should be passed by value (#217). If code generation
+  does that, `exposed` has nothing left to refuse.
+
+**Blockers at fa589439.** 53 compiler functions are refused and 4 are
+generic templates the census does not check. 556 valid functions still
+reach one of them, as does one instance of a generic. `oc-census
+--blockers` lists at most three blockers per caller, so 209 of the 556
+are ranked below and 347 are not.
+
+| Blocker set | Callers closed when the whole set is decided |
+|---|---:|
+| `Lower.glue` + `Lower.intrinsic` | 75 |
+| `em_closure_signature` + `em_int_intrinsic` + `Strings.name` | 56 |
+| `expr_hint_inner` (`Option[[Arg]]`) | 10 |
+| `json_borrow` (`[(str, Option[Span]); 4]`) | 8 |
+| `oc_unwritten.parents` (a library iterator item pattern) | 6 |
+| `fn_c_parts` (`[String]`) | 6 |
+
+Those nine functions account for 167 of the 209 ranked callers.
+`Parser.array_len`, a first target in #246, is decided.
+
+The order from here, each step with its predicted and measured gain:
+1. **`Lower.glue`:** an element of a list a call returns, read from a
+   fresh temporary. Predicted +3 (itself and the two callers it alone
+   blocks).
+2. **`Lower.intrinsic`:** a match of an element of a slice local.
+   Predicted +76, the 75 callers above and itself. Lowering a refused
+   body can expose a further refusal, so this is an upper bound. If it
+   measures under half, the ranking is redone before step 3.
+3. **The shared call builder**, starting with the hold above. It
+   replaces the per-syntax fixed-value walkers. b73, b73b and the seven
+   restores are retried on it.
+4. **Scoped values** (slice 3): the second set above is `Option[[String]]`
+   and two scoped call results, and `expr_hint_inner` and `json_borrow`
+   are the same family. Predicted +74 for those five functions' callers.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
