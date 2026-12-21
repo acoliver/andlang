@@ -1169,5 +1169,44 @@
   },
   "scoped_hf_nested_choice": {
     "interpreter_stdout": "none\n"
+  },
+  "calls_il_compare_some_max": {
+    "interpreter_stdout": "true false\n",
+    "graph_contains": [
+      "@Syntax.Int Syntax.carrier (-1)%Z"
+    ]
+  },
+  "calls_il_compare_half": {
+    "interpreter_stdout": "true false\n",
+    "graph_contains": [
+      "@Syntax.Int Syntax.carrier (-9223372036854775808)%Z"
+    ]
+  },
+  "calls_il_option_wide_is": {
+    "interpreter_stdout": "18446744073709551615\n",
+    "graph_contains": [
+      "@Syntax.Int Syntax.carrier (-1)%Z"
+    ]
+  },
+  "calls_il_enum_wide_payload": {
+    "interpreter_stdout": "18446744073709551615\n",
+    "graph_contains": [
+      "@Syntax.Int Syntax.carrier (-1)%Z"
+    ]
+  },
+  "calls_il_tuple_part_as_index": {
+    "interpreter_stdout": "out 4\n",
+    "graph_contains": [
+      "@Syntax.Int Syntax.carrier (-9223372036854775808)%Z"
+    ]
+  },
+  "calls_il_wide_and_minus_one": {
+    "interpreter_stdout": "true 18446744073709551615 -1\n",
+    "graph_contains": [
+      "@Syntax.Record Syntax.carrier (@Syntax.Int Syntax.carrier (-1)%Z) (@Syntax.Int Syntax.carrier (-1)%Z)"
+    ]
+  },
+  "scoped_il_handed_wide_literal": {
+    "interpreter_stdout": "some\n"
   }
 }

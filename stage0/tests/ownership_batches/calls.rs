@@ -295,3 +295,40 @@ fn call_slice_result_index_moves_origin() {
         ("cs_condition", "\nfn sub(xs: [u32]) -> [u32] { xs }\nfn eat(take xs: List[u32]) -> usize { xs.len() - 1 }\nfn main() {\n    var xs = List[u32].new()\n    xs.push(5)\n    xs.push(6)\n    if sub(xs[..])[eat(take xs)] == 6 {\n        println(\"six\")\n    }\n}\n", IllegalUnbuiltHole, "main"),
     ]);
 }
+
+/// An integer above the largest i64 as a part of an aggregate literal
+/// (an option payload, a tuple part, an enum payload) keeps its 64 bits,
+/// as a scalar literal already does. The only property of an integer the
+/// validator's verdict depends on is whether it is zero.
+#[test]
+fn wide_integer_parts_keep_their_bits() {
+    pins(&[
+        ("il_compare_some_max", "fn top(v: u64) -> bool {\n    v.checked_add(1) == Some(18446744073709551615)\n}\nfn main() {\n    println(\"{top(18446744073709551614)} {top(3)}\")\n}\n", Legal, "top"),
+        ("il_compare_half", "fn half(v: u64) -> bool {\n    v.checked_mul(2) == Some(9223372036854775808)\n}\nfn main() {\n    println(\"{half(4611686018427387904)} {half(3)}\")\n}\n", Legal, "half"),
+        ("il_option_wide_is", "fn main() {\n    const o: u64? = Some(18446744073709551615)\n    if o is Some(v) {\n        println(\"{v}\")\n    } else {\n        println(\"none\")\n    }\n}\n", Legal, "main"),
+        ("il_enum_wide_payload", "copy enum A { B(u64), T(u64) }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(18446744073709551615))\n    const n = match xs[0] {\n        .B(e) => e,\n        .T(e) => e + 1,\n    }\n    println(\"{n}\")\n}\n", Legal, "main"),
+        ("il_tuple_part_as_index", "fn main() {\n    var xs = List[usize].new()\n    xs.push(4)\n    const t: (usize, usize) = (9223372036854775808, 0)\n    if t.0 < xs.len() {\n        println(\"{xs[t.0]}\")\n    } else {\n        println(\"out {xs[t.1]}\")\n    }\n}\n", Legal, "main"),
+        ("il_wide_and_minus_one", "fn main() {\n    const a: (u64, i64) = (18446744073709551615, -1)\n    const same = a.0 == 18446744073709551615 && a.1 == -1\n    println(\"{same} {a.0} {a.1}\")\n}\n", Legal, "main"),
+    ]);
+}
+
+/// The same literals beside a use after a move: both checkers reject
+/// each one.
+#[test]
+fn wide_integer_parts_rejected() {
+    pins(&[
+        ("il_wide_option_list_moved", "fn eat(take xs: List[u64]) -> usize { xs.len() }\nfn main() {\n    var xs = List[u64].new()\n    xs.push(1)\n    const o: u64? = Some(18446744073709551615)\n    const n = eat(take xs)\n    if o is Some(v) {\n        println(\"{v} {n} {xs.len()}\")\n    }\n}\n", Illegal, "main"),
+        ("il_wide_struct_moved_then_read", "struct S { n: u64, name: String }\nfn eat(take s: S) -> u64 { s.n }\nfn main() {\n    const s = S { n: 18446744073709551615, name: \"x\".to_string() }\n    const k = eat(take s)\n    println(\"{k} {s.name}\")\n}\n", Illegal, "main"),
+    ]);
+}
+
+/// The same literals where a guard changes the list between two tests
+/// of an element reached through a slice local. Both checkers accept each
+/// program and the compiled run panics with no arm matched (#217).
+#[test]
+fn wide_integer_parts_guard_changes_list() {
+    pins(&[
+        ("il_wide_payload_guard_changes_list", "copy enum A { B(u64), T(u64) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(18446744073709551615))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) if wipe(mut xs) => 1,\n        .B(e) => 2,\n        .T(e) => 3,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+        ("il_wide_compare_guard_changes_list", "copy enum A { B(u64), T(u64) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(7))\n    const s = xs[..]\n    const top: u64? = Some(18446744073709551615)\n    const n = match s[0] {\n        .B(e) if wipe(mut xs) => 1,\n        .B(e) => if top == Some(18446744073709551615) { 2 } else { 4 },\n        .T(e) => 3,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+    ]);
+}

@@ -49,4 +49,31 @@ theorem distinctJobs :
     joinAccepted 1 2 [[1],[1]] = false ∧ joinAccepted 1 2 [[1,2]] = false ∧
     joinAccepted 1 1 [[1]] = true := by decide
 
+/-- Mathematical signed representative of an unsigned 64-bit bit pattern;
+    not a model of the whole compiler or of arbitrary integer arithmetic. -/
+def signedLiteral64 (n : Int) : Int :=
+  if n < 2^63 then n else n - 2^64
+
+theorem signedLiteral64_range (n : Int) (lo : 0 ≤ n) (hi : n < 2^64) :
+    -(2^63) ≤ signedLiteral64 n ∧ signedLiteral64 n < 2^63 := by
+  unfold signedLiteral64
+  split <;> omega
+
+theorem signedLiteral64_zero_iff (n : Int) (lo : 0 ≤ n) (hi : n < 2^64) :
+    signedLiteral64 n = 0 ↔ n = 0 := by
+  unfold signedLiteral64
+  split <;> omega
+
+theorem signedLiteral64_bits (n : Int) (lo : 0 ≤ n) (hi : n < 2^64) :
+    signedLiteral64 n % (2^64) = n := by
+  unfold signedLiteral64
+  split <;> omega
+
+theorem signedLiteral64_edges :
+    signedLiteral64 0 = 0 ∧
+    signedLiteral64 (2^63 - 1) = 2^63 - 1 ∧
+    signedLiteral64 (2^63) = -(2^63) ∧
+    signedLiteral64 (2^64 - 1) = -1 := by decide
+
+
 end Pilot

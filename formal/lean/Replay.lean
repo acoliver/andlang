@@ -80,6 +80,8 @@ def main : IO Unit := do
       `Pilot.sameFull, `Pilot.sameRejects, `Pilot.skipMutation,
       `Pilot.bodyAll, `Pilot.determination, `Pilot.ensuresOnReturn, `Pilot.guardedAdd,
       `Pilot.withdrawal, `Pilot.inadequate, `Pilot.distinctJobs,
+      `Pilot.signedLiteral64_range, `Pilot.signedLiteral64_zero_iff,
+      `Pilot.signedLiteral64_bits, `Pilot.signedLiteral64_edges,
       `Pilot.boundMutation, `Pilot.resultMutation, `Pilot.clauseMutation] do
     unless goals.contains root do throw (IO.userError s!"missing {root}")
   IO.println s!"Kernel replay over Std: {delta.size} declarations, {goals.size} theorem constants (including generated lemmas)"
