@@ -93,6 +93,34 @@ impl HostFn {
             .ProcessId | .CpuCount | .ArgCount | .ArenaGeneration => 0,
         }
     }
+
+    /// The parameter and result types the library declares it with, as
+    /// og_trust.declared_types writes a declaration's. Empty for the two
+    /// the library no longer declares. og_trust.library_closed refuses a
+    /// compilation whose library declares one with other types.
+    pub fn signature(self) -> str {
+        match self {
+            .CstrLen => "(*u8) -> usize",
+            .Utf8String | .EnvVar => "(*u8, usize, *mut String) -> bool",
+            .OsErrorMessage | .Arg | .TargetFact => "(i32, *mut String) -> ()",
+            .StdinReadLine | .StdinReadToString => "(*mut String, *mut usize) -> i32",
+            .StreamWrite => "(i32, *u8, usize) -> i32",
+            .StreamFlush => "(i32) -> i32",
+            .ArgCount => "() -> i32",
+            .CpuCount => "() -> usize",
+            .ArenaGeneration => "() -> u64",
+            .ProcessId => "() -> u32",
+            .FsReadUtf8 | .FsReadDir => "(*u8, usize, *mut String) -> i32",
+            .FsReadBytes => "(*u8, usize, *mut *mut u8, *mut usize) -> i32",
+            .FsWrite | .FsCopy => "(*u8, usize, *u8, usize) -> i32",
+            .FsOp => "(i32, *u8, usize, *u8, usize) -> i32",
+            .FsExists => "(*u8, usize, *mut bool) -> i32",
+            .CommandWait => "(i64, *mut i32) -> i32",
+            .CommandSpawnEx => "(*u8, usize, *String, usize, *u8, usize, *mut i64, *u8, usize, *String, usize) -> i32",
+            .CommandRunEx => "(*u8, usize, *String, usize, bool, *mut String, *mut String, *mut i32, *u8, usize, *String, usize) -> i32",
+            .CommandRun | .CommandSpawn => "",
+        }
+    }
 }
 
 /// The runtime function with C symbol `symbol`, if the interpreter runs

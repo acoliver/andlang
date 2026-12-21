@@ -292,3 +292,146 @@ fn a_verdict_does_not_depend_on_declaration_order() {
     let after = fate("order_after", &format!("{head}{caller}{callee}{tail}"), "f");
     assert_eq!(before, after);
 }
+
+/// A program's own declaration of a runtime function is a host binding
+/// only with the parameter and result types the library declares it with
+/// (og_trust.host_binding). With other types it says nothing true of the
+/// function linked, so its caller is refused, and the reason names the
+/// symbol. It once counted by symbol and number of parameters alone, and
+/// `and_rt_cstr_len(x: i32) -> i32` was valid.
+#[test]
+fn a_runtime_symbol_is_a_binding_only_with_the_library_types() {
+    let cases: [(&str, &str, &str, Option<&str>); 18] = [
+        ("exact_renamed", "extern \"C\" { fn and_rt_cstr_len(text: *u8) -> usize }\nfn main() {\n    const t = \"x\"\n    const x = unsafe { and_rt_cstr_len(t.as_ptr()) }\n    println(\"{x}\")\n}\n", "and_rt_cstr_len", None),
+        ("exact_safe", "extern \"C\" { @safe fn and_rt_process_id() -> u32 }\nfn main() { println(\"{and_rt_process_id() > 0}\") }\n", "and_rt_process_id", None),
+        ("alias", "type Len = usize\nextern \"C\" {\n    fn and_rt_cstr_len(p: *u8) -> Len\n}\nfn main() {\n    const t = \"x\"\n    const x = unsafe { and_rt_cstr_len(t.as_ptr()) }\n    println(\"{x}\")\n}\n", "and_rt_cstr_len", None),
+        ("wrong_types", "extern \"C\" { fn and_rt_cstr_len(x: i32) -> i32 }\nfn main() {\n    const x = unsafe { and_rt_cstr_len(3) }\n    println(\"{x}\")\n}\n", "and_rt_cstr_len", Some("with other types than the library's")),
+        ("wrong_result", "extern \"C\" { fn and_rt_cstr_len(p: *u8) -> i32 }\nfn main() {\n    const t = \"x\"\n    const x = unsafe { and_rt_cstr_len(t.as_ptr()) }\n    println(\"{x}\")\n}\n", "and_rt_cstr_len", Some("with other types than the library's")),
+        ("wrong_mut", "extern \"C\" { fn and_rt_cstr_len(p: *mut u8) -> usize }\nfn main() {\n    var b: u8 = 0\n    const x = unsafe { and_rt_cstr_len(std.ptr.addr_of_mut(mut b)) }\n    println(\"{x}\")\n}\n", "and_rt_cstr_len", Some("with other types than the library's")),
+        ("wrong_pointee", "extern \"C\" { fn and_rt_os_error_message(code: i32, out: *mut usize) }\nfn main() {\n    var n: usize = 0\n    unsafe { and_rt_os_error_message(0, std.ptr.addr_of_mut(mut n)) }\n    println(\"{n}\")\n}\n", "and_rt_os_error_message", Some("with other types than the library's")),
+        ("take_mode", "extern \"C\" { fn and_rt_stream_flush(take fd: i32) -> i32 }\nfn main() {\n    const x = unsafe { and_rt_stream_flush(1) }\n    println(\"{x}\")\n}\n", "and_rt_stream_flush", Some("with other types than the library's")),
+        ("wrong_arity", "extern \"C\" { fn and_rt_stream_flush(fd: i32, extra: i32) -> i32 }\nfn main() {\n    const x = unsafe { and_rt_stream_flush(1, 2) }\n    println(\"{x}\")\n}\n", "and_rt_stream_flush", Some("with other types than the library's")),
+        ("safe_wrong_types", "extern \"C\" { @safe fn and_rt_cstr_len(x: i32) -> i32 }\nfn main() { println(\"{and_rt_cstr_len(1)}\") }\n", "and_rt_cstr_len", Some("with other types than the library's")),
+        ("other_struct", "struct Text { n: i64 }\nextern \"C\" {\n    fn and_rt_os_error_message(code: i32, out: *mut Text)\n}\nfn main() {\n    var s = Text { n: 1 }\n    unsafe { and_rt_os_error_message(0, std.ptr.addr_of_mut(mut s)) }\n    println(\"{s.n}\")\n}\n", "and_rt_os_error_message", Some("with other types than the library's")),
+        ("struct_result", "@repr(C)\nstruct Out { n: i64 }\nextern \"C\" {\n    fn and_rt_process_id() -> Out\n}\nfn main() {\n    const o = unsafe { and_rt_process_id() }\n    println(\"{o.n}\")\n}\n", "and_rt_process_id", Some("with other types than the library's")),
+        ("param_order", "extern \"C\" { fn and_rt_fs_read_utf8(length: usize, path: *u8, out: *mut String) -> i32 }\nfn main() {\n    var s = String.new()\n    const c = unsafe { and_rt_fs_read_utf8(1, \"x\".as_ptr(), std.ptr.addr_of_mut(mut s)) }\n    println(\"{c}\")\n}\n", "and_rt_fs_read_utf8", Some("with other types than the library's")),
+        ("pointer_depth", "extern \"C\" { fn and_rt_fs_read_bytes(path: *u8, length: usize, out: *mut *mut *mut u8, out_length: *mut usize) -> i32 }\nfn main() {\n    var q: *mut u8 = std.ptr.null[u8]()\n    var p: *mut *mut u8 = std.ptr.addr_of_mut(mut q)\n    var pp: *mut *mut *mut u8 = std.ptr.addr_of_mut(mut p)\n    var n: usize = 0\n    const c = unsafe { and_rt_fs_read_bytes(\"x\".as_ptr(), 1, pp, std.ptr.addr_of_mut(mut n)) }\n    println(\"{c}\")\n}\n", "and_rt_fs_read_bytes", Some("with other types than the library's")),
+        ("added_result", "extern \"C\" { fn and_rt_arg(i: i32, out: *mut String) -> i32 }\nfn main() {\n    var s = String.new()\n    const c = unsafe { and_rt_arg(0, std.ptr.addr_of_mut(mut s)) }\n    println(\"{c}\")\n}\n", "and_rt_arg", Some("with other types than the library's")),
+        ("missing_result", "extern \"C\" { fn and_rt_cstr_len(p: *u8) }\nfn main() {\n    const t = \"x\"\n    unsafe { and_rt_cstr_len(t.as_ptr()) }\n    println(\"done\")\n}\n", "and_rt_cstr_len", Some("with other types than the library's")),
+        ("usize_as_u64", "extern \"C\" { fn and_rt_cstr_len(p: *u8) -> u64 }\nfn main() {\n    const t = \"x\"\n    const x = unsafe { and_rt_cstr_len(t.as_ptr()) }\n    println(\"{x}\")\n}\n", "and_rt_cstr_len", Some("with other types than the library's")),
+        ("command_spawn", "extern \"C\" {\n    fn and_rt_command_wait(pid: i64, status: *mut i32) -> i32\n    fn and_rt_command_spawn(program: *u8, program_length: usize, args: *String, arg_count: usize, err_path: *u8, err_length: usize, pid: *mut i64) -> i32\n}\nfn main() {\n    const t = \"x\"\n    var s = String.new()\n    var p: i64 = 0\n    const x = unsafe { and_rt_command_spawn(t.as_ptr(), 1, std.ptr.addr_of(s), 0, t.as_ptr(), 0, std.ptr.addr_of_mut(mut p)) }\n    println(\"{x}\")\n}\n", "and_rt_command_spawn", Some("which the library does not declare")),
+    ];
+    for (tag, source, symbol, refusal) in cases {
+        let (what, why) = fate(&format!("host_{tag}"), source, "main");
+        match refusal {
+            None => assert_eq!((what.as_str(), why.as_str()), ("valid", ""), "{tag}"),
+            Some(reason) => {
+                assert_eq!(what, "refused", "{tag}: {why}");
+                assert!(
+                    why.contains(&format!("the runtime's `{symbol}`")) && why.contains(reason),
+                    "{tag}: {why}"
+                );
+            }
+        }
+    }
+    // Reached through a wrapper, the wrapper is refused and its caller is
+    // valid only with something open.
+    let wrapped = "extern \"C\" { fn and_rt_cstr_len(x: i32) -> i32 }\nfn wrapper(v: i32) -> i32 { unsafe { and_rt_cstr_len(v) } }\nfn main() {\n    const x = wrapper(3)\n    println(\"{x}\")\n}\n";
+    let (what, why) = fate("host_wrapper", wrapped, "wrapper");
+    assert!(what == "refused" && why.contains("the runtime's `and_rt_cstr_len`"), "{what}: {why}");
+    assert_eq!(fate("host_wrapper_main", wrapped, "main"), ("valid".to_string(), "open".to_string()));
+}
+
+/// The library directory with `from` replaced by `to` in `file`, as a
+/// copy under the test's temporary directory.
+fn changed_library(tag: &str, file: &str, from: &str, to: &str) -> PathBuf {
+    // The library is at `std` once gate 7 moves it, at `stage0/std` before.
+    let root = fixtures::root();
+    let library = [root.join("std"), root.join("stage0/std")].into_iter().find(|p| p.is_dir()).unwrap();
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_std_{tag}"));
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(&copy).unwrap();
+    for entry in std::fs::read_dir(&library).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, copy.join(path.file_name().unwrap())).unwrap();
+    }
+    let text = std::fs::read_to_string(copy.join(file)).unwrap();
+    assert!(text.contains(from), "{file} no longer has `{from}`");
+    std::fs::write(copy.join(file), text.replace(from, to)).unwrap();
+    copy
+}
+
+/// The host table's types are the library's own. The library modules that
+/// declare runtime functions load and give a census. A library that
+/// declares one with other types gets no verdict at all, from the census,
+/// `oc` or `og` (og_trust.library_closed), whether the declaration is in
+/// the prelude or in an imported module. A module the program does not
+/// load is not read.
+#[test]
+fn a_library_declaration_must_match_the_host_table() {
+    let imports = "import std.io\nimport std.fs\nimport std.env\nimport std.process\nfn main() {}\n";
+    let plain = "fn main() {\n    println(\"ok\")\n}\n";
+    let out = census("host_table", imports);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let decls = pin::run("decls", "host_table_decls", imports);
+    let decls = String::from_utf8_lossy(&decls.stdout);
+    for symbol in ["stream_flush", "fs_exists", "env_var", "command_wait", "cstr_len", "arena_generation"] {
+        assert!(decls.contains(&format!("@and_rt_{symbol} extern")), "{symbol} is not loaded: {decls}");
+    }
+    let changed = [
+        (
+            "io",
+            "io.and",
+            "fn and_rt_stream_flush(fd: i32) -> i32",
+            "fn and_rt_stream_flush(take fd: i32) -> i32",
+            imports,
+        ),
+        (
+            "ffi",
+            "ffi.and",
+            "fn and_rt_cstr_len(p: *u8) -> usize",
+            "fn and_rt_cstr_len(take p: *u8) -> usize",
+            plain,
+        ),
+    ];
+    for (tag, file, from, to, source) in changed {
+        let library = changed_library(tag, file, from, to);
+        let run = |command: &str, name: &str, text: &str| {
+            let program = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_std_{tag}_{name}.and"));
+            std::fs::write(&program, text).unwrap();
+            Command::new(compiler())
+                .args([command, "--error-format=short"])
+                .arg(&program)
+                .env("ANDLANG_STD_DIR", &library)
+                .current_dir(fixtures::root())
+                .output()
+                .unwrap()
+        };
+        let outs =
+            ["check", "oc-census", "oc", "og"].map(|command| (command, run(command, "loaded", source)));
+        let unloaded = run("oc-census", "plain", plain);
+        // Removed before anything is asserted, so a failure leaves no copy.
+        std::fs::remove_dir_all(&library).unwrap();
+        for (command, out) in outs {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if command == "check" {
+                assert_eq!(out.status.code(), Some(0), "the changed library still type checks: {err}");
+                continue;
+            }
+            assert_eq!(out.status.code(), Some(3), "{tag} {command}: {err}");
+            assert!(out.stdout.is_empty(), "{tag} {command}: {}", String::from_utf8_lossy(&out.stdout));
+            assert!(
+                err.contains("the library's declaration of `and_rt_")
+                    && err.contains("differs from the host table's"),
+                "{tag} {command}: {err}"
+            );
+        }
+        // `plain` loads the prelude (ffi.and) and not std.io.
+        let expected = if file == "io.and" { 0 } else { 3 };
+        assert_eq!(
+            unloaded.status.code(),
+            Some(expected),
+            "{tag}, a program that does not import the module"
+        );
+    }
+}

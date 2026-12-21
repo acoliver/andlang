@@ -187,7 +187,7 @@ pub fn included(g: Globals, src: Sources, bodies: List[Body?], i: usize) -> bool
 
 /// `census`: a refused function is replaced by a stand-in (og_census).
 pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, census: bool) -> Result[Lowered, String] {
-    library_closed(g)?
+    library_closed(g, src)?
     var index = List[usize?].new()
     var order = List[usize].new()
     for i in 0..g.fns.len() {

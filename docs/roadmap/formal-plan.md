@@ -754,8 +754,29 @@ order:
    first slice is in (e40cce82). The refusal that stands in for stage 2
    is safe meanwhile.
 
-`--blockers` is to print full sets and to follow the calls of a refused
-function, so the ranking does not depend on a scratch build again.
+`--blockers` now prints full sets and follows the calls of a refused
+function (ae7380c0), so the ranking no longer depends on a scratch
+build. Two edges are still not followed from a refused function: a call
+through a function value, and a destructor run at the end of a scope.
+The figures at ae7380c0 replace the table above. Rows are census rows,
+and an instance is a row of its own.
+
+| Blockers of a row that is valid with something open | Rows |
+|---|---:|
+| 1 | 51 |
+| 2 or 3 | 67 |
+| 4 to 9 | 97 |
+| exactly the same 15 | 264 |
+| those 15 and more | 22 |
+
+Blockers are counted as distinct functions. Counted by function and not
+by row, the first line is 45: seven of its rows are instances of
+`parser.drain`.
+
+The 15 are the 17 less `field_denial` and `is_two_pow_64`. Thirteen of
+them wait on all 15. `parse_float` and `parse_f32` wait only on
+themselves. Deciding exactly the 15 closes at most 282 rows: the 15, the
+264, and 3 rows that wait only on the two parsers.
 
 **Measured (2026-12-21, the 17).** Fifteen remain.
 
@@ -893,15 +914,20 @@ neither agreeing nor differing. Only a function that is never called
 escapes the refusal. The rule rests on the argument above, on pinned
 rows and on review.
 
-The host-binding test is tightened first. Today a program's own
-declaration of a runtime symbol counts as the binding by name and
-arity. Its types are not compared: `and_rt_cstr_len` declared as
-`(x: i32) -> i32` is valid, with no mark. A declaration outside the
-library is to count as the binding only when the library declares that
-symbol with the same parameter and result types. Any other declaration
-of a runtime symbol is refused. The interpreter is stricter still. It
-runs a binding only from the library's declaration, or from generated
-code for the two argument functions.
+The host-binding test was tightened first. A program's own declaration
+of a runtime symbol used to count as the binding by name and arity. Its
+types were not compared: `and_rt_cstr_len` declared as `(x: i32) -> i32`
+was valid, with no mark. A declaration now counts as the binding only
+with the parameter and result types the library declares the symbol
+with, which the host table records (`core.HostFn.signature`). A call of
+any other declaration of a runtime symbol is refused, and the reason
+names the symbol. A compilation whose library declares one with other
+types than the table gets no verdict at all. The library no longer
+declares two runtime functions, `and_rt_command_run` and
+`and_rt_command_spawn`. They have no entry, so a program's declaration
+of either is refused. The interpreter is stricter still. It runs a
+binding only from the library's declaration, or from generated code for
+the two argument functions.
 
 Before any acceptance is enabled, these are pinned. Each row asserts
 the reason for its refusal or the mark it expects, because a refusal

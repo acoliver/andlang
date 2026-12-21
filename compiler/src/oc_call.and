@@ -11,6 +11,7 @@ import self.globals.{Globals, Sources}
 import self.og_types.{signature}
 import self.og_views_ok.{selectable}
 import self.og_adapt.{matched}
+import self.og_trust.{outside}
 import self.oc_mir.{Callee, Rv}
 import self.oc_build.{Cx}
 import self.oc_args.{Consumer, arguments}
@@ -91,7 +92,7 @@ pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], calle
         // Trusted library stand-in (og_trust).
         None if cx.trusted[callee as usize] && (viewing(g, sig.ret) || returns_scoped(g, src, callee as usize)) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
         None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
-        None => return Err("oc: a call of a function outside the graph".to_string()),
+        None => return Err(outside(g, src, callee as usize)),
     }
     Ok(Rv.Call(target, out))
 }
