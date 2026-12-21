@@ -34,6 +34,7 @@ import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, owner}
 import self.oc_view.{leave_body}
+import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}
 import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init}
 import self.oc_proto.{protocol_calls}
@@ -136,8 +137,11 @@ fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[T
     Ok(default_value(scoped_shape(g, src, x.ty)?))
 }
 
-/// Field value `e` of a handed struct literal: a `str` is text or a
-/// parameter the result may view; any other value is moved in.
+/// Field value `e` of a handed struct literal: a `str` is text, a
+/// parameter the result may view, or a choice among text literals by
+/// `if`, `match` or a block (oc_statval.static_value), which views
+/// nothing and is evaluated for its conditions, statements and early
+/// exits; any other value is moved in.
 fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref y = b.exprs.get(e)
     if !(y.ty is .Str) {
@@ -148,10 +152,14 @@ fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
         .Local(k) => origin_param(g, src, b, cx, k as usize)?,
         _ => false,
     }
-    if !fixed {
-        return Err("oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)".to_string())
+    if fixed {
+        return Ok(())
     }
-    Ok(())
+    if static_value(g, src, b, e) {
+        const _ = static_temp(g, src, b, mut cx, e, y.ty)?
+        return Ok(())
+    }
+    Err("oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)".to_string())
 }
 
 /// A payload `e` of a handed variant literal (`built`): a `str` as a
