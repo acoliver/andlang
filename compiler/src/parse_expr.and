@@ -272,6 +272,14 @@ impl Parser {
             const e_lhs = self.ast.exprs.get(lhs)
             const chained = e_lhs.kind is .Binary(prev, ..) && is_comparison(prev)
             if is_comparison(op.op) && chained {
+                // `Cell<i32> { ... }` was tried as an instantiation,
+                // rejected as a struct literal, and fell back to a
+                // comparison chain. Report the literal shape, not
+                // the chain; the hint is only an example.
+                if self.ast.angle && self.is_struct_literal_trap(lhs, op.op) {
+                    self.error_help("E0202", op_span, "generic arguments do not belong on a struct literal in v0.2; put them in the type annotation", "for example: write `const p: Cell<i32> = Cell {{ value: 0 }}`")
+                    return None
+                }
                 self.error("E0202", op_span, "comparison operators cannot be chained; use `&&` (`a < b && b < c`)")
                 return None
             }
@@ -485,10 +493,6 @@ impl Parser {
     }
 
     /// `Path { field: value, shorthand, ..base }` ([gram.expr] `struct_lit`).
-    /// In v0.2 a generic instantiation such as `Cell<i32> { ... }` is
-    /// rejected here: `path_of` fails on the instantiation, so the
-    /// caller returns the instantiation and the `{` is left for the
-    /// enclosing context to reject.
     fn struct_lit(mut self, path_expr: Id[Expr]) -> Id[Expr]? {
         const start = self.espan(path_expr)
         var path = List[Ident].new()

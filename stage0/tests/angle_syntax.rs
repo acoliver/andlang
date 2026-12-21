@@ -419,8 +419,10 @@ fn main() {
 "#,
     );
     // The generic call resolves on a non-generic value. E0204 is
-    // reported at the base `a` (line 7, column 20), not at `f`.
+    // reported at the base `a` (line 7, column 20), not at `f`, and
+    // alone: the outer call's arity is not restated as E0402.
     assert_e0204_at(&path, 7, 20);
+    assert_rejected_check_and_ir(&path, "error[E0204]", "error[E0402]");
 
     let repaired = scratch(
         "repaired.and",
@@ -572,27 +574,27 @@ fn main() {
 }
 
 #[test]
-fn v02_generic_struct_literal_is_rejected() {
-    let path = scratch(
-        "cell.and",
-        r#"struct Cell<T> { value: T }
-fn main() {
-    const cell = Cell<i32> { value: 0 }
+fn v02_chained_comparison_keeps_its_e0202() {
+    // The struct-literal rejection above is not a chained
+    // comparison; an actual chain still reports E0202 in both
+    // versions.
+    for version in [Some("v0.2"), Some("v0.1")] {
+        let path = scratch(
+            "chained.and",
+            r#"fn main() {
+    const a = 1
+    const b = a < 2 < 3
 }
 "#,
-    );
-    let out = check_versioned(&path, Some("v0.2"));
-    assert_eq!(
-        out.status.code(),
-        Some(1),
-        "expected rejection, got:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains(":3:26: error[E0202]: comparison operators cannot be chained"),
-        "expected E0202 at the `Cell<i32>` literal:\n{stderr}"
-    );
+        );
+        let out = check_versioned(&path, version);
+        assert_eq!(out.status.code(), Some(1), "chained comparison should reject in {version:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(":3:21: error[E0202]: comparison operators cannot be chained"),
+            "expected the chained-comparison E0202 in {version:?}:\n{stderr}"
+        );
+    }
 }
 
 #[test]
