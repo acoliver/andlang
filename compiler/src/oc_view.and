@@ -24,7 +24,8 @@ import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, held_of}
-import self.oc_build.{Cx, add, synth, place_access, view_call, stand, owner, release_to, deliver}
+import self.oc_build.{Cx, add, synth, place_access, stand, owner, release_to, deliver}
+import self.oc_call.{view_call}
 import self.oc_leaf.{leaf_view, forwarded}
 import self.oc_still.{still_call}
 import self.oc_args.{viewed, Pend, hold, scoped_param}

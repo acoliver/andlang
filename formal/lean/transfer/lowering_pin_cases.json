@@ -1121,5 +1121,26 @@
   },
   "calls_s5l_f_index_uses_moved": {
     "source_error": "error[E0505]: use of moved value `y`"
+  },
+  "patterns_sl_param_list": {
+    "interpreter_stdout": "4\n"
+  },
+  "patterns_sl_slice_from_match_arm": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_sl_local_list_moved_after": {
+    "interpreter_stdout": "4 1\n"
+  },
+  "patterns_sl_guard_reads_binding": {
+    "interpreter_stdout": "4\n"
+  },
+  "patterns_sl_body_changes_list_after_copy": {
+    "interpreter_stdout": "4 512\n"
+  },
+  "patterns_sl_is_copy_then_clear": {
+    "interpreter_stdout": "4 0\n"
+  },
+  "patterns_sl_guard_over_param_list": {
+    "interpreter_stdout": "4\n"
   }
 }

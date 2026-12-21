@@ -29,7 +29,8 @@ import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path,
 import self.og_views_ok.{origin_indices, valid_originb}
 import self.og_facts.{clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
-import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, call_of, open_scope, close_scope}
+import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, open_scope, close_scope}
+import self.oc_call.{call_of}
 import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto, copy_slot}
