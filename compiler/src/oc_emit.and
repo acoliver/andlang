@@ -12,7 +12,7 @@ import self.og_types.{shape, described}
 import self.og_views_ok.{selectable, first_selector}
 import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
 import self.og_values.{default_value}
-import self.og_trust.{trusted_fns, library_closed, foreign}
+import self.og_trust.{trusted_fns, foreign_fns, library_closed, foreign}
 import self.og_lower.{Lowered, included}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
 import self.oc_hand.{scoped_calls}
@@ -21,8 +21,9 @@ import self.oc_state.{reset}
 import self.oc_live.{flow_ok, ends_edge}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
-/// `dump`, also each function's MIR as text.
-pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String) -> Result[Lowered, String] {
+/// `dump`, also each function's MIR as text; `premises` gets the C symbols
+/// the program calls under foreign premises.
+pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String]) -> Result[Lowered, String] {
     library_closed(g, src)?
     const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
@@ -54,7 +55,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     }
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
-    var cx = context(take index, take trusted)
+    var cx = context(take index, take trusted, foreign_fns(g, src))
     var functions = List[(Descriptor, usize)].new()
     var recv = List[(usize, Access, usize)].new()
     var calls = List[usize].new()
@@ -69,6 +70,9 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
             }
         }
     }
+    for p in cx.premises {
+        add_symbol(mut premises, symbol(g, src, p.2))
+    }
     stand_ins(mut cx, mut functions, mut code)
     var receive = receive_table(code.len(), take recv)
     const result = shape(g, src, g.sigs[main as usize].ret)?
@@ -76,11 +80,29 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 }
 
 /// The builder's state for a program whose graph functions are `index`
-/// and whose trusted library functions are `trusted` (og_trust).
-pub fn context(take index: List[usize?], take trusted: List[bool]) -> Cx {
+/// and whose trusted library functions are `trusted` and foreign ones
+/// `foreign` (og_trust).
+pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
     Cx {
-        i: 0, index, trusted, stands: List.new(), ops: List.new(),
+        i: 0, index, trusted, foreign, premises: List.new(), stands: List.new(), ops: List.new(),
         temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
+    }
+}
+
+/// The C symbol of foreign function `f`.
+pub fn symbol(g: Globals, src: Sources, f: u32) -> String {
+    const name = g.fn_ir_name(src, f as usize)
+    name.as_str()[1..].to_string()
+}
+
+/// Adds `s` to the sorted set `to`.
+pub fn add_symbol(mut to: List[String], take s: String) {
+    var at = 0
+    while at < to.len() && to[at].as_str() < s.as_str() {
+        at += 1
+    }
+    if at == to.len() || to[at].as_str() != s.as_str() {
+        to.insert(at, take s)
     }
 }
 

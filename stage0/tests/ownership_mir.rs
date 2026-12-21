@@ -178,9 +178,6 @@ fn review_counterexamples_never_validate() {
         }
         assert!(!check(name).status.success(), "{name}: check accepts it");
     }
-    // Foreign functions get no stand-in; the source is legal, the pilot refuses.
-    let out = oc("foreign", "extern \"C\" {\n    @safe fn outside(x: i32) -> i32\n}\n\nfn main() {\n    println(\"{outside(0)}\")\n}\n");
-    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// Lending a place and moving it in the same call leaves the callee a

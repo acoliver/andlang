@@ -124,6 +124,43 @@ fn host_type(g: Globals, t: Ty, mut out: String) {
     }
 }
 
+/// For every function, whether the ownership MIR may call it under
+/// foreign premises (docs/roadmap/formal-plan.md, the decision on calls
+/// of foreign functions): a foreign function that is no runtime function,
+/// whose parameters have no mode and whose types are scalars and raw
+/// pointers. None may in a library build, or when any source defines an
+/// `extern "C"` function with a body, used or not: C could then call the
+/// program. This is not trust (`trusted_fns`), and the older lowering
+/// does not read it. A function reaching such a call is reported apart.
+pub fn foreign_fns(g: Globals, src: Sources) -> List[bool] {
+    var open = !src.library
+    for i in 0..g.fns.len() {
+        ref d = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+        if d.c_abi {
+            open = false
+        }
+    }
+    var out = List[bool].new()
+    for i in 0..g.fns.len() {
+        out.push(open && foreign(g, src, i) && runtime_fn(g, src, i) is None && scalar_sig(g, i))
+    }
+    out
+}
+
+/// Whether function `i` takes only scalars and raw pointers, without a
+/// mode, and returns one or nothing.
+fn scalar_sig(g: Globals, i: usize) -> bool {
+    ref sig = g.sigs[i]
+    for p in sig.params {
+        if !(p.mode is .Borrow) || !c_scalar(p.ty) {
+            return false
+        }
+    }
+    sig.ret is .Unit || c_scalar(sig.ret)
+}
+
+fn c_scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Ptr(_) }
+
 /// Why a call of function `i`, which has no stand-in, is refused.
 pub fn outside(g: Globals, src: Sources, i: usize) -> String {
     if foreign(g, src, i) {

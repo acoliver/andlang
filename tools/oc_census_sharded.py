@@ -6,9 +6,11 @@ shards into the output of one serial `oc-census --blockers` run.
 
 Each shard validates only the functions with `k % N == K` and prints one
 `SHARD` line per function (fate, detail, key, kind, whether it is an
-instance of an unchecked definition, callee indices). Shard 0 also prints
+instance of an unchecked definition, callee indices, the C symbols it calls
+itself under foreign premises). Shard 0 also prints
 the program-wide `CENSUS generic` lines. This script only lays those out:
-the closure ("everything they reach valid") and the `BLOCKED` lines follow
+the closure ("everything they reach valid"), the `FOREIGN` lines and the
+`BLOCKED` lines follow
 compiler/src/oc_census.and (`closure`, `report`, `blocked`), and
 stage0/tests/ownership_census.rs checks that the result is byte for byte the
 serial output, so a change on either side that is not mirrored fails there.
@@ -60,6 +62,17 @@ def run_shards(andc, target, n):
     return texts
 
 
+def reached(rows, k):
+    """The functions `k` reaches, itself included."""
+    seen, stack = {k}, [k]
+    while stack:
+        for c in rows[stack.pop()]['calls']:
+            if c not in seen:
+                seen.add(c)
+                stack.append(c)
+    return seen
+
+
 def merge(texts):
     rows, generic = {}, []
     for text in texts:
@@ -68,8 +81,9 @@ def merge(texts):
                 generic.append(line)
             elif line.startswith('SHARD\t'):
                 f = line.split('\t')
-                calls = [int(c) for c in f[8].split(',') if c] if len(f) > 8 else []
-                rows[int(f[1])] = {'what': f[2], 'fn': f[3], 'detail': f[4], 'key': f[5], 'kind': f[6], 'unchecked': f[7] == '1', 'calls': calls}
+                calls = [int(c) for c in f[8].split(',') if c]
+                foreign = [s for s in f[9].split(',') if s]
+                rows[int(f[1])] = {'what': f[2], 'fn': f[3], 'detail': f[4], 'key': f[5], 'kind': f[6], 'unchecked': f[7] == '1', 'calls': calls, 'foreign': foreign}
     n = len(rows)
     if set(rows) != set(range(n)):
         sys.exit(f'shards do not cover the functions: {sorted(set(range(max(rows, default=-1) + 1)) - set(rows))}')
@@ -82,7 +96,10 @@ def merge(texts):
             if closed[k] and any(not closed[c] for c in rows[k]['calls']):
                 closed[k] = False
                 changed = True
+    anywhere = any(rows[k]['foreign'] for k in range(n))
+    symbols = [sorted({s for j in reached(rows, k) for s in rows[j]['foreign']}) if anywhere else [] for k in range(n)]
     lines = list(generic)
+    admitted = 0
     counts = dict.fromkeys(['valid', 'whole', 'rejected', 'budget', 'escapes', 'refused', 'unknown'], 0)
     library = 0
     for k in range(n):
@@ -91,27 +108,27 @@ def merge(texts):
             library += 1
         detail = r['detail']
         if r['what'] == 'valid':
-            detail = '' if closed[k] else 'open'
-            counts['whole'] += closed[k]
+            under = closed[k] and bool(symbols[k])
+            detail = 'foreign' if under else '' if closed[k] else 'open'
+            admitted += under
+            counts['whole'] += closed[k] and not under
         counts[r['what']] += 1
         lines.append(f"CENSUS\t{r['what']}\t{r['fn']}\t{detail}\t{r['key']}\t{r['kind']}")
     libs = f'; library functions {library}' if library else ''
+    prem = f'; valid under foreign premises {admitted}' if admitted else ''
     lines.append(f"oc-census: {n} functions: valid {counts['valid']} ({counts['whole']} with everything they reach valid), "
                  f"rejected {counts['rejected']}, budget {counts['budget']}, escapes {counts['escapes']}, "
-                 f"refused {counts['refused']}, unknown {counts['unknown']}; generic definitions {len(generic)}{libs}")
+                 f"refused {counts['refused']}, unknown {counts['unknown']}; generic definitions {len(generic)}{libs}{prem}")
+    for k in range(n):
+        if symbols[k]:
+            lines.append(f"FOREIGN\t{unfield(rows[k]['key'])}\t{','.join(symbols[k])}")
     for k in range(n):
         if closed[k]:
             continue
         # Every row lists its callees: a refused function's are read from
         # its source (oc_census `source_calls`), so a blocker behind one is
         # still found. The set is printed whole, in the census's order.
-        seen, stack = {k}, [k]
-        while stack:
-            for c in rows[stack.pop()]['calls']:
-                if c not in seen:
-                    seen.add(c)
-                    stack.append(c)
-        text = ','.join(unfield(rows[j]['key']) for j in sorted(seen) if not settled[j])
+        text = ','.join(unfield(rows[j]['key']) for j in sorted(reached(rows, k)) if not settled[j])
         lines.append(f"BLOCKED\t{unfield(rows[k]['key'])}\t{text}")
     return '\n'.join(lines) + '\n'
 

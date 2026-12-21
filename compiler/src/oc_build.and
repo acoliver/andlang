@@ -55,6 +55,12 @@ pub struct Cx {
     pub i: usize
     pub index: List[usize?]
     pub trusted: List[bool]
+    /// The functions callable under foreign premises (og_trust.foreign_fns),
+    /// and each such call built so far: the caller, the call and the
+    /// callee. Kept across functions, since stand-ins are shared by
+    /// descriptor and do not say what they stand for.
+    pub foreign: List[bool]
+    pub premises: List[(usize, Id[Expr], u32)]
     pub stands: List[Descriptor]
     pub ops: List[Op]
     pub temps: List[Tree[()]]

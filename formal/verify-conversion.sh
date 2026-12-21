@@ -31,6 +31,16 @@ case "${1:-all}" in
     shift
     python3 -B formal/lean/transfer/angle_package_delta.py "$@"
     ;;
+  std-angle)
+    : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
+    shift
+    python3 -B formal/lean/transfer/std_angle_preview.py "$@"
+    ;;
+  foreign)
+    : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
+    shift
+    python3 -B formal/lean/transfer/foreign_calls.py "$@"
+    ;;
   blockers)
     : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
     shift
@@ -58,6 +68,7 @@ case "${1:-all}" in
       python3 -B formal/lean/transfer/long_blocks.py
       python3 -B formal/lean/transfer/scoped_parameters.py
       python3 -B formal/lean/transfer/ownership_mir.py --jobs "${JOBS:-4}" --batch-size "${REPLAY_BATCH_SIZE:-12}"
+      python3 -B formal/lean/transfer/foreign_calls.py
     fi
     ;;
   all)
@@ -69,5 +80,5 @@ case "${1:-all}" in
     sh formal/verify-conversion.sh compare
     echo 'Conversion checks passed for the implemented scope. See port.py --pending.'
     ;;
-  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare|pins|angle|angle-package|blockers|host]' >&2; exit 2;;
+  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare|pins|angle|angle-package|std-angle|foreign|blockers|host]' >&2; exit 2;;
 esac

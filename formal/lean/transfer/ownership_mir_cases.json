@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "ec0e779613ac24a611840853a4dc702994e273c579acf2dcde93f080e974a3c6",
+  "fixture_sha256": "cda7c070f0566587b602623ede06077380d6fe61a7512f5f6b1eaaab9d86f36d",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -111,11 +111,6 @@
         9
       ],
       "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Via 1 []))]) (CallGraph.Store (Syntax.Owner (1, [])) 10));"
-    },
-    "foreign": {
-      "source": "extern \"C\" {\n    @safe fn outside(x: i32) -> i32\n}\n\nfn main() {\n    println(\"{outside(0)}\")\n}\n",
-      "want": "3",
-      "diagnostic": "not yet ported: oc: a call of a function outside the graph (in function 1)"
     },
     "lend_move": {
       "source": "fn two(a: String, take b: String) -> usize {\n    const n = b.len()\n    a.len() + n\n}\n\nfn main() {\n    const s = \"abc\".to_string()\n    println(\"{two(s, take s)}\")\n}\n",

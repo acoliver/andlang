@@ -6,6 +6,133 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `1be1458e11d43bde8f832d4b5bcc1cf20c6b83f9`
+on 2026-12-21. Three commits since `dfc20b11`: the ownership
+pilot now admits a restricted class of direct foreign calls under
+named premises (05810cc7), and the checked angle preview now selects
+loaded standard-library files (#256). No Rocq theory, Lean
+validator or solver obligation changed; the upstream addition of the
+foreign release-test suite is retained verbatim. The merged compiler rebuilt with the preceding compiler and passed
+its own source check.
+
+### Direct foreign calls: conditional caller evidence only
+
+The upstream implementation selects a stand-in only for an eligible
+non-host foreign direct call in an executable configuration with
+no loaded C-ABI function bodies. The signatures are limited to the
+specified scalars and raw pointers with no parameter mode, or unit
+result. The C symbols are recorded separately from the graph and
+propagated through callers and census shards; a symbol-bearing
+otherwise-closed caller is counted apart from unconditional closure.
+Nothing about code in the foreign provider is verified by that graph.
+
+The new [foreign transfer runner](lean/transfer/foreign_calls.py)
+reads the upstream source fixtures, checks their actual admission,
+graph verdict, named premises and census metadata, and replays
+positive and negative caller graphs via the existing reviewed
+validator and fresh Lean kernel when available. The obsolete
+`foreign` refusal in the MIR transfer manifest is moved **with its
+exact original source** to this runner as a conditional acceptance
+case; the manifest fixture digest is updated. The default conversion
+comparison runs the new focused foreign check in addition to all
+the remaining MIR cases. Upstream Rocq release tests are untouched.
+
+Observed results (not kernel proof credit):
+
+- All 20 upstream eligible signature/caller cases, and the former
+  refusal, emitted true graphs with the required symbol notes;
+  the older OG lowering still refuses each.
+- All seven excluded declarations/forms were refused for the pinned
+  reasons, with no graph and no FOREIGN row; the library command is
+  excluded. The imported but unused C-ABI body control prevents
+  admission; removing that body restores conditional admission.
+- Three caller-side loan/move rejection fixtures still yield false
+  graphs and the expected source-check errors.
+- All five named census cases (wrappers and shared stand-ins,
+  recursion, generic instance, rejected caller, and open caller)
+  satisfy the pinned fates and symbol sets. Their serial reports
+  agree byte-for-byte with the sharded merger at 1, 2 and 3 shards.
+  A separate least-fixed-point reachability check recomputes every
+  symbol union and unconditional/conditional closure count from
+  actual shard rows. The four upstream sharding fixtures match the
+  corresponding tested source strings. Two of these extra programs
+  emit true graphs, one false, and two are still graphless (generic
+  definition and unsupported pattern).
+- The [foreign ledger](lean/transfer/foreign_evidence.tsv) records
+  36 source cases, 23 true and four false caller graphs (16 distinct
+  graph digests), and nine expected graph refusals. All 27 graph
+  observations are `pending_kernel`. The per-symbol premise bundle
+  is ABI/valid values, ordinary return, preservation of tracked
+  state and no callback. Each named provider remains undischarged,
+  even after future caller-graph replay. Unsupported provider claims
+  remain unsupported; this is not a proof that a given linked
+  function meets the assumptions, nor that the compiler lowering is
+  correct. No foreign program was linked or executed and no
+  interpreter agreement or solver credit is claimed for these cases.
+
+### Standard-library preview
+
+The [std preview transfer runner](lean/transfer/std_angle_preview.py)
+checks the actual upstream loaded-library fixtures: prelude, list
+and env generic markers; eight unloaded/invalid-path refusals; and
+preview of all 13 loadable real std files. Neither the caller nor
+the checked-in std was edited. A scratch copy of all 13 previewed
+files with a v0.2 marker checks with the v0.1 caller; repeat previews
+of the marked prelude/list/env refuse. The all-imports typed IR
+matches after removing only printed source byte spans (including
+pattern-local spans); source spans change when library text is
+reformatted. This fixture is not executed.
+
+A deterministic list control checks and actually interprets under
+both complete standard-library spellings, producing `1 7` followed
+by a newline. The typed IR matches apart from source spans, and
+check, census and OC graph outputs match exactly. The [std preview
+ledger](lean/transfer/std_angle_evidence.tsv) records exact source,
+library snapshots and one true graph observation, `pending_kernel`.
+
+### Regression evidence and outstanding work
+
+All 1,140 existing whole-source pins retain their exact source and
+graph digests, admissions, graph verdicts and 517 census verdicts
+(858 OK, six improved, 276 pending); none contains a direct
+foreign declaration. The full 20-case host-signature ledger and the
+four-case package-preview ledger are byte-identical; their focused
+controls and actual interpreter runs still match. The old census
+blocker checks still match the independent reachability oracle and
+serial/sharded reports, and the carried prior kernel-replayed
+angle graph and actual interpreter output still match.
+
+No new proof credit: Lean, Rocq, Z3 and Cargo are unavailable here.
+No fresh kernel replay, Rust integration suite or Z3 check was run.
+The 27 foreign caller graphs and one std-preview graph await kernel
+replay. The earlier four host and two package-preview graph cases
+remain pending, with their evidence unchanged. No proof holes,
+axioms or solver credit were added. The provider-specific linked
+bridges, declared models, lowering adequacy and the outstanding
+generic/pattern work are not implemented by these checks. The
+upstream compiler-census report about six newly conditional
+functions is an upstream measurement, not a remeasurement here.
+
+Reproduce the focused checks and complete kernel replay when the
+proof tools are available:
+
+```sh
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh foreign --evidence /tmp/foreign-evidence.tsv
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh std-angle --evidence /tmp/std-angle-evidence.tsv
+```
+
+Both commands exit nonzero while a graph replay is pending.
+The foreign command can succeed once all expected caller-graph
+checks replay, but never discharges the separate provider premises.
+Do not count conditional rows as unconditional or treat a graph
+verdict as foreign-provider proof. No existing release gate is
+replaced.
+
+### Previous package/marker/diagnostic delta (through dfc20b11)
+
+Historical evidence at conversion commit `7985f1c3`.
+
 Upstream synchronized through `dfc20b11d8d528c48161619fc07e00c49f24277c`
 on 2026-12-21. Eight commits since `026b6462` (merges #253–255):
 the std directory now controls its own syntax version, the checked
@@ -263,9 +390,9 @@ gate changed. The previously verified evidence below carries unchanged;
 no new kernel, interpreter or solver runs are claimed for this
 documentation update.
 
-### Pending foreign-call transfer obligations
+### Historical foreign-call transfer obligations (before 05810cc7)
 
-The upstream decision is prospective, not an implemented acceptance
+At that revision the upstream decision was prospective, not an implemented acceptance
 rule. Preserve the current refusal of unsupported foreign calls.
 When the corresponding compiler/model delta arrives:
 

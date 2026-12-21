@@ -9,9 +9,11 @@ andlang fmt --to-angle PACKAGE RELATIVE_SOURCE
 
 does the same for one source of a package directory, where
 `RELATIVE_SOURCE` is a `src/...` path from the package root (for
-example `src/main.and` or `src/sub/mod.and`). It writes nothing: no
-source, manifest, or other file is edited, and the preview is safe to
-run on a real package.
+example `src/main.and` or `src/sub/mod.and`), or a `std/NAME.and`
+standard library source the package's checks loaded (for example
+`std/prelude.and` or `std/env.and`). It writes nothing: no source,
+manifest, or other file is edited, and the preview is safe to run on
+a real package.
 
 ## How it resolves
 
@@ -21,14 +23,33 @@ root package's `@test` functions and `cfg(test)` items are compiled
 in. It then:
 
 1. finds the requested path among the files the loader actually
-   read, by the disk path the loader recorded for each file id;
+   read: a `src/...` path by the disk path the loader recorded for
+   each file id, a `std/...` path by the display path the loader
+   recorded, with the `std:` identity of an imported module or the
+   bundled prelude position of a prelude file;
 2. refuses if that file was parsed as v0.2, if the path is not a
-   loaded source of the root package (an unimported file, a
-   dependency's file, a standard library file), or if the file has
-   an item neither check sees (an inactive `cfg` item);
+   loaded source of the root package or of the standard library (an
+   unimported file, a dependency's file, a std file the package does
+   not load), or if the file has an item neither check sees (an
+   inactive `cfg` item);
 3. converts with the union of the two checks' `generic_uses` for
    that file id, re-tagged to the file, using the parser's
    `generic_opens` marks of the file itself.
+
+The `std/...` form reads the source from the loader's stored text,
+confirmed against the disk bytes it was loaded from. An imported
+`std:` module is confirmed at the disk path the loader recorded for
+it. A bundled prelude file has no recorded disk path and no label:
+the loader appends it without either, so the preview joins the
+selected std directory (the loader's `std_dir`, from
+`ANDLANG_STD_DIR` or its default) with the part of the display path
+after `std/`. The preview converts the actual loaded bytes, never a
+guessed layout, and keeps the file's byte order mark, if any. A file
+that exists on disk but was not loaded (including `std/arena.and`,
+which only the checked-in C seed reads) is refused. A std file that
+the selected standard library already parses as v0.2 (the
+`language-version` marker in the std directory) is refused the same
+way as a v0.2 package file.
 
 Cross-module and path-dependency calls are marked by the checker
 that resolved them, so a call to a generic function in a sibling
@@ -45,7 +66,8 @@ A refusal prints nothing to stdout, leaves every file unchanged,
 and exits 1 (usage errors exit 2). Refused: a package that does not
 check in either configuration, a file whose package already asks
 for `language-version = "v0.2"`, a path that is not a loaded source
-of the root package, a file with an item neither check sees, a
+of the root package or of the standard library, a std file under a
+v0.2 std marker, a file with an item neither check sees, a
 comparison the v0.2 reading would reinterpret (the repair is
 parenthesize each comparison), and any file that does not parse or
 format as v0.2.
@@ -68,4 +90,8 @@ preview on the dependency itself, in a scratch copy.
 `stage0/tests/angle_package.rs` exercises this on a scratch
 multi-module package with cross-module generic calls, indexing,
 test-only code, and a v0.2 dependency, and byte-compares the `ir`
-dumps.
+dumps. The same file exercises the `std/...` form on a scratch
+package importing `std.env`: the bundled prelude, the imported
+module, and `std/list.and` (whose `std.mem.alloc<T>` and
+`std.ptr.null<T>` calls convert from the checks' marks), plus
+refusals for unloaded, seed-only, and lookalike names.

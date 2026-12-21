@@ -19,7 +19,12 @@
 //             function it reaches, directly or not, is not valid, or it
 //             or one of those is an instance of a generic definition
 //             that holds a value of a type parameter, which is not
-//             checked (oc_emit.unchecked_instance)
+//             checked (oc_emit.unchecked_instance). It is `foreign` where
+//             all of that is decided but the function reaches a call of a
+//             foreign function, so the verdict holds under premises about
+//             the C code (formal-plan.md). A `FOREIGN` line after the
+//             totals names the C symbols for every function that reaches
+//             one, whatever its fate
 //   rejected  built, and the validator rejects its frame, at this offset
 //             from its first node
 //   budget    built, and its table outgrew the row budget before the
@@ -36,14 +41,16 @@
 // The frame of the program's own call of `main` is not a function's and
 // is not counted. Exit status 0 means the census ran, whatever it found.
 
+import self.ir.{Expr}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Program, Descriptor, Access, Returns}
 import self.og_types.{signature}
-import self.og_trust.{library_closed, trusted_fns}
+import self.og_trust.{library_closed, trusted_fns, foreign_fns}
 import self.og_evidence.{Built, frame_alone}
 import self.oc_dump.{dump}
-import self.oc_emit.{context, function, stand_ins, receive_table, generic_definition, unchecked_instance, oc_included}
+import self.oc_emit.{context, function, stand_ins, symbol, add_symbol, receive_table, generic_definition, unchecked_instance, oc_included}
+import self.oc_build.{Cx}
 import self.emit_walk.{preorder, callees}
 
 /// What became of one function of the graph when it was built.
@@ -89,13 +96,14 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String
         }
     }
     var fates = List[Fate].new()
-    const p = built(g, src, bodies, take index, take trusted, order[..], function, shard, mut fates)
+    var own = List[List[String]].new()
+    const p = built(g, src, bodies, take index, take trusted, order[..], function, shard, mut fates, mut own)
     if function is Some(names) {
         dumps(g, src, p, order[..], fates[..], names.as_str())
         return Ok(())
     }
     if shard is Some((si, sn)) {
-        shard_report(g, src, bodies, p, order[..], fates[..], si, sn)
+        shard_report(g, src, bodies, p, order[..], fates[..], own[..], si, sn)
         return Ok(())
     }
     var found = List[Found].new()
@@ -110,7 +118,13 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String
     }
     const kept = settled.clone()
     const closed = closure(fates[..], take settled)
-    report(g, src, order[..], fates[..], found[..], closed[..], generic)
+    const symbols = foreign_symbols(fates[..], own[..])
+    report(g, src, order[..], fates[..], found[..], closed[..], symbols[..], generic)
+    for k in 0..order.len() {
+        if !symbols[k].is_empty() {
+            println("FOREIGN\t{g.clause_owner(src, order[k])}\t{joined(symbols[k][..])}")
+        }
+    }
     if blockers {
         blocked(g, src, order[..], fates[..], kept[..], closed[..])
     }
@@ -139,20 +153,64 @@ fn blocked(g: Globals, src: Sources, order: [usize], fates: [Fate], settled: [bo
     }
 }
 
+/// For each function, the C symbols it reaches under foreign premises:
+/// its own (`own`) and those of every function it reaches.
+fn foreign_symbols(fates: [Fate], own: [List[String]]) -> List[List[String]] {
+    var out = List[List[String]].new()
+    var any = false
+    for s in own {
+        any = any || !s.is_empty()
+    }
+    for k in 0..fates.len() {
+        var all = List[String].new()
+        if any {
+            const seen = reached(fates, k)
+            for j in 0..fates.len() {
+                if seen[j] {
+                    for s in own[j] {
+                        add_symbol(mut all, s.clone())
+                    }
+                }
+            }
+        }
+        out.push(take all)
+    }
+    out
+}
+
+fn joined(names: [String]) -> String {
+    var out = String.new()
+    for n in names {
+        if !out.is_empty() {
+            out.push_str(",")
+        }
+        out.push_str(n.as_str())
+    }
+    out
+}
+
 /// For each function, whether `k` reaches it (itself included) and it is
 /// not `settled`.
 fn waits_on(fates: [Fate], settled: [bool], k: usize) -> List[bool] {
+    var waits = reached(fates, k)
+    for j in 0..fates.len() {
+        if settled[j] {
+            waits[j] = false
+        }
+    }
+    waits
+}
+
+/// For each function, whether `k` reaches it, itself included.
+fn reached(fates: [Fate], k: usize) -> List[bool] {
     var seen = List[bool].new()
-    var waits = List[bool].new()
     for _ in 0..fates.len() {
         seen.push(false)
-        waits.push(false)
     }
     var stack = List[usize].new()
     stack.push(k)
     seen[k] = true
     while stack.pop() is Some(j) {
-        waits[j] = !settled[j]
         ref f = fates[j]
         match f {
             .Built(calls, _) | .Refused(_, _, calls) => {
@@ -165,7 +223,7 @@ fn waits_on(fates: [Fate], settled: [bool], k: usize) -> List[bool] {
             },
         }
     }
-    waits
+    seen
 }
 
 /// `--function NAMES`: the graph of each named function, with what became
@@ -186,9 +244,10 @@ fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], na
 }
 
 /// `--shard K/N`: validate only `k % N == K` and print one `SHARD` line
-/// per function (status, index, detail, key, kind, unchecked, callee indices)
+/// per function (status, index, detail, key, kind, unchecked, callee
+/// indices, its own foreign symbols)
 /// so shards merge to the exact same census + closure + blockers.
-fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order: [usize], fates: [Fate], si: usize, sn: usize) {
+fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order: [usize], fates: [Fate], own: [List[String]], si: usize, sn: usize) {
     for k in 0..order.len() {
         if k % sn != si {
             continue
@@ -213,7 +272,7 @@ fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order
         const det = field(detail.as_str())
         const kind = if g.is_std(g.fns[i].decl.file) { "std {g.fn_kind(src, i)}" } else { g.fn_kind(src, i).to_string() }
         const unc = if unchecked { "1" } else { "0" }
-        println("SHARD	{k}	{what}	{i}	{det}	{owner}	{kind}	{unc}	{cs}")
+        println("SHARD	{k}	{what}	{i}	{det}	{owner}	{kind}	{unc}	{cs}	{joined(own[k][..])}")
     }
 }
 
@@ -325,15 +384,19 @@ fn closure(fates: [Fate], take settled: List[bool]) -> List[bool] {
 }
 
 /// One line for each function of the graph, then the totals.
-fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found], closed: [bool], generic: usize) {
+fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found], closed: [bool], symbols: [List[String]], generic: usize) {
+    var admitted = 0
     var (valid, whole, rejected, budget, refused, unknown, escapes) = (0, 0, 0, 0, 0, 0, 0)
     for k in 0..order.len() {
         const i = order[k]
         match found[k] {
             .Valid => {
-                line(g, src, "valid", i, if closed[k] { "" } else { "open" })
+                const under = closed[k] && !symbols[k].is_empty()
+                line(g, src, "valid", i, if under { "foreign" } else if closed[k] { "" } else { "open" })
                 valid += 1
-                if closed[k] {
+                if under {
+                    admitted += 1
+                } else if closed[k] {
                     whole += 1
                 }
             },
@@ -374,7 +437,8 @@ fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found
     // apart, so a program's own totals read the same as before.
     const lib = library(g, order)
     const libs = if lib == 0 { String.new() } else { "; library functions {lib}" }
-    println("oc-census: {n} functions: valid {valid} ({whole} with everything they reach valid), rejected {rejected}, budget {budget}, escapes {escapes}, refused {refused}, unknown {unknown}; generic definitions {generic}{libs}")
+    const prem = if admitted == 0 { String.new() } else { "; valid under foreign premises {admitted}" }
+    println("oc-census: {n} functions: valid {valid} ({whole} with everything they reach valid), rejected {rejected}, budget {budget}, escapes {escapes}, refused {refused}, unknown {unknown}; generic definitions {generic}{libs}{prem}")
 }
 
 /// How many of the functions `order` the library declares.
@@ -390,8 +454,8 @@ fn library(g: Globals, order: [usize]) -> usize {
 
 /// The graph of the functions `order`, each built on its own (`fates`).
 /// Node 0 is where every stub enters; no frame checked here reaches it.
-fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate]) -> Program {
-    var cx = context(take index, take trusted)
+fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate], mut own: List[List[String]]) -> Program {
+    var cx = context(take index, take trusted, foreign_fns(g, src))
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
     var functions = List[(Descriptor, usize)].new()
@@ -430,15 +494,29 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                     // What it emitted before it was refused is dropped.
                     code.truncate(at)
                     recv.truncate(kept)
-                    var cs = source_calls(b, cx.index[..])
+                    var cs = source_calls(b, mut cx)
                     stub(g, src, i, take why, take cs, mut functions, mut fates)
                 },
             }
         }
     }
+    own_symbols(g, src, order, cx.premises[..], mut own)
     stand_ins(mut cx, mut functions, mut code)
     const receive = receive_table(code.len(), take recv)
     Program { functions, code, receive }
+}
+
+/// For each function of `order`, the C symbols it calls itself.
+fn own_symbols(g: Globals, src: Sources, order: [usize], premises: [(usize, Id[Expr], u32)], mut own: List[List[String]]) {
+    for i in order {
+        var names = List[String].new()
+        for p in premises {
+            if p.0 == i {
+                add_symbol(mut names, symbol(g, src, p.2))
+            }
+        }
+        own.push(take names)
+    }
 }
 
 /// Function `i`, not built, standing in by its signature where it has one;
@@ -461,17 +539,21 @@ fn stub(g: Globals, src: Sources, i: usize, take why: String, take calls: List[u
 /// its source as the emitter reads them (emit_walk.callees). This is what
 /// a refused function reaches, since nothing was built for it. Not
 /// followed: a call through a function value, and a destructor run where
-/// a value's scope ends.
-fn source_calls(b: Body, index: [usize?]) -> List[usize] {
-    var fns = List[u32].new()
+/// a value's scope ends. Its calls under foreign premises are recorded
+/// as a built function's are.
+fn source_calls(b: Body, mut cx: Cx) -> List[usize] {
+    var out = List[usize].new()
     for e in preorder(b) {
         ref x = b.exprs.get(e)
+        var fns = List[u32].new()
         callees(x.kind, mut fns)
-    }
-    var out = List[usize].new()
-    for c in fns {
-        if index[c as usize] is Some(k) {
-            out.push(k)
+        for c in fns {
+            if cx.index[c as usize] is Some(k) {
+                out.push(k)
+            }
+            if cx.foreign[c as usize] {
+                cx.premises.push((cx.i, e, c))
+            }
         }
     }
     out

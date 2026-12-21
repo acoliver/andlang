@@ -36,7 +36,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SUITES = ['ownership_still', 'ownership_values', 'ownership_rules', 'ownership_batches',
-          'ownership_elements', 'ownership_slices', 'ownership_census', 'ownership_mir',
+          'ownership_elements', 'ownership_slices', 'ownership_census', 'ownership_foreign', 'ownership_mir',
           'ownership_graph', 'size_limits']
 ORACLE = re.compile(r'\("([\w/.]+)", "(\w+)", "(true|false)"\)')
 VERDICT = re.compile(r'result after = (true|false)\.')

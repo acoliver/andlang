@@ -177,8 +177,10 @@ and checks the follower before committing. `check_ops.and` uses lookup
 ## The standard library's own version
 
 A std directory carries a `language-version` marker file, read by the
-self-hosted loader from the selected std directory (`ANDLANG_STD_DIR`,
-or `stage0/std` by default). The marker names the notation the prelude
+self-hosted loader from the selected std directory
+(`ANDLANG_STD_DIR`, or the loader's default). #250 moves the std
+directory out of `stage0/`, so this file names no specific default
+path. The marker names the notation the prelude
 and imported `std.*` modules are parsed in: `v0.1` or `v0.2`, with an
 optional final newline. An absent marker means v0.1. A present marker
 that cannot be read or names anything else is an error, not a silent
