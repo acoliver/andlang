@@ -1,0 +1,22 @@
+name: Bootstrap bridge
+on:
+  pull_request:
+    paths:
+      - tools/check-bootstrap-bridge
+      - tools/bootstrap
+      - bootstrap/**
+      - .github/workflows/bootstrap-bridge.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup show && cc --version
+      - name: Compare the Rust bridge and C seed on this checkout
+        run: ./tools/check-bootstrap-bridge "$PWD" "$PWD"

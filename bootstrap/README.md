@@ -115,35 +115,29 @@ Use forward slashes in package paths. This host port targets local drives,
 pure Andlang programs and the C backend. MSVC, cross compilation, UNC
 paths and Windows stack overflow diagnostics remain outside this check.
 
+The Windows workflow compiles a second copy of the wrapper with
+`stage3.c` as its seed in a temporary directory. The resulting compiler
+must run hello and reproduce `stage3.c` byte for byte.
+
 ## Bridge preflight and cutover rehearsal
 
-`tools/check-bootstrap-bridge BRIDGE_DIR CURRENT_DIR [--keep]` is an
-opt-in check, separate from the default build in `tools/bootstrap`.
-It does not fetch, tag, or modify either input.
+Run `tools/check-bootstrap-bridge BRIDGE_DIR CURRENT_DIR [--keep]`
+with the pinned Rust toolchain and a C11 compiler installed. The
+script uses private source copies and caches. It rejects symlinks in
+the copied inputs. Use `--keep` to inspect the temporary directory.
 
-`BRIDGE_DIR` is a snapshot of the frozen bracket bridge, with
-`stage0`, `compiler`, `std` and `runtime` using `[]` generics.
-`CURRENT_DIR` is a snapshot of the current compiler. The script
-copies only the paths it needs into independent private temporary
-directories, with isolated caches. Build caches, `.git`, `.scratch`
-and symlinks are not copied.
+1. Cargo builds stage0 from the bracket-syntax snapshot in `BRIDGE_DIR`
+   with `--offline --locked`. Stage0 builds the bridge compiler.
+2. The bridge compiler builds the sources in `CURRENT_DIR` using the
+   bridge's `std` and `runtime`. Independently, `tools/bootstrap --verify`
+   builds those sources from the current C seed.
+3. Both compilers use the current library and runtime to emit C for
+   `compiler/`. The outputs must match byte for byte. Both must also
+   run `tests/run/hello.and` and print the expected output.
 
-When both paths name the same directory, this is a preflight run. It
-exercises both build paths on one tree and proves nothing about a
-frozen bridge building newer sources. Distinct directories make it a
-cutover rehearsal: the bridge compiler builds the current compiler
-sources while using the frozen bridge `std` and `runtime`, and the
-current snapshot is checked with its own `tools/bootstrap --verify`
-using the current `std` and `runtime`. The two emit-c results must
-be byte-identical, and both built compilers run
-`tests/run/hello.and`.
-
-A pass is a rehearsal result only. It does not complete Gate 7 steps
-F or G, and it does not replace the stage0 oracle tests. The script
-needs `cargo` and a C11 compiler, and it builds with
-`cargo build --offline --locked`, so it runs without network access
-when the pinned toolchain is installed. Use `--keep` to inspect the
-temporary directory after a run.
+For changes to the bootstrap scripts or seed, Linux CI runs a preflight
+with the same checkout on both sides. To test the transition, supply
+two snapshots: the last bracket revision and the newer source tree.
 
 ## Temporary bridge for phantom parameters
 

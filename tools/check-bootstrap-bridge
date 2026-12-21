@@ -38,6 +38,7 @@ snapshot() {
         mkdir -p "$dest/$(dirname "$path")"
         cp -RP "$src/$path" "$dest/$path"
     done
+    find "$dest" -type d -name .andlang-cache -prune -exec rm -rf -- {} +
     if [ -n "$(find "$dest" -type l -print)" ]; then
         echo "Unexpected symlink in snapshot of $src" >&2
         exit 1
@@ -70,7 +71,7 @@ cmp "$work/bridge-current.c" "$work/seed/stage3.c"
 
 printf 'Hello, world!\n' > "$work/expected"
 for compiler in "$work/bridge-current" "$work/seed/andlang3"; do
-    ANDLANG_CACHE_DIR="$compiler-cache" "$compiler" run tests/run/hello.and > "$work/hello"
+    ANDLANG_CACHE_DIR="${compiler}-cache" "$compiler" run tests/run/hello.and > "$work/hello"
     cmp "$work/expected" "$work/hello"
 done
 printf 'Bootstrap paths agree (%s)\n' "$mode"
