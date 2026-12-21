@@ -71,7 +71,7 @@ copy enum Found {
 /// graph of each named function: then only those are built, the rest
 /// standing in by their signatures, as a frame's check reads no more.
 pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String?, blockers: bool, shard: (usize, usize)?) -> Result[(), String] {
-    library_closed(g)?
+    library_closed(g, src)?
     const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
     var order = List[usize].new()

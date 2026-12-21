@@ -18,7 +18,7 @@ import self.types.{Ty}
 import self.ir.{Expr, ExprKind, FmtPart}
 import self.body.{Body}
 import self.globals.{Globals, Sources, fn_decl}
-import self.core.{host_fn}
+import self.core.{host_fn, HostFn}
 
 /// For every function, whether a stand-in may be used for it.
 pub fn trusted_fns(g: Globals, src: Sources, bodies: List[Body?]) -> List[bool] {
@@ -57,24 +57,84 @@ pub fn foreign(g: Globals, src: Sources, i: usize) -> bool {
 }
 
 /// Whether function `i` is a host binding: a foreign declaration of one
-/// of the runtime's functions, by its symbol and number of parameters in
-/// the runtime's table (core.host_fn; the native backend links the
-/// runtime's definitions, whoever declares them). Trusting it is the
-/// runtime's row of the trusted base (docs/roadmap/formal-plan.md,
-/// section 2.5): it runs no code of the program, which includes that no
-/// function it calls is interposed by an export of the program, and what
-/// it does with the raw pointers it is given is its premise. Any other
-/// foreign function, which might call an exported function of the
-/// program, is outside the graph.
+/// of the runtime's functions, by its symbol in the runtime's table
+/// (core.host_fn; the native backend links the runtime's definitions,
+/// whoever declares them) and with the parameter and result types the
+/// library declares it with (core.HostFn.signature). A declaration of a
+/// runtime symbol with other types is no binding: it says nothing true
+/// of the function linked. Trusting a binding is the runtime's row of
+/// the trusted base (docs/roadmap/formal-plan.md, section 2.5): it runs
+/// no code of the program, which includes that no function it calls is
+/// interposed by an export of the program, and what it does with the
+/// raw pointers it is given is its premise. Any other foreign function,
+/// which might call an exported function of the program, is outside the
+/// graph.
 pub fn host_binding(g: Globals, src: Sources, i: usize) -> bool {
     if !foreign(g, src, i) {
         return false
     }
-    const name = g.fn_ir_name(src, i)
-    match host_fn(name.as_str()[1..]) {
-        Some(h) => h.arity() == g.sigs[i].params.len(),
+    match runtime_fn(g, src, i) {
+        Some(h) => declared_types(g, i).as_str() == h.signature(),
         None => false,
     }
+}
+
+/// The runtime function that foreign function `i` names by its symbol.
+fn runtime_fn(g: Globals, src: Sources, i: usize) -> HostFn? {
+    const name = g.fn_ir_name(src, i)
+    host_fn(name.as_str()[1..])
+}
+
+/// The parameter and result types of foreign function `i`, written as
+/// the host table writes them: `(*u8, usize) -> i32`. A parameter with a
+/// mode, and a type other than a built-in scalar, `String` or a raw
+/// pointer to one of those, is written `?`, which no entry has. The
+/// types are compared by what they are, not by name, since a program may
+/// declare a type with a library type's name.
+fn declared_types(g: Globals, i: usize) -> String {
+    var out = "(".to_string()
+    ref sig = g.sigs[i]
+    for k in 0..sig.params.len() {
+        if k > 0 {
+            out.push_str(", ")
+        }
+        if !(sig.params[k].mode is .Borrow) {
+            out.push_str("?")
+        }
+        host_type(g, sig.params[k].ty, mut out)
+    }
+    out.push_str(") -> ")
+    host_type(g, sig.ret, mut out)
+    out
+}
+
+fn host_type(g: Globals, t: Ty, mut out: String) {
+    match t {
+        .Int(_) | .Float(_) | .Bool | .String | .Unit => out.push_str(t.name()),
+        .Ptr(r) => {
+            const (x, m) = g.tables.refs[r as usize]
+            if m {
+                out.push_str("*mut ")
+            } else {
+                out.push_str("*")
+            }
+            host_type(g, x, mut out)
+        },
+        _ => out.push_str("?"),
+    }
+}
+
+/// Why a call of function `i`, which has no stand-in, is refused.
+pub fn outside(g: Globals, src: Sources, i: usize) -> String {
+    if foreign(g, src, i) {
+        if runtime_fn(g, src, i) is Some(h) {
+            if h.signature() == "" {
+                return "oc: a declaration of the runtime's `{h.symbol()}`, which the library does not declare"
+            }
+            return "oc: a declaration of the runtime's `{h.symbol()}` with other types than the library's"
+        }
+    }
+    "oc: a call of a function outside the graph".to_string()
 }
 
 /// Function `i` alone: library, its type arguments free of destructors
@@ -216,8 +276,22 @@ fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> boo
 /// Stand-ins assume library code runs only library code. A program could
 /// break that by implementing a trait (its own, or `Drop`) for a library
 /// type, which library code would then dispatch to while the graph leaves
-/// it out, so such a program is refused.
-pub fn library_closed(g: Globals) -> Result[(), String] {
+/// it out, so such a program is refused. So is a compilation whose
+/// library declares a runtime function with other types than the host
+/// table's entry: one of the two is wrong, and neither is to be trusted
+/// then. This reads the library modules the compilation loads, the
+/// prelude and the imported ones (labelled `std:`).
+pub fn library_closed(g: Globals, src: Sources) -> Result[(), String] {
+    for i in 0..g.fns.len() {
+        if foreign(g, src, i) && !host_binding(g, src, i) {
+            const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
+            if library {
+                if runtime_fn(g, src, i) is Some(h) {
+                    return Err("the library's declaration of `{h.symbol()}`, which differs from the host table's")
+                }
+            }
+        }
+    }
     for imp in g.impls {
         if !g.is_std(imp.file) && !user_nominal(g, imp.self_ty) {
             return Err("a program implementing a trait for a library type".to_string())

@@ -23,7 +23,7 @@ import self.oc_live.{flow_ok, ends_edge}
 /// The graph of the program through the MIR; PC 0 calls main. With
 /// `dump`, also each function's MIR as text.
 pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String) -> Result[Lowered, String] {
-    library_closed(g)?
+    library_closed(g, src)?
     const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
     var order = List[usize].new()

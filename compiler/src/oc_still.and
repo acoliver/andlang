@@ -24,6 +24,7 @@ import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{signature, shape, param_shape}
 import self.og_facts.{clone_ty}
 import self.og_adapt.{matched}
+import self.og_trust.{outside}
 import self.oc_mir.{Arg, Callee, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add, temp, owner, stand, release_to, deliver, place_access, copied}
 import self.oc_args.{arguments, Consumer}
@@ -173,7 +174,7 @@ fn build_into(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: 
         params = take d.params
     } else {
         if !cx.trusted[callee as usize] {
-            return Err("oc: a call of a function outside the graph".to_string())
+            return Err(outside(g, src, callee as usize))
         }
         for p in sig.params {
             const s = param_shape(g, src, p.mode, p.ty)?

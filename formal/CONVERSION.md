@@ -6,6 +6,94 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `026b6462386c2739a62eda51138f2e52dec8112e`
+on 2026-12-21. One commit since
+`ae7380c0b31d441e1a4bbe2097e5c43b44b92c6b`: host bindings
+now require the library's exact declared parameter/result types
+and modes rather than symbol and arity alone. Inconsistent loaded
+library declarations prevent any ownership verdict. The broader
+foreign-call acceptance decision remains prospective. No Rocq
+theory, Lean validator, solver query or release gate changed.
+The merged compiler rebuilt using the prior compiler and passed
+its source self-check.
+
+### Host-signature delta checks and pending kernel replay
+
+The new [host transfer check](lean/transfer/host_bindings.py)
+consumes the actual upstream 18-case signature table and wrapper
+fixture. All 18 matched the upstream normative census expectations:
+three correctly typed declarations have a closed caller and a
+true OC graph; 15 incompatible/retired declarations are refused
+with the specified symbol-specific reason, including pointer,
+result, parameter order, and parameter-mode distinctions; a
+correct type alias remains accepted.
+Each of the latter also gives status 3 with no graph in both
+lowerings. A refused wrapper leaves its caller valid but open;
+the entire program has no graph. None of the incompatible
+declarations or their wrapper was executed.
+
+Both temporary changed-library controls passed: imports with an
+inconsistent declaration and a changed prelude are refused by
+OC, OG and the census even though ordinary source checking
+succeeds. An unchanged prelude with an inconsistent but unloaded
+module still permits the census. No edited library was executed.
+
+An additional genuine library-binding control produced the
+independently specified result in the actual interpreter
+(`true` followed by a newline), a closed caller and a true OC
+graph; the older lowering still refuses that control. The three
+correctly typed user declarations were not executed: the
+interpreter recognizes the library's own declaration, not arbitrary
+user declarations. No host-provider semantics are proved by the
+caller graph.
+
+The [host ledger](lean/transfer/host_evidence.tsv) records 20
+source cases: four actual true graph observations (three distinct
+graph digests) and 16 required graph refusals. The compiler-side
+checks passed, but **all four positive graph cases are
+`pending_kernel`**, not proof credit. Rocq and Lean were unavailable
+here; the focused runner records the exact source/graph digests
+and includes extraction against the reviewed validator and fresh
+kernel replay, but that path could not be executed. Retry these
+specific cases on a future upstream change with those tools.
+No new solver obligations or solver witnesses arose; no solver
+credit, new axioms, or proof holes were added. Cargo and Z3 were
+also unavailable. The Rust integration suite was not run;
+the focused compiler checks cover the new upstream fixtures
+directly.
+
+To complete verification when the proof tools are available:
+
+```sh
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh host --evidence /tmp/host-evidence.tsv
+```
+
+The optional command exits nonzero while any of these graph roots
+are pending. It does not replace upstream release checks or the
+existing default conversion workflow. The rest of the foreign
+call premises, symbol propagation, and checked bridges from the
+earlier Gate 3 decision remain unimplemented in this upstream delta.
+
+### Regression evidence
+
+All 1,140 existing whole-source pins were re-observed with the
+merged compiler against their exact prior source and graph
+digests, source admission, graph status and 517 named census
+verdicts. Zero changed; 858 OK, six improved and 276 pending
+remain as before. No old graph proof was re-credited, and the
+prior pin evidence ledger is unchanged. The prior census
+blocker fixtures still match the independent reachability
+oracle and serial/sharded results at 1, 3 and 4 shards;
+the previous exact graph digest and actual runtime output also
+match. The 521 earlier kernel-replayed pin verdicts and all
+prior unresolved obligations remain separate from the new host
+ledger.
+
+### Previous census diagnostic delta (through ae7380c0)
+
+Historical evidence at conversion commit `89441147`.
+
 Upstream synchronized through `ae7380c0b31d441e1a4bbe2097e5c43b44b92c6b`
 on 2026-12-21. One commit since
 `696160844c3ebc99b963d96f63531c432e5ad14d`: the ownership
