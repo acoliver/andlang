@@ -34,7 +34,7 @@ snapshot() {
     src=$1
     dest=$2
     shift 2
-    for path in compiler/andlang.toml compiler/src std runtime "$@"; do
+    for path in "$@"; do
         # cp -P still follows links in the parents of its source operand.
         parent=$path
         while [ "${parent%/*}" != "$parent" ]; do
@@ -56,34 +56,29 @@ snapshot() {
 
 bridge=$work/bridge
 current=$work/current
-snapshot "$bridge_src" "$bridge" Cargo.toml Cargo.lock rust-toolchain.toml \
-    stage0/Cargo.toml stage0/src docs/spec
-snapshot "$current_src" "$current" andlang.toml andlang.lock bootstrap/andlang.c \
-    tools/bootstrap tests/run/hello.and
+snapshot "$bridge_src" "$bridge" compiler/andlang.toml compiler/src std runtime \
+    Cargo.toml Cargo.lock rust-toolchain.toml stage0/Cargo.toml stage0/src docs/spec
+snapshot "$current_src" "$current" compiler/andlang.toml compiler/src std runtime \
+    andlang.toml andlang.lock tests/run/hello.and
 
-# Only the frozen compiler reads frozen sources and library syntax. Once
-# built, both current compilers must see exactly the same current inputs.
-cd "$bridge"
-export CARGO_TARGET_DIR="$work/cargo-target"
-export ANDLANG_STD_DIR="$bridge/std" ANDLANG_RUNTIME_DIR="$bridge/runtime"
-export ANDLANG_CACHE_DIR="$work/bridge-cache"
-cargo build --offline --locked
-"$CARGO_TARGET_DIR/debug/andlang" build --release --error-format=short compiler -o "$work/bridge-compiler"
+# Neither private snapshot contains a seed during the Rust bootstrap.
+script_dir=$(CDPATH='' cd -- "$(dirname "$0")" && pwd -P)
+mkdir "$work/rust"
+"$script_dir/bootstrap-rust" "$bridge" "$current" "$work/rust"
+
+snapshot "$current_src" "$current" bootstrap/andlang.c tools/bootstrap
 cd "$current"
-"$work/bridge-compiler" build --release --error-format=short compiler -o "$work/bridge-current"
-
 export ANDLANG_STD_DIR="$current/std" ANDLANG_RUNTIME_DIR="$current/runtime"
-export ANDLANG_CACHE_DIR="$work/current-cache"
-"$work/bridge-current" emit-c compiler -o "$work/bridge-current.c"
 ./tools/bootstrap "$work/seed" --verify
-cmp "$work/bridge-current.c" "$work/seed/stage3.c"
+cmp "$work/rust/current.c" "$work/seed/stage3.c"
 
 printf 'Hello, world!\n' > "$work/expected"
 hello() {
     ANDLANG_CACHE_DIR="${1}-cache" "$1" run tests/run/hello.and > "$work/hello"
     cmp "$work/expected" "$work/hello"
 }
-hello "$work/bridge-current"
+hello "$work/rust/current-compiler"
+hello "$work/rust/next-compiler"
 hello "$work/seed/andlang3"
 
 # Only the private copy switches seeds. The new seed must no longer

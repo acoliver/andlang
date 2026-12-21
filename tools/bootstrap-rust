@@ -1,0 +1,41 @@
+#!/bin/sh
+# Bootstrap from the bracket compiler's Rust sources without a C seed.
+set -eu
+
+if [ "$#" -ne 3 ]; then
+    echo "usage: $0 BRIDGE_DIR CURRENT_DIR EMPTY_OUTPUT_DIR" >&2
+    exit 2
+fi
+bridge=$(CDPATH='' cd -- "$1" && pwd -P)
+current=$(CDPATH='' cd -- "$2" && pwd -P)
+output=$(CDPATH='' cd -- "$3" && pwd -P)
+case $output in
+    "$bridge"|"$bridge"/*|"$current"|"$current"/*)
+        echo 'bootstrap-rust: choose an output directory outside both inputs' >&2
+        exit 1 ;;
+esac
+entries=$(ls -A "$output")
+if [ -n "$entries" ]; then
+    echo "bootstrap-rust: $output is not empty" >&2
+    exit 1
+fi
+
+cd "$bridge"
+export CARGO_TARGET_DIR="$output/cargo-target"
+cargo build --offline --locked
+export ANDLANG_STD_DIR="$bridge/std" ANDLANG_RUNTIME_DIR="$bridge/runtime"
+export ANDLANG_CACHE_DIR="$output/bridge-cache"
+"$CARGO_TARGET_DIR/debug/andlang" build --release --error-format=short compiler -o "$output/bridge-compiler"
+
+# The bridge understands its own library syntax. Only switch to the
+# current resources once the current compiler can read them itself.
+cd "$current"
+export ANDLANG_CACHE_DIR="$output/current-cache"
+"$output/bridge-compiler" build --release --error-format=short compiler -o "$output/current-compiler"
+export ANDLANG_STD_DIR="$current/std" ANDLANG_RUNTIME_DIR="$current/runtime"
+export ANDLANG_CACHE_DIR="$output/next-cache"
+"$output/current-compiler" check compiler
+"$output/current-compiler" build --release --error-format=short compiler -o "$output/next-compiler"
+"$output/current-compiler" emit-c compiler -o "$output/current.c"
+"$output/next-compiler" emit-c compiler -o "$output/next.c"
+cmp "$output/current.c" "$output/next.c"

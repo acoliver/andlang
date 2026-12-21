@@ -4,6 +4,7 @@ on:
     paths:
       - tools/check-bootstrap-bridge
       - tools/bootstrap
+      - tools/bootstrap-rust
       - bootstrap/**
       - .github/workflows/bootstrap-bridge.yml
   workflow_dispatch:
