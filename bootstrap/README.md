@@ -134,10 +134,16 @@ the copied inputs. Use `--keep` to inspect the temporary directory.
 3. Both compilers use the current library and runtime to emit C for
    `compiler/`. The outputs must match byte for byte. Both must also
    run `tests/run/hello.and` and print the expected output.
+4. In the private current copy only, the script replaces the seed with
+   `stage3.c` and removes the old seed's `std/arena.and`. It repeats
+   `tools/bootstrap --verify` with a fresh cache. The rebuilt compiler
+   must reproduce the candidate C and run hello.
 
 For changes to the bootstrap scripts or seed, Linux CI runs a preflight
 with the same checkout on both sides. To test the transition, supply
 two snapshots: the last bracket revision and the newer source tree.
+Check their revisions separately. The script compares paths, not Git
+history, and neither changes the tracked seed nor creates a tag.
 
 ## Temporary bridge for phantom parameters
 

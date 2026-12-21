@@ -34,8 +34,10 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $env:ANDLANG_CACHE_DIR = "$pwd/cache with spaces"
           ./stage3.exe build tests/run/hello.and -o 'hello world.exe'
-          if ((& './hello world.exe') -ne 'Hello, world!') { throw 'wrong program output' }
-          if ((./stage3.exe run tests/run/hello.and) -ne 'Hello, world!') { throw 'run failed' }
+          $hello = @(& './hello world.exe')
+          if ($hello.Count -ne 1 -or $hello[0] -cne 'Hello, world!') { throw 'wrong program output' }
+          $hello = @(./stage3.exe run tests/run/hello.and)
+          if ($hello.Count -ne 1 -or $hello[0] -cne 'Hello, world!') { throw 'run failed' }
           $lines = ./stage3.exe run --error-format=short tests/run/std/env/args.and -- 'two words' 'end\' 'a"b'
           if ($lines[1] -ne '1: [two words] 9' -or $lines[2] -ne '2: [end\] 4' -or $lines[3] -ne '3: [a"b] 3') { throw "argument mismatch: $lines" }
           $PSNativeCommandUseErrorActionPreference = $false
@@ -55,7 +57,8 @@ jobs:
           $env:CC = 'gcc -Wl,--stack,33554432'
           gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -ffp-contract=off '-Wa,-mbig-obj' '-Wl,--stack,33554432' "$candidate/bootstrap/windows.c" -o "$candidate/seed.exe"
           & "$candidate/seed.exe" build --release --error-format=short compiler -o "$candidate/compiler.exe"
-          if ((& "$candidate/compiler.exe" run tests/run/hello.and) -ne 'Hello, world!') { throw 'candidate hello failed' }
+          $hello = @(& "$candidate/compiler.exe" run tests/run/hello.and)
+          if ($hello.Count -ne 1 -or $hello[0] -cne 'Hello, world!') { throw 'candidate hello failed' }
           & "$candidate/compiler.exe" emit-c compiler -o "$candidate/compiler.c"
           if ((Get-FileHash "$candidate/compiler.c").Hash -ne (Get-FileHash stage3.c).Hash) { throw 'candidate bootstrap mismatch' }
       - name: Check native process arguments, PATH selection, redirects and links

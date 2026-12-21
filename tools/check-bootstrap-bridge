@@ -35,6 +35,15 @@ snapshot() {
     dest=$2
     shift 2
     for path in compiler/andlang.toml compiler/src std runtime "$@"; do
+        # cp -P still follows links in the parents of its source operand.
+        parent=$path
+        while [ "${parent%/*}" != "$parent" ]; do
+            parent=${parent%/*}
+            if [ -L "$src/$parent" ]; then
+                echo "Unexpected symlink: $src/$parent" >&2
+                exit 1
+            fi
+        done
         mkdir -p "$dest/$(dirname "$path")"
         cp -RP "$src/$path" "$dest/$path"
     done
@@ -70,8 +79,19 @@ export ANDLANG_CACHE_DIR="$work/current-cache"
 cmp "$work/bridge-current.c" "$work/seed/stage3.c"
 
 printf 'Hello, world!\n' > "$work/expected"
-for compiler in "$work/bridge-current" "$work/seed/andlang3"; do
-    ANDLANG_CACHE_DIR="${compiler}-cache" "$compiler" run tests/run/hello.and > "$work/hello"
+hello() {
+    ANDLANG_CACHE_DIR="${1}-cache" "$1" run tests/run/hello.and > "$work/hello"
     cmp "$work/expected" "$work/hello"
-done
+}
+hello "$work/bridge-current"
+hello "$work/seed/andlang3"
+
+# Only the private copy switches seeds. The new seed must no longer
+# depend on the old arena declaration or any earlier build cache.
+printf 'Rebuilding from generated stage3.c without std/arena.and\n'
+cp "$work/seed/stage3.c" "$current/bootstrap/andlang.c"
+rm -f "$current/std/arena.and"
+./tools/bootstrap "$work/candidate" --verify
+cmp "$work/seed/stage3.c" "$work/candidate/stage3.c"
+hello "$work/candidate/andlang3"
 printf 'Bootstrap paths agree (%s)\n' "$mode"
