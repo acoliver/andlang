@@ -6,6 +6,102 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `1c713f2d0a67ed5775b9256ae3d5d5096067f564`
+on 2026-12-22. The delta from `30816d84` comprises merges
+#257–259: comparison-trap arity diagnostics, formatter
+corpus coverage of tools and distinct refusal categories,
+and the angle migration rehearsal document. The merged
+compiler rebuilt with the preceding compiler and passed
+its self-check. Release gates, upstream Rocq sources and
+formal validator/solver inputs remain unchanged.
+
+### Comparison traps and formatter delta
+
+The [focused runner](lean/transfer/angle_arity_formatter_delta.py)
+extracts the six new upstream test cases and checks
+`check`, `ir` and `oc` against their exact E0204/E0402
+counts with no output. All 18 phase checks pass.
+Four cases now suppress the redundant outer arity
+diagnostic, while the short and over-restored cases
+retain the genuine error. The preceding compiler
+emitted E0402 for all six. The earlier 17 diagnostic
+cases and both chained-comparison versions still pass.
+
+Parenthesizing the comparisons in these same six cases
+produces four legal controls. Both compilers agree
+byte-for-byte on admission, IR, graph, named census and
+interpreter output: all four actually print `true`
+followed by a newline and emit true OC graphs. The
+other two repaired inputs still reject with E0402 and
+no E0204. No rejected input is executed. The four new
+legal graphs await independent Rocq/Lean kernel replay.
+
+The targeted compiler census reports valid local frames
+for the changed `Globals.trap_e0204` and new
+`Globals.trap_restored`. The predecessor's checker
+frame was also valid. The observed node counts are
+222 before, 47 and 147 after, with hashes recorded.
+This query stubs unrequested functions; it is neither
+a closed call-graph result nor an independent proof of
+compiler diagnostic semantics. Those changed compiler
+frames remain unconverted at the full-program/kernel
+level.
+
+The newly included eight tracked tools and changed
+checker source all format, are byte-idempotent and
+pass `fmt --check` on scratch copies. Across all 941
+compile-fail files, actual lex/parse results and
+formatter refusals agree: nine lexical, 23 syntax,
+909 accepted by the formatter. Every refused file
+retains its bytes; every accepted file is idempotent
+and passes `fmt --check`. This reproduces the changed
+parts of the Rust corpus test without Cargo, not the
+entire existing valid corpus or integration suite.
+
+The [delta evidence](lean/transfer/angle_arity_formatter_evidence.json)
+records source hashes, baseline and merged diagnostic
+counts, repaired-program graphs and interpreter output,
+format digests, refusal totals and targeted frame
+observations. All 1,330 prior full-source pins retain
+their source/graph digests, admission and named census
+status; the same 1,015 OK, nine improved, 306 pending,
+707 named census observations and 515 carried graphs
+remain. All 12 prior dual-syntax controls retain their
+source, converted-source and graph digests and actual
+interpreter results; prior proof records are preserved,
+not newly re-credited.
+
+The new migration-rehearsal document is upstream
+reporting, not fresh evidence of conversion of the
+whole repository or proof parity. No notation switch
+or release change was made.
+
+**Pending:** four new legal graphs need kernel replay;
+the two changed/new compiler frames need independent
+full-program proof evidence. Lean, Rocq, Z3 and Cargo
+remain unavailable here. No new axioms, proof holes
+or solver proof credit were introduced. No new solver
+queries or witnesses occur in this delta. The earlier
+24-graph replay, source/graph gaps, and compiler-wide
+census retry in the previous evidence remain pending.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/angle_arity_formatter_delta.py --observe-only --evidence /tmp/angle-arity.json
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/angle_arity_formatter_delta.py --evidence /tmp/angle-arity.json
+```
+
+For baseline comparison, both invocations accept
+`--before /absolute/path/to/prior/andc` and
+`--before-source /absolute/path/to/prior/compiler`
+(the latter is a compiler directory from `30816d84`).
+The second command sequence requests fresh kernel replay
+of the four legal controls. It does not certify the
+targeted compiler census. The observation-only run
+does not claim kernel proof credit.
+
+## Previous evidence (through 30816d84)
+
 Upstream synchronized through `30816d8497ca0a157f14621c2764093bb69fb686`
 on 2026-12-22. The delta from `e620b212` gives a const
 option of fixed views an explicit slot, including match and
