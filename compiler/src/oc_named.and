@@ -195,7 +195,7 @@ pub fn split_result(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], 
     const before = cx.open.len()
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
     const from = lent_origins(g, b, s, ns[..], rv)?
-    const (slot, h) = open_binding(g, src, mut cx, ty, before, take rv, take origin)?
+    const (slot, h) = open_binding(g, src, mut cx, ty, before, take rv, take origin, None)?
     for c in copies {
         const part = extend(owner(slot), clone_path(c.2))
         const sh = shape(g, src, b.locals[c.0].ty)?
@@ -245,10 +245,38 @@ fn name_origins(g: Globals, b: Body, mut cx: Cx, u: usize, from: [Access]) -> Re
     Ok(())
 }
 
+/// Name `u` for the view another name has through hold `h`. If `u` ends no
+/// later than the hold may, both read through its grant, and a read after
+/// its release is refused when the graph is emitted. If `h` is a scoped
+/// binding `u` outlives (`const r = match f(x) { Some(v) => v, .. }`), `u`
+/// names what the call was lent, as a part `split_result` binds does.
+pub fn named_grant(g: Globals, b: Body, mut cx: Cx, u: usize, h: usize) -> Result[(), String] {
+    for (v, w) in cx.views {
+        if v == h && cx.depths[w as usize] <= cx.depths[u] {
+            note(mut cx, u, Origin.Grant(h))
+            return Ok(())
+        }
+    }
+    var from = List[Access].new()
+    var found = false
+    for x in cx.binds {
+        if x.hold == h && x.from is Some(l) {
+            found = true
+            for a in l {
+                from.push(clone_access(a))
+            }
+        }
+    }
+    if !found {
+        return Err("oc: a name for a view a call returned, named again (not yet)".to_string())
+    }
+    name_origins(g, b, mut cx, u, from[..])
+}
+
 /// What scoped call `rv` of `e` was lent for each of its result's origins
 /// `ns` that text or a slice may view: the value keeps each whole argument
 /// borrowed. Plain data (`plain`) has no storage such a part could view.
-fn lent_origins(g: Globals, b: Body, e: Id[Expr], ns: [usize], rv: Rv) -> Result[List[Access], String] {
+pub fn lent_origins(g: Globals, b: Body, e: Id[Expr], ns: [usize], rv: Rv) -> Result[List[Access], String] {
     ref x = b.exprs.get(e)
     var from = List[Access].new()
     if x.kind is .Call(f, args) && rv is .Call(_, out) {
