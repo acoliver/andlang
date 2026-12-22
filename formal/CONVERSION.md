@@ -6,6 +6,68 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `2a21adb46ff4115bb2975e20c0c44a36e1cd9b55`
+on 2026-12-21. The sole delta from `1be1458e` is compiler lowering
+for a non-moving `if ... is` on a shared view returned by a call,
+where only owned copy fields are bound. The upstream compiler and
+its 14 new Gate 3 pins are retained verbatim. The merged compiler
+rebuilt with the preceding compiler and passed its own source check.
+
+### Returned-call view copies
+
+The existing reviewed graph-validator transfer is unchanged: the
+delta is in the graph producer, not the Rocq theory, Lean validator
+or solver obligations. The new
+[focused observation runner](lean/transfer/call_view_copies.py)
+reads the actual new upstream pin sources. In the named emitted MIR
+function it checks the distinct test/copy temporaries, reads under
+the returned handle, release before branching and moves of the
+owned copies in the true arm. The check does not assert that
+independent input loans are always dead at the branch.
+
+- Nine legal sources check, emit true graphs with closed named
+  census targets, and produce their independently expected output
+  through the actual interpreter.
+- Five negative cases emit false graphs and rejected named census
+  targets. Three source checks reject with the specified E0505 or
+  E0601 diagnostics. Two upstream `IllegalHole` sources still
+  pass source checking; they are explicitly pending, not admissible
+  programs. No negative case is interpreted.
+- All 14 have the expected emitted MIR shape, including both arms
+  of the else-if chain, the loop and the separate slice input loan.
+  These are lowering observations, not a correctness theorem.
+- The 1,140 existing whole-source pins were re-observed; every
+  source/graph digest, admission, graph verdict and named census
+  verdict is unchanged. Across 1,154 pins the upstream classifications
+  are 870 OK, six improved, 278 pending, with 531 named census rows.
+  The 521 previously kernel-replayed graph records are unchanged.
+
+The new [observation ledger](lean/transfer/call_view_copies_evidence.tsv)
+and [whole-source ledger](lean/transfer/pin_evidence.tsv) identify
+the exact source and graph digests. The regular pin replay also
+has explicit runtime and source rejection controls for this delta.
+All 14 new graph verdicts await actual Rocq/Lean kernel replay.
+Lean, Rocq, Cargo and Z3 are unavailable in this environment; no
+fresh kernel, Rust suite or solver credit is claimed. The earlier
+foreign, standard-library, host and package-preview proof retries
+remain outstanding; they were not part of this delta.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/call_view_copies.py --evidence /tmp/call-view-copies.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix patterns_ft_
+```
+
+The first command is observation-only. The second and third require
+the proof tools; the pin runner exits nonzero for unresolved source
+or graph expectations even when a false graph replays successfully.
+
+Main advanced to `b7051379` (computed-list consuming loops) during
+this check. That newer delta is not yet merged or evaluated here;
+it is the next upstream-only maintenance batch.
+
+## Previous evidence (through 1be1458e)
+
 Upstream synchronized through `1be1458e11d43bde8f832d4b5bcc1cf20c6b83f9`
 on 2026-12-21. Three commits since `dfc20b11`: the ownership
 pilot now admits a restricted class of direct foreign calls under

@@ -16,17 +16,19 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
 import self.og_types.{shape}
-import self.og_facts.{clone_access}
+import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, if_is_guarded, scoped_let_else, binds}
 import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on, let_else}
 import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
-import self.oc_bind.{owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
+import self.oc_bind.{owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
-import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth}
+import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
+import self.oc_leaf.{leafy, field_of_view}
+import self.oc_args.{through_call}
 import self.oc_still.{still_dest, still_into}
 
 /// Whether `e` is control flow this module lowers.
@@ -355,6 +357,10 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
         if binds(pat) || (!moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)) {
             return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
         }
+        var us = List[u32].new()
+        if !moves && binds_in(b, pat) && through_call(b, s) && !field_of_view(b, s) && owned_copies(g, src, b, pat, mut us) {
+            return if_view_copies(g, src, b, mut cx, c, s, us[..], t, els, take dest)
+        }
     }
     if x.kind is .Binary(.And, l, r) {
         if if_scoped_and(g, src, b, mut cx, l, r, t, els, clone_dest(dest))? {
@@ -365,6 +371,70 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
         return if_chain(g, src, b, mut cx, c, t, els, take dest)
     }
     if_expr(g, src, b, mut cx, c, t, els, take dest)
+}
+
+/// `if s is pat { t } else { els }` where call `s` returns a shared `ref`
+/// and `pat` binds only copies, the locals `us`. The test and every copy
+/// are read under the call's loan, which ends before the branch, so the
+/// arms run with nothing borrowed. The copies are read on both outcomes:
+/// a read of what the loan lends is allowed on either.
+fn if_view_copies(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], s: Id[Expr], us: [u32], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const test = temp(mut cx, Tree.Int(()))
+    var slots = List[usize].new()
+    for u in us {
+        slots.push(temp(mut cx, shape(g, src, b.locals[u as usize].ty)?))
+    }
+    const (read, yes, no, after) = (label(mut cx), label(mut cx), label(mut cx), label(mut cx))
+    const before = cx.open.len()
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    const (a, ty) = view_part(g, src, b, mut cx, s)?
+    const lent = if leafy(cx, a) { Tree.Int(()) } else { shape(g, src, ty)? }
+    view_read(mut cx, a, lent, Tree.Int(()), test)?
+    for k in 0..us.len() {
+        view_read(mut cx, a, lent, shape(g, src, b.locals[us[k] as usize].ty)?, slots[k])?
+    }
+    release_to(mut cx, before)?
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(read))
+    synth(mut cx, Op.Label(read))
+    var arms = List[Id[Block]].new()
+    arms.push(t)
+    if els is Some(x) {
+        arms.push(x)
+    }
+    release_dead(b, mut cx, c, arms[..])
+    synth(mut cx, Op.Branch(owner(test), yes, no))
+    synth(mut cx, Op.Label(yes))
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    for k in 0..us.len() {
+        const u = us[k] as usize
+        cx.depths[u] = cx.scopes.len()
+        declare(mut cx, u)?
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(slots[k])))))?
+    }
+    contents(g, src, b, mut cx, t, clone_dest(dest))?
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(after))
+    synth(mut cx, Op.Label(no))
+    match els {
+        Some(x) => region(g, src, b, mut cx, x, take dest, after)?,
+        None => unit_to(mut cx, take dest)?,
+    }
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// A value of shape `out` read into temporary `to` from what is lent at
+/// `a`, of shape `lent`: a stand-in borrows it whole.
+fn view_read(mut cx: Cx, a: Access, lent: Tree[()], take out: Tree[()], to: usize) -> Result[(), String] {
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, clone_ty(lent)))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(out), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Lend(clone_access(a)))
+    add(mut cx, Op.Assign(Dest.Init(owner(to)), Rv.Call(Callee.Stand(k), args)))
 }
 
 /// `if l && (s is pat)` or `if (s is pat) && r` where `s` is a scoped call

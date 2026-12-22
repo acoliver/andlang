@@ -1208,5 +1208,41 @@
   },
   "scoped_il_handed_wide_literal": {
     "interpreter_stdout": "some\n"
+  },
+  "patterns_ft_arena_two_copies": {
+    "interpreter_stdout": "7\n"
+  },
+  "patterns_ft_indexed_owner_noncopy_enum": {
+    "interpreter_stdout": "3\n"
+  },
+  "patterns_ft_copy_struct_part": {
+    "interpreter_stdout": "3\n"
+  },
+  "patterns_ft_owner_written_in_body": {
+    "interpreter_stdout": "7\n"
+  },
+  "patterns_ft_owner_written_in_else": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_ft_else_if_chain": {
+    "interpreter_stdout": "7\n"
+  },
+  "patterns_ft_in_loop": {
+    "interpreter_stdout": "21\n"
+  },
+  "patterns_ft_var_binding": {
+    "interpreter_stdout": "8\n"
+  },
+  "patterns_ft_list_cleared_in_body": {
+    "interpreter_stdout": "7\n"
+  },
+  "patterns_ft_moved_in_argument": {
+    "source_error": "error[E0505]"
+  },
+  "patterns_ft_moved_in_body_used_after": {
+    "source_error": "error[E0505]"
+  },
+  "patterns_ft_slice_read_after_clear": {
+    "source_error": "error[E0601]"
   }
 }
