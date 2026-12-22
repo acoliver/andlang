@@ -314,7 +314,7 @@ fn reads_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
 /// struct, tuple, enum or array with a part that may. A scalar or other
 /// plain data of another type cannot; anything else (a view, a pointer, a
 /// box, a generic) is assumed to.
-fn may_hold(g: Globals, t: Ty, target: Ty, depth: usize) -> bool {
+pub fn may_hold(g: Globals, t: Ty, target: Ty, depth: usize) -> bool {
     if t == target || depth > 8 {
         return true
     }

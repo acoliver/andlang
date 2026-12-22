@@ -68,34 +68,50 @@ pub fn bound_value(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bo
 /// The scoped call `s` bound to a fresh temporary: the place the arms
 /// test, how they read it, and the loan the join releases.
 pub fn bind_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[(Access, Source, usize?), String] {
-    ref x = b.exprs.get(s)
-    const sh = scoped_shape(g, src, x.ty)?
     // An argument held while a later one ran stays held, beneath the
     // binding, until the binding ends (`unbind`).
     const kept = cx.open.len()
+    const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
+    lends_temporary(cx, ns[..], rv)?
+    const (slot, h) = open_binding(g, src, mut cx, b.exprs.get(s).ty, kept, take rv, take origin)?
+    Ok((owner(slot), Source.Scoped(h), Some(h)))
+}
+
+/// The call `s` returning a scoped value, its arguments evaluated; the
+/// shape of its first origin; and which arguments its origins are.
+pub fn scoped_call(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[(Rv, Tree[()], List[usize]), String] {
+    ref x = b.exprs.get(s)
     const (callee, rv) = match x.kind {
         .Call(f, args) => (f, call_of(g, src, b, mut cx, s, f, args)?),
         _ => return Err("oc: a scoped value from this kind of expression (not yet)".to_string()),
     }
-    const origin = match rv {
-        .Call(.Graph(_), _) => {
-            const d = signature(g, src, callee as usize)?
-            lends_temporary(cx, d, rv)?
-            first_origin(d)?
-        },
-        .Call(.Stand(k), _) => {
-            lends_temporary(cx, cx.stands[k], rv)?
-            first_origin(cx.stands[k])?
-        },
+    const (origin, from) = match rv {
+        .Call(.Graph(_), _) => result_origins(signature(g, src, callee as usize)?)?,
+        .Call(.Stand(k), _) => result_origins(cx.stands[k])?,
         _ => return Err("oc: a scoped call of an adapted function (not yet)".to_string()),
     }
-    const slot = temp(mut cx, take sh)
+    Ok((rv, origin, from))
+}
+
+fn result_origins(d: Descriptor) -> Result[(Tree[()], List[usize]), String] {
+    const from = match d.returns {
+        .Scoped(_, o) => origin_indices(d.params[..], o),
+        _ => List[usize].new(),
+    }
+    Ok((first_origin(d)?, from))
+}
+
+/// Scoped call `rv` of type `ty`, whose first origin has shape `origin`,
+/// stored to a fresh slot under a new loan: the slot and the loan. The
+/// holds above `kept` are its arguments'.
+pub fn open_binding(g: Globals, src: Sources, mut cx: Cx, ty: Ty, kept: usize, take rv: Rv, take origin: Tree[()]) -> Result[(usize, usize), String] {
+    const slot = temp(mut cx, scoped_shape(g, src, ty)?)
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.Bind(h, slot), rv))?
     cx.open.push(h)
-    cx.binds.push(Binding { hold: h, slot, ty: x.ty, origin, loops: cx.loops.len(), kept, scopes: cx.scopes.len() })
-    Ok((owner(slot), Source.Scoped(h), Some(h)))
+    cx.binds.push(Binding { hold: h, slot, ty, origin, loops: cx.loops.len(), kept, scopes: cx.scopes.len() })
+    Ok((slot, h))
 }
 
 /// `s is p`, of scoped call `s` and a pattern `p` that binds nothing, as
@@ -225,17 +241,17 @@ pub fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32
     }
 }
 
-/// Refuses scoped call `rv`, of signature `d`, where an argument for one
-/// of its result's origins is lent from a temporary: the graph keeps the
+/// Refuses scoped call `rv` where an argument for one of its result's
+/// origins `ns` is lent from a temporary: the graph keeps the
 /// loan on that temporary until the binding ends, but a computed argument
 /// is retired with its full-expression, an `is` test's condition, and a
 /// copied one is passed by the address of the place it was copied from,
 /// so the loan would keep neither the storage the value views. Literal
 /// storage, lasting for the function, and a still slot (oc_still), the
 /// slot of a `ref` of storage that outlives the call, are kept.
-fn lends_temporary(cx: Cx, d: Descriptor, rv: Rv) -> Result[(), String] {
-    if rv is .Call(_, args) && d.returns is .Scoped(_, o) {
-        for k in origin_indices(d.params[..], o) {
+fn lends_temporary(cx: Cx, ns: [usize], rv: Rv) -> Result[(), String] {
+    if rv is .Call(_, args) {
+        for k in ns {
             if k < args.len() && args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp {
                 const lit = cx.lit is Some(t) && t == q.slot
                 const still = q.slot < cx.frozen.len() && cx.frozen[q.slot]

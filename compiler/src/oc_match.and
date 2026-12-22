@@ -29,6 +29,7 @@ import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project, scoped_kind, copy_parts}
 import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part}
 import self.oc_statval.{value_temp, static_value}
+import self.oc_named.{split_result}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
@@ -279,6 +280,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
     match x.kind {
         .Is(_, _, _) if protocol_binds(b, e) => Ok(()),
         .Is(s, pat, _) if spread_parts(g, src, b, s, pat) is Some(parts) => spread(g, src, b, mut cx, parts[..]),
+        .Is(s, .Tuple(ps), _) if scoped_scrutinee(g, src, b, cx, s) => split_result(g, src, b, mut cx, s, ps[..]),
         .Is(s, pat, moves) => {
             ref sx = b.exprs.get(s)
             const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))

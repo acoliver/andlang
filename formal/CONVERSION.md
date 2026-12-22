@@ -6,6 +6,78 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `55e8b97fa409de3a2b92a6202e6ae6a86b48645e`
+on 2026-12-22. The delta from `67ef609d` supports
+constant tuple destructuring of a scoped call result. The
+whole call is bound under one temporary loan, copy components
+are read out before release and moved into their declared
+locals afterward, and named view components retain their
+original provenance where required. Upstream compiler sources
+and release tests are preserved verbatim. The merged compiler
+rebuilt with the preceding compiler and passed its own
+source check. No Rocq theory, Lean validator, solver obligation
+or upstream release gate changed.
+
+### Scoped tuple call results
+
+The [focused observation runner](lean/transfer/scoped_tuple_calls.py)
+uses the actual upstream full-program pins, compiler admission,
+emitted graph/MIR, census and interpreter output. It checks the
+single scoped result binding, exact scalar or composite copy
+before its release, post-release move into the new local, and
+no subsequent use of the released result slot. It checks name
+watches on the original lent storage for nonplain arguments,
+including both names ending before a legal later source move.
+These are compiler-output observations, not a proof of lowering
+adequacy or of general scoped slice returns.
+
+- Twelve new legal sources produce true graphs and closed named
+  census targets. Each produces the independently expected
+  output in the real interpreter. The preceding compiler refused
+  all twelve of their graphs; its legal runtime outputs agree.
+- Seven new negative sources emit false graphs and rejected
+  named census targets. Four source checks reject with pinned
+  errors (three E0505, one E0603). Three accepted-by-source
+  upstream `IllegalHole` programs remain pending despite their
+  false graphs. No negative case is executed.
+- One negative slice-result boundary remains graphless: the
+  source checker rejects with E0601 and the named census target
+  is rejected, but the whole-program graph refuses a still
+  unsupported scoped return. The refusal receives no proof
+  credit; the ledger records its exact diagnostic.
+- All 1,189 prior full-program pins retain exact source/graph
+  digests, admissions, graph verdicts and named census verdicts.
+  The previous 14 static-text tuple focused observations
+  (including MIR digests) are byte-identical.
+
+The [focused ledger](lean/transfer/scoped_tuple_calls_evidence.tsv)
+records all 20 cases, with source/graph/MIR digests, copy and
+watch shapes, census status and legal interpreter output. The
+[whole-source ledger](lean/transfer/pin_evidence.tsv) now has
+1,209 cases: 917 OK, seven improved, 285 pending, and 586 upstream
+named census observations. The 515 carried kernel-replayed
+graph records remain unchanged.
+
+**Pending:** All 19 newly emitted graphs (12 true, seven
+false) require actual Rocq/Lean kernel replay. The three
+source-check holes and graphless scoped slice-return boundary
+remain unconverted. Lean, Rocq, Z3 and Cargo are unavailable
+here. No fresh kernel replay, Rust test suite or solver
+proof credit is claimed; earlier proof obligations are
+unchanged. No proof holes or axioms were introduced.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/scoped_tuple_calls.py --evidence /tmp/scoped-tuple-call-evidence.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix views_ct_
+```
+
+The first command is observation-only. The kernel replay
+command intentionally remains nonzero for unresolved source
+or graph cases even when emitted false graphs replay.
+
+## Previous evidence (through 67ef609d)
+
 Upstream synchronized through `67ef609d472508ac0712a497c0ca8258d718957a`
 on 2026-12-21. One commit since `f161ca78`: static text tuples
 selected by matching text now lower the value-producing arms

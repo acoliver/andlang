@@ -1358,5 +1358,56 @@
   },
   "ownership_rules_b23_f_uninit_literal_choice": {
     "source_error": "error[E0510]"
+  },
+  "views_ct_text_pair": {
+    "interpreter_stdout": "12\n"
+  },
+  "views_ct_passed_on": {
+    "interpreter_stdout": "12\n"
+  },
+  "views_ct_wildcard": {
+    "interpreter_stdout": "8\n"
+  },
+  "views_ct_copy_part": {
+    "interpreter_stdout": "5\n"
+  },
+  "views_ct_enum_part": {
+    "interpreter_stdout": "7\n"
+  },
+  "views_ct_struct_part": {
+    "interpreter_stdout": "7\n"
+  },
+  "views_ct_tuple_part": {
+    "interpreter_stdout": "11\n"
+  },
+  "views_ct_in_a_loop": {
+    "interpreter_stdout": "19\n"
+  },
+  "views_ct_computed_argument": {
+    "interpreter_stdout": "7\n"
+  },
+  "views_ct_plain_argument_written": {
+    "interpreter_stdout": "10\n"
+  },
+  "views_ct_string_argument": {
+    "interpreter_stdout": "5\n"
+  },
+  "views_ct_string_moved_after_last_use": {
+    "interpreter_stdout": "5\n"
+  },
+  "views_ct_argument_moved": {
+    "source_error": "error[E0505]"
+  },
+  "views_ct_moved_before": {
+    "source_error": "error[E0505]"
+  },
+  "views_ct_moved_while_named": {
+    "source_error": "error[E0603]"
+  },
+  "views_ct_enum_part_moved_before": {
+    "source_error": "error[E0505]"
+  },
+  "views_ct_slice_part_live_over_write": {
+    "source_error": "error[E0601]"
   }
 }
