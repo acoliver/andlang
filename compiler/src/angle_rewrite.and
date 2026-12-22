@@ -2,15 +2,21 @@
 // `andlang fmt --to-angle PACKAGE RELATIVE_SOURCE` for one loaded
 // source of a package: a `src/...` source of the root package, or a
 // `std/NAME.and` standard library source the package's checks loaded
-// (an imported `std:` module, or a bundled prelude file). Nothing is
-// written. Each form is checked in normal and test mode as v0.1; the
-// checker marks are the union of the two checks, and a file that
-// checks in only one mode is refused. A package file is refused when
-// its root package is v0.2, when the path is not a loaded
-// root-package source in a check, or when it has an item neither
-// check sees (an inactive `cfg` item may hide unmarked generic
-// sites). A std file is refused when the selected standard library
-// is already v0.2 or when no check loaded it as a std source.
+// (an imported `std:` module, or a bundled prelude file). The batch
+// form `andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE...`
+// previews each requested source with the same validation and
+// formatting, from one normal/test check pair shared by all of
+// them, and writes each result to stdout as a decimal UTF-8
+// byte-length, a newline, then the raw source bytes, in request
+// order. Nothing is written. Each form is checked in normal and
+// test mode as v0.1; the checker marks are the union of the two
+// checks, and a file that checks in only one mode is refused. A
+// package file is refused when its root package is v0.2, when the
+// path is not a loaded root-package source in a check, or when it
+// has an item neither check sees (an inactive `cfg` item may hide
+// unmarked generic sites). A std file is refused when the selected
+// standard library is already v0.2 or when no check loaded it as a
+// std source.
 // Only parser `generic_opens` and checker `generic_uses` sites are
 // turned; indexing, slicing, array literals and `[T]` types keep
 // `[]`. The converted text is verified to re-read as v0.2 at exactly
@@ -20,6 +26,7 @@
 // edit is in the same bytes.
 
 import std.fs
+import std.io
 import std.path
 import self.ast.{Span}
 import self.lexer.{lex}
@@ -32,6 +39,8 @@ import self.loader.{std_dir}
 import self.body.{Body}
 import self.fmt.{format_version}
 
+const USAGE: str = "usage: andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE..."
+
 pub fn to_angle_command(args: [String]) -> i32 {
     if args.len() == 1 && !args[0].as_str().starts_with("-") && args[0].as_str().ends_with(".and") {
         return standalone(args[0].as_str())
@@ -39,7 +48,10 @@ pub fn to_angle_command(args: [String]) -> i32 {
     if args.len() == 2 && !args[0].as_str().starts_with("-") && !args[1].as_str().starts_with("-") {
         return package_file(args[0].as_str(), args[1].as_str())
     }
-    eprintln("usage: andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE")
+    if args.len() >= 3 && args[0].as_str() == "--batch" && !args[1].as_str().starts_with("-") {
+        return batch(args[1].as_str(), args[2..args.len()])
+    }
+    eprintln("{USAGE}")
     2
 }
 
@@ -80,54 +92,99 @@ fn standalone(path: str) -> i32 {
         return 1
     }
     const uses = package_uses(normal.0, nfile, tested.0, tfile)
-    preview(path, source.as_str(), uses[..], bom)
+    match formatted_preview(path, source.as_str(), uses[..], bom) {
+        Ok(out) => {
+            print(out.as_str())
+            0
+        },
+        Err(status) => status,
+    }
 }
 
 fn package_file(package: str, rel: str) -> i32 {
-    if !rel.ends_with(".and") || rel.starts_with("/") || rel.contains("..") {
-        eprintln("usage: andlang fmt --to-angle PACKAGE RELATIVE_SOURCE")
+    if !valid_rel(rel) {
+        eprintln("{USAGE}")
         return 2
     }
-    if rel.starts_with("src/") {
-        return package_source(package, rel)
-    }
-    if rel.starts_with("std/") && !rel[4..rel.len()].contains("/") {
-        return package_source(package, rel)
-    }
-    eprintln("usage: andlang fmt --to-angle PACKAGE RELATIVE_SOURCE")
-    2
-}
-
-fn package_source(package: str, rel: str) -> i32 {
     const (normal, tested) = match check_pair(package) {
         Ok(c) => c,
         Err(status) => return status,
     }
+    match convert_loaded(package, normal, tested, rel) {
+        Ok(text) => {
+            print(text.as_str())
+            0
+        },
+        Err(status) => status,
+    }
+}
+
+fn valid_rel(rel: str) -> bool {
+    if !rel.ends_with(".and") || rel.starts_with("/") || rel.contains("..") {
+        return false
+    }
+    if rel.starts_with("src/") {
+        return true
+    }
+    rel.starts_with("std/") && !rel[4..rel.len()].contains("/")
+}
+
+fn batch(package: str, rels: [String]) -> i32 {
+    for rel in rels {
+        if rel.as_str().starts_with("-") || !valid_rel(rel.as_str()) {
+            eprintln("{USAGE}")
+            return 2
+        }
+    }
+    const (normal, tested) = match check_pair(package) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    var out = String.new()
+    for rel in rels {
+        const text = match convert_loaded(package, normal, tested, rel.as_str()) {
+            Ok(t) => t,
+            Err(status) => return status,
+        }
+        out.push_str("{text.len()}\n{text}")
+    }
+    match io.stdout().write_str(out.as_str()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln("andlang fmt --to-angle: cannot write batch output: {e}")
+            1
+        },
+    }
+}
+
+/// Preview one loaded source from an already-run check pair, or the
+/// failure status to report (1) after printing the diagnostic.
+fn convert_loaded(package: str, normal: (List[(u32, usize)], Sources), tested: (List[(u32, usize)], Sources), rel: str) -> Result[String, i32] {
     // Resolve in each check separately: file ids need not agree.
     const (nfile, tfile) = match resolve_pair(package, normal.1, tested.1, rel) {
         Ok(f) => f,
         Err(why) => {
             eprintln("andlang fmt --to-angle: {rel} cannot be converted: {why}")
-            return 1
+            return Err(1)
         },
     }
     if file_angle(normal.1, nfile) || file_angle(tested.1, tfile) {
         eprintln("andlang fmt --to-angle: {rel} cannot be converted: the selected source already uses language-version v0.2")
-        return 1
+        return Err(1)
     }
     const (source, bom) = match loaded_text(normal.1, nfile, tested.1, tfile) {
         Ok(t) => t,
         Err(why) => {
             eprintln("andlang fmt --to-angle: {rel} cannot be converted: {why}")
-            return 1
+            return Err(1)
         },
     }
     if unseen_items(normal.1, nfile, tested.1, tfile, source.as_str()) {
         eprintln("andlang fmt --to-angle: {rel} cannot be converted: it has an item neither the normal nor the test check sees, so its generic sites are not all marked")
-        return 1
+        return Err(1)
     }
     const uses = package_uses(normal.0, nfile, tested.0, tfile)
-    preview(rel, source.as_str(), uses[..], bom)
+    formatted_preview(rel, source.as_str(), uses[..], bom)
 }
 
 fn resolve_pair(package: str, normal: Sources, tested: Sources, rel: str) -> Result[(u32, u32), String] {
@@ -285,7 +342,7 @@ fn check_uses(path: str, test: bool) -> Result[(List[(u32, usize)], Sources), i3
     const o = match parse_options(argv[..]) {
         Ok(o) => o,
         Err(_) => {
-            eprintln("usage: andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE")
+            eprintln("{USAGE}")
             return Err(2)
         },
     }
@@ -305,19 +362,19 @@ fn check_uses(path: str, test: bool) -> Result[(List[(u32, usize)], Sources), i3
     Ok((g.generic_uses.clone(), src))
 }
 
-fn preview(path: str, source: str, uses: [(u32, usize)], bom: bool) -> i32 {
+fn formatted_preview(path: str, source: str, uses: [(u32, usize)], bom: bool) -> Result[String, i32] {
     const (converted, intended) = match convert(source, uses) {
         Ok(c) => c,
         Err(why) => {
             eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
-            return 1
+            return Err(1)
         },
     }
     match verify_v02(converted.as_str(), intended[..]) {
         Ok(()) => {},
         Err(why) => {
             eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
-            return 1
+            return Err(1)
         },
     }
     var final_text = String.new()
@@ -326,13 +383,10 @@ fn preview(path: str, source: str, uses: [(u32, usize)], bom: bool) -> i32 {
     }
     final_text.push_str(converted.as_str())
     match format_version(final_text.as_str(), true) {
-        Ok(out) => {
-            print(out)
-            0
-        },
+        Ok(out) => Ok(out),
         Err(why) => {
             eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
-            1
+            Err(1)
         },
     }
 }
