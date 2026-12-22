@@ -1,0 +1,1266 @@
+{
+  "before": {
+    "sha256": "35efc01f1dce47abc458653e6239b39cbe8c2467af7a8736b773c8b26832ce11",
+    "summary": "oc-census: 4164 functions: valid 4128 (3619 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 36, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283",
+    "targets": [
+      {
+        "key": "u0:parse_attrs:Parser.cfg_pred",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)",
+        "number": 3907
+      },
+      {
+        "key": "u0:parse_expr:Parser.jump",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)",
+        "number": 3918
+      },
+      {
+        "key": "u0:parse_expr:Parser.member",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "number": 3928
+      }
+    ]
+  },
+  "after": {
+    "sha256": "cc743e93c442682abe1c3dfd84ad406b751e23735124add11028be42106432a7",
+    "summary": "oc-census: 4176 functions: valid 4143 (3708 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 33, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283",
+    "targets": [
+      {
+        "key": "u0:parse_attrs:Parser.cfg_pred",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3919
+      },
+      {
+        "key": "u0:parse_expr:Parser.jump",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3930
+      },
+      {
+        "key": "u0:parse_expr:Parser.member",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3940
+      }
+    ]
+  },
+  "removed": [
+    {
+      "key": "u0:angle_rewrite:convert",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:unseen_items",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:verify_v02",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:main:dump_files",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:main:phase_dump",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_view:views_through",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_angle:Parser.angle_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_angle:Parser.try_angle_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.attributed_method",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.attributes",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.cfg_attr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.cfg_pred",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.contracts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.expr_no_struct",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.invariants",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.pure_fn",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.array_body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.array_lit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.binary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.block_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.block_like",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.bracket_suffix",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.call_arg_list",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.call_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.cast",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.expr_no_assign",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.if_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.jump",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: an `is` test that binds a borrow, on the right of `&&` or `||` (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.keyword_primary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.loop_body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.match_arm",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.match_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.member",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a view of a parameter passed `mut` (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.more_elems",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.paren_or_tuple",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.postfix",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.primary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.str_lit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.struct_lit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.struct_lit_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.unary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.const_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.enum_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.extern_block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.fn_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.impl_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.impl_member",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.item",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.item_inner",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.item_kind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.items",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.static_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.struct_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.struct_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.trait_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.type_item",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.binding",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.defer_stmt",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.ref_binding",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.statement",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.binding_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.literal_or_range_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.literal_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.paren_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.path_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.pattern",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.pattern_alt",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.struct_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.struct_pat_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.variant_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.variant_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:Parser.interpolation",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:parse",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:parse_version",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "u0:angle_rewrite:convert",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:unseen_items",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:verify_v02",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:main:dump_files",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:main:phase_dump",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:block_departs",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:depart",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:departing",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:if_view_chain",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:return_departs",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:returned",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:view_binds",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:view_chain",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_release:views_through",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:declared",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:returned_name",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:scrutinee_of",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_view:through_view",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_angle:Parser.angle_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_angle:Parser.try_angle_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.attributed_method",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.attributes",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.cfg_attr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.cfg_pred",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.contracts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.expr_no_struct",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.invariants",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_attrs:Parser.pure_fn",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.array_body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.array_lit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.binary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.block_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.block_like",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.bracket_suffix",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.call_arg_list",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.call_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.cast",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.expr_no_assign",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.if_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.jump",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.keyword_primary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.loop_body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.match_arm",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.match_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.member",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.more_elems",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.paren_or_tuple",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.postfix",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.primary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.str_lit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.struct_lit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.struct_lit_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_expr:Parser.unary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.const_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.enum_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.extern_block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.fn_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.impl_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.impl_member",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.item",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.item_inner",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.item_kind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.items",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.static_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.struct_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.struct_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.trait_decl",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.type_item",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.binding",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.defer_stmt",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.ref_binding",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_stmt:Parser.statement",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.binding_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.literal_or_range_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.literal_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.paren_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.path_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.pattern",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.pattern_alt",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.struct_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.struct_pat_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.variant_fields",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_types:Parser.variant_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:Parser.interpolation",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:parse",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:parse_version",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [
+    {
+      "key": "u0:oc_view:views_through",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "relocated_closed": [
+    {
+      "before": {
+        "key": "u0:oc_view:views_through",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "count": 1
+      },
+      "after": {
+        "key": "u0:oc_release:views_through",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "count": 1
+      },
+      "body_sha256": "af3da7678eb48f467303127f18caa151e56e3c1fc258db57b21c06d7a5b9245a"
+    }
+  ],
+  "unexplained_closed_row_losses": [],
+  "evidence": "compiler_census_observation"
+}

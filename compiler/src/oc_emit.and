@@ -86,7 +86,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
     Cx {
         i: 0, index, trusted, foreign, premises: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
     }
 }
 

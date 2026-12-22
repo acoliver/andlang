@@ -6,6 +6,147 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `5b78d002f8208c7157def5c1fd834406ffa0dc8f`
+on 2026-12-22. The delta from `2d50d64e` is the parser
+group: returned-view bindings in conjunctions, early departure
+from return-only paths, and text reborrows from returned view
+parts, including character iteration. The compiler rebuilt
+with the preceding compiler and passed its self-check.
+Compiler, upstream Rocq files, tests and release gates are
+preserved verbatim. No validator or solver input changed.
+
+### Returned views and the parser group
+
+The [focused runner](lean/transfer/parser_group_delta.py)
+re-observes the 73 new upstream pins and the complete existing
+pin set to detect graph drift caused by the changed lowering.
+It uses actual native compiler source checks, whole-program OC
+exports, named census frames and legal interpreter runs. Negative
+pins are never executed, even when admitted by the source checker.
+
+- The [pin ledger](lean/transfer/pin_evidence.tsv) contains 1,419
+  observations: 1,075 OK, 12 improved and 332 pending, with 796
+  named census observations. All 73 new pins match their upstream
+  expected classification: 47 OK, 26 pending. Of 23 legal pins,
+  22 emit true graphs with closed named census rows; the single
+  LegalPending case has a false graph. All 23 match separately
+  specified interpreter outputs on both native compilers.
+- All 50 new illegal pins are either false (39) or graph refusals
+  (11). Twenty-five of these still pass the source checker,
+  including seven refusals, so those checker gaps remain
+  pending, not safe acceptances. None emits a true graph.
+  The corrected upstream refusal classifications are retained.
+- Of the 1,346 prior pins, seven graph records change. Four legal
+  true graphs remain true with unchanged interpreter output;
+  two false graphs remain false; `loops_b75_f_item_escapes`
+  moves from refused to false and is still source-rejected.
+  The other 1,339 prior records remain unchanged. Of 515 carried
+  kernel-replayed graphs, 510 retain their graph identity and
+  five changed graphs now need fresh replay. The seven changed
+  rows are all recorded as not replayed, not credited as proofs.
+- The [before/after delta](lean/transfer/parser_group_pin_delta.json)
+  records all 80 new/changed rows and their observed diagnostics
+  and named fate. The [path controls](lean/transfer/parser_group_path_evidence.json)
+  vary only inputs of thirteen upstream legal fixtures to exercise
+  the alternate return branches, also checking nested returns,
+  fallthrough and non-ASCII character iteration. All thirteen
+  match specific expected interpreter output on both compilers.
+  Twelve emit true graphs and the known loop-return pending
+  variant emits false. These are observations, not kernel proofs.
+- [Five graph-marker controls](lean/transfer/parser_group_marker_evidence.json)
+  independently observe actual returned-view, borrow, branch,
+  iteration and EndChild operations on the new legal graphs.
+  The observed hashes agree with the pin ledger; exact marker
+  counts and all 23 original legal interpreter expectations are
+  now checked by the standard pin replay harness.
+
+### Whole compiler census
+
+The [compiler census delta](lean/transfer/parser_group_compiler_census.json)
+comes from complete four-shard runs on the two respective native
+compiler/source-tree pairs, not extrapolation from selected frames.
+It reproduces the upstream result: 3,619 → 3,708 closed functions
+(+89), 226 → 152 valid but open, 36 → 33 refused, and 283
+valid under foreign premises unchanged. Total rows increase from
+4,164 to 4,176. The three target functions Parser.jump,
+Parser.cfg_pred and Parser.member go from refused to closed.
+Seventy-four previously open rows close along with those three.
+Twelve new helpers close. A raw owner-key comparison identifies
+one removed and one added closed row for views_through; its
+source is identical except for visibility and it moved from
+oc_view to oc_release. The ledger records the source digest and
+both rows, leaving no unexplained closed-row losses. Closure is
+a compiler-census observation, not an independent proof.
+
+Reproduce from the two full outputs of
+`tools/oc_census_sharded.py` with the corresponding compiler binary
+and source tree, using four shards:
+
+```sh
+python3 -B formal/lean/transfer/parser_group_delta.py --census-before /tmp/before.tsv --census-after /tmp/after.tsv --census-evidence /tmp/parser-census.json
+```
+
+### New proof obligations and scope
+
+The new lowering rules reuse the graph validator, but testing
+its verdicts cannot establish that the lowering is sound.
+Observe and eventually prove the following separately:
+
+1. A short-circuit condition's binding-origin and last-use
+   analysis must preserve the returned view through every
+   subsequent alias/reborrow use (including nested branches
+   and loop iterations), distinguish the two arm paths and
+   justify each emitted EndChild. Ignoring writes before the
+   call-returned view's declaration must not ignore a write
+   after that declaration or a loop-carried use.
+2. Return-only departure must retire eligible scopes exactly
+   once, innermost first, and preserve other paths' scope
+   stacks and loans. No departing block may use an ended
+   view or a local retired along that path; nested departures
+   and emitter restoration must not cause a runtime reopen
+   or double retirement. The graph validator's stack/flow
+   checks are necessary, not a proof of source lowering.
+3. A text binding from a returned-view part is a shared
+   reborrow. Its origin/grant shape, parent hold and iteration
+   lifetime must agree with the source reference, and the
+   parent cannot end while the child is still used. Refusals
+   in closures, under defers, and in unsupported return paths
+   remain outside the newly covered model.
+
+**Pending:** 62 new emitted pin graphs and seven changed
+prior graphs require independent Rocq/Lean kernel replay;
+11 new graphless negative pins receive no graph credit.
+The 13 path variants also await independent replay.
+No universal theorem for the three rules is claimed. Lean,
+Rocq, Z3 and Cargo are unavailable here. The full upstream
+Rust harness and larger external sweep were not rerun; our
+pin census and focused checks use actual native compilers.
+No proof holes, axioms or solver proof credit were added.
+No solver witness changed, and the formal input manifest
+still verifies. Earlier migration backlog is not included.
+
+Reproduce with the prior conversion pin ledger and the
+respective native binaries and compiler source trees:
+
+```sh
+git show 6a72dd41:formal/lean/transfer/pin_evidence.tsv >/tmp/prior-parser-pins.tsv
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/parser_group_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/prior-parser-pins.tsv --ledger /tmp/parser-pins.tsv --evidence /tmp/parser-pin-delta.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/parser_group_delta.py --before /absolute/path/to/prior/andc --path-evidence /tmp/parser-path.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/parser_group_delta.py --marker-evidence /tmp/parser-markers.json
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/parser_group_delta.py --replay-paths
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix patterns_pj_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix patterns_pr_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix views_pj_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix views_pr_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --case ownership_rules_b4_mp_return --case loops_b75_f_item_escapes --case views_s5_l_arena_ref_destructured --case views_s5j_t_const_else_then_write --case views_s5j_t_destructure_copies_then_write --case views_s5j_f_destructure_view_used_after_write --case views_s5j_f_loop_binding_kept_across_write
+```
+
+The graph replay commands need the actual kernels, and unresolved
+refusals must continue to be reported as pending.
+
+## Previous evidence (through 2d50d64e)
+
 Upstream synchronized through `2d50d64e972d863de84ed2693e639a58e94fa516`
 on 2026-12-22. The delta from `882c0914` adds batched angle
 previews, updates command usage and compares the compiler's

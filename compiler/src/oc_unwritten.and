@@ -341,19 +341,66 @@ fn overlaps(p: Place, q: Place) -> bool {
 /// Whether the scrutinee `s` of `is` test `e` borrows only from places
 /// nothing before the test writes (`written_before`): the source has the
 /// binding live from before the whole condition, so a write after it is
-/// checked alike by both.
+/// checked alike by both. Through a `const` name for a returned `ref`,
+/// the source has only that name borrow, from its declaration on, so
+/// writes before the declaration do not count.
 pub fn unwritten_before(g: Globals, src: Sources, b: Body, s: Id[Expr], e: Id[Expr]) -> bool {
     var places = List[Place].new()
     if !lent_places(g, src, b, s, mut places) {
         return false
     }
     const up = parents(b)
+    const from = returned_name(g, b, s, 0)
     for p in places {
-        if written_before(b, up, p, e) {
+        if written_before(b, up, p, e, from) {
             return false
         }
     }
     true
+}
+
+/// The `const` name for a shared `ref` a call returned that place `s` is
+/// reached through, itself or by way of pattern bindings of its parts.
+fn returned_name(g: Globals, b: Body, s: Id[Expr], depth: u32) -> u32? {
+    if depth > 8 {
+        return None
+    }
+    const p = place_in(b, s)?
+    const u = match p.root {
+        .Local(u) => u,
+        .Static(_) => return None,
+    }
+    ref l = b.locals[u as usize]
+    if l.pattern {
+        return returned_name(g, b, scrutinee_of(b, u)?, depth + 1)
+    }
+    if !(l.kind is .Const) {
+        return None
+    }
+    const shared = l.ty is .Ref(r) && !g.tables.refs[r as usize].1
+    if !shared {
+        return None
+    }
+    ref init = b.exprs.get(let_init(b, u)?)
+    if init.kind is .Call(_, _) { Some(u) } else { None }
+}
+
+/// What the non-moving pattern that binds `u` is matched against.
+fn scrutinee_of(b: Body, u: u32) -> Id[Expr]? {
+    for (_, x) in b.exprs {
+        match x.kind {
+            .Is(s, pat, false) => if pat_binds_local(b, pat, u) { return Some(s) },
+            .Match(s, arms, false) => {
+                for a in arms {
+                    if pat_binds_local(b, a.pat, u) {
+                        return Some(s)
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    None
 }
 
 /// The parent of each expression and block: an expression, or a block's
@@ -411,8 +458,9 @@ fn parents(b: Body) -> Parents {
 /// what is evaluated before `e` within each enclosing expression (the
 /// left operand of `&&`, a statement's other parts), in the statements
 /// before it in each enclosing block, and anywhere in an enclosing loop.
-/// Inside a closure or a deferred block, anywhere in the body.
-fn written_before(b: Body, up: Parents, p: Place, e: Id[Expr]) -> bool {
+/// Inside a closure or a deferred block, anywhere in the body. With
+/// `from`, only what runs after that local's declaration counts.
+fn written_before(b: Body, up: Parents, p: Place, e: Id[Expr], from: u32?) -> bool {
     var ex: Id[Expr]? = Some(e)
     var bk: Id[Block]? = None
     while true {
@@ -435,8 +483,12 @@ fn written_before(b: Body, up: Parents, p: Place, e: Id[Expr]) -> bool {
         if ex is None {
             return written(b, p)
         }
-        if stmts_before(b, p, blk, i, ex.unwrap()) {
+        const (first, found) = declared(b, blk, i, from)
+        if stmts_before(b, p, blk, first, i, ex.unwrap()) {
             return true
+        }
+        if found {
+            return false
         }
         ex = None
         bk = Some(blk)
@@ -479,11 +531,23 @@ fn before_in(b: Body, p: Place, y: Id[Expr], ex: Id[Expr]?, bk: Id[Block]?) -> b
     false
 }
 
-/// The statements of `blk` before statement `i`, and the other parts of
-/// statement `i` than `ex`.
-fn stmts_before(b: Body, p: Place, blk: Id[Block], i: usize, ex: Id[Expr]) -> bool {
+/// The statement of `blk` after the one before `i` that declares `from`,
+/// and whether there is one; else the first statement.
+fn declared(b: Body, blk: Id[Block], i: usize, from: u32?) -> (usize, bool) {
     ref bl = b.blocks.get(blk)
     for j in 0..i {
+        if bl.stmts[j] is .Let(v, _) && from == Some(v) {
+            return (j + 1, true)
+        }
+    }
+    (0, false)
+}
+
+/// The statements of `blk` from `first` up to statement `i`, and the
+/// other parts of statement `i` than `ex`.
+fn stmts_before(b: Body, p: Place, blk: Id[Block], first: usize, i: usize, ex: Id[Expr]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for j in first..i {
         if stmt_sub(b, p, bl.stmts[j]) {
             return true
         }

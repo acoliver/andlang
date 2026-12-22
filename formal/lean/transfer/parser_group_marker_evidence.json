@@ -1,0 +1,60 @@
+[
+  {
+    "case": "patterns_pj_t_and_arm_reads_then_wipes",
+    "source_sha256": "f8171221928f0f46d006be7f390d128f47be70d62945238b30510a52a2d06a11",
+    "graph_sha256": "36dbede36b454bcc664eaef20dfa0e41a57ede9c71d464b138df4da7597526d2",
+    "occurrences": {
+      "CallGraph.ReturnView": 1,
+      "CallGraph.BindView": 1,
+      "CallGraph.EndChild": 3,
+      "CallGraph.Test": 2
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "patterns_pj_t_and_else_wipes",
+    "source_sha256": "229be1b36e9f0d8c70bc6d5b3d68a9b4a2e35c928ef3ab817fa46bef1bad03f7",
+    "graph_sha256": "20dd001bc5178bd3d20bbd16c52c0ac6e487c5febebfc0934cd247329009f535",
+    "occurrences": {
+      "CallGraph.ReturnView": 1,
+      "CallGraph.BindView": 1,
+      "CallGraph.EndChild": 3,
+      "CallGraph.Test": 2
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_return_arm_writes_in_value",
+    "source_sha256": "6691da6018e1b8a5f968bc6117a66d5e9b5a0a8d98ce942eace1b18c01526742",
+    "graph_sha256": "68803a410f141aac4a84203fbcef2c5abc2a4ef3462da6e218de6aeb5b2bbf56",
+    "occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 6
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_chars_then_return",
+    "source_sha256": "61678f4c61dd533370cd5e486c7e54d5dc170b2389edbbcaf789315d2f4a20da",
+    "graph_sha256": "b614691c13db3b9a6861fac7f74dd09bdecbec9f6ac762dd10190e3c9c223e62",
+    "occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.Borrow": 2,
+      "CallGraph.Continue": 1,
+      "CallGraph.EndChild": 4
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pr_t_two_views_return_writes",
+    "source_sha256": "2409fa820ff77252868c0d256ef3d456189087b60ce43019ea8132e737aaa0f3",
+    "graph_sha256": "abd1017d14321882fd87e66316dbc3deab3661ea74b583d0d2f05614d26a73c2",
+    "occurrences": {
+      "CallGraph.ReturnView": 2,
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 9
+    },
+    "evidence": "not_replayed"
+  }
+]

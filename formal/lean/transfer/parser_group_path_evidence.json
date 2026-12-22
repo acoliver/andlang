@@ -1,0 +1,613 @@
+[
+  {
+    "case": "views_pj_t_match_nested_else_returns",
+    "variant": "long_else",
+    "input": "firsttext",
+    "expected": "1 0 0\n",
+    "before": {
+      "name": "views_pj_t_match_nested_else_returns",
+      "source_sha256": "1e2c1ff8ed5d2f38d36b91ca98723df68c1ef6e8f70ab07c8eb88763ada30cad",
+      "graph_sha256": "cb250d1a06185538cc105157fe949efae162917c96fb7e7f3bd35ddd4f745e17",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "false",
+      "census": "rejected",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_match_nested_else_returns",
+      "source_sha256": "1e2c1ff8ed5d2f38d36b91ca98723df68c1ef6e8f70ab07c8eb88763ada30cad",
+      "graph_sha256": "45b1d987f1e458ebb3db52898436e0d42e89194ea488ca94287799ebdac0dffe",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "ownership: rejected at PC 75 (function 5)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_long_else:Ps.f",
+        "fate": "rejected",
+        "detail": "+26",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_long_else:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_match_other_arm_returns",
+    "variant": "other_match",
+    "input": null,
+    "expected": "1 0 0\n",
+    "before": {
+      "name": "views_pj_t_match_other_arm_returns",
+      "source_sha256": "253980f1bd47fd86f218aa5056719f9557a5ec01c62b0c1ba54186ec0da0ae99",
+      "graph_sha256": "2b287a133c77fd6b7df9dfb1a70c820aac3847a163e7fed2e71dcbded7228c80",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "after": {
+      "name": "views_pj_t_match_other_arm_returns",
+      "source_sha256": "253980f1bd47fd86f218aa5056719f9557a5ec01c62b0c1ba54186ec0da0ae99",
+      "graph_sha256": "2b287a133c77fd6b7df9dfb1a70c820aac3847a163e7fed2e71dcbded7228c80",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_other_match:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_other_match:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_return_arm_then_loop",
+    "variant": "early_return",
+    "input": "firsttext",
+    "expected": "7 1 0\n",
+    "before": {
+      "name": "views_pj_t_return_arm_then_loop",
+      "source_sha256": "045cd10483b2b4791232eb160cebf97fdf629ddf2b72ac26b0fc2b4ac860dccd",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_return_arm_then_loop",
+      "source_sha256": "045cd10483b2b4791232eb160cebf97fdf629ddf2b72ac26b0fc2b4ac860dccd",
+      "graph_sha256": "cd8714834a98f00fa0961fd3724b0392487edd96dd64cf93498f5f9b000e3b5c",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_early_return:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_early_return:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_return_arm_writes",
+    "variant": "early_write",
+    "input": "firsttext",
+    "expected": "7 1 0\n",
+    "before": {
+      "name": "views_pj_t_return_arm_writes",
+      "source_sha256": "54de4543dd4758a325a5c68ee1df53c5a2cffbc49e4e5090868b22e5c2dcf77c",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_return_arm_writes",
+      "source_sha256": "54de4543dd4758a325a5c68ee1df53c5a2cffbc49e4e5090868b22e5c2dcf77c",
+      "graph_sha256": "990bfdf85a22368ca034535a9ccc8a9580b738dbbf50b31287602380a244ae24",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_early_write:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_early_write:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_return_arm_writes_in_value",
+    "variant": "return_expr",
+    "input": "firsttext",
+    "expected": "1 0 0\n",
+    "before": {
+      "name": "views_pj_t_return_arm_writes_in_value",
+      "source_sha256": "d08570954f3c64737b771a535d4b8e9885b9e94464ff6d94e6183fa20dc9d3d9",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_return_arm_writes_in_value",
+      "source_sha256": "d08570954f3c64737b771a535d4b8e9885b9e94464ff6d94e6183fa20dc9d3d9",
+      "graph_sha256": "68803a410f141aac4a84203fbcef2c5abc2a4ef3462da6e218de6aeb5b2bbf56",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_return_expr:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_return_expr:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_owned_local_in_arm",
+    "variant": "owned_local",
+    "input": "firsttext",
+    "expected": "7 1 0\n",
+    "before": {
+      "name": "views_pj_t_owned_local_in_arm",
+      "source_sha256": "f7632691549ea796c9fe6aa41a4a77f934ef18e0d5d78af5b2a17e1d5cc75eb6",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_owned_local_in_arm",
+      "source_sha256": "f7632691549ea796c9fe6aa41a4a77f934ef18e0d5d78af5b2a17e1d5cc75eb6",
+      "graph_sha256": "4a2b92e54fd67ba887e83cc4ce825157a5b8cb0e8821134d1fe8265f5f1c6f3d",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_owned_local:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_owned_local:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_owned_local_returned",
+    "variant": "owned_return",
+    "input": "firsttext",
+    "expected": "9 1 0\n",
+    "before": {
+      "name": "views_pj_t_owned_local_returned",
+      "source_sha256": "148606b3cdbeda6d52eb251ce2c9fb7afd84061cfd70f43fa32eedf142bc1088",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_owned_local_returned",
+      "source_sha256": "148606b3cdbeda6d52eb251ce2c9fb7afd84061cfd70f43fa32eedf142bc1088",
+      "graph_sha256": "91ea83ad19f73880b2a7faea02ea99994dfed4b347310cd24292d85c6124a679",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_owned_return:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_owned_return:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_owned_pattern_returned",
+    "variant": "pattern_return",
+    "input": "firsttext",
+    "expected": "9 1 0\n",
+    "before": {
+      "name": "views_pj_t_owned_pattern_returned",
+      "source_sha256": "ad31161b36dbd5eefac5c47ebe4ca07b3f2292feaf35eb8d0171799ca5f7a89b",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_owned_pattern_returned",
+      "source_sha256": "ad31161b36dbd5eefac5c47ebe4ca07b3f2292feaf35eb8d0171799ca5f7a89b",
+      "graph_sha256": "46f64be0584c1c542ca2a1767d2bf1ca45fa8a61dfe70a254c7e42d816007d3c",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_pattern_return:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_pattern_return:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_two_returns",
+    "variant": "first_return",
+    "input": "firsttext",
+    "expected": "7 1 0\n",
+    "before": {
+      "name": "views_pj_t_two_returns",
+      "source_sha256": "029983724ba3cc63d60a6099ad196775083d6d14da91219c37f237ced0eba8fb",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_two_returns",
+      "source_sha256": "029983724ba3cc63d60a6099ad196775083d6d14da91219c37f237ced0eba8fb",
+      "graph_sha256": "c433e7d4a2bdb57cb0fe3bed9d66e4ffa123983da8ed70cf280e3a34bdce48dd",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_first_return:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_first_return:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_two_returns",
+    "variant": "second_return",
+    "input": "firsttex",
+    "expected": "8 1 0\n",
+    "before": {
+      "name": "views_pj_t_two_returns",
+      "source_sha256": "695442189f49148c5e796d73169b3252f426f4e3a135d8bec6c22f219d93acbb",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_two_returns",
+      "source_sha256": "695442189f49148c5e796d73169b3252f426f4e3a135d8bec6c22f219d93acbb",
+      "graph_sha256": "c433e7d4a2bdb57cb0fe3bed9d66e4ffa123983da8ed70cf280e3a34bdce48dd",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_second_return:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_second_return:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_return_in_loop",
+    "variant": "loop_return_pending",
+    "input": "fizst",
+    "expected": "7 1 0\n",
+    "before": {
+      "name": "views_pj_t_return_in_loop",
+      "source_sha256": "34e78ddeb458b177c18cadd526a980a26be44f61a0bbf44be4df7a6cf4f592cd",
+      "graph_sha256": "-",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "pending"
+    },
+    "after": {
+      "name": "views_pj_t_return_in_loop",
+      "source_sha256": "34e78ddeb458b177c18cadd526a980a26be44f61a0bbf44be4df7a6cf4f592cd",
+      "graph_sha256": "56973b7f0644c298c4df91a35a319e66b03c4a557223069052de31b9ea381dae",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "false",
+      "census": "rejected",
+      "upstream": "pending"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_loop_return_pending:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "ownership: rejected at PC 84 (function 5)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_loop_return_pending:Ps.f",
+        "fate": "rejected",
+        "detail": "+35",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_match_arm_return",
+    "variant": "fallthrough",
+    "input": "second",
+    "expected": "6 0 0\n",
+    "before": {
+      "name": "views_pj_t_match_arm_return",
+      "source_sha256": "7d2018627eb1b48c5054ef7feb81bc7da4004734f255e7f7c289742b39584cea",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_match_arm_return",
+      "source_sha256": "7d2018627eb1b48c5054ef7feb81bc7da4004734f255e7f7c289742b39584cea",
+      "graph_sha256": "196261c6f9fd513d20d68e2bcb45bffe1f44770c0a4463e2d9e663333abc980e",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_fallthrough:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_fallthrough:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_pj_t_chars_then_return",
+    "variant": "unicode_chars",
+    "input": "f\u00edrst",
+    "expected": "5 0 0\n",
+    "before": {
+      "name": "views_pj_t_chars_then_return",
+      "source_sha256": "72a623471294755d4127341f969b62ecc082cb920ed0b139ad8c861c6ac4315d",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "views_pj_t_chars_then_return",
+      "source_sha256": "72a623471294755d4127341f969b62ecc082cb920ed0b139ad8c861c6ac4315d",
+      "graph_sha256": "b614691c13db3b9a6861fac7f74dd09bdecbec9f6ac762dd10190e3c9c223e62",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a view of a parameter passed `mut` (not yet) (in function 36)\n",
+      "named_census": {
+        "key": "u0:OgParserPath_unicode_chars:Ps.f",
+        "fate": "refused",
+        "detail": "oc: a view of a parameter passed `mut` (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgParserPath_unicode_chars:Ps.f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  }
+]

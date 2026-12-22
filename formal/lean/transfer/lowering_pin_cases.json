@@ -2181,5 +2181,102 @@
       ]
     ],
     "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+  },
+  "patterns_pj_t_and_arm_reads_then_wipes": {
+    "interpreter_stdout": "5 0 0\n",
+    "graph_occurrences": {
+      "CallGraph.ReturnView": 1,
+      "CallGraph.BindView": 1,
+      "CallGraph.EndChild": 3,
+      "CallGraph.Test": 2
+    }
+  },
+  "patterns_pj_t_and_else_wipes": {
+    "interpreter_stdout": "0 0 0\n",
+    "graph_occurrences": {
+      "CallGraph.ReturnView": 1,
+      "CallGraph.BindView": 1,
+      "CallGraph.EndChild": 3,
+      "CallGraph.Test": 2
+    }
+  },
+  "patterns_pj_t_and_arm_wipes_only": {
+    "interpreter_stdout": "3 0 0\n"
+  },
+  "patterns_pj_t_decl_in_loop_write_last": {
+    "interpreter_stdout": "1 2 0\n"
+  },
+  "patterns_pr_t_then_writes_after_last_use": {
+    "interpreter_stdout": "46 true\n"
+  },
+  "patterns_pr_t_write_before_declaration": {
+    "interpreter_stdout": "46\n"
+  },
+  "patterns_pr_t_declared_in_loop": {
+    "interpreter_stdout": "138\n"
+  },
+  "views_pj_t_match_nested_else_returns": {
+    "interpreter_stdout": "5 1 0\n"
+  },
+  "views_pj_t_match_other_arm_returns": {
+    "interpreter_stdout": "5 1 0\n"
+  },
+  "views_pj_t_return_arm_then_loop": {
+    "interpreter_stdout": "0 1 0\n"
+  },
+  "views_pj_t_return_arm_writes": {
+    "interpreter_stdout": "5 1 0\n"
+  },
+  "views_pj_t_return_arm_writes_in_value": {
+    "interpreter_stdout": "5 0 0\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 6
+    }
+  },
+  "views_pj_t_owned_local_in_arm": {
+    "interpreter_stdout": "5 0 0\n"
+  },
+  "views_pj_t_owned_local_returned": {
+    "interpreter_stdout": "5 0 0\n"
+  },
+  "views_pj_t_owned_pattern_returned": {
+    "interpreter_stdout": "5 0 0\n"
+  },
+  "views_pj_t_two_returns": {
+    "interpreter_stdout": "5 0 0\n"
+  },
+  "views_pj_t_return_in_loop": {
+    "interpreter_stdout": "5 0 0\n"
+  },
+  "views_pj_t_match_arm_return": {
+    "interpreter_stdout": "3 0 0\n"
+  },
+  "views_pj_t_chars_then_return": {
+    "interpreter_stdout": "5 0 0\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.Borrow": 2,
+      "CallGraph.Continue": 1,
+      "CallGraph.EndChild": 4
+    }
+  },
+  "views_pr_t_return_block_writes_owner": {
+    "interpreter_stdout": "46 7 true\n"
+  },
+  "views_pr_t_nested_returns_write": {
+    "interpreter_stdout": "46 6 5\n"
+  },
+  "views_pr_t_return_in_match_arm_writes": {
+    "interpreter_stdout": "46 5\n"
+  },
+  "views_pr_t_two_views_return_writes": {
+    "interpreter_stdout": "92 5\n",
+    "graph_occurrences": {
+      "CallGraph.ReturnView": 2,
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 9
+    }
   }
 }

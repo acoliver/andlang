@@ -34,6 +34,7 @@ import self.oc_args.{viewed, text_slot}
 import self.oc_view.{names, touch, fixed, element_name, bind_view, end_view, shared_grant}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy}
+import self.oc_bind.{grant_shape}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
@@ -177,6 +178,13 @@ fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
                 if g.sigs[cx.i].params[n].ty is .Str {
                     return Some(clone_access(a))
                 }
+            }
+        },
+        // A view held as a loan: its name is mentioned by the loop, so
+        // the hold lasts until the loop has ended (oc_view.end_views).
+        .Grant(h) => {
+            if fixed(b, u) && grant_shape(cx, h) is .Int(_) {
+                return Some(held(h, List.new()))
             }
         },
         _ => {},
