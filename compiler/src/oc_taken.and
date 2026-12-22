@@ -2,7 +2,9 @@
 // ownership MIR (oc_build). A library call that takes a scoped call's
 // result whole and returns a view (`xs.get(k).unwrap()`) can return only
 // what that result holds or static text: it runs no program code
-// (og_trust), and its one argument is its one source of views. So the
+// (og_trust), and the result is its one source of views. A second
+// argument may only be a text literal (`f(x).unwrap_or("")`), which is
+// static and evaluates nothing. So the
 // scoped call is bound as a scrutinee is (oc_bind), and the view is read
 // through that binding's grant, which locks every origin of the result.
 
@@ -30,7 +32,7 @@ pub fn taken_scoped(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> I
                 .Ref(r) => !g.tables.refs[r as usize].1,
                 _ => false,
             }
-            if !shared || sig.ret != x.ty || !cx.trusted[f as usize] || args.len() != 1 || sig.params.len() != 1 {
+            if !shared || sig.ret != x.ty || !cx.trusted[f as usize] || args.len() != sig.params.len() || !static_rest(b, args[..]) {
                 return None
             }
             match args[0] {
@@ -40,6 +42,20 @@ pub fn taken_scoped(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> I
         },
         _ => None,
     }
+}
+
+/// Whether `args` are one argument, or one and a text literal moved in.
+fn static_rest(b: Body, args: [CallArg]) -> bool {
+    if args.len() == 2 {
+        return match args[1] {
+            .Take(y) => {
+                ref x = b.exprs.get(y)
+                x.kind is .Str(_)
+            },
+            _ => false,
+        }
+    }
+    args.len() == 1
 }
 
 /// Whether `t` is an enum each payload of which is a shared view: the
