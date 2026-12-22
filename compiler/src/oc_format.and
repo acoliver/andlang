@@ -11,7 +11,7 @@ import self.og_graph.{Tree, Mode, Passing}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
 import self.oc_build.{Cx, add, deliver, release_to, owner, temp, stand}
-import self.oc_call.{view_call}
+import self.oc_taken.{open_view}
 import self.oc_leaf.{read_through}
 import self.og_types.{signature}
 import self.og_scoped.{str_scoped}
@@ -174,11 +174,7 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         if !(g.sigs[f as usize].ret is .Str) {
             return Err("oc: a text view with a different resolved result".to_string())
         }
-        const rv = view_call(g, src, b, mut cx, e)?
-        const h = cx.holds
-        cx.holds += 1
-        add(mut cx, Op.Assign(Dest.View(h), rv))?
-        cx.open.push(h)
+        const _ = open_view(g, src, b, mut cx, e)?
         return Ok(())
     }
     // Use the ordinary argument path, including index evaluation and

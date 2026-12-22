@@ -14,11 +14,12 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns}
 import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape}
-import self.og_facts.{clone_ty, clone_path}
+import self.og_facts.{clone_ty, clone_path, clone_access}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole}
-import self.oc_args.{Pend, pure, literal_arg}
+import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand}
+import self.oc_leaf.{viewing}
 import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant, still_slot}
 import self.oc_elem.{leaf_copy}
 import self.oc_match.{shared_access}
@@ -476,4 +477,44 @@ pub fn fixed_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ty
     var args = List[Arg].new()
     args.push(Arg.Lend(owner(t)))
     Ok(Rv.Call(Callee.Stand(k), args))
+}
+
+/// A variant of one view given for a shared parameter of a fixed type of
+/// function `f`, where the view is not fixed, such as `Some(xs[..])` of a
+/// local list. The view is lent as an argument of its own would be and
+/// held until the call ends, which makes it fixed for the callee. The
+/// callee's result must own all it has: nothing could then still view
+/// what was held.
+pub fn held_variant(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: CallArg, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend?, String] {
+    ref sig = g.sigs[f as usize]
+    ref formal = sig.params[earlier.len()]
+    if !fixed_scoped(g, src, formal.mode, formal.ty) || viewing(g, sig.ret) || scoped_kind(g, src, sig.ret) {
+        return Ok(None)
+    }
+    const e = match a {
+        .Borrow(e) => e,
+        _ => return Ok(None),
+    }
+    ref x = b.exprs.get(e)
+    const y = match x.kind {
+        .Variant(_, _, fs) => if fs.len() == 1 { fs[0].1 } else { return Ok(None) },
+        _ => return Ok(None),
+    }
+    if !(b.exprs.get(y).ty is .Str || b.exprs.get(y).ty is .Slice(_)) {
+        return Ok(None)
+    }
+    const sh = fixed_shape(g, src, x.ty)?
+    var own = List[(Passing, Tree[()])].new()
+    const part = lent(g, src, b, mut cx, y, mut own, mut earlier)?
+    match part {
+        .Static | .Ready(.Held(_)) => {},
+        .Lend(p, .Shared) | .Ready(.Lend(p)) => {
+            const _ = hold_operand(mut cx, mut earlier, clone_access(p))?
+        },
+        _ => return Err("oc: a variant of other than a shared view lent (not yet)".to_string()),
+    }
+    const t = temp(mut cx, clone_ty(sh))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    ps.push((Passing.ByBorrow, sh))
+    Ok(Some(Pend.Ready(Arg.Lend(owner(t)))))
 }
