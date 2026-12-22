@@ -568,3 +568,27 @@ fn loops_over_text_pieces() {
         ("tl_t_wipe_after_loop", "fn f() -> usize {\n    var s = \"ab\\ncd\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() { n += l.len() }\n    s = \"x\".to_string()\n    n + s.len()\n}\nfn main() { println(\"{f()}\") }\n", Legal, "f"),
     ]);
 }
+
+/// A `str` part of a scoped result may be a slice of a shared `str`
+/// parameter the result may view, or a `const` name that only views one.
+/// The bounds are evaluated in order. A `var` name is not built yet.
+#[test]
+fn handed_parts_of_a_parameter() {
+    pins(&[
+        ("sp_f_bound_uses_moved", "fn eat(take s: String) -> usize { s.len() }\nfn f(s: str) -> str? {\n    const o = \"ab\".to_string()\n    const n = eat(take o)\n    Some(s[o.len()..n + 2])\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Illegal, "f"),
+        ("sp_f_bounds_move_twice", "fn eat(take s: String) -> usize { s.len() }\nfn f(s: str) -> str? {\n    const o = \"ab\".to_string()\n    Some(s[eat(take o)..eat(take o) + 2])\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Illegal, "f"),
+        ("sp_f_caller_moves_owner", "fn eat(take s: String) -> usize { s.len() }\nfn part(s: str) -> str? {\n    const t = s[2..]\n    Some(t[1..])\n}\nfn f() -> usize {\n    const s = \"a long enough word\".to_string()\n    match part(s.as_str()) {\n        Some(t) => {\n            const n = eat(take s)\n            n + t.len()\n        },\n        None => 0,\n    }\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("sp_f_caller_second_param_wiped", "fn pick(a: str, b: str) -> str? {\n    const t = b[1..]\n    if a.is_empty() { Some(a[0..]) } else { Some(t) }\n}\nfn f() -> usize {\n    const a = \"first word here\".to_string()\n    var b = \"second word here\".to_string()\n    if pick(a.as_str(), b.as_str()) is Some(t) {\n        b = \"x\".to_string()\n        return t.len()\n    }\n    0\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("sp_f_caller_wipes_owner", "fn part(s: str) -> str? { Some(s[2..]) }\nfn f() -> usize {\n    var s = \"a long enough word\".to_string()\n    if part(s.as_str()) is Some(t) {\n        s = \"x\".to_string()\n        return t.len()\n    }\n    0\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("sp_f_mut_param_slice", "fn f(mut s: String) -> str? {\n    const t = s.as_str()\n    s = \"x\".to_string()\n    Some(t[0..1])\n}\nfn main() {\n    var s = \"a long enough word\".to_string()\n    if f(mut s) is Some(t) { println(\"{t}\") }\n}\n", IllegalUnbuilt, "f"),
+        ("sp_f_name_of_local", "fn f(s: str) -> str? {\n    const o = s.to_string()\n    const t = o.as_str()\n    Some(t)\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", IllegalUnbuilt, "f"),
+        ("sp_f_slice_of_local_name", "fn f(s: str) -> str? {\n    const o = s.to_string()\n    const t = o.as_str()\n    Some(t[2..])\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", IllegalUnbuilt, "f"),
+        ("sp_t_caller_wipes_after", "fn part(s: str) -> str? { Some(s[2..]) }\nfn f() -> usize {\n    var s = \"a long enough word\".to_string()\n    var n: usize = 0\n    if part(s.as_str()) is Some(t) { n = t.len() }\n    s = \"x\".to_string()\n    n + s.len()\n}\nfn main() { println(\"{f()}\") }\n", Legal, "f"),
+        ("sp_t_computed_bounds", "fn f(s: str) -> str? {\n    const n = s.len()\n    if n < 4 { return None }\n    Some(s[n - 4..n - 1])\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Legal, "f"),
+        ("sp_t_const_name", "fn f(s: str) -> str? {\n    const t = s[2..]\n    if t.is_empty() { None } else { Some(t) }\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Legal, "f"),
+        ("sp_t_slice_of_name", "fn f(s: str) -> str? {\n    const t = s[2..]\n    if t.len() < 3 { return None }\n    Some(t[1..3])\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Legal, "f"),
+        ("sp_t_slice_param", "fn f(s: str) -> str? {\n    if s.len() < 4 { return None }\n    Some(s[2..])\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Legal, "f"),
+        ("sp_t_trimmed_name", "fn f(s: str) -> str? {\n    const t = s.trim()\n    if t.is_empty() { None } else { Some(t) }\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", Legal, "f"),
+        ("sp_u_var_name", "fn f(s: str) -> str? {\n    var t = s\n    if s.len() > 4 { t = s[4..] }\n    Some(t)\n}\nfn main() {\n    const s = \"a long enough word\".to_string()\n    if f(s.as_str()) is Some(t) { println(\"{t}\") }\n}\n", LegalPending, "f"),
+    ]);
+}
