@@ -19,7 +19,9 @@
 //             function it reaches, directly or not, is not valid, or it
 //             or one of those is an instance of a generic definition
 //             that holds a value of a type parameter, which is not
-//             checked (oc_emit.unchecked_instance). It is `foreign` where
+//             checked (oc_emit.unchecked_instance). An instance counts as
+//             reaching the instance at `String` that checks its
+//             definition (oc_emit.definition_check). It is `foreign` where
 //             all of that is decided but the function reaches a call of a
 //             foreign function, so the verdict holds under premises about
 //             the C code (formal-plan.md). A `FOREIGN` line after the
@@ -49,7 +51,7 @@ import self.og_types.{signature}
 import self.og_trust.{library_closed, trusted_fns, foreign_fns}
 import self.og_evidence.{Built, frame_alone}
 import self.oc_dump.{dump}
-import self.oc_emit.{context, function, stand_ins, symbol, add_symbol, receive_table, generic_definition, unchecked_instance, oc_included}
+import self.oc_emit.{context, function, stand_ins, symbol, add_symbol, receive_table, generic_definition, unchecked_instance, definition_check, oc_included}
 import self.oc_build.{Cx}
 import self.emit_walk.{preorder, callees}
 
@@ -488,6 +490,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                     for c in calls {
                         cs.push(c)
                     }
+                    reach_definition(g, bodies, cx, i, mut cs)
                     fates.push(Fate.Built(take cs, code.len()))
                 },
                 Err(why) => {
@@ -495,6 +498,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                     code.truncate(at)
                     recv.truncate(kept)
                     var cs = source_calls(b, mut cx)
+                    reach_definition(g, bodies, cx, i, mut cs)
                     stub(g, src, i, take why, take cs, mut functions, mut fates)
                 },
             }
@@ -504,6 +508,16 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
     stand_ins(mut cx, mut functions, mut code)
     const receive = receive_table(code.len(), take recv)
     Program { functions, code, receive }
+}
+
+/// Adds to `cs`, what function `i` reaches, the function that checks the
+/// generic definition it is an instance of.
+fn reach_definition(g: Globals, bodies: List[Body?], cx: Cx, i: usize, mut cs: List[usize]) {
+    if definition_check(g, bodies, i) is Some(j) {
+        if cx.index[j] is Some(k) {
+            cs.push(k)
+        }
+    }
 }
 
 /// For each function of `order`, the C symbols it calls itself.

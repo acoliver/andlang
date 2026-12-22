@@ -34,9 +34,10 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
         // copy of `T = i64`) and stand in for none of it. One that holds
         // no value of a type parameter has the same graph for every type,
         // so an instance of it checks it (`unchecked_instance`); with no
-        // instance nothing would.
+        // instance nothing would. An instance at `String` checks any
+        // other (`string_instance`).
         if generic_definition(g, bodies, i) {
-            if !param_free_at(g, bodies[..], i) || !instantiated(g, i) {
+            if string_instance(g, i) is None && (!param_free_at(g, bodies[..], i) || !instantiated(g, i)) {
                 return Err("oc: a generic definition (in function {i}) (not yet)")
             }
             index.push(None)
@@ -148,13 +149,45 @@ pub fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
     bodies[i] is Some(_) && !g.is_std(f.decl.file) && !f.generics.is_empty() && f.inst is None
 }
 
-/// Whether function `i` is an instance of a generic definition its own
-/// check does not stand for: one that holds a value of a type parameter.
+/// Whether function `i` is an instance of a generic definition nothing
+/// checks: one that holds a value of a type parameter, in a program with
+/// no instance of it at `String` (`string_instance`).
 pub fn unchecked_instance(g: Globals, bodies: List[Body?], i: usize) -> bool {
     match g.fns[i].inst {
-        Some(inst) => generic_definition(g, bodies, inst.0 as usize) && !param_free_at(g, bodies[..], inst.0 as usize),
+        Some(inst) => generic_definition(g, bodies, inst.0 as usize) && !param_free_at(g, bodies[..], inst.0 as usize) && string_instance(g, inst.0 as usize) is None,
         None => false,
     }
+}
+
+/// The function whose check stands for the definition function `i` is an
+/// instance of, if that is another function.
+pub fn definition_check(g: Globals, bodies: List[Body?], i: usize) -> usize? {
+    if g.fns[i].inst is Some(inst) && generic_definition(g, bodies, inst.0 as usize) {
+        if string_instance(g, inst.0 as usize) is Some(k) && k != i {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// The instance of definition `i` with `String` for every type parameter,
+/// if the program has one. It has the graph of the definition as written:
+/// in generic code a parameter is never a copy type ([gen.decl]), and
+/// `String` is an owned type whose shape is one opaque leaf. So where that
+/// instance is valid, the definition is.
+pub fn string_instance(g: Globals, i: usize) -> usize? {
+    for k in 0..g.fns.len() {
+        if g.fns[k].inst is Some(inst) && inst.0 as usize == i {
+            var all = true
+            for t in inst.1 {
+                all = all && t is .String
+            }
+            if all {
+                return Some(k)
+            }
+        }
+    }
+    None
 }
 
 /// Whether some function is an instance of definition `i`.
