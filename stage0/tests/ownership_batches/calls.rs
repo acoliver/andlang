@@ -360,3 +360,24 @@ fn definition_checked_at_string() {
         ("gd_r_copy_associated_type", "trait Src {\n    type Out\n    fn get(self) -> Self.Out\n}\nstruct W { n: i64 }\nimpl Src for W {\n    type Out = i64\n    fn get(self) -> i64 { self.n }\n}\nfn two[A, T: Src](take a: A, x: T) -> (A, T.Out, T.Out) {\n    const o = x.get()\n    (take a, o, o)\n}\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const p = two(take s, W { n: 3 })\n    println(\"{p.0} {p.1 + p.2} {t}\")\n}\n", IllegalUnbuilt, "two"),
     ]);
 }
+
+/// A cast from one raw pointer type to another takes a copy scalar and
+/// makes one. What the pointer points to is not followed. Casts between a
+/// pointer and an integer, and from a borrow, are not built yet.
+#[test]
+fn raw_pointer_casts() {
+    pins(&[
+        ("pc_f_cast_moves_in_operand", "fn eat(take s: String) -> *u8 { std.ptr.null[u8]() as *u8 }\nfn f() -> usize {\n    const s = \"a long enough word\".to_string()\n    const p = eat(take s) as *i8\n    if p.is_null() { s.len() } else { 0 }\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("pc_f_cast_of_moved_owner", "fn eat(take xs: List[u8]) -> usize { xs.len() }\nfn f() -> usize {\n    var xs = List[u8].new()\n    xs.push(1)\n    const n = eat(take xs)\n    const p = xs[..].as_ptr() as *i8\n    if p.is_null() { 0 } else { n }\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("pc_f_cast_operand_wipes_view", "fn wipe(mut s: String) -> *u8 {\n    s = \"x\".to_string()\n    std.ptr.null[u8]() as *u8\n}\nfn f() -> usize {\n    var s = \"a long enough word\".to_string()\n    const v = s.as_str()\n    const p = wipe(mut s) as *i8\n    if p.is_null() { v.len() } else { 0 }\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("pc_t_cast_then_owner_moved", "fn eat(take xs: List[u8]) -> usize { xs.len() }\nfn f() -> usize {\n    var xs = List[u8].new()\n    xs.push(1)\n    const p = xs[..].as_ptr() as *i8\n    const n = eat(take xs)\n    if p.is_null() { 0 } else { n }\n}\nfn main() { println(\"{f()}\") }\n", Legal, "f"),
+        ("pc_t_cast_twice", "fn f(p: *u8) -> bool {\n    const q = p as *i8 as *u8\n    q.is_null() && p.is_null()\n}\nfn main() {\n    const r = f(std.ptr.null[u8]() as *u8)\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("pc_t_mut_pointer_cast", "fn f(x: u8) -> bool {\n    var y = x\n    const p = std.ptr.addr_of_mut(mut y) as *u8\n    p.is_null()\n}\nfn main() { println(\"{f(3)}\") }\n", Legal, "f"),
+        ("pc_t_null_cast", "fn f() -> bool {\n    const p = std.ptr.null[u8]() as *u8\n    p.is_null()\n}\nfn main() { println(\"{f()}\") }\n", Legal, "f"),
+        ("pc_t_param_cast", "fn f(p: *u8) -> bool {\n    const q = p as *i8\n    q.is_null()\n}\nfn main() {\n    const r = f(std.ptr.null[u8]() as *u8)\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("pc_t_reassigned_var", "fn f(xs: List[u8]) -> bool {\n    var p = std.ptr.null[u8]() as *u8\n    if xs.len() > 0 { p = xs[..].as_ptr() }\n    p.is_null()\n}\nfn main() {\n    var xs = List[u8].new()\n    xs.push(1)\n    println(\"{f(xs)}\")\n}\n", Legal, "f"),
+        ("pc_u_pointer_to_usize", "fn f(p: *u8) -> usize {\n    unsafe { p as usize }\n}\nfn main() {\n    const r = f(std.ptr.null[u8]() as *u8)\n    println(\"{r}\")\n}\n", LegalPending, "f"),
+        ("pc_u_ref_to_pointer", "fn f(x: ref u8) -> bool {\n    const p = x as *u8\n    p.is_null()\n}\nfn main() {\n    const y: u8 = 3\n    println(\"{f(y)}\")\n}\n", LegalPending, "f"),
+        ("pc_u_usize_to_pointer", "fn f(n: usize) -> bool {\n    const p = unsafe { n as *u8 }\n    p.is_null()\n}\nfn main() { println(\"{f(0)}\") }\n", LegalPending, "f"),
+    ]);
+}
