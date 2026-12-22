@@ -1598,5 +1598,131 @@
   },
   "params_sv_ref_named_returned": {
     "source_error": "error[E0613]"
+  },
+  "scoped_ip_literal": {
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_ip_none": {
+    "interpreter_stdout": "0\n"
+  },
+  "scoped_ip_param_text": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_from_match": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_in_a_loop": {
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_ip_used_twice": {
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_ip_matched": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_copied": {
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_ip_param_copied": {
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_ip_compared": {
+    "interpreter_stdout": "true\n"
+  },
+  "scoped_ip_nested_if": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_arm_returns": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_closure": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_loop_const": {
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_ip_name_in_block": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_within_ref": {
+    "interpreter_stdout": "1\n"
+  },
+  "scoped_ip_ref_outside_block": {
+    "interpreter_stdout": "1\n"
+  },
+  "scoped_ip_match_lent": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_copied_out": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_ip_slice_name_out": {
+    "interpreter_stdout": "1\n"
+  },
+  "scoped_ip_moved_in_one_arm": {
+    "source_error": "error[E0505]"
+  },
+  "scoped_ip_moved_in_arm": {
+    "source_error": "error[E0505]"
+  },
+  "scoped_ip_alternatives_move": {
+    "source_error": "error[E0505]"
+  },
+  "scoped_ip_returned_other": {
+    "source_error": "error[E0613]"
+  },
+  "scoped_ip_returned_mixed": {
+    "source_error": "error[E0613]"
+  },
+  "scoped_ip_local_written": {
+    "source_error": "error[E0603]"
+  },
+  "scoped_ip_mut_param_written": {
+    "source_error": "error[E0603]"
+  },
+  "scoped_ip_local_slice_wiped": {
+    "source_error": "error[E0601]"
+  },
+  "scoped_ip_mut_param_wiped": {
+    "source_error": "error[E0601]"
+  },
+  "scoped_ip_local_in_block": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_outlives_ref": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_outlives_ref_by_const": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_outlives_ref_in_if": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_outlives_slice_item": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_returned_whole": {
+    "source_error": "error[E0601]"
+  },
+  "scoped_ip_name_returned": {
+    "source_error": "error[E0613]"
+  },
+  "scoped_ip_name_renamed_returned": {
+    "source_error": "error[E0613]"
+  },
+  "scoped_ip_literal_name_returned": {
+    "source_error": "error[E0613]"
+  },
+  "scoped_ip_name_as_block_value": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_option_of_name_outlives": {
+    "source_error": "error[E0614]"
+  },
+  "scoped_ip_second_const_name_returned": {
+    "source_error": "error[E0613]"
+  },
+  "scoped_ip_method_name_returned": {
+    "source_error": "error[E0613]"
   }
 }

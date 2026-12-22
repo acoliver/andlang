@@ -6,6 +6,93 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `30816d8497ca0a157f14621c2764093bb69fb686`
+on 2026-12-22. The delta from `e620b212` gives a const
+option of fixed views an explicit slot, including match and
+conditional initialization, copies, loop-local bindings and
+limited still-slot reads. Compiler, upstream Rocq sources
+and release gates are preserved verbatim. The compiler
+rebuilt with the preceding compiler and passed its
+self-check. No upstream Rocq theory, Lean validator or
+solver obligation changed.
+
+### Const fixed-view option slots
+
+The [focused runner](lean/transfer/fixed_const_options.py)
+checks source admission, graph, named census, emitted MIR
+and exact legal interpreter output. Built legal cases
+check whole-slot and payload initialization counts,
+distinct initialization arms and joined reads where
+applicable, shared hold/release followed by fresh fixed
+storage, repeated reads, distinct copies and lending
+without moving the fresh temporary. Still-slot cases
+also check the shared read of the holder's part. These
+are MIR shape observations, not general lowering or
+lifetime proofs.
+
+- All 45 new pins refused graph construction on the
+  preceding compiler. On the merged compiler, 18 legal
+  pins emit true graphs with closed named census targets;
+  all 20 legal pins produce the independently expected
+  interpreter output, including two graphless legal pins.
+- Three source-rejected negative pins emit false graphs
+  and rejected census targets. Two source-accepted
+  `IllegalHole` cases also emit false graphs and remain
+  pending; no negative source is interpreted.
+- 22 new pins remain graphless: two `LegalPending`,
+  19 source-rejected `IllegalUnbuilt` and one
+  source-accepted `IllegalUnbuiltHole`. Their exact
+  refusal boundaries are recorded. No graph credit is
+  given for those cases.
+- Of 1,285 previous pins, only
+  `params_sv_const_from_match` changes: refused to true,
+  with a closed named census target and unchanged legal
+  runtime output. It is included in the focused replay
+  observations. The other 1,284 retain their source and
+  graph digests, admission, graph verdict and named census
+  status; all 515 carried kernel-replayed records are
+  unchanged.
+
+The [focused ledger](lean/transfer/fixed_const_options_evidence.tsv)
+records all 45 new pins plus the changed prior pin, with
+source/graph/MIR hashes, admission, shapes for built
+legal graphs, named census detail, refusals and legal
+runtime output. The [whole-source ledger](lean/transfer/pin_evidence.tsv)
+now has 1,330 pins: 1,015 OK, nine improved, 306 pending
+and 707 named census observations.
+
+Upstream's roadmap reports that all 17 target functions
+are decided: 277 rows formerly blocked on `interp_parts`
+became valid under foreign premises, **not closed**;
+closed rows increased from 3,599 to 3,606, all from new
+helpers. It reports 283 valid under foreign premises,
+233 valid with an open obligation and 36 refusals.
+Both attempted full compiler census runs exceeded the
+240-second limit here; these compiler-wide counts are
+upstream-reported, not independently reverified by this
+transfer. Retry the full census when resources permit.
+
+**Pending:** 24 newly emitted graphs (23 new, one
+previously refused) need Rocq/Lean kernel replay. Three
+new source-check holes and 22 graph refusals remain
+unconverted, with one hole also graphless. Lean, Rocq,
+Z3 and Cargo are unavailable here. No new kernel replay,
+Rust suite or solver proof credit is claimed. No proof
+hole or axiom was introduced.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/fixed_const_options.py --evidence /tmp/fixed-const-options.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix scoped_ip_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix params_sv_const_from_match
+```
+
+The first command is observation-only. The kernel replay
+commands retain unresolved status for source or graph
+gaps.
+
+## Previous evidence (through e620b212)
+
 Upstream synchronized through `e620b212cfcfbc8c9cc8d97a0952b32f1bf89116`
 on 2026-12-22. The delta from `6fa8474e` supports fixed
 options of views of shared parameters and their field or

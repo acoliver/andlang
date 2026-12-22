@@ -15,6 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
+import self.oc_fixlocal.{fixed_dest, fixed_into, fixed_at}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
 import self.body.{Body}
 import self.types.{Ty}
@@ -52,6 +53,13 @@ import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, sca
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
+pub struct FixedLocal {
+    pub slot: usize
+    /// The depth of the innermost still `ref` (oc_still) a view in it was
+    /// made through, else 0: the value may not outlive that `ref`.
+    pub depth: usize
+}
+
 pub struct Cx {
     pub i: usize
     pub index: List[usize?]
@@ -136,6 +144,8 @@ pub struct Cx {
     /// Fixed temporaries holding a shared parameter's value: (temporary,
     /// parameter), oc_fixed.fixed_temp.
     pub param_temps: List[(usize, usize)]
+    /// The fixed `const` options set so far (oc_fixlocal.const_init).
+    pub fixed_locals: List[FixedLocal]
     /// `const` copy bindings of a part of a parameter lent shared, and that part (oc_lent).
     pub copies: List[(usize, Access)]
     /// Whether an arm's copy bindings are taken before its loan ends, and
@@ -472,6 +482,12 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
     }
+    const aggregate = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
+    // A view, or a value holding one, put in a fixed `const` option.
+    const kept = fixed_dest(cx, dest) is Some(_)
+    if kept && !aggregate && scoped_kind(g, src, x.ty) {
+        return fixed_into(g, src, b, mut cx, e, take dest)
+    }
     if dest is .Return && (x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) || handing(g, cx, x.ty)) {
         return give_view(g, src, b, mut cx, e)
     }
@@ -482,10 +498,10 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     if x.kind is .CallValue(callee, args) {
         return call_closure(g, src, b, mut cx, callee, args, e, take dest)
     }
-    if x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _) {
+    if aggregate {
         // A scoped aggregate has a shape only in a fixed temporary
         // (oc_statval), where it is built part by part.
-        const lit = if shape(g, src, x.ty) is Err(_) && static_value(g, src, b, e) { None } else { literal_bits(g, src, b, e)? }
+        const lit = if shape(g, src, x.ty) is Err(_) && (kept || static_value(g, src, b, e)) { None } else { literal_bits(g, src, b, e)? }
         if lit is Some(v) {
             add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))?
             return Ok(())
@@ -616,7 +632,7 @@ fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take
             tag.push(Field.Fst)
             const sh = match shape(g, src, sx.ty) {
                 Ok(t) => t,
-                Err(_) if static_value(g, src, b, e) => fixed_shape(g, src, sx.ty)?,
+                Err(_) if fixed_at(cx, base) is Some(_) || static_value(g, src, b, e) => fixed_shape(g, src, sx.ty)?,
                 Err(m) => return Err(m),
             }
             const skeleton = put(default_value(sh), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))

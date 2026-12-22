@@ -16,17 +16,18 @@
 // moves, returns, stores or refers to it whole, or lends it to anything
 // but a function of the graph, which is under the og_scoped rule; such a
 // function is refused, as is any other local of such a type.
+import self.core_place.{place_in}
 import self.ast.{ParamMode}
 import self.ir.{Expr, Place, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Mode, Passing}
-import self.og_types.{struct_shape, signature, scoped_kind}
+import self.og_graph.{Tree, Mode, Passing, Access}
+import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape}
 import self.og_scoped.{str_scoped, views_kept}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, owner, deliver}
+import self.oc_build.{Cx, add, owner, deliver, FixedLocal}
 import self.oc_args.{Pend, pure, lent_place}
 import self.oc_fixed.{fixed_view, reads}
 import self.oc_hand.{returns_scoped}
@@ -224,6 +225,101 @@ fn lent_local(b: Body, arg: CallArg) -> (usize, bool)? {
             ref x = b.exprs.get(e)
             if x.kind is .Local(k) { Some((k as usize, true)) } else { None }
         },
+        _ => None,
+    }
+}
+
+/// Fixed `const` option `u` (og_types.fixed_const) set to the value of
+/// `e`, built where it runs: a choice through its own branches, so each
+/// arm reads and moves only what its path does. Every view put in the slot
+/// must be fixed (`fixed_into`), so the slot holds no loan. No name is
+/// bound to a view in it: the source has such a name borrow from `u` too
+/// (E0613, E0614), which nothing here would record. An arm built
+/// once per alternative sets it again, and the last entry counts.
+pub fn const_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    cx.fixed_locals.push(FixedLocal { slot: u, depth: 0 })
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
+}
+
+/// Scoped part `e` of a fixed `const` option, put at `dest`: checked where
+/// it is built, when the bindings of its arm are set, then read.
+pub fn fixed_into(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const k = match fixed_dest(cx, dest) {
+        Some(k) => k,
+        None => return Err("oc: a view kept outside a fixed local".to_string()),
+    }
+    if !fixed_view(g, src, b, cx, e) {
+        return Err("oc: a `const` option of a view that may change (not yet)".to_string())
+    }
+    const depth = still_depth(b, cx, e)
+    if depth > cx.depths[cx.fixed_locals[k].slot] {
+        return Err("oc: a `const` option of a view that may outlive the `ref` it is made through (not yet)".to_string())
+    }
+    if depth > cx.fixed_locals[k].depth {
+        cx.fixed_locals[k].depth = depth
+    }
+    const sh = fixed_shape(g, src, b.exprs.get(e).ty)?
+    reads(g, src, b, mut cx, e)?
+    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(default_value(sh)))))
+}
+
+/// The depth of the still `ref` view `e` is made through, or that a fixed
+/// `const` option it copies was; 0 if none. The source has such a view
+/// borrow from the `ref` local too (E0614).
+fn still_depth(b: Body, cx: Cx, e: Id[Expr]) -> usize {
+    ref x = b.exprs.get(e)
+    const y = match x.kind {
+        .Local(u) => return match fixed_slot(cx, u as usize) {
+            Some(k) => cx.fixed_locals[k].depth,
+            None => 0,
+        },
+        .Slice(base, _, _, _) => base,
+        .Intrinsic(_, args) if args.len() == 1 => match args[0] {
+            .Borrow(y) => y,
+            _ => return 0,
+        },
+        _ => return 0,
+    }
+    const p = match place_in(b, y) {
+        Some(p) => p,
+        None => return 0,
+    }
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return 0,
+    }
+    match cx.aliases[u] {
+        Some(a) => match a.0 {
+            .Owner(q) => cx.depths[q.slot],
+            .Via(_, _) => 0,
+        },
+        None => 0,
+    }
+}
+
+/// The entry of the fixed `const` option in slot `slot`, if it is one.
+pub fn fixed_slot(cx: Cx, slot: usize) -> usize? {
+    var k = cx.fixed_locals.len()
+    while k > 0 {
+        k -= 1
+        if cx.fixed_locals[k].slot == slot {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// `fixed_slot` of the slot `a` is in.
+pub fn fixed_at(cx: Cx, a: Access) -> usize? {
+    match a {
+        .Owner(q) => fixed_slot(cx, q.slot),
+        .Via(_, _) => None,
+    }
+}
+
+pub fn fixed_dest(cx: Cx, dest: Dest) -> usize? {
+    match dest {
+        .Init(a) => fixed_at(cx, a),
         _ => None,
     }
 }
