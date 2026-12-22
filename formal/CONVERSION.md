@@ -6,6 +6,88 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `e620b212cfcfbc8c9cc8d97a0952b32f1bf89116`
+on 2026-12-22. The delta from `6fa8474e` supports fixed
+options of views of shared parameters and their field or
+pattern/loop parts, with a limited still-slot path for
+arguments derived from returned shared refs. The ownership
+lowering reads the protected origin, then materializes
+the fixed value and borrows it for a call or comparison.
+A view of a still slot may be lent but not named or
+returned as a parameter-origin view. Local and mutable
+parameter views remain outside this fixed path.
+Compiler and release-test sources are preserved verbatim.
+The merged compiler rebuilt with the preceding compiler
+and passed its self-check. No Rocq theory, Lean validator,
+solver obligation or upstream release gate changed.
+
+### Fixed options of shared parameter views
+
+The [focused observation runner](lean/transfer/shared_parameter_options.py)
+checks upstream source admission, exported graph, named
+census, emitted MIR and legal interpreter output. For built
+legal cases it checks shared hold/read and release before
+initialization of a fixed temporary, lending without
+moving that temporary, option comparison and payload reads,
+and receiver-origin returns. The still-slot cases check
+the read of the still holder's part, fixed borrowing and
+end of the transient alias before the fixed argument call.
+Independent parameter operations and two separate shared
+field reads are checked where applicable. These are
+compiler-output observations, not a proof of general
+lowering adequacy or runtime value preservation.
+
+- Fourteen new legal pins emit true graphs and closed named
+  census targets. All seventeen legal pins, including the
+  three graphless cases, produce the independently expected
+  output in the real interpreter.
+- Three new negative pins emit false graphs and rejected
+  named census targets; two are source-rejected with
+  pinned diagnostics and one is source-accepted and
+  remains pending. No negative source is executed.
+- Thirteen pins remain graphless: three admitted
+  `LegalPending`, four source-rejected `IllegalUnbuilt`,
+  and six source-accepted `IllegalUnbuiltHole` cases.
+  The boundaries include local/mutable views, naming
+  still-slot views, choice temporaries and multi-origin
+  returns. Exact refusals and named census results are
+  recorded, without graph proof credit.
+- The preceding compiler refused all 30 new pins, with
+  unchanged admission and legal runtime results. All 1,255
+  prior pins retain their source/graph digests, admission,
+  graph verdicts and named census status. All 26 previous
+  tuple-view focused observations remain byte-identical
+  including MIR digests.
+
+The [focused ledger](lean/transfer/shared_parameter_options_evidence.tsv)
+records all 30 new pins with source/graph/MIR hashes,
+admission, shape for built legal graphs, census detail,
+refusal and legal runtime output. The
+[whole-source ledger](lean/transfer/pin_evidence.tsv) now
+has 1,285 pins: 975 OK, eight improved, 302 pending and
+662 named census observations. All 515 carried
+kernel-replayed graph records are unchanged.
+
+**Pending:** All 17 newly emitted graphs need Rocq/Lean
+kernel replay. Seven source-check holes and thirteen
+graph refusals remain unconverted; six of the holes
+also refuse graph construction. Lean, Rocq, Z3 and Cargo
+are unavailable here. No new kernel replay, Rust suite
+or solver proof credit is claimed. No proof hole or axiom
+was introduced.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/shared_parameter_options.py --evidence /tmp/shared-parameter-options.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix params_sv_
+```
+
+The first command is observation-only. The kernel replay
+command retains unresolved status for source or graph
+gaps.
+
+## Previous evidence (through 6fa8474e)
+
 Upstream synchronized through `6fa8474e77497e2ca45936619e6079fd67d6b085`
 on 2026-12-22. The delta from `27e3e124` supports const tuple
 destructuring of multiple names whose single, nondynamic

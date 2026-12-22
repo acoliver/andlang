@@ -1529,5 +1529,74 @@
   },
   "views_ts_returned_of_three": {
     "source_error": "error[E0613]"
+  },
+  "params_sv_eq_literal": {
+    "interpreter_stdout": "true\n"
+  },
+  "params_sv_text": {
+    "interpreter_stdout": "2\n"
+  },
+  "params_sv_list": {
+    "interpreter_stdout": "1\n"
+  },
+  "params_sv_pattern_alias": {
+    "interpreter_stdout": "1\n"
+  },
+  "params_sv_eq_text_part": {
+    "interpreter_stdout": "true\n"
+  },
+  "params_sv_field": {
+    "interpreter_stdout": "0\n"
+  },
+  "params_sv_loop_item": {
+    "interpreter_stdout": "0\n"
+  },
+  "params_sv_text_field": {
+    "interpreter_stdout": "3\n"
+  },
+  "params_sv_other_param_written": {
+    "interpreter_stdout": "4\n"
+  },
+  "params_sv_returned_self": {
+    "interpreter_stdout": "nn\n"
+  },
+  "params_sv_two_parts": {
+    "interpreter_stdout": "3\n"
+  },
+  "params_sv_ref_one_origin": {
+    "interpreter_stdout": "1\n"
+  },
+  "params_sv_ref_two_origins": {
+    "interpreter_stdout": "1\n"
+  },
+  "params_sv_ref_other_written": {
+    "interpreter_stdout": "4\n"
+  },
+  "params_sv_local_list": {
+    "interpreter_stdout": "1\n"
+  },
+  "params_sv_const_from_match": {
+    "interpreter_stdout": "2\n"
+  },
+  "params_sv_ref_named": {
+    "interpreter_stdout": "1\n"
+  },
+  "params_sv_caller_wipes": {
+    "source_error": "error[E0601]"
+  },
+  "params_sv_take_param_moved": {
+    "source_error": "error[E0505]"
+  },
+  "params_sv_returned_other_param": {
+    "source_error": "error[E0613]"
+  },
+  "params_sv_returned_mixed": {
+    "source_error": "error[E0613]"
+  },
+  "params_sv_returned_chosen": {
+    "source_error": "error[E0613]"
+  },
+  "params_sv_ref_named_returned": {
+    "source_error": "error[E0613]"
   }
 }
