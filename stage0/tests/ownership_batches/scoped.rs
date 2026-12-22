@@ -536,3 +536,35 @@ fn const_arrays_of_fixed_views() {
         ("jb_t_two_parts_one_call", "fn g(a: str, b: str) -> usize { a.len() * 10 + b.len() }\nfn f(n: usize) -> usize {\n    const ps = [(\"a\", n), (\"bbb\", n)]\n    g(ps[0].0, ps[1].0)\n}\nfn go() -> usize { f(3) }\nfn main() {\n    println(\"{go()}\")\n}\n", Legal, "f"),
     ]);
 }
+
+/// A `for` over the lines of a text or its split pieces binds a view of
+/// the whole text. The text and a separator that is not a literal are lent
+/// shared until the loop ends. A library iterator's pattern that binds no
+/// name keeps the source lent in the same way. Both checkers accept an
+/// insertion into a map while such a loop runs over it.
+#[test]
+fn loops_over_text_pieces() {
+    pins(&[
+        ("tl_f_line_moved_owner", "fn eat(take s: String) -> usize { s.len() }\nfn f() -> usize {\n    const s = \"ab\\ncd\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() {\n        n += eat(take s)\n        n += l.len()\n        break\n    }\n    n\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("tl_f_line_out_of_loop", "fn f() -> usize {\n    var last: str = \"\"\n    var s = \"ab\\ncd\".to_string()\n    for l in s.as_str().lines() { last = l }\n    s = \"x\".to_string()\n    last.len()\n}\nfn main() { println(\"{f()}\") }\n", IllegalUnbuilt, "f"),
+        ("tl_f_line_returned", "fn f() -> str {\n    const s = \"ab\\ncd\".to_string()\n    for l in s.as_str().lines() { return l }\n    \"\"\n}\nfn main() { println(\"{f()}\") }\n", IllegalUnbuilt, "f"),
+        ("tl_f_lines_wiped_after_use", "fn f() -> usize {\n    var s = \"ab\\ncd\\nef\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() {\n        n += l.len()\n        s = \"x\".to_string()\n    }\n    n\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("tl_f_lines_wiped_in_body", "fn f() -> usize {\n    var s = \"ab\\ncd\\nef\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() {\n        s = \"x\".to_string()\n        n += l.len()\n    }\n    n\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("tl_f_map_skip_insert_in_body", "fn main() {\n    var m = Map[String, i64].new()\n    const _ = m.insert(\"a\".to_string(), 1)\n    var n: usize = 0\n    for (_, _) in m {\n        n += 1\n        if n < 3 { const _ = m.insert(\"b{n}\", 2) }\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+        ("tl_f_map_skip_moved_before", "fn eat(take m: Map[String, i64]) -> usize { m.len() }\nfn main() {\n    var m = Map[String, i64].new()\n    const _ = m.insert(\"a\".to_string(), 1)\n    var n = eat(take m)\n    for (_, _) in m { n += 1 }\n    println(\"{n}\")\n}\n", Illegal, "main"),
+        ("tl_f_map_skip_moved_in_body", "fn eat(take m: Map[String, i64]) -> usize { m.len() }\nfn main() {\n    var m = Map[String, i64].new()\n    const _ = m.insert(\"a\".to_string(), 1)\n    var n: usize = 0\n    for (_, _) in m { n += eat(take m) }\n    println(\"{n}\")\n}\n", Illegal, "main"),
+        ("tl_f_sep_moved_in_body", "fn eat(take s: String) -> usize { s.len() }\nfn f(s: str) -> usize {\n    const sep = \"-\".to_string()\n    var n: usize = 0\n    for p in s.split(sep.as_str()) {\n        n += p.len()\n        n += eat(take sep)\n    }\n    n\n}\nfn main() {\n    const r = f(\"a-b-c\")\n    println(\"{r}\")\n}\n", Illegal, "f"),
+        ("tl_f_source_wiped_by_sep", "fn sep(mut s: String) -> str {\n    s = \"x\".to_string()\n    \"-\"\n}\nfn f() -> usize {\n    var s = \"ab-cd\".to_string()\n    var n: usize = 0\n    for p in s.as_str().split(sep(mut s)) { n += p.len() }\n    n\n}\nfn main() { println(\"{f()}\") }\n", IllegalUnbuilt, "f"),
+        ("tl_f_split_sep_wiped", "fn f(s: str) -> usize {\n    var sep = \"--\".to_string()\n    var n: usize = 0\n    for p in s.split(sep.as_str()) {\n        n += p.len()\n        sep = \"x\".to_string()\n    }\n    n\n}\nfn main() {\n    const r = f(\"a--bc--d\")\n    println(\"{r}\")\n}\n", Illegal, "f"),
+        ("tl_f_wiped_under_inner_line", "fn f() -> usize {\n    var s = \"ab c\\nd\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() {\n        for w in l.split(\" \") {\n            s = \"x\".to_string()\n            n += w.len()\n        }\n    }\n    n\n}\nfn main() { println(\"{f()}\") }\n", Illegal, "f"),
+        ("tl_t_lines_owner", "fn f() -> usize {\n    const s = \"ab\\ncd\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() { n += l.len() }\n    n\n}\nfn main() { println(\"{f()}\") }\n", Legal, "f"),
+        ("tl_t_lines_param", "fn f(s: str) -> usize {\n    var n: usize = 0\n    for l in s.lines() { n += l.len() }\n    n\n}\nfn main() {\n    const r = f(\"ab\\ncd\")\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("tl_t_map_skip_both", "fn f(m: Map[String, i64]) -> usize {\n    var n: usize = 0\n    for (_, _) in m { n += 1 }\n    n\n}\nfn main() {\n    var m = Map[String, i64].new()\n    const _ = m.insert(\"a\".to_string(), 1)\n    println(\"{f(m)}\")\n}\n", Legal, "f"),
+        ("tl_t_map_skip_then_write", "fn main() {\n    var m = Map[String, i64].new()\n    const _ = m.insert(\"a\".to_string(), 1)\n    var n: usize = 0\n    for (_, _) in m { n += 1 }\n    const _ = m.insert(\"b\".to_string(), 2)\n    println(\"{n} {m.len()}\")\n}\n", Legal, "main"),
+        ("tl_t_nested_text_loops", "fn f(s: str) -> usize {\n    var n: usize = 0\n    for l in s.lines() {\n        for w in l.split(\" \") { n += w.len() }\n    }\n    n\n}\nfn main() {\n    const r = f(\"ab c\\nd\")\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("tl_t_split_param", "fn f(key: str, names: str) -> bool {\n    for n in names.split(\",\") { if key == n { return true } }\n    false\n}\nfn main() {\n    const r = f(\"b\", \"a,b\")\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("tl_t_split_push_owned", "fn f(s: str) -> List[String] {\n    var out = List[String].new()\n    for p in s.split(\"/\") {\n        if p == \".\" { continue }\n        out.push(p.to_string())\n    }\n    out\n}\nfn main() {\n    const r = f(\"a/./b\").len()\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("tl_t_split_sep_param", "fn f(s: str, sep: str) -> usize {\n    var n: usize = 0\n    for p in s.split(sep) { n += p.len() }\n    n\n}\nfn main() {\n    const r = f(\"a--bc\", \"--\")\n    println(\"{r}\")\n}\n", Legal, "f"),
+        ("tl_t_wipe_after_loop", "fn f() -> usize {\n    var s = \"ab\\ncd\".to_string()\n    var n: usize = 0\n    for l in s.as_str().lines() { n += l.len() }\n    s = \"x\".to_string()\n    n + s.len()\n}\nfn main() { println(\"{f()}\") }\n", Legal, "f"),
+    ]);
+}

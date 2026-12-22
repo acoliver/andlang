@@ -64,8 +64,48 @@ pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
             elements(g, src, b, mut cx, id, idx, v, p, body)
         },
         .Elems(p, true, _) => mut_elements(g, src, b, mut cx, id, idx, v, p, body),
-        _ => Err("oc: a `for` over other than a list's elements (not yet)".to_string()),
+        .Lines(e) => pieces(g, src, b, mut cx, id, idx, v, e, None, body),
+        .Split(e, sep) => pieces(g, src, b, mut cx, id, idx, v, e, Some(sep), body),
     }
+}
+
+/// The lines of text `e`, or its pieces between separators `sep`: each
+/// item is a view of the whole text, as a protocol loop's `ref` item is of
+/// its source. The loop finds each piece as it goes, so the text and the
+/// separator are both lent shared until it ends.
+fn pieces(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, e: Id[Expr], sep: Id[Expr]?, body: Id[Block]) -> Result[(), String] {
+    ref item = b.locals[v as usize]
+    if !(item.ty is .Str && item.kind is .Const) {
+        return Err("oc: a text iterator without a `const` text binding".to_string())
+    }
+    var holds = List[usize].new()
+    const text = iteration_text(g, src, b, mut cx, e)?
+    const list = lent_text(mut cx, take text, mut holds)?
+    if sep is Some(s) {
+        ref by_expr = b.exprs.get(s)
+        if !(by_expr.kind is .Str(_)) {
+            const by = iteration_text(g, src, b, mut cx, s)?
+            const _ = lent_text(mut cx, take by, mut holds)?
+        }
+    }
+    iterate(g, src, b, mut cx, id, idx, v, take list, Tree.Int(()), Binding.View, body)?
+    while holds.pop() is Some(h) {
+        add(mut cx, Op.Release(h))?
+    }
+    Ok(())
+}
+
+/// Text `a` for a whole loop: an owner is lent shared, under a hold added
+/// to `holds`, and a grant already is.
+fn lent_text(mut cx: Cx, take a: Access, mut holds: List[usize]) -> Result[Access, String] {
+    if !(a is .Owner(_)) {
+        return Ok(a)
+    }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Open(Region.Lent(h, Mode.Shared, take a)))?
+    holds.push(h)
+    Ok(held(h, List.new()))
 }
 
 /// Whether `p` is a text array the MIR keeps (a `const` of literals,
@@ -107,6 +147,8 @@ enum Binding {
     /// A protocol loop's copy item beside no `ref` one (`for (id, _) in
     /// arena`): a fresh copy each iteration (`copied`).
     Copy,
+    /// A protocol loop's item that binds no name (`for (_, _) in arena`).
+    Skip,
 }
 
 /// Evaluate the source once, outside the loop. Only a shared parameter
@@ -343,17 +385,18 @@ fn item_view(mut cx: Cx, u: usize, take sh: Tree[()], list: Access) -> Result[()
 }
 
 /// The items of protocol loop `id` over place `p` (oc_proto): a `ref`
-/// item `view`, a copy item `part`, or both. A source that is itself a collapsed leaf (an outer item) or an element
+/// item `view`, a copy item `part`, both or neither (`item` is the hidden
+/// local a pattern destructures). A source that is itself a collapsed leaf (an outer item) or an element
 /// of a list (the list's one leaf, oc_index) is one leaf.
 /// An owned source is lent shared for the whole loop, as the iterator
 /// borrows it: every item's view, and the head, read it through that loan.
-pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, view: u32?, part: u32?, p: Place, body: Id[Block]) -> Result[(), String] {
+pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, item: u32, view: u32?, part: u32?, p: Place, body: Id[Block]) -> Result[(), String] {
     const (v, idx, binding) = if view is Some(r) {
         (r, part, Binding.View)
     } else if part is Some(k) {
         (k, None, Binding.Copy)
     } else {
-        return Err("oc: a library iterator item pattern (not yet)".to_string())
+        (item, None, Binding.Skip)
     }
     const (list, how, ty) = matched_place(g, src, b, mut cx, p, false)?
     // A list named through a `mut` parameter's grant is protected only
