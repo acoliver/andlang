@@ -969,6 +969,62 @@ other call of C would stay refused. At the cutover a program the old
 checker accepted and the enforced one rejects is a real bug or is listed
 with a justification (v0.2 plan, (b)3).
 
+**Measured (2026-12-22, the 17 are decided).** `interp_parts` was the
+last (b34aa484). Rows are census rows, as above.
+
+| Functions | Rule | Commit |
+|---|---|---|
+| `parse_float`, `parse_f32` | foreign calls under named premises | 05810cc7 |
+| `field_type` | copies bound from the view a call returns | 2a21adb4 |
+| `assign` | a consuming loop over a computed list | b7051379 |
+| `skip_args`, `variant_expr`, `prelude_ctor`, `enum_path_expr` | optional view parameters are fixed values | f161ca78 |
+| `str_call` | static text tuples chosen by a match on text | 67ef609d |
+| `protocol_iter` | a scoped tuple a call returns, taken apart | 55e8b97f |
+| `protocol_for` | a guard may bind a part of a place | 27e3e124 |
+| `std_generic_call` | a tuple of views of one place, taken apart | 6fa8474e |
+| `expr_hint_inner`, `fmt_part` | options of views of a shared parameter | e620b212 |
+| `interp_parts` | a `const` option of fixed views | b34aa484 |
+
+With the last one, 276 rows that were valid with something open became
+valid under foreign premises, and so did `interp_parts` itself. The
+blocker report at e620b212 listed exactly these 277 as waiting on
+`interp_parts` alone. They are 277 distinct functions too. The first
+estimate was at most 262 callers.
+
+None of the 277 joins the closed total, because the component calls the
+two parsers and so reaches `atof` and `strtof`. Closed went 3,599 →
+3,606 rows, all seven from new helpers, with nothing lost. Counted as
+the earlier entries count it, by distinct function and without the
+library, that is 3,470 → 3,477. In all, 283 rows are now valid under
+foreign premises (6 before), 233 are valid with something open (509
+before) and 36 are refused (37 before).
+
+The sweep for b34aa484 covered 2,872 programs. The pilot answers true on
+none of the 663 that both checkers reject or the 346 that run
+differently compiled and interpreted. 18 runs hit the time limit; probed
+again, each gave the row it had in the sweep before. Reviews and probes
+found two unsafe versions of this rule before it was pushed. The commit
+message describes both.
+
+**Order from here (2026-12-22).** What deciding each group would free, by
+the report at b34aa484. A function decided here may be refused next for
+something else, so each figure is an upper bound.
+
+| Group | Rows freed | Refused for |
+|---|---:|---|
+| `Parser.jump`, `Parser.cfg_pred`, `Parser.member`, `parser.drain` | 79 | a borrow bound on the right of `&&` (the first two); a view of a `mut` parameter; a generic definition that holds a `T` |
+| `em_closure_signature`, `em_int_intrinsic`, `Strings.name` | 63 | an `Option[[String]]` of a local's list; a scoped call result (the other two) |
+| the same three and `em_thunk` | 66 | `Option[[String]]` again |
+| `json_borrow` | 11 | an array of scoped tuples |
+
+The parser group comes first. Without `drain` its other three free 4, so
+it needs a check of generic definitions as written, for every type. An
+instance at a copy type cannot stand in for one: `dup[T]`, which returns
+its argument twice, is valid at `i64` and wrong for a `String`. The emit group is
+second. Two of its three functions are stage 4 of the call builder, so
+that stage moves ahead of stages 2 and 3, whose predicted gain is 0 or
+not stated.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
