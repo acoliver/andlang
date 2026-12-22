@@ -6,6 +6,79 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `27e3e1241d30bbd06ba7f7c166782c09c74a1a27`
+on 2026-12-22. The delta from `55e8b97f` adds guard bindings
+of viewless subplaces with real and placeholder binding
+edges; alias-binding support is limited to the leftmost
+conjunct. Compiler and release-test sources are preserved
+verbatim. The merged compiler rebuilt with the preceding
+compiler and passed its own source check. No Rocq theory,
+Lean validator, solver obligation or upstream release gate
+changed.
+
+### Guard place-part aliases
+
+The [focused observation runner](lean/transfer/guard_place_parts.py)
+checks actual upstream full-program source admission, exported
+graph, named census, MIR and legal interpreter execution. For
+the built guard shapes it checks the repeated alias watches
+on the same origin in distinct real and placeholder blocks,
+the route from the real binding to the shared success join,
+use before end at that join, and end on guard failure. The
+shared-parameter case reads through the grant without a watch.
+These are observations of emitted MIR, not a proof of lowering
+adequacy or arbitrary guard conjunctions.
+
+- Ten new legal sources emit true graphs and closed named
+  census targets. All eleven legal sources (including the
+  graphless pending case) produce their independently expected
+  output in the real interpreter. The previous compiler
+  refused all 20 new graphs, with consistent legal runtime
+  output.
+- Seven new negative sources emit false graphs and rejected
+  named census targets; five are source rejected with
+  pinned diagnostics. The two source-accepted upstream
+  `IllegalHole` cases are still pending. No negative source
+  is executed.
+- Three later-conjunct cases still have no graph and a refused
+  named census target: one admitted `LegalPending` case and
+  two `IllegalUnbuilt` cases that reject with E0510. Record the
+  exact refusal and grant no graph proof credit.
+- Re-observed all 1,209 prior pins: 1,208 retain their source
+  and graph observations. `ownership_rules_b8_d_match_guard`
+  now produces a true graph instead of refusing. Its digest
+  and improved classification are recorded, without replay
+  credit. Its empty main is not a runtime guard test.
+  The preceding 20 scoped-tuple call observations remain
+  byte-identical, including MIR digests.
+
+The [focused ledger](lean/transfer/guard_place_parts_evidence.tsv)
+records all twenty new cases, including emitted MIR digests,
+alias shape, census detail, refusal and legal runtime output.
+The [whole-source ledger](lean/transfer/pin_evidence.tsv) now
+has 1,229 cases: 934 OK, eight improved, 287 pending and 606
+named census observations. All 515 carried kernel-replayed
+graph records are unchanged.
+
+**Pending:** The 17 newly emitted graphs and the one newly
+built prior guard graph need Rocq/Lean kernel replay. The
+two source-check holes and three later-conjunct refusals
+remain unconverted. Lean, Rocq, Z3 and Cargo are unavailable
+here. No fresh kernel replay, Rust suite or solver proof
+credit is claimed. No proof holes or axioms were introduced.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/guard_place_parts.py --evidence /tmp/guard-place-parts.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix patterns_gb_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix ownership_rules_b8_d_match_guard
+```
+
+The first command is observation-only. The kernel replay
+commands retain unresolved status for source or graph gaps.
+
+## Previous evidence (through 55e8b97f)
+
 Upstream synchronized through `55e8b97fa409de3a2b92a6202e6ae6a86b48645e`
 on 2026-12-22. The delta from `67ef609d` supports
 constant tuple destructuring of a scoped call result. The

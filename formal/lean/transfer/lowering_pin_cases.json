@@ -1409,5 +1409,59 @@
   },
   "views_ct_slice_part_live_over_write": {
     "source_error": "error[E0601]"
+  },
+  "patterns_gb_mut_parameter": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_shared_parameter": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_local": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_tuple_value": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_written_after": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_and_a_copy": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_failed_guard": {
+    "interpreter_stdout": "1\n"
+  },
+  "patterns_gb_in_a_loop": {
+    "interpreter_stdout": "15\n"
+  },
+  "patterns_gb_two_arms": {
+    "interpreter_stdout": "5\n"
+  },
+  "patterns_gb_two_parts": {
+    "interpreter_stdout": "6\n"
+  },
+  "patterns_gb_later_conjunct_unread": {
+    "interpreter_stdout": "4\n"
+  },
+  "patterns_gb_written_in_the_arm": {
+    "source_error": "error[E0601]"
+  },
+  "patterns_gb_list_moved_in_the_arm": {
+    "source_error": "error[E0603]"
+  },
+  "patterns_gb_moved_before": {
+    "source_error": "error[E0505]"
+  },
+  "patterns_gb_other_moved_in_the_arm": {
+    "source_error": "error[E0505]"
+  },
+  "patterns_gb_later_conjunct_writes": {
+    "source_error": "error[E0601]"
+  },
+  "patterns_gb_later_conjunct_read": {
+    "source_error": "error[E0510]"
+  },
+  "patterns_gb_third_conjunct_read": {
+    "source_error": "error[E0510]"
   }
 }

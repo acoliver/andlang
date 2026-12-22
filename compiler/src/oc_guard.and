@@ -3,34 +3,47 @@
 // after the guard's outcomes join; on that edge a binding the guard makes
 // may not have been made. A binding is allowed where it has storage of
 // its own: a copy of any scrutinee, or a part of a fresh value with no
-// view in it (a call result, as oc_cond.protected_input accepts), and only
-// in an operand of the guard's `&&` chain, not under `||`. On the edge each
-// such binding is given a placeholder of its shape, so it is made on every
-// path into the body; the extra path only adds checks.
+// view in it (a call result, as oc_cond.protected_input accepts), or where
+// it is an alias of a part, with no view in it, of a place; and only in an
+// operand of the guard's `&&` chain, not under `||`. An alias is allowed in
+// the leftmost operand only: it is read through its place, so a read of one
+// that was never made would go unnoticed. On the edge a binding
+// with storage is given a placeholder of its shape, and an alias watches
+// its part again, so each is made on every path into the body; the extra
+// path only adds checks.
 
 import self.ir.{Expr, ExprKind, Pat}
 import self.core_place.{place_in}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
+import self.og_graph.{Access}
 import self.og_types.{shape}
+import self.og_facts.{clone_access}
 import self.og_values.{default_value}
-import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_mir.{Value, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, owner, add}
 import self.oc_cond.{keeps}
 import self.oc_match.{binds}
+import self.oc_view.{shared_grant}
 
 /// Whether guard `e` binds only where a placeholder can stand for what it
 /// binds: each `is` test of its `&&` chain binds only names with storage
-/// of their own (`test_ok`), and none under `||` binds. The source checker
+/// of their own or aliases of a place's parts (`test_ok`), and none under
+/// `||` binds. The source checker
 /// counts the leftmost test's names as made after a failed guard, and any
 /// other name the guard binds as not definitely assigned (E0510), so the
 /// body never reads those; a placeholder only adds a path.
 pub fn guard_binds_ok(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    binds_ok(g, src, b, e, true)
+}
+
+/// `guard_binds_ok` of an operand; `first` if the leftmost of the chain.
+fn binds_ok(g: Globals, src: Sources, b: Body, e: Id[Expr], first: bool) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Is(s, pat, moves) => !(moves || binds(pat)) || test_ok(g, src, b, s, pat, moves),
-        .Binary(op, l, r) if op is .And => guard_binds_ok(g, src, b, l) && guard_binds_ok(g, src, b, r),
+        .Is(s, pat, moves) => !(moves || binds(pat)) || test_ok(g, src, b, s, pat, moves, first),
+        .Binary(op, l, r) if op is .And => binds_ok(g, src, b, l, first) && binds_ok(g, src, b, r, false),
         _ => binds_nothing(b, e),
     }
 }
@@ -46,8 +59,9 @@ fn binds_nothing(b: Body, e: Id[Expr]) -> bool {
 }
 
 /// A test that does not move, with no alternatives that bind, whose
-/// names are copies or own parts of a fresh value with no view in it.
-fn test_ok(g: Globals, src: Sources, b: Body, s: Id[Expr], pat: Pat, moves: bool) -> bool {
+/// names are copies, own parts of a fresh value with no view in it, or
+/// in the `first` test, aliases of parts of such a value in a place.
+fn test_ok(g: Globals, src: Sources, b: Body, s: Id[Expr], pat: Pat, moves: bool, first: bool) -> bool {
     if moves || pat is .Or(_) {
         return false
     }
@@ -64,8 +78,7 @@ fn test_ok(g: Globals, src: Sources, b: Body, s: Id[Expr], pat: Pat, moves: bool
     if !keeps(g, src, b, pat) {
         return true
     }
-    const t = b.exprs.get(s).ty
-    place_in(b, s) is None && viewless(g, src, t)
+    (first || place_in(b, s) is None) && viewless(g, src, b.exprs.get(s).ty)
 }
 
 fn viewless(g: Globals, src: Sources, t: Ty) -> bool {
@@ -123,8 +136,13 @@ pub fn placeholders(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
     guard_locals(b, e, mut us)
     for u in us {
         const k = u as usize
-        if cx.aliases[k] is Some(_) {
-            return Err("oc: a guard binding that aliases its scrutinee (not yet)".to_string())
+        const part = match cx.aliases[k] {
+            Some(a) => Some(clone_access(a.0)),
+            None => None,
+        }
+        if part is Some(_) {
+            watch_again(g, b, mut cx, k, part.unwrap())?
+            continue
         }
         const sh = shape(g, src, b.locals[k].ty)?
         cx.depths[k] = cx.scopes.len()
@@ -132,4 +150,18 @@ pub fn placeholders(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         add(mut cx, Op.Assign(Dest.Init(owner(k)), Rv.Use(Value.Lit(default_value(sh)))))?
     }
     Ok(())
+}
+
+/// Alias `u` of part `a` watches it here as where the guard made it
+/// (oc_match.alias): a part of a parameter lent shared needs no watch.
+fn watch_again(g: Globals, b: Body, mut cx: Cx, u: usize, take a: Access) -> Result[(), String] {
+    if a is .Via(n, _) {
+        if held_of(n) is Some(_) {
+            return Err("oc: a guard binding that aliases a held part (not yet)".to_string())
+        }
+        if shared_grant(g, b, cx, n) {
+            return Ok(())
+        }
+    }
+    add(mut cx, Op.Watch(u, a))
 }
