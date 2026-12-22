@@ -1069,8 +1069,10 @@ in the sweep; probed again, each gave the result it had on main. An
 independent review wrote 92 programs and found no unsafe acceptance. It
 did not reach a true answer for text names (rule 3) and did not read the
 validator. 26 further programs for text names and loops over them gave
-true on the 6 legal ones written to pass and false on the other 20, two
-of which are legal.
+true on the 6 legal ones and false on the other 20. Both checkers accept
+two of those 20, wrongly by 7.6.2 and 7.6.3: one reads a pattern binding
+after its source is replaced (#35), and one writes a field of `self`
+while a view derived from `self` is in use.
 
 ## Trust is temporary
 
