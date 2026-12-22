@@ -15,10 +15,10 @@ import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns}
 import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape}
 import self.og_facts.{clone_ty, clone_path}
 import self.og_values.{default_value}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
-import self.oc_build.{Cx, add, temp, owner, deliver, stand}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole}
 import self.oc_args.{Pend, pure, literal_arg}
-import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant}
+import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant, still_slot}
 import self.oc_elem.{leaf_copy}
 import self.oc_match.{shared_access}
 import self.core_place.{place_in}
@@ -74,8 +74,62 @@ fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -
         .Block(blk) => fixed_block(g, src, b, cx, blk),
         // A slice of the text a `str` field of a `mut` parameter views
         // (oc_view.frozen_slice): that text stays fixed for the call.
-        .Slice(base, lo, hi, _) => frozen_field(g, src, b, cx, base) && fixed_bound(g, src, b, lo) && fixed_bound(g, src, b, hi),
+        // So does a slice, or the text, of a part of a parameter lent shared.
+        .Slice(base, lo, hi, _) => (frozen_field(g, src, b, cx, base) || shared_part(g, src, b, cx, base, chosen)) && fixed_bound(g, src, b, lo) && fixed_bound(g, src, b, hi),
+        .Intrinsic(name, args) => match text_of(name, args[..]) {
+            Some(y) => shared_part(g, src, b, cx, y, chosen),
+            None => false,
+        },
         _ => false,
+    }
+}
+
+/// The `String` whose text built-in `name` views, if it is `as_str()`.
+fn text_of(name: str, args: [CallArg]) -> Id[Expr]? {
+    if name != "StringAsStr" || args.len() != 1 {
+        return None
+    }
+    match args[0] {
+        .Borrow(y) => Some(y),
+        _ => None,
+    }
+}
+
+/// Whether `e` is a parameter lent shared or a field path in one, by its
+/// own name or by an alias of such a part (a pattern or loop binding):
+/// its caller lends it for the whole call, so nothing here can write it.
+/// Or the same of a still slot (oc_still), which holds what a `ref`
+/// derived only from such parameters views, and is never written either.
+/// In a result of a choice (`chosen`) a pattern binding may not be set
+/// yet when the temporary is built.
+fn shared_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return false,
+    }
+    for step in p.path {
+        if !(step is .Field(_)) {
+            return false
+        }
+    }
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    ref l = b.locals[u]
+    if chosen && l.pattern {
+        return false
+    }
+    // A view inside a scoped value is not the parameter's own storage.
+    if scoped_kind(g, src, l.ty) && !((l.ty is .Str || l.ty is .Slice(_)) && p.path.is_empty()) {
+        return false
+    }
+    match cx.aliases[u] {
+        Some(a) => match a.0 {
+            .Via(n, _) => held_of(n) is None && shared_grant(g, b, cx, n),
+            .Owner(q) => q.slot >= cx.first_temp && still_slot(cx, q.slot),
+        },
+        None => shared_grant(g, b, cx, u),
     }
 }
 
@@ -238,10 +292,16 @@ fn view_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut 
             os.push(Origin.Text)
             Ok(true)
         },
+        .Intrinsic(name, args) => match text_of(name, args[..]) {
+            Some(y) => {
+                const (a, _) = shared_access(g, src, b, mut cx, place_in(b, y).unwrap())?
+                Ok(param_origin(take a, mut os))
+            },
+            None => Ok(false),
+        },
         .Slice(base, _, _, _) => {
             const (a, _) = shared_access(g, src, b, mut cx, place_in(b, base).unwrap())?
-            os.push(Origin.Param(a))
-            Ok(true)
+            Ok(param_origin(take a, mut os))
         },
         .Tuple(es) => {
             for y in es {
@@ -271,6 +331,16 @@ fn view_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut 
         .Block(blk) => tail_origins(g, src, b, mut cx, blk, mut os),
         _ => Ok(false),
     }
+}
+
+/// Adds the origin of a view of `a`, a parameter's part. A view of a still
+/// slot has none to give: a name must say which parameter it is of.
+fn param_origin(take a: Access, mut os: List[Origin]) -> bool {
+    if a is .Owner(_) {
+        return false
+    }
+    os.push(Origin.Param(a))
+    true
 }
 
 fn tail_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mut os: List[Origin]) -> Result[bool, String] {
@@ -303,7 +373,11 @@ pub fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
             Ok(())
         },
         .Block(blk) => tail_reads(g, src, b, mut cx, blk),
-        .Slice(_, lo, hi, _) => {
+        .Intrinsic(name, args) if text_of(name, args[..]) is Some(y) => part_read(g, src, b, mut cx, y),
+        .Slice(base, lo, hi, _) => {
+            if !frozen_field(g, src, b, cx, base) {
+                part_read(g, src, b, mut cx, base)?
+            }
             bound_reads(g, src, b, mut cx, lo)?
             bound_reads(g, src, b, mut cx, hi)
         },
@@ -331,6 +405,12 @@ fn tail_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block]) -> 
         Some(y) => reads(g, src, b, mut cx, y),
         None => Ok(()),
     }
+}
+
+/// Part `y` of a parameter lent shared, read where a view of it is made.
+fn part_read(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[(), String] {
+    const (a, _) = shared_access(g, src, b, mut cx, place_in(b, y).unwrap())?
+    read_whole(mut cx, take a)
 }
 
 fn bound_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]?) -> Result[(), String] {

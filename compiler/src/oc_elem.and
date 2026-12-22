@@ -20,7 +20,7 @@ import self.core_mem.{place_type}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_facts.{shape_eqb, clone_ty}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
-import self.og_types.{signature, shape, param_shape, result, leaf_result, mir_result}
+import self.og_types.{signature, shape, param_shape, result, leaf_result, mir_result, fixed_scoped, fixed_shape}
 import self.og_views_ok.{selectable}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Arg, Callee, Rv}
@@ -86,7 +86,9 @@ pub fn adapted(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, k: us
 pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam], ret: Ty, args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[usize, String] {
     var ps = List[(Passing, Tree[()])].new()
     for p in params {
-        const s = param_shape(g, src, p.mode, p.ty)?
+        // A shared option or tuple of views (`str?`) is a fixed value, as a
+        // function of the graph takes it (oc_fixed.fixed_arg).
+        const s = if fixed_scoped(g, src, p.mode, p.ty) { (Passing.ByBorrow, fixed_shape(g, src, p.ty)?) } else { param_shape(g, src, p.mode, p.ty)? }
         ps.push(take s)
     }
     const _ = leaves(g, b, params, mut ps, args, lent)?

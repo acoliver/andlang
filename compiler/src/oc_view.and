@@ -979,7 +979,7 @@ fn single_origin(os: [Origin]) -> Result[Origin?, String] {
 
 /// Whether temporary slot `slot` holds a still `ref` (oc_still), which
 /// stands in for immutable shared-parameter storage for its binding's scope.
-fn still_slot(cx: Cx, slot: usize) -> bool {
+pub fn still_slot(cx: Cx, slot: usize) -> bool {
     for w in 0..cx.stills.len() {
         if cx.stills[w] {
             if cx.aliases[w] is Some((.Owner(p), _)) && p.slot == slot {
