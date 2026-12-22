@@ -37,6 +37,7 @@ import self.oc_pat.{test, commit, refutable, goto, copy_slot}
 import self.oc_match.{Source, extend}
 import self.oc_view.{is_name, grant_name}
 import self.oc_hand.{returns_scoped, handing}
+import self.oc_named.{lent_origins}
 
 /// Whether `s` is a call of a function of the graph, or of a trusted
 /// library function, that returns a scoped value.
@@ -73,7 +74,11 @@ pub fn bind_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]
     const kept = cx.open.len()
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
     lends_temporary(cx, ns[..], rv)?
-    const (slot, h) = open_binding(g, src, mut cx, b.exprs.get(s).ty, kept, take rv, take origin)?
+    const from = match lent_origins(g, b, s, ns[..], rv) {
+        Ok(l) => Some(l),
+        Err(_) => None,
+    }
+    const (slot, h) = open_binding(g, src, mut cx, b.exprs.get(s).ty, kept, take rv, take origin, take from)?
     Ok((owner(slot), Source.Scoped(h), Some(h)))
 }
 
@@ -87,7 +92,7 @@ pub fn scoped_call(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -
     }
     const (origin, from) = match rv {
         .Call(.Graph(_), _) => result_origins(signature(g, src, callee as usize)?)?,
-        .Call(.Stand(k), _) => result_origins(cx.stands[k])?,
+        .Call(.Stand(k), _) | .Call(.Adapted(_, k), _) => result_origins(cx.stands[k])?,
         _ => return Err("oc: a scoped call of an adapted function (not yet)".to_string()),
     }
     Ok((rv, origin, from))
@@ -104,13 +109,13 @@ fn result_origins(d: Descriptor) -> Result[(Tree[()], List[usize]), String] {
 /// Scoped call `rv` of type `ty`, whose first origin has shape `origin`,
 /// stored to a fresh slot under a new loan: the slot and the loan. The
 /// holds above `kept` are its arguments'.
-pub fn open_binding(g: Globals, src: Sources, mut cx: Cx, ty: Ty, kept: usize, take rv: Rv, take origin: Tree[()]) -> Result[(usize, usize), String] {
+pub fn open_binding(g: Globals, src: Sources, mut cx: Cx, ty: Ty, kept: usize, take rv: Rv, take origin: Tree[()], take from: List[Access]?) -> Result[(usize, usize), String] {
     const slot = temp(mut cx, scoped_shape(g, src, ty)?)
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.Bind(h, slot), rv))?
     cx.open.push(h)
-    cx.binds.push(Binding { hold: h, slot, ty, origin, loops: cx.loops.len(), kept, scopes: cx.scopes.len() })
+    cx.binds.push(Binding { hold: h, slot, ty, origin, loops: cx.loops.len(), kept, from, scopes: cx.scopes.len() })
     Ok((slot, h))
 }
 

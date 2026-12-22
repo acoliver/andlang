@@ -1,0 +1,112 @@
+[
+  {
+    "case": "calls_nb_t_flag_out",
+    "source_sha256": "a51f74cd940cf6508904c6a23576c0652108d26c9a794ddd80b9b6198ffc9e72",
+    "graph_sha256": "68af61f048e7b48305081386bdb69fd9471544ad07bd320ca394557c01d66c20",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.ReturnView": 1,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Hand": 5
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "calls_sf_t_or_static",
+    "source_sha256": "7e02ad0438be6a72e9dcdadc89b26448dc95b842103d7761f23e6ee643d51eaf",
+    "graph_sha256": "a0589febd62ffbdfbb8b3cd74c1a0fac8d73afab8243dc773fa589f232424563",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 2
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "calls_sf_t_or_none",
+    "source_sha256": "07ec4e68c871687379e0a581a3e898c2b10b3dbf99a70459a52d6540b046392b",
+    "graph_sha256": "a0589febd62ffbdfbb8b3cd74c1a0fac8d73afab8243dc773fa589f232424563",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 2
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "loops_b31_r_map_key_and_value",
+    "source_sha256": "c2b2faa50ae54e12fd3fc129ab9e52cf88defb150959d80a9811c586b214af94",
+    "graph_sha256": "6ee3b27cbc2416cd3644aae24f5bc414f042563cda276bf643684f8428dbb5d4",
+    "occurrences": {
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Continue": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_jb_t_two_parts_one_call",
+    "source_sha256": "4ffa9c44d5803ff15ecc20f19737d6c48e67e9848d3f71be92ca488253a70312",
+    "graph_sha256": "60952ac5ed9c0956152be997c42e681ef004ba1c2d61fded14f21270a099f69a",
+    "occurrences": {
+      "CallGraph.Borrow": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Store": 10
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_tl_t_map_skip_both",
+    "source_sha256": "ae2394488e94f7d3545909223b4b50de82430f4ed2155cb846ba870bd5a4845f",
+    "graph_sha256": "596c4ff017d6e55d00b04f40e806880966fe3dd763a244131c413ee6d0a52837",
+    "occurrences": {
+      "CallGraph.Test": 1,
+      "CallGraph.Continue": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_tl_t_nested_text_loops",
+    "source_sha256": "4c7e6cf72e71a64ae429116451472b2ce3363a0abf1e42a6cbb70a2d03e27ac4",
+    "graph_sha256": "f1ae44f1e8d2fd5b58404a5d35a46511410439001938a70b0a462466fba9fe9f",
+    "occurrences": {
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Continue": 2
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_tl_t_split_sep_param",
+    "source_sha256": "8802b61e8e1e158bccd7a207e2bc75f16ea14b80e562fc34bb75ca1e08637f67",
+    "graph_sha256": "3bf6bc5172ac7e8af4db1a5b9f73dc3a3b062989f3f3f13900b33023a2a303b1",
+    "occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Continue": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_sp_t_caller_wipes_after",
+    "source_sha256": "99cafb904aa4f30654c78050397c4b058eb3796acdca493b076d6900768eb184",
+    "graph_sha256": "109212e53a8dc64c66358461faa7158a2e3a9f49449d8cdb97561f8990b69967",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Hand": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "views_na_t_renamed",
+    "source_sha256": "701f7c2a18dac48cc16c31a7110670c4aa64e32c84daf45a8bed70bb96bf7e8f",
+    "graph_sha256": "d0bf64ea28e8b2141e5dc3aed8413660c3408fce7d0e2f8bef460a633f13c713",
+    "occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.Alias": 1,
+      "CallGraph.EndChild": 1
+    },
+    "evidence": "not_replayed"
+  }
+]

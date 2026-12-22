@@ -31,7 +31,7 @@ import self.oc_still.{still_call}
 import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
-import self.oc_named.{bound_result}
+import self.oc_named.{bound_result, named_grant}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
@@ -121,7 +121,7 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
             note(mut cx, u, Origin.Text)
             Ok(())
         },
-        .Local(w) => named_again(b, mut cx, u, w as usize),
+        .Local(w) => named_again(g, b, mut cx, u, w as usize),
         .Intrinsic(name, args) => {
             if name != "StringAsStr" || args.len() != 1 {
                 return Err("oc: a view from a built-in ({name}) (not yet)".to_string())
@@ -220,12 +220,12 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
 
 /// Name `u` bound to name `w`: it views what `w` views, and where `w`
 /// watches places, is an alias of `w`, so each use of either keeps them.
-fn named_again(b: Body, mut cx: Cx, u: usize, w: usize) -> Result[(), String] {
+fn named_again(g: Globals, b: Body, mut cx: Cx, u: usize, w: usize) -> Result[(), String] {
     if !is_name(b, w as! u32) {
         return Err("oc: a view of a `str` of this kind (not yet)".to_string())
     }
-    if granted(cx, w) is Some(_) {
-        return Err("oc: a name for a view a call returned, named again (not yet)".to_string())
+    if granted(cx, w) is Some(h) && cx.origins[w].len() == 1 && !cx.dynamic[w] {
+        return named_grant(g, b, mut cx, u, h)
     }
     // A name copying a `var` view is itself one (oc_var.plan); a fixed
     // name here could not keep what that may view.

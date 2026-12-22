@@ -2365,5 +2365,247 @@
   },
   "scoped_em_t_unwrap_view_then_write": {
     "interpreter_stdout": "38\n"
+  },
+  "calls_pc_t_mut_pointer_cast": {
+    "interpreter_stdout": "false\n"
+  },
+  "calls_pc_t_null_cast": {
+    "interpreter_stdout": "true\n"
+  },
+  "calls_pc_t_reassigned_var": {
+    "interpreter_stdout": "false\n"
+  },
+  "calls_nb_t_flag": {
+    "interpreter_stdout": "5\n"
+  },
+  "calls_nb_t_flag_loop_push": {
+    "interpreter_stdout": "2\n"
+  },
+  "calls_nb_t_flag_out": {
+    "interpreter_stdout": "5\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.ReturnView": 1,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Hand": 5
+    }
+  },
+  "calls_nb_t_pair": {
+    "interpreter_stdout": "12\n"
+  },
+  "calls_nb_t_twice": {
+    "interpreter_stdout": "8\n"
+  },
+  "calls_na_t_elem_index": {
+    "interpreter_stdout": "3\n"
+  },
+  "calls_na_t_elem_opt": {
+    "interpreter_stdout": "104\n"
+  },
+  "calls_na_t_elem_text": {
+    "interpreter_stdout": "5\n"
+  },
+  "calls_na_t_opt_name": {
+    "interpreter_stdout": "3\n"
+  },
+  "calls_na_t_opt_out": {
+    "interpreter_stdout": "5\n"
+  },
+  "calls_na_t_opt_then_wipe": {
+    "interpreter_stdout": "4\n"
+  },
+  "calls_sf_t_or_static": {
+    "interpreter_stdout": "3\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 2
+    }
+  },
+  "calls_sf_t_or_then_wipe": {
+    "interpreter_stdout": "43\n"
+  },
+  "calls_sf_t_or_none": {
+    "interpreter_stdout": "4\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 2
+    }
+  },
+  "calls_sf_t_named_tested": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_sf_t_named_then_write": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_sf_t_named_in_loop": {
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_jb_t_array_of_options": {
+    "interpreter_stdout": "5\n"
+  },
+  "scoped_jb_t_in_loop": {
+    "interpreter_stdout": "26\n"
+  },
+  "scoped_jb_t_index_computed": {
+    "interpreter_stdout": "11\n"
+  },
+  "scoped_jb_t_indexed": {
+    "interpreter_stdout": "6\n"
+  },
+  "scoped_jb_t_iter_chars": {
+    "interpreter_stdout": "5\n"
+  },
+  "scoped_jb_t_nested_loops": {
+    "interpreter_stdout": "27\n"
+  },
+  "scoped_jb_t_option_text_part": {
+    "interpreter_stdout": "6\n"
+  },
+  "scoped_jb_t_other_written": {
+    "interpreter_stdout": "a4bb5\n"
+  },
+  "scoped_jb_t_owned_part": {
+    "interpreter_stdout": "9\n"
+  },
+  "scoped_jb_t_param_text": {
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_jb_t_part_named": {
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_jb_t_text_and_int": {
+    "interpreter_stdout": "29\n"
+  },
+  "scoped_jb_t_text_and_option": {
+    "interpreter_stdout": "one:1,2;\n"
+  },
+  "scoped_jb_t_text_compared": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_jb_t_two_parts_one_call": {
+    "interpreter_stdout": "13\n",
+    "graph_occurrences": {
+      "CallGraph.Borrow": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Store": 10
+    }
+  },
+  "scoped_tl_t_lines_owner": {
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_tl_t_lines_param": {
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_tl_t_map_skip_both": {
+    "interpreter_stdout": "1\n",
+    "graph_occurrences": {
+      "CallGraph.Test": 1,
+      "CallGraph.Continue": 1
+    }
+  },
+  "scoped_tl_t_map_skip_then_write": {
+    "interpreter_stdout": "1 2\n"
+  },
+  "scoped_tl_t_nested_text_loops": {
+    "interpreter_stdout": "4\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Continue": 2
+    }
+  },
+  "scoped_tl_t_split_param": {
+    "interpreter_stdout": "true\n"
+  },
+  "scoped_tl_t_split_push_owned": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_tl_t_split_sep_param": {
+    "interpreter_stdout": "3\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Continue": 1
+    }
+  },
+  "scoped_tl_t_wipe_after_loop": {
+    "interpreter_stdout": "5\n"
+  },
+  "scoped_sp_t_caller_wipes_after": {
+    "interpreter_stdout": "17\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Hand": 1
+    }
+  },
+  "scoped_sp_t_computed_bounds": {
+    "interpreter_stdout": "wor\n"
+  },
+  "scoped_sp_t_const_name": {
+    "interpreter_stdout": "long enough word\n"
+  },
+  "scoped_sp_t_slice_of_name": {
+    "interpreter_stdout": "on\n"
+  },
+  "scoped_sp_t_slice_param": {
+    "interpreter_stdout": "long enough word\n"
+  },
+  "scoped_sp_t_trimmed_name": {
+    "interpreter_stdout": "a long enough word\n"
+  },
+  "scoped_sp_u_var_name": {
+    "interpreter_stdout": "ng enough word\n"
+  },
+  "views_bt_t_lent_directly": {
+    "interpreter_stdout": "12\n"
+  },
+  "views_na_t_inner_block": {
+    "interpreter_stdout": "4\n"
+  },
+  "views_na_t_line_or_part": {
+    "interpreter_stdout": "2\n"
+  },
+  "views_na_t_renamed": {
+    "interpreter_stdout": "6\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 1,
+      "CallGraph.Alias": 1,
+      "CallGraph.EndChild": 1
+    }
+  },
+  "views_na_t_renamed_in_branch": {
+    "interpreter_stdout": "3\n"
+  },
+  "views_na_t_renamed_then_write": {
+    "interpreter_stdout": "4\n"
+  },
+  "views_na_t_role_from_match": {
+    "interpreter_stdout": "7\n"
+  },
+  "views_na_t_role_of_local": {
+    "interpreter_stdout": "7\n"
+  },
+  "views_na_t_role_of_param": {
+    "interpreter_stdout": "7\n"
+  },
+  "views_vf_t_lines_then_read": {
+    "interpreter_stdout": "saved=second line also long enough\nreplacement text that is long enough\n"
+  },
+  "views_vf_t_array_const": {
+    "interpreter_stdout": "saved=bc\n"
+  },
+  "views_vf_t_array_same_block": {
+    "interpreter_stdout": "0 saved=bc\n1 saved=bc\n"
+  },
+  "loops_b31_r_map_key_and_value": {
+    "interpreter_stdout": "2\n",
+    "graph_occurrences": {
+      "CallGraph.BindView": 2,
+      "CallGraph.EndChild": 2,
+      "CallGraph.Continue": 1
+    }
   }
 }

@@ -16,18 +16,19 @@
 // moves, returns, stores or refers to it whole, or lends it to anything
 // but a function of the graph, which is under the og_scoped rule; such a
 // function is refused, as is any other local of such a type.
+import self.oc_index.{is_indexed}
 import self.core_place.{place_in}
 import self.ast.{ParamMode}
 import self.ir.{Expr, Place, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing, Access}
-import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape}
+import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape, fixed_const}
 import self.og_scoped.{str_scoped, views_kept}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, owner, deliver, FixedLocal}
+import self.oc_build.{Cx, add, owner, deliver, temp, FixedLocal}
 import self.oc_args.{Pend, pure, lent_place}
 import self.oc_fixed.{fixed_view, reads}
 import self.oc_hand.{returns_scoped}
@@ -237,8 +238,59 @@ fn lent_local(b: Body, arg: CallArg) -> (usize, bool)? {
 /// (E0613, E0614), which nothing here would record. An arm built
 /// once per alternative sets it again, and the last entry counts.
 pub fn const_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    if b.locals[u].ty is .Array(_) {
+        return const_elements(g, src, b, mut cx, u, e)
+    }
     cx.fixed_locals.push(FixedLocal { slot: u, depth: 0 })
     deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
+}
+
+/// Fixed `const` array `u` set to the array literal `e`: each element is
+/// built in order in a temporary of its own, as a fixed option is, then
+/// the array's one leaf is set. The array itself is no fixed option
+/// (`fixed_slot`), so a copy of it whole stays refused.
+fn const_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Array(es) {
+        for y in es {
+            const t = temp(mut cx, fixed_shape(g, src, b.exprs.get(y).ty)?)
+            const k = cx.fixed_locals.len()
+            cx.fixed_locals.push(FixedLocal { slot: t, depth: 0 })
+            deliver(g, src, b, mut cx, y, Dest.Init(owner(t)))?
+            if cx.fixed_locals[k].depth > cx.depths[u] {
+                return Err("oc: a `const` array of a view that may outlive the `ref` it is made through (not yet)".to_string())
+            }
+        }
+        return add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Lit(Tree.Int(0)))))
+    }
+    Err("oc: a `const` array of views other than a literal (not yet)".to_string())
+}
+
+/// The place `e` is when it is a `str` part of an element of a fixed
+/// `const` array (`const_elements`), by index or by a binding that stands
+/// for an element. What the text views is fixed for the whole function,
+/// so a use of it needs only the array, whose leaf is lent for it.
+pub fn fixed_element(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Place? {
+    if !(b.exprs.get(e).ty is .Str) {
+        return None
+    }
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return None,
+    }
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return None,
+    }
+    const slot = match cx.aliases[u] {
+        Some(a) => match a.0 {
+            .Owner(q) if a.1 && q.path.is_empty() && q.slot < b.locals.len() => q.slot,
+            _ => return None,
+        },
+        None if is_indexed(b, p) => u,
+        None => return None,
+    }
+    if b.locals[slot].ty is .Array(_) && fixed_const(g, src, b, slot) { Some(p) } else { None }
 }
 
 /// Scoped part `e` of a fixed `const` option, put at `dest`: checked where

@@ -267,7 +267,7 @@ def replay_path_controls(exe, jobs):
 
 
 
-def marker_controls(args, exe, *, outputs=OUTPUTS, count=5):
+def marker_controls(args, exe, *, outputs=OUTPUTS, count=5, improved=()):
     evidence = []
     for name, src, pin, _ in transfer.collect():
         if name not in outputs:
@@ -275,7 +275,8 @@ def marker_controls(args, exe, *, outputs=OUTPUTS, count=5):
         wanted = transfer.LOWERING_CONTROLS[name].get("graph_occurrences", {})
         if not wanted:
             continue
-        require(pin == "Legal", (name, "marker control is not legal"))
+        require(pin == "Legal" or (name in improved and pin == "LegalPending"),
+                (name, "marker control is not legal"))
         with tempfile.TemporaryDirectory(prefix="parser_markers_") as tmp:
             path = Path(tmp) / ("OgPin_" + name + ".and")
             path.write_text(src)

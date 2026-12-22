@@ -12,7 +12,8 @@
 // integers, a unit placeholder for each view part) is a literal. So is a
 // struct literal of a scoped struct whose scoped fields are all `str`
 // (og_scoped.str_scoped), each `str` field a text literal or a shared
-// `str` parameter among the result's declared origins: its owned fields
+// `str` parameter among the result's declared origins, or a part of one
+// (`origin_text`): its owned fields
 // are evaluated in order and moved in, and the value handed is fresh in
 // the shape the result declares (og_types.scoped_shape), each view part
 // a placeholder whose loan the caller keeps on the origins. A view part
@@ -34,6 +35,7 @@ import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, owner}
 import self.oc_view.{leave_body}
+import self.oc_slice.{bounds}
 import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}
 import self.oc_taken.{taken_scoped}
@@ -144,7 +146,8 @@ fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[T
 }
 
 /// Field value `e` of a handed struct literal: a `str` is text, a
-/// parameter the result may view, or a choice among text literals by
+/// parameter the result may view, a name for a part of one or a slice of
+/// either (`origin_text`), whose bounds are evaluated, or a choice among text literals by
 /// `if`, `match` or a block (oc_statval.static_value), which views
 /// nothing and is evaluated for its conditions, statements and early
 /// exits; any other value is moved in.
@@ -155,7 +158,11 @@ fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
     }
     const fixed = match y.kind {
         .Str(_) => true,
-        .Local(k) => origin_param(g, src, b, cx, k as usize)?,
+        .Local(_) => origin_text(g, src, b, cx, e)?,
+        .Slice(base, lo, hi, _) if origin_text(g, src, b, cx, base)? => {
+            bounds(g, src, b, mut cx, lo, hi)?
+            true
+        },
         _ => false,
     }
     if fixed {
@@ -208,6 +215,28 @@ fn origin_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Resu
         }
     }
     Ok(())
+}
+
+/// Whether `e` is a shared `str` parameter the result may view, or a
+/// `const` name that can only view one (oc_view.Origin). The caller keeps
+/// its loan on the whole parameter, so which part is viewed does not
+/// matter.
+fn origin_text(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    const k = match x.kind {
+        .Local(u) => u as usize,
+        _ => return Ok(false),
+    }
+    if origin_param(g, src, b, cx, k)? {
+        return Ok(true)
+    }
+    if !(b.locals[k].ty is .Str && b.locals[k].kind is .Const) || cx.dynamic[k] || cx.origins[k].len() != 1 {
+        return Ok(false)
+    }
+    match cx.origins[k][0] {
+        .Param(.Via(n, fs)) => Ok(fs.is_empty() && n < g.sigs[cx.i].params.len() && origin_param(g, src, b, cx, n)?),
+        _ => Ok(false),
+    }
 }
 
 /// Whether local `k` is a shared `str` parameter of the function being

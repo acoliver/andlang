@@ -1,0 +1,1238 @@
+{
+  "upstream": "f8b443303f5dbf1224b9d630d92b7d602f1391a7",
+  "previous": "27ab04e7b9f139ab617321490d83ada9849184f5",
+  "before": {
+    "sha256": "fa207549043f4bae06b35a98965cf7cd037c2677035a9c381a6a3034f02f0072",
+    "summary": "oc-census: 4183 functions: valid 4155 (3784 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 28, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283"
+  },
+  "after": {
+    "sha256": "3b4968ca164e28e9efcd205a9d329224eaeee308d0925e522b8be0eaa02f73d0",
+    "summary": "oc-census: 4193 functions: valid 4181 (3840 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 12, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 318"
+  },
+  "prior_hash_matches": true,
+  "prior_summary_matches": true,
+  "removed": [
+    {
+      "key": "std:path:extension",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)",
+      "count": 1
+    },
+    {
+      "key": "std:path:file_stem",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)",
+      "count": 1
+    },
+    {
+      "key": "std:path:parent",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:batch",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:check_pair",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:check_uses",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:convert_loaded",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:formatted_preview",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:package_file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:standalone",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:to_angle_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:borrow_checked",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:build_c",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_bodies",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_decls",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_types",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:compile_c",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:decls_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:elaborated",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:emit_c_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:emit_units_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:flow_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:flowed",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:ir_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:og_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:one_unit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:owned",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:program_sources",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:report",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:types_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:warned_unported",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:check_traits:Globals.check_derive",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a name for a view a call returned, named again (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:check_traits:Globals.check_derives",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:collect:Globals.collect_modules",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a library iterator item pattern (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:collect:Globals.resolve_item_bounds",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a slice of a computed value (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:diag:json_borrow",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `[(str, Option[Span]); 4]`, which is scoped",
+      "count": 1
+    },
+    {
+      "key": "u0:diag:json_tail",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:diag:rendered",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:cache_root",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:unit_name",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:facts:facts_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:canonical_dump",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a `for` over other than a list's elements (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:fmt_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:fmt_file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:format_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:format_version",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:same_program",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_evidence:publish_evidence",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped call result (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_command",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: this kind of expression (PtrCast)",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_main:interp_test_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:generated_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:imported",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:load",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:load_file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:load_modules",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:module_imports",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:parse_text",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:render_syntax_diag",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:sources_from",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:sources_version",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:test_problems",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_build:build_fn",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:built",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:dumps",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:named",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a `for` over other than a list's elements (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:oc_census",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_cond:borrows",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_cond:path_blind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:function",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:oc_program",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:parents",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a library iterator item pattern (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:unwritten_before",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:canonical",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: this kind of expression (PtrCast)",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:cycle_error",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:mapped_dependencies",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:mapped_dir",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:normalize",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a `for` over other than a list's elements (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:packages",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:resolve_paths",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:testgen:collect",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: an element lent to a call returning a view (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:testgen:run_tests",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a `for` over other than a list's elements (not yet)",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "std:path:extension",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "std:path:file_stem",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "std:path:parent",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:batch",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:check_pair",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:check_uses",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:convert_loaded",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:formatted_preview",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:package_file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:standalone",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:angle_rewrite:to_angle_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:borrow_checked",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:build_c",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_bodies",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_decls",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:check_types",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:compile_c",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:decls_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:elaborated",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:emit_c_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:emit_units_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:flow_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:flowed",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:ir_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:og_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:one_unit",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:owned",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:program_sources",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:report",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:types_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:warned_unported",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:check_traits:Globals.check_derive",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_traits:Globals.check_derives",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:collect:Globals.collect_modules",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:collect:Globals.resolve_item_bounds",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:diag:json_borrow",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:diag:json_tail",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:diag:rendered",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:cache_root",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:unit_name",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:facts:facts_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:canonical_dump",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:fmt_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:fmt_file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:format_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:format_version",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:fmt:same_program",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_evidence:publish_evidence",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_main:interp_test_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:generated_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:imported",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:load",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:load_file",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:load_modules",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:module_imports",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:parse_text",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:render_syntax_diag",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:sources_from",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:sources_version",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:loader:test_problems",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_build:build_fn",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:built",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:dumps",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:named",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_census:oc_census",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_cond:borrows",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_cond:path_blind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:lent_items",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:lent_text",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:pieces",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:viewing_items",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:function",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:oc_program",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixlocal:const_elements",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixlocal:fixed_element",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_hand:origin_text",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:named_grant",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:static_rest",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:parents",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_unwritten:unwritten_before",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_var:union_of",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:canonical",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:cycle_error",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:mapped_dependencies",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:mapped_dir",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:normalize",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:packages",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:packages:resolve_paths",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:testgen:collect",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:testgen:run_tests",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [],
+  "evidence": "compiler_census_observation"
+}

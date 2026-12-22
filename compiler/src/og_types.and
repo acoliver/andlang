@@ -479,19 +479,29 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     if mir && !l.hidden && (l.kind is .Var || l.kind is .Const) && str_scoped(g, src, ParamMode.Borrow, l.ty) {
         return struct_shape(g, src, l.ty)
     }
-    // A fixed `const` option (oc_fixlocal.const_init), which refuses any
-    // initialiser with a view that may change.
+    // A fixed `const` option or array (oc_fixlocal.const_init), which
+    // refuses any initialiser with a view that may change. An array is one
+    // leaf, as a list is.
     if mir && fixed_const(g, src, b, k) {
+        if l.ty is .Array(_) {
+            return Ok(Tree.Int(()))
+        }
         return fixed_shape(g, src, l.ty)
     }
     shape(g, src, l.ty)
 }
 
 /// Whether local `k` is a `const` of an enum type holding views, such as
-/// `str?`, every other part of which is a copy.
+/// `str?`, or of an array of such values or of tuples holding views, every
+/// other part of which is a copy.
 pub fn fixed_const(g: Globals, src: Sources, b: Body, k: usize) -> bool {
     ref l = b.locals[k]
-    !l.hidden && !l.pattern && l.kind is .Const && l.ty is .Enum(_) && fixed_scoped(g, src, ParamMode.Borrow, l.ty) && copy_parts(g, src, l.ty)
+    const t = match l.ty {
+        .Enum(_) => l.ty,
+        .Array(a) => g.tables.arrays[a as usize].0,
+        _ => return false,
+    }
+    !l.hidden && !l.pattern && l.kind is .Const && fixed_scoped(g, src, ParamMode.Borrow, t) && copy_parts(g, src, t)
 }
 
 /// Whether local `k` has no slot of its own in the ownership MIR: a

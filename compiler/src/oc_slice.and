@@ -19,11 +19,11 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Mode, Passing}
-import self.og_types.{shape}
+import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Dest, held}
-import self.oc_build.{Cx, deliver, temp, owner}
-import self.oc_args.{Pend, hold_operand, hold_parent, evaluated, viewed, static_text, text_slot}
+import self.oc_build.{Cx, deliver, owner, temp, view_part}
+import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, text_slot, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
 import self.oc_index.{is_indexed, literal_indices, indexed}
 import self.oc_match.{shared_access}
@@ -49,7 +49,8 @@ pub fn viewable(g: Globals, src: Sources, a: Access, t: Ty) -> Result[bool, Stri
 /// The shape of what a loop or an index reads the elements of: a slice
 /// is the leaf it views.
 pub fn leaf_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
-    if t is .Slice(_) {
+    // An array of views is a slot only as a fixed `const` (oc_fixlocal).
+    if t is .Slice(_) || (t is .Array(_) && scoped_kind(g, src, t)) {
         return Ok(Tree.Int(()))
     }
     shape(g, src, t)
@@ -150,6 +151,16 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
     // `as_str()` exposes the String's storage. An indexed String still
     // borrows its list, including while the bounds are computed.
     const y = viewed(b, base)
+    if place_in(b, y) is None && through_call(b, y) {
+        // Part of the `ref` a call returns, lent through its loan, which
+        // is open before the bounds and ends with the consumer.
+        const (a, t) = view_part(g, src, b, mut cx, y)?
+        if !viewable(g, src, a, t)? {
+            return Err("oc: a slice of this kind of value (not yet)".to_string())
+        }
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Ready(Arg.Lend(a)))
+    }
     const p = match place_in(b, y) {
         Some(p) => p,
         None => return computed(g, src, b, mut cx, y, mut ps),

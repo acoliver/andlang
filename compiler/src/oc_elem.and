@@ -7,8 +7,8 @@
 // - Lent to a function, the list is lent, to a stand-in with the
 //   function's signature whose parameter there is the leaf (`adapted`).
 //   The function itself is checked with its own parameters; the caller
-//   lends it more than the element, never less. Its result must not be a
-//   view, which would be of the element.
+//   lends it more than the element, never less. Its result may be a view
+//   only as a leaf, and a scoped result keeps the whole list lent.
 // - Copied, a stand-in reads the list and returns the copy (`leaf_copy`).
 // - Matched, each test reads the list (oc_pat), and a binding is a copy
 //   or an alias of the list (oc_match).
@@ -61,11 +61,13 @@ pub fn adapted(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, k: us
             if !leaves(g, b, sig.params[..], mut d.params, args, ps)? {
                 return Ok(Callee.Graph(k))
             }
-            const shared_leaf = match d.returns {
-                .View(.Shared, .Int(_), _) => selectable(d),
+            // A scoped result keeps each whole argument it may view lent:
+            // the list, where that is an element.
+            const lends_whole = match d.returns {
+                .View(.Shared, .Int(_), _) | .Scoped(_, _) => selectable(d),
                 _ => false,
             }
-            if !(d.returns is .Owned(_) || shared_leaf) {
+            if !(d.returns is .Owned(_) || lends_whole) {
                 return Err("oc: an element lent to a call returning a view (not yet)".to_string())
             }
             // Only the graph function checks that its text fields stay lent.

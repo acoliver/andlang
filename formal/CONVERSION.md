@@ -6,6 +6,170 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `f8b443303f5dbf1224b9d630d92b7d602f1391a7`
+on 2026-12-22. The thirteen commits since `27ab04e7` cover
+fixed-view arrays, text/protocol iteration, raw-pointer casts,
+scoped subviews, returned-reference slices, renaming a returned
+view, scoped calls lent elements, static fallback, and the
+conservative refusal of incomplete dynamic-view unions. Only
+the compiler and upstream ownership pins changed. Both native
+compilers were freshly built from the C bootstrap; the merged
+compiler was built by the preceding compiler. Both pass their
+source self-check. Release gate, compiler, Rocq and solver
+sources match upstream; validator/solver inputs are unchanged.
+
+### Gate 3 focused observations
+
+The [delta runner](lean/transfer/gate3_tail_delta.py) uses the
+compiler's actual source checker, emitted graph, named census
+and interpreter, with source/graph hashes. It never executes an
+illegal fixture. It preserves previous graph evidence only for
+unchanged graph bytes and exposes mismatches instead of turning
+them into passing tests.
+
+- All 172 newly introduced full-source pins match their upstream
+  classification (135 OK, 37 pending). Of 69 legal pins, 48
+  produce true graphs and valid named census rows (42 previously
+  refused, six previously true), and 21 remain graphless (two
+  formerly true now conservatively refused). Of 103 illegal
+  pins, 36 produce false graphs and 67 refuse; one new negative
+  pin that previously produced true now refuses. Sixteen illegal
+  pins still pass the source checker: two false graphs and 14
+  refusals. None produces a true graph or valid named census row.
+  Refusal is not proof of unsafety.
+- Independently specified interpreter outcomes were checked
+  for all 69 legal fixtures on both actual native compilers.
+  Sixty-three agree with the specified outputs on both. Six
+  pointer-cast fixtures are still unsupported by the interpreter
+  on both (three legal graph-accepted, three LegalPending).
+  Their expected outputs and actual refusal diagnostics are
+  retained; no runtime parity is claimed for those six.
+  The standard replay harness now checks the 63 passing new output
+  expectations. Pointer graph acceptance is not proof of the
+  interpreter's pointer semantics.
+- Ten [graph marker controls](lean/transfer/gate3_tail_marker_evidence.json)
+  cover fixed array reads, text loops, skipped and two-reference protocol items,
+  scoped slices, renamed grants, element-scoped calls, and both
+  arms of static fallback. They check actual operation counts
+  and graph hashes, not source-to-graph correspondence.
+
+The [full pin delta](lean/transfer/gate3_tail_pin_delta.json)
+covers 1,628 pins: 1,230 OK, 18 improved, 380 pending, and
+zero mismatches (upstream classifications). The new rows add
+172 named census observations, raising coverage from 833 to
+1,005. Two previous pins change from refusal to an emitted
+graph: the legal two-reference map iteration is true, and the
+negative second-text-name case is false. The legal iteration
+prints the independently specified `2` on both actual
+compilers and now has a two-view/two-release graph marker
+control. The other 1,454 prior rows are unchanged, including
+all 510 carried kernel observations. The full new/changed
+ledger and ten focused marker hashes agree. The six interpreter
+refusals remain separately unresolved even where a graph is
+true.
+
+The [full compiler census delta](lean/transfer/gate3_tail_compiler_census.json)
+was freshly built and run in four shards on each revision.
+The prior result's full SHA-256 and summary match the preceding
+record. Functions increase from 4,183 to 4,193; valid from
+4,155 to 4,181; closed from 3,784 to 3,840; open from 88 to
+23; refused from 28 to 12; foreign-premise valid from 283 to
+318. No previously closed named row was lost, and there
+are zero rejected, budget, escape or unknown rows. All 16
+previously refused rows in the delta are now valid; ten
+new helpers account for the additional rows. These counts
+are compiler observations, not new independent proofs.
+
+### Remaining proof boundary for this delta
+
+All new lowering rules reuse the graph operations and existing
+validator. The following are source-correspondence obligations,
+not additional verified theorems:
+
+1. Fixed const arrays of views: operand construction order,
+   every backing origin's lifetime, temporary scopes and
+   fixedness must justify the collapsed array leaf and its
+   borrowed projections; copying the whole array remains
+   refused. The leaf does not encode payload contents.
+2. Text and protocol iteration: source and nonliteral separator
+   reads/lends must cover the whole loop, including nested
+   iterations and early exits. Two reference items must end in
+   reverse binding order before the next head. Skipped items
+   still retain the source; shared reborrows of a mut parameter's
+   part must not permit writes until the loop ends. Each item
+   projection and copied item need correspondence to actual
+   iteration semantics, not just a repeated scalar stand-in.
+3. Raw pointer casts preserve the copy-scalar abstraction only
+   for pointer-to-pointer conversions. This does not establish
+   validity of the pointee, dereference permissions, runtime
+   pointer representation or the semantics of disallowed
+   integer/borrow conversions. Interpreter replay is unresolved
+   for the six cases above.
+4. Shared-parameter scoped text subviews must be attributable
+   solely to the whole declared parameter (including derived
+   const names), with bounds evaluated in order and the caller's
+   actual origin retained. This establishes neither numerical
+   bounds correctness nor actual sliced text equality.
+5. A slice through a returned reference must open the call loan
+   before evaluating bounds and retain it for the consumer.
+   Temporary-array branch/arm/block cases remain conservatively
+   refused; a graph decision for them would require storage
+   lifetime correspondence rather than a temporary stand-in.
+6. Renamed views must not outlive their grant, or must rederive
+   only live lent origins from a scoped binding. Depth checks,
+   stored origin lists, alias propagation, and all release paths
+   must justify that the new name cannot retain dropped storage.
+   A scoped result of a call lent an element must hold all of
+   the whole argument's actual relevant origins; the whole-list
+   stand-in is conservative for graph access but not a claim
+   of equal values.
+7. The trusted static-fallback path must establish that the
+   result comes only from its held scoped origins or a static
+   literal. A computed fallback still refuses. Evaluation
+   order, absence of destructors, and loan release must justify
+   the abstraction on both Some and None paths.
+8. The dynamic-view union is only complete for names initialized
+   by a let and tracked assignments. Rejecting an untracked
+   loop/pattern origin is a conservative refusal, not a proof
+   that all admitted unions capture every runtime origin. The
+   two newly refused legal cases demonstrate the remaining gap.
+
+**Pending independent verification of this delta:** the 86
+new or changed emitted graphs (84 new, two formerly refused)
+require independent kernel replay; 88 new pins have no graph.
+Six legal interpreter cases remain unsupported. The compiler's
+source-correspondence obligations above remain open. Lean,
+Rocq, Z3 and Cargo are unavailable in this environment;
+the delta replay was attempted and refused because kernels
+are not installed. No new kernel proof, solver result or
+full Rust stage0 suite pass is claimed. No solver witnesses
+or validator inputs changed: the formal input manifest
+matches and the port inventory remains 470 sources, 92
+audit files, 35 mappings and 75 pending. No new axioms or
+holes were introduced; the existing migration backlog and
+release gates are untouched.
+
+Reproduce the pin delta against the exact preceding ledger
+and freshly built native compiler binaries, then replay only
+new/changed emitted graphs with the independent kernels:
+
+```sh
+git show c360b817:formal/lean/transfer/pin_evidence.tsv >/tmp/prior-tail-pins.tsv
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/gate3_tail_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/prior-tail-pins.tsv --ledger /tmp/tail-pins.tsv --evidence /tmp/tail-pin-delta.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/gate3_tail_delta.py --marker-evidence /tmp/tail-markers.json
+python3 -B formal/lean/transfer/gate3_tail_delta.py --census-before /tmp/prior-census.tsv --census-after /tmp/merged-census.tsv --evidence /tmp/tail-census.json
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/gate3_tail_delta.py --replay /tmp/tail-pin-delta.json
+```
+
+The census inputs are full sharded outputs from each checkout
+using `tools/oc_census_sharded.py`. The replay selects only
+emitted graphs with matching source identity, reports pending
+cases nonzero via the existing harness, and must not be used to
+claim source correspondence or solver proof credit.
+
+## Previous evidence (through 27ab04e7)
+
 Upstream synchronized through `27ab04e7b9f139ab617321490d83ada9849184f5`
 on 2026-12-22. The delta from `5b78d002` decides the
 emit group: consuming a scoped result to read/format/lend its

@@ -31,7 +31,7 @@ import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
 import self.oc_elem.{collapsed}
 import self.oc_static.{static_read}
 import self.og_scoped.{str_scoped}
-import self.oc_fixlocal.{fixed_input}
+import self.oc_fixlocal.{fixed_input, fixed_element}
 import self.oc_fixed.{fixed_lent, fixed_arg, held_variant}
 import self.oc_lent.{lent_copy, viewable, exposed}
 
@@ -721,6 +721,12 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
         const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
         ps.push((Passing.ByBorrow, s))
         return Ok(Pend.Ready(Arg.Lend(acc)))
+    }
+    if fixed_element(g, src, b, cx, e) is Some(p) {
+        const (acc, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+        hold_parent(mut cx, mut earlier, p, acc)?
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(acc, Mode.Shared))
     }
     if indexed_place(g, src, b, viewed(b, e)) || lent_place(g, src, b, e) {
         return place_lent(g, src, b, mut cx, place_in(b, viewed(b, e)).unwrap(), mut ps, mut earlier)

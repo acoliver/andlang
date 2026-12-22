@@ -156,7 +156,8 @@ pub struct MFn {
 /// slot and the value's type, the shape of the place its grant lends
 /// (the callee's first origin), how many loops enclosed it, and how many
 /// holds were open before its call: those its arguments left open above
-/// them end with it.
+/// them end with it. `from` is what the call was lent for each origin a
+/// view part may come from, if known (oc_named.named_grant).
 pub struct Binding {
     pub hold: usize
     pub slot: usize
@@ -164,6 +165,7 @@ pub struct Binding {
     pub origin: Tree[()]
     pub loops: usize
     pub kept: usize
+    pub from: List[Access]?
     /// How many scopes enclose the binding (a jump out falls out of the
     /// rest first, oc_bind.leave_binds).
     pub scopes: usize

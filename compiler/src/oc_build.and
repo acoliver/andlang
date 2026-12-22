@@ -743,6 +743,12 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             wrapped.push(CallArg.Take(y))
             builtin(g, src, b, mut cx, "", wrapped, x.ty)
         },
+        // A raw pointer is a copy scalar: what it points to is not followed.
+        .PtrCast(y) if x.ty is .Ptr(_) && b.exprs.get(y).ty is .Ptr(_) => {
+            var wrapped = List[CallArg].new()
+            wrapped.push(CallArg.Take(y))
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
         _ => {
             const kind = kind_name(x.kind)
             Err("oc: this kind of expression ({kind})".to_string())
