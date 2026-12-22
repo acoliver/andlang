@@ -484,3 +484,36 @@ fn main() {
     assert_binary(args[1], ">", "name c", "blockexpr");
     assert_check_ok(&path, Some("v0.2"));
 }
+
+#[test]
+fn v02_trap_restores_by_type_arg_count() {
+    // One template: `f3`/`f4` boolean functions, integers a,b,c,d,
+    // and a boolean variable `m` for the middle expression of the
+    // three-type case. Each row is (name, call, E0204 count, E0402
+    // count). A trap restores type args - 1, wherever it sits, and
+    // only exact restoration suppresses the outer E0402.
+    let cases: [(&str, &str, usize, usize); 6] = [
+        ("trap-3types", "f3(a < b, m, d > (a))", 1, 0),
+        ("trap-3types-leading", "f3(a < b, d > (a), m)", 1, 0),
+        ("trap-3types-trailing", "f3(m, a < b, d > (a))", 1, 0),
+        ("trap-3types-short", "f3(a < b, d > (a))", 1, 1),
+        ("trap-3types-over", "f3(a < b, d > (a), b < c, d > (a))", 2, 1),
+        ("trap-4types-two", "f4(a < b, d > (a), b < c, d > (a))", 2, 0),
+    ];
+    for (name, call, e0204, e0402) in cases {
+        let program = format!(
+            "fn f3(a: bool, b: bool, c: bool) -> bool {{ a && b && c }}\nfn f4(a: bool, b: bool, c: bool, d: bool) -> bool {{ a && b && c && d }}\nfn main() {{\n    const a = 1\n    const b = 2\n    const c = 3\n    const d = 4\n    const m = true\n    const trap = {call}\n}}\n"
+        );
+        let path = scratch(&format!("{name}.and"), &program);
+        let out = check_versioned(&path, Some("v0.2"));
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{name} should reject:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.matches("error[E0204]").count(), e0204, "{name}: E0204 count:\n{stderr}");
+        assert_eq!(stderr.matches("error[E0402]").count(), e0402, "{name}: E0402 count:\n{stderr}");
+    }
+}
