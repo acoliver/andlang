@@ -210,47 +210,49 @@ impl Globals {
         }
     }
 
-    /// Whether a two-parameter call with a single argument already
-    /// reported a trap: the argument is a call on an instantiation
-    /// with two type arguments whose base just earned E0204 in this
-    /// file. Only then is the outer E0402 noise, not a real arity
-    /// error.
+    /// Whether the arity mismatch is only a comparison trap: each
+    /// direct call on an instantiation with at least two type
+    /// arguments whose base just earned a fresh E0204 in this
+    /// file restores `type args - 1` arguments, and restoring
+    /// them all gives exactly `n` arguments. Only then is the
+    /// outer E0402 noise, not a real arity error.
     pub fn trap_e0204(self, src: Sources, n: usize, args: [Arg], before: usize) -> bool {
-        if n != 2 || args.len() != 1 || !file_angle(src, self.body.file) {
+        if args.len() >= n || !file_angle(src, self.body.file) {
             return false
         }
-        const x = cexpr(src, self.body.file, args[0].value)
-        if !(x.kind is .Call(..)) {
-            return false
+        var restored = args.len()
+        for a in args {
+            restored += self.trap_restored(src, a.value, before)
         }
+        restored == n
+    }
+
+    /// The arguments a direct `base<...>(...)` trap restores:
+    /// `type args - 1`, when the instantiation has at least two
+    /// type arguments and a fresh E0204 at its base in this
+    /// file since `before`. Zero for anything else, including
+    /// a bare instantiation.
+    fn trap_restored(self, src: Sources, e: Id[AstExpr], before: usize) -> usize {
+        const x = cexpr(src, self.body.file, e)
         const callee = match x.kind {
             .Call(c, _) => c,
-            _ => return false,
+            _ => return 0,
         }
         const ck = cexpr(src, self.body.file, callee)
-        var base: Id[AstExpr]? = None
-        var ntargs: usize = 0
-        match ck.kind {
-            .Instantiate(b, ts) => {
-                base = Some(b)
-                ntargs = ts.len()
-            },
-            _ => return false,
+        const (base, ntargs) = match ck.kind {
+            .Instantiate(b, ts) => (b, ts.len()),
+            _ => return 0,
         }
-        if ntargs != 2 || base is None {
-            return false
-        }
-        const base = match base {
-            Some(b) => b,
-            None => return false,
+        if ntargs < 2 {
+            return 0
         }
         const bs = cexpr(src, self.body.file, base).span
         for k in before..self.problems.len() {
             ref p = self.problems[k]
             if p.code.as_str() == "E0204" && p.file == self.body.file && p.span.start == bs.start && p.span.end == bs.end {
-                return true
+                return ntargs - 1
             }
         }
-        false
+        0
     }
 }
