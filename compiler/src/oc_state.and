@@ -35,6 +35,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.at = List.new()
     cx.text_temps = List.new()
     cx.param_temps = List.new()
+    cx.fixed_locals = List.new()
     cx.copies = List.new()
     cx.staging = false
     cx.staged = List.new()

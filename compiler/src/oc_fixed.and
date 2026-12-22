@@ -7,6 +7,7 @@
 // built into a temporary of integer leaves with no loans
 // (og_types.fixed_shape). A view of a local is never fixed: the local
 // can change or die while the view is held.
+import self.oc_fixlocal.{fixed_slot}
 import self.body.{Body}
 import self.ir.{Expr, Block, CallArg}
 import self.types.{Ty}
@@ -42,7 +43,7 @@ fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -
         // non-view part (a `String`) would be moved out of its caller's
         // storage, which no fixed value stands for. Forwarding the
         // parameter itself lends its grant (`fixed_arg`).
-        .Local(u) => (fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty && copy_parts(g, src, x.ty)) || fixed_name(g, b, cx, u),
+        .Local(u) => (fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty && copy_parts(g, src, x.ty)) || fixed_name(g, b, cx, u) || fixed_slot(cx, u as usize) is Some(_),
         .Tuple(es) => {
             for y in es {
                 if !fixed_part(g, src, b, cx, y, chosen) {
@@ -373,6 +374,7 @@ pub fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
             Ok(())
         },
         .Block(blk) => tail_reads(g, src, b, mut cx, blk),
+        .Local(u) if fixed_slot(cx, u as usize) is Some(_) => read_whole(mut cx, owner(u as usize)),
         .Intrinsic(name, args) if text_of(name, args[..]) is Some(y) => part_read(g, src, b, mut cx, y),
         .Slice(base, lo, hi, _) => {
             if !frozen_field(g, src, b, cx, base) {
