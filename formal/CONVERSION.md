@@ -6,6 +6,152 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `27ab04e7b9f139ab617321490d83ada9849184f5`
+on 2026-12-22. The delta from `5b78d002` decides the
+emit group: consuming a scoped result to read/format/lend its
+returned shared view, and a shared variant argument whose
+actual view is held through a call returning an owned value.
+The compiler rebuilt with the preceding compiler and passed
+its self-check. Upstream compiler, test, Rocq and release gate
+sources are preserved verbatim; validator and solver inputs
+are unchanged.
+
+### Scoped-result and variant-argument observations
+
+The [focused runner](lean/transfer/scoped_emit_delta.py) uses
+the shared source/graph/census observation machinery and
+explicit interpreter expectations. It observes the 37 new
+upstream pins and rechecks the preceding pin set for emitter
+drift. No illegal fixture is executed, regardless of source
+checker admission.
+
+- All 37 new pins match the upstream classification: 22 OK,
+  15 pending. Sixteen legal pins emit true graphs with closed
+  named census rows. Of those, thirteen formerly refused and
+  three were already true in the preceding compiler. Both
+  LegalPending list-derived text-view cases still refuse
+  graph construction; this is not proof credit. All 18 legal
+  pins pass independently specified interpreter outputs on
+  both native compilers.
+- Of 19 new illegal pins, nine emit false graphs and ten
+  refuse. Thirteen still pass the source checker (eight false
+  graphs and five refusals), so these are known checker gaps,
+  not successful source rejection. None emits a true graph.
+- Eleven [legal path variants](lean/transfer/scoped_emit_path_evidence.json)
+  test short-circuiting, matched and missing results, two
+  shared arguments, copied owned result followed by writing
+  the original owner, and scalar/text extraction. All eleven
+  produce the specified interpreter output on both native
+  compilers. Ten emit true graphs; the pending list-derived
+  text-release variant still refuses. No kernel credit.
+- Seven [emitted graph-marker controls](lean/transfer/scoped_emit_marker_evidence.json)
+  verify actual Borrow, BindScoped, Hand, EndChild and
+  iteration operations in the new cases. The standard pin
+  harness now checks these marker counts and the 18 legal
+  runtime expectations. Marker presence/count is not a
+  universal proof of loan extent or source correspondence.
+
+The [complete pin delta](lean/transfer/scoped_emit_pin_delta.json)
+covers 1,456 pins: 1,096 OK, 16 improved, 344 pending
+(upstream classifications), versus 1,419 previously. Nine
+existing pins change from graph refusal to a decided graph:
+three legal improvements and six illegal false graphs.
+The three legal programs reproduce the preceding interpreter
+outputs (two also have independently specified expectations).
+The other 1,410 existing rows are unchanged, including the
+510 carried kernel observations. Named census coverage rises
+from 796 to 833 pins. The separate focused scan reproduces
+all 37 new rows and the seven graph-marker digests agree
+with the full ledger.
+
+The [full compiler census delta](lean/transfer/scoped_emit_compiler_census.json)
+uses a hash-checked preceding census and a fresh eight-shard
+census on the merged compiler. Counts change from 4,176 to
+4,183 functions; valid 4,143 to 4,155, transitively closed
+3,708 to 3,784, open 152 to 88, refused 33 to 28, foreign
+premises unchanged at 283. All five targeted functions
+(`dump_fn_sites`, `em_closure_signature`, `em_int_intrinsic`,
+`em_thunk` and `Strings.name`) move from refused to closed.
+Sixty-four callers and seven new helpers become closed;
+no previously closed named row is lost. There are no
+rejected, budget, escape or unknown census rows. These
+are compiler observations, not independent kernel results.
+
+### Proof boundary
+
+The new lowering rules reuse existing graph operations and
+validation. A proof must still connect the compiler's new
+lowering to the source semantics:
+
+1. A taking callee recognized by `taken_scoped` is trusted,
+   consumes exactly one scoped enum value with only shared
+   view payloads and no destructor, and returns a shared view.
+   These restrictions must justify that any returned view
+   comes from a held origin or static storage, not dropped
+   storage or an unrelated program call. `open_taken` must
+   retain every relevant origin, reject short-lived backing
+   temporaries, and release the hold only once its consumer
+   ends. Collapsed leaf projections and the owned-copy stand-in
+   must preserve the ownership access and shape obligations.
+   The stand-in does not prove equality of runtime values.
+2. `held_variant` permits a single text/slice payload for a
+   shared fixed-scoped formal. The actual payload must be
+   lent for later argument evaluation and the whole call.
+   The result's owned shape and the rejection of viewing or
+   scoped results must exclude an escaping loan. The default
+   fixed-shape temporary is an abstraction of ownership, not
+   a claim that actual runtime payload contents are default.
+   Allocation, evaluation order, release and nesting of the
+   actual loan require source-to-graph correspondence.
+3. Unsupported shapes remain refused. In particular the new
+   trusted consumption does not yet decide a list-derived
+   text field in a user-defined scoped result. No claim is
+   made that the generic representative theorem or full
+   source-to-graph theorem is now complete.
+
+**Pending independent verification of this delta:** 34
+new/changed emitted pin graphs (25 new, nine formerly
+refused) and ten emitted path-variant graphs require
+kernel replay. Twelve new pins and one path variant are
+graphless; their refusal is recorded, not proved. The
+compiler's two lowering rules above also remain pending
+source-correspondence proofs. Lean, Rocq, Z3 and Cargo were
+not available in the maintenance environment, so no new
+kernel result, solver proof or full Rust stage0 test pass
+is claimed. No solver witnesses or validator inputs changed:
+the formal input manifest still matches and the port
+inventory remains at 470 sources, 92 audit files, 35
+mappings and 75 pending. The existing conversion backlog
+and release gates are untouched.
+
+Reproduce with the preceding converter's pin ledger and the
+respective native compiler binaries/source tree:
+
+```sh
+git show 010083b0:formal/lean/transfer/pin_evidence.tsv >/tmp/prior-emit-pins.tsv
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/scoped_emit_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/prior-emit-pins.tsv --ledger /tmp/emit-pins.tsv --evidence /tmp/emit-pin-delta.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/scoped_emit_delta.py --before /absolute/path/to/prior/andc --path-evidence /tmp/emit-path.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/scoped_emit_delta.py --marker-evidence /tmp/emit-markers.json
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix scoped_em_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins \
+  --case ownership_rules_b22_r_local_slice_some \
+  --case params_os_local_slice_still_refused \
+  --case params_os_caller_clears_the_list \
+  --case params_sv_local_list \
+  --case params_sv_take_param_moved \
+  --case params_sv_mut_param_wiped \
+  --case params_sv_local_wiped \
+  --case params_sv_ref_local_wiped \
+  --case params_sv_ref_mut_param_wiped
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/scoped_emit_delta.py --replay-paths
+```
+
+The replay commands require the independent kernels. Refusals
+and false results of legal pending cases remain unresolved.
+
+## Previous evidence (through 5b78d002)
+
 Upstream synchronized through `5b78d002f8208c7157def5c1fd834406ffa0dc8f`
 on 2026-12-22. The delta from `2d50d64e` is the parser
 group: returned-view bindings in conjunctions, early departure

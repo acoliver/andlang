@@ -249,7 +249,7 @@ pub fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32
 /// so the loan would keep neither the storage the value views. Literal
 /// storage, lasting for the function, and a still slot (oc_still), the
 /// slot of a `ref` of storage that outlives the call, are kept.
-fn lends_temporary(cx: Cx, ns: [usize], rv: Rv) -> Result[(), String] {
+pub fn lends_temporary(cx: Cx, ns: [usize], rv: Rv) -> Result[(), String] {
     if rv is .Call(_, args) {
         for k in ns {
             if k < args.len() && args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp {

@@ -1,0 +1,2271 @@
+{
+  "upstream": "27ab04e7b9f139ab617321490d83ada9849184f5",
+  "previous": "5b78d002f8208c7157def5c1fd834406ffa0dc8f",
+  "count": 1456,
+  "pin_counts": {
+    "ok": 1096,
+    "pending": 344,
+    "improved": 16
+  },
+  "new_count": 37,
+  "changed_count": 9,
+  "named_count": 833,
+  "evidence": [
+    {
+      "name": "ownership_rules_b22_r_local_slice_some",
+      "before": {
+        "name": "ownership_rules_b22_r_local_slice_some",
+        "source_sha256": "ce951ea018e5457a0913022ca4d23236f8c2c0111dcda8d256a42e7d7a718757",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "-",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "ownership_rules_b22_r_local_slice_some",
+        "source_sha256": "ce951ea018e5457a0913022ca4d23236f8c2c0111dcda8d256a42e7d7a718757",
+        "graph_sha256": "38084eaa7105978c7e20a65b5c85e83f9db73f558dfd0ce55d12c2b433f01651",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "true",
+        "census": "-",
+        "upstream": "improved",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "38084eaa7105978c7e20a65b5c85e83f9db73f558dfd0ce55d12c2b433f01651"
+        ],
+        "oc": [
+          "refused",
+          "true"
+        ],
+        "upstream": [
+          "pending",
+          "improved"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[i64]]`, which is scoped (in function 1)\n",
+        "named_census": null
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": null
+      },
+      "interpreter_stdout": "0\n"
+    },
+    {
+      "name": "params_os_local_slice_still_refused",
+      "before": {
+        "name": "params_os_local_slice_still_refused",
+        "source_sha256": "35e4022685aa2d824f6c3c5982e6bf8b08f2a7d6ba76f114304ce595dc00b1ed",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_os_local_slice_still_refused",
+        "source_sha256": "35e4022685aa2d824f6c3c5982e6bf8b08f2a7d6ba76f114304ce595dc00b1ed",
+        "graph_sha256": "e96828e1aabc31d62257d7e070d54657503a20cc170c047acb83bc11bb32cad6",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "improved",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "e96828e1aabc31d62257d7e070d54657503a20cc170c047acb83bc11bb32cad6"
+        ],
+        "oc": [
+          "refused",
+          "true"
+        ],
+        "census": [
+          "refused",
+          "valid"
+        ],
+        "upstream": [
+          "pending",
+          "improved"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[A]]`, which is scoped (in function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_os_local_slice_still_refused:main",
+          "fate": "refused",
+          "detail": "a value of `Option[[A]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_params_os_local_slice_still_refused:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "4 0\n"
+    },
+    {
+      "name": "params_os_caller_clears_the_list",
+      "before": {
+        "name": "params_os_caller_clears_the_list",
+        "source_sha256": "7535bc3e06875a69dc9851411af7b45ac513491b0018d065b8627440099f5643",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_os_caller_clears_the_list",
+        "source_sha256": "7535bc3e06875a69dc9851411af7b45ac513491b0018d065b8627440099f5643",
+        "graph_sha256": "25d2718398420ffe3bc295eeab128e050e095055d84fca01905893d032cf89cf",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "25d2718398420ffe3bc295eeab128e050e095055d84fca01905893d032cf89cf"
+        ],
+        "oc": [
+          "refused",
+          "false"
+        ],
+        "census": [
+          "refused",
+          "rejected"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[K]]`, which is scoped (in function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_os_caller_clears_the_list:main",
+          "fate": "refused",
+          "detail": "a value of `Option[[K]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 74 (function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_os_caller_clears_the_list:main",
+          "fate": "rejected",
+          "detail": "+10",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "params_sv_local_list",
+      "before": {
+        "name": "params_sv_local_list",
+        "source_sha256": "32f6e2a9d0b7c59ab75b4ded3fba2981df5a4f0c0741ebe07d2d6f036901fa07",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_sv_local_list",
+        "source_sha256": "32f6e2a9d0b7c59ab75b4ded3fba2981df5a4f0c0741ebe07d2d6f036901fa07",
+        "graph_sha256": "f04d465aefb0b663e74bc755b316a443b8bc9da254f25de0b6712cfe60da0e14",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "improved",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "f04d465aefb0b663e74bc755b316a443b8bc9da254f25de0b6712cfe60da0e14"
+        ],
+        "oc": [
+          "refused",
+          "true"
+        ],
+        "census": [
+          "refused",
+          "valid"
+        ],
+        "upstream": [
+          "pending",
+          "improved"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[A]]`, which is scoped (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_local_list:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[A]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_local_list:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "1\n"
+    },
+    {
+      "name": "params_sv_take_param_moved",
+      "before": {
+        "name": "params_sv_take_param_moved",
+        "source_sha256": "2da39c43b1cd8a2c3c5f55d242377a8c69b1c08827273002c2e7f3300833929c",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "params_sv_take_param_moved",
+        "source_sha256": "2da39c43b1cd8a2c3c5f55d242377a8c69b1c08827273002c2e7f3300833929c",
+        "graph_sha256": "1d90764a70d69ba5819c72339266c925298f7cafc4a321026d5de6a85494a48f",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "improved",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "1d90764a70d69ba5819c72339266c925298f7cafc4a321026d5de6a85494a48f"
+        ],
+        "oc": [
+          "refused",
+          "false"
+        ],
+        "census": [
+          "refused",
+          "rejected"
+        ],
+        "upstream": [
+          "ok",
+          "improved"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_l6dis7_m/OgPin_params_sv_take_param_moved.and:15:16: error[E0505]: use of moved value `xs`\n",
+        "graph_diagnostic": "not yet ported: a value of `Option[[A]]`, which is scoped (in function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_take_param_moved:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[A]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_l6dis7_m/OgPin_params_sv_take_param_moved.and:15:16: error[E0505]: use of moved value `xs`\n",
+        "graph_diagnostic": "ownership: rejected at PC 39 (function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_take_param_moved:f",
+          "fate": "rejected",
+          "detail": "+8",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "params_sv_mut_param_wiped",
+      "before": {
+        "name": "params_sv_mut_param_wiped",
+        "source_sha256": "174d8a27ed7a9ae0175ce8bb58be6a891f4d37fbed6ea592962b099b77dbea65",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_sv_mut_param_wiped",
+        "source_sha256": "174d8a27ed7a9ae0175ce8bb58be6a891f4d37fbed6ea592962b099b77dbea65",
+        "graph_sha256": "3093dfa62cc243752e275daf5bc2b7da3a785dcbbf92f54b974e0934711f4da7",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "3093dfa62cc243752e275daf5bc2b7da3a785dcbbf92f54b974e0934711f4da7"
+        ],
+        "oc": [
+          "refused",
+          "false"
+        ],
+        "census": [
+          "refused",
+          "rejected"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[K]]`, which is scoped (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_mut_param_wiped:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[K]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 51 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_mut_param_wiped:f",
+          "fate": "rejected",
+          "detail": "+6",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "params_sv_local_wiped",
+      "before": {
+        "name": "params_sv_local_wiped",
+        "source_sha256": "5320624786657b5d838a5af2c7d467d978dc3348b4277735dcbdfbe1bcb0a1bf",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_sv_local_wiped",
+        "source_sha256": "5320624786657b5d838a5af2c7d467d978dc3348b4277735dcbdfbe1bcb0a1bf",
+        "graph_sha256": "3b1c6ea53f06da1d621669bcb253641741aedafddf0f3bafff333215eaa58388",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "3b1c6ea53f06da1d621669bcb253641741aedafddf0f3bafff333215eaa58388"
+        ],
+        "oc": [
+          "refused",
+          "false"
+        ],
+        "census": [
+          "refused",
+          "rejected"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[K]]`, which is scoped (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_local_wiped:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[K]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 56 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_local_wiped:f",
+          "fate": "rejected",
+          "detail": "+11",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "params_sv_ref_local_wiped",
+      "before": {
+        "name": "params_sv_ref_local_wiped",
+        "source_sha256": "809373644d1687f75200d8b32df094e49261b38c7fdae13781bb308a2b545ef6",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_sv_ref_local_wiped",
+        "source_sha256": "809373644d1687f75200d8b32df094e49261b38c7fdae13781bb308a2b545ef6",
+        "graph_sha256": "878b7dc2e21237cfa05817195eb07251a05a0917e993492c83d981b5c4281097",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "878b7dc2e21237cfa05817195eb07251a05a0917e993492c83d981b5c4281097"
+        ],
+        "oc": [
+          "refused",
+          "false"
+        ],
+        "census": [
+          "refused",
+          "rejected"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[A]]`, which is scoped (in function 5)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_ref_local_wiped:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[A]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 85 (function 5)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_ref_local_wiped:f",
+          "fate": "rejected",
+          "detail": "+20",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "params_sv_ref_mut_param_wiped",
+      "before": {
+        "name": "params_sv_ref_mut_param_wiped",
+        "source_sha256": "59f130a485d9b778837fccbac776037f6aa413089ecb1056d3422d85eacf9186",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "params_sv_ref_mut_param_wiped",
+        "source_sha256": "59f130a485d9b778837fccbac776037f6aa413089ecb1056d3422d85eacf9186",
+        "graph_sha256": "707933ecfd663ffc7bcf120d79a9a09b64e77ed0387862b1f50e8d0475c1233f",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "changed_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": {
+        "graph_sha256": [
+          "-",
+          "707933ecfd663ffc7bcf120d79a9a09b64e77ed0387862b1f50e8d0475c1233f"
+        ],
+        "oc": [
+          "refused",
+          "false"
+        ],
+        "census": [
+          "refused",
+          "rejected"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[A]]`, which is scoped (in function 5)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_ref_mut_param_wiped:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[A]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 83 (function 5)\n",
+        "named_census": {
+          "key": "u0:OgPin_params_sv_ref_mut_param_wiped:f",
+          "fate": "rejected",
+          "detail": "+18",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_call_view_arg_moved",
+      "before": {
+        "name": "scoped_em_f_call_view_arg_moved",
+        "source_sha256": "0c4dcc39e49f8e2dc3c4b4b3a43fcce667e461cc7073db5536990abfa7303713",
+        "graph_sha256": "86b6e1fd99f379d240a779ea18f865111297bb0cb03fdbe90f072e126f5cee75",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_call_view_arg_moved",
+        "source_sha256": "0c4dcc39e49f8e2dc3c4b4b3a43fcce667e461cc7073db5536990abfa7303713",
+        "graph_sha256": "86b6e1fd99f379d240a779ea18f865111297bb0cb03fdbe90f072e126f5cee75",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 19 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_call_view_arg_moved:f",
+          "fate": "rejected",
+          "detail": "+8",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 19 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_call_view_arg_moved:f",
+          "fate": "rejected",
+          "detail": "+8",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_direct_view_arg_moved",
+      "before": {
+        "name": "scoped_em_f_direct_view_arg_moved",
+        "source_sha256": "02651b2a0d3ea588583a7cc005eeb64e031abb318be25017b698640a9d0dcef4",
+        "graph_sha256": "541426f957034cfd9ca470725508408421a51ad8c619e3afdf451671056ff545",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_direct_view_arg_moved",
+        "source_sha256": "02651b2a0d3ea588583a7cc005eeb64e031abb318be25017b698640a9d0dcef4",
+        "graph_sha256": "541426f957034cfd9ca470725508408421a51ad8c619e3afdf451671056ff545",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 13 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_direct_view_arg_moved:f",
+          "fate": "rejected",
+          "detail": "+6",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 13 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_direct_view_arg_moved:f",
+          "fate": "rejected",
+          "detail": "+6",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_option_view_arg_moved",
+      "before": {
+        "name": "scoped_em_f_option_view_arg_moved",
+        "source_sha256": "8ba252aab22a17fbe1c1724bd7c1d8407df11f1090be1dca52e8339f1465c639",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_option_view_arg_moved",
+        "source_sha256": "8ba252aab22a17fbe1c1724bd7c1d8407df11f1090be1dca52e8339f1465c639",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_option_view_arg_moved:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_option_view_arg_moved:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_some_slice_arg_moved_read",
+      "before": {
+        "name": "scoped_em_f_some_slice_arg_moved_read",
+        "source_sha256": "ad86acc612c1318d0f67aa4fc65e5349ad54daec6f2dd46022d18b28873052d1",
+        "graph_sha256": "-",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_some_slice_arg_moved_read",
+        "source_sha256": "ad86acc612c1318d0f67aa4fc65e5349ad54daec6f2dd46022d18b28873052d1",
+        "graph_sha256": "f1311a88b8d059c1466337e8d28fb50699f7e3975783e0d8ad1d7a1403a3cd55",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_arg_moved_read:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 27 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_arg_moved_read:f",
+          "fate": "rejected",
+          "detail": "+10",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_some_slice_list_moved",
+      "before": {
+        "name": "scoped_em_f_some_slice_list_moved",
+        "source_sha256": "92147591667e74e594f49a3994fc3be3e512e0ea82fbe4492d1472a1eb6cbd36",
+        "graph_sha256": "-",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_some_slice_list_moved",
+        "source_sha256": "92147591667e74e594f49a3994fc3be3e512e0ea82fbe4492d1472a1eb6cbd36",
+        "graph_sha256": "fba18bf80730caa67a12df80834b87e691dcf4780aff0394b3f2b97df3b08ccc",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 4)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_list_moved:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 58 (function 4)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_list_moved:f",
+          "fate": "rejected",
+          "detail": "+10",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_some_slice_owner_moved_before",
+      "before": {
+        "name": "scoped_em_f_some_slice_owner_moved_before",
+        "source_sha256": "ac623c72a0032e8e61e8e413aba8558039698032fd3f7bc3b928d6cb8acb5484",
+        "graph_sha256": "-",
+        "pin": "Illegal",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_some_slice_owner_moved_before",
+        "source_sha256": "ac623c72a0032e8e61e8e413aba8558039698032fd3f7bc3b928d6cb8acb5484",
+        "graph_sha256": "c1cf28c140c3fef35c0d45bc0a410eb88e6bf231ccaa6607962afd8533547d94",
+        "pin": "Illegal",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_tcg2m1vf/OgPin_scoped_em_f_some_slice_owner_moved_before.and:11:24: error[E0505]: use of moved value `all`\n",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_owner_moved_before:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_tcg2m1vf/OgPin_scoped_em_f_some_slice_owner_moved_before.and:11:24: error[E0505]: use of moved value `all`\n",
+        "graph_diagnostic": "ownership: rejected at PC 27 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_owner_moved_before:f",
+          "fate": "rejected",
+          "detail": "+10",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_some_slice_result_kept",
+      "before": {
+        "name": "scoped_em_f_some_slice_result_kept",
+        "source_sha256": "ef48df93f44f16a7e5aad0bdd8a23c0e7e29787bbc092f0bf00b3138ee29229b",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_f_some_slice_result_kept",
+        "source_sha256": "ef48df93f44f16a7e5aad0bdd8a23c0e7e29787bbc092f0bf00b3138ee29229b",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_7v9hamce/OgPin_scoped_em_f_some_slice_result_kept.and:11:5: error[E0601]: `all` is passed as `mut` while `v` still borrows it\n",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_result_kept:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_7v9hamce/OgPin_scoped_em_f_some_slice_result_kept.and:11:5: error[E0601]: `all` is passed as `mut` while `v` still borrows it\n",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_result_kept:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_some_slice_wiped_by_arg",
+      "before": {
+        "name": "scoped_em_f_some_slice_wiped_by_arg",
+        "source_sha256": "78888bbb239d0a34ea83e3ce66bf444ee9df352840fab597c4683fec9189ffdd",
+        "graph_sha256": "-",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_some_slice_wiped_by_arg",
+        "source_sha256": "78888bbb239d0a34ea83e3ce66bf444ee9df352840fab597c4683fec9189ffdd",
+        "graph_sha256": "ccfeccac659acbb4d28ac0df6fd0c10dcd2bb5533f531d57137328cf6461a5ad",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_wiped_by_arg:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 31 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_slice_wiped_by_arg:f",
+          "fate": "rejected",
+          "detail": "+11",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_some_str_moved",
+      "before": {
+        "name": "scoped_em_f_some_str_moved",
+        "source_sha256": "345e66ebdddb12721871cc029e4f01f3b0606be69953623f8540c1079154494b",
+        "graph_sha256": "-",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_some_str_moved",
+        "source_sha256": "345e66ebdddb12721871cc029e4f01f3b0606be69953623f8540c1079154494b",
+        "graph_sha256": "3c53fad04b553106ea86023fb5c9e55c50a301edc89b7375ee66d4e031d07912",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[str]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_str_moved:f",
+          "fate": "refused",
+          "detail": "a value of `Option[str]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 24 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_some_str_moved:f",
+          "fate": "rejected",
+          "detail": "+7",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_get_moved_later",
+      "before": {
+        "name": "scoped_em_f_unwrap_get_moved_later",
+        "source_sha256": "fae4ffe156974a18c7366946b1e0d8d6de40403963ad08c5e9413723f4f2b519",
+        "graph_sha256": "-",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_get_moved_later",
+        "source_sha256": "fae4ffe156974a18c7366946b1e0d8d6de40403963ad08c5e9413723f4f2b519",
+        "graph_sha256": "58e107a0b0a42aa1f8e9e46267e902f7c6e89e324d45ffc6ddc28b038deca245",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_get_moved_later:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 27 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_get_moved_later:f",
+          "fate": "rejected",
+          "detail": "+11",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_get_text_wiped",
+      "before": {
+        "name": "scoped_em_f_unwrap_get_text_wiped",
+        "source_sha256": "9336b153532c1ca55a5c1a482675d95b38c2d985c9dac9b7f637b30f36f06c19",
+        "graph_sha256": "-",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_get_text_wiped",
+        "source_sha256": "9336b153532c1ca55a5c1a482675d95b38c2d985c9dac9b7f637b30f36f06c19",
+        "graph_sha256": "cc0666dd98659287efab148845852015cf9839e9029fde24b6f3537a9030d729",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_get_text_wiped:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 21 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_get_text_wiped:f",
+          "fate": "rejected",
+          "detail": "+8",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_ref_map_moved",
+      "before": {
+        "name": "scoped_em_f_unwrap_ref_map_moved",
+        "source_sha256": "5d0b70cbaf4e0e90adf7095af5c8a007420c141b1d56b94ebb3e7e8a2ba94af8",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_ref_map_moved",
+        "source_sha256": "5d0b70cbaf4e0e90adf7095af5c8a007420c141b1d56b94ebb3e7e8a2ba94af8",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_ewvuhmu7/OgPin_scoped_em_f_unwrap_ref_map_moved.and:12:18: error[E0603]: cannot move `st` while `v` still borrows it\n",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_ref_map_moved:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_ewvuhmu7/OgPin_scoped_em_f_unwrap_ref_map_moved.and:12:18: error[E0603]: cannot move `st` while `v` still borrows it\n",
+        "graph_diagnostic": "not yet ported: a value of `Option[ref usize]`, which is scoped (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_ref_map_moved:f",
+          "fate": "refused",
+          "detail": "a value of `Option[ref usize]`, which is scoped",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_view_arg_moved",
+      "before": {
+        "name": "scoped_em_f_unwrap_view_arg_moved",
+        "source_sha256": "857ed34a6e482cefdf0195fbae6b07870cc26812ef6ebde88e6cca3276529ff0",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_view_arg_moved",
+        "source_sha256": "857ed34a6e482cefdf0195fbae6b07870cc26812ef6ebde88e6cca3276529ff0",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_view_arg_moved:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_view_arg_moved:f",
+          "fate": "rejected",
+          "detail": "+9",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_view_named_write",
+      "before": {
+        "name": "scoped_em_f_unwrap_view_named_write",
+        "source_sha256": "6545eba5f8366dcdde00f69ad275c054944a8283842a507d49308968285cd862",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_view_named_write",
+        "source_sha256": "6545eba5f8366dcdde00f69ad275c054944a8283842a507d49308968285cd862",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_h8g14uma/OgPin_scoped_em_f_unwrap_view_named_write.and:9:5: error[E0601]: `all` is passed as `mut` while `v` still borrows it\n",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_view_named_write:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_h8g14uma/OgPin_scoped_em_f_unwrap_view_named_write.and:9:5: error[E0601]: `all` is passed as `mut` while `v` still borrows it\n",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_view_named_write:f",
+          "fate": "refused",
+          "detail": "a value of `Option[str]`, which is scoped",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_view_returned",
+      "before": {
+        "name": "scoped_em_f_unwrap_view_returned",
+        "source_sha256": "f3375bb40c64f3110b6da3f2e4cab504ccb36c479ad8c260dbdeefc2de441337",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_view_returned",
+        "source_sha256": "f3375bb40c64f3110b6da3f2e4cab504ccb36c479ad8c260dbdeefc2de441337",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_avh6xvks/OgPin_scoped_em_f_unwrap_view_returned.and:8:5: error[E0613]: this returns a borrow of the local `all`\n",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_view_returned:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_avh6xvks/OgPin_scoped_em_f_unwrap_view_returned.and:8:5: error[E0613]: this returns a borrow of the local `all`\n",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_view_returned:f",
+          "fate": "refused",
+          "detail": "a value of `Option[str]`, which is scoped",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_word_formatted_and_wiped",
+      "before": {
+        "name": "scoped_em_f_unwrap_word_formatted_and_wiped",
+        "source_sha256": "02875d66f3c22182c92655806d946c00566eb7fdcd2580410d505a75751e5129",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_word_formatted_and_wiped",
+        "source_sha256": "02875d66f3c22182c92655806d946c00566eb7fdcd2580410d505a75751e5129",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_formatted_and_wiped:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a view taken out of a scoped result of other than text or a list (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_formatted_and_wiped:f",
+          "fate": "refused",
+          "detail": "oc: a view taken out of a scoped result of other than text or a list (not yet)",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_word_lent_and_moved",
+      "before": {
+        "name": "scoped_em_f_unwrap_word_lent_and_moved",
+        "source_sha256": "b394a66c140354abed4047942a0441c07e54b0341003778946521edf4f6eb10d",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_word_lent_and_moved",
+        "source_sha256": "b394a66c140354abed4047942a0441c07e54b0341003778946521edf4f6eb10d",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_lent_and_moved:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a view taken out of a scoped result of other than text or a list (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_lent_and_moved:f",
+          "fate": "refused",
+          "detail": "oc: a view taken out of a scoped result of other than text or a list (not yet)",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_word_named_wiped",
+      "before": {
+        "name": "scoped_em_f_unwrap_word_named_wiped",
+        "source_sha256": "3e6fb6def281eba7e20a74d23ffcd7883de830c61e0be6acfd8b50ede514e447",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_word_named_wiped",
+        "source_sha256": "3e6fb6def281eba7e20a74d23ffcd7883de830c61e0be6acfd8b50ede514e447",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_named_wiped:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[ref String]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_named_wiped:f",
+          "fate": "refused",
+          "detail": "a value of `Option[ref String]`, which is scoped",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_f_unwrap_word_returned",
+      "before": {
+        "name": "scoped_em_f_unwrap_word_returned",
+        "source_sha256": "a69d560c82371086afe8bc5dcc02423c67811d78651f211f80f9e2292677ff68",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_f_unwrap_word_returned",
+        "source_sha256": "a69d560c82371086afe8bc5dcc02423c67811d78651f211f80f9e2292677ff68",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/parser_pin_xbnj_kzc/OgPin_scoped_em_f_unwrap_word_returned.and:13:5: error[E0613]: this returns a borrow of the local `b`\n",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_returned:pick",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/parser_pin_xbnj_kzc/OgPin_scoped_em_f_unwrap_word_returned.and:13:5: error[E0613]: this returns a borrow of the local `b`\n",
+        "graph_diagnostic": "not yet ported: a value of `Option[ref String]`, which is scoped (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_f_unwrap_word_returned:pick",
+          "fate": "refused",
+          "detail": "a value of `Option[ref String]`, which is scoped",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "scoped_em_t_is_none_right_of_and",
+      "before": {
+        "name": "scoped_em_t_is_none_right_of_and",
+        "source_sha256": "ed0f2e108b3f41bb6d1b3b2d894fe0289a569ac24f0f8d5b4579a5860d13025c",
+        "graph_sha256": "5dd0954d635ff33db3b6cc631dbb03cb82c59bf07b4f54052b0f0469683ca7f8",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_t_is_none_right_of_and",
+        "source_sha256": "ed0f2e108b3f41bb6d1b3b2d894fe0289a569ac24f0f8d5b4579a5860d13025c",
+        "graph_sha256": "5dd0954d635ff33db3b6cc631dbb03cb82c59bf07b4f54052b0f0469683ca7f8",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_is_none_right_of_and:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_is_none_right_of_and:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "2\n"
+    },
+    {
+      "name": "scoped_em_t_match_ref_formatted",
+      "before": {
+        "name": "scoped_em_t_match_ref_formatted",
+        "source_sha256": "a697012a04280a7e820d56099556f1e69c5eddcabf4487f33a43e0b397cd362c",
+        "graph_sha256": "ed12b56559705a309531ab2c33f04ccc8cfe25fcff1526128adf00e33a1b0f31",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_t_match_ref_formatted",
+        "source_sha256": "a697012a04280a7e820d56099556f1e69c5eddcabf4487f33a43e0b397cd362c",
+        "graph_sha256": "ed12b56559705a309531ab2c33f04ccc8cfe25fcff1526128adf00e33a1b0f31",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_match_ref_formatted:St.name",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_match_ref_formatted:St.name",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "n3\n"
+    },
+    {
+      "name": "scoped_em_t_match_text_formatted",
+      "before": {
+        "name": "scoped_em_t_match_text_formatted",
+        "source_sha256": "b7e2f8ffbe1d9c3986e9e57dd7f8202ea34f74361e686e8aa99352ee7989c678",
+        "graph_sha256": "2b97d38e2f077cdb4bc586bdeb1894bf87238cb0812de0b4b8d9264dd1ec1948",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "scoped_em_t_match_text_formatted",
+        "source_sha256": "b7e2f8ffbe1d9c3986e9e57dd7f8202ea34f74361e686e8aa99352ee7989c678",
+        "graph_sha256": "2b97d38e2f077cdb4bc586bdeb1894bf87238cb0812de0b4b8d9264dd1ec1948",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_match_text_formatted:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_match_text_formatted:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "xoney\n"
+    },
+    {
+      "name": "scoped_em_t_some_slice_scalar",
+      "before": {
+        "name": "scoped_em_t_some_slice_scalar",
+        "source_sha256": "d97807447fcf3c2bf73ef6fc64bf96fd92fc629e41f623f84356cedaf3bbe495",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_some_slice_scalar",
+        "source_sha256": "d97807447fcf3c2bf73ef6fc64bf96fd92fc629e41f623f84356cedaf3bbe495",
+        "graph_sha256": "f221cd395cb3f2e9e5e3b440083d14e4397c9cd31c6cda689adfc69a0c376e6b",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_scalar:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_scalar:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "1\n"
+    },
+    {
+      "name": "scoped_em_t_some_slice_then_write",
+      "before": {
+        "name": "scoped_em_t_some_slice_then_write",
+        "source_sha256": "59ec45207dcce8dd830796d5cf443f5d958d8689a1b2fad155167843ea5c44db",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_some_slice_then_write",
+        "source_sha256": "59ec45207dcce8dd830796d5cf443f5d958d8689a1b2fad155167843ea5c44db",
+        "graph_sha256": "d6005873e6de9ab1c08a5b91002a441262f022d70a7af0bf772eca37194faa62",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_then_write:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_then_write:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "2\n"
+    },
+    {
+      "name": "scoped_em_t_some_slice_tuple",
+      "before": {
+        "name": "scoped_em_t_some_slice_tuple",
+        "source_sha256": "06b87b4b993b3da2d46ac443069af8611129250be2c29be42a3b2e8d6121f19f",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_some_slice_tuple",
+        "source_sha256": "06b87b4b993b3da2d46ac443069af8611129250be2c29be42a3b2e8d6121f19f",
+        "graph_sha256": "efe9fb7a4e6c9f36be9e66ff59774178cace11ffbaafd7d76faee4e880b5497e",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 3)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_tuple:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_tuple:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "2\n"
+    },
+    {
+      "name": "scoped_em_t_some_slice_two",
+      "before": {
+        "name": "scoped_em_t_some_slice_two",
+        "source_sha256": "9f396413cdfb2b8e68a62746b5805157653930e0cf44e9c8261d5cd6854fe524",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_some_slice_two",
+        "source_sha256": "9f396413cdfb2b8e68a62746b5805157653930e0cf44e9c8261d5cd6854fe524",
+        "graph_sha256": "29b721fa3c959511cced926d069139c7e6483e1133c8ab0d62358a2dbceea82e",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[[String]]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_two:f",
+          "fate": "refused",
+          "detail": "a value of `Option[[String]]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_slice_two:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "2\n"
+    },
+    {
+      "name": "scoped_em_t_some_str",
+      "before": {
+        "name": "scoped_em_t_some_str",
+        "source_sha256": "39e6e1fca8c3250c9727fd0793c9999ef9cc9e858df39a3b229152640bdb0fa4",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_some_str",
+        "source_sha256": "39e6e1fca8c3250c9727fd0793c9999ef9cc9e858df39a3b229152640bdb0fa4",
+        "graph_sha256": "64c27dfc38fe070c59fc68d15d555e1a15f46b9119b72a54509fea57d82c5e2f",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of `Option[str]`, which is scoped (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_str:f",
+          "fate": "refused",
+          "detail": "a value of `Option[str]`, which is scoped",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_some_str:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "38\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_first_copy",
+      "before": {
+        "name": "scoped_em_t_unwrap_first_copy",
+        "source_sha256": "a263630d8740f06c6dbdff0fc0777edd373ea3c25fab4eac5f32cc2f63b9346b",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_first_copy",
+        "source_sha256": "a263630d8740f06c6dbdff0fc0777edd373ea3c25fab4eac5f32cc2f63b9346b",
+        "graph_sha256": "4a9f8148173a4624981bf6f4985889c136616a0bf7540bd55fa642e9f15ac65a",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_first_copy:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_first_copy:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "2\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_get_text",
+      "before": {
+        "name": "scoped_em_t_unwrap_get_text",
+        "source_sha256": "1bfb22cf81ff4d6cf61df07c2a38526450437f8cc633f585c2a0d521e796a16e",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_get_text",
+        "source_sha256": "1bfb22cf81ff4d6cf61df07c2a38526450437f8cc633f585c2a0d521e796a16e",
+        "graph_sha256": "32e9977e1072541ab49b8bb13ed56eb69e57df4194404d6fcb16bc975934d92c",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_get_text:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_get_text:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "xa long enough to be stored on the heapy\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_ref_added",
+      "before": {
+        "name": "scoped_em_t_unwrap_ref_added",
+        "source_sha256": "3a956559c03b67348b8dc2da63b13cfe13a68a82d7120839a56f46b6d70e45c4",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_ref_added",
+        "source_sha256": "3a956559c03b67348b8dc2da63b13cfe13a68a82d7120839a56f46b6d70e45c4",
+        "graph_sha256": "e69c0736e2c05b5b1395d1c905ee78f4a370742e7e388887308f79d45cac91bf",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_added:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_added:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "4\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_ref_formatted",
+      "before": {
+        "name": "scoped_em_t_unwrap_ref_formatted",
+        "source_sha256": "804d2f71a7a4a0e50461aa9c33e7c3fa8f66b4bb216ab5cfc318a4fda743d053",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_ref_formatted",
+        "source_sha256": "804d2f71a7a4a0e50461aa9c33e7c3fa8f66b4bb216ab5cfc318a4fda743d053",
+        "graph_sha256": "7eae9d468398f0a4940d331725b30c2307a12356fb56ee199ca84b904ad02546",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 32)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_formatted:St.name",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_formatted:St.name",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "n3\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_ref_in_loop",
+      "before": {
+        "name": "scoped_em_t_unwrap_ref_in_loop",
+        "source_sha256": "b3f71ce9c6bcefbec9a4d51b2d5072a64f942d873da11c134d0695322d3ac4b1",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_ref_in_loop",
+        "source_sha256": "b3f71ce9c6bcefbec9a4d51b2d5072a64f942d873da11c134d0695322d3ac4b1",
+        "graph_sha256": "c6a379fd30108d6616c72afd72bb8445635b5359d8b5b138ff0ee0481c9ae1bb",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_in_loop:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_in_loop:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "9\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_ref_then_insert",
+      "before": {
+        "name": "scoped_em_t_unwrap_ref_then_insert",
+        "source_sha256": "1d45d78d168a0f24ae5237600bc87123214c670a8e734a60ffa0720f39db8840",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_ref_then_insert",
+        "source_sha256": "1d45d78d168a0f24ae5237600bc87123214c670a8e734a60ffa0720f39db8840",
+        "graph_sha256": "3ac6cf974a195cba19da7847e166f6fb8ae0c445000eda37eda3a1d39aa45ab6",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_then_insert:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_ref_then_insert:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "n34\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_text_formatted",
+      "before": {
+        "name": "scoped_em_t_unwrap_text_formatted",
+        "source_sha256": "ba2f9bf58175abd0ba0eeb551c961fe8d3f756733554a48d3a1bca1f1ede9305",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_text_formatted",
+        "source_sha256": "ba2f9bf58175abd0ba0eeb551c961fe8d3f756733554a48d3a1bca1f1ede9305",
+        "graph_sha256": "68f811ac4ae375063907148b23c5e9dd0fb319b251cafc6cc13c84664546138f",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_text_formatted:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_text_formatted:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "xoney\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_text_len",
+      "before": {
+        "name": "scoped_em_t_unwrap_text_len",
+        "source_sha256": "873728ffb91a71c5f1ef01420f84170aa90920c6f52f9ab97fdaf794f62455f3",
+        "graph_sha256": "-",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_text_len",
+        "source_sha256": "873728ffb91a71c5f1ef01420f84170aa90920c6f52f9ab97fdaf794f62455f3",
+        "graph_sha256": "2cfe858bc43760023d93c0add1258973c769964612d743587c9affa84e3e5276",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_text_len:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_text_len:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "3\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_view_formatted",
+      "before": {
+        "name": "scoped_em_t_unwrap_view_formatted",
+        "source_sha256": "e0f166b5621c07d4c987faba6f00dd1033a10226b0483568146fee65ccaf345e",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_view_formatted",
+        "source_sha256": "e0f166b5621c07d4c987faba6f00dd1033a10226b0483568146fee65ccaf345e",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "valid",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_view_formatted:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_view_formatted:f",
+          "fate": "valid",
+          "detail": "open",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "xa long enough to be stored on the heapy\n"
+    },
+    {
+      "name": "scoped_em_t_unwrap_view_then_write",
+      "before": {
+        "name": "scoped_em_t_unwrap_view_then_write",
+        "source_sha256": "94b48de198fa1716163e3a0533aa4e2bb5672ac8557b4526767f2c3e28425c2a",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "scoped_em_t_unwrap_view_then_write",
+        "source_sha256": "94b48de198fa1716163e3a0533aa4e2bb5672ac8557b4526767f2c3e28425c2a",
+        "graph_sha256": "-",
+        "pin": "LegalPending",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "valid",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_view_then_write:f",
+          "fate": "refused",
+          "detail": "oc: a scoped call result (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet) (in function 0)\n",
+        "named_census": {
+          "key": "u0:OgPin_scoped_em_t_unwrap_view_then_write:f",
+          "fate": "valid",
+          "detail": "open",
+          "kind": "normal"
+        }
+      },
+      "interpreter_stdout": "38\n"
+    }
+  ]
+}

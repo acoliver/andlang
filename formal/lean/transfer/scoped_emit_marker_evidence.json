@@ -1,0 +1,77 @@
+[
+  {
+    "case": "scoped_em_t_some_slice_then_write",
+    "source_sha256": "59ec45207dcce8dd830796d5cf443f5d958d8689a1b2fad155167843ea5c44db",
+    "graph_sha256": "d6005873e6de9ab1c08a5b91002a441262f022d70a7af0bf772eca37194faa62",
+    "occurrences": {
+      "CallGraph.Borrow": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Continue": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_em_t_some_slice_two",
+    "source_sha256": "9f396413cdfb2b8e68a62746b5805157653930e0cf44e9c8261d5cd6854fe524",
+    "graph_sha256": "29b721fa3c959511cced926d069139c7e6483e1133c8ab0d62358a2dbceea82e",
+    "occurrences": {
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 2
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_em_t_some_str",
+    "source_sha256": "39e6e1fca8c3250c9727fd0793c9999ef9cc9e858df39a3b229152640bdb0fa4",
+    "graph_sha256": "64c27dfc38fe070c59fc68d15d555e1a15f46b9119b72a54509fea57d82c5e2f",
+    "occurrences": {
+      "CallGraph.Borrow": 1,
+      "CallGraph.EndChild": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_em_t_unwrap_first_copy",
+    "source_sha256": "a263630d8740f06c6dbdff0fc0777edd373ea3c25fab4eac5f32cc2f63b9346b",
+    "graph_sha256": "4a9f8148173a4624981bf6f4985889c136616a0bf7540bd55fa642e9f15ac65a",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 1
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_em_t_unwrap_get_text",
+    "source_sha256": "1bfb22cf81ff4d6cf61df07c2a38526450437f8cc633f585c2a0d521e796a16e",
+    "graph_sha256": "32e9977e1072541ab49b8bb13ed56eb69e57df4194404d6fcb16bc975934d92c",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 3
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_em_t_unwrap_ref_then_insert",
+    "source_sha256": "1d45d78d168a0f24ae5237600bc87123214c670a8e734a60ffa0720f39db8840",
+    "graph_sha256": "3ac6cf974a195cba19da7847e166f6fb8ae0c445000eda37eda3a1d39aa45ab6",
+    "occurrences": {
+      "CallGraph.BindScoped": 2,
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 4
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_em_t_unwrap_text_len",
+    "source_sha256": "873728ffb91a71c5f1ef01420f84170aa90920c6f52f9ab97fdaf794f62455f3",
+    "graph_sha256": "2cfe858bc43760023d93c0add1258973c769964612d743587c9affa84e3e5276",
+    "occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 3
+    },
+    "evidence": "not_replayed"
+  }
+]

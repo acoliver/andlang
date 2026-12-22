@@ -21,6 +21,7 @@ import self.oc_pat.{spread_parts}
 import self.oc_args.{Consumer, arguments, through_call}
 import self.oc_index.{is_indexed, indexed_prefix}
 import self.oc_match.{shared_access}
+import self.oc_taken.{taken_copy}
 
 /// Whether hold `h` holds a view declared as a collapsed leaf.
 pub fn held_leaf(cx: Cx, h: usize) -> bool {
@@ -389,6 +390,9 @@ pub fn rebound(b: Body, u: u32) -> bool {
 /// Copy a part of a returned view before releasing its loan. As for a
 /// local, a record or unit must be read whole, not as an integer leaf.
 pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    if taken_copy(g, src, b, mut cx, e)? is Some(rv) {
+        return Ok(rv)
+    }
     const before = cx.open.len()
     const (a, ty) = view_part(g, src, b, mut cx, e)?
     if !g.ir_is_copy(src, ty) {

@@ -1,0 +1,139 @@
+// The view a call returns, opened as a loan for its consumer, in the
+// ownership MIR (oc_build). A library call that takes a scoped call's
+// result whole and returns a view (`xs.get(k).unwrap()`) can return only
+// what that result holds or static text: it runs no program code
+// (og_trust), and its one argument is its one source of views. So the
+// scoped call is bound as a scrutinee is (oc_bind), and the view is read
+// through that binding's grant, which locks every origin of the result.
+
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Passing, Descriptor, Returns}
+import self.og_facts.{clone_ty}
+import self.og_types.{scoped_kind, scoped_shape, shape}
+import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
+import self.oc_build.{Cx, add, temp, owner, stand, release_to}
+import self.oc_call.{view_call}
+import self.oc_bind.{scoped_scrutinee, scoped_call, lends_temporary}
+
+/// The scoped call whose result the call `e` takes whole to return a
+/// shared view, if `e` is such a call.
+pub fn taken_scoped(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, args) => {
+            ref sig = g.sigs[f as usize]
+            const shared = match sig.ret {
+                .Str | .Slice(_) => true,
+                .Ref(r) => !g.tables.refs[r as usize].1,
+                _ => false,
+            }
+            if !shared || sig.ret != x.ty || !cx.trusted[f as usize] || args.len() != 1 || sig.params.len() != 1 {
+                return None
+            }
+            match args[0] {
+                .Take(s) => if sig.params[0].mode is .Take && sig.params[0].ty == b.exprs.get(s).ty && only_views(g, src, sig.params[0].ty) && scoped_scrutinee(g, src, b, cx, s) { Some(s) } else { None },
+                _ => None,
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Whether `t` is an enum each payload of which is a shared view: the
+/// call that takes such a value drops nothing with it.
+fn only_views(g: Globals, src: Sources, t: Ty) -> bool {
+    match t {
+        .Enum(e) => {
+            if !scoped_kind(g, src, t) || g.enums[e as usize].drop_fn is Some(_) {
+                return false
+            }
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    const view = match f.ty {
+                        .Str | .Slice(_) => true,
+                        .Ref(r) => !g.tables.refs[r as usize].1,
+                        _ => false,
+                    }
+                    if !view {
+                        return false
+                    }
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Evaluates the call `e` and holds the view it returns until the
+/// consumer releases it (oc_build.release_to): the loan's number.
+pub fn open_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
+    if taken_scoped(g, src, b, cx, e) is Some(s) {
+        const (h, origin) = open_taken(g, src, b, mut cx, s)?
+        // The grant lends the whole first origin. Only a leaf can stand
+        // for the view, which is some part of it.
+        if !(origin is .Int(_)) {
+            return Err("oc: a view taken out of a scoped result of other than text or a list (not yet)".to_string())
+        }
+        return Ok(h)
+    }
+    const rv = view_call(g, src, b, mut cx, e)?
+    const h = cx.holds
+    cx.holds += 1
+    opened(mut cx, h, Dest.View(h), take rv)
+}
+
+/// A copy the view a taking call returns refers to, or `None` if `e` is
+/// not one. It is read through the whole place the grant lends, of which
+/// it is some part, and the grant ends before the copy is used.
+pub fn taken_copy(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv?, String] {
+    ref x = b.exprs.get(e)
+    const y = match x.kind {
+        .Deref(base) => base,
+        _ => e,
+    }
+    const s = match taken_scoped(g, src, b, cx, y) {
+        Some(s) => s,
+        None => return Ok(None),
+    }
+    const ty = match b.exprs.get(y).ty {
+        .Ref(r) => g.tables.refs[r as usize].0,
+        _ => return Ok(None),
+    }
+    const sh = shape(g, src, ty)?
+    if !g.ir_is_copy(src, ty) || !(sh is .Int(_) || x.ty == ty) {
+        return Ok(None)
+    }
+    const before = cx.open.len()
+    const (h, origin) = open_taken(g, src, b, mut cx, s)?
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, origin))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(clone_ty(sh)), locals: List.new() })
+    const t = temp(mut cx, take sh)
+    var args = List[Arg].new()
+    args.push(Arg.Held(h))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Call(Callee.Stand(k), args)))?
+    release_to(mut cx, before)?
+    Ok(Some(Rv.Use(Value.Move(owner(t)))))
+}
+
+/// The scoped call `s` stored to a fresh temporary under a loan: the
+/// loan, and the shape of the place it lends.
+fn open_taken(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[(usize, Tree[()]), String] {
+    const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
+    lends_temporary(cx, ns[..], rv)?
+    const slot = temp(mut cx, scoped_shape(g, src, b.exprs.get(s).ty)?)
+    const h = cx.holds
+    cx.holds += 1
+    const _ = opened(mut cx, h, Dest.Bind(h, slot), take rv)?
+    Ok((h, origin))
+}
+
+fn opened(mut cx: Cx, h: usize, take dest: Dest, take rv: Rv) -> Result[usize, String] {
+    add(mut cx, Op.Assign(dest, rv))?
+    cx.open.push(h)
+    Ok(h)
+}

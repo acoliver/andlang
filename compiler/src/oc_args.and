@@ -23,7 +23,7 @@ import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, g
 import self.oc_live.{end_names}
 import self.oc_match.{shared_access, binds, extend}
 import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, view_part}
-import self.oc_call.{view_call}
+import self.oc_taken.{open_view}
 import self.oc_leaf.{leafy}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
@@ -32,7 +32,7 @@ import self.oc_elem.{collapsed}
 import self.oc_static.{static_read}
 import self.og_scoped.{str_scoped}
 import self.oc_fixlocal.{fixed_input}
-import self.oc_fixed.{fixed_lent, fixed_arg}
+import self.oc_fixed.{fixed_lent, fixed_arg, held_variant}
 import self.oc_lent.{lent_copy, viewable, exposed}
 
 /// An argument while later ones are evaluated: a loan or move still
@@ -779,6 +779,9 @@ fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result:
     if fixed_lent(g, src, b, cx, formal, a) is Some(e) {
         return Ok(Some(fixed_arg(g, src, b, mut cx, e, mut ps)?))
     }
+    if held_variant(g, src, b, mut cx, f, a, mut ps, mut pend)? is Some(p) {
+        return Ok(Some(p))
+    }
     if formal.ty is .Struct(_) && str_scoped(g, src, formal.mode, formal.ty) {
         return Ok(Some(scoped_input(g, src, b, cx, f as usize, result, a, mut ps)?))
     }
@@ -798,11 +801,7 @@ fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result:
 /// A `str` argument a call returns, held as a view until the call it is
 /// for ends.
 fn held_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
-    const rv = view_call(g, src, b, mut cx, e)?
-    const h = cx.holds
-    cx.holds += 1
-    add(mut cx, Op.Assign(Dest.View(h), rv))?
-    cx.open.push(h)
+    const h = open_view(g, src, b, mut cx, e)?
     ps.push((Passing.ByBorrow, Tree.Int(())))
     Ok(Pend.Ready(Arg.Held(h)))
 }

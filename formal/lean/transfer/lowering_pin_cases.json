@@ -2278,5 +2278,92 @@
       "CallGraph.BindView": 2,
       "CallGraph.EndChild": 9
     }
+  },
+  "scoped_em_t_is_none_right_of_and": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_em_t_match_ref_formatted": {
+    "interpreter_stdout": "n3\n"
+  },
+  "scoped_em_t_match_text_formatted": {
+    "interpreter_stdout": "xoney\n"
+  },
+  "scoped_em_t_some_slice_scalar": {
+    "interpreter_stdout": "1\n"
+  },
+  "scoped_em_t_some_slice_then_write": {
+    "interpreter_stdout": "2\n",
+    "graph_occurrences": {
+      "CallGraph.Borrow": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Continue": 1
+    }
+  },
+  "scoped_em_t_some_slice_tuple": {
+    "interpreter_stdout": "2\n"
+  },
+  "scoped_em_t_some_slice_two": {
+    "interpreter_stdout": "2\n",
+    "graph_occurrences": {
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 2
+    }
+  },
+  "scoped_em_t_some_str": {
+    "interpreter_stdout": "38\n",
+    "graph_occurrences": {
+      "CallGraph.Borrow": 1,
+      "CallGraph.EndChild": 1
+    }
+  },
+  "scoped_em_t_unwrap_first_copy": {
+    "interpreter_stdout": "2\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 1
+    }
+  },
+  "scoped_em_t_unwrap_get_text": {
+    "interpreter_stdout": "xa long enough to be stored on the heapy\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 3
+    }
+  },
+  "scoped_em_t_unwrap_ref_added": {
+    "interpreter_stdout": "4\n"
+  },
+  "scoped_em_t_unwrap_ref_formatted": {
+    "interpreter_stdout": "n3\n"
+  },
+  "scoped_em_t_unwrap_ref_in_loop": {
+    "interpreter_stdout": "9\n"
+  },
+  "scoped_em_t_unwrap_ref_then_insert": {
+    "interpreter_stdout": "n34\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 2,
+      "CallGraph.Borrow": 2,
+      "CallGraph.EndChild": 4
+    }
+  },
+  "scoped_em_t_unwrap_text_formatted": {
+    "interpreter_stdout": "xoney\n"
+  },
+  "scoped_em_t_unwrap_text_len": {
+    "interpreter_stdout": "3\n",
+    "graph_occurrences": {
+      "CallGraph.BindScoped": 1,
+      "CallGraph.EndChild": 1,
+      "CallGraph.Hand": 3
+    }
+  },
+  "scoped_em_t_unwrap_view_formatted": {
+    "interpreter_stdout": "xa long enough to be stored on the heapy\n"
+  },
+  "scoped_em_t_unwrap_view_then_write": {
+    "interpreter_stdout": "38\n"
   }
 }

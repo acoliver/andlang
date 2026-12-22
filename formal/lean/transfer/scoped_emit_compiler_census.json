@@ -1,0 +1,1107 @@
+{
+  "upstream": "27ab04e7b9f139ab617321490d83ada9849184f5",
+  "previous": "5b78d002f8208c7157def5c1fd834406ffa0dc8f",
+  "before": {
+    "sha256": "cc743e93c442682abe1c3dfd84ad406b751e23735124add11028be42106432a7",
+    "summary": "oc-census: 4176 functions: valid 4143 (3708 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 33, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283",
+    "targets": [
+      {
+        "key": "u0:core_site_dump:dump_fn_sites",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "oc: a scoped call result (not yet)",
+        "number": 358
+      },
+      {
+        "key": "u0:emit_closure:Globals.em_closure_signature",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "a value of `Option[[String]]`, which is scoped",
+        "number": 3443
+      },
+      {
+        "key": "u0:emit_text:Globals.em_int_intrinsic",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "oc: a scoped call result (not yet)",
+        "number": 3572
+      },
+      {
+        "key": "u0:emit_unit:Globals.em_thunk",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "a value of `Option[[String]]`, which is scoped",
+        "number": 3593
+      },
+      {
+        "key": "u0:emit_walk:Strings.name",
+        "kind": "normal",
+        "fate": "refused",
+        "detail": "oc: a scoped call result (not yet)",
+        "number": 3600
+      }
+    ]
+  },
+  "after": {
+    "sha256": "fa207549043f4bae06b35a98965cf7cd037c2677035a9c381a6a3034f02f0072",
+    "summary": "oc-census: 4183 functions: valid 4155 (3784 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 28, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283",
+    "targets": [
+      {
+        "key": "u0:core_site_dump:dump_fn_sites",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 358
+      },
+      {
+        "key": "u0:emit_closure:Globals.em_closure_signature",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3450
+      },
+      {
+        "key": "u0:emit_text:Globals.em_int_intrinsic",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3579
+      },
+      {
+        "key": "u0:emit_unit:Globals.em_thunk",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3600
+      },
+      {
+        "key": "u0:emit_walk:Strings.name",
+        "kind": "normal",
+        "fate": "valid",
+        "detail": "",
+        "number": 3607
+      }
+    ]
+  },
+  "removed": [
+    {
+      "key": "u0:check_main:emit_fns",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:core:dump_core",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:core_site_dump:dump_check_sites",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:core_site_dump:dump_fn_sites",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped call result (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_assign",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_branch",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_let",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_stmt",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_stmt_inner",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_call_arg",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_call_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_eval_parts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_fn_call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_closure:Globals.em_closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_closure:Globals.em_closure_env",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_closure:Globals.em_closure_signature",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `Option[[String]]`, which is scoped",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_branching",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_for",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_if",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_jump",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_loop",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_def:Globals.fn_definition",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_aggregate",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_array",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_chain_lvalue",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_kind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_logic",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_operator",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_part_of_temp",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_unary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_value",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_addr_of",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_lvalue",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_pointer",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_seq_view",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_for:Globals.em_for_each",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_for:Globals.em_iter_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:Globals.em_close",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:Globals.em_run_steps",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:Globals.em_unwind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_arg",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_as_ptr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_intrinsic",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_slice_query",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_slice_update",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_match:Globals.em_arm_body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_match:Globals.em_guard",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_match:Globals.em_match",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_builtin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_call_value",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_enum",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_fn_value",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_values",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_destructure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_destructure_is",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_is",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_is_code",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_or_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_pat_code",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_scrutinee",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_variant_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_split:Globals.file_units",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_split:Globals.split_units",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_text:Globals.em_int_intrinsic",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped call result (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_text:Globals.em_slice",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_unit:Globals.em_thunk",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `Option[[String]]`, which is scoped",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_walk:Strings.name",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped call result (not yet)",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "u0:check_main:emit_fns",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core:dump_core",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_site_dump:dump_check_sites",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_site_dump:dump_fn_sites",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_assign",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_branch",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_let",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_stmt",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_block:Globals.em_stmt_inner",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_call_arg",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_call_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_eval_parts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_call:Globals.em_fn_call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_closure:Globals.em_closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_closure:Globals.em_closure_env",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_closure:Globals.em_closure_signature",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_branching",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_for",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_if",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_jump",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_control:Globals.em_loop",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_def:Globals.fn_definition",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_aggregate",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_array",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_chain_lvalue",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_expr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_kind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_logic",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_operator",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_part_of_temp",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_unary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_expr:Globals.em_value",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_addr_of",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_lvalue",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_pointer",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_fn:Globals.em_seq_view",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_for:Globals.em_for_each",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_for:Globals.em_iter_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:Globals.em_close",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:Globals.em_run_steps",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:Globals.em_unwind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_arg",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_as_ptr",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_intrinsic",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_slice_query",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_intrinsic:Globals.em_slice_update",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_match:Globals.em_arm_body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_match:Globals.em_guard",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_match:Globals.em_match",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_builtin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_call_value",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_enum",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_fn_value",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_misc:Globals.em_values",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_destructure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_destructure_is",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_is",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_is_code",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_or_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_pat_code",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_scrutinee",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_variant_pat",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_split:Globals.file_units",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_split:Globals.split_units",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_text:Globals.em_int_intrinsic",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_text:Globals.em_slice",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_unit:Globals.em_thunk",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_walk:Strings.name",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:held_variant",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:only_views",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:open_taken",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:open_view",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:opened",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:taken_copy",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_taken:taken_scoped",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [],
+  "evidence": "compiler_census_observation"
+}

@@ -48,7 +48,8 @@ import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_mutref.{mut_place}
 import self.oc_store.{whole_ready, stepwise}
-import self.oc_call.{call, view_call}
+import self.oc_call.{call}
+import self.oc_taken.{open_view, taken_scoped}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, owned_part}
 
 /// The state of the function being built, and the program-wide table of
@@ -834,19 +835,18 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         }
         ty = project(g, ty, fields[k], mut path)?
     }
-    const still = still_call(g, src, b, mut cx, y)?
-    if still is Some(slot) {
-        return Ok((extend(owner(slot), take path), ty))
+    const taken = taken_scoped(g, src, b, cx, y) is Some(_)
+    if !taken {
+        const still = still_call(g, src, b, mut cx, y)?
+        if still is Some(slot) {
+            return Ok((extend(owner(slot), take path), ty))
+        }
     }
     // Holds the call opened for its arguments stay open under the view's
     // own: the consumer releases them all when it ends, so they last at
     // least as long as the view does (a longer hold only adds locks).
-    const rv = view_call(g, src, b, mut cx, y)?
-    const h = cx.holds
-    cx.holds += 1
-    add(mut cx, Op.Assign(Dest.View(h), rv))?
-    cx.open.push(h)
-    if leaf_view(g, src, b, y) {
+    const h = open_view(g, src, b, mut cx, y)?
+    if taken || leaf_view(g, src, b, y) {
         cx.leafy.push(h)
         path.clear()
     }

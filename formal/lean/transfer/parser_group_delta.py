@@ -108,9 +108,9 @@ def runtime(exe, path, expected=None):
     return actual
 
 
-def compare_one(row, old, exe, prior):
+def compare_one(row, old, exe, prior, outputs=OUTPUTS):
     name, source, pin, func = row
-    expected = OUTPUTS.get(name)
+    expected = outputs.get(name)
     with tempfile.TemporaryDirectory(prefix="parser_pin_") as tmp:
         path = Path(tmp) / ("OgPin_" + name + ".and")
         path.write_text(source)
@@ -154,7 +154,8 @@ def compare_one(row, old, exe, prior):
         return new, evidence
 
 
-def observe_pins(args, exe, previous):
+def observe_pins(args, exe, previous, *, outputs=OUTPUTS,
+                 upstream=UPSTREAM, prior_upstream=PREVIOUS):
     with args.prior_ledger.open() as f:
         reader = csv.DictReader(f, delimiter="\t")
         columns = reader.fieldnames
@@ -163,10 +164,10 @@ def observe_pins(args, exe, previous):
     all_names = {r[0] for r in rows}
     require(len(all_names) == len(rows) and set(old) <= all_names, "pin set lost rows")
     new_legal = {n for n, _, pin, _ in rows if n not in old and pin.startswith("Legal")}
-    require(new_legal == set(OUTPUTS), ("unexpected new legal fixtures", new_legal))
+    require(new_legal == set(outputs), ("unexpected new legal fixtures", new_legal))
     evidence, ledger = [], []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for n, result in enumerate(pool.map(lambda r: compare_one(r, old.get(r[0]), exe, previous), rows), 1):
+        for n, result in enumerate(pool.map(lambda r: compare_one(r, old.get(r[0]), exe, previous, outputs), rows), 1):
             after, details = result
             ledger.append(after)
             if details is not None:
@@ -181,7 +182,7 @@ def observe_pins(args, exe, previous):
         writer = csv.DictWriter(f, columns, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(ordered)
-    report = dict(upstream=UPSTREAM, previous=PREVIOUS,
+    report = dict(upstream=upstream, previous=prior_upstream,
                   count=len(ledger), pin_counts=dict(Counter(r["upstream"] for r in ledger)),
                   new_count=sum(r["name"] not in old for r in ledger),
                   changed_count=sum(r["name"] in old for r in evidence),
@@ -266,10 +267,10 @@ def replay_path_controls(exe, jobs):
 
 
 
-def marker_controls(args, exe):
+def marker_controls(args, exe, *, outputs=OUTPUTS, count=5):
     evidence = []
     for name, src, pin, _ in transfer.collect():
-        if name not in OUTPUTS:
+        if name not in outputs:
             continue
         wanted = transfer.LOWERING_CONTROLS[name].get("graph_occurrences", {})
         if not wanted:
@@ -289,7 +290,7 @@ def marker_controls(args, exe):
             evidence.append(dict(case=name, source_sha256=digest(path.read_bytes()),
                                  graph_sha256=digest(graph.stdout), occurrences=actual,
                                  evidence="not_replayed"))
-    require(len(evidence) == 5, ("marker controls changed", len(evidence)))
+    require(len(evidence) == count, ("marker controls changed", len(evidence)))
     args.marker_evidence.write_text(json.dumps(evidence, indent=2) + "\n")
     print("MARKER_CONTROLS", len(evidence), "actual emitted graphs")
 
