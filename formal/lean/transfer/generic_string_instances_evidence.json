@@ -1,0 +1,3507 @@
+[
+  {
+    "current": {
+      "name": "calls_b65_t_none_of_t",
+      "source_sha256": "edf460c7b891ca38e15d3d9c2ae8cf32d5eb9fb1b758cce2d57f56f98e814bae",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "5c5c35a3a153e1ff4ba89c342675ccf1d025e0f1fec6a67ad946db870b642e3d",
+      "mir_sha256": "925186614639c109dd62896d2bb7a64019c9f05df5dda96cc5b4fb15eddde040",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "1\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "32",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "template"
+        ],
+        [
+          "valid",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "33",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.word",
+          "normal"
+        ],
+        [
+          "valid",
+          "34",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.num",
+          "normal"
+        ],
+        [
+          "valid",
+          "384",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "instance"
+        ],
+        [
+          "valid",
+          "385",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 0,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 33,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.word",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            3
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 2,
+          "number": 34,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.num",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            4
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 3,
+          "number": 384,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 4,
+          "number": 385,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            3
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_b65_t_none_of_t",
+      "source_sha256": "edf460c7b891ca38e15d3d9c2ae8cf32d5eb9fb1b758cce2d57f56f98e814bae",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "5c5c35a3a153e1ff4ba89c342675ccf1d025e0f1fec6a67ad946db870b642e3d",
+      "mir_sha256": "925186614639c109dd62896d2bb7a64019c9f05df5dda96cc5b4fb15eddde040",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "1\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "32",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "template"
+        ],
+        [
+          "valid",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "33",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.word",
+          "normal"
+        ],
+        [
+          "valid",
+          "34",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.num",
+          "normal"
+        ],
+        [
+          "valid",
+          "384",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "instance"
+        ],
+        [
+          "valid",
+          "385",
+          "",
+          "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 0,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 33,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.word",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            3
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 2,
+          "number": 34,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.num",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            4
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 3,
+          "number": 384,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 4,
+          "number": 385,
+          "key": "u0:OgPin_calls_b65_t_none_of_t:P.fail",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_b65_t_branchy_none",
+      "source_sha256": "3df47e24ad795442363ec9327b294c600a96e3a651a4ae745d4d2c4e38cd9f4c",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "473ddd158b14056518940fc41642cfaa625914d55c1730f328b81666d41782c6",
+      "mir_sha256": "0b6227e6ad2d99d20953433f25d5f3989fcb68dceff699c3dc4f90ea514dcdcd",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_b65_t_branchy_none:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_b65_t_branchy_none",
+      "source_sha256": "3df47e24ad795442363ec9327b294c600a96e3a651a4ae745d4d2c4e38cd9f4c",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "473ddd158b14056518940fc41642cfaa625914d55c1730f328b81666d41782c6",
+      "mir_sha256": "0b6227e6ad2d99d20953433f25d5f3989fcb68dceff699c3dc4f90ea514dcdcd",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_b65_t_branchy_none:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_b65_t_branchy_none:none_if",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_b65_r_holds_t",
+      "source_sha256": "0fe54dbfadc2fb632e2baac0cd1af21eb3359a426038738393eb5e8c56a281f5",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "e1e4842d53de067fc7f7ec9a0be3f5361669184453d03d639bdcf1182948dd60",
+      "mir_sha256": "b94d7e76dd18f32d454044100a35643d45fc61264ba1b7e88bfc61e2f323dfd2",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_r_holds_t:keep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_b65_r_holds_t:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_b65_r_holds_t:keep",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_b65_r_holds_t:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_b65_r_holds_t:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_b65_r_holds_t:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            2
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_b65_r_holds_t:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_b65_r_holds_t",
+      "source_sha256": "0fe54dbfadc2fb632e2baac0cd1af21eb3359a426038738393eb5e8c56a281f5",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_r_holds_t:keep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_b65_r_holds_t:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_b65_r_holds_t:keep",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "open",
+          "u0:OgPin_calls_b65_r_holds_t:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_b65_r_holds_t:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_b65_r_holds_t:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_b65_r_holds_t:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_b65_r_local_of_t_option",
+      "source_sha256": "26d17e0c62c43f21359b291a12f9217d45d98d33d20ba1bc03c2810100a81815",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "fd797d94173b3f2dcd4fcf3d6dd847cc50412a1e36edb1b3a01ced559f16d8c0",
+      "mir_sha256": "ad0c63fb8277306ef55104c490fb9996f428511b417c4600a36c8dea915faecf",
+      "census": "valid",
+      "upstream": "improved",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_r_local_of_t_option:mk",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_b65_r_local_of_t_option:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_b65_r_local_of_t_option:mk",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_b65_r_local_of_t_option:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_b65_r_local_of_t_option:mk",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_b65_r_local_of_t_option",
+      "source_sha256": "26d17e0c62c43f21359b291a12f9217d45d98d33d20ba1bc03c2810100a81815",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "pending",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_b65_r_local_of_t_option:mk",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_b65_r_local_of_t_option:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_b65_r_local_of_t_option:mk",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_b65_r_local_of_t_option:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_b65_r_local_of_t_option:mk",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_t_drain",
+      "source_sha256": "0ae6b6de9c664265504e811a2caeaf6ba113dc1a698d231f547e9a0ed82ee5d9",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "3c6b28b983be0714c850e71168fc8816d2d26adb8fd40592d0726801805d0f81",
+      "mir_sha256": "42ccc8982f63a26cb992b5cbb4fe930dba752fb6dac99e65ee9ffad2a89d9c50",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "0 1\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_drain:drain",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_drain:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "384",
+          "",
+          "u0:OgPin_calls_gd_t_drain:drain",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_drain:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 384,
+          "key": "u0:OgPin_calls_gd_t_drain:drain",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_t_drain",
+      "source_sha256": "0ae6b6de9c664265504e811a2caeaf6ba113dc1a698d231f547e9a0ed82ee5d9",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "0 1\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_drain:drain",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_t_drain:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "384",
+          "open",
+          "u0:OgPin_calls_gd_t_drain:drain",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_drain:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 384,
+          "key": "u0:OgPin_calls_gd_t_drain:drain",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_t_two_instances",
+      "source_sha256": "1b9a1efea2e167f287c755f5964f024fdd910b3a8784b5ef3d695f34213ed3b3",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "98eec7dd3d83dc073cc2d76da30d7394cdaa7f509dc67018e77194570f44d2dd",
+      "mir_sha256": "5e2a8e4e73c6caa5c45fd497ca4d8f18180fa3a8d335eb04602664d7c87b59c1",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "true true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_two_instances:keep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_two_instances:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_gd_t_two_instances:keep",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_gd_t_two_instances:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_two_instances:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_two_instances:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_two_instances:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_t_two_instances",
+      "source_sha256": "1b9a1efea2e167f287c755f5964f024fdd910b3a8784b5ef3d695f34213ed3b3",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "true true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_two_instances:keep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_t_two_instances:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_t_two_instances:keep",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "open",
+          "u0:OgPin_calls_gd_t_two_instances:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_two_instances:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_two_instances:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_two_instances:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_t_nested_generic_calls",
+      "source_sha256": "3946c6432586ceb5d01db2eee0e594edbe2df5ac739b899fbb5ec556f4e31282",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "42599d2b4d845f761277a2c7a9aa3d49ddad8045e8c5546888bb872ea5d46ed3",
+      "mir_sha256": "c4398ff306ad9ab62ebe7d7d9325d2f9a68bf0ca5fba3fc3c56972081cfac432",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "true true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "template"
+        ],
+        [
+          "generic",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "template"
+        ],
+        [
+          "valid",
+          "2",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "instance"
+        ],
+        [
+          "valid",
+          "384",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "instance"
+        ],
+        [
+          "valid",
+          "396",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "instance"
+        ],
+        [
+          "valid",
+          "397",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 2,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            3
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 384,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            4,
+            1
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        },
+        {
+          "index": 3,
+          "number": 396,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 4,
+          "number": 397,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            3
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_t_nested_generic_calls",
+      "source_sha256": "3946c6432586ceb5d01db2eee0e594edbe2df5ac739b899fbb5ec556f4e31282",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "true true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "template"
+        ],
+        [
+          "generic",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "template"
+        ],
+        [
+          "valid",
+          "2",
+          "open",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "383",
+          "open",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "instance"
+        ],
+        [
+          "valid",
+          "384",
+          "open",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "instance"
+        ],
+        [
+          "valid",
+          "396",
+          "open",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "instance"
+        ],
+        [
+          "valid",
+          "397",
+          "open",
+          "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 2,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [
+            3
+          ],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 384,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:wrap",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [
+            4
+          ],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        },
+        {
+          "index": 3,
+          "number": 396,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 4,
+          "number": 397,
+          "key": "u0:OgPin_calls_gd_t_nested_generic_calls:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_t_clone_bound",
+      "source_sha256": "977b8d518c9655f949a7f4e73690a5bc49e23eca7a0dea885215b8d6330e3602",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "32d2f7156bba038300fe34bf0ae921675c51a2f19b67bef8a2bbec03dda13321",
+      "mir_sha256": "8dfb45bc0627ab05936a282758df40948d3b20eb87d8240d91dde33e77850f7e",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "s 6\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_clone_bound:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_clone_bound:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_t_clone_bound",
+      "source_sha256": "977b8d518c9655f949a7f4e73690a5bc49e23eca7a0dea885215b8d6330e3602",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "s 6\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_t_clone_bound:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "open",
+          "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_clone_bound:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_clone_bound:twice",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_t_formatted",
+      "source_sha256": "a8066cddaf183488c4f912d894d3e956d4ecfe99ec909ff04151b3bc0f385aba",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "daeccdc9cb9e54a7772e71b1d9d6794a9b9d40ef7242cf46bc2b78200c5e4f2e",
+      "mir_sha256": "229ea0ebbcce1b41cb86328f766b133ec4f648825654a81b83c3dcf3a0024203",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "s 3 t\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_formatted:show",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_formatted:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_gd_t_formatted:show",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_gd_t_formatted:show",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_formatted:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_formatted:show",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_formatted:show",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_t_formatted",
+      "source_sha256": "a8066cddaf183488c4f912d894d3e956d4ecfe99ec909ff04151b3bc0f385aba",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "s 3 t\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_formatted:show",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_t_formatted:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_t_formatted:show",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "open",
+          "u0:OgPin_calls_gd_t_formatted:show",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_formatted:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_formatted:show",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_formatted:show",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_t_compared",
+      "source_sha256": "ca66fffc87e3f2aab533b63e787075d707bb2cedd35e694ced3581585067abd9",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "graph_sha256": "5db87b3898a468e93353bc024daba08f10f5bab559cbbbb18d724039c0385b10",
+      "mir_sha256": "02d79e17d8fc195084565446ab59b56c516d64a3766fc7df91bb5c29417e62b4",
+      "census": "valid",
+      "upstream": "ok",
+      "interpreter_stdout": "false true\n",
+      "graph_diagnostic": "",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_compared:same",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "",
+          "u0:OgPin_calls_gd_t_compared:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "",
+          "u0:OgPin_calls_gd_t_compared:same",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "",
+          "u0:OgPin_calls_gd_t_compared:same",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_compared:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_compared:same",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_compared:same",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": true,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_t_compared",
+      "source_sha256": "ca66fffc87e3f2aab533b63e787075d707bb2cedd35e694ced3581585067abd9",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "mismatch",
+      "interpreter_stdout": "false true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_t_compared:same",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_t_compared:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_t_compared:same",
+          "instance"
+        ],
+        [
+          "valid",
+          "383",
+          "open",
+          "u0:OgPin_calls_gd_t_compared:same",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_t_compared:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_t_compared:same",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String"
+          ]
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_t_compared:same",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_f_moved_twice",
+      "source_sha256": "fb2d46254ba2931e065d4e98af7941ee7debdfa31e91c60a6c72a7ed264f69ed",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "false",
+      "graph_sha256": "243b281cea9dae49790c41ae7b87d01c33449952b5369decbcbe03c3bb61c801",
+      "mir_sha256": "8b848ef454bf600e72bf6b2d31145e7047e4a84939eee7855afb1df05daa76a7",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "ownership: rejected at PC 20 (function 1)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_moved_twice:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+3",
+          "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "instance"
+        ],
+        [
+          "rejected",
+          "383",
+          "+3",
+          "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_moved_twice:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+3",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+3",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_f_moved_twice",
+      "source_sha256": "fb2d46254ba2931e065d4e98af7941ee7debdfa31e91c60a6c72a7ed264f69ed",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "mismatch",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_moved_twice:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+3",
+          "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "instance"
+        ],
+        [
+          "rejected",
+          "383",
+          "+3",
+          "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_moved_twice:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+3",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_f_moved_twice:dup",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+3",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_f_moved_in_a_loop",
+      "source_sha256": "c8268e795f147fc9832ca2ab715e05095269f18fc9abe8f641428c8edbbb434c",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "false",
+      "graph_sha256": "3b8f601cf6fa6ccce27ff10125e2d9f13e71db98d4d70997a38375305d713a22",
+      "mir_sha256": "def98c1e3a021eb825cd87ec3d7d955266f1bc5588ae521b86a3e398725432d7",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "ownership: rejected at PC 22 (function 1)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_moved_in_a_loop:rep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_moved_in_a_loop:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+12",
+          "u0:OgPin_calls_gd_f_moved_in_a_loop:rep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_moved_in_a_loop:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_moved_in_a_loop:rep",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+12",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_f_moved_in_a_loop",
+      "source_sha256": "c8268e795f147fc9832ca2ab715e05095269f18fc9abe8f641428c8edbbb434c",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "mismatch",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_moved_in_a_loop:rep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_moved_in_a_loop:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+12",
+          "u0:OgPin_calls_gd_f_moved_in_a_loop:rep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_moved_in_a_loop:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_moved_in_a_loop:rep",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+12",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_f_formatted_after_move",
+      "source_sha256": "92a842467a942aaa11f5736c583f0b10ec9a8473d8611a5414701875df46c1b7",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "false",
+      "graph_sha256": "5e7c83d673a1d80295b4f35dc2e1907700cbd0375de12a32d85e38502fea2616",
+      "mir_sha256": "081349cb10b120d969da6de716cee82673448e2ed2eafbb35f1f6f906b0a71cf",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "ownership: rejected at PC 24 (function 1)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_formatted_after_move:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+4",
+          "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "instance"
+        ],
+        [
+          "rejected",
+          "383",
+          "+4",
+          "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_formatted_after_move:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+4",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+4",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_f_formatted_after_move",
+      "source_sha256": "92a842467a942aaa11f5736c583f0b10ec9a8473d8611a5414701875df46c1b7",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "mismatch",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_formatted_after_move:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+4",
+          "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "instance"
+        ],
+        [
+          "rejected",
+          "383",
+          "+4",
+          "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_formatted_after_move:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+4",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_f_formatted_after_move:show",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+4",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_f_compared_after_move",
+      "source_sha256": "41c63795c6cd1fd3f5aaf83beeb8b82b3388da161d349cfcd776e84c0fada8c4",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "false",
+      "graph_sha256": "d26f19fe8fcb04b1eaa37908046b120b32e2aa087b42cfb25c5008c10c734201",
+      "mir_sha256": "fde1220cab784fde630d5864be45c624b867bf4a3ad3b9c5f5fd3faf008714ff",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "ownership: rejected at PC 18 (function 1)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_compared_after_move:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+3",
+          "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "instance"
+        ],
+        [
+          "rejected",
+          "383",
+          "+5",
+          "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_compared_after_move:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+3",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+5",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_f_compared_after_move",
+      "source_sha256": "41c63795c6cd1fd3f5aaf83beeb8b82b3388da161d349cfcd776e84c0fada8c4",
+      "pin": "Illegal",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "mismatch",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_compared_after_move:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "382",
+          "+3",
+          "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "instance"
+        ],
+        [
+          "rejected",
+          "383",
+          "+5",
+          "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_compared_after_move:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+3",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 383,
+          "key": "u0:OgPin_calls_gd_f_compared_after_move:same",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+5",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_f_list_pushed_while_lent",
+      "source_sha256": "bb9c79c9fa5a1ec116256a7f123bc0dc653602404cab32ca4fc7166d83e63576",
+      "pin": "IllegalHole",
+      "source_check": "false",
+      "oc": "false",
+      "graph_sha256": "2e3f4ef38e264bdf8ac208e6514848b5f8a8184afccf262df4c009786b053197",
+      "mir_sha256": "4b6538f6b4a88f7b7858cd7e6f8b78d1b93fca762dfeb309bb4696c960d2b6fa",
+      "census": "generic",
+      "upstream": "improved",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "ownership: rejected at PC 18 (function 1)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "386",
+          "+5",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "instance"
+        ],
+        [
+          "rejected",
+          "387",
+          "+8",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_list_pushed_while_lent:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 386,
+          "key": "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+5",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 387,
+          "key": "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+8",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_f_list_pushed_while_lent",
+      "source_sha256": "bb9c79c9fa5a1ec116256a7f123bc0dc653602404cab32ca4fc7166d83e63576",
+      "pin": "IllegalHole",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "mismatch",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:main",
+          "normal"
+        ],
+        [
+          "rejected",
+          "386",
+          "+5",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "instance"
+        ],
+        [
+          "rejected",
+          "387",
+          "+8",
+          "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_list_pushed_while_lent:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 386,
+          "key": "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+5",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 387,
+          "key": "u0:OgPin_calls_gd_f_list_pushed_while_lent:grow",
+          "kind": "instance",
+          "fate": "rejected",
+          "detail": "+8",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_f_element_moved_out",
+      "source_sha256": "f26997217f4109add7b7c8fff5df5b845830b22f1c8c94da420ffaa2c603f588",
+      "pin": "IllegalUnbuilt",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a move out of a list element (in function 386)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_element_moved_out:main",
+          "normal"
+        ],
+        [
+          "refused",
+          "386",
+          "oc: a move out of a list element",
+          "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "instance"
+        ],
+        [
+          "valid",
+          "387",
+          "open",
+          "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_element_moved_out:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 386,
+          "key": "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "kind": "instance",
+          "fate": "refused",
+          "detail": "oc: a move out of a list element",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 387,
+          "key": "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_f_element_moved_out",
+      "source_sha256": "f26997217f4109add7b7c8fff5df5b845830b22f1c8c94da420ffaa2c603f588",
+      "pin": "IllegalUnbuilt",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_f_element_moved_out:main",
+          "normal"
+        ],
+        [
+          "refused",
+          "386",
+          "oc: a move out of a list element",
+          "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "instance"
+        ],
+        [
+          "valid",
+          "387",
+          "open",
+          "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_f_element_moved_out:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1,
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 386,
+          "key": "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "kind": "instance",
+          "fate": "refused",
+          "detail": "oc: a move out of a list element",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 2,
+          "number": 387,
+          "key": "u0:OgPin_calls_gd_f_element_moved_out:first",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_r_only_at_a_copy_type",
+      "source_sha256": "6dd6dd870ee5372c20f52a088f99d1c771ea6fafecc7760b434b51da1890e1d6",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "pending",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_only_at_a_copy_type:keep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_only_at_a_copy_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_r_only_at_a_copy_type:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_only_at_a_copy_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_r_only_at_a_copy_type:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_r_only_at_a_copy_type",
+      "source_sha256": "6dd6dd870ee5372c20f52a088f99d1c771ea6fafecc7760b434b51da1890e1d6",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "pending",
+      "interpreter_stdout": "true\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_only_at_a_copy_type:keep",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_only_at_a_copy_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_r_only_at_a_copy_type:keep",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_only_at_a_copy_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_r_only_at_a_copy_type:keep",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_r_string_and_a_copy_type",
+      "source_sha256": "9447252dbda90ae267cde622d453c8a31c37759d5310687e8fe079f33ff8b8b8",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "pending",
+      "interpreter_stdout": "3 s\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_string_and_a_copy_type:two",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_string_and_a_copy_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_r_string_and_a_copy_type:two",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_string_and_a_copy_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_r_string_and_a_copy_type:two",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String",
+            "i64"
+          ]
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_r_string_and_a_copy_type",
+      "source_sha256": "9447252dbda90ae267cde622d453c8a31c37759d5310687e8fe079f33ff8b8b8",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "valid",
+      "upstream": "pending",
+      "interpreter_stdout": "3 s\n",
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_string_and_a_copy_type:two",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_string_and_a_copy_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_r_string_and_a_copy_type:two",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_string_and_a_copy_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_r_string_and_a_copy_type:two",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false,
+          "typed_markers": [
+            "String",
+            "i64"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_r_copied_at_the_copy_type",
+      "source_sha256": "cfee568e446dd469c6a662bcec2be245c1bae11791f7ddfc8a0dad77c1a75f22",
+      "pin": "IllegalUnbuilt",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_copied_at_the_copy_type:two",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_copied_at_the_copy_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_r_copied_at_the_copy_type:two",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_copied_at_the_copy_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_r_copied_at_the_copy_type:two",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_r_copied_at_the_copy_type",
+      "source_sha256": "cfee568e446dd469c6a662bcec2be245c1bae11791f7ddfc8a0dad77c1a75f22",
+      "pin": "IllegalUnbuilt",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_copied_at_the_copy_type:two",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_copied_at_the_copy_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "382",
+          "open",
+          "u0:OgPin_calls_gd_r_copied_at_the_copy_type:two",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_copied_at_the_copy_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 382,
+          "key": "u0:OgPin_calls_gd_r_copied_at_the_copy_type:two",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  },
+  {
+    "current": {
+      "name": "calls_gd_r_copy_associated_type",
+      "source_sha256": "a157fbcc2af5b73f029c15e2d15dd7d33c90d43bbc3a527fd4b4c5beff2303a1",
+      "pin": "IllegalUnbuilt",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_copy_associated_type:two",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_copy_associated_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "34",
+          "",
+          "u0:OgPin_calls_gd_r_copy_associated_type:W.get (impl Src)",
+          "normal"
+        ],
+        [
+          "valid",
+          "384",
+          "open",
+          "u0:OgPin_calls_gd_r_copy_associated_type:two",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_copy_associated_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 34,
+          "key": "u0:OgPin_calls_gd_r_copy_associated_type:W.get (impl Src)",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 2,
+          "number": 384,
+          "key": "u0:OgPin_calls_gd_r_copy_associated_type:two",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    },
+    "before": {
+      "name": "calls_gd_r_copy_associated_type",
+      "source_sha256": "a157fbcc2af5b73f029c15e2d15dd7d33c90d43bbc3a527fd4b4c5beff2303a1",
+      "pin": "IllegalUnbuilt",
+      "source_check": "false",
+      "oc": "refused",
+      "graph_sha256": "-",
+      "mir_sha256": "-",
+      "census": "generic",
+      "upstream": "ok",
+      "interpreter_stdout": null,
+      "graph_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
+      "census_rows": [
+        [
+          "generic",
+          "0",
+          "",
+          "u0:OgPin_calls_gd_r_copy_associated_type:two",
+          "template"
+        ],
+        [
+          "valid",
+          "1",
+          "open",
+          "u0:OgPin_calls_gd_r_copy_associated_type:main",
+          "normal"
+        ],
+        [
+          "valid",
+          "34",
+          "",
+          "u0:OgPin_calls_gd_r_copy_associated_type:W.get (impl Src)",
+          "normal"
+        ],
+        [
+          "valid",
+          "384",
+          "open",
+          "u0:OgPin_calls_gd_r_copy_associated_type:two",
+          "instance"
+        ]
+      ],
+      "shard_rows": [
+        {
+          "index": 0,
+          "number": 1,
+          "key": "u0:OgPin_calls_gd_r_copy_associated_type:main",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [
+            2
+          ],
+          "foreign": "",
+          "closed": false
+        },
+        {
+          "index": 1,
+          "number": 34,
+          "key": "u0:OgPin_calls_gd_r_copy_associated_type:W.get (impl Src)",
+          "kind": "normal",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": false,
+          "calls": [],
+          "foreign": "",
+          "closed": true
+        },
+        {
+          "index": 2,
+          "number": 384,
+          "key": "u0:OgPin_calls_gd_r_copy_associated_type:two",
+          "kind": "instance",
+          "fate": "valid",
+          "detail": "",
+          "unchecked": true,
+          "calls": [
+            1
+          ],
+          "foreign": "",
+          "closed": false
+        }
+      ]
+    }
+  }
+]

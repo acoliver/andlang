@@ -243,7 +243,6 @@
     ]
   },
   "calls_b65_r_holds_t": {
-    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
     "census_rows": [
       [
         "generic",
@@ -253,23 +252,24 @@
       ],
       [
         "valid",
-        "open",
+        "",
         "main",
         "normal"
       ],
       [
         "valid",
-        "open",
+        "",
         "keep",
         "instance"
       ],
       [
         "valid",
-        "open",
+        "",
         "keep",
         "instance"
       ]
-    ]
+    ],
+    "interpreter_stdout": "true\n"
   },
   "calls_b65_r_template_source_rejects": {
     "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
@@ -318,7 +318,6 @@
     ]
   },
   "calls_b65_r_local_of_t_option": {
-    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
     "census_rows": [
       [
         "generic",
@@ -328,17 +327,18 @@
       ],
       [
         "valid",
-        "open",
+        "",
         "main",
         "normal"
       ],
       [
         "valid",
-        "open",
+        "",
         "mk",
         "instance"
       ]
-    ]
+    ],
+    "interpreter_stdout": "true\n"
   },
   "calls_b65_r_uninstantiated_bad": {
     "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)",
@@ -1724,5 +1724,462 @@
   },
   "scoped_ip_method_name_returned": {
     "source_error": "error[E0613]"
+  },
+  "calls_gd_t_drain": {
+    "interpreter_stdout": "0 1\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "drain",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "drain",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_t_two_instances": {
+    "interpreter_stdout": "true true\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "keep",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "keep",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "keep",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_t_nested_generic_calls": {
+    "interpreter_stdout": "true true\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "keep",
+        "template"
+      ],
+      [
+        "generic",
+        "",
+        "wrap",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "wrap",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "wrap",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "keep",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "keep",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_t_clone_bound": {
+    "interpreter_stdout": "s 6\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "twice",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "twice",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "twice",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_t_formatted": {
+    "interpreter_stdout": "s 3 t\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "show",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "show",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "show",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_t_compared": {
+    "interpreter_stdout": "false true\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "same",
+        "template"
+      ],
+      [
+        "valid",
+        "",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "same",
+        "instance"
+      ],
+      [
+        "valid",
+        "",
+        "same",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_f_moved_twice": {
+    "source_error": "error[E0505]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "dup",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+3",
+        "dup",
+        "instance"
+      ],
+      [
+        "rejected",
+        "+3",
+        "dup",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_f_moved_in_a_loop": {
+    "source_error": "error[E0505]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "rep",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+12",
+        "rep",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_f_formatted_after_move": {
+    "source_error": "error[E0505]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "show",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+4",
+        "show",
+        "instance"
+      ],
+      [
+        "rejected",
+        "+4",
+        "show",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_f_compared_after_move": {
+    "source_error": "error[E0505]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "same",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+3",
+        "same",
+        "instance"
+      ],
+      [
+        "rejected",
+        "+5",
+        "same",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_f_list_pushed_while_lent": {
+    "source_error": "error[E0601]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "grow",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "rejected",
+        "+5",
+        "grow",
+        "instance"
+      ],
+      [
+        "rejected",
+        "+8",
+        "grow",
+        "instance"
+      ]
+    ]
+  },
+  "calls_gd_f_element_moved_out": {
+    "source_error": "error[E0530]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "first",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "refused",
+        "oc: a move out of a list element",
+        "first",
+        "instance"
+      ],
+      [
+        "valid",
+        "open",
+        "first",
+        "instance"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a move out of a list element (in function 386)"
+  },
+  "calls_gd_r_only_at_a_copy_type": {
+    "interpreter_stdout": "true\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "keep",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "keep",
+        "instance"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+  },
+  "calls_gd_r_string_and_a_copy_type": {
+    "interpreter_stdout": "3 s\n",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "two",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "two",
+        "instance"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+  },
+  "calls_gd_r_copied_at_the_copy_type": {
+    "source_error": "error[E0530]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "two",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "two",
+        "instance"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+  },
+  "calls_gd_r_copy_associated_type": {
+    "source_error": "error[E0505]",
+    "census_rows": [
+      [
+        "generic",
+        "",
+        "two",
+        "template"
+      ],
+      [
+        "valid",
+        "open",
+        "main",
+        "normal"
+      ],
+      [
+        "valid",
+        "",
+        "W.get (impl Src)",
+        "normal"
+      ],
+      [
+        "valid",
+        "open",
+        "two",
+        "instance"
+      ]
+    ],
+    "refusal_diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
   }
 }

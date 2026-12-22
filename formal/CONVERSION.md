@@ -6,6 +6,143 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `882c091462c38113aead86224be82dca4da86796`
+on 2026-12-22. The delta from `1c713f2d` treats an
+instance with `String` for every type parameter
+(including associated types) as the representative
+of a generic definition holding a parameter value.
+The census adds reachability edges from other
+instances to that representative, even when the
+representative or caller refuses graph construction.
+The whole-program emitter no longer refuses a generic
+definition solely for holding a parameter value if
+such an instance exists. A definition without the
+representative and not parameter-free remains refused.
+The compiler rebuilt with the preceding compiler and
+passed its self-check. Compiler, upstream Rocq sources
+and release gates are preserved verbatim; no formal
+validator source or solver input changed.
+
+### Generic definitions checked at String
+
+The [focused runner](lean/transfer/generic_string_instances.py)
+observes the 16 new upstream pins plus four affected
+prior pins. It checks source admission and diagnostics,
+whole-program graph verdicts and hashes, legal
+interpreter outputs, actual census frame results and
+the definition edges in the sharded census. For legal
+instances, concrete identity is checked against typed
+IR rather than merely assuming which row represents
+String. Each case compares the merged and preceding
+compilers, recomputes closure by reachability
+independently of the reported census closure, and checks
+that the shard merge exactly reproduces the serial
+census and blockers.
+
+- Six new legal pins emit true graphs with closed
+  instance and caller census rows (drain, multiple
+  instances, nested calls, Clone, Display, Eq).
+  All eight legal pins have exact expected interpreter
+  output on both compilers, including the two legal
+  graph refusals.
+- Five negative pins emit false graphs and reject their
+  source. The live-loan list mutation `IllegalHole`
+  now source-rejects, so its pin is improved, not a
+  remaining source-check hole. No negative source is
+  executed.
+- Five new pins remain graphless: two legal pending,
+  three source-rejected. Copy-only, mixed String/copy
+  type arguments and the copy associated-type control
+  remain unchecked/open. In the rejected list-element
+  case the String instance refuses; the other instance
+  locally validates but has the added dependency on
+  the refused instance, keeping it and its caller open.
+  No proof credit is given to any refusal.
+- Two prior pins, `calls_b65_r_holds_t` and
+  `calls_b65_r_local_of_t_option`, go from refused to
+  true with closed named census targets and unchanged
+  interpreter results. The former is now marked Legal
+  upstream; the latter improves under its LegalPending
+  expectation. Two earlier parameter-free pins have
+  unchanged graph digests and closure but new
+  representative edges, checked in the focused ledger.
+
+The [focused ledger](lean/transfer/generic_string_instances_evidence.json)
+records the actual before/after observations, including
+function-indexed shard edges, IR type markers for legal
+cases, graph/MIR hashes, diagnostics and closure.
+Baseline classifications use the current fixture's pin
+expectation, not the old release's fixture set.
+The [whole-source ledger](lean/transfer/pin_evidence.tsv)
+now has 1,346 pins: 1,029 OK, eleven improved, 306
+pending and 723 named census observations. Of the
+1,330 previous pins only the two above change
+whole-graph verdict records; all 515 carried
+kernel-replayed graphs keep their digests. The earlier
+angle-package legal/runtime and refusal ledger is also
+byte-identical, and previous diagnostic/marker checks
+pass. No fresh proof credit is given to old graphs.
+
+### Proof boundary
+
+The generic representative rule is a new proof
+obligation, not established by concrete graph replay.
+The transfer still needs a checked argument that the
+non-copy opaque-leaf String shape and access modes
+soundly cover generic bodies under arbitrary allowable
+type substitutions, including associated types, trait
+operations, recursive/nested generic calls and
+representative reachability. A concrete String-frame
+verdict alone does not certify the generic definition
+or all instantiations. No generic-soundness theorem,
+universal proof credit or new axiom is claimed here.
+
+The [compiler census delta](lean/transfer/generic_string_compiler_census.json)
+is independently re-observed from complete eight-shard
+runs on the respective prior and merged compiler source
+trees. The closed row count rises from 3,607 to 3,618
+(+11): all seven `parser.drain` instances and
+`Parser.apply_attrs` move from open to closed, plus
+three new closed helpers (`reach_definition`,
+`definition_check`, `string_instance`). Multiset
+comparison by clause owner/kind/status/detail shows
+no closed row losses. Total functions rise 4,159 to
+4,162; 283 remain valid under foreign premises,
+valid but open rows fall from 233 to 225, and 36
+remain refused.
+These are actual compiler-census observations,
+not independent kernel proofs of the compiler.
+Both runs completed; their output hashes, summaries
+and changed row groups are recorded. Reproduce with
+`tools/oc_census_sharded.py` (eight shards) on each
+corresponding compiler tree, then
+`python3 -B formal/lean/transfer/generic_string_census.py --before /tmp/prior.tsv --after /tmp/merged.tsv --evidence /tmp/generic-string-census.json`.
+
+**Pending:** 13 newly emitted graphs (eleven new pins
+and two prior refusals) need independent Rocq/Lean
+kernel replay; five new graphless pins remain
+unconverted at graph level. The new representative
+rule remains unproved at generic-definition level.
+Lean, Rocq, Z3 and Cargo are unavailable here. No
+solver query/witness changed. No proof holes, axioms
+or solver proof credit were added. Earlier pending
+replays and broader migration backlog remain separate.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/generic_string_instances.py --before /absolute/path/to/prior/andc --evidence /tmp/generic-string.json
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix calls_gd_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix calls_b65_r_holds_t
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix calls_b65_r_local_of_t_option
+```
+
+The first command is observation-only. The replay
+commands certify only emitted concrete graphs, and
+retain pending status for refusals. They are not a
+proof of the generic representative rule.
+
+## Previous evidence (through 1c713f2d)
+
 Upstream synchronized through `1c713f2d0a67ed5775b9256ae3d5d5096067f564`
 on 2026-12-22. The delta from `30816d84` comprises merges
 #257–259: comparison-trap arity diagnostics, formatter

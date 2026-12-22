@@ -1,0 +1,181 @@
+{
+  "after": {
+    "sha256": "e28328df1bb2ea3260da9c7fa11da13e867a3d7db88b6bb97a81212fddfea283",
+    "summary": "oc-census: 4162 functions: valid 4126 (3618 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 36, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283",
+    "targets": [
+      {
+        "fate": "valid",
+        "number": 3957,
+        "detail": "",
+        "key": "u0:parse_items:Parser.apply_attrs",
+        "kind": "normal"
+      },
+      {
+        "fate": "valid",
+        "number": 5960,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 5961,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6019,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6020,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6021,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6022,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6023,
+        "detail": "",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      }
+    ]
+  },
+  "evidence": "compiler_census_observation",
+  "before": {
+    "sha256": "139bc105b03aba824e7f5fbf65684ef74de2eb112b8de0878b46f6886ae17727",
+    "summary": "oc-census: 4159 functions: valid 4123 (3607 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 36, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 283",
+    "targets": [
+      {
+        "fate": "valid",
+        "number": 3954,
+        "detail": "open",
+        "key": "u0:parse_items:Parser.apply_attrs",
+        "kind": "normal"
+      },
+      {
+        "fate": "valid",
+        "number": 5957,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 5958,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6016,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6017,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6018,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6019,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      },
+      {
+        "fate": "valid",
+        "number": 6020,
+        "detail": "open",
+        "key": "u0:parser:drain",
+        "kind": "instance"
+      }
+    ]
+  },
+  "removed": [
+    {
+      "key": "u0:parse_items:Parser.apply_attrs",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:drain",
+      "kind": "instance",
+      "fate": "valid",
+      "detail": "open",
+      "count": 7
+    }
+  ],
+  "added": [
+    {
+      "key": "u0:oc_census:reach_definition",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:definition_check",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:string_instance",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parse_items:Parser.apply_attrs",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:parser:drain",
+      "kind": "instance",
+      "fate": "valid",
+      "detail": "",
+      "count": 7
+    }
+  ],
+  "closed_row_losses": []
+}

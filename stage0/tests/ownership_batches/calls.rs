@@ -87,15 +87,15 @@ fn part_of_owned_value_expression() {
 /// (oc_emit.unchecked_instance): it is left out of the graph rather than
 /// refusing the program, and its callers are decided. With no instance
 /// nothing checks it, so it is refused (review uyf1d0). A definition
-/// holding a value of a type parameter still is refused, even where an
-/// instance is valid and the source rejects the definition (`dup`)
-/// (batch 65).
+/// holding a value of a type parameter is refused where the program has no
+/// instance of it at `String`, even where another instance is valid and
+/// the source rejects the definition (`dup`) (batch 65).
 #[test]
 fn param_free_template_checked_by_instances() {
     pins(&[
         ("b65_t_none_of_t", "struct P { n: usize }\nimpl P {\n    fn fail[T](mut self, what: str) -> T? {\n        self.n += what.len()\n        None\n    }\n    fn word(mut self) -> String? {\n        if self.n > 3 { return self.fail(\"w\") }\n        Some(\"ok\".to_string())\n    }\n    fn num(mut self) -> i64? {\n        self.fail(\"n\")\n    }\n}\nfn main() { var p = P { n: 0 }; const a = p.word(); const b = p.num(); println(\"{p.n}\") }\n", Legal, "P.word"),
         ("b65_t_branchy_none", "fn none_if[T](c: bool) -> T? {\n    if c { None } else { return None }\n}\nfn main() { const a: String? = none_if(true); const b: i64? = none_if(false); println(\"{a is None}\") }\n", Legal, "main"),
-        ("b65_r_holds_t", "fn keep[T](take x: T) -> T? {\n    Some(take x)\n}\nfn main() { const a = keep(1); const b = keep(\"s\".to_string()); println(\"{a is Some(_)}\") }\n", LegalPending, "main"),
+        ("b65_r_holds_t", "fn keep[T](take x: T) -> T? {\n    Some(take x)\n}\nfn main() { const a = keep(1); const b = keep(\"s\".to_string()); println(\"{a is Some(_)}\") }\n", Legal, "main"),
         ("b65_r_template_source_rejects", "fn dup[T](x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(3); println(\"{p.0 + p.1}\") }\n", IllegalUnbuilt, "dup"),
         ("b65_r_t_param_unused", "fn count[T](xs: List[T]) -> usize { xs.len() }\nfn main() { var a = List[i64].new(); a.push(1); println(\"{count(a)}\") }\n", LegalPending, "main"),
         ("b65_r_local_of_t_option", "fn mk[T]() -> T? {\n    const r: T? = None\n    r\n}\nfn main() { const a: String? = mk(); println(\"{a is None}\") }\n", LegalPending, "main"),
@@ -330,5 +330,33 @@ fn wide_integer_parts_guard_changes_list() {
     pins(&[
         ("il_wide_payload_guard_changes_list", "copy enum A { B(u64), T(u64) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(18446744073709551615))\n    const s = xs[..]\n    const n = match s[0] {\n        .B(e) if wipe(mut xs) => 1,\n        .B(e) => 2,\n        .T(e) => 3,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
         ("il_wide_compare_guard_changes_list", "copy enum A { B(u64), T(u64) }\nfn wipe(mut xs: List[A]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(A.T(9)) }\n    false }\nfn main() {\n    var xs = List[A].new()\n    xs.push(A.B(7))\n    const s = xs[..]\n    const top: u64? = Some(18446744073709551615)\n    const n = match s[0] {\n        .B(e) if wipe(mut xs) => 1,\n        .B(e) => if top == Some(18446744073709551615) { 2 } else { 4 },\n        .T(e) => 3,\n    }\n    println(\"{n}\")\n}\n", IllegalHole, "main"),
+    ]);
+}
+
+/// A definition that holds a value of a type parameter is checked by its
+/// instance with `String` for every parameter, associated types included:
+/// a parameter is never a copy type in generic code ([gen.decl]), and
+/// `String` is an owned type of one opaque leaf (oc_emit.string_instance).
+/// With a copy type for any of them the instance shows less than the
+/// definition does, so the definition stays refused.
+#[test]
+fn definition_checked_at_string() {
+    pins(&[
+        ("gd_t_drain", "fn drain[T](mut xs: List[T]) -> List[T] {\n    xs.reverse()\n    var out = List[T].with_capacity(xs.len())\n    while xs.pop() is Some(x) {\n        out.push(take x)\n    }\n    out\n}\nfn main() {\n    var a = List[String].new()\n    a.push(\"x\".to_string())\n    const b = drain(mut a)\n    println(\"{a.len()} {b.len()}\")\n}\n", Legal, "main"),
+        ("gd_t_two_instances", "fn keep[T](take x: T) -> T? { Some(take x) }\nfn main() { const a = keep(\"s\".to_string()); const b = keep(3); println(\"{a is Some(_)} {b is Some(_)}\") }\n", Legal, "main"),
+        ("gd_t_nested_generic_calls", "fn keep[T](take x: T) -> T? { Some(take x) }\nfn wrap[T](take x: T) -> T? { keep(take x) }\nfn main() { const a = wrap(\"s\".to_string()); const b = wrap(3); println(\"{a is Some(_)} {b is Some(_)}\") }\n", Legal, "main"),
+        ("gd_t_clone_bound", "fn twice[T: Clone](x: T) -> (T, T) { (x.clone(), x.clone()) }\nfn main() { const p = twice(\"s\".to_string()); const q = twice(3); println(\"{p.0} {q.0 + q.1}\") }\n", Legal, "main"),
+        ("gd_t_formatted", "fn show[T: Display](x: T) -> String { \"{x}\".to_string() }\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const a = show(s)\n    const b = show(3)\n    println(\"{a} {b} {t}\")\n}\n", Legal, "main"),
+        ("gd_t_compared", "fn same[T: Eq](x: T, y: T) -> bool { x == y }\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const a = same(s, t)\n    const b = same(3, 3)\n    println(\"{a} {b}\")\n}\n", Legal, "main"),
+        ("gd_f_moved_twice", "fn dup[T](take x: T) -> (T, T) { (take x, take x) }\nfn main() { const p = dup(\"s\".to_string()); const q = dup(3); println(\"{p.0} {q.0 + q.1}\") }\n", Illegal, "dup"),
+        ("gd_f_moved_in_a_loop", "fn rep[T](take x: T, n: usize) -> List[T] {\n    var out = List[T].new()\n    for i in 0..n { out.push(take x) }\n    out\n}\nfn main() { const a = rep(\"s\".to_string(), 2); println(\"{a.len()}\") }\n", Illegal, "rep"),
+        ("gd_f_formatted_after_move", "fn show[T: Display](take x: T) -> String {\n    const y = take x\n    \"{x}\".to_string()\n}\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const a = show(take s)\n    const b = show(3)\n    println(\"{a} {b} {t}\")\n}\n", Illegal, "show"),
+        ("gd_f_compared_after_move", "fn same[T: Eq](take x: T, y: T) -> bool {\n    const z = take x\n    x == y\n}\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const a = same(take s, t)\n    const b = same(3, 3)\n    println(\"{a} {b}\")\n}\n", Illegal, "same"),
+        ("gd_f_list_pushed_while_lent", "fn grow[T: Clone](mut xs: List[T]) -> usize { ref a = xs[0]; const c = a.clone(); xs.push(take c); const d = a.clone(); xs.push(take d); xs.len() }\nfn main() { var a = List[String].new(); a.push(\"s\".to_string()); var b = List[i64].new(); b.push(3); println(\"{grow(mut a)} {grow(mut b)}\") }\n", IllegalHole, "grow"),
+        ("gd_f_element_moved_out", "fn first[T](xs: List[T]) -> T { xs[0] }\nfn main() { var a = List[String].new(); a.push(\"s\".to_string()); var b = List[i64].new(); b.push(3); println(\"{first(a)} {first(b)}\") }\n", IllegalUnbuilt, "first"),
+        ("gd_r_only_at_a_copy_type", "fn keep[T](take x: T) -> T? { Some(take x) }\nfn main() { const b = keep(3); println(\"{b is Some(_)}\") }\n", LegalPending, "main"),
+        ("gd_r_string_and_a_copy_type", "fn two[A, B](take a: A, take b: B) -> (B, A) { (take b, take a) }\nfn main() { const p = two(\"s\".to_string(), 3); println(\"{p.0} {p.1}\") }\n", LegalPending, "main"),
+        ("gd_r_copied_at_the_copy_type", "fn two[A, B](take a: A, b: B) -> (A, B, B) { (take a, b, b) }\nfn main() { const p = two(\"s\".to_string(), 3); println(\"{p.0} {p.1 + p.2}\") }\n", IllegalUnbuilt, "two"),
+        ("gd_r_copy_associated_type", "trait Src {\n    type Out\n    fn get(self) -> Self.Out\n}\nstruct W { n: i64 }\nimpl Src for W {\n    type Out = i64\n    fn get(self) -> i64 { self.n }\n}\nfn two[A, T: Src](take a: A, x: T) -> (A, T.Out, T.Out) {\n    const o = x.get()\n    (take a, o, o)\n}\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const p = two(take s, W { n: 3 })\n    println(\"{p.0} {p.1 + p.2} {t}\")\n}\n", IllegalUnbuilt, "two"),
     ]);
 }
