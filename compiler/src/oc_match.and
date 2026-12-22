@@ -28,7 +28,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project, scoped_kind, copy_parts}
 import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part}
-import self.oc_statval.{value_temp}
+import self.oc_statval.{value_temp, static_value}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
@@ -511,8 +511,10 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
     // are all copies may stand in it: a `String` part of a borrowed value
     // is not the function's to move.
     const fixed = fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) && copy_parts(g, src, b.exprs.get(s).ty)
+    // One whose views are all static text is built by the ordinary
+    // lowering instead, each arm reading only what its own path reads.
     if fixed && shape(g, src, b.exprs.get(s).ty) is Err(_) {
-        const t = fixed_temp(g, src, b, mut cx, s)?
+        const t = if static_value(g, src, b, s) { value_temp(g, src, b, mut cx, s)? } else { fixed_temp(g, src, b, mut cx, s)? }
         return Ok((owner(t), Source.Owned, None))
     }
     if !moves {

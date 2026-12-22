@@ -6,6 +6,85 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `67ef609d472508ac0712a497c0ca8258d718957a`
+on 2026-12-21. One commit since `f161ca78`: static text tuples
+selected by matching text now lower the value-producing arms
+as ordinary control flow instead of a fixed placeholder. Only
+actual shared parameters enter the parameter-temporary table.
+The upstream compiler and release-test sources are retained
+verbatim. The merged compiler rebuilt with the preceding compiler
+and passed its own source check. No Rocq theory, Lean validator,
+solver obligation or upstream release gate changed.
+
+### Static text tuple path lowering
+
+The [focused observation runner](lean/transfer/static_text_tuples.py)
+uses the upstream pins and actual emitted graph, named census,
+MIR and interpreter observations. The tuple components must
+be written in each value-producing arm and read after its
+join; a returning arm must not initialize or enter the join.
+These checks describe the observed control-flow shape, not
+a theorem of lowering adequacy.
+
+- Eight new upstream pins: five legal sources produce true
+  graphs with closed named census targets and their independently
+  expected interpreter output. Three negative cases produce
+  false graphs with rejected named census targets; two source
+  checks reject with E0505, while one upstream source-check
+  hole remains pending. No illegal source is interpreted.
+- The preceding compiler refused three of the five new legal
+  graphs; all five legal runtime outputs agree with it. Its
+  other five whole-program verdicts already matched the pins.
+- Of 1,181 prior full-source pins, six emitted graph digests
+  changed while their verdicts and source admissions remain
+  the same. These are the b22/b23 literal-tuple cases; their new
+  graph evidence was observed alongside the new pins. The five
+  prior positive programs produce the expected output in the
+  actual interpreter; the negative uninitialized-choice
+  program rejects with E0510. All six have the same complete
+  tuple-component initialization and read shape. The independent
+  census check of their `f` functions confirms five closed
+  targets and one rejection (these are not upstream named pins).
+- All other 1,175 prior graph digests and source/census verdicts
+  are unchanged. The 28 computed-loop/optional-parameter
+  focused observations, including MIR digests, are byte-identical.
+
+The [focused ledger](lean/transfer/static_text_tuples_evidence.tsv)
+records all 14 new or changed graph and MIR digests. The
+[whole-source ledger](lean/transfer/pin_evidence.tsv) now has
+1,189 cases: 900 OK, seven improved, 282 pending, with 566
+upstream named census observations. The six changed b22/b23
+graphs were formerly kernel-replayed; their new digests
+invalidate that carried credit until replayed again. Exactly
+515 previously kernel-replayed graph records remain unchanged.
+
+**Pending:** Eight new and six changed graphs (ten true,
+four false) require real Rocq/Lean kernel replay. The one new
+source-check hole remains pending even if its false graph
+replays. Lean, Rocq, Z3 and Cargo are unavailable here; no
+fresh kernel, Rust suite or solver credit is claimed. Earlier
+unresolved proof obligations are unchanged. No new proof
+holes or axioms were introduced.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/static_text_tuples.py --evidence /tmp/static-tuple-evidence.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix scoped_tp_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins \
+  --case ownership_rules_b22_t_if_literal_tuple \
+  --case ownership_rules_b22_t_match_literal_tuple \
+  --case ownership_rules_b22_t_fixed_tuple_then_write \
+  --case ownership_rules_b23_t_typed_literal_tuple \
+  --case ownership_rules_b23_t_enum_literal_tuple \
+  --case ownership_rules_b23_f_uninit_literal_choice
+```
+
+The first command is observation-only; kernel replay requires
+the proof tools. The upstream source-check hole is intentionally
+not treated as a passing verified source case.
+
+## Previous evidence (through f161ca78)
+
 Upstream synchronized through `f161ca78975de66bbd5b6516b24c9f78681ca7ff`
 on 2026-12-21. Two commits since `2a21adb4`: `b7051379` lowers
 consuming loops over computed lists, and `f161ca78` matches

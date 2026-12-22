@@ -1319,5 +1319,44 @@
   },
   "scoped_fx_copy_parts_wrapped": {
     "interpreter_stdout": "12\n"
+  },
+  "scoped_tp_match": {
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_tp_match_three_parts": {
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_tp_passed_on": {
+    "interpreter_stdout": "3\n"
+  },
+  "scoped_tp_if": {
+    "interpreter_stdout": "5\n"
+  },
+  "scoped_tp_early_return": {
+    "interpreter_stdout": "7\n"
+  },
+  "scoped_tp_moved_in_an_arm": {
+    "source_error": "error[E0505]"
+  },
+  "scoped_tp_moved_before_the_scrutinee": {
+    "source_error": "error[E0505]"
+  },
+  "ownership_rules_b22_t_if_literal_tuple": {
+    "interpreter_stdout": "2\n"
+  },
+  "ownership_rules_b22_t_match_literal_tuple": {
+    "interpreter_stdout": "2\n"
+  },
+  "ownership_rules_b22_t_fixed_tuple_then_write": {
+    "interpreter_stdout": "5\n"
+  },
+  "ownership_rules_b23_t_typed_literal_tuple": {
+    "interpreter_stdout": "6\n"
+  },
+  "ownership_rules_b23_t_enum_literal_tuple": {
+    "interpreter_stdout": "1\n"
+  },
+  "ownership_rules_b23_f_uninit_literal_choice": {
+    "source_error": "error[E0510]"
   }
 }

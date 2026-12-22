@@ -364,3 +364,21 @@ fn wide_integer_part_in_a_handed_literal() {
         ("il_handed_wide_after_move", "fn eat(take xs: List[u64]) -> usize { xs.len() }\nfn f(k: bool) -> (str, u64)? {\n    var xs = List[u64].new()\n    xs.push(1)\n    const n = eat(take xs)\n    if k {\n        return None\n    }\n    println(\"{xs.len() + n}\")\n    Some((\"top\", 9223372036854775808))\n}\nfn main() {\n    match f(false) {\n        Some(_) => println(\"some\"),\n        None => println(\"none\"),\n    }\n}\n", IllegalUnbuilt, "f"),
     ]);
 }
+
+/// `const (g, n) = match m { .. }` whose every view is static text is
+/// built by the ordinary lowering, each arm on its own path, also where
+/// the choice has no effects. Moves in an arm or before the scrutinee are
+/// still caught, and so is a guard that clears a slice's list (#217).
+#[test]
+fn static_text_tuples_taken_apart() {
+    pins(&[
+        ("tp_match", "fn f(m: str) -> usize {\n    const (g, n) = match m {\n        \"len\" => (\"Len\", 0),\n        _ => (\"ByteAt\", 1),\n    }\n    g.len() + n\n}\nfn main() {\n    const n = f(\"len\")\n    println(\"{n}\")\n}\n", Legal, "f"),
+        ("tp_match_three_parts", "copy enum T { I(usize), B }\nfn w(t: T) -> usize { match t { .I(n) => n, .B => 9 } }\nfn f(m: str) -> usize {\n    const (g, n, t) = match m {\n        \"len\" => (\"Len\", 0, T.I(4)),\n        \"is\" => (\"Is\", 0, T.B),\n        _ => (\"ByteAt\", 1, T.I(8)),\n    }\n    g.len() + n + w(t)\n}\nfn main() {\n    const n = f(\"len\")\n    println(\"{n}\")\n}\n", Legal, "f"),
+        ("tp_passed_on", "fn w(a: str, n: usize) -> usize { a.len() + n }\nfn f(m: str) -> usize {\n    const (g, n) = match m {\n        \"len\" => (\"Len\", 0),\n        _ => (\"ByteAt\", 1),\n    }\n    w(g, n)\n}\nfn main() {\n    const n = f(\"len\")\n    println(\"{n}\")\n}\n", Legal, "f"),
+        ("tp_if", "fn f(k: usize) -> usize {\n    const (g, n) = if k == 0 { (\"zero\", 1) } else { (\"other\", 2) }\n    g.len() + n\n}\nfn main() {\n    const n = f(0)\n    println(\"{n}\")\n}\n", Legal, "f"),
+        ("tp_early_return", "fn f(m: str) -> usize {\n    const (g, n) = match m {\n        \"len\" => (\"Len\", 0),\n        \"no\" => return 7,\n        _ => (\"ByteAt\", 1),\n    }\n    g.len() + n\n}\nfn main() {\n    const n = f(\"no\")\n    println(\"{n}\")\n}\n", Legal, "f"),
+        ("tp_moved_in_an_arm", "fn eat(take s: String) -> usize { s.len() }\nfn f(m: str) -> usize {\n    const s = \"ab\".to_string()\n    const (g, n) = match m {\n        \"len\" => (\"Len\", eat(take s)),\n        _ => (\"ByteAt\", 1),\n    }\n    g.len() + n + s.len()\n}\nfn main() {\n    const n = f(\"len\")\n    println(\"{n}\")\n}\n", Illegal, "f"),
+        ("tp_moved_before_the_scrutinee", "fn eat(take s: String) -> usize { s.len() }\nfn f() -> usize {\n    const s = \"len\".to_string()\n    const k = eat(take s)\n    const (g, n) = match s.as_str() {\n        \"len\" => (\"Len\", 0),\n        _ => (\"ByteAt\", 1),\n    }\n    g.len() + n + k\n}\nfn main() {\n    const n = f()\n    println(\"{n}\")\n}\n", Illegal, "f"),
+        ("tp_guard_clears_the_slices_list", "copy enum K { B(usize), D(usize) }\nfn wipe(mut xs: List[K]) -> bool { xs.clear()\n    for j in 0..512 { xs.push(K.D(9)) }\n    false }\nfn f() -> usize {\n    var l = List[K].new()\n    l.push(K.B(4))\n    const v = l[..]\n    const (g, n) = match v[0] {\n        .B(e) if wipe(mut l) => (\"a\", 1),\n        .B(e) => (\"bb\", e),\n        .D(e) => (\"ccc\", 3),\n    }\n    g.len() + n\n}\nfn main() {\n    const n = f()\n    println(\"{n}\")\n}\n", IllegalHole, "f"),
+    ]);
+}
