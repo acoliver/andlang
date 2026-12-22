@@ -31,8 +31,10 @@ import self.oc_view.{Origin, is_name, fixed, touch, check_depth, note}
 import self.oc_leaf.{tuple_lets}
 
 /// One `str` local's assignments, flow-insensitively: the places they
-/// view directly and the names they copy.
+/// view directly and the names they copy. `declared` is whether a `let`
+/// declares it, so that these are all it may view.
 struct Assigned {
+    declared: bool
     places: List[Access]
     params: List[u32]
     deps: List[u32]
@@ -43,13 +45,16 @@ struct Assigned {
 pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
     var info = List[Assigned].new()
     for _ in 0..b.locals.len() {
-        info.push(Assigned { places: List.new(), params: List.new(), deps: List.new(), err: None })
+        info.push(Assigned { declared: false, places: List.new(), params: List.new(), deps: List.new(), err: None })
     }
     for (_, bl) in b.blocks {
         for st in bl.stmts {
             match st {
-                .Let(u, init) => if init is Some(e) && is_name(b, u) {
-                    assigned(g, src, b, cx, u, e, mut info)
+                .Let(u, init) => {
+                    info[u as usize].declared = true
+                    if init is Some(e) && is_name(b, u) {
+                        assigned(g, src, b, cx, u, e, mut info)
+                    }
                 },
                 .Assign(p, e) => if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
                     assigned(g, src, b, cx, u, e, mut info)
@@ -57,6 +62,7 @@ pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String]
                 // A destructuring split into `const`s (oc_leaf.split_tuple)
                 // binds each element as a `let` would.
                 .Expr(e) => for (u, y) in tuple_lets(b, e) {
+                    info[u as usize].declared = true
                     if is_name(b, u) {
                         assigned(g, src, b, cx, u, y, mut info)
                     }
@@ -214,9 +220,9 @@ fn closure(b: Body, info: [Assigned]) -> List[bool] {
     dynamic
 }
 
-/// The shadow names of dynamic name `u`: one for text, one for each
-/// place in the union of what it and the names it copies view.
-fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String] {
+/// What name `u` and the names it copies view: the union's places, its
+/// parameters, and which names it was taken over.
+fn union_of(b: Body, u: usize, info: [Assigned]) -> Result[(List[Access], List[u32], List[bool]), String] {
     var seen = List[bool].new()
     for _ in 0..b.locals.len() {
         seen.push(false)
@@ -234,6 +240,11 @@ fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String
         if info[w].err is Some(m) {
             return Err(m.clone())
         }
+        // What a loop's item or a pattern's binding first views is not in
+        // the union.
+        if !info[w].declared {
+            return Err("oc: a `var` view of a name no `let` binds (not yet)".to_string())
+        }
         for a in info[w].places {
             add_place(mut places, a)
         }
@@ -246,6 +257,13 @@ fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String
             todo.push(d as usize)
         }
     }
+    Ok((places, params, seen))
+}
+
+/// The shadow names of dynamic name `u`: one for text, one for each
+/// place in its union.
+fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String] {
+    const (places, params, seen) = union_of(b, u, info)?
     // A `var` view initialized at declaration whose every assignment views
     // only static text and/or a single shared `str` parameter needs no
     // dynamic shadows: that parameter is immutable for the whole function.
