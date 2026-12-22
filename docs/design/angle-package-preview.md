@@ -136,6 +136,7 @@ against both the original library and its converted copy. The `src/...` and
 loader's recorded paths and identities, so the test reads the std
 tree through the layout in use and works after the std move in #250
 without naming the directory. The comparison drops only the offsets
-of real `@start:end` annotations outside string literals, so
-formatting may move a token without hiding a semantic or string
-change.
+of the `@start:end` annotation that ends an IR line, so formatting
+may move a token without hiding a change to a string or a library
+name. It sees what `ir` prints: test-only code and the signatures of
+required trait methods are not in it.

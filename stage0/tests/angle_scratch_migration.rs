@@ -64,6 +64,10 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
             .collect();
         entries.sort();
         for p in entries {
+            if p.file_name().is_some_and(|n| n == ".andlang-cache") {
+                // Ignored by git, and written by any build running beside this.
+                continue;
+            }
             if p.is_dir() {
                 walk(&p, root, out);
             } else {
@@ -199,72 +203,35 @@ fn batch_texts(pkg: &Path, rels: &[String], std_dir: Option<&Path>) -> Vec<(Stri
         .collect()
 }
 
-/// Whether the `@` at `i` starts a real annotation: `@{start}:{end}` at
-/// the end of an IR line (the printer writes it last on every line that
-/// carries one), or followed by a space. The printer never emits a
-/// bare `@digits:digits` elsewhere, so this keeps annotation-looking
-/// text inside a quoted string and a bare `@` intact.
-fn annotation_end(bytes: &[u8], mut i: usize) -> Option<usize> {
-    let start = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == start || i >= bytes.len() || bytes[i] != b':' {
-        return None;
-    }
-    i += 1;
-    let end = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == end || (i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b' ') {
-        return None;
-    }
-    Some(i)
+/// `line` up to and including the `@` of the ` @start:end` annotation it
+/// ends with, if it ends with one.
+fn without_offsets(line: &str) -> Option<&str> {
+    let at = line.rfind(" @")? + 2;
+    let (start, end) = line[at..].split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(start) && digits(end)).then_some(&line[..at])
 }
 
-/// The IR dump with only the offsets of real `@start:end` annotations
-/// dropped, each replaced by a bare `@`. Annotations are recognized
-/// only outside quoted strings, at the end of a line or before a
-/// space. The presence of an annotation still counts, and every
-/// other byte is kept.
+/// The IR dump with only the offsets of its `@start:end` annotations
+/// dropped. The printer writes one last on its line, or before a final
+/// ` pattern`. A string is printed on one line and ends with its quote,
+/// so text in it never ends a line. The `program` line has no annotation
+/// and shows library names unquoted: it is kept as it is.
 fn normalize_ir(dump: &str) -> String {
-    let bytes = dump.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_string {
-            out.push(b);
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
+    let mut out = String::with_capacity(dump.len());
+    for line in dump.split_inclusive('\n') {
+        let (text, newline) = line.strip_suffix('\n').map_or((line, ""), |t| (t, "\n"));
+        let (body, suffix) = text.strip_suffix(" pattern").map_or((text, ""), |t| (t, " pattern"));
+        match without_offsets(body) {
+            Some(kept) if !text.starts_with("program ") => {
+                out.push_str(kept);
+                out.push_str(suffix);
             }
-            i += 1;
-            continue;
+            _ => out.push_str(text),
         }
-        if b == b'"' {
-            in_string = true;
-            out.push(b);
-            i += 1;
-            continue;
-        }
-        if b == b'@' {
-            if let Some(end) = annotation_end(bytes, i + 1) {
-                out.push(b'@');
-                i = end;
-                continue;
-            }
-        }
-        out.push(b);
-        i += 1;
+        out.push_str(newline);
     }
-    String::from_utf8(out).expect("IR dump is UTF-8")
+    out
 }
 
 fn assert_normalized_ir_equal(label: &str, original: &str, converted: &str) {
@@ -429,6 +396,21 @@ fn normalize_ir_drops_only_annotation_offsets_outside_strings() {
         normalize_ir("local 0 x i64 const @5:6 pattern\n"),
         normalize_ir("local 0 x i64 const @99:100 pattern\n")
     );
+    // A library name in the header is not an annotation.
+    assert_ne!(
+        normalize_ir("program p main main=1 link=demo@12:34\n"),
+        normalize_ir("program p main main=1 link=demo@99:99\n")
+    );
+    assert_ne!(
+        normalize_ir("program p main main=1 link=a @12:34\n"),
+        normalize_ir("program p main main=1 link=a @99:99\n")
+    );
+    // Nor is text before the end of a line.
+    assert_ne!(
+        normalize_ir("str \"@1:2 pattern\" : str @5:6\n"),
+        normalize_ir("str \"@3:4 pattern\" : str @5:6\n")
+    );
+    assert_ne!(normalize_ir("x @5:6 y\n"), normalize_ir("x @7:8 y\n"));
     // `digits:digits` glued to other text is not an annotation position.
     assert_eq!(normalize_ir("x @5:6y\n"), "x @5:6y\n");
     assert_ne!(normalize_ir("x @5:6y\n"), normalize_ir("x @7:8y\n"));
@@ -490,9 +472,12 @@ fn batch_failure_later_in_request_keeps_stdout_empty() {
     // batch must not emit the first frame before refusing.
     let rels = vec!["src/main.and".to_string(), "src/unused.and".to_string()];
     let out = fmt_batch(&root, &rels, None);
-    assert!(!out.status.success(), "batch accepted an unloaded source");
+    let single = fmt_preview(&root, "src/unused.and", None);
+    assert_eq!(out.status.code(), Some(1), "batch accepted an unloaded source");
     assert!(out.stdout.is_empty(), "batch failure printed stdout:\n{}", String::from_utf8_lossy(&out.stdout));
-    assert!(!out.stderr.is_empty(), "batch failure gave no diagnostic");
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(why.contains("src/unused.and cannot be converted"), "wrong refusal: {why}");
+    assert_eq!((out.status.code(), &out.stderr), (single.status.code(), &single.stderr));
     assert_untouched("batch failure package", &root, &before);
 }
 
@@ -501,6 +486,11 @@ fn batch_refuses_invalid_paths_before_checks() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("angle-batch-usage");
     let root = batch_package(&dir);
     let before = snapshot(&root);
+    // A package that is not there is status 1 once it is read, so a
+    // usage error for it shows that the paths were refused first.
+    let missing = dir.join("no-such-package");
+    let out = fmt_batch(&missing, &["src/main.and".to_string()], None);
+    assert_eq!(out.status.code(), Some(1), "a missing package is not a usage error");
     for rels in [
         vec!["main.and".to_string()],
         vec!["/tmp/abs.and".to_string()],
@@ -509,10 +499,10 @@ fn batch_refuses_invalid_paths_before_checks() {
         vec!["std/sub/env.and".to_string()],
         vec!["src/main.and".to_string(), "src/../src/main.and".to_string()],
     ] {
-        let out = fmt_batch(&root, &rels, None);
+        let out = fmt_batch(&missing, &rels, None);
         assert_eq!(out.status.code(), Some(2), "expected usage error for {rels:?}");
         assert!(out.stdout.is_empty(), "usage error printed stdout for {rels:?}");
-        assert!(!out.stderr.is_empty(), "usage error gave no message for {rels:?}");
+        assert!(out.stderr.starts_with(b"usage: "), "usage error gave no usage for {rels:?}");
     }
     let out = Command::new(compiler())
         .current_dir(fixtures::root())
