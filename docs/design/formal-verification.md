@@ -1,20 +1,32 @@
 # Formal verification for Andlang
 
-For the additional requirements in [#11](https://github.com/acoliver/andlang/issues/11), see the
-[proposed contract adequacy and whole-program design](contract-adequacy.md),
-[protocols, refinement and package interfaces](protocols.md), [research corpus](contract-research.md),
+Andlang's verification design covers the programs developers write,
+the tools that build them and the connection between the two.
+[Verifying your programs](../verification.md) shows what you can run
+today. The [v0.2 gates](../roadmap/v0.2-plan.md) record implementation
+progress and the limits of the current proofs.
+
+**Adopted design.** D023 sets the assurance boundary. D028 extends it
+with [contract adequacy and whole-program requirements](contract-adequacy.md)
+and [protocols, refinement and package interfaces](protocols.md).
+The [formal plan](../roadmap/formal-plan.md) records the amendments,
+coverage matrix for [#11](https://github.com/acoliver/andlang/issues/11)
+and delivery order. See also the [research corpus](contract-research.md),
 [contract examples](contract-examples.smt2) and [protocol examples](protocol-examples.smt2).
-The extension distinguishes proving a contract from proving that it covers the required behavior.
-They are adopted as D028; [the formal plan](../roadmap/formal-plan.md) records the amendments, the coverage matrix and the delivery order.
 
 ## Executive summary
 
-Use one formal semantics to verify user programs and to establish what the self-hosted compiler,
-verifier and selected standard-library components actually do. Start with ownership soundness and a
-checked absence-of-runtime-errors (AoRTE) proof on real lexer code. Ship useful static verification
-**before 0.9**; make the composed assurance theorem a **1.0 release gate**, not a follow-up. A
-compiler that reproduces stage0 is a valuable oracle for regressions, not a correctness proof.
-Running our verifier on its own source is not enough either.
+Give every shipped language feature a formal meaning. Use it to prove
+that implementations meet their contracts, that contracts cover the
+required cases and that the contracts together imply independently
+stated application requirements. Apply these checks to the self-hosted
+compiler, verifier and standard library as well.
+
+Start with ownership soundness and a checked absence-of-runtime-errors
+(AoRTE) proof on real lexer code. Ship useful static verification
+**before 0.9**. The composed assurance theorem is a **1.0 release gate**.
+A reproducible bootstrap provides regression evidence. A correctness
+claim also needs an independent check of the properties being claimed.
 
 Keep Rocq as the independent foundation. Give the self-hosted compiler and solver workers the job of
 finding evidence; give independently checked rules the job of accepting it. Start with a verified VC
@@ -23,18 +35,12 @@ SMT-LIB for search and replay evidence against the exact goals in Rocq. Apply th
 ordinary program contracts and the compiler's implementation invariants, and prove phase refinement
 against independent specs where it matters.
 
-For 1.0, recommend a **source-to-LLVM-IR assurance profile**, from actual source bytes and resolved
-inputs to the exact pre-optimization module submitted to a pinned LLVM. Prove source properties and
-their preservation through that point. Trust the pinned LLVM continuation, linker/loader and named
-runtime/platform assumptions for delivery. This is end-to-end assurance **with an explicit trusted
-continuation**, not a proof of the executable. Use Alive2 and ARM-TV selectively as additional
-validation. Prototype a narrow freely licensed native path, preferentially Pancake, but don't depend
-on it or CompCert to ship this profile. If Andrew requires a theorem over machine code at 1.0, the
-release gate changes: ship a smaller native profile only with a composed theorem, or hold 1.0.
-
-**Status:** proposal, 2026-12-05; local audit at `b3b8d31d`. [#11] and the latest [#14] direction
-govern this design; it does not delay the v0.1 bootstrap. Milestones, profiles and acceptance gates
-below are proposals, not results.
+For 1.0, the **source-to-LLVM-IR assurance profile** starts at source
+bytes and resolved inputs and ends at the exact pre-optimization module
+submitted to a pinned LLVM. Prove source properties and their preservation
+through that point. Trust the pinned LLVM continuation, linker, loader
+and named runtime and platform assumptions for delivery. A machine-code
+theorem would require separate evidence.
 
 ## Decision (D023, approved 2026-12-06)
 
@@ -78,7 +84,12 @@ the submitted artifact unchanged.
 
 ## 1. Baseline and semantics
 
-### 1.1 What exists today
+### 1.1 Baseline at the original audit
+
+This section records the 2026-12-05 audit at `b3b8d31d`. For current
+coverage see the [ownership model](../../formal/README.md), the
+[lexer pilot](../../formal/pilot/Report.md) and the
+[interpreter](executable-core.md).
 
 - [Contracts §19][spec-contract] specifies ordered `requires`/`ensures`, `requires(safety)`,
   `old`, `result`, invariants and final-program `all` / `safety` / `none` checking. Release
@@ -140,8 +151,9 @@ address. `Result.Err` is a normal return. Define resource assumptions (stack, al
 progress) explicitly; they are not encoded by inserting `assume false`.
 
 Publish a machine-readable feature matrix with separate columns for **ownership**, **deductive
-proof**, **LLVM refinement**, and **native artifact**. The proposed 1.0 LLVM profile is a closed
-graph of safe, sequential modules on Linux x86-64 and AArch64, with static Andlang package selection,
+proof**, **LLVM refinement**, and **native artifact**. The initial targets are Linux x86-64, Linux AArch64 and macOS arm64,
+subject to the [target reviews](../roadmap/v0.2-plan.md). The proposed 1.0 LLVM profile
+is a closed graph of safe, sequential modules with static Andlang package selection,
 `panic=abort`, one pinned data layout/ABI per target and no discretionary LLVM IR passes for its
 first configuration. It covers fixed-width integers, bool, char, unit, arrays/slices/UTF-8 views,
 records/tuples, enums/Option/Result, matching, structured control, direct calls/recursion,
@@ -762,13 +774,13 @@ can still survive this experiment.
 | --- | --- | --- |
 | v0.2 | Ownership model and executable core. For every well-typed initial safe modeled state under the core rules, each step preserves type/init/loan invariants and no reachable state is stuck or UB (`S` declarative part). Include scoped propagation/default derived returns, moves, reborrows, disjoint fields/index conservatism and correct cleanup scope. Pilot: accepted replay for concrete lexer core implies AoRTE under named byte-view premises. | Kernel replay before implementing exclusivity; interpreter finite-prefix agreement and interpreter/C differential observations; retained negative overlap/use-after-move/escaping-origin fixtures, hex/UTF-8 boundaries as admitted. Local pilot may progress on an explicit subfragment in parallel; a hole in ownership blocks enforcement, not a reason to bless stage0. |
 | v0.3 | `.andi` proof projections and cache; source-level #10 boundary model: for owned/read-only boundaries with restricted capabilities and successful total cleanup, a caught modeled panic changes no framed host place and transfers/drops each owned resource according to the rules. For a linked checked call fragment, matching validated summaries imply caller proof transport when a provider is replaced by another proof of the same summary. | Replay a two-package example, reject stale/forged providers and confirm invalidation/edit matrix including 20 worktrees. Containment RFC and clean success/catch/nested-abort fixtures before v0.4 ABI. No proof of the native unwinder. |
-| v0.4 | LLVM boundary prototype: accepted lowering of concrete checked integer operations, branches, a defined trap, stack and one direct call implies `L` for that slice (including trap classification). First source-witness vertical slice establishes `E` for its exact inputs. | Independently replay on pinned Linux target, including deliberately corrupt IR, checks and source mapping; run interpreter/LLVM comparisons for both proposed targets. Check Vellvm revision/model viability and measure proof production/replay; if stalled, bring restricted target-model or profile alternatives to Andrew now. |
+| v0.4 | LLVM boundary prototype: accepted lowering of concrete checked integer operations, branches, a defined trap, stack and one direct call implies `L` for that slice (including trap classification). First source-witness vertical slice establishes `E` for its exact inputs. | Independently replay on pinned Linux target, including deliberately corrupt IR, checks and source mapping; run interpreter/LLVM comparisons for each proposed target. Check Vellvm revision/model viability and measure proof production/replay; if stalled, bring restricted target-model or profile alternatives to Andrew now. |
 | v0.5 | Ship usable restricted `verify --aorte` in preview, with `V` for fixed-width scalars, arrays/slices, `Option`/`Result`, annotated loops and direct calls in the admitted CFG: all reachable required check sites safe, given declared summaries. | Cover every check class with good/bad cases and real lexer evidence; use cvc5 replay/verified fallback within bounded budgets. D017 tier 2 `--bmc`/fuzz separate: CBMC claim only for the emitted C model and unwinding policy/bounds, not `V` or `L`. FFI/SIMD work need not be admitted. |
 | v0.6 | Extend accepted-core checker to agreed core constructs incl. enum/match, drops and default scoped borrows. Prove simulation of move/loan facts into actual states and erasure of ghost/proof constructs. Add `V` for functional postconditions/invariants and ranks in the admitted sequential fragment. | Replay functional UTF-8/sequence example and move/borrow join cases; reject illicit ghost flow, missing decreases and inconsistent trait witnesses. Publish extended models separately for experimental full-profile features; raw pointers need explicit validity assumptions, not `S` for arbitrary unsafe. |
 | v0.7 | Stable pre-0.9 `verify`: `V` for a real checked compiler traversal (selected lexer/parser routines) and a `std` buffer API (`push`/index preserves length/content and frame under its bounds). Add a scoped total parser termination claim: admitted valid token-stream work monotonically decreases a well-founded rank on recursion/recovery within the verified routine. | Publish exact routines and coverage denominators; model/replay allocator boundary or choose bounded storage. Require at least one quantified functional property and honest diagnostics; measure self-hosted/compiler corpora, optionally #12 ports without release dependency. Native spike may compare a single closed kernel; WASM not claimed. |
 | v0.8 | Source and backend joins: accepted elaboration of designated closed source corpus yields its typed core (`E`); accepted drop/lowering witnesses plus validated imports imply `L` for the staged slice incl. aggregates, drop paths and selected static generic instances. Dual-exit verification: modeled recoverable panic under restricted cleanup satisfies the checked exceptional postcondition; no LLVM EH refinement claimed. | Prove two-package import/instance composition; reject changed match/tag/cleanup/witness; audit FFI summaries and containment tests on actual platform wrappers. Report remaining feature gaps against §1.2 and binary-bridge feasibility, not Windows/async certification. |
-| v0.9 | First public release D016: useful `S` and `V` in documented scopes, and a kernel-replayed `E+S+V+L` reference artifact for a closed slice including one real compiler component; not a general 0.9 certified machine-code mode. | Publish assumption/coverage matrix, replay bundle, exact profile and status per D017 tier. Complete the required reference gates, ordinary build gates and early 1.0 go/no-go review. D019's existing commitment changes only with approval. |
-| 1.0 | For every accepted artifact in the approved profile on both named targets, `E+S+V+L` compose: the exact pre-opt module implements the checked source, and requested proved properties hold at that boundary under the published premises. `X` is explicitly conditional. For optional native label require a separate theorem over exact modeled loaded bytes. | Replay independent of production compiler/solver on published clean inputs; module identity, lemma/assumption and licenses audit, admitted feature/target corpus and adversarial-negative replay all pass. Require selected compiler move/check/VC pipeline component evidence and a verified `std` abstraction in addition to end-user examples. If baseline fails, hold the claim/release or get Andrew's approved revised gate, never substitute test parity. |
+| v0.9 | First public release D016: useful `S` and `V` in documented scopes, and a kernel-replayed `E+S+V+L` reference artifact for a closed slice including one real compiler component; not a general 0.9 certified machine-code mode. | Publish assumption/coverage matrix, replay bundle, exact profile and status per D017 tier. Complete the required reference gates, ordinary build gates and early 1.0 go/no-go review. D023 supersedes D019. |
+| 1.0 | For every accepted artifact in the approved profile on each admitted target, `E+S+V+L` compose: the exact pre-opt module implements the checked source, and requested proved properties hold at that boundary under the published premises. `X` is explicitly conditional. For optional native label require a separate theorem over exact modeled loaded bytes. | Replay independent of production compiler/solver on published clean inputs; module identity, lemma/assumption and licenses audit, admitted feature/target corpus and adversarial-negative replay all pass. Require selected compiler move/check/VC pipeline component evidence and a verified `std` abstraction in addition to end-user examples. If baseline fails, hold the claim/release or get Andrew's approved revised gate, never substitute test parity. |
 
 ### 6.3 Incrementality, operating cost and coverage
 
@@ -823,26 +835,14 @@ cold/no-op/edit/interface/20-worktree runs; use same-job CI calibration and refe
 gates where defined. Report verify and normal cost separately; preserve v0.1 bootstrap-specific and
 later matched build gates.
 
-## Claims that need Andrew's decision
+## Decisions and remaining reviews
 
-1. **Approve the 1.0 boundary and name.** Recommend the two-target `E+S+V+L` profile with an
-   explicit LLVM and deployment TCB. If the requirement is a checked machine-code theorem,
-   prioritize one Pancake target/profile and require the model bridge, delivery and license
-   gates, or hold 1.0.
-2. **Replace D019's 0.9 commitment explicitly.** Recommend the pre-0.9 checked verifier and
-   composed narrow 0.9 evidence, without CompCert; keep 1.0 composition a gate. A core-only
-   theorem cannot replace `E` for the proposed source claim. At v0.4/0.8 review proof coverage
-   and unresolved mechanisms, choose a narrower approved profile/target or hold release if
-   needed.
-3. **Approve coverage and containment boundaries.** Recommend abort-mode initial assurance,
-   owned/read-only containment plus staged/panic-free host mutation in ordinary builds;
-   publish exceptional-contract proofs separately until EH refinements exist. Reject claims
-   over arbitrary unsafe, FFI, threads and all self-hosted modules. If required at 1.0, rank
-   and resource those claims now.
-4. **Approve proof policy.** Require exact checked replay, no implicit proof credits or
-   unreviewed dependencies, and separate artifact-validated elision. If solver coverage misses
-   the pre-0.9 gate, prioritize a smaller automatic fragment plus interactive replay, not
-   trusting unverified `unsat` as a proof.
+The [approved v0.2 plan](../roadmap/v0.2-plan.md) records the decision on
+the 1.0 boundary, the replacement of D019, the initial targets and the
+proof policy. Review target and feature coverage against measured
+evidence at v0.4 and v0.8. Any change to the approved release claim
+requires an explicit decision. The [formal plan](../roadmap/formal-plan.md)
+tracks open obligations, including those outside the sequential profile.
 
 ## References
 

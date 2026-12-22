@@ -1,24 +1,58 @@
 # Andlang
 
-Andlang is a systems programming language with Rust-class runtime performance,
-Go-class build times, no garbage collector, and syntax that both humans and
-LLMs can read and write reliably.
+Andlang is a systems programming language for writing software and
+**proving that it meets its requirements**. The design targets Rust-class
+performance and memory safety, Go-class build times, deterministic
+destruction without a garbage collector, and syntax people and coding
+agents can read and write reliably.
 
-The name comes from Norse mythology. In Snorri's *Prose Edda*, Andlang
-(Old Norse *Ǫndlangr*, "extended, far-reaching") is the second heaven above
-Asgard: the refuge that survives Ragnarök.
+Two commitments shape the language. Every feature we ship must have a
+formal meaning. Developers must be able to use those definitions to verify their own
+programs, from a single function to requirements that span packages.
+The same standard applies to Andlang's compiler, verifier and standard
+library.
 
-> Status: pre-alpha, local development. The first public release will be
-> 0.9. This repository contains the language specification, design
-> documents, roadmap and evaluation plans, and stage0, the bootstrap
-> compiler, at milestone v0.08 (integers, floats, loops, functions, structs,
-> methods, tuples, enums, pattern matching, `Option` and `Result`, arrays,
-> slices, `str`, `String`, `char`, format specs, `Box`, `Drop`, `defer`,
-> borrows, generics, traits with associated types, derives, closures, the
-> iteration protocol, `List`, `Map`, `Set` and `Arena` written in Andlang;
-> modules, packages with path dependencies, `@cfg`, C interop with `unsafe`,
-> raw pointers, `extern "C"`, `@export`, `@link` and C strings, the `fs`,
-> `env`, `path`, `io` and `process` standard modules, and contracts).
+> **Pre-alpha · v0.2 in progress.** The [v0.1 compiler](docs/evals/results/v0.1.md)
+> builds itself and emits C11. You can run contracts and inspect individual
+> calls today. The [new ownership checker](docs/design/ownership-migration.md)
+> is still being integrated.
+> General static verification with `andlang verify` is planned.
+> [Current milestones](docs/roadmap/README.md) · [Proof coverage](formal/README.md)
+
+## What should a withdrawal guarantee?
+
+Suppose a successful withdrawal must deduct both the amount and the fee.
+A check that the balance decreased would also accept a program that forgot
+the fee. Here is the stronger contract from a
+[working example](formal/cases/adequacy/exact_fee.and).
+
+```andlang
+fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
+    requires withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures balance > result
+    ensures balance - withdrawal - fee == result
+{
+    balance - withdrawal - fee
+}
+```
+
+For a balance of 100, a withdrawal of 30 and a fee of 2, the first
+`ensures` accepts both 68 and 70. The second accepts only 68.
+[Try both contracts](docs/verification.md) with the interpreter.
+
+The verification plan asks three separate questions.
+
+1. Does the implementation meet its contract for every permitted input?
+2. Does the contract cover the required inputs and rule out unwanted results?
+3. Do the contracts of the participating components together imply the
+   application's independently stated requirements?
+
+Ordinary builds run without a solver. The planned verifier will run proof
+search and independent replay separately, so projects can require checked
+evidence in CI.
+
+## Build and run
 
 With the [Andlang toolchain](https://github.com/acoliver/andlang-build)
 installed, build the self-hosted compiler from the repository root.
@@ -38,44 +72,44 @@ cargo build
 cargo test                                       # conformance suite
 ```
 
-## Goals in one paragraph
+## Project goals
 
-- Compile like C or Go: small, cached, incremental builds with no 500 GB
-  `target/` directories.
-- Run like Rust: values stored inline, no GC, no unwinding, no hidden costs.
-- Stay memory safe without lifetime annotations in ordinary code.
-- Live inside existing ecosystems through C, WASM, Python and JS interop.
-- Real shared libraries: same-compiler dylibs for fast dev builds and a
-  versioned `@stable` ABI for distributing binaries.
-- Built for high-end work: portable SIMD, GPU access (wgpu-native, Vulkan,
-  D3D12, Metal) and direct hardware access.
-
-## Repository layout
-
-```
-docs/
-  spec/      Normative language specification
-    core/    Core profile: the subset implemented for v0.1 (self-hosting)
-    full/    Full language: the long-term specification
-  design/    Goals, non-goals, rationale and the decision checklist
-  roadmap/   Milestones from v0.01 (hello world) to v0.1 (self-hosting) and beyond
-  evals/     Conformance, maturity, performance, compile-speed and LLM evaluations
-grammar/
-  tree-sitter-andlang/   Executable grammar; parses every code example in docs/
-stage0/      Bootstrap compiler in Rust: Andlang -> C11 (retired after v0.1)
-tests/       Conformance tests: run/, compile_fail/
-tools/       Doc checks (examples parse, links and spec labels resolve)
-```
+- Give every language feature a formal definition and make program
+  verification practical in the edit, build and review cycle.
+- Check ownership without lifetime annotations in ordinary code.
+- Keep values inline and make copies, allocations and ownership transfers visible.
+- Reuse work across builds and worktrees with a bounded shared cache.
+- Work with existing C and Rust projects. The separate
+  [build tool](https://github.com/acoliver/andlang-build) already consumes
+  Cargo dependencies and exports supported Andlang libraries as crates.
+  [Broader Rust API compatibility](docs/design/rust-interop.md), Python,
+  JavaScript and WebAssembly integration are planned.
+- Support shared libraries, portable SIMD, GPU access and direct hardware access.
 
 ## Where to start
 
-1. [`docs/design/goals.md`](docs/design/goals.md): what Andlang is trying to be.
-2. [`docs/spec/full/README.md`](docs/spec/full/README.md): the full language.
-3. [`docs/spec/core/README.md`](docs/spec/core/README.md): the v0.1 subset.
-4. [`docs/roadmap/README.md`](docs/roadmap/README.md): how we get there.
-5. [`docs/evals/README.md`](docs/evals/README.md): how we know we got there.
+| I want to… | Start here |
+|---|---|
+| Write a program | [Core language](docs/spec/core/language.md) and [standard library](docs/spec/core/stdlib.md) |
+| Check a specification | [Verifying your programs](docs/verification.md) and [contracts](docs/spec/full/19-contracts.md) |
+| See what has been proved | [Ownership model](formal/README.md) and [lexer proof report](formal/pilot/Report.md) |
+| Understand the design | [Goals](docs/design/goals.md), [design guide](docs/design/README.md) and [full specification](docs/spec/full/README.md) |
+| Follow development | [Roadmap](docs/roadmap/README.md), [evaluations](docs/evals/README.md) and [contributing](CONTRIBUTING.md) |
 
-## File extension and tools
+## Repository layout
 
-- Source files use the `.and` extension.
-- The command-line tool is `andlang`, with `andl` as a short alias.
+| Directory | Contents |
+|---|---|
+| [compiler/](compiler/) | Self-hosted compiler, Core interpreter and C emitter |
+| [bootstrap/](bootstrap/) | C seed for building the compiler without Rust |
+| [stage0/](stage0/) | Rust bootstrap compiler, shared library sources, runtime and conformance harness |
+| [formal/](formal/) | Rocq models, proofs, reference cases and replay tools |
+| [docs/](docs/) | Specification, designs, roadmap and evaluations |
+| [tests/](tests/) | Programs that must run or produce specific diagnostics |
+| [grammar/](grammar/) and [tools/](tools/) | Tree-sitter grammar, documentation checks and development tools |
+
+Andlang sources use `.and`. The command is `andlang`, also called `andl`.
+
+The name comes from Norse mythology. In Snorri's *Prose Edda*, Andlang
+(Old Norse *Ǫndlangr*, "extended, far-reaching") is the second heaven above
+Asgard, the refuge that survives Ragnarök.

@@ -188,6 +188,12 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D017. Formal methods are part of the language from the start
 
+**Historical schedule.** D023 brought static verification of user
+programs forward to before 0.9 and superseded D019's CompCert route.
+D028 added contract adequacy and independent requirements. See the
+[current milestones](../roadmap/README.md) and
+[example for application developers](../verification.md).
+
 Formalism is split by who benefits: tiers 1–3 help **users** show their
 programs are correct; tiers 0 and 4 help **us** show the language and
 compiler are correct.
