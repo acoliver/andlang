@@ -96,7 +96,9 @@ fn enum_def(p: &Program, e: u32, ct: &str, done: &mut Vec<Ty>, out: &mut String)
         }
     }
     let _ = writeln!(out, "struct {} {{", ct);
-    let _ = writeln!(out, "    {} tag;", tag_c_type(p, e));
+    if !null_option(p, e) {
+        let _ = writeln!(out, "    {} tag;", tag_c_type(p, e));
+    }
     let payloads: Vec<u32> = (0..def.variants.len() as u32).filter(|&v| has_payload(p, e, v)).collect();
     if !payloads.is_empty() {
         out.push_str("    union {\n");
@@ -187,7 +189,7 @@ pub(super) fn glue_body(p: &Program, t: Ty, glue: &mut Glue) -> String {
                 if !var.fields.iter().any(|f| p.needs_drop(f.ty)) {
                     continue;
                 }
-                let _ = writeln!(s, "    if (p->tag == {}) {{", c_int_literal(var.tag, def.tag_ty));
+                let _ = writeln!(s, "    if ({}) {{", variant_test(p, e, v as u32, "(*p)"));
                 for (i, f) in var.fields.iter().enumerate() {
                     field(&mut s, format!("p->u.v{}.f{}", v, i), f.ty, glue, "        ");
                 }

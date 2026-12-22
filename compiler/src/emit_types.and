@@ -263,7 +263,9 @@ impl Globals {
             }
         }
         out.push_str("struct {ct} {{\n")
-        out.push_str("    {self.tag_c_type(e)} tag;\n")
+        if !self.null_option(e) {
+            out.push_str("    {self.tag_c_type(e)} tag;\n")
+        }
         var payloads = List[u32].new()
         for v in 0..self.enums[e as usize].variants.len() {
             if self.has_payload(src, e, v as! u32) {

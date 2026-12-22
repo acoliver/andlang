@@ -236,6 +236,32 @@ fn is_concrete(p: &Program, t: Ty) -> bool {
     }
 }
 
+/// Keep the payload path even when the pointer itself is the discriminant.
+/// References to storage-free places may be NULL. An outer Option always
+/// needs its own tag because the inner None already uses the null value.
+fn null_option(p: &Program, e: u32) -> bool {
+    let Some((crate::ir::Generic::Option, args)) = &p.enums[e as usize].generic else { return false };
+    match args[0] {
+        Ty::Boxed(_) => true,
+        Ty::Ref(r) => c_type(p, p.refs[r as usize].0).is_some(),
+        Ty::Fn(f) => p.fn_types[f as usize].c_abi,
+        _ => false,
+    }
+}
+
+fn variant_test(p: &Program, e: u32, v: u32, lv: &str) -> String {
+    if null_option(p, e) {
+        let op = if v == 0 { "==" } else { "!=" };
+        return format!("{lv}.u.v1.f0 {op} NULL");
+    }
+    let def = &p.enums[e as usize];
+    format!("{}.tag == {}", lv, c_int_literal(def.variants[v as usize].tag, def.tag_ty))
+}
+
+fn null_init(value: Option<&str>) -> String {
+    format!("{{ .u.v1 = {{ .f0 = {} }} }}", value.unwrap_or("NULL"))
+}
+
 /// The C type of an enum's tag.
 fn tag_c_type(p: &Program, e: u32) -> &'static str {
     c_int_type(p.enums[e as usize].tag_ty)
@@ -278,6 +304,7 @@ fn c_init(p: &Program, t: Ty, v: &Value) -> Option<String> {
                 format!("{{ {} }}", parts.join(", "))
             }
         }
+        (Ty::Enum(e), Value::Variant(0, _)) if null_option(p, e) => null_init(None),
         (Ty::Enum(e), Value::Variant(v, vals)) => {
             let tag =
                 c_int_literal(p.enums[e as usize].variants[*v as usize].tag, p.enums[e as usize].tag_ty);

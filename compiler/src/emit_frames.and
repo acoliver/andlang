@@ -264,9 +264,9 @@ impl Globals {
         }
         variants.sort()
         for (k, v) in variants.enumerate() {
-            const tag = self.tag_literal(e, v)
+            const test = self.variant_test(e, v, lv)
             const kw = if k == 0 { "if" } else { "}} else if" }
-            self.em_line("{kw} ({lv}.tag == {tag}) {{".as_str())
+            self.em_line("{kw} ({test}) {{".as_str())
             self.em.indent += 1
             const nf = self.enums[e as usize].variants[v as usize].fields.len()
             for f in 0..nf {
