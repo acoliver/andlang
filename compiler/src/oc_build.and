@@ -82,6 +82,9 @@ pub struct Cx {
     /// start, whether its start is reachable, and the temporaries made in
     /// it.
     pub scopes: List[(usize, bool, List[usize])]
+    /// Scopes (from, to) a path that only returns has left already, so
+    /// ending a further view does not leave them again (oc_release.depart).
+    pub departed: List[(usize, usize)]
     /// Whether the operation built next is reachable, and for each label
     /// whether a reachable jump goes to it. Every jump the lowering builds
     /// is forward, except a loop's return to its head, so one pass decides

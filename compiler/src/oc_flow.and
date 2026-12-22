@@ -9,6 +9,7 @@
 // grants (oc_live.flow_ok). An owned return, including the failure arm
 // of `?`, unwinds through the holds without reaching the enclosing call.
 
+import self.oc_release.{view_chain, if_view_chain, return_departs, block_departs, depart, returned}
 import self.ir.{Stmt, Expr, ExprKind, Block}
 import self.ast.{BinOp}
 import self.body.{Body}
@@ -149,6 +150,22 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
 fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
     if cx.bodies > 0 {
         return Err("oc: a `return` in a closure (not yet)".to_string())
+    }
+    if v is Some(r) {
+        const t = b.exprs.get(r).ty
+        if !(t is .Str || t is .Ref(_) || handing(g, cx, t)) {
+            if return_departs(b, cx, r) is Some(h) {
+                const e = depart(mut cx, h)?
+                synth(mut cx, Op.Open(Region.Block))
+                open_scope(mut cx)
+                ret(g, src, b, mut cx, v)?
+                close_scope(mut cx)
+                const end = label(mut cx)
+                returned(mut cx, take e, end)
+                synth(mut cx, Op.Label(end))
+                return Ok(())
+            }
+        }
     }
     if !cx.binds.is_empty() {
         return bound_ret(g, src, b, mut cx, v)
@@ -318,6 +335,18 @@ fn reached(cx: Cx) -> Result[(), String] {
 
 /// Block `blk` as a region, then on to label `after`.
 pub fn region(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest, after: usize) -> Result[(), String] {
+    // Each view it can end is ended in turn, innermost first.
+    if block_departs(b, cx, blk) is Some(h) {
+        const e = depart(mut cx, h)?
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+        const end = label(mut cx)
+        region(g, src, b, mut cx, blk, take dest, end)?
+        synth(mut cx, Op.Label(end))
+        close_scope(mut cx)
+        returned(mut cx, take e, after)
+        return Ok(())
+    }
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
     contents(g, src, b, mut cx, blk, take dest)?
@@ -352,6 +381,9 @@ fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Blo
 /// `if c { t } else { els }`: a condition with binding `is` tests is
 /// built as jumps (oc_cond, oc_match), any other as a value.
 fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    if view_chain(g, src, b, cx, c, t, els) is Some((h, v)) {
+        return if_view_chain(g, src, b, mut cx, c, h, v, t, els, take dest)
+    }
     ref x = b.exprs.get(c)
     if x.kind is .Is(s, pat, moves) {
         if binds(pat) || (!moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)) {

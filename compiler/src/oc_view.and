@@ -43,6 +43,7 @@ import self.og_types.{signature}
 import self.og_views_ok.{first_selector}
 import self.oc_hand.{handing, hand}
 import self.oc_bind.{grant_shape}
+import self.oc_release.{views_through}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -145,7 +146,7 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
 /// Name `u` views place `y`: an owned place is watched, and a part of a
 /// parameter lent shared needs no watch.
 fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
-    if exclusive_param(b, y) {
+    if exclusive_param(b, y) || through_view(b, cx, y) {
         return reborrowed(g, src, b, mut cx, u, y)
     }
     const o = of_place(g, src, b, mut cx, y)?
@@ -460,18 +461,6 @@ fn viewed_later(b: Body, cx: Cx, blk: Id[Block], next: usize, h: usize, u: u32) 
     false
 }
 
-/// Whether name `w` has an origin in hold `h` or is an alias through it.
-fn views_through(cx: Cx, h: usize, w: usize) -> bool {
-    if w < cx.origins.len() {
-        for o in cx.origins[w] {
-            if o is .Grant(k) && k == h {
-                return true
-            }
-        }
-    }
-    w < cx.aliases.len() && cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h)
-}
-
 /// Releases the top view `h` from `cx.views` and `cx.open` (and `cx.binds`
 /// if `h` is a scoped binding).
 pub fn release_one_view(mut cx: Cx, h: usize) {
@@ -768,9 +757,20 @@ fn exclusive_param(b: Body, y: Id[Expr]) -> bool {
     }
 }
 
-/// A name for text in a part of a parameter passed `mut`: a shared
-/// reborrow of that part, held while the name is used, like a view a
-/// call returned (`returned`): end_views and release_dead end it.
+/// Whether `y` is reached by fields from an alias of a part of a view a
+/// call returned, through the loan holding that view.
+fn through_view(b: Body, cx: Cx, y: Id[Expr]) -> bool {
+    match place_in(b, y) {
+        Some(p) => p.root is .Local(r) && !is_indexed(b, p)
+            && cx.aliases[r as usize] is Some((a, _)) && a is .Via(n, _) && held_of(n) is Some(_),
+        None => false,
+    }
+}
+
+/// A name for text in a part of a parameter passed `mut`, or of a view a
+/// call returned (`through_view`): a shared reborrow of that part, held
+/// while the name is used, like a view a call returned (`returned`):
+/// end_views and release_dead end it.
 fn reborrowed(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
     if cx.depths[u] != cx.scopes.len() {
         return Err("oc: a view of a parameter passed `mut`, bound in an inner region (not yet)".to_string())

@@ -1025,6 +1025,53 @@ second. Two of its three functions are stage 4 of the call builder, so
 that stage moves ahead of stages 2 and 3, whose predicted gain is 0 or
 not stated.
 
+**Measured (2026-12-22, the parser group).** All four are decided.
+
+| Function | Rule | Predicted | Measured |
+|---|---|---:|---:|
+| `parser.drain` | a generic definition is checked by its instance at `String` (882c0914) | +8 | +8 |
+| `Parser.jump`, `Parser.cfg_pred`, `Parser.member` | the three rules below | at most +71 | +77 |
+
+The prediction for the second row was wrong by a slip in counting. It
+subtracted the seven instances of `drain` from the 79, which counts
+`drain` once. The report before the change lists 77 rows blocked only
+by these three, themselves included, and those 77 are the ones that
+closed. Closed went 3,619 → 3,708 rows: the 77 and 12 more from new
+helper functions. Refused went 36 → 33, open 226 → 152, and the 283
+rows under foreign premises did not change. Nothing was lost.
+
+`drain` did not need a new check of definitions as written. A type
+parameter is never a copy type in generic code, and `String` is an owned
+type of one opaque leaf, so its instance stands for the definition. A
+definition without such an instance is still refused.
+
+The three rules:
+
+1. An `if` whose condition joins `is` tests with `&&` may bind parts of
+   a view a call returned. The view ends at the start of the `else`, and
+   in the other arm after the last use of a binding.
+2. A path that only returns ends the view at its start if it names
+   neither the view nor anything seen through it. What follows in order
+   still holds the view.
+3. A name for text in a part of such a view is a shared reborrow of that
+   part, held while the name is used.
+
+Known refusals of legal programs: a returning path that reads the view
+first and writes its source afterwards, and the same shapes inside a
+closure or beside a `defer`.
+
+Checks. The commit passed the full verify and a sweep of the 3,244 kept
+programs. 42 programs became true, and the compiled and interpreted runs
+agree on each. The pilot answers true on no program that both checkers
+reject and on none whose runs differ. One program that only stage0
+rejects is true, as it was before the change. Twelve programs timed out
+in the sweep; probed again, each gave the result it had on main. An
+independent review wrote 92 programs and found no unsafe acceptance. It
+did not reach a true answer for text names (rule 3) and did not read the
+validator. 26 further programs for text names and loops over them gave
+true on the 6 legal ones written to pass and false on the other 20, two
+of which are legal.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
