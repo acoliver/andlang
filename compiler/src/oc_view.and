@@ -31,7 +31,7 @@ import self.oc_still.{still_call}
 import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
-import self.oc_named.{bound_result, named_grant}
+import self.oc_named.{bound_result, named_grant, named_local}
 import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_flow.{is_control, control, label}
@@ -409,6 +409,10 @@ pub fn arm_view(b: Body, cx: Cx, s: Id[Expr]) -> (usize, u32)? {
     }
     const (blk, next, _) = cx.at[cx.at.len() - 1]
     const (h, u) = cx.views[cx.views.len() - 1]
+    // A named scoped binding ends after the statement (oc_named.name_scoped).
+    if named_local(cx, u) is Some(_) {
+        return None
+    }
     if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
         return None
     }

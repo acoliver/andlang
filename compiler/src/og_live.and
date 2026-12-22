@@ -33,7 +33,7 @@ fn tracked(b: Body, u: u32) -> bool {
 /// locals than hold names changes nothing.
 fn holder(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    is_name(b, u) || l.ty is .Fn(_) || l.ty is .Struct(_)
+    is_name(b, u) || l.ty is .Fn(_) || l.ty is .Struct(_) || l.ty is .Enum(_)
 }
 
 pub fn has(set: [u32], u: u32) -> bool {

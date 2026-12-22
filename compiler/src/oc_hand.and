@@ -41,6 +41,7 @@ import self.oc_leaf.{viewing}
 import self.oc_taken.{taken_scoped}
 import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init, const_init}
 import self.oc_proto.{protocol_calls}
+import self.oc_named.{names_call}
 
 /// Whether function `i` returns a scoped value (og_types.mir_result).
 pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
@@ -90,6 +91,13 @@ pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), Str
     for (e, _) in b.exprs {
         if taken_scoped(g, src, b, cx, e) is Some(s) {
             scrutinees.push(s.index())
+        }
+    }
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(u, Some(e)) && names_call(g, src, b, cx, u, e) {
+                scrutinees.push(e.index())
+            }
         }
     }
     for (e, x) in b.exprs {

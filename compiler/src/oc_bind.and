@@ -37,7 +37,7 @@ import self.oc_pat.{test, commit, refutable, goto, copy_slot}
 import self.oc_match.{Source, extend}
 import self.oc_view.{is_name, grant_name}
 import self.oc_hand.{returns_scoped, handing}
-import self.oc_named.{lent_origins}
+import self.oc_named.{lent_origins, named_hold, named_scrutinee}
 
 /// Whether `s` is a call of a function of the graph, or of a trusted
 /// library function, that returns a scoped value.
@@ -124,7 +124,7 @@ pub fn open_binding(g: Globals, src: Sources, mut cx: Cx, ty: Ty, kept: usize, t
 /// is used, so the arms of an `if` on it see no loan.
 pub fn scoped_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: Pat) -> Result[Rv, String] {
     const t = temp(mut cx, Tree.Int(()))
-    const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const (base, how, loan) = if named_hold(b, cx, s) is Some(h) { named_scrutinee(cx, h)? } else { bind_scrutinee(g, src, b, mut cx, s)? }
     const yes = label(mut cx)
     const no = label(mut cx)
     const after = label(mut cx)
@@ -464,7 +464,7 @@ pub fn arm_commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, h
     }
 }
 
-fn bound(cx: Cx, h: usize) -> Result[(usize, Ty), String] {
+pub fn bound(cx: Cx, h: usize) -> Result[(usize, Ty), String] {
     for x in cx.binds {
         if x.hold == h {
             return Ok((x.slot, x.ty))

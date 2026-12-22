@@ -29,7 +29,7 @@ import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project, scoped_kind, copy_parts}
 import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part}
 import self.oc_statval.{value_temp, static_value}
-import self.oc_named.{split_result}
+import self.oc_named.{split_result, named_hold, named_scrutinee}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
@@ -285,7 +285,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
             ref sx = b.exprs.get(s)
             const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
             const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
-            commit(g, src, b, mut cx, base, how, pat)
+            arm_commit(g, src, b, mut cx, base, how, pat)
         },
         _ => match let_else(b, e) {
             Some((t, els)) => commit_else(g, src, b, mut cx, t, els),
@@ -501,6 +501,9 @@ pub copy enum Selection {
 /// A parameter grant cannot be watched. A borrowing arm or a guard
 /// needs a shared child through the join, over the whole leaf if indexed.
 pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, mode: Selection) -> Result[(Access, Source, usize?), String] {
+    if named_hold(b, cx, s) is Some(h) {
+        return named_scrutinee(cx, h)
+    }
     // A local name's slot holds no text: what it views is read only
     // through its watches (oc_format.text_part, via match_text).
     if names(b, s) is Some(u) && !(b.locals[u as usize].kind is .Param(_)) {
@@ -522,23 +525,7 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
     if !moves {
         if place_in(b, s) is Some(p) {
             if !(mode is .Existing) && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
-                const whole = is_indexed(b, p)
-                const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
-                if !(a is .Via(_, _)) {
-                    return Err("oc: a match without the parameter's grant".to_string())
-                }
-                read_whole(mut cx, clone_access(a))?
-                // An unguarded `is` runs only checked reads between
-                // selection and commit. Each binding gets its own copy
-                // before the body runs, so no alias enters either branch.
-                if mode is .Copies {
-                    return Ok((a, if whole { Source.LentLeaf } else { Source.Lent }, None))
-                }
-                // Otherwise as an owned local's part, through the grant
-                // (WatchAt): each binding is a name on its part, and the
-                // scrutinee is named and used at each test (`tested_at`).
-                const how = tested_at(mut cx, clone_access(a), whole)?
-                return Ok((a, how, None))
+                return granted_scrutinee(g, src, b, mut cx, p, mode)
             }
             const (a, how, _) = matched_place(g, src, b, mut cx, p, mode is .Copies || mode is .Guarded)?
             read_whole(mut cx, clone_access(a))?
@@ -557,6 +544,27 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
     }
     const t = if fixed { fixed_temp(g, src, b, mut cx, s)? } else { value_temp(g, src, b, mut cx, s)? }
     Ok((owner(t), Source.Owned, None))
+}
+
+/// Place `p` of a `mut` parameter, matched through the parameter's grant.
+fn granted_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, mode: Selection) -> Result[(Access, Source, usize?), String] {
+    const whole = is_indexed(b, p)
+    const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+    if !(a is .Via(_, _)) {
+        return Err("oc: a match without the parameter's grant".to_string())
+    }
+    read_whole(mut cx, clone_access(a))?
+    // An unguarded `is` runs only checked reads between
+    // selection and commit. Each binding gets its own copy
+    // before the body runs, so no alias enters either branch.
+    if mode is .Copies {
+        return Ok((a, if whole { Source.LentLeaf } else { Source.Lent }, None))
+    }
+    // Otherwise as an owned local's part, through the grant
+    // (WatchAt): each binding is a name on its part, and the
+    // scrutinee is named and used at each test (`tested_at`).
+    const how = tested_at(mut cx, clone_access(a), whole)?
+    Ok((a, how, None))
 }
 
 /// A matched place: an owned local's part is watched, a part of a
