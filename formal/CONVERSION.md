@@ -6,6 +6,80 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `2d50d64e972d863de84ed2693e639a58e94fa516`
+on 2026-12-22. The delta from `882c0914` adds batched angle
+previews, updates command usage and compares the compiler's
+original and scratch-v0.2 IR with only final annotation offsets
+removed. No proof source, ownership-pin fixture, formal validator
+or solver input changed. The compiler rebuilt with the preceding
+compiler and passed its self-check. All upstream release gates
+remain unchanged.
+
+### Batch angle migration
+
+The [focused runner](lean/transfer/angle_batch_delta.py) reproduces
+the new upstream scratch-migration checks with the actual native
+compiler, independently of Cargo. The [observed
+ledger](lean/transfer/angle_batch_evidence.json) records:
+
+- A single batch preview of all 249 compiler sources and the 13
+  loaded std sources returned 262 correctly framed UTF-8 outputs
+  (3,418,850 bytes in about 40 seconds on this worker). Only
+  scratch files were converted. The converted compiler checks
+  against both original v0.1 std and scratch v0.2 std.
+  Both actual IR dumps match the original after removing only
+  final annotation offsets. The three raw hashes differ; normalized
+  equality is not byte equality or a proof of semantic equivalence.
+  Original compiler and std snapshots are unchanged.
+- The BOM/non-ASCII two-file batch exactly matches both preceding
+  and current single-file previews, including UTF-8 lengths.
+  Request order and repeated requests are preserved.
+  A later unloaded source refuses with empty stdout and the same
+  diagnostic as the single preview. Seven invalid/empty path
+  requests return usage errors, including validation before a
+  missing package is read. Six malformed-frame cases are rejected
+  by the independent decoder.
+- The upstream annotation-looking string and changed integer probes
+  retain their distinctions in normalized IR. Nine independent
+  normalizer controls pass. Six legal before/after and tampered
+  controls are source-checked and executed in the interpreter;
+  actual outputs match the independent expectations, including
+  the changed integer and changed string. All six remain graphless
+  because their generic definitions lack the String representative.
+  The two before/after pairs have identical census hashes; none
+  receive graph or kernel credit.
+- Nine newly introduced/changed compiler function frames have a
+  valid local census observation: `check_file_options`,
+  `to_angle_command`, `standalone`, `package_file`, `valid_rel`,
+  `batch`, `convert_loaded`, `check_uses`, `formatted_preview`.
+  This targeted query stubs other functions. It gives no full call
+  closure or independent proof, and the changed compiler lowering
+  obligations remain pending. The preceding full census and
+  ownership-pin ledger are historical observations, not refreshed
+  on this delta.
+
+**Pending:** batch framing/atomic-output correctness and the
+migration comparison's semantics are tested, not proved. Normalized
+IR comparison does not cover test-only code or required trait
+signatures absent from the IR printer. All six legal controls'
+graph refusals and nine targeted compiler frames remain
+unconverted at the kernel level. No Lean/Rocq/Z3/Cargo available
+here, so the upstream Rust test harness itself and independent
+kernel replay were not run. No new axioms, holes or solver proof
+credit. No solver witness changed. Existing migration backlog is
+not included in this run.
+
+Reproduce the observation:
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/angle_batch_delta.py --before /absolute/path/to/prior/andc --evidence /tmp/angle-batch.json
+```
+
+The optional `--replay` replays actual emitted true graphs only
+if kernels are installed; graphless cases remain unconverted.
+
+## Previous evidence (through 882c0914)
+
 Upstream synchronized through `882c091462c38113aead86224be82dca4da86796`
 on 2026-12-22. The delta from `1c713f2d` treats an
 instance with `String` for every type parameter

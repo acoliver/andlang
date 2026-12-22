@@ -15,6 +15,37 @@ standard library source the package's checks loaded (for example
 manifest, or other file is edited, and the preview is safe to run on
 a real package.
 
+The batch form previews several sources of one package in a single
+invocation:
+
+```sh
+andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE...
+```
+
+Every `RELATIVE_SOURCE` uses the same validation and formatting as
+the single-file package form, from one normal/test check pair
+shared by all of them, so converting a whole package costs two
+checks instead of two per file. The command checks path syntax
+before loading the package. It resolves and converts every requested
+source before writing to stdout. A refused source leaves stdout
+empty, with the diagnostic on stderr. The output is
+stdout only, in request order, with one frame per source:
+
+1. the converted source's UTF-8 byte length, in decimal, with no
+   leading zeros and no sign;
+2. a single newline (LF);
+3. the converted source bytes, exactly as the single-file preview
+   would print them, byte order mark included.
+
+The next frame starts immediately after the previous frame's
+bytes. There is no separator, header, or trailing newline beyond
+the bytes of the converted sources themselves, so a frame is read
+by taking its decimal length, then exactly that many bytes. A
+frame whose source ends in a newline is followed directly by the
+next length. The batch form writes no files, and a source that
+the single-file form refuses is refused here too, with the same
+status and diagnostic.
+
 ## How it resolves
 
 The preview runs the package's `check` twice, as the standalone form
@@ -81,8 +112,9 @@ file. Refusing is safer than guessing.
 
 Preview each source of the root package, write the output to a
 scratch copy, set `language-version = "v0.2"` in that copy's
-manifest, and compare `ir` dumps of the original and the copy: they
-must be byte-identical, spans included. A dependency whose manifest
+manifest, and compare `ir` dumps of the original and the copy. If
+formatting changes the layout, source offsets can move. Require all
+other bytes to match, including quoted strings. A dependency whose manifest
 already asks for v0.2 is left alone; its sources are not converted
 by the root package's preview. Convert a dependency by running the
 preview on the dependency itself, in a scratch copy.
@@ -95,3 +127,16 @@ package importing `std.env`: the bundled prelude, the imported
 module, and `std/list.and` (whose `std.mem.alloc<T>` and
 `std.ptr.null<T>` calls convert from the checks' marks), plus
 refusals for unloaded, seed-only, and lookalike names.
+
+`stage0/tests/angle_scratch_migration.rs` converts the real
+`compiler/` package and the 13 loaded std files in a single batch
+request, writes the results only to scratch, and compares `ir` dumps
+against both the original library and its converted copy. The `src/...` and
+`std/...` arguments are request syntax: they are matched against the
+loader's recorded paths and identities, so the test reads the std
+tree through the layout in use and works after the std move in #250
+without naming the directory. The comparison drops only the offsets
+of the `@start:end` annotation that ends an IR line, so formatting
+may move a token without hiding a change to a string or a library
+name. It sees what `ir` prints: test-only code and the signatures of
+required trait methods are not in it.
