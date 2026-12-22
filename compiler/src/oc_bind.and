@@ -92,7 +92,7 @@ pub fn scoped_call(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -
     }
     const (origin, from) = match rv {
         .Call(.Graph(_), _) => result_origins(signature(g, src, callee as usize)?)?,
-        .Call(.Stand(k), _) => result_origins(cx.stands[k])?,
+        .Call(.Stand(k), _) | .Call(.Adapted(_, k), _) => result_origins(cx.stands[k])?,
         _ => return Err("oc: a scoped call of an adapted function (not yet)".to_string()),
     }
     Ok((rv, origin, from))
