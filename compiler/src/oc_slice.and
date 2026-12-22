@@ -19,7 +19,7 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Mode, Passing}
-import self.og_types.{shape}
+import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Dest, held}
 import self.oc_build.{Cx, deliver, temp, owner}
@@ -49,7 +49,8 @@ pub fn viewable(g: Globals, src: Sources, a: Access, t: Ty) -> Result[bool, Stri
 /// The shape of what a loop or an index reads the elements of: a slice
 /// is the leaf it views.
 pub fn leaf_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
-    if t is .Slice(_) {
+    // An array of views is a slot only as a fixed `const` (oc_fixlocal).
+    if t is .Slice(_) || (t is .Array(_) && scoped_kind(g, src, t)) {
         return Ok(Tree.Int(()))
     }
     shape(g, src, t)
