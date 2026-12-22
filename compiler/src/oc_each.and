@@ -144,6 +144,8 @@ enum Binding {
     /// leaf of it (oc_leaf), so every read through the item reads the
     /// source (`referenced`).
     View,
+    /// Two `ref` items (`for (k, v) in map`): `View`, and the second name.
+    Views(u32),
     /// A protocol loop's copy item beside no `ref` one (`for (id, _) in
     /// arena`): a fresh copy each iteration (`copied`).
     Copy,
@@ -305,7 +307,11 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
-    if binding is .View {
+    // The second view was bound last, so it ends first.
+    if binding is .Views(w) {
+        end_view(mut cx, w as usize)?
+    }
+    if viewing_items(binding) {
         end_view(mut cx, u)?
     }
     synth(mut cx, Op.Again(head))
@@ -327,16 +333,24 @@ fn items(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, idx: u32?, bin
         return copied(g, src, b, mut cx, u, sh, list)
     }
     if idx is Some(i) {
-        if binding is .View {
+        if viewing_items(binding) {
             copied(g, src, b, mut cx, i as usize, sh, list)?
         } else {
             element(mut cx, i as usize, next, list)?
         }
     }
-    if binding is .View {
-        item_view(mut cx, u, take sh, list)?
+    if viewing_items(binding) {
+        item_view(mut cx, u, clone_ty(sh), list)?
+    }
+    if binding is .Views(w) {
+        item_view(mut cx, w as usize, take sh, list)?
     }
     Ok(())
+}
+
+/// Whether the loop's items are views of its whole source.
+fn viewing_items(binding: Binding) -> bool {
+    binding is .View || binding is .Views(_)
 }
 
 /// A copy item `u` of this iteration: a fresh owned value of its own
@@ -385,18 +399,29 @@ fn item_view(mut cx: Cx, u: usize, take sh: Tree[()], list: Access) -> Result[()
 }
 
 /// The items of protocol loop `id` over place `p` (oc_proto): a `ref`
-/// item `view`, a copy item `part`, both or neither (`item` is the hidden
+/// item `view`, with `other` a second one, a copy item `part`, both or neither (`item` is the hidden
 /// local a pattern destructures). A source that is itself a collapsed leaf (an outer item) or an element
 /// of a list (the list's one leaf, oc_index) is one leaf.
 /// An owned source is lent shared for the whole loop, as the iterator
 /// borrows it: every item's view, and the head, read it through that loan.
-pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, item: u32, view: u32?, part: u32?, p: Place, body: Id[Block]) -> Result[(), String] {
+pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, item: u32, view: u32?, other: u32?, part: u32?, p: Place, body: Id[Block]) -> Result[(), String] {
     const (v, idx, binding) = if view is Some(r) {
-        (r, part, Binding.View)
+        const how = match other {
+            Some(w) => Binding.Views(w),
+            None => Binding.View,
+        }
+        (r, part, how)
     } else if part is Some(k) {
         (k, None, Binding.Copy)
     } else {
         (item, None, Binding.Skip)
+    }
+    // A part of a parameter passed `mut` is lent through its grant, as an
+    // owned source is: nothing may write it until the loop ends.
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !is_indexed(b, p) {
+        const (a, whole) = place_access(g, src, b, cx, p)?
+        const parts = shape(g, src, whole)?
+        return lent_items(g, src, b, mut cx, id, idx, v, take a, take parts, binding, body)
     }
     const (list, how, ty) = matched_place(g, src, b, mut cx, p, false)?
     // A list named through a `mut` parameter's grant is protected only
@@ -408,6 +433,12 @@ pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, item: 
     if !(list is .Owner(_)) {
         return iterate(g, src, b, mut cx, id, idx, v, take list, take sh, binding, body)
     }
+    lent_items(g, src, b, mut cx, id, idx, v, take list, take sh, binding, body)
+}
+
+/// Protocol loop `id` over `list` (of shape `sh`), lent shared until the
+/// loop ends.
+fn lent_items(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, take list: Access, take sh: Tree[()], binding: Binding, body: Id[Block]) -> Result[(), String] {
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Open(Region.Lent(h, Mode.Shared, take list)))?
