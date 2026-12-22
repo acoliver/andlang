@@ -8,6 +8,14 @@ output, and run the C compiler.
 Signatures are written in Andlang. `[ref]` in a return type means the result
 borrows from `self` ([own.ref.return]).
 
+## Error conversion
+
+The prelude trait `From[T]` declares `fn from(take value: T) -> Self`.
+For a conversion from E to F, implement `From[E]` for F. Result
+propagation uses the prelude trait identity even if a local item shadows
+the name. An identical error type needs no implementation or call.
+See [error propagation](../full/05-expressions.md).
+
 ## Prelude functions
 
 ```andlang

@@ -466,10 +466,10 @@ pub fn copy_ids(xs: [u32]) -> List[u32] {
 }
 
 /// The roles a library item can have (`@lang("name")`).
-const LANG_NAMES: [str; 25] = [
+const LANG_NAMES: [str; 26] = [
     "partial_eq", "eq", "partial_ord", "ord", "clone", "default", "display", "debug", "hash", "drop",
     "iterator", "iterable", "iterable_mut", "into_iterator", "index", "index_mut", "option", "result",
-    "list", "fmt_error", "cstr", "cstr_literal", "std.mem.take_out", "option.expect", "result.expect",
+    "list", "fmt_error", "cstr", "cstr_literal", "std.mem.take_out", "option.expect", "result.expect", "from",
 ]
 
 fn is_lang_name(name: str) -> bool {
