@@ -315,8 +315,8 @@ fn usage_error(message: str) -> Never {
 
 // These commands bypass parse_options. Validate the whole list before
 // opening any file, including when the option follows a writable path.
-// `fmt --to-angle` is validated by its own command, which takes exactly
-// one file and no other flag.
+// `fmt --to-angle` is validated by its own command
+// (angle_rewrite.to_angle_command).
 fn check_file_options(args: [String]) {
     var seen_version = false
     for arg in args {
