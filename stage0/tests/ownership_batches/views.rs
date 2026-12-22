@@ -334,3 +334,25 @@ fn returning_paths_with_two_views() {
         ("pr_f_two_views_reads_outer", "struct In { a: String?, b: String? }\nstruct Out { item: In, other: In, n: i64 }\nimpl Out {\n    fn get(self) -> ref In { self.item }\n    fn oth(self) -> ref In { self.other }\n}\nfn big(k: i64) -> String { \"text number {k} that is long enough for the heap\" }\nfn none() -> In { In { a: None, b: None } }\nfn mk() -> Out { Out { item: In { a: Some(big(1)), b: Some(big(2)) }, other: In { a: Some(big(3)), b: None }, n: 0 } }\nfn wipe(mut o: Out) -> usize { o.item = none(); o.other = none(); 5 }\nfn f(mut o: Out, c: bool) -> usize {\n    const v = o.get()\n    const w = o.oth()\n    if c {\n        const k = wipe(mut o)\n        return match v.a { Some(t) => { println(\"{t}\"); t.len() + k }, None => 0 }\n    }\n    match w.a { Some(t) => t.len(), None => 0 }\n}\nfn main() { var o = mk(); println(\"{f(mut o, true)}\") }\n", Illegal, "f"),
     ]);
 }
+
+/// A slice of an array literal that is the value of a branch, an arm or a
+/// block outlives the array, whose storage ends with that value
+/// ([own.drop]). Both checkers accept these when the slice is lent on
+/// unnamed, or when the elements are views themselves (#261). A slice of
+/// an array literal lent directly is legal: the array lives until the
+/// statement ends.
+#[test]
+fn slices_of_temporary_arrays_leave_a_branch() {
+    pins(&[
+        ("bt_f_issue", "fn flags(release: bool) -> List[String] {\n    var out = List[String].new()\n    for f in [\"-a\", \"-b\", \"-c\", \"-d\", \"-e\", \"-f\", \"-g\", \"-h\"] {\n        out.push(f.to_string())\n    }\n    for f in if release { [\"-O2\", \"-DONE\"][..] } else { [\"-O1\", \"-DTWO\", \"-DCOUNT\"][..] } {\n        out.push(f.to_string())\n    }\n    out\n}\n\nfn main() {\n    println(flags(false).join(\" \"))\n    println(flags(true).join(\" \"))\n}\n", IllegalUnbuiltHole, "flags"),
+        ("bt_f_branch_lent", "fn sum(xs: [usize]) -> usize {\n    var n: usize = 0\n    for x in xs { n += x }\n    n\n}\nfn f(b: bool) -> usize { sum(if b { [1, 2][..] } else { [3, 4, 5][..] }) }\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuiltHole, "f"),
+        ("bt_f_arm_lent", "fn sum(xs: [usize]) -> usize {\n    var n: usize = 0\n    for x in xs { n += x }\n    n\n}\nfn f(b: bool) -> usize {\n    sum(match b {\n        true => [1, 2][..],\n        false => [3, 4, 5][..],\n    })\n}\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuiltHole, "f"),
+        ("bt_f_block_lent", "fn sum(xs: [usize]) -> usize {\n    var n: usize = 0\n    for x in xs { n += x }\n    n\n}\nfn f(b: bool) -> usize { sum({ [1, 2, 3][..] }) }\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuiltHole, "f"),
+        ("bt_f_local_in_branch_lent", "fn sum(xs: [usize]) -> usize {\n    var n: usize = 0\n    for x in xs { n += x }\n    n\n}\nfn f(b: bool) -> usize {\n    sum(if b {\n        const a: [usize; 2] = [1, 2]\n        a[..]\n    } else { [3, 4, 5][..] })\n}\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuiltHole, "f"),
+        ("bt_f_text_named", "fn f(b: bool) -> usize {\n    const s: [str] = [\"ab\", \"cde\"][..]\n    s.len() + s[1].len()\n}\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuiltHole, "f"),
+        ("bt_f_text_branch_named", "fn f(b: bool) -> usize {\n    const s: [str] = if b { [\"ab\", \"cde\"][..] } else { [\"f\", \"gh\", \"ijk\"][..] }\n    s.len() + s[1].len()\n}\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuiltHole, "f"),
+        ("bt_f_branch_named", "fn sum(xs: [usize]) -> usize {\n    var n: usize = 0\n    for x in xs { n += x }\n    n\n}\nfn f(b: bool) -> usize {\n    const s: [usize] = if b { [1, 2][..] } else { [3, 4, 5][..] }\n    sum(s)\n}\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuilt, "f"),
+        ("bt_f_branch_looped", "fn f(b: bool) -> usize {\n    var n: usize = 0\n    for x in if b { [1, 2][..] } else { [3, 4, 5][..] } { n += x }\n    n\n}\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", IllegalUnbuilt, "f"),
+        ("bt_t_lent_directly", "fn sum(xs: [usize]) -> usize {\n    var n: usize = 0\n    for x in xs { n += x }\n    n\n}\nfn f(b: bool) -> usize { sum([1, 2, 3][..]) }\nfn main() {\n    const r = f(true) + f(false)\n    println(\"{r}\")\n}\n", Legal, "f"),
+    ]);
+}
