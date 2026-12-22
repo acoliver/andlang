@@ -20,9 +20,23 @@ pub fn clone_temp(t: TempDrop) -> TempDrop {
 fn clone_except(e: Except) -> Except {
     match e {
         .None => Except.None,
-        .Static(ps) => Except.Static(ps.clone()),
-        .Dynamic(sel, arms) => Except.Dynamic(sel.clone(), arms.clone()),
+        .Static(rules) => Except.Static(clone_rules(rules[..])),
+        .Dynamic(sel, arms) => {
+            var out = List[List[(List[u32], String?)]].new()
+            for rules in arms {
+                out.push(clone_rules(rules[..]))
+            }
+            Except.Dynamic(sel.clone(), out)
+        },
     }
+}
+
+fn clone_rules(rules: [(List[u32], String?)]) -> List[(List[u32], String?)] {
+    var out = List[(List[u32], String?)].new()
+    for r in rules {
+        out.push((r.0.clone(), clone_opt(r.1)))
+    }
+    out
 }
 
 /// Whether `p` starts with `prefix` and is longer.
@@ -314,28 +328,20 @@ impl Globals {
     pub fn em_drop_temp(mut self, src: Sources, t: TempDrop) {
         match t.except {
             .None => self.em_drop_value(src, t.val.as_str(), t.ty),
-            .Static(paths) => {
-                var rules = List[(List[u32], String?)].new()
-                for p in paths {
-                    rules.push((p.clone(), None))
-                }
+            .Static(rules) => {
                 var root = List[u32].new()
                 self.em_drop_at(src, t.val.as_str(), t.ty, mut root, rules[..])
             },
             .Dynamic(sel, arms) => {
                 var first = true
-                for (k, paths) in arms.enumerate() {
-                    if paths.is_empty() {
+                for (k, rules) in arms.enumerate() {
+                    if rules.is_empty() {
                         continue
                     }
                     const kw = if first { "if" } else { "}} else if" }
                     first = false
                     self.em_line("{kw} ({sel} == {k}) {{".as_str())
                     self.em.indent += 1
-                    var rules = List[(List[u32], String?)].new()
-                    for p in paths {
-                        rules.push((p.clone(), None))
-                    }
                     var root = List[u32].new()
                     self.em_drop_at(src, t.val.as_str(), t.ty, mut root, rules[..])
                     self.em.indent -= 1

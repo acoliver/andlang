@@ -19,6 +19,48 @@ pub struct Scrut {
     pub place: Place?
 }
 
+/// A pattern binding that owns the part at `path`. If alternatives of an
+/// or-pattern bind it to different parts, `alt` numbers this one among
+/// them, and the C variable `w<id>` holds the number of the one that
+/// matched.
+pub struct PartBind {
+    pub id: u32
+    pub path: List[u32]
+    pub alt: usize?
+}
+
+/// The C condition that both hold; no condition if either is missing.
+fn both_hold(a: String?, b: String?) -> String? {
+    if a is Some(x) && b is Some(y) {
+        return Some("{x} && {y}")
+    }
+    None
+}
+
+/// What a value whose parts `binds` took is destroyed without. A part that
+/// only some alternatives bind is destroyed if another one matched.
+pub fn except_rules(binds: [PartBind]) -> List[(List[u32], String?)] {
+    var rules = List[(List[u32], String?)].new()
+    for b in binds {
+        const cond = match b.alt {
+            Some(k) => Some("w{b.id} != {k}"),
+            None => None,
+        }
+        var at: usize? = None
+        for (j, r) in rules.enumerate() {
+            if r.0 == b.path {
+                at = Some(j)
+            }
+        }
+        if at is Some(j) {
+            rules[j].1 = both_hold(rules[j].1, cond)
+        } else {
+            rules.push((b.path.clone(), cond))
+        }
+    }
+    rules
+}
+
 impl Globals {
     /// An internal error: a match no arm matched (matches are checked to be
     /// exhaustive).
@@ -40,6 +82,7 @@ impl Globals {
                     f = self.em_pat_code(src, p, val, ty, fail)
                 }
                 self.em_bind_local(src, id, val, ty)
+                self.em_record_origin(id)
                 f
             },
             .Int(i) => self.em_pat_test("{val} == {c_pat_literal(i, ty)}", fail),
@@ -183,32 +226,84 @@ impl Globals {
     }
 
     /// The owned, needs-drop bindings of a pattern and their paths.
-    pub fn em_owned_binds(self, pat: Pat) -> List[(u32, List[u32])] {
-        var out = List[(u32, List[u32])].new()
-        for b in self.pat_binds(pat) {
-            if self.em_owned(b.0) {
-                out.push((b.0, b.1.clone()))
+    pub fn em_owned_binds(mut self, pat: Pat) -> List[PartBind] {
+        const all = self.pat_binds(pat)
+        var out = List[PartBind].new()
+        for (k, b) in all.enumerate() {
+            if !self.em_owned(b.0) {
+                continue
             }
+            var before: usize = 0
+            var several = false
+            for (j, o) in all.enumerate() {
+                if o.0 == b.0 {
+                    several = several || o.1 != b.1
+                    if j < k {
+                        before += 1
+                    }
+                }
+            }
+            if several && before == 0 {
+                self.em_declare_origin(b.0)
+            }
+            out.push(PartBind { id: b.0, path: b.1.clone(), alt: if several { Some(before) } else { None } })
         }
         out
     }
 
+    /// The variable `w<id>`, declared once, with no alternative of the
+    /// pattern emitted yet (a `defer` body is emitted at every exit).
+    fn em_declare_origin(mut self, id: u32) {
+        for k in 0..self.em.origins.len() {
+            if self.em.origins[k].0 == id {
+                self.em.origins[k].1 = 0
+                return
+            }
+        }
+        self.em.origins.push((id, 0))
+        self.em.top.push_str("    int w{id} = 0;\n")
+    }
+
+    /// Records which alternative bound `id`, if its part depends on that.
+    /// Alternatives are emitted in the order `pat_binds` lists them.
+    fn em_record_origin(mut self, id: u32) {
+        if self.em.alias_binds {
+            return
+        }
+        for k in 0..self.em.origins.len() {
+            if self.em.origins[k].0 == id {
+                const n = self.em.origins[k].1
+                self.em.origins[k].1 = n + 1
+                self.em_line("w{id} = {n};".as_str())
+                return
+            }
+        }
+    }
+
     /// After a pattern matched an owned value: the bindings own their parts.
-    pub fn em_bound(mut self, binds: [(u32, List[u32])]) {
+    pub fn em_bound(mut self, binds: [PartBind]) {
         for b in binds {
-            self.em_line("{self.em_flag(b.0)} = true;".as_str())
-            self.em_scope_add(b.0)
+            self.em_line("{self.em_flag(b.id)} = true;".as_str())
+            self.em_scope_add(b.id)
         }
     }
 
     /// After a pattern matched a place and moved parts out of it.
-    pub fn em_moved_parts(mut self, place: Place, binds: [(u32, List[u32])]) {
+    pub fn em_moved_parts(mut self, place: Place, binds: [PartBind]) {
         for b in binds {
             var part = copy_place(place)
-            for i in b.1 {
+            for i in b.path {
                 part.path.push(Proj.Field(i))
             }
-            self.em_moved(part)
+            if b.alt is Some(k) {
+                self.em_line("if (w{b.id} == {k}) {{".as_str())
+                self.em.indent += 1
+                self.em_moved(part)
+                self.em.indent -= 1
+                self.em_line("}}")
+            } else {
+                self.em_moved(part)
+            }
         }
     }
 
@@ -235,7 +330,7 @@ impl Globals {
     }
 
     /// `val is pat` as a bool temporary.
-    pub fn em_is_code(mut self, src: Sources, s: Scrut, pat: Pat, binds: [(u32, List[u32])], moves: bool) -> String {
+    pub fn em_is_code(mut self, src: Sources, s: Scrut, pat: Pat, binds: [PartBind], moves: bool) -> String {
         const t = self.em_temp()
         const fail = self.em_label()
         self.em_line("bool {t} = false;".as_str())
@@ -266,12 +361,8 @@ impl Globals {
         const owned = s.place is None || moves
         const binds = if owned { self.em_owned_binds(pat) } else { List.new() }
         if s.place is None && self.needs_drop(s.ty) {
-            var paths = List[List[u32]].new()
-            for b in binds {
-                paths.push(b.1.clone())
-            }
-            var arms = List[List[List[u32]]].new()
-            arms.push(take paths)
+            var arms = List[List[(List[u32], String?)]].new()
+            arms.push(except_rules(binds[..]))
             const t0 = self.em_temp()
             self.em_line("int {t0} = -1;".as_str())
             self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(t0.clone(), arms) })
@@ -318,13 +409,7 @@ impl Globals {
         self.em_bound(binds[..])
         match s.place {
             Some(p) => self.em_moved_parts(copy_place(p), binds[..]),
-            None => {
-                var paths = List[List[u32]].new()
-                for b in binds {
-                    paths.push(b.1.clone())
-                }
-                self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Static(paths) })
-            },
+            None => self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Static(except_rules(binds[..])) }),
         }
         Val.Unit
     }

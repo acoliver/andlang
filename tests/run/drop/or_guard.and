@@ -1,0 +1,20 @@
+// spec: own.drop, pat.bind
+// since: v0.09
+// stdout-file: or_guard.out
+// An or-pattern in a guard, and a guard that fails after one matched.
+struct T { n: i64 }
+impl Drop for T {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+fn t(n: i64) -> T { T { n } }
+enum E { A(T, T), B(T, T) }
+fn small(k: E) -> bool { k is .A(x, _) | .B(_, x) && x.n < 5 }
+fn g(take e: E, k: E) -> i64 {
+    match take e { .A(x, _) | .B(_, x) if (k is .A(z, _) | .B(_, z) && z.n < 5) => x.n, .A(_, y) | .B(y, _) => y.n + 100 }
+}
+fn main() {
+    const p = E.B(t(1), t(2))
+    const q = E.A(t(8), t(9))
+    println("{small(p)} {g(E.A(t(11), t(12)), p)}")
+    println("{small(q)} {g(E.B(t(13), t(14)), q)}")
+}

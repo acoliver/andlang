@@ -213,23 +213,18 @@ impl<'a> FnEmitter<'a> {
     pub(super) fn drop_temp(&mut self, t: &TempDrop) {
         match &t.except {
             Except::None => self.drop_value(&t.val, t.ty),
-            Except::Static(paths) => {
-                let rules: Vec<(Path, Option<String>)> = paths.iter().map(|p| (p.clone(), None)).collect();
-                self.drop_at(&t.val, t.ty, &mut Vec::new(), &rules);
-            }
+            Except::Static(rules) => self.drop_at(&t.val, t.ty, &mut Vec::new(), rules),
             Except::Dynamic(sel, arms) => {
                 let mut first = true;
-                for (k, paths) in arms.iter().enumerate() {
-                    if paths.is_empty() {
+                for (k, rules) in arms.iter().enumerate() {
+                    if rules.is_empty() {
                         continue;
                     }
                     let kw = if first { "if" } else { "} else if" };
                     first = false;
                     self.line(&format!("{} ({} == {}) {{", kw, sel, k));
                     self.indent += 1;
-                    let rules: Vec<(Path, Option<String>)> =
-                        paths.iter().map(|p| (p.clone(), None)).collect();
-                    self.drop_at(&t.val, t.ty, &mut Vec::new(), &rules);
+                    self.drop_at(&t.val, t.ty, &mut Vec::new(), rules);
                     self.indent -= 1;
                 }
                 if first {
