@@ -165,7 +165,7 @@ pub fn fixed_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     // A shared parameter's temporary has the parameter's shape: its part
     // at a path views what the parameter's part there views.
     ref x = b.exprs.get(e)
-    if x.kind is .Local(u) {
+    if x.kind is .Local(u) && fixed_param(g, src, b, cx, u as usize) is Some(_) {
         cx.param_temps.push((t, u as usize))
         return Ok(t)
     }
