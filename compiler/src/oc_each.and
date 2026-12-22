@@ -26,7 +26,7 @@ import self.og_types.{shape, text_array}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, Loop, temp, owner, stand, place_access, open_scope, close_scope, add, synth}
-import self.oc_flow.{label, contents}
+import self.oc_flow.{label, contents, full_expression}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
@@ -364,26 +364,19 @@ pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, view: 
     add(mut cx, Op.Release(h))
 }
 
-/// Consuming protocol loop `for v in take p { body }` (oc_proto): moves
-/// `p` into a hidden holder before the loop (so `p` is moved and any
-/// live borrow of `p` conflicts), then yields a fresh owned value of `v`'s
-/// shape each iteration (re-declared and retired each turn).
-pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
+/// Consuming protocol loop `for v in take e { body }` (oc_proto): moves
+/// `e` into a hidden holder before the loop, then yields a fresh owned
+/// value of `v`'s shape each iteration (re-declared and retired each
+/// turn). Where `e` is a place `p`, `p` is moved and any live borrow of it
+/// conflicts. A computed `e` is evaluated once into the holder, and its
+/// temporaries end before the loop.
+pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, p: Place?, e: Id[Expr], body: Id[Block]) -> Result[(), String] {
     const u = v as usize
     if !(b.locals[u].kind is .Const || b.locals[u].kind is .Var) {
         return Err("oc: a consuming `for` binding of this kind (not yet)".to_string())
     }
-    if is_indexed(b, p) {
-        return Err("oc: a consuming `for` over an indexed place (not yet)".to_string())
-    }
-    const (acc, ty) = place_access(g, src, b, cx, p)?
-    if !(acc is .Owner(_)) {
-        return Err("oc: a consuming `for` over a borrowed parameter".to_string())
-    }
-    const src_sh = shape(g, src, ty)?
+    const (holder, src_sh) = held_source(g, src, b, mut cx, p, e)?
     const item_sh = shape(g, src, b.locals[u].ty)?
-    const holder = temp(mut cx, clone_ty(src_sh))
-    add(mut cx, Op.Assign(Dest.Init(owner(holder)), Rv.Use(Value.Move(acc))))?
     var ps0 = List[(Passing, Tree[()])].new()
     ps0.push((Passing.ByBorrow, clone_ty(src_sh)))
     const next = stand(mut cx, Descriptor { params: ps0, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
@@ -410,6 +403,28 @@ pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v:
     close_scope(mut cx)
     synth(mut cx, Op.Label(exit))
     Ok(())
+}
+
+/// The hidden holder a consuming loop's source is moved into, and its
+/// shape: from place `p`, or from computed `e`.
+fn held_source(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place?, e: Id[Expr]) -> Result[(usize, Tree[()]), String] {
+    if p is Some(q) {
+        if is_indexed(b, q) {
+            return Err("oc: a consuming `for` over an indexed place (not yet)".to_string())
+        }
+        const (acc, ty) = place_access(g, src, b, cx, q)?
+        if !(acc is .Owner(_)) {
+            return Err("oc: a consuming `for` over a borrowed parameter".to_string())
+        }
+        const sh = shape(g, src, ty)?
+        const holder = temp(mut cx, clone_ty(sh))
+        add(mut cx, Op.Assign(Dest.Init(owner(holder)), Rv.Use(Value.Move(acc))))?
+        return Ok((holder, sh))
+    }
+    const sh = shape(g, src, b.exprs.get(e).ty)?
+    const holder = temp(mut cx, clone_ty(sh))
+    full_expression(g, src, b, mut cx, e, Dest.Init(owner(holder)))?
+    Ok((holder, sh))
 }
 
 /// A fresh scalar local `u` of this iteration, read from the source.

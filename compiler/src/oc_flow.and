@@ -497,7 +497,7 @@ pub fn condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr]) -> 
 /// enclosing region instead, a temporary that only some paths write (an
 /// operand of `&&` or `||`) tells those paths apart until that region
 /// ends, and a chain of k such operands gives up to 2^k rows.
-fn full_expression(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], take dest: Dest) -> Result[(), String] {
+pub fn full_expression(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], take dest: Dest) -> Result[(), String] {
     const open = cx.open.len()
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))

@@ -135,7 +135,9 @@ pub struct ProtocolFor {
     pub item: u32
     pub binds: Id[Expr]?
     pub body: Id[Block]
-    pub source: Place
+    /// None where a consuming loop's source is computed (the argument of
+    /// `init`), not a place.
+    pub source: Place?
     /// Whether the iterator takes ownership of `source` (`for x in take xs`).
     pub consuming: bool
 }
