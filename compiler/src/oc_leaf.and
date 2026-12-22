@@ -16,7 +16,8 @@ import self.borrow_shape.{copy_args}
 import self.oc_mir.{Value, Rv, Dest, Op, Callee, Arg, held_of}
 import self.oc_build.{Cx, add, stand, release_to, view_part, temp, owner, stmt, deliver, copied}
 import self.oc_elem.{leaf_copy}
-import self.oc_view.{touch}
+import self.oc_view.{touch, is_name, same_place}
+import self.oc_pat.{spread_parts}
 import self.oc_args.{Consumer, arguments, through_call}
 import self.oc_index.{is_indexed, indexed_prefix}
 import self.oc_match.{shared_access}
@@ -187,7 +188,8 @@ pub fn copied_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], t
 
 /// `const (a, _) = (x, y)`: each element is bound as its own `const` (or
 /// discarded), left to right, as the tuple would be built and then taken
-/// apart. No tuple value is made, so one element may be a view.
+/// apart. No tuple value is made, so elements may be views: one, or
+/// several that hold the same loans (`one_source`).
 pub fn split_tuple(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
     ref x = b.exprs.get(e)
     if !(x.kind is .Is(_, _, true)) {
@@ -206,7 +208,7 @@ pub fn split_tuple(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
     }
     // The tuple holds every element's loan until it is built: a view
     // bound early is read once more after the last element is evaluated.
-    var held: u32? = None
+    var held = List[u32].new()
     for k in 0..n {
         const y = element(b, s, k)
         const ty = b.exprs.get(y).ty
@@ -215,7 +217,7 @@ pub fn split_tuple(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
             Some(Some(u)) => {
                 stmt(g, src, b, mut cx, Stmt.Let(u, Some(y)))?
                 if loan {
-                    held = Some(u)
+                    held.push(u)
                 }
             },
             _ => {
@@ -226,7 +228,10 @@ pub fn split_tuple(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
             },
         }
     }
-    if held is Some(u) {
+    if held.len() > 1 && !one_source(cx, held[..]) {
+        return Err("oc: a tuple of views of more than one place (not yet)".to_string())
+    }
+    for u in held {
         touch(b, mut cx, u)?
     }
     Ok(true)
@@ -234,10 +239,14 @@ pub fn split_tuple(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
 
 /// The source gives every view binding all the loans the tuple holds.
 /// Several views may be split only when none holds a loan the function
-/// could conflict with: text literals and shared `str` parameters.
+/// could conflict with (text literals and shared `str` parameters), or
+/// when each is a name with a loan, all of one source (`one_source`,
+/// checked once they are bound). Parts of one parameter lent shared are
+/// left to `spread_parts`.
 fn splittable(g: Globals, src: Sources, b: Body, e: Id[Expr], s: Id[Expr], n: usize) -> bool {
     var views = 0
     var loans = 0
+    var names = 0
     for k in 0..n {
         const y = element(b, s, k)
         const ty = b.exprs.get(y).ty
@@ -251,13 +260,35 @@ fn splittable(g: Globals, src: Sources, b: Body, e: Id[Expr], s: Id[Expr], n: us
         // `let` statements (oc_var), which does not see this binding.
         match part(b, e, k) {
             None => return false,
-            Some(Some(u)) => if !(b.locals[u as usize].kind is .Const) {
-                return false
+            Some(Some(u)) => {
+                if !(b.locals[u as usize].kind is .Const) {
+                    return false
+                }
+                if is_name(b, u) {
+                    names += 1
+                }
             },
             _ => {},
         }
     }
-    views <= 1 || loans == 0
+    if views <= 1 || loans == 0 {
+        return true
+    }
+    ref x = b.exprs.get(e)
+    loans == views && names == views && x.kind is .Is(_, pat, _) && spread_parts(g, src, b, s, pat) is None
+}
+
+/// Whether names `us`, just bound, all view the same one place, so that
+/// each alone keeps borrowed all that the tuple did. Views of different
+/// parameters do not count, even lent shared: a name returned must carry
+/// every loan of the tuple (E0613).
+fn one_source(cx: Cx, us: [u32]) -> bool {
+    for u in us {
+        if cx.dynamic[u as usize] || !same_place(cx, us[0] as usize, u as usize) {
+            return false
+        }
+    }
+    true
 }
 
 /// Element `k` of the tuple pattern of `e`: `Some(Some(u))` binds `u`,

@@ -1463,5 +1463,71 @@
   },
   "patterns_gb_third_conjunct_read": {
     "source_error": "error[E0510]"
+  },
+  "views_ts_two": {
+    "interpreter_stdout": "8\n"
+  },
+  "views_ts_three": {
+    "interpreter_stdout": "11\n"
+  },
+  "views_ts_with_a_copy": {
+    "interpreter_stdout": "15\n"
+  },
+  "views_ts_compared": {
+    "interpreter_stdout": "1\n"
+  },
+  "views_ts_slices": {
+    "interpreter_stdout": "2\n"
+  },
+  "views_ts_in_a_loop": {
+    "interpreter_stdout": "24\n"
+  },
+  "views_ts_from_names": {
+    "interpreter_stdout": "8\n"
+  },
+  "views_ts_written_after": {
+    "interpreter_stdout": "11\n"
+  },
+  "views_ts_early_return": {
+    "interpreter_stdout": "8\n"
+  },
+  "views_ts_two_lists": {
+    "interpreter_stdout": "4\n"
+  },
+  "views_ts_returned_one_parameter": {
+    "interpreter_stdout": "ooo\n"
+  },
+  "views_ts_written_first_used": {
+    "source_error": "error[E0601]"
+  },
+  "views_ts_written_second_used": {
+    "source_error": "error[E0601]"
+  },
+  "views_ts_moved": {
+    "source_error": "error[E0603]"
+  },
+  "views_ts_moved_before": {
+    "source_error": "error[E0505]"
+  },
+  "views_ts_later_element_writes": {
+    "source_error": "error[E0601]"
+  },
+  "views_ts_other_list_written": {
+    "source_error": "error[E0601]"
+  },
+  "views_ts_literal_beside": {
+    "source_error": "error[E0601]"
+  },
+  "views_ts_written_in_a_loop": {
+    "source_error": "error[E0601]"
+  },
+  "views_ts_returned_beside_another": {
+    "source_error": "error[E0613]"
+  },
+  "views_ts_returned_from_names": {
+    "source_error": "error[E0613]"
+  },
+  "views_ts_returned_of_three": {
+    "source_error": "error[E0613]"
   }
 }

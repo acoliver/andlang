@@ -873,6 +873,11 @@ pub fn note(mut cx: Cx, u: usize, take o: Origin) {
     cx.origins[u].push(take o)
 }
 
+/// Whether names `u` and `w` each view one place, the same one.
+pub fn same_place(cx: Cx, u: usize, w: usize) -> bool {
+    cx.origins[u].len() == 1 && cx.origins[w].len() == 1 && cx.origins[u][0] is .Place(_) && same(cx.origins[u][0], cx.origins[w][0])
+}
+
 fn same(a: Origin, b: Origin) -> bool {
     match a {
         .Text => b is .Text,

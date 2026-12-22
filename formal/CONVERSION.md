@@ -6,6 +6,80 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `6fa8474e77497e2ca45936619e6079fd67d6b085`
+on 2026-12-22. The delta from `27e3e124` supports const tuple
+destructuring of multiple names whose single, nondynamic
+place origin is identical. Bound names read the tuple's
+loans again after the element evaluations. Shared parameter
+parts still use the existing spread-parts path; multi-origin
+and mixed static/local loan tuples remain outside this slice.
+Compiler and release-test sources are preserved verbatim.
+The merged compiler rebuilt with the preceding compiler and
+passed its self-check. No Rocq theory, Lean validator, solver
+obligation or upstream release gate changed.
+
+### One-source tuple view splitting
+
+The [focused observation runner](lean/transfer/tuple_of_views.py)
+checks upstream source admission, graph, named census, MIR
+and legal interpreter output. In the split cases it checks
+that the named watches or aliases resolve to the same
+storage, that every binding precedes all tuple completion
+touches, and that each name remains live until that touch.
+It checks alias origin resolution for existing named views,
+the end of both names before the later legal write (including
+the loop case), and both ends on the early-return edge.
+The shared receiver method returns a view of its own parameter
+part rather than the other parameter. This is an emitted-MIR
+observation, not a proof of general lowering adequacy.
+
+- Ten new legal pins produce true graphs and closed named
+  census targets. All eleven legal pins, including the
+  graphless two-list case, produce the independently
+  expected outputs in the real interpreter.
+- Ten new negative pins emit false graphs and rejected named
+  census targets; six are source-rejected with pinned errors.
+  Four source-accepted upstream `IllegalHole` cases remain
+  pending. No negative source is executed.
+- Six pins still refuse: one admitted different-source
+  `LegalPending` and five source-rejected `IllegalUnbuilt`
+  cases covering different origins, a literal beside a
+  named loan and multi-parameter returned views (E0601
+  or E0613). The exact refusal and census are recorded.
+- The preceding compiler refused 25 of the 26 new pins;
+  the shared receiver method already produced a true graph.
+  Both compilers agree on all eleven legal runtime outputs.
+  Re-observation of all 1,229 prior pins shows identical
+  source/graph digests, admission, graph verdicts and named
+  census results. The previous 20 guard-binding focused
+  observations are byte-identical including MIR digests.
+
+The [focused ledger](lean/transfer/tuple_of_views_evidence.tsv)
+records all 26 new pins with source/graph/MIR hashes,
+shape, admission, census detail, refusal and legal output.
+The [whole-source ledger](lean/transfer/pin_evidence.tsv)
+now has 1,255 pins: 955 OK, eight improved, 292 pending
+and 632 named census observations. All 515 carried
+kernel-replayed graph records remain unchanged.
+
+**Pending:** All 20 graphs in this delta need real Rocq/Lean
+kernel replay (19 newly supported and one newly enumerated
+existing graph). Four source-check holes and six graph
+refusals remain unconverted. Lean, Rocq, Z3 and Cargo are
+unavailable here. No new kernel replay, Rust suite or solver
+proof credit is claimed. No proof hole or axiom was introduced.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/tuple_of_views.py --evidence /tmp/tuple-of-views.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix views_ts_
+```
+
+The first command is observation-only. The kernel replay
+command retains unresolved status for the source and graph gaps.
+
+## Previous evidence (through 27e3e124)
+
 Upstream synchronized through `27e3e1241d30bbd06ba7f7c166782c09c74a1a27`
 on 2026-12-22. The delta from `55e8b97f` adds guard bindings
 of viewless subplaces with real and placeholder binding
