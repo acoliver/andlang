@@ -25,11 +25,11 @@ fn compiler() -> &'static Path {
 }
 
 /// Corpus roots: the fixture trees, the standard library (at the repo
-/// root after the Gate 7 move, otherwise `stage0/std`), and the
-/// compiler's own source.
+/// root after the Gate 7 move, otherwise `stage0/std`), the compiler's
+/// own source, and the tracked `tools` sources.
 fn roots(root: &Path) -> Vec<PathBuf> {
     let std = if root.join("std").is_dir() { root.join("std") } else { root.join("stage0/std") };
-    ["tests/run", "tests/check", "tests/maturity", "tests/lib", "tests/fmt", "compiler/src"]
+    ["tests/run", "tests/check", "tests/maturity", "tests/lib", "tests/fmt", "compiler/src", "tools"]
         .into_iter()
         .map(|d| root.join(d))
         .chain([std])
@@ -340,7 +340,8 @@ fn fmt_round_trips_the_corpus() {
         }
     }
     let refused = compile_fail.len() - accepted.len();
-    assert!(refused > 0 && !accepted.is_empty());
+    let (lexical, syntax) = (lex_errors.len(), refused - lex_errors.len());
+    assert!(lexical > 0 && syntax > 0 && !accepted.is_empty());
     // `accepted` carries the version each copy was formatted under, so
     // its re-format goes through the same selector.
     for v02 in [false, true] {
@@ -352,9 +353,11 @@ fn fmt_round_trips_the_corpus() {
     }
 
     eprintln!(
-        "fmt corpus: {} valid files, {} compile_fail files ({} refused, {} round-tripped)",
+        "fmt corpus: {} valid, {} compile_fail ({} lexical, {} syntax, {} refused, {} round-tripped)",
         valid.len(),
         compile_fail.len(),
+        lexical,
+        syntax,
         refused,
         accepted.len()
     );
