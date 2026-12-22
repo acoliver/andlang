@@ -10,6 +10,7 @@ import self.ir.{Expr, copy_place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.oc_build.{Cx}
+import self.check_protofact.{src_of}
 import self.oc_each.{elements, referenced, owned_elements}
 
 /// The recorded protocol loop whose block is `e`.
@@ -41,16 +42,24 @@ pub fn protocol(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Resu
         if f.binds is Some(_) {
             return Err("oc: a consuming library iterator with a destructuring pattern (not yet)".to_string())
         }
-        return owned_elements(g, src, b, mut cx, f.id, f.item, copy_place(f.source), f.body)
+        const from = match src_of(b.exprs.get(f.init).kind) {
+            Some(e) => e,
+            None => return Err("oc: a consuming library iterator without a source".to_string()),
+        }
+        return owned_elements(g, src, b, mut cx, f.id, f.item, f.source, from, f.body)
+    }
+    const source = match f.source {
+        Some(p) => copy_place(p),
+        None => return Err("oc: a library iterator over a computed value (not yet)".to_string()),
     }
     if f.binds is Some(d) {
         const (v, c) = bound(g, src, b, d)?
-        return referenced(g, src, b, mut cx, f.id, v, c, copy_place(f.source), f.body)
+        return referenced(g, src, b, mut cx, f.id, v, c, source, f.body)
     }
     if b.locals[f.item as usize].ty is .Ref(_) {
-        return referenced(g, src, b, mut cx, f.id, Some(f.item), None, copy_place(f.source), f.body)
+        return referenced(g, src, b, mut cx, f.id, Some(f.item), None, source, f.body)
     }
-    elements(g, src, b, mut cx, f.id, None, f.item, copy_place(f.source), f.body)
+    elements(g, src, b, mut cx, f.id, None, f.item, source, f.body)
 }
 
 /// Whether `e` destructures the item of a recorded protocol loop: its

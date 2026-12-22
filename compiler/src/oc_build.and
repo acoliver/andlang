@@ -22,8 +22,9 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, stored_access, ref_lead, field_path, index_path, variant_path, project, text_array, fixed_shape}
+import self.og_types.{shape, stored_access, ref_lead, field_path, index_path, variant_path, project, text_array, fixed_shape, scoped_kind}
 import self.oc_statval.{static_value}
+import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, literal_texts, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
 import self.oc_elem.{collapsed, leaf_copy}
@@ -132,6 +133,9 @@ pub struct Cx {
     pub at: List[(Id[Block], usize, Id[Expr]?)]
     /// Fixed temporaries whose every view is of a known origin (oc_fixed).
     pub text_temps: List[(usize, List[Origin])]
+    /// Fixed temporaries holding a shared parameter's value: (temporary,
+    /// parameter), oc_fixed.fixed_temp.
+    pub param_temps: List[(usize, usize)]
     /// `const` copy bindings of a part of a parameter lent shared, and that part (oc_lent).
     pub copies: List[(usize, Access)]
     /// Whether an arm's copy bindings are taken before its loan ends, and
@@ -759,6 +763,9 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     // A part of a view a call returns is tested on a copy (copied_test).
     if place_in(b, s) is None && through_call(b, s) {
         return copied_test(g, src, b, mut cx, s, ty)
+    }
+    if fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) && shape(g, src, b.exprs.get(s).ty) is Err(_) {
+        return fixed_test(g, src, b, mut cx, s, ty)
     }
     var wrapped = List[CallArg].new()
     wrapped.push(CallArg.Borrow(s))

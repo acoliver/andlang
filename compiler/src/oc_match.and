@@ -27,7 +27,7 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, project, scoped_kind, copy_parts}
-import self.oc_fixed.{fixed_view, fixed_temp}
+import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part}
 import self.oc_statval.{value_temp}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
@@ -504,6 +504,17 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
     if names(b, s) is Some(u) && !(b.locals[u as usize].kind is .Param(_)) {
         return Err("oc: a match of a text name with other than literal arms (not yet)".to_string())
     }
+    // A shared parameter whose scoped parts have no shape of their own
+    // (`[Arg]?`) is matched as a fixed value: what its views reach is
+    // held by its caller for the whole call.
+    // Its temporary owns every part, so only a value whose non-view parts
+    // are all copies may stand in it: a `String` part of a borrowed value
+    // is not the function's to move.
+    const fixed = fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) && copy_parts(g, src, b.exprs.get(s).ty)
+    if fixed && shape(g, src, b.exprs.get(s).ty) is Err(_) {
+        const t = fixed_temp(g, src, b, mut cx, s)?
+        return Ok((owner(t), Source.Owned, None))
+    }
     if !moves {
         if place_in(b, s) is Some(p) {
             if !(mode is .Existing) && p.root is .Local(u) && b.locals[u as usize].kind is .Param(.Mut) {
@@ -540,10 +551,6 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
             return Ok((a, how, None))
         }
     }
-    // Its temporary owns every part, so only a value whose non-view parts
-    // are all copies may stand in it: a `String` part of a borrowed value
-    // is not the function's to move.
-    const fixed = fixed_view(g, src, b, cx, s) && scoped_kind(g, src, b.exprs.get(s).ty) && copy_parts(g, src, b.exprs.get(s).ty)
     const t = if fixed { fixed_temp(g, src, b, mut cx, s)? } else { value_temp(g, src, b, mut cx, s)? }
     Ok((owner(t), Source.Owned, None))
 }
@@ -818,8 +825,8 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     if how is .Granted(h) {
         return granted_part(g, src, b, mut cx, u, h)
     }
-    if l.ty is .Str && l.kind is .Const && !cx.dynamic[u as usize] && text_temp(cx, part) is Some(_) {
-        return literal_part(mut cx, u as usize, take part, how)
+    if (l.ty is .Str || l.ty is .Slice(_)) && l.kind is .Const && !cx.dynamic[u as usize] && in_fixed_temp(cx, part) {
+        return named_part(mut cx, u as usize, take part, leaf(how))
     }
     if g.ir_is_copy(src, l.ty) {
         if l.kind is .Const && how is .Lent {
@@ -871,38 +878,6 @@ fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, 
         copied(mut cx, take part, take sh)
     }
     add(mut cx, Op.Assign(Dest.Init(owner(to)), rv))
-}
-
-/// The fixed temporary `part` is in, if every view of it is of a known
-/// origin (oc_fixed.fixed_temp).
-fn text_temp(cx: Cx, part: Access) -> usize? {
-    if part is .Owner(q) {
-        for k in 0..cx.text_temps.len() {
-            if cx.text_temps[k].0 == q.slot {
-                return Some(k)
-            }
-        }
-    }
-    None
-}
-
-/// A `const` name bound to a `str` part of such a temporary views text
-/// of its origins: static text, as a name of a text literal does
-/// (oc_pat.static_bound), or a frozen slice (oc_view.frozen_slice). The
-/// part is still read where it is bound, so a moved scrutinee is caught.
-fn literal_part(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
-    const k = text_temp(cx, part).unwrap()
-    var os = List[Origin].new()
-    for o in cx.text_temps[k].1 {
-        os.push(copy_origin(o))
-    }
-    const t = temp(mut cx, Tree.Int(()))
-    const rv = if leaf(how) { leaf_copy(mut cx, take part, Tree.Int(())) } else { Rv.Use(Value.Copy(part)) }
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
-    while !os.is_empty() {
-        note(mut cx, u, os.pop().unwrap())
-    }
-    Ok(())
 }
 
 fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {

@@ -123,7 +123,7 @@ fn let_init(b: Body, u: u32) -> Id[Expr]? {
 fn proto_source(b: Body, u: u32) -> Place? {
     for f in b.protocol_fors {
         if !f.consuming && (f.item == u || proto_binds_local(b, f.binds, u)) {
-            return Some(copy_place(f.source))
+            return if f.source is Some(p) { Some(copy_place(p)) } else { None }
         }
     }
     None

@@ -6,6 +6,89 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `f161ca78975de66bbd5b6516b24c9f78681ca7ff`
+on 2026-12-21. Two commits since `2a21adb4`: `b7051379` lowers
+consuming loops over computed lists, and `f161ca78` matches
+optional shared view parameters as fixed values. The upstream
+compiler and release-test sources are preserved verbatim.
+The newly merged compiler rebuilt with the preceding compiler
+and passed its own source check. No Rocq theory, Lean validator,
+solver obligation or upstream release gate changed.
+
+### Computed consuming-loop and optional shared-parameter transfer
+
+The [focused runner](lean/transfer/computed_loops_optional.py)
+uses the upstream full-program pin scanner, actual compiler
+admission, emitted graph and ownership MIR, named census verdict
+and independent interpreter-output controls.
+The [ledger](lean/transfer/computed_loops_optional_evidence.tsv)
+records source, graph and MIR digests and the observed fates.
+The compiler observations are not kernel proofs.
+
+- **Computed list sources (15 new pins):** Nine true graphs with
+  closed census targets, five false graphs with source-check
+  rejection (four E0505, one E0601), and one source-check hole with a
+  false graph. The MIR observations check an owned hidden holder
+  initialized before the loop, the test and fresh item both reading
+  it, and no reassignment of that holder through the loop back
+  edge. The nested-loop case has two distinct holders; the
+  numeric outer loop is not counted as a consuming list. The
+  guard case checks the computed loop in its separate helper.
+- **Optional shared view parameters (12 new pins):** Seven true
+  graphs with closed census targets; three false graphs (two
+  source-check rejections and one source-check hole); two graphless
+  refusals. The fixed-value pattern tests check the materialized
+  discriminant and payload read, with forwarding/reads on the
+  original shared parameter's projected path. The no-binding
+  test and rewrapping case have separate MIR checks. One refusal
+  is a legal local-slice case, the other an upstream
+  `IllegalUnbuiltHole` caller, still accepted by the source checker.
+  These refusal boundaries are not proofs.
+- All 17 new legal sources, including the graphless legal
+  pending source, produce the independently expected output
+  in the real interpreter; no illegal source is executed.
+  The previous compiler refused all 27 new whole-program graphs;
+  its legal runtime outputs agree with the new compiler.
+- The old `scoped_fx_copy_parts_wrapped` pin improves from a
+  whole-program refusal to a true graph with closed named census
+  target and actual output 12 followed by newline. The nested
+  copy and text access preserve the shared parameter path in
+  the emitted MIR. Both the new focused runner and normal pin
+  replay include this changed prior case.
+
+All 1,154 previously recorded pins were re-observed (1,153 exact,
+one graph improvement above). All 14 returned-call view-copy
+focused observations, including MIR digests, are byte-identical.
+The [whole-source ledger](lean/transfer/pin_evidence.tsv) now
+contains 1,181 cases: 893 OK, seven improved, 281 pending, with
+558 named census observations. The 521 previously kernel-replayed
+records are unchanged.
+
+**Pending:** 25 new emitted graphs and the one newly emitted
+prior graph (17 true, nine false altogether) still need real
+Rocq/Lean kernel replay. Three new illegal-source holes (two
+rejected graphs, one refusal) and one legal graphless case
+remain unconverted. Lean, Rocq, Cargo and Z3 are not available
+here; no kernel replay, Rust test-suite execution or solver
+proof credit is claimed. The earlier outstanding foreign,
+std-preview, host, package and returned-call proof retries
+are unchanged. No previous migration backlog was ported.
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/computed_loops_optional.py --evidence /tmp/loop-optional-evidence.tsv
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix loops_as_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix params_os_
+ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --case scoped_fx_copy_parts_wrapped
+```
+
+The first command is observation-only. The remaining commands
+require the proof tools; the separate pin commands intentionally
+remain nonzero for explicitly unresolved source or graph cases
+even if existing false graphs replay successfully.
+
+## Previous evidence (through 2a21adb4)
+
 Upstream synchronized through `2a21adb46ff4115bb2975e20c0c44a36e1cd9b55`
 on 2026-12-21. The sole delta from `1be1458e` is compiler lowering
 for a non-moving `if ... is` on a shared view returned by a call,
@@ -61,10 +144,6 @@ ANDC=/absolute/path/to/merged/andc sh formal/verify-conversion.sh pins --prefix 
 The first command is observation-only. The second and third require
 the proof tools; the pin runner exits nonzero for unresolved source
 or graph expectations even when a false graph replays successfully.
-
-Main advanced to `b7051379` (computed-list consuming loops) during
-this check. That newer delta is not yet merged or evaluated here;
-it is the next upstream-only maintenance batch.
 
 ## Previous evidence (through 1be1458e)
 

@@ -58,7 +58,8 @@ impl Globals {
             None => return,
         }
         const library = match src_of(self.body.exprs.get(init).kind) {
-            Some(a) => self.library_type(self.body.exprs.get(a).ty),
+            // A computed source's type may still be an inference variable.
+            Some(a) => self.library_type(self.resolve(self.body.exprs.get(a).ty)),
             None => false,
         }
         if library && self.is_std(self.fns[fact.init_fn as usize].decl.file) && self.is_std(self.fns[fact.next_fn as usize].decl.file) {
@@ -70,8 +71,8 @@ impl Globals {
         ref xi = self.body.exprs.get(init)
         const (init_fn, source) = match xi.kind {
             .Call(f, args) | .GenericCall(f, _, args) if args.len() == 1 => match args[0] {
-                .Borrow(a) if !consuming => (f, place_in(self.body, a)?),
-                .Take(a) if consuming => (f, take_place(self.body, a)?),
+                .Borrow(a) if !consuming => (f, Some(place_in(self.body, a)?)),
+                .Take(a) if consuming => (f, take_place(self.body, a)),
                 _ => return None,
             },
             _ => return None,
@@ -129,8 +130,8 @@ impl Globals {
     }
 }
 
-/// The argument the iterator call `k` borrows.
-fn src_of(k: ExprKind) -> Id[Expr]? {
+/// The argument the iterator call `k` borrows or takes.
+pub fn src_of(k: ExprKind) -> Id[Expr]? {
     match k {
         .Call(_, args) | .GenericCall(_, _, args) if args.len() == 1 => match args[0] {
             .Borrow(a) | .Take(a) => Some(a),

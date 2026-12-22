@@ -1244,5 +1244,80 @@
   },
   "patterns_ft_slice_read_after_clear": {
     "source_error": "error[E0601]"
+  },
+  "loops_as_call": {
+    "interpreter_stdout": "6\n"
+  },
+  "loops_as_unwrapped": {
+    "interpreter_stdout": "6\n"
+  },
+  "loops_as_item_pushed": {
+    "interpreter_stdout": "3\n"
+  },
+  "loops_as_copy_items": {
+    "interpreter_stdout": "4\n"
+  },
+  "loops_as_break": {
+    "interpreter_stdout": "2\n"
+  },
+  "loops_as_nested": {
+    "interpreter_stdout": "12\n"
+  },
+  "loops_as_in_outer_loop": {
+    "interpreter_stdout": "4\n"
+  },
+  "loops_as_if_source": {
+    "interpreter_stdout": "4\n"
+  },
+  "loops_as_borrowed_by_source_then_written": {
+    "interpreter_stdout": "4\n"
+  },
+  "params_os_is_then_lent": {
+    "interpreter_stdout": "4\n"
+  },
+  "params_os_match_bound": {
+    "interpreter_stdout": "12\n"
+  },
+  "params_os_is_none": {
+    "interpreter_stdout": "8\n"
+  },
+  "params_os_wrapped_again": {
+    "interpreter_stdout": "7\n"
+  },
+  "params_os_other_parameter_written": {
+    "interpreter_stdout": "2\n"
+  },
+  "params_os_part_of_the_payload": {
+    "interpreter_stdout": "4\n"
+  },
+  "params_os_text": {
+    "interpreter_stdout": "3\n"
+  },
+  "params_os_local_slice_still_refused": {
+    "interpreter_stdout": "4 0\n"
+  },
+  "loops_as_item_used_after_move": {
+    "source_error": "error[E0505]"
+  },
+  "loops_as_source_used_after": {
+    "source_error": "error[E0505]"
+  },
+  "loops_as_moved_each_turn": {
+    "source_error": "error[E0505]"
+  },
+  "loops_as_argument_moved": {
+    "source_error": "error[E0505]"
+  },
+  "params_os_use_after_move": {
+    "source_error": "error[E0505]"
+  },
+  "params_os_moved_in_the_arm": {
+    "source_error": "error[E0505]"
+  },
+  "loops_as_view_live_over_write": {
+    "source_error": "error[E0601]"
+  },
+  "scoped_fx_copy_parts_wrapped": {
+    "interpreter_stdout": "12\n"
   }
 }
