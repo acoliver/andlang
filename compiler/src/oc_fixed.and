@@ -290,14 +290,38 @@ pub fn named_part(mut cx: Cx, u: usize, take part: Access, leaf: bool) -> Result
     Ok(())
 }
 
-/// The origins fixed temporary `k` keeps for `part` of it.
+/// The origins a name of `part` of fixed temporary `k` takes. A scoped
+/// value has no origins per field ([own.origin]): a part borrows from all
+/// its value does, so it takes them all. If they are parts of one parameter
+/// or slot, what the name may leave is the same for each (nothing here can
+/// be written), and it takes those of its own part.
 fn part_origins(cx: Cx, k: usize, part: Access, mut os: List[Origin]) {
+    ref all = cx.text_temps[k].1
+    const one = one_root(all[..])
     if part is .Owner(q) {
-        for x in cx.text_temps[k].1 {
-            if path_overlap(x.0[..], q.path[..]) {
+        for x in all {
+            if !one || path_overlap(x.0[..], q.path[..]) {
                 os.push(copy_origin(x.1))
             }
         }
+    }
+}
+
+/// Whether every origin in `all` is a part of the same parameter or slot.
+fn one_root(all: [(List[Field], Origin)]) -> bool {
+    for x in all {
+        if !same_root(all[0].1, x.1) {
+            return false
+        }
+    }
+    true
+}
+
+fn same_root(a: Origin, b: Origin) -> bool {
+    match a {
+        .Param(.Via(n, _)) => b is .Param(.Via(m, _)) && n == m,
+        .Place(.Owner(p)) => b is .Place(.Owner(q)) && p.slot == q.slot,
+        _ => false,
     }
 }
 
