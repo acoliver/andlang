@@ -6,12 +6,7 @@
      "pilot/ByteIsProof.byte_is_evidence"
     ],
     [
-     "Pilot.bodyAll",
-     "Pilot.bodyExact",
-     "Pilot.clauseAll",
-     "Pilot.exactClause",
-     "Pilot.ensuresOnReturn",
-     "Pilot.determination"
+     "Pilot.Historical.byteIsEvidence"
     ]
    ]
   ],
@@ -21,7 +16,7 @@
      "pilot/BytesAtProof.bytes_at_adequate"
     ],
     [
-     "Pilot.Window.determined"
+     "Pilot.Historical.bytesAtAdequate"
     ]
    ]
   ],
@@ -31,7 +26,7 @@
      "pilot/BytesAtProof.bytes_at_body"
     ],
     [
-     "Pilot.Window.correct"
+     "Pilot.Historical.bytesAtBody"
     ]
    ]
   ],
@@ -41,7 +36,7 @@
      "pilot/BytesAtProof.bytes_at_ensures"
     ],
     [
-     "Pilot.Window.ensures"
+     "Pilot.Historical.bytesAtEnsures"
     ]
    ]
   ],
@@ -51,7 +46,7 @@
      "pilot/BytesAtProof.bytes_at_predicate"
     ],
     [
-     "Pilot.Window.predicate"
+     "Pilot.Historical.bytesAtPredicate"
     ]
    ]
   ],
@@ -61,7 +56,7 @@
      "pilot/BytesAtProof.bytes_at_rejects_requires"
     ],
     [
-     "Pilot.Window.rejects"
+     "Pilot.Historical.bytesAtRejectsRequires"
     ]
    ]
   ],
@@ -71,8 +66,7 @@
      "pilot/ByteIsProof.byte_is_body"
     ],
     [
-     "Pilot.bodyAll",
-     "Pilot.bodyExact"
+     "Pilot.Historical.byteIsBody"
     ]
    ]
   ],
@@ -82,7 +76,7 @@
      "pilot/BytesAtProof.bytes_at_predicate"
     ],
     [
-     "Pilot.Window.predicate"
+     "Pilot.Historical.bytesAtPredicate"
     ]
    ]
   ],
@@ -92,7 +86,7 @@
      "pilot/BytesAtProof.bytes_at_ensures"
     ],
     [
-     "Pilot.Window.ensures"
+     "Pilot.Historical.bytesAtEnsures"
     ]
    ]
   ],
@@ -102,7 +96,7 @@
      "pilot/BytesAtProof.bytes_at_adequate"
     ],
     [
-     "Pilot.Window.determined"
+     "Pilot.Historical.bytesAtAdequate"
     ]
    ]
   ],
@@ -112,8 +106,7 @@
      "pilot/ByteIsProof.byte_is_predicate"
     ],
     [
-     "Pilot.clauseAll",
-     "Pilot.exactClause"
+     "Pilot.Historical.byteIsPredicate"
     ]
    ]
   ],
@@ -123,7 +116,7 @@
      "pilot/ByteIsProof.byte_is_ensures"
     ],
     [
-     "Pilot.ensuresOnReturn"
+     "Pilot.Historical.byteIsEnsures"
     ]
    ]
   ],
@@ -133,7 +126,7 @@
      "pilot/ByteIsProof.byte_is_adequate"
     ],
     [
-     "Pilot.determination"
+     "Pilot.Historical.byteIsAdequate"
     ]
    ]
   ],
@@ -143,7 +136,7 @@
      "pilot/SameBytesFullProof.same_bytes_full"
     ],
     [
-     "Pilot.sameFull"
+     "Pilot.Historical.sameBytesFull"
     ]
    ]
   ],
@@ -153,7 +146,7 @@
      "pilot/SameBytesRequiresProof.same_bytes_rejects_requires"
     ],
     [
-     "Pilot.sameRejects"
+     "Pilot.Historical.sameBytesRejectsRequires"
     ]
    ]
   ],
@@ -163,7 +156,7 @@
      "pilot/SameBytesProof.same_bytes_boundary"
     ],
     [
-     "Pilot.Boundary.correct"
+     "Pilot.Historical.sameBytesBoundary"
     ]
    ]
   ],
@@ -173,7 +166,7 @@
      "pilot/BytesAtProof.bytes_at_body"
     ],
     [
-     "Pilot.Window.correct"
+     "Pilot.Historical.bytesAtBody"
     ]
    ]
   ],
@@ -183,7 +176,7 @@
      "pilot/BytesAtProof.bytes_at_rejects_requires"
     ],
     [
-     "Pilot.Window.rejects"
+     "Pilot.Historical.bytesAtRejectsRequires"
     ]
    ]
   ],
@@ -193,7 +186,7 @@
      "pilot/SameBytesProof.same_bytes_boundary"
     ],
     [
-     "Pilot.Boundary.correct"
+     "Pilot.Historical.sameBytesBoundary"
     ]
    ]
   ],
@@ -203,7 +196,7 @@
      "pilot/SameBytesFullProof.same_bytes_full"
     ],
     [
-     "Pilot.sameFull"
+     "Pilot.Historical.sameBytesFull"
     ]
    ]
   ],
@@ -213,7 +206,7 @@
      "pilot/SameBytesRequiresProof.same_bytes_rejects_requires"
     ],
     [
-     "Pilot.sameRejects"
+     "Pilot.Historical.sameBytesRejectsRequires"
     ]
    ]
   ],
@@ -882,7 +875,9 @@
     [
      "theories/Effects.abort_source"
     ],
-    []
+    [
+     "Core0.Effects.abortSource"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited Effects.all_prefixes": [
@@ -890,7 +885,9 @@
     [
      "theories/Effects.all_prefixes"
     ],
-    []
+    [
+     "Core0.Effects.allPrefixes"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited Effects.reachable_safe": [
@@ -898,7 +895,9 @@
     [
      "theories/Effects.reachable_safe"
     ],
-    []
+    [
+     "Core0.Effects.reachableSafe"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited cannot_write_returned_origin": [
@@ -2672,7 +2671,9 @@
     [
      "theories/Effects.clear_sound"
     ],
-    []
+    [
+     "Core0.Effects.clearSound"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited Lifetime.all_prefixes": [
@@ -5285,7 +5286,9 @@
     [
      "theories/IndexSoundness.index_guarantees"
     ],
-    []
+    [
+     "Core2.IndexSoundness.indexGuarantees"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited Live.erased_last": [
@@ -5293,7 +5296,9 @@
     [
      "theories/Live.erased_last"
     ],
-    []
+    [
+     "Live.erasedLast"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited Live.mask_exact": [
@@ -5301,7 +5306,9 @@
     [
      "theories/Live.mask_exact"
     ],
-    []
+    [
+     "Live.maskExact"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited cannot_delegate_writer": [
@@ -5982,7 +5989,9 @@
     [
      "theories/OriginOrder.Cases.no_common_state"
     ],
-    []
+    [
+     "OriginOrder.Cases.noCommonState"
+    ]
    ]
   ],
   "theories/OriginOrderAssumptions.v audited compressed": [
@@ -5990,7 +5999,9 @@
     [
      "theories/OriginOrder.compressed"
     ],
-    []
+    [
+     "OriginOrder.compressed"
+    ]
    ]
   ],
   "theories/OriginOrderAssumptions.v audited monotone": [
@@ -5998,7 +6009,9 @@
     [
      "theories/OriginOrder.monotone"
     ],
-    []
+    [
+     "OriginOrder.monotone"
+    ]
    ]
   ],
   "theories/OriginOrderAssumptions.v audited reflexive": [
@@ -6006,7 +6019,9 @@
     [
      "theories/OriginOrder.reflexive"
     ],
-    []
+    [
+     "OriginOrder.reflexive"
+    ]
    ]
   ],
   "theories/OriginOrderAssumptions.v audited transitive": [
@@ -6014,7 +6029,9 @@
     [
      "theories/OriginOrder.transitive"
     ],
-    []
+    [
+     "OriginOrder.transitive"
+    ]
    ]
   ],
   "theories/OriginsAssumptions.v audited invalidation_exact": [
@@ -6090,7 +6107,9 @@
     [
      "theories/Panics.abort_safety"
     ],
-    []
+    [
+     "Core0.Panics.abortSafety"
+    ]
    ]
   ],
   "theories/PanicsAssumptions.v audited panic_exact": [
@@ -6098,7 +6117,9 @@
     [
      "theories/Panics.panic_exact"
     ],
-    []
+    [
+     "Core0.Panics.panicExact"
+    ]
    ]
   ],
   "theories/PatternLoweringAssumptions.v audited agrees": [
@@ -7933,6 +7954,1242 @@
   ]
  },
  "correspondence": {
+  "pilot/ByteIsCore.byte_is": [
+   "Pilot.Historical.byteIs",
+   "d783f876b52c72d1d39d3a6cc34dc1d76341783a30d7bac95bf3c0bdd9154ae3"
+  ],
+  "pilot/ByteIsCore.byte_is_ensures_0": [
+   "Pilot.Historical.byteClause",
+   "0e08ec90d4e845b783a123b8b7b2bfa480d16254fea264daf178724e80f38f43"
+  ],
+  "pilot/ByteIsCore.u0_lexer_Lexer_byte_is_body": [
+   "Pilot.Historical.byteBodyGoal",
+   "877dafd12dd4657940d98f6d8d798c7e3f7839b1e38e88b08265302ad5aa638a"
+  ],
+  "pilot/ByteIsCore.u0_lexer_Lexer_byte_is_ensures_0": [
+   "Pilot.Historical.bytePredicateGoal",
+   "72804ece8de015f32ceaea145fe085e7a41c0941e1515f166952784c5917bfaf"
+  ],
+  "pilot/ByteIsCore.u0_lexer_Lexer_byte_is_ensures_0_determined": [
+   "Pilot.Historical.byteAdequacyGoal",
+   "2949b56c0f05ac372d0a4d23129d89da10657764593e3b6132f7e361e39a8e97"
+  ],
+  "pilot/ByteIsCore.u0_lexer_Lexer_byte_is_ensures_0_on_return": [
+   "Pilot.Historical.byteEnsuresGoal",
+   "40d54f1156d2f5bb2c783b7639990abc448c94d31879cc6002749cd91785bbd5"
+  ],
+  "pilot/ByteIsProof.byte_is_adequate": [
+   "Pilot.Historical.byteIsAdequate",
+   "f7e54ceeef130e52c8fd39d9d17c56b4f95d4ab1d266e3c4874e506fc7acf03b"
+  ],
+  "pilot/ByteIsProof.byte_is_body": [
+   "Pilot.Historical.byteIsBody",
+   "2e416415f4b81173de1fdc79ad2be70790feb6fe4b8e07c412f685551118749a"
+  ],
+  "pilot/ByteIsProof.byte_is_ensures": [
+   "Pilot.Historical.byteIsEnsures",
+   "655b65bdc7784d769399e0cbc0e8e118a7c91230f71b006795922807ea848422"
+  ],
+  "pilot/ByteIsProof.byte_is_evidence": [
+   "Pilot.Historical.byteIsEvidence",
+   "1204d73acb7f5f2db097fa2ec574bd120fecb43f3157e84ce8d041fcf85d07c6"
+  ],
+  "pilot/ByteIsProof.byte_is_predicate": [
+   "Pilot.Historical.byteIsPredicate",
+   "63d5d1eb2f0ce6b973c3ce017d815dd067e1c048b84a0afb27ee16ac03e590c8"
+  ],
+  "pilot/BytesAtCore.bytes_at": [
+   "Pilot.Historical.bytesAt",
+   "60285b7ab379e89f199c1cf5b01aa78d78022312f6206a83ba0a43cf33e37980"
+  ],
+  "pilot/BytesAtCore.bytes_at_ensures_0": [
+   "Pilot.Historical.bytesClause",
+   "2f30082580403f1ff62a3f36ea7475cf22b77e7d3b5cef72e2041c03a10a8241"
+  ],
+  "pilot/BytesAtCore.u0_lexer_Lexer_bytes_at_body": [
+   "Pilot.Historical.bytesBodyGoal",
+   "87d6f9124a5f5321b1316fbc11bf8a9b193efd3051db28791876724a9074698c"
+  ],
+  "pilot/BytesAtCore.u0_lexer_Lexer_bytes_at_ensures_0": [
+   "Pilot.Historical.bytesPredicateGoal",
+   "0bd28ceea150e09feaa5a31c4401a7eb53d8f329059555ee1fa95245c97b2127"
+  ],
+  "pilot/BytesAtCore.u0_lexer_Lexer_bytes_at_ensures_0_determined": [
+   "Pilot.Historical.bytesAdequacyGoal",
+   "6aa16e40cfc3d109d9890373435edc3ba7ed7697f1aedbdddbbe406e7dfbbabf"
+  ],
+  "pilot/BytesAtCore.u0_lexer_Lexer_bytes_at_ensures_0_on_return": [
+   "Pilot.Historical.bytesEnsuresGoal",
+   "27399fc474f5f7f1a772d0dbbe55ecb51561493ab6e89d0366c1c7ac613fe35d"
+  ],
+  "pilot/BytesAtCore.u0_lexer_Lexer_bytes_at_requires_0_rejects": [
+   "Pilot.Historical.bytesRejectGoal",
+   "2e070c7ccec3804a85cb14bcd1986a64643f1a2258049a626d92e0a64d301e97"
+  ],
+  "pilot/BytesAtProof.arguments_at": [
+   "Pilot.Historical.argumentsAt",
+   "55535d80aba74877f8ab09927e7fc062a64810ea1636fbc6b95ccd13e28001bc"
+  ],
+  "pilot/BytesAtProof.at_block": [
+   "Pilot.Historical.atBlock",
+   "4a4c3818985bf3dbd17236dd0dd2b4c11ee9c990c869ab1c9753c3f9a5c9fd44"
+  ],
+  "pilot/BytesAtProof.binding_controls": [
+   "Pilot.Historical.bindingControls",
+   "63538b86041aae1c608a089fb4bf4dc0d5a5ad7dadf3d1149e79e9580b56e6a8"
+  ],
+  "pilot/BytesAtProof.body_pc": [
+   "Pilot.Historical.bodyPc",
+   "d4fff7f8b440664ad6cd498bd6c1283632216914c48c53b66245e5e404aabf4a"
+  ],
+  "pilot/BytesAtProof.bytes_at_adequate": [
+   "Pilot.Historical.bytesAtAdequate",
+   "cfbcbe528e7275afba1c9f72614eeeec2d72b87b69d1b0549d25e3f410a8b863"
+  ],
+  "pilot/BytesAtProof.bytes_at_body": [
+   "Pilot.Historical.bytesAtBody",
+   "fda3c2c7c4d7fb48e45da6ee31fb8f1a23cd81621c4303b95eb5950c219e14dd"
+  ],
+  "pilot/BytesAtProof.bytes_at_body_steps": [
+   "Pilot.Historical.bytesAtBodySteps",
+   "9d9e861b8b68f8c5b07c7c6ef4e609a7fadc2c209e98d96a898aef15563d6211"
+  ],
+  "pilot/BytesAtProof.bytes_at_ensures": [
+   "Pilot.Historical.bytesAtEnsures",
+   "68611faabe1ea1b034d842c219237e080b6cf66cb8251f175a9613be8cbdc28a"
+  ],
+  "pilot/BytesAtProof.bytes_at_init": [
+   "Pilot.Historical.bytesAtInit",
+   "a4f719bc81b55dcb885e67941ec8233ea2ece5e2494b4e24606bf6dfca5bf14a"
+  ],
+  "pilot/BytesAtProof.bytes_at_loop": [
+   "Pilot.Historical.bytesAtLoop",
+   "f3b659a152f4f9898a71abe1b86e902c8871db92397b9d4cd253acf724971e6d"
+  ],
+  "pilot/BytesAtProof.bytes_at_predicate": [
+   "Pilot.Historical.bytesAtPredicate",
+   "1d934dce3ac0e02316664884c05ecb17b112418b12e124feaae3cf2c49b4c828"
+  ],
+  "pilot/BytesAtProof.bytes_at_predicate_steps": [
+   "Pilot.Historical.bytesAtPredicateSteps",
+   "f095fe179a42ed3fe9a22e18ba833d61b3c0a1f6884c0870e1ab9bf96df323ba"
+  ],
+  "pilot/BytesAtProof.bytes_at_rejects_requires": [
+   "Pilot.Historical.bytesAtRejectsRequires",
+   "494d77b2c6f399cf4a88bf6d0e72bd18a9fff8f6ee6d978ff02c9017f7222988"
+  ],
+  "pilot/BytesAtProof.bytes_at_return": [
+   "Pilot.Historical.bytesAtReturn",
+   "20721e78ef98636232076a792bf4750d06802828a61e45e2244d36151e67e2a7"
+  ],
+  "pilot/BytesAtProof.candidates": [
+   "Pilot.Historical.candidates",
+   "70590ea1edd4e4e3d8bae5bc79f6217e14cefcd3e26c3b7eb997c6139d0481c5"
+  ],
+  "pilot/BytesAtProof.completes": [
+   "Pilot.Historical.completes",
+   "df63222dc67367aed6fd2246983ee017c247d111d155a9f0bc9519c593a8c42b"
+  ],
+  "pilot/BytesAtProof.completes_weaken": [
+   "Pilot.Historical.completesWeaken",
+   "a3700d1651caf219624fca06a718d4755ffb2af92bb5b40ca034734742e6517f"
+  ],
+  "pilot/BytesAtProof.entry_arithmetic": [
+   "Pilot.Historical.entryArithmetic",
+   "cc9c8ea2a9ff1c864b5cee7c8924a4beea541fc0b4aacee9abedbc448f38660c"
+  ],
+  "pilot/BytesAtProof.index_slot": [
+   "Pilot.Historical.indexSlot",
+   "8a8d8233e70acfd4b2a5e1491ac072a4915be3963a6dfb05acaa96dffbf597f1"
+  ],
+  "pilot/BytesAtProof.init_pc": [
+   "Pilot.Historical.initPc",
+   "b09791195e27ced15cc55cfff100c39b54cebfff0d47de2ace8f33913c98162a"
+  ],
+  "pilot/BytesAtProof.limit_slot": [
+   "Pilot.Historical.limitSlot",
+   "167159a70f29c9d6c5949c220c603259e9759ea4c5ee2b04bebcf64973128d1d"
+  ],
+  "pilot/BytesAtProof.linked_step": [
+   "Pilot.Historical.linkedStep",
+   "7edb9ddb7d1226883ed9971753c6870a69e300c5c70d66e4c98f823618dbb4c8"
+  ],
+  "pilot/BytesAtProof.linked_timeout": [
+   "Pilot.Historical.linkedTimeout",
+   "4bc0baa78a5c38d4a086b982739a8669f91525fa89a58541ce73d516919c4af6"
+  ],
+  "pilot/BytesAtProof.loop_binding": [
+   "Pilot.Historical.loopBinding",
+   "c2f55a99b59635e16df3b6f23633d4729ff09a1b43e9c82880f4b7e2cf9c4210"
+  ],
+  "pilot/BytesAtProof.loop_invariant": [
+   "Pilot.Historical.loopInvariant",
+   "aff7711e1e735558566c9ae63b1b3a15ff2766504d92e84d14548da4a4877d95"
+  ],
+  "pilot/BytesAtProof.loop_sites": [
+   "Pilot.Historical.loopSites",
+   "d66ad3d0acc8ef75224cd6de1df4ba2b27cd92d1ea56387aecaee15ee0751d0d"
+  ],
+  "pilot/BytesAtProof.max_facts": [
+   "Pilot.Historical.maxFacts",
+   "7f3d98d87c65f2fc1ae663374d84dbe58c44f60772ba88a1c68d1f1e29865c9a"
+  ],
+  "pilot/BytesAtProof.max_fit": [
+   "Pilot.Historical.maxFit",
+   "e12b147e705316bb4c9b3b876a390185f57ddbf6b05bd90dedf527409ac159c6"
+  ],
+  "pilot/BytesAtProof.offset_slot": [
+   "Pilot.Historical.offsetSlot",
+   "d8d0443ddf619d0b014f2b508d9ecee640cf46bd05f7f025b60b9ed56ba4c9f4"
+  ],
+  "pilot/BytesAtProof.pattern_slot": [
+   "Pilot.Historical.patternSlot",
+   "5a64db1533facadf48696f734dcdbc09237646e5d942cd0ae5ad04a14c26b019"
+  ],
+  "pilot/BytesAtProof.pred_block": [
+   "Pilot.Historical.predBlock",
+   "db4348a58ff7b6cdb546d72b1254aa207ec53c1521f79b2b48a52bfb44d2d124"
+  ],
+  "pilot/BytesAtProof.predicate_step": [
+   "Pilot.Historical.predicateStep",
+   "7982ad5bd982f08c303a6197972fa338a654c6259229ecb9afbfeaf0af02cd11"
+  ],
+  "pilot/BytesAtProof.predicate_timeout": [
+   "Pilot.Historical.predicateTimeout",
+   "58cb5a9bdc7dcd2c47d137bd205749208243788099409730b9e3a17288219033"
+  ],
+  "pilot/BytesAtProof.receiver_frame": [
+   "Pilot.Historical.receiverFrame",
+   "1d7485d7363a84ff8d9d338f9fe21b6daacd27e80675c47a8d6039bee8cc1317"
+  ],
+  "pilot/BytesAtProof.receiver_slot": [
+   "Pilot.Historical.receiverSlot",
+   "af09bc91be51aa3316b216be0e845fd76602e7f6eddeeb0e07e1b4b36b6c55dc"
+  ],
+  "pilot/BytesAtProof.result_slot": [
+   "Pilot.Historical.resultSlot",
+   "9732ad6a6e7075f592200db03b494e82edf9f3d9f6bf519d93c3cf5c18718093"
+  ],
+  "pilot/BytesAtProof.return_binding": [
+   "Pilot.Historical.returnBinding",
+   "9057519a23e3a320a37e9cc5761dbaf05904ed2bedb33deed7939b0cde5077fc"
+  ],
+  "pilot/BytesAtProof.return_pc": [
+   "Pilot.Historical.returnPc",
+   "432a8c2f206322019066b11f2563346db35727688e5320c4a2ff14f2787573bc"
+  ],
+  "pilot/BytesAtProof.return_site": [
+   "Pilot.Historical.returnSite",
+   "8d55e45e6766eed68256e04a8fa354a182abd91775b5e0e7a18f6a6d15dc6c7c"
+  ],
+  "pilot/BytesAtProof.unique_binding": [
+   "Pilot.Historical.uniqueBinding",
+   "43e8a0f9aabc462d76679317db7949e56cf6ff681486b13a94946322c4b1aa52"
+  ],
+  "pilot/BytesAtProof.window_bit_suffix": [
+   "Pilot.Historical.windowBitSuffix",
+   "188729c74a965c84ff764a6b3949bf99b7f2d531c6e12b49d06461fccd150951"
+  ],
+  "pilot/BytesAtProof.window_bit_true": [
+   "Pilot.Historical.windowBitTrue",
+   "84f7f265e39a4626e1129912a1516a541183b1207d81970a17292d617576636b"
+  ],
+  "pilot/BytesAtSpec.bytes_at_correct": [
+   "Pilot.Historical.bytesAtCorrect",
+   "d0967050b5d5f7938e8783bfe653e5cf0952cddf1971c0a42129080d64a15109"
+  ],
+  "pilot/BytesAtSpec.bytes_at_determined": [
+   "Pilot.Historical.bytesAtDetermined",
+   "7c5bccfd1f535ad0b43f962132b542e8695350199e43b8e42367262eeae04344"
+  ],
+  "pilot/BytesAtSpec.bytes_at_ensures_on_return": [
+   "Pilot.Historical.bytesAtEnsuresOnReturn",
+   "c008109e02c9f3be5ae5308176b6ccaa22c0193a176f0539b0d6a8c59b8c0ecb"
+  ],
+  "pilot/BytesAtSpec.bytes_at_fuel": [
+   "Pilot.Window.cost",
+   "86607918ac26ecc76debfa1fd21b73db83d0a83e1eb4291c1ffc4b8a8855a849"
+  ],
+  "pilot/BytesAtSpec.bytes_at_predicate_exact": [
+   "Pilot.Historical.bytesAtPredicateExact",
+   "0d27f88a190a0048968eececc716a398f5851e3dd5be2eec138488365fd3dfeb"
+  ],
+  "pilot/BytesAtSpec.bytes_at_predicate_fuel": [
+   "Pilot.Window.budget",
+   "dfa23d2250e652cdc791201c6557103e307a8ae4fc9752e015da6621552d9a23"
+  ],
+  "pilot/BytesAtSpec.bytes_at_predicate_run": [
+   "Pilot.bytes_at_predicate_run",
+   "3e11622597bfce9e087ad9a77acada81d92638212fdcdcbb175b4c340d2f8e10"
+  ],
+  "pilot/BytesAtSpec.bytes_at_requires": [
+   "Pilot.Historical.bytesAtRequires",
+   "da66c752a5be7da0600eaf27fb7e8b7c4ed908c18d7c25749aa4b0e96b12ce16"
+  ],
+  "pilot/BytesAtSpec.bytes_at_requires_rejects": [
+   "Pilot.Historical.bytesAtRequiresRejects",
+   "f7356a4209e3d0c7e21c62b889ef2849d125735994105d056d2839a0ae9f8dde"
+  ],
+  "pilot/BytesAtSpec.bytes_at_run": [
+   "Pilot.bytes_at_run",
+   "e0df57c9752c76739da5250943f99ef7ea6897db951eb679bd2ba9fa314e91d8"
+  ],
+  "pilot/BytesAtSpec.bytes_at_wf": [
+   "Pilot.Historical.bytesAtWf",
+   "64880cbe1034a0550fc30d9713e6c2cbf5288640bb7ed6aa105c0589bbdecd78"
+  ],
+  "pilot/BytesAtSpec.usize_max": [
+   "Pilot.Historical.usizeMax",
+   "21f82b4c0f56c9b75370fecd68681a372df1c2f59ad9ffed82246c18fdc0a13d"
+  ],
+  "pilot/BytesAtSpec.window": [
+   "Pilot.Historical.window",
+   "e1150b08d7fb0e373117280a1d877096cb5453e3e069d418f5b3ada186962e16"
+  ],
+  "pilot/BytesAtSpec.window_bit": [
+   "Pilot.Window.bitAt",
+   "c5db8aaf6d3fccf9f2caec7790e1def74673b341e01f005bebe3bb427ec4ed78"
+  ],
+  "pilot/Fragment.bank": [
+   "Pilot.Bank",
+   "53eeab1989ef791049f72051faafdb90e21482ba219ba3dba3084eccebf93230"
+  ],
+  "pilot/Fragment.bind": [
+   "Pilot.bindArgs",
+   "fb3b1dd0a98d69a3900487a670f9d3b76b974c6e40e4e2e89c005868338fee4b"
+  ],
+  "pilot/Fragment.block": [
+   "Pilot.Historical.SourceBlock",
+   "f236bd00b7ae6e83107fdf427e13c002252443939fcda18f50408de6b68141da"
+  ],
+  "pilot/Fragment.body_correct": [
+   "Pilot.Historical.bodyCorrect",
+   "9304c68c61d63ec161c9c21787181df6188d13edce5fd9d09239f2dd77d947e9"
+  ],
+  "pilot/Fragment.body_run": [
+   "Pilot.body_run",
+   "2267e3c3aa8f375eb59e7bc3054f3b1fcb7043f91424bdda969c1f5944edf371"
+  ],
+  "pilot/Fragment.byte_match": [
+   "Pilot.matchesByte",
+   "f5e4149040b798ecc814271c16911d12e7878fe3504f9369910fd62adefc8c77"
+  ],
+  "pilot/Fragment.checked_add": [
+   "Pilot.Historical.checkedAdd",
+   "4f00450156b49f74685d3c01cdfb18a91034e047f8cc4d02e109e2942a880fce"
+  ],
+  "pilot/Fragment.checked_sub": [
+   "Pilot.Historical.checkedSub",
+   "e624c60e096645010f1ba8de22fa62c74fd059245a360ef9feb45cb955a7423d"
+  ],
+  "pilot/Fragment.code": [
+   "Pilot.Code",
+   "9d4add5206c0541a4c4aced182f4bb2478a025284d80f964188a2a3e95b01b5e"
+  ],
+  "pilot/Fragment.empty": [
+   "Pilot.emptyBank",
+   "15d402da0df718be1290b5ebfec51a5663a85513032a03f0a4ef34dc0150445e"
+  ],
+  "pilot/Fragment.ensures_on_return": [
+   "Pilot.Historical.ensuresOnReturn",
+   "083705d3a84e0f3d8bb22ce3dd183756eb6dfefc4c87d0fb2a92b03e58258f4c"
+  ],
+  "pilot/Fragment.eq_value": [
+   "Pilot.eqValue",
+   "228c13b1d57a38dfa31ff8ec06799ad44c4e8a36cb6284e7b89fb982cc56fd74"
+  ],
+  "pilot/Fragment.exec": [
+   "Pilot.exec",
+   "ef648cd035c91ac379489f20bdc3cbec876edea6aa77235c6dcd4bf8be535689"
+  ],
+  "pilot/Fragment.fits_usize": [
+   "Pilot.Historical.fitsUsize",
+   "f136e947dcb02a1e8a68be1dd971db67f44dc51b14023766b265e959272b6c36"
+  ],
+  "pilot/Fragment.int_lt": [
+   "Pilot.Historical.intLt",
+   "28f942c261f6d852220b694496106fd10793f36087613c15d98ea5d2db251419"
+  ],
+  "pilot/Fragment.invalid": [
+   "Pilot.Historical.invalidCore",
+   "0e5bb15c6fe09000e00723dfa70764a20d8b8890d191a2877c93197d255bd5ff"
+  ],
+  "pilot/Fragment.op": [
+   "Pilot.Op",
+   "ad7eff10f26d07f3612e8fab2aff11de7367a92fea2e50753d23af9f003441d8"
+  ],
+  "pilot/Fragment.outcome": [
+   "Pilot.Historical.SourceOutcome",
+   "5050c79b741b3a6ff8e2f4201bf4ad900a79a752096068237b2413a94d26425e"
+  ],
+  "pilot/Fragment.predicate_determined": [
+   "Pilot.Historical.predicateDetermined",
+   "fe7b0a1fb91c91b7b21a1686aa0a59ee62a52c1c29f3331ba0cbdb24a4dc0e4c"
+  ],
+  "pilot/Fragment.predicate_exact": [
+   "Pilot.Historical.predicateExact",
+   "e01edf5dc9d8e71ee3dde2d0f25277720aa83d78ae4ff53cd93b471ca271856c"
+  ],
+  "pilot/Fragment.predicate_run": [
+   "Pilot.predicate_run",
+   "3f27eca1d657878302b5cffbfb669154a6963c7f1bb9063647c9e088bf2fe252"
+  ],
+  "pilot/Fragment.put": [
+   "Pilot.put",
+   "ef98072c5e164dbf1f1b80da3c9e51af49f602b8289348694a57e5e87a763096"
+  ],
+  "pilot/Fragment.run": [
+   "Pilot.Historical.run",
+   "71f4b0dcba6edef14c7fcf8f86079efe3921c76ab38dfe12c5db057c30ff16ae"
+  ],
+  "pilot/Fragment.run_block": [
+   "Pilot.runBlock",
+   "dd596200f5b95dedc9441911d91eaa77841b24ae4d6a112fb7a9312ce7a6c3b9"
+  ],
+  "pilot/Fragment.run_linked": [
+   "Pilot.Historical.runLinked",
+   "c773adca65c5951031c675b88e2ad891dba843d6a0885c602a614db5f2f8c07f"
+  ],
+  "pilot/Fragment.run_recursive": [
+   "Pilot.Historical.runRecursive",
+   "6ebe793f94ff3a3d7e983b2c043f890f830598c5e4fe8844023071a4699b2dd2"
+  ],
+  "pilot/Fragment.start": [
+   "Pilot.init",
+   "07fe462e649cfd9508cfed0b610cad7db56d723cd0e459c53e092b23569f02a5"
+  ],
+  "pilot/Fragment.step_block": [
+   "Pilot.Historical.stepBlock",
+   "c2a7c0c02e90c7c01a309e4a01bd31501cf5957b2bf08a8918039fa3218d210a"
+  ],
+  "pilot/Fragment.stop": [
+   "Pilot.Historical.Stop",
+   "104f91abab3b567f9e6d81a12f46cd71475beab2387c25811c8b914a5b966391"
+  ],
+  "pilot/Fragment.term": [
+   "Pilot.Term",
+   "f955a03b9f7f243a55384eb15f5ab08bc0c7d06cd7258a324ee1dcc6084f34b3"
+  ],
+  "pilot/Fragment.usize64": [
+   "Pilot.Historical.usize64",
+   "c80fc944c3768b8a9e0d9aead5159163d3da7e6ff7d483882e69b693b4f2eddd"
+  ],
+  "pilot/Fragment.usize_limit": [
+   "Pilot.limit",
+   "fc4045d44e7e0e08b9944be271eca07787631f44209bd2b2b3693b833c213971"
+  ],
+  "pilot/Fragment.value": [
+   "Pilot.Value",
+   "4e274f3e1bee08786ddf49d7309782947791486fb1c80bd37c87a857ef754c72"
+  ],
+  "pilot/Fragment.well_formed": [
+   "Pilot.Historical.wellFormed",
+   "9c00a8feaefde8db339ef9ec33ed20f6b4f1e6e2dab7f83482adaa17f63f5c9c"
+  ],
+  "pilot/ObservedCalls.byte_is_false_0_actual": [
+   "Pilot.Historical.byte_is_false_0_actual",
+   "c63f03d32cae03a2a4431adec44bbc14de113cd2ad9fe56df53e02143b360954"
+  ],
+  "pilot/ObservedCalls.byte_is_false_0_alternative": [
+   "Pilot.Historical.byte_is_false_0_alternative",
+   "dcea8e084194cff1768953947edbfd227aadb2c15e3b4de25830071a4f4eebf4"
+  ],
+  "pilot/ObservedCalls.byte_is_false_0_body": [
+   "Pilot.Historical.byte_is_false_0_body",
+   "36819f4e009554a79dda2d55b4afeaed228d10d39f014a054810d863f1f5f581"
+  ],
+  "pilot/ObservedCalls.byte_is_false_1_actual": [
+   "Pilot.Historical.byte_is_false_1_actual",
+   "4e6b58a1a6be357e18a205620ab22dcd6ff2844df4de8b2d982d0b51dff33551"
+  ],
+  "pilot/ObservedCalls.byte_is_false_1_alternative": [
+   "Pilot.Historical.byte_is_false_1_alternative",
+   "efa68727ed27cc6e3b746057e0e900bfc4c7418542618c39b778b8909eb2a379"
+  ],
+  "pilot/ObservedCalls.byte_is_false_1_body": [
+   "Pilot.Historical.byte_is_false_1_body",
+   "72ee85e854b520a175b17c7bdc9615bbbaf14aac816b22427a878adf3b5c3c5b"
+  ],
+  "pilot/ObservedCalls.byte_is_false_2_actual": [
+   "Pilot.Historical.byte_is_false_2_actual",
+   "48ccc862fc376d4f6b932f5de41f8448224e70bc3de6afa70e4461ec48372196"
+  ],
+  "pilot/ObservedCalls.byte_is_false_2_alternative": [
+   "Pilot.Historical.byte_is_false_2_alternative",
+   "653886609f81a991eb3b28a3fc3167772090bea2a8c86a832368a31729833c3b"
+  ],
+  "pilot/ObservedCalls.byte_is_false_2_body": [
+   "Pilot.Historical.byte_is_false_2_body",
+   "b73165387e61378b9b2ed3b67b8cec81b0be2f3e965c6278dcf117f6c601bcfc"
+  ],
+  "pilot/ObservedCalls.byte_is_false_3_actual": [
+   "Pilot.Historical.byte_is_false_3_actual",
+   "152f6237e49d3ac1e78368498dbe5799ae930b0e535e89df3215826635d16408"
+  ],
+  "pilot/ObservedCalls.byte_is_false_3_alternative": [
+   "Pilot.Historical.byte_is_false_3_alternative",
+   "eb21acd42babef829c595c9a4b82bf98e412c175e6adcc6d07fb4612dd775ab7"
+  ],
+  "pilot/ObservedCalls.byte_is_false_3_body": [
+   "Pilot.Historical.byte_is_false_3_body",
+   "b34dcc1295cd82e2049e04b9219ca441c7757d8265307507021cc85718334fa9"
+  ],
+  "pilot/ObservedCalls.byte_is_false_4_actual": [
+   "Pilot.Historical.byte_is_false_4_actual",
+   "a8f68bafb45d1fee3522e9defd0050d453af8db06b41acb2f00572903def2ee4"
+  ],
+  "pilot/ObservedCalls.byte_is_false_4_alternative": [
+   "Pilot.Historical.byte_is_false_4_alternative",
+   "eb5e6452b0177aa86e672a8d0393e74ab813e90d0e23114b72219f737db4bb58"
+  ],
+  "pilot/ObservedCalls.byte_is_false_4_body": [
+   "Pilot.Historical.byte_is_false_4_body",
+   "b2d74b052f0f56890f4b97af6ba05d1ef24f393836e7d4d55a92ed55e2cb8c59"
+  ],
+  "pilot/ObservedCalls.byte_is_false_entries": [
+   "Pilot.Historical.byte_is_false_entries",
+   "197b3f30be53ed7c5c35685521464380ba8235ce29db03c1e2983455cf9d7b7d"
+  ],
+  "pilot/ObservedCalls.byte_is_true_0_actual": [
+   "Pilot.Historical.byte_is_true_0_actual",
+   "4a4b1c4365581f2f4cb7cd8e8b534ef2e01185b8da7d380d9298b002217e0b35"
+  ],
+  "pilot/ObservedCalls.byte_is_true_0_alternative": [
+   "Pilot.Historical.byte_is_true_0_alternative",
+   "18738655a274415983e3d0bdc2c82f23e7361146d5eeb6a062383c52366e632f"
+  ],
+  "pilot/ObservedCalls.byte_is_true_0_body": [
+   "Pilot.Historical.byte_is_true_0_body",
+   "752d61cf1a1bdaf782aa78e7419d182967084a912a7f544586074fdfd4aa1af0"
+  ],
+  "pilot/ObservedCalls.byte_is_true_1_actual": [
+   "Pilot.Historical.byte_is_true_1_actual",
+   "436e74b08a40aa3bd3b68ab114ffbce15be01d16dd751015323cdb70962fe421"
+  ],
+  "pilot/ObservedCalls.byte_is_true_1_alternative": [
+   "Pilot.Historical.byte_is_true_1_alternative",
+   "e9ac4034b53fcb123254841c4e33c25a54d4673e8c39efdd156a288486838878"
+  ],
+  "pilot/ObservedCalls.byte_is_true_1_body": [
+   "Pilot.Historical.byte_is_true_1_body",
+   "a3499dc63ef284348d70c0728a8e44aa746f4b13f880248a9cf9022bc26ac316"
+  ],
+  "pilot/ObservedCalls.byte_is_true_2_actual": [
+   "Pilot.Historical.byte_is_true_2_actual",
+   "45b04010451b696eda4b6d0406308d5b830ae2d6a70fb036e9f5b666f473e48b"
+  ],
+  "pilot/ObservedCalls.byte_is_true_2_alternative": [
+   "Pilot.Historical.byte_is_true_2_alternative",
+   "7c8ffa2e03a30587ec0de32ccd7c91f2994add15835db0d7debf3a3ca7c6be24"
+  ],
+  "pilot/ObservedCalls.byte_is_true_2_body": [
+   "Pilot.Historical.byte_is_true_2_body",
+   "c0fa226132ccb019dde04312e1c3495220ff33f5747b019c1dfcd1b3cc49dbc2"
+  ],
+  "pilot/ObservedCalls.byte_is_true_3_actual": [
+   "Pilot.Historical.byte_is_true_3_actual",
+   "f87c4a2938dbaff57e607a75260ea8c61301949889ad65efbb58b4c1fdb890f9"
+  ],
+  "pilot/ObservedCalls.byte_is_true_3_alternative": [
+   "Pilot.Historical.byte_is_true_3_alternative",
+   "c1d9bc2b39a661ae95dc15d34fb81aaec69ee9f63c572f7ed06fabd84b52b770"
+  ],
+  "pilot/ObservedCalls.byte_is_true_3_body": [
+   "Pilot.Historical.byte_is_true_3_body",
+   "6ec0afa8fb55776c37fb05774d158a42b10aac2588bab887eae1088a6a45e0e3"
+  ],
+  "pilot/ObservedCalls.byte_is_true_4_actual": [
+   "Pilot.Historical.byte_is_true_4_actual",
+   "a9c43592710593ec847722ae49712782cc19bac7843f5eeb3496ace628c50cd3"
+  ],
+  "pilot/ObservedCalls.byte_is_true_4_alternative": [
+   "Pilot.Historical.byte_is_true_4_alternative",
+   "2809327e60a3819b40b8f2f07c82feb9a4cbd6073c4a9ea2042f7610d626913f"
+  ],
+  "pilot/ObservedCalls.byte_is_true_4_body": [
+   "Pilot.Historical.byte_is_true_4_body",
+   "8930e68fc9353565ae0138be72ae8a038d907e1ed50358e400db494d4860766f"
+  ],
+  "pilot/ObservedCalls.byte_is_true_entries": [
+   "Pilot.Historical.byte_is_true_entries",
+   "848b91712fc65649ceb4bf0c6dfb03b47f16cc2c075d2cff6dc1ca76c9657c92"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_0_actual": [
+   "Pilot.Historical.bytes_at_false_0_actual",
+   "c364a7c0e71a2a15f122556be782b9930d56e88600cee250428c96befd399074"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_0_alternative": [
+   "Pilot.Historical.bytes_at_false_0_alternative",
+   "03dba41523f738f9a27d2af0e3a7105021029189167b5dc66ecb6bb46c7a5298"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_0_body": [
+   "Pilot.Historical.bytes_at_false_0_body",
+   "89dffd89d9b666e6e09c6190fca3476329394ae58bc7023510dabe23056d24ec"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_1_actual": [
+   "Pilot.Historical.bytes_at_false_1_actual",
+   "f0082197792c3ac4721db01533f69437ad14013320bbd33f227169ec9a25d2bd"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_1_alternative": [
+   "Pilot.Historical.bytes_at_false_1_alternative",
+   "95c90626e4ccd23344546fe92dc8077c9660ca114ba34b3b36027df04dd5ef1d"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_1_body": [
+   "Pilot.Historical.bytes_at_false_1_body",
+   "7416c957dc20763bf9038e5aba9caa05bbd4c4d4a84c9cf72ef9241aef1e9488"
+  ],
+  "pilot/ObservedCalls.bytes_at_false_entries": [
+   "Pilot.Historical.bytes_at_false_entries",
+   "cd51266c2e315a3fc40e805ca6fefe4c06986f41bfe2bd1b0e55083ffebcfda0"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_0_actual": [
+   "Pilot.Historical.bytes_at_prefix_false_0_actual",
+   "cc783379c8e78a1fcf253d146e3f50a8e43db836ca87342cbb519b5fb624fb1d"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_0_alternative": [
+   "Pilot.Historical.bytes_at_prefix_false_0_alternative",
+   "dcc64e10183ff4c6755df39c3562c091f80f93486d2387593625bca53f2dc8a1"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_0_body": [
+   "Pilot.Historical.bytes_at_prefix_false_0_body",
+   "510bc03e2adff9efc72913daacaced25a4c8b8b6aab6da23532a72d03e8899d7"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_1_actual": [
+   "Pilot.Historical.bytes_at_prefix_false_1_actual",
+   "510bcf665118d638f18ac24d20655a2d5931ad28d76459578671546e50ad4fc1"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_1_alternative": [
+   "Pilot.Historical.bytes_at_prefix_false_1_alternative",
+   "ecc66a231cc9362cbc2cb2058a67944ed8c6b908843a049602e788c13e2cc1c7"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_1_body": [
+   "Pilot.Historical.bytes_at_prefix_false_1_body",
+   "a5f5e81c6752beb4b21ad2402b7b280b391cbae5bc2414ec40c4f3c44622575f"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_2_actual": [
+   "Pilot.Historical.bytes_at_prefix_false_2_actual",
+   "5a24c458297cc48ac70e4f1868653447a3b5abcad9d5689d9fd87efb0103c702"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_2_alternative": [
+   "Pilot.Historical.bytes_at_prefix_false_2_alternative",
+   "31553e70cb040f460d2b6af6d8a3e2e733cb9c7d276d0379996461ff2ecfbd12"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_2_body": [
+   "Pilot.Historical.bytes_at_prefix_false_2_body",
+   "85ba759b1cef6e0c7bbecbd47d22dc646e8c1155c2048fba7005029d0af51d32"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_false_entries": [
+   "Pilot.Historical.bytes_at_prefix_false_entries",
+   "fca14118aed78c68382c9b22ba0e0fdcfb13c8978615535650c8400d1b9e33d1"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_0_actual": [
+   "Pilot.Historical.bytes_at_prefix_true_0_actual",
+   "0d5248d7d54ed9bee9503822a90c832395ec7d0c40d50ec3b5ec9b1778ee9bc9"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_0_alternative": [
+   "Pilot.Historical.bytes_at_prefix_true_0_alternative",
+   "cb7919630cb75cab7c3576fc339e27d15b1552056e6044d08530d80367a7e3ad"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_0_body": [
+   "Pilot.Historical.bytes_at_prefix_true_0_body",
+   "d052f351056c60b9141b19b37cd052e7345d8d2d8077aabd8dd8ea891e631a66"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_1_actual": [
+   "Pilot.Historical.bytes_at_prefix_true_1_actual",
+   "81b132f57f991daf11950d79f0fa3c169d0f340b8da386686da2ceef76d8a483"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_1_alternative": [
+   "Pilot.Historical.bytes_at_prefix_true_1_alternative",
+   "4a6681918703c99c83aacfd7ee25c4d4d586028235d003dc240370433463231b"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_1_body": [
+   "Pilot.Historical.bytes_at_prefix_true_1_body",
+   "063d3f57b6f0c997447e3890b86e4f62f7a1b7703cf4edd516db7adb65b88500"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_2_actual": [
+   "Pilot.Historical.bytes_at_prefix_true_2_actual",
+   "ff20eb9a4e6a801def4d101384f1c006d5eb49533ed1d266e4bfe3a2ad1b10bb"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_2_alternative": [
+   "Pilot.Historical.bytes_at_prefix_true_2_alternative",
+   "d9085934860dd29b4a0c9584fb7e360d58d38e2cfe39c4ea9ca146a9b1fe0105"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_2_body": [
+   "Pilot.Historical.bytes_at_prefix_true_2_body",
+   "842794c62f3df8261b64f08d8c15e47c2057941a8a1ab17d601973faa8379c03"
+  ],
+  "pilot/ObservedCalls.bytes_at_prefix_true_entries": [
+   "Pilot.Historical.bytes_at_prefix_true_entries",
+   "504dd19faf36a7ca2e29b939d30e12280c17c4e2588e6d57acecf1f49751603e"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_0_actual": [
+   "Pilot.Historical.bytes_at_true_0_actual",
+   "cca2a158a8be5a24bde523286c531fcd3c6c5ba06d82236aa914387135a1bbd4"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_0_alternative": [
+   "Pilot.Historical.bytes_at_true_0_alternative",
+   "c52c1c2fd853a01a533b4b2a989b5cfa275419fbfc79b2e3928f7b5e45a68645"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_0_body": [
+   "Pilot.Historical.bytes_at_true_0_body",
+   "ca52229922bb727d5143155dc2574c728fabe15b15c121af9c1c330043eb7969"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_1_actual": [
+   "Pilot.Historical.bytes_at_true_1_actual",
+   "954e673c0de624a61ebf4d4d662306968c7ce4ca569f3d3e968300a92dc3f65a"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_1_alternative": [
+   "Pilot.Historical.bytes_at_true_1_alternative",
+   "6823200675fd9781723aac8d70c09dfa7220303899eb1379bdbbb1cb6ade7b5b"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_1_body": [
+   "Pilot.Historical.bytes_at_true_1_body",
+   "6c3f09c96c5441e765646425aed4de744ef04a1551d1ba01a23dce2a7621fe2e"
+  ],
+  "pilot/ObservedCalls.bytes_at_true_entries": [
+   "Pilot.Historical.bytes_at_true_entries",
+   "222fc6074626a1e6df73880436290a152bc5409252e594a1c91946511a57a2ff"
+  ],
+  "pilot/ReportAssumptions.report_evidence_1": [
+   "Pilot.Historical.reportEvidence1",
+   "3607c5b3781bcb3e7b2803855d286b344ab1210484439c4517491290f20bdd87"
+  ],
+  "pilot/ReportAssumptions.report_evidence_10": [
+   "Pilot.Historical.reportEvidence10",
+   "06628617e7c6ecaf1e7e95b54d7a3bfc891ea12e18c1eaa3f0be9e49478f2886"
+  ],
+  "pilot/ReportAssumptions.report_evidence_11": [
+   "Pilot.Historical.reportEvidence11",
+   "4893de5cdba81f4e609eb1ddc87ccf0abad4b158d98e460088a2d6797e9dcbfb"
+  ],
+  "pilot/ReportAssumptions.report_evidence_12": [
+   "Pilot.Historical.reportEvidence12",
+   "185d97d43e802f35dc68089fdc5798b1bb347cda5161e81202a423c8e95f578e"
+  ],
+  "pilot/ReportAssumptions.report_evidence_2": [
+   "Pilot.Historical.reportEvidence2",
+   "bae5951acbba03bcc6a081ebcb11854dc62ed3653d17049a1a5b103b42d20953"
+  ],
+  "pilot/ReportAssumptions.report_evidence_3": [
+   "Pilot.Historical.reportEvidence3",
+   "fe377bf1fd6b751e6e1931ba285221c96d1546279dd2cd03a92f34d2a776c57c"
+  ],
+  "pilot/ReportAssumptions.report_evidence_4": [
+   "Pilot.Historical.reportEvidence4",
+   "d2cf513a97b579191384b55b3bf9fb9310573f5b1f52be9c2d9714ac9be18647"
+  ],
+  "pilot/ReportAssumptions.report_evidence_5": [
+   "Pilot.Historical.reportEvidence5",
+   "8dc0e0c0c1b8fa717770fa7c1995f084b05ff7a4e4dfae7a13a936507e41e20d"
+  ],
+  "pilot/ReportAssumptions.report_evidence_6": [
+   "Pilot.Historical.reportEvidence6",
+   "bf3880f538beecd35e517af174ef408b5d42d8701da3eb7a86562712632d60b3"
+  ],
+  "pilot/ReportAssumptions.report_evidence_7": [
+   "Pilot.Historical.reportEvidence7",
+   "cf41a0113526f55ac361197900c409c5d0cda0a1f3307e4adcffc61656cf6a4f"
+  ],
+  "pilot/ReportAssumptions.report_evidence_8": [
+   "Pilot.Historical.reportEvidence8",
+   "4cd7e2b233e21dfa9477e426bf0ada07a5f8fe64270761470635bb9c7c65416a"
+  ],
+  "pilot/ReportAssumptions.report_evidence_9": [
+   "Pilot.Historical.reportEvidence9",
+   "902b8082363fa325fb23eaf97dce28cfd7a09539fe6138a91daaf8fbd1026ac5"
+  ],
+  "pilot/SameBytesBoundary.boundary_case": [
+   "Pilot.Boundary.Case",
+   "a81c11a2f730a6d9372b70b31dc737531bb10d4f791cef6ef1a789360d4f39b6"
+  ],
+  "pilot/SameBytesBoundary.boundary_correct": [
+   "Pilot.Historical.boundaryCorrect",
+   "e4f7cf5f9f9b0f1436a3496a047cc36d1d42b00e4226089d401b1ecf3a142788"
+  ],
+  "pilot/SameBytesBoundary.boundary_run": [
+   "Pilot.Historical.boundaryRun",
+   "85a18f4e03b10d0066ab1e9994b4ab6bf0e7a2ce7138abc3bfe8ac939deb73c3"
+  ],
+  "pilot/SameBytesBoundary.bytes64": [
+   "Pilot.Historical.bytes64",
+   "3ecd5362044251d220ddebca7c418c37d66ccf807fa3b4f13e0772e4619d4f0b"
+  ],
+  "pilot/SameBytesBoundary.entry_wf": [
+   "Pilot.Historical.entryWf",
+   "4b5646f14a3efc3beb824fb7fd07a97d0544fa326b6e29bbf832361f6c81a569"
+  ],
+  "pilot/SameBytesBoundary.requires": [
+   "Pilot.Historical.requires",
+   "c3db5f8d960cfc6673060b2bc5351b43a6bd85030daf6689216702f7f6763fef"
+  ],
+  "pilot/SameBytesCore.same_bytes": [
+   "Pilot.Historical.sameBytes",
+   "b80c5438dc62d8db3161267eecc469b603b91a9c0ea04f250feb10043ad91c0a"
+  ],
+  "pilot/SameBytesCore.u0_lexer_same_bytes_boundary": [
+   "Pilot.Historical.boundaryGoal",
+   "113dd08b306868f438b62983a9516d48c8b6fa8b713d68428abb8256cd3e39db"
+  ],
+  "pilot/SameBytesCore.u0_lexer_same_bytes_full": [
+   "Pilot.Historical.fullGoal",
+   "4a60c764f8775a9af6c09662c9556ee062dc01c4698617bc5cf878f5c3d1cf2e"
+  ],
+  "pilot/SameBytesCore.u0_lexer_same_bytes_requires_0_rejects": [
+   "Pilot.Historical.rejectGoal",
+   "a0463eea027e642b95e09cb81213d59bbaa437ebb7cb52c712a69c558c6cca12"
+  ],
+  "pilot/SameBytesFullProof.recursive_step": [
+   "Pilot.Historical.recursiveStep",
+   "1042926804c302a6d734825f41fbe5af87f4ec71ac9638cec823fe4f29b4009d"
+  ],
+  "pilot/SameBytesFullProof.recursive_timeout": [
+   "Pilot.Historical.recursiveTimeout",
+   "918d8ff021d715d9cd7ce4cdb8a65b64bc3d621619a279e179d2e751b0687d92"
+  ],
+  "pilot/SameBytesFullProof.same_bytes_full": [
+   "Pilot.Historical.sameBytesFull",
+   "f62a942a3ab49419086b1ad1de1e7ede610fd10ed8d7c1c17c198ac35244bb58"
+  ],
+  "pilot/SameBytesFullProof.same_bytes_full_steps": [
+   "Pilot.Historical.sameBytesFullSteps",
+   "efcb6102638fc33b00b16760ef676c39c7aa38759ae51d3d3e5de82627bde470"
+  ],
+  "pilot/SameBytesFullProof.skipn_read": [
+   "Pilot.Historical.skipnRead",
+   "78dd99de14c8a119c9b05216721e21ac296c6e472d440d629c5ee0c603638cf3"
+  ],
+  "pilot/SameBytesFullProof.suffix_bit_base": [
+   "Pilot.Historical.suffixBitBase",
+   "2fe5eae915a81d933f7a98fdeb80b8bf1206f494021679c1c6f2c6d1645edf58"
+  ],
+  "pilot/SameBytesFullProof.suffix_bit_step": [
+   "Pilot.Historical.suffixBitStep",
+   "84cc14ef4f75093ed9e09c9b5898977e85c3c48dc974dcefff02d952911fdcf0"
+  ],
+  "pilot/SameBytesFullProof.suffix_bit_true": [
+   "Pilot.Historical.suffixBitTrue",
+   "5ccc9828c4301d478949c706ce291ee25ddc51ac2f04e5c31a8cee83dcbd900c"
+  ],
+  "pilot/SameBytesFullProof.suffix_cons": [
+   "Pilot.Historical.suffixCons",
+   "dc46959191e16a9864461bb4a210ddcad4120fd34ed6e5e6d311a0b0c2da04c9"
+  ],
+  "pilot/SameBytesProof.add_fits": [
+   "Pilot.Historical.addFits",
+   "6de2e9a576c1ef758363cf79b8f1d06ec21878b8eaa86808569a6802012beb45"
+  ],
+  "pilot/SameBytesProof.cut_step": [
+   "Pilot.Historical.cutStep",
+   "79562a3ded4f52347873d0ac16c7908f7e6a9b31948cda5ae077447986730361"
+  ],
+  "pilot/SameBytesProof.cut_timeout": [
+   "Pilot.Historical.cutTimeout",
+   "e5b5456c8c3a1897fc8269baf57188af863bee9fcf5c8eaaa3670efbd904a80c"
+  ],
+  "pilot/SameBytesProof.same_bytes_boundary": [
+   "Pilot.Historical.sameBytesBoundary",
+   "4c014733966eb774fb5f2f52f313c6398fe047ea7a88313ff9a60a744c1ba4a8"
+  ],
+  "pilot/SameBytesProof.same_bytes_steps": [
+   "Pilot.Historical.sameBytesSteps",
+   "3789a38348d76d7df85a447d91868571fb94551030e91d73f170440f845186e2"
+  ],
+  "pilot/SameBytesProof.sub_fits": [
+   "Pilot.Historical.subFits",
+   "a388f67f0f2076d33126cea497cea9b11b85ed253736a851956d1e6e37f83f00"
+  ],
+  "pilot/SameBytesProof.usize64_down": [
+   "Pilot.Historical.usize64Down",
+   "d77c7e2d2a13a92a0e93c2b9af58000f4cd67345ea43e76f4e2ac0451ac89ceb"
+  ],
+  "pilot/SameBytesRequiresProof.same_bytes_reject_steps": [
+   "Pilot.Historical.sameBytesRejectSteps",
+   "3a9337d258f23e20a84fc8104d0dae8aca9ad61fc3baa203c145edba02e99be1"
+  ],
+  "pilot/SameBytesRequiresProof.same_bytes_rejects_requires": [
+   "Pilot.Historical.sameBytesRejectsRequires",
+   "7706cf8da9d710d0c06aa6eb33c1b2257db6275188cd5c5d40faa8051febee28"
+  ],
+  "pilot/SameBytesSpec.full_correct": [
+   "Pilot.Historical.fullCorrect",
+   "5c9a077702afb250921b9236a985f9e3424c51b6a75804dd07f68c78df871dea"
+  ],
+  "pilot/SameBytesSpec.full_run": [
+   "Pilot.Historical.fullRun",
+   "efb3328b4387628c586805ec5f8b126582ba48c1e60a80c69a13d2b17c31915d"
+  ],
+  "pilot/SameBytesSpec.source_suffix": [
+   "Pilot.Historical.sourceSuffix",
+   "bbb5afa05e559438abf6472431dea65a6ed74ff16067212f1295d90aa5feb23c"
+  ],
+  "pilot/SameBytesSpec.suffix_bit": [
+   "Pilot.suffixBit",
+   "bf53ad3a04aafbd70b524d4b7a246f5182ac4d0bb1ad7eb3c94527bd7ebd33da"
+  ],
+  "theories/Adequacy.Caller.filtered": [
+   "D028.Caller.filtered",
+   "d800b8cabefb483be066008fad5f2c6b8e77c653e570dbb17f0deec48d2f1727"
+  ],
+  "theories/Adequacy.Caller.gap": [
+   "D028.Caller.gap9",
+   "4de060a60e0106a49cf221090f90c3c71c1b70eec9754b40f09d61c1793641be"
+  ],
+  "theories/Adequacy.Caller.prime": [
+   "D028.Caller.prime",
+   "bbdf2cf8746e7573190ef165f44e5aea4c28d7104fa4f895d419de3657f26512"
+  ],
+  "theories/Adequacy.Caller.range": [
+   "D028.Caller.inRange",
+   "bfcecc3187868ea77a35c3e3b7ffdf4638bfd7fafb8ecfdca3c35fa9c66870d5"
+  ],
+  "theories/Adequacy.Debit.alternate": [
+   "D028.Debit.alternate",
+   "e2045f90594b665d5a64e75ec3b3b6442fb81b083fbae4c9368c2225d248c2c7"
+  ],
+  "theories/Adequacy.Debit.body": [
+   "D028.Debit.body",
+   "b7e4a2fbd9561741cb5e7da912b96ad3738b14fc0d1a3dc187202ee5011d7f1a"
+  ],
+  "theories/Adequacy.Debit.direct": [
+   "D028.Debit.direct",
+   "8a6d80b44bf1b51401b4dbbfb8566da68454f6140f281138106714c716824d26"
+  ],
+  "theories/Adequacy.Debit.exact_contract": [
+   "D028.Debit.contract",
+   "70ca2317d82a4805ed5cbf871621974acb0b46fc719f892e41b632021968304f"
+  ],
+  "theories/Adequacy.Debit.fee_only": [
+   "D028.Debit.feeOnly",
+   "45c53feed0ac98ba8d57eae95b4865c0e778753d9340bb8ec37e4a004cda8137"
+  ],
+  "theories/Adequacy.Debit.goal": [
+   "D028.Debit.Goal",
+   "672b3944a9fbfb8e6793599b1ea90dd106c8dbc4ab5b6f0d764fb455fb813bca"
+  ],
+  "theories/Adequacy.Debit.good_body_weak_summary": [
+   "D028.Debit.goodBodyWeakSummary",
+   "2be3758d42ed01316e2ef813b6b3a3862ac0b9933f450bdfff1ceb1cffadee9b"
+  ],
+  "theories/Adequacy.Debit.implementation": [
+   "D028.Debit.implementation",
+   "1ebae17cd0b52f1eb473610a6a0997609fc879d50667d992ba283623c71d57c7"
+  ],
+  "theories/Adequacy.Debit.nsf_must_preserve": [
+   "D028.Debit.nsfMustPreserve",
+   "bd146b53858334e54aef7de35beffad7a9533b865ddaacd2b5d5336ef87a9661"
+  ],
+  "theories/Adequacy.Debit.observer_gap": [
+   "D028.Debit.observerGap",
+   "2b5343c8c3f0ceaf1384f731ae2736b864a6638bb4e71b41119567211e1e3a74"
+  ],
+  "theories/Adequacy.Debit.omitted_fee": [
+   "D028.Debit.omittedFee",
+   "04a4cc5c150a2216a7bcd61a8a7e9d197dc7fc62c4042d70b962aa206ada6287"
+  ],
+  "theories/Adequacy.Debit.only_tag": [
+   "D028.Debit.tagOnly",
+   "3d2bad34f34f580fbf66d23b5994e5c3a6fc76121d20298f03c00e2e962e1acb"
+  ],
+  "theories/Adequacy.Debit.outcome": [
+   "D028.Debit.Outcome",
+   "51491d0e12fdc921ba842c3f1015f6229a27ece91805880a230b1f3b07516a8c"
+  ],
+  "theories/Adequacy.Debit.refinement": [
+   "D028.Debit.refinement",
+   "b335c9e094a627de1c2239d8f8508ed237ddc7ad1ec8048692250332bb501378"
+  ],
+  "theories/Adequacy.Debit.requirement": [
+   "D028.Debit.requirement",
+   "3f62af59f0bb20f3c09fc6cf0813a812757ddebcdb7d6e9cdaf152f011cf7a6e"
+  ],
+  "theories/Adequacy.Debit.restricted": [
+   "D028.Debit.restricted",
+   "e0025b5413793d4e250059e9c08f335e3907bc6b754e3ffd23a0ce7a4dc428d9"
+  ],
+  "theories/Adequacy.Debit.success_only": [
+   "D028.Debit.successOnly",
+   "17635684c8b6a980ca9f4c65409656e13b0228207edc09c3751a4959df615092"
+  ],
+  "theories/Adequacy.Debit.tag": [
+   "D028.Debit.tag",
+   "f63fdf68180a6fa1f45af6a1171cfe51180a1abd3cfa249412a7de52bd2c9a28"
+  ],
+  "theories/Adequacy.Debit.tag_agrees": [
+   "D028.Debit.tagAgrees",
+   "92802792b8b742491408b229d36097503a78d502eeb24bc233c83a8c27aa2c02"
+  ],
+  "theories/Adequacy.Debit.unique": [
+   "D028.Debit.unique",
+   "568392bde122f2b600101b6760fa45d6f82f2b94df6c139dc4ff0870b3a43147"
+  ],
+  "theories/Adequacy.Debit.weak": [
+   "D028.Debit.weak",
+   "3acc1333d2ca8b42708c8f45de812ba49f628e05641a3ae6c017acd5ffbc34cc"
+  ],
+  "theories/Adequacy.Finite.Boundary.all": [
+   "D028.Finite.Boundary.allB",
+   "9f9bdf61b42a61e6313acf543ced09ec87f916ee10de2ae74d49da02eae65cb1"
+  ],
+  "theories/Adequacy.Finite.Boundary.both": [
+   "D028.Finite.Boundary.both",
+   "6fe20d79b9ec3750d4af6cca9b07a6b6c71732ef1c5bdcb841b37efe87dbb0f6"
+  ],
+  "theories/Adequacy.Finite.Boundary.compatible_partition": [
+   "D028.Finite.Boundary.compatiblePartition",
+   "9ccc3d44633088da24a221eba2eaeda36e8a21a026536cc236e1baf98aca2543"
+  ],
+  "theories/Adequacy.Finite.Boundary.deterministic_but_wrong": [
+   "D028.Finite.Boundary.deterministicButWrong",
+   "b257b1ded79c74e8a9df1a722e6af1b7f448f7ee9da801c3cd99b682d04e828b"
+  ],
+  "theories/Adequacy.Finite.Boundary.empty_domain": [
+   "D028.Finite.Boundary.emptyDomain",
+   "00e8f1ba33aa70591a1be93b2f0a3424e780c46edc67abbafd99d6dd5c99f2f4"
+  ],
+  "theories/Adequacy.Finite.Boundary.incompatible_overlap": [
+   "D028.Finite.Boundary.incompatibleOverlap",
+   "4def50a0746a0411b1c3666b30acf2797db7c049e9baa7460eb5c9e25251aeb1"
+  ],
+  "theories/Adequacy.Finite.Boundary.intended_choice": [
+   "D028.Finite.Boundary.intendedChoice",
+   "cc86e6842353430a8a3ddc8dc7101ee1aa5eff726aec78787ca5eb64b0d81a49"
+  ],
+  "theories/Adequacy.Finite.Boundary.loose": [
+   "D028.Finite.Boundary.loose",
+   "265755a67232b810f25851031e035b583502723cc7711801fd6bbf62e741d5ba"
+  ],
+  "theories/Adequacy.Finite.Boundary.missing_error": [
+   "D028.Finite.Boundary.missingError",
+   "0dd77e15a848ed52de000cd93bbf4cf161e4f5cbe44e8c16f5d18480b4205842"
+  ],
+  "theories/Adequacy.Finite.Boundary.narrowed_domain": [
+   "D028.Finite.Boundary.narrowedDomain",
+   "6cce375237012538ec91e586d2bc970b73417b10d0ebf4a1dc8333b4874b055b"
+  ],
+  "theories/Adequacy.Finite.Boundary.no": [
+   "D028.Finite.Boundary.no",
+   "e44d6f1d98da6f5ecf9b766b993fd3b303674d879e7d886256ac0d8bb0b71e36"
+  ],
+  "theories/Adequacy.Finite.Boundary.none": [
+   "D028.Finite.Boundary.noneB",
+   "26e474e3c96379ebeff161e7e6e2e7f5b2ac4357a9bd62e87b8f9b8b8761ab5f"
+  ],
+  "theories/Adequacy.Finite.Boundary.none_allowed": [
+   "D028.Finite.Boundary.noneAllowed",
+   "34d21e9e29c0cc4f612ccdbe80b4ac8437f5f84a46b86e26c9324b434b2dee28"
+  ],
+  "theories/Adequacy.Finite.Boundary.overlapping_agreement": [
+   "D028.Finite.Boundary.overlappingAgreement",
+   "3ce8d6699b44fcc087cd348b09e2e059f740dd5bea7af753a0390f8ef214f12c"
+  ],
+  "theories/Adequacy.Finite.Boundary.report": [
+   "D028.Finite.Boundary.report",
+   "fe81737891beb141d01fe4cd5a3c3da5c5ae90214c1ae60b9313945a40c5e92d"
+  ],
+  "theories/Adequacy.Finite.Boundary.right": [
+   "D028.Finite.Boundary.right",
+   "14009f4f2ace7497fc3326d0394343c7ac458015ca6219bc199eb01fb508c858"
+  ],
+  "theories/Adequacy.Finite.Boundary.tautology": [
+   "D028.Finite.Boundary.tautology",
+   "9681a73982a86e0eefac5c66d6d6b0704d92b56feef0af7e94342c436b75e4a2"
+  ],
+  "theories/Adequacy.Finite.Boundary.unreachable_overlap": [
+   "D028.Finite.Boundary.unreachableOverlap",
+   "0b3f78ddc92b32ce0b6661947d4671fc4d92e4e32348576066e0b5fd66f990b7"
+  ],
+  "theories/Adequacy.Finite.Boundary.vacuous_success": [
+   "D028.Finite.Boundary.vacuousSuccess",
+   "afa75972ffc201d12ba57028e904b61e789fde4800c1ebfecc7aeccc8d0eb749"
+  ],
+  "theories/Adequacy.Finite.Boundary.wrong": [
+   "D028.Finite.Boundary.wrong",
+   "dc0d871587eb28bc3d89609c3cdd533b557eefffda8fb68f691ae56658da5184"
+  ],
+  "theories/Adequacy.Finite.Boundary.yes": [
+   "D028.Finite.Boundary.yes",
+   "976d94a059e5e2bbb440d70d83967b6622a907c2dfc85954a1b5ac26c884fea0"
+  ],
+  "theories/Adequacy.Finite.active": [
+   "D028.Finite.active",
+   "eb5f585b5d26f6dee1f20b5466ff071600770b81822c2d9051cbbc84698dd96b"
+  ],
+  "theories/Adequacy.Finite.adequate": [
+   "D028.Finite.adequate",
+   "cf3945f5c2ef7d9344f6b06c5b02d00e1103f98e70cfa278495d52b74bacae17"
+  ],
+  "theories/Adequacy.Finite.allows": [
+   "D028.Finite.allows",
+   "ed7ab92c715a5b6cebdc70a84e7d049b7f2f5e6318c93cee4403de95a6fdfe71"
+  ],
+  "theories/Adequacy.Finite.clause": [
+   "D028.Finite.Clause",
+   "4792107e67aa19d69aa7f37ed2abe1a59ecc709f7079336a64d52862a2a7e8de"
+  ],
+  "theories/Adequacy.Finite.clean_at": [
+   "D028.Finite.cleanAt",
+   "63f580198058762e56ff905cb185d2a2f2118158702c3c398eb9bfa132ab4383"
+  ],
+  "theories/Adequacy.Finite.clean_exact": [
+   "D028.Finite.cleanExact",
+   "018bd846a942c40b4c90430033abb559e561abbebf9a408bc8793d25bb371b5b"
+  ],
+  "theories/Adequacy.Finite.dead": [
+   "D028.Finite.dead",
+   "90aaa1caf0ca79a1e2f982ffa56dc897a71b4369d6a4cd94777d00675087df6f"
+  ],
+  "theories/Adequacy.Finite.diagnose": [
+   "D028.Finite.diagnose",
+   "7da56edc2602f6acb535561db84259868d01d7683ff9ee8ca453c35db21da517"
+  ],
+  "theories/Adequacy.Finite.exact": [
+   "D028.Finite.exactCheck",
+   "32feed7f117dc1424d1417bee7a8bf72df9e796b447b55098439cdac4ae85f91"
+  ],
+  "theories/Adequacy.Finite.finding": [
+   "D028.Finite.Finding",
+   "6e48cb1dc5300748f6530bf03838f9081e5605907499d1db6bcfcfc72e660ae4"
+  ],
+  "theories/Adequacy.Finite.forbidden_exact": [
+   "D028.Finite.forbiddenExact",
+   "b12b09e2606fe021d3133ff8109e1fe65eba5c5c16886144e8cd22334dc34377"
+  ],
+  "theories/Adequacy.Finite.implication": [
+   "D028.Finite.implication",
+   "a53e487765d53aaffaf87743e69bc784f985675eacb4a894cec235de599d0319"
+  ],
+  "theories/Adequacy.Finite.inhabited": [
+   "D028.Finite.inhabited",
+   "4385cc8fbeb1c867b484a89c0daddc0edcb2b7a51a5029b82e927a21210d00b9"
+  ],
+  "theories/Adequacy.Finite.meaning": [
+   "D028.Finite.meaning",
+   "43d49587883c8bb421202abc71e88008954e123371e6c72bb2f52cbd6f8e4ba4"
+  ],
+  "theories/Adequacy.Finite.sound_at": [
+   "D028.Finite.soundAt",
+   "895a80265d465a18f81445de2c27d73ad40618fe3478435d3ac29bf2857b0f0d"
+  ],
+  "theories/Adequacy.Interleaving.cyclic_order": [
+   "D028.Interleaving.cyclicOrder",
+   "febfbbb4b9758e3ec4ac2e7db6c0deb7facc3d81007cbf6547782036ed008460"
+  ],
+  "theories/Adequacy.Interleaving.final": [
+   "D028.Interleaving.final",
+   "e9580d5a26ed9fb745873a16432a1df17b2092a8da9de312f4b6e924df41dc6f"
+  ],
+  "theories/Adequacy.Interleaving.lost_update": [
+   "D028.Interleaving.lostUpdate",
+   "3f44dc809ef6a94d68c7a508519a6a8c50d480ca2263cddee3da31900b6a2180"
+  ],
+  "theories/Adequacy.Interleaving.op": [
+   "D028.Interleaving.Op",
+   "c3590fcb396d69d7290806fc4964e8d004a0358fce9e844fb6f5740be0f20c01"
+  ],
+  "theories/Adequacy.Interleaving.serial_ab": [
+   "D028.Interleaving.serialAb",
+   "37912d26829ec6ac6ecb2c5713a756e702a175ea26ef49e6b798e6eeb87f2a31"
+  ],
+  "theories/Adequacy.Interleaving.serial_ba": [
+   "D028.Interleaving.serialBa",
+   "89504df6fc89200c3eb3e3e95b85d736f407a0b4ec928d7578fd35e1f11f21b5"
+  ],
+  "theories/Adequacy.Interleaving.step": [
+   "D028.Interleaving.step",
+   "a85787941bcdab36722d7032f7fbe1b2e13cce5a1a4d9b4260f2020964e539a6"
+  ],
+  "theories/Adequacy.Lease.after_success": [
+   "D028.Lease.afterSuccess",
+   "f010e209c68dd978e7c2c10aa6683af9d4c14f0471174addedd34fbbae1e75c5"
+  ],
+  "theories/Adequacy.Lease.caller_owes": [
+   "D028.Lease.callerOwes",
+   "739f72534f6044f48c027a94e2eac24ea70f2613b18003bbd6256a2939f3057c"
+  ],
+  "theories/Adequacy.Lease.caller_settles": [
+   "D028.Lease.callerSettles",
+   "381816895995dff0c2fbf090122871a77c4e48048358a7afcb0c39fd25624654"
+  ],
+  "theories/Adequacy.Lease.cleanup_failure": [
+   "D028.Lease.cleanupFailure",
+   "3a985bf09fcfc8686d72c7bcf1406454ab0dddfc2790586dbb081a241411dae8"
+  ],
+  "theories/Adequacy.Lease.conditional": [
+   "D028.Lease.conditional",
+   "4f969403e569362f483dbbc1e316ef0e6e349b47a8269f0eace51a437116bbf1"
+  ],
+  "theories/Adequacy.Lease.double_close": [
+   "D028.Lease.doubleClose",
+   "0a16aeae7507a55a62c508a87b7bda8ff8ea0ee063a365099a7efbf878028786"
+  ],
+  "theories/Adequacy.Lease.driver": [
+   "D028.Lease.Driver",
+   "3d94c772b05f1913c73dc0af9e1907b8f3e77fc7c41d2d7633ee7490eff82b8d"
+  ],
+  "theories/Adequacy.Lease.event": [
+   "D028.Lease.Event",
+   "7f859a59f7c100690cedf52a58f75d754f287db16c8ba32a107019142984e0aa"
+  ],
+  "theories/Adequacy.Lease.handoff": [
+   "D028.Lease.handoff",
+   "78d9a0c4f87e511008fd8f54174488ff85dde5a66b29effbdd3966d30da4adf4"
+  ],
+  "theories/Adequacy.Lease.leaks": [
+   "D028.Lease.leaks",
+   "d713586694047674e2f6600557e0c57b0b063d10a5bead5d8a5cb8fb0adea9a2"
+  ],
+  "theories/Adequacy.Lease.legal_reuse": [
+   "D028.Lease.legalReuse",
+   "3403bf7f74ae4f7d836b1eb9e158e7d7dbabb335b76ef783543eafbf774c3dbe"
+  ],
+  "theories/Adequacy.Lease.lying_driver": [
+   "D028.Lease.lyingDriver",
+   "81b6d58703960c57bdd2aadcd7f3c44b56da4d2d2b3165476e770d660862fdae"
+  ],
+  "theories/Adequacy.Lease.no_acquisition": [
+   "D028.Lease.noAcquisition",
+   "e5531c8720131da986ff3795faaad4569a886cc3149e902d1296b9b7a60b0407"
+  ],
+  "theories/Adequacy.Lease.releases": [
+   "D028.Lease.releases",
+   "24df7818b5c164a8a895a2f434d4c21ab3fa4c8c07b61c0f1b50afb7c9761198"
+  ],
+  "theories/Adequacy.Lease.replay": [
+   "D028.Lease.replay",
+   "547576b2045e30b5bfdd096268ddd384f64cef3fad86a4b68eecb5498d717f5e"
+  ],
+  "theories/Adequacy.Lease.same_result": [
+   "D028.Lease.sameResult",
+   "7b6fdfff8c5776ea6f3b087cde286d26da736c17560c2c16b744009092b5fa69"
+  ],
+  "theories/Adequacy.Lease.settled": [
+   "D028.Lease.settled",
+   "7a0ae361817bbd12a2ef28b6093ba6b1ba8e6a0bb5bf5531bdb95977ce2ebc64"
+  ],
+  "theories/Adequacy.Lease.stale_after_reuse": [
+   "D028.Lease.staleAfterReuse",
+   "ea0e31b5dbad1263eb459c3994c9ab983b4ce4c4b3d941d00043de301fe12907"
+  ],
+  "theories/Adequacy.Lease.state": [
+   "D028.Lease.State",
+   "f6d76ccd35a4176c87486548c315752baf9b001f4cf4eb38b6abe46d41939281"
+  ],
+  "theories/Adequacy.Lease.step": [
+   "D028.Lease.step",
+   "debce56ac81d2e095f847573eee24218e1f59a212d65777acad10a059a4fcfc5"
+  ],
+  "theories/Adequacy.Lease.wrong_identity": [
+   "D028.Lease.wrongIdentity",
+   "533921a6bc3d51392c5acd8d70a8683ae7158f5bce62d0a51dfa870802dbd569"
+  ],
+  "theories/Adequacy.close_needs_the_epoch": [
+   "D028.Lease.closeNeedsTheEpoch",
+   "3a77709813787cc8c95062ce1742a03049655bffd06c3259369e8d1c05452ebe"
+  ],
+  "theories/Adequacy.one_is_not_prime": [
+   "D028.Caller.oneIsNotPrime",
+   "00e72ef21309daffa372daaeb28e1a177e10a6eb6916cd3a5c85dddfde3da237"
+  ],
   "theories/ArgumentArity.extra": [
    "Core2.ArgumentArity.extra",
    "8c05e2fd405f6e48bd69b6851f01a545c0c6cb3c076c31a12ca19c41c7f35712"
@@ -9305,6 +10562,862 @@
    "Core2.writeType",
    "ede85aaa132255e8817efb8eb6b0cdde25acf9a84fb21a3a3f4c2fd505259df8"
   ],
+  "theories/Determination.Bounded.accept": [
+   "D028.Bounded.accept",
+   "3e8d84be4171456cece368eaf09acaa3a5d33893c3abfd179ede6d92354ec1fa"
+  ],
+  "theories/Determination.Bounded.candidate": [
+   "D028.Bounded.Candidate",
+   "9d737b517954242e217b7da75436a9d24be746ab0b701820452d3215a059a373"
+  ],
+  "theories/Determination.Bounded.candidate_ok": [
+   "D028.Bounded.candidateOk",
+   "ed048e6721780a8382b561f6d6f5e743612ed5134e701af4be440cc287d72598"
+  ],
+  "theories/Determination.Bounded.candidate_ok_iff": [
+   "D028.Bounded.candidateOkIff",
+   "b92b7f749e6ec8cca5b0708a996a230a6ace816cb11041065d55ff864372755a"
+  ],
+  "theories/Determination.Bounded.candidates": [
+   "D028.Bounded.candidates",
+   "9b5d1f8d1df5923b66254e511e442b9fcfaa7b60d61c107eed5f64ab22da5106"
+  ],
+  "theories/Determination.Bounded.candidates_iff": [
+   "D028.Bounded.candidatesIff",
+   "0dfea5f1f180e74798fdb65e3b2df3ba308c02b266c40422472da0a856c29c37"
+  ],
+  "theories/Determination.Bounded.no_witness": [
+   "D028.Bounded.noWitness",
+   "32aa9e8ee7cea447df0624bf2c58cafad8bb47e45ff2ee98bd544d1594f4150e"
+  ],
+  "theories/Determination.Bounded.no_witness_iff_none": [
+   "D028.Bounded.noWitnessNone",
+   "41e61caf6a4329329d47052d32c2d8b62b853e5f96fc8ed53a3980a0ed55f710"
+  ],
+  "theories/Determination.Bounded.no_witness_iff_universal": [
+   "D028.Bounded.noWitnessUniversal",
+   "a26b9ec65ab2418b1657be466b0551db1b25e9ef029923f2f070d25205012bdc"
+  ],
+  "theories/Determination.Bounded.output_pairs": [
+   "D028.Bounded.outputPairs",
+   "d9ff9c5bb54dc43633abd0204529ba4f6d5df155412fb6f3032e2ecf073a827e"
+  ],
+  "theories/Determination.Bounded.output_pairs_iff": [
+   "D028.Bounded.outputPairsIff",
+   "e60cda45d3e07912984dfd7c8b9e723b0d6b975731755148eadf920efa757905"
+  ],
+  "theories/Determination.Bounded.real_witness": [
+   "D028.Bounded.realWitness",
+   "91d18e4a7af468165614a4601894f1cba505b33ceea4e32eaed3e1c6ae8e4366"
+  ],
+  "theories/Determination.Bounded.search": [
+   "D028.Bounded.search",
+   "b2f1641486bd25c4d7671c93c11affbbad3c695bb7a5f95644ddb5ec1e4383c9"
+  ],
+  "theories/Determination.Bounded.search_sound": [
+   "D028.Bounded.searchSound",
+   "5e0dd54bf837502a6c03b1216f284cd76d85951ec8c363d3a4f41f91d2df25bc"
+  ],
+  "theories/Determination.Bounded.strict_acceptance": [
+   "D028.Bounded.strictAcceptance",
+   "9921bbaf31a8ba61fd58773f5e2507f85bed2481f3ca7dfe10051e586830c4c2"
+  ],
+  "theories/Determination.Bounded.universally_determined": [
+   "D028.Bounded.universal",
+   "bd3b884bec20ab18593f454b734d23e689944dcba6421ebf1ba015e10fe73f4f"
+  ],
+  "theories/Determination.ChoiceControl.accept": [
+   "D028.Choice.accept",
+   "39fdf3015a0e61fafab7f1b951c2326f0217ca247d44a6687409073f2027d793"
+  ],
+  "theories/Determination.ChoiceControl.intentional_choice": [
+   "D028.Choice.intentional",
+   "c42733d856bbad592ff32f65514eff46369dcd6adec42b5fd4e61f7be9ea2036"
+  ],
+  "theories/Determination.ChoiceControl.no_vacuous_acceptance": [
+   "D028.Choice.noVacuity",
+   "6d4ce4626aaf853dbadfd30ba76786b80c519f67c0b3360ab01725570e501765"
+  ],
+  "theories/Determination.ChoiceControl.observe": [
+   "D028.Choice.obs",
+   "a3e81bda3d2956c470fc5f8bbb36dd8f81bd8d7a804b5b0b8757acab8037f801"
+  ],
+  "theories/Determination.ChoiceControl.strict": [
+   "D028.Choice.strict",
+   "cc7ea2ee7b59dc9c20bb45865138cf40d55310598f936db786be39403ac055b8"
+  ],
+  "theories/Determination.DebitControls.accept": [
+   "D028.DebitControls.accept",
+   "3ad5a1f8e4bbe388b95de2b9a6653de6b9dbc085f044775503cc6a89bf3c4e68"
+  ],
+  "theories/Determination.DebitControls.admitted": [
+   "D028.DebitControls.admitted",
+   "9b3ce0a462e4b1e21b3ce0aef2d73d22882c1ca6922988952649fc6f2c78b47b"
+  ],
+  "theories/Determination.DebitControls.amount": [
+   "D028.DebitControls.amount",
+   "8b38a79f5c0d9fc7f297b2daec42c22ef6598186ce64361a56eacfafa01f01f1"
+  ],
+  "theories/Determination.DebitControls.deterministic_but_wrong": [
+   "D028.DebitControls.deterministicWrong",
+   "141bdd09ac00d7c0997a71768b2dd8f57487e5b3706c281a333db386bb9b81f6"
+  ],
+  "theories/Determination.DebitControls.exact_money": [
+   "D028.DebitControls.exactMoney",
+   "5808b17d88bb37f587b05649cfd5c747731e3e254a8e6739a057e1736315d2ae"
+  ],
+  "theories/Determination.DebitControls.exact_money_spec": [
+   "D028.DebitControls.moneySpec",
+   "2123cae51a6755624f88e30c1a7ad1bc6798f01133d2a05160edacd9e114b203"
+  ],
+  "theories/Determination.DebitControls.fee_law_rejects_even_without_determination": [
+   "D028.DebitControls.rejectWeak",
+   "78e8383ac9d289cf1804d50ac2ce8c1f51edef7810a5c4bc218ae76258f642e7"
+  ],
+  "theories/Determination.DebitControls.fee_pair_pinned": [
+   "D028.DebitControls.feePair",
+   "332d4e4e79706751753f73d502af6ae4e4ec41c4cf09192440023d2ac160a79b"
+  ],
+  "theories/Determination.DebitControls.forgetting_amount_hides_pair": [
+   "D028.DebitControls.forgetAmount",
+   "eadcc0bcfdf64909b52c13355404f35028857c5e7a8e3b06bca1ab6d9ac3b7d9"
+  ],
+  "theories/Determination.DebitControls.input": [
+   "D028.DebitControls.Input",
+   "3026daf7968315c505726f2a286d7875af2fa58438764dfad0656f6faedb45f4"
+  ],
+  "theories/Determination.DebitControls.input_universe": [
+   "D028.DebitControls.inputUniverse",
+   "d90b8a833dbc9ca9e96643c360e6f913b5ab4c8defadb012a64c91793cfb4926"
+  ],
+  "theories/Determination.DebitControls.outputs": [
+   "D028.DebitControls.outputs",
+   "a9082a4588ea43fa1617d4b082d2f4a8a6ea31a3e5cd0e774e10ff6d6ae4a2c1"
+  ],
+  "theories/Determination.DebitControls.positive_exact_contract": [
+   "D028.DebitControls.positive",
+   "d9ebc72cf7f813cf761ccff0599e6f390a1aeffff8ee2320b5940c81d61a0475"
+  ],
+  "theories/Determination.DebitControls.required": [
+   "D028.DebitControls.required",
+   "835161d1189e268b7890daaa24127d6dadb72304efd544cb8bebe33b9878b782"
+  ],
+  "theories/Determination.DebitControls.rules": [
+   "D028.DebitControls.rules",
+   "9f620208e2311b875fc7886d4c79174f436d7fe78a4b6b6dbe71882aa5d53bbc"
+  ],
+  "theories/Determination.DebitControls.search": [
+   "D028.DebitControls.search",
+   "1c5713693821f5ffff18d6aca73842443a9ee3f84463956d3f71fbd4f6727b06"
+  ],
+  "theories/Determination.DebitControls.success": [
+   "D028.DebitControls.success",
+   "1b8ff604ff450db8095cbc14201e77173f6a33468717a6349e22733d6fd9dd62"
+  ],
+  "theories/Determination.DebitControls.tag_only": [
+   "D028.DebitControls.tagOnly",
+   "683c54aef8dcf6b306d9fbe88d93bd09dd746b495a343176f279c543cd1eeb3a"
+  ],
+  "theories/Determination.DebitControls.transaction": [
+   "D028.DebitControls.tx",
+   "9eb12386115b4ffbf2b53cfa917f3a9dbdf1ff6d88312b2066800bd611c8a5ee"
+  ],
+  "theories/Determination.DebitControls.weakb": [
+   "D028.DebitControls.weakB",
+   "9c532c526ff1fca692f49b2c701dfcac8f5cab3516c93c0c5016753e4b4b98a2"
+  ],
+  "theories/Determination.DebitControls.weakb_spec": [
+   "D028.DebitControls.weakSpec",
+   "2ab5b6624c4cc5de1ee2544bddb8bced31e7cc49d84c997c020ae1717cf3226e"
+  ],
+  "theories/Determination.DebitControls.wrong": [
+   "D028.DebitControls.wrong",
+   "a25c5d642b3a1e6e71ae4177d1f48874890e17b719d764299cb14651325659f2"
+  ],
+  "theories/Effects.abort_source": [
+   "Core0.Effects.abortSource",
+   "eb80b865b2c4e2eaaf7c1d2fc209187af24ee19bd1aa45e654c9d3768fb5a2a2"
+  ],
+  "theories/Effects.all_prefixes": [
+   "Core0.Effects.allPrefixes",
+   "ab29f1de53d7e1cd11b566e2b4aa34c4bb53019144d6dc30d987118bad17002f"
+  ],
+  "theories/Effects.checks": [
+   "Core0.Effects.checks",
+   "bcf63bb3b623ef2cfdb8905f65549cd1e28040f3c3f7e4e3f48dc0fb0e7e9bbd"
+  ],
+  "theories/Effects.clear_facts": [
+   "Core0.Effects.clearFacts",
+   "e0c9899ab2fdb9871a8216f8ba8d677e01bb7868d70e980185ff9d8c224948bd"
+  ],
+  "theories/Effects.clear_slot": [
+   "Core0.Effects.clearSlot",
+   "149626b95b375610857f257d148db5a7e02ff099e6d4ef83727d5579ef51e4af"
+  ],
+  "theories/Effects.clear_sound": [
+   "Core0.Effects.clearSound",
+   "8ca4a8264c406afc127f3325a31875bd11cb5a540d919afe053cd3085bfbd117"
+  ],
+  "theories/Effects.closed": [
+   "Core0.Effects.closed",
+   "98bef521f186b61129379c0669be1a5edd92f588f6c6041b409a714c8fe72710"
+  ],
+  "theories/Effects.effect": [
+   "Core0.Effects.Effect",
+   "606dae7b2ceec6146bdee65ac400ce072b95bd8610f3f1f60dfa12e0bf47533d"
+  ],
+  "theories/Effects.effect_sound": [
+   "Core0.Effects.effectSound",
+   "5909bc6501de4ddfb7a690c1735eb25c82f34e6b51b64ab83cf2d61f753d209d"
+  ],
+  "theories/Effects.execute": [
+   "Core0.Effects.execute",
+   "87a1a9790aa6ca33be21971c9681097b9520550e7cd70cd1fdb8f6f33cd219a0"
+  ],
+  "theories/Effects.finite": [
+   "Core0.Effects.finite",
+   "ae7e88327acf367615decf054cce293507f8614c3a5dcbd9892d983c662450f9"
+  ],
+  "theories/Effects.finite_closed": [
+   "Core0.Effects.finiteClosed",
+   "e167756457784c367c78aa8ff15e5cc920c206e073cd87c97f58076966a3a9f9"
+  ],
+  "theories/Effects.observe": [
+   "Core0.Effects.observe",
+   "da9a1c7407d84e72aee48c75c4ae4871de78245d16d4a9c78c72d1814be7320a"
+  ],
+  "theories/Effects.outcome": [
+   "Core0.Effects.Outcome",
+   "ff6a5fb42fcd6298bb0f1cbd6acc096c9452623d74d3a4d5fa120d87c6e45879"
+  ],
+  "theories/Effects.pre": [
+   "Core0.Effects.pre",
+   "345c4ed3981ca3b29554a8840a6aae7d3869b6f0ba102de44feabb4ba3c5c32e"
+  ],
+  "theories/Effects.prefix_match": [
+   "Core0.Effects.prefixMatch",
+   "a113e8c5b029ebb290c72d7ec73929fd4ec723e00704ebf8dd04441b2e0bdef8"
+  ],
+  "theories/Effects.progress_preservation": [
+   "Core0.Effects.progressPreservation",
+   "e2da1d26d99d735a1c07e4e499b5ac965266d12456064d4cf82a2376922a7ad3"
+  ],
+  "theories/Effects.reachable_safe": [
+   "Core0.Effects.reachableSafe",
+   "342683b2021fdc10fde98f0a537c48d5831454a3139a4b1f4f821ad013bac2cd"
+  ],
+  "theories/Effects.reaches": [
+   "Core0.Effects.Reaches",
+   "8e8e67570b03a0e6b1b3cc8ae3eaef931ba506f9ec93de48a9582b1ffbc51e0a"
+  ],
+  "theories/Effects.safe": [
+   "Core0.Effects.safe",
+   "c9d29a3d741d846f47db41b4ebf6f3beef14022333e3bb663f338e8656942cc6"
+  ],
+  "theories/Effects.trace": [
+   "Core0.Effects.Trace",
+   "0d00b8d762c44c740b4da2b6cf7ccfe141df11c2d3ae6b2ac97776c1e594f19c"
+  ],
+  "theories/Effects.typed": [
+   "Core0.Effects.typed",
+   "f307b7c4176f847f86c053c29da5afb57fe9a609c938761336d0ffa64ac7ac55"
+  ],
+  "theories/Effects.widen": [
+   "Core0.Effects.widen",
+   "8509e9b07408680d79b87306fb78e11bcce47770b7efafe87a8422c4d75bf0ba"
+  ],
+  "theories/Examples.buffer": [
+   "Core0.Examples.buffer",
+   "51e20b5687baf79bf695e289d4be71768c11c3c3ae72eae7638c9342359a727c"
+  ],
+  "theories/Examples.clear_s": [
+   "Core0.Examples.clearS",
+   "7f608240aaab568e98359c52cef498f7f787281adc0473ed12bd009bbef3df8e"
+  ],
+  "theories/Examples.clear_type": [
+   "Core0.Examples.clearType",
+   "b0e7693008b8d72378e037efbf8df23c89b0f8bbbe8b568e7fb4f66824719b57"
+  ],
+  "theories/Examples.conflicting_owner_assignment": [
+   "Core0.Examples.rejectWrite",
+   "5fb46bbef4c39d8dcf2a026f0963f447fd2b03d872b4d37c00b2f1a02c2b5622"
+  ],
+  "theories/Examples.conflicting_write_is_wrong": [
+   "Core0.Examples.conflict",
+   "b210717841c0a29967da6c9fae89b7ee7d0b56fdbc54c5dba213a01e4dbe1b01"
+  ],
+  "theories/Examples.entry": [
+   "Core0.Examples.entry",
+   "fce654e52e675ab56aa3574e7b4cfbef22a3a77705d699b3e8106021ccc95cd5"
+  ],
+  "theories/Examples.entry_store": [
+   "Core0.Examples.entryStore",
+   "9e890e1cb1a74e8da7e4c9d39ae6baa23e0cda3435e3aface7ce4614a273cdf3"
+  ],
+  "theories/Examples.expired_loan_is_wrong": [
+   "Core0.Examples.expired",
+   "a59e2ba9ddd5424e592f9569fdcb9ee68b0cbcc14701721be894ed760f6ebd87"
+  ],
+  "theories/Examples.forgets_refl": [
+   "Core0.Examples.forgetSelf",
+   "af9ba93631efeb08466490b396bdffacc9834e4124c5678875312a9ec45cb759"
+  ],
+  "theories/Examples.head_field": [
+   "Core0.Examples.headField",
+   "211a08fedb2a006dec921e821c8a0c2a35b618ef16c0beacc87c9d06470e34d8"
+  ],
+  "theories/Examples.hole": [
+   "Core0.Examples.hole",
+   "e1e120b14f4f4128d677b88c5848c9261076f84e32d79cbd5d580e06f6e585d9"
+  ],
+  "theories/Examples.issue15_branch": [
+   "Core0.Examples.branch",
+   "76025f5ef9dee43903c31883a7ab1ff8951cf77aeae608401381c91a3a502b88"
+  ],
+  "theories/Examples.issue15_branch_not_typable": [
+   "Core0.Examples.rejectBranch",
+   "9124c591c9ec934ca64197002e1aadc2b3be9360e9c7565bc8ef38b5f26aee4f"
+  ],
+  "theories/Examples.issue15_scoped": [
+   "Core0.Examples.scopedLoan",
+   "e0ecdde9a42b443965d9269c96c9828c03d2bccbc18a0a5da841316c9edcd3dd"
+  ],
+  "theories/Examples.issue15_scoped_typable": [
+   "Core0.Examples.scopedType",
+   "f60ba5d1bc7b05101276a235173388cab5642d9d0274c9d2ba1a32dd8c8ea814"
+  ],
+  "theories/Examples.issue16_lexical": [
+   "Core0.Examples.lexical",
+   "ff3d4e129e24a038cac2771f4317929b0a93e11012c5628794721ba72f6f6678"
+  ],
+  "theories/Examples.issue16_lexical_not_typable": [
+   "Core0.Examples.rejectLexical",
+   "a7652e6bb0e633b39b964d52f66cd46c3aa79b6cd1d0f2c517494acc06cc9915"
+  ],
+  "theories/Examples.issue16_reassign": [
+   "Core0.Examples.reassign",
+   "55dcf399e3bf2a90e0828869c0992c62582b583c7079bc89cc2d091ab1e799bb"
+  ],
+  "theories/Examples.issue16_reassign_not_typable": [
+   "Core0.Examples.rejectReassign",
+   "3e49e4a05b8ce9b8a95b014ba320660d1476fe6c878c64a35501f313ec9798f1"
+  ],
+  "theories/Examples.issue16_snapshot": [
+   "Core0.Examples.snapshot",
+   "9d33e06d9fe6820b8bd2dedaece0ffb3eada1d6d9e1c2dc209733c3ab63f5741"
+  ],
+  "theories/Examples.issue16_snapshot_starts_well_typed": [
+   "Core0.Examples.snapshotStarts",
+   "76b0a01ba06d28f68ab2f6c4fea39805cac1b1765508fa41576e3b9579582b97"
+  ],
+  "theories/Examples.issue16_snapshot_typable": [
+   "Core0.Examples.snapshotType",
+   "12862ba68813be52cc7e59fa19152d295578318471f8c82a7fa44c5fa372f90d"
+  ],
+  "theories/Examples.overlapping_shared_loans_coexist": [
+   "Core0.Examples.shared",
+   "c31abd0e98d612de8a01e31371f4c9e10e0d1335a7551dc7182db9e16d378165"
+  ],
+  "theories/Examples.owner_ready": [
+   "Core0.Examples.ownerReady",
+   "e49aa425f6fe3fa70afd280954fc97e589417dcffc28f2880a3de96fa39817a5"
+  ],
+  "theories/Examples.partial_move_read_is_wrong": [
+   "Core0.Examples.partialMove",
+   "55c71f6681da8ff7e417b976b80d61ba9069b45cec6776083fbd672f049cdd0e"
+  ],
+  "theories/Examples.partial_move_repair_typable": [
+   "Core0.Examples.repair",
+   "3bffac1195c50937b41551a1e200558920d4bb0ce8a19d40bad0c0e0834e2289"
+  ],
+  "theories/Examples.read_view_type": [
+   "Core0.Examples.readView",
+   "e55ccb9d784c462b1f161d15b8a169f39ffd28090f228008f7b7b7c7b2d490c8"
+  ],
+  "theories/Examples.s": [
+   "Core0.Examples.s",
+   "701b56cf15e9e3409ff067bddab2cf0913a9ec75dbb53b732b575b5fb6bead5e"
+  ],
+  "theories/Examples.tail_field": [
+   "Core0.Examples.tailField",
+   "71853be2d6f4284f6f6e9ea0de266742535a2472db6c7a4dfbafe91febb2f618"
+  ],
+  "theories/Examples.uninitialized_anchor_is_wrong": [
+   "Core0.Examples.deadAnchor",
+   "2bdd0afc3c20c1a4de8b7b37cd3073bd7b871f36a0fd47f3990d23add7c9e72f"
+  ],
+  "theories/Examples.view_read": [
+   "Core0.Examples.viewRead",
+   "2d02aee04ad104d6c97d94cb359498ef32bcc01f8ff3f492a135254d337a08bb"
+  ],
+  "theories/Examples.w": [
+   "Core0.Examples.w",
+   "564c3f64756ce302146d5e45ae18b14630b9ec3523df893d11f9784a951cb33f"
+  ],
+  "theories/Examples.while_rechecks_guard": [
+   "Core0.Examples.whileGuard",
+   "8cfa410eac497c73512c521019f7937c0ed7740f115f72cae7ef9fb633e85813"
+  ],
+  "theories/Examples.write_through_disjoint_exclusive_loans": [
+   "Core0.Examples.exclusive",
+   "212484d3600b88dec7876d55df7cea74a94ad55556f493aa89921446c0991338"
+  ],
+  "theories/Index.address": [
+   "Core2.Index.Address",
+   "005e91e4458e8866564bf26c6de110657505419cde178c48cefc944786e8a98b"
+  ],
+  "theories/Index.advance": [
+   "Core2.Index.advance",
+   "20849444326954ddc24c6cfbc1d7e713889a87f9bc020544d7aca2a272bf3f03"
+  ],
+  "theories/Index.allowed": [
+   "Core2.Index.allowed",
+   "6a96bcb8fe969c953e26b607701389bb0943f47a51e3188db3885d0c8ec631ee"
+  ],
+  "theories/Index.check": [
+   "Core2.Index.check",
+   "fd1b655ea867ffdc8bca0746628b81da24825840da787bbe664f0fc0fe220854"
+  ],
+  "theories/Index.config": [
+   "Core2.Index.Config",
+   "f53d3b397cb01a0c1afaa279abdaa71d6ae3095d76f5c2542dd7f8407f17085a"
+  ],
+  "theories/Index.context": [
+   "Core2.Index.Context",
+   "8433bd2114f2b1849118de6d3eee75363cfda7ba487c9109182146835a752a66"
+  ],
+  "theories/Index.heap": [
+   "Core2.Index.Heap",
+   "05469425a36229ed0e1842f9cafa8765919df6dd6d5fb7d2eff0b0599b7cac0c"
+  ],
+  "theories/Index.inputs": [
+   "Core2.Index.Inputs",
+   "0a77ce3fced1fbed749fe4d7f141f0743e1bdf59d25607308eec208d00d5c4f0"
+  ],
+  "theories/Index.mask": [
+   "Core2.Index.mask",
+   "7cbeb95d81c593c494ee03f9c300fa6cdd793a0ea7df931cc6d6ac9817f16e4d"
+  ],
+  "theories/Index.member": [
+   "Core2.Index.member",
+   "c671bde98c11fbc398755a4cb4e57ab4e29aaba0407bce58af19db4a453fc5b3"
+  ],
+  "theories/Index.op": [
+   "Core2.Index.Op",
+   "86b46ae9be76451a37d4437a3a546df4f8ceb952f759c157c3b806c756e7a469"
+  ],
+  "theories/Index.outcome": [
+   "Core2.Index.Outcome",
+   "ed99e197928c248e635b673e5bbd1cb65f35f7967385f9a4ffe26c943232435a"
+  ],
+  "theories/Index.protected": [
+   "Core2.Index.protectMask",
+   "5044752f7009df5180b67a54375232af7fee659c68b98dec1c309dffa92ecdb7"
+  ],
+  "theories/Index.put": [
+   "Core2.Index.put",
+   "d42671e3eeaefbd0f9d218f961f01182569b10e730ea67fccdcd131f32d15381"
+  ],
+  "theories/Index.reaches": [
+   "Core2.Index.Reaches",
+   "3620ee574a1fb9b3a87d1e2e59f3d79b78e5d342d8ef180eddbe0f608dc362c5"
+  ],
+  "theories/Index.run": [
+   "Core2.Index.run",
+   "462be698614490d44c2833df1b9c99b292a90c4209bada585be2851fe9621e3d"
+  ],
+  "theories/Index.same_place": [
+   "Core2.Index.samePlace",
+   "51877a925b850fd09fee74bc50da7fa8aac0c5b1d949e1a655627683719fa4b4"
+  ],
+  "theories/Index.set_at": [
+   "Core2.Index.setAt",
+   "f92b94e60e45dcb1a03bbbf82885241b72064e2e0cb5df3811fb13823037c50f"
+  ],
+  "theories/IndexExamples.D": [
+   "Core0.IndexExamples.D",
+   "9de329ba24d9e476191d9e49fc17ac36512d3c15cd25ff49490597f78c0ad02c"
+  ],
+  "theories/IndexExamples.after_end": [
+   "Core0.IndexExamples.afterEnd",
+   "0969c6c4015283472b7569729d1311dd0c5cb45488e2621887e42839a6d9670b"
+  ],
+  "theories/IndexExamples.ambient_parent_blocks_index": [
+   "Core0.IndexExamples.ambientParentBlocksIndex",
+   "4217595a109251fdf14680a8044561af03ca00653d3156ae12dd5bbaa2905bd4"
+  ],
+  "theories/IndexExamples.at_length": [
+   "Core0.IndexExamples.atLength",
+   "6354b2fdc7a624de581dd0a14d457c65dcf7b725d38c456b910c9f58becb95a0"
+  ],
+  "theories/IndexExamples.both_shared": [
+   "Core0.IndexExamples.bothShared",
+   "e2b742a568af90786452b89e294c9a2021b5131aa2d0e7893ec27fd67fd4b4cd"
+  ],
+  "theories/IndexExamples.empty_collection": [
+   "Core0.IndexExamples.emptyCollection",
+   "4e23d4dd4f3ab4e9963856224da4395566fd5cb943a0220c7f416c2f81714c28"
+  ],
+  "theories/IndexExamples.exact_offsets": [
+   "Core0.IndexExamples.exactOffsets",
+   "39d246b06fc82361f095f182c45735e241020519a4c9acd5e66a23cf51999ea1"
+  ],
+  "theories/IndexExamples.execute": [
+   "Core0.IndexExamples.execute",
+   "8e19821501b9a687b57be0e8daec941d1ecd16eb4386bf0eb4a37a83b2e0bcef"
+  ],
+  "theories/IndexExamples.expired_name": [
+   "Core0.IndexExamples.expiredName",
+   "e2ce01494c91b5d927fb3a6282cdf1fb63e6136fc564caed55fcf17b61e6bfc5"
+  ],
+  "theories/IndexExamples.held": [
+   "Core0.IndexExamples.heldView",
+   "1ed1260150f16e8df265d9d6b5e80d7be0564b3a705eef308b907f17000a8bbc"
+  ],
+  "theories/IndexExamples.indexed_allows_sibling": [
+   "Core0.IndexExamples.indexedAllowsSibling",
+   "93314ed614c498c498bc0366970ccabe29646d179d444afaa5af63889843327e"
+  ],
+  "theories/IndexExamples.indexed_blocks_parent": [
+   "Core0.IndexExamples.indexedBlocksParent",
+   "fea906ea2efefab738cd5028e7e7ea941397e39c9098b783ec51409b16bd9a20"
+  ],
+  "theories/IndexExamples.initial": [
+   "Core0.IndexExamples.initial",
+   "038f1e4901d3f583dde23e422c2ff641226dac20cd68d673741d25734d2202f7"
+  ],
+  "theories/IndexExamples.old": [
+   "Core0.IndexExamples.old",
+   "5abe0d4ef800dd133760baa9debcb0626563466d619959bda35fa63c4fa0b4a8"
+  ],
+  "theories/IndexExamples.older_name_cannot_bypass_mask": [
+   "Core0.IndexExamples.olderNameCannotBypassMask",
+   "b14480827540f4f5eaa489aed5851f23a0a203808198f17199406cd476dc3a77"
+  ],
+  "theories/IndexExamples.only_selected_element_changes": [
+   "Core0.IndexExamples.onlySelectedElementChanges",
+   "851c7ec6d3a3a1b29371a505025c2f66863625c76586ac304ccb8d25ed19f9b5"
+  ],
+  "theories/IndexExamples.pending_reader_blocks_index_write": [
+   "Core0.IndexExamples.pendingReaderBlocksIndexWrite",
+   "72d8fb3d8a9084bcb40a74ea0eabe88b338ea42df8e38a382d5afc4deeff5f47"
+  ],
+  "theories/IndexExamples.receiver_cannot_activate_over_index": [
+   "Core0.IndexExamples.receiverCannotActivateOverIndex",
+   "ce9f0f16c7f453b050c0de38349f836d32846a60456ab1fdb784597a0b7d0e8c"
+  ],
+  "theories/IndexExamples.reject_stale": [
+   "Core0.IndexExamples.rejectStale",
+   "d990815b6ad6036d6e1d3e8ad664aec763c7bf90e2a9c239bf426aad90226acd"
+  ],
+  "theories/IndexExamples.root": [
+   "Core0.IndexExamples.root",
+   "a0af59c6671c7d98bec464f008b65d3d054ee643fd65dd2b72b8314838dce3e7"
+  ],
+  "theories/IndexExamples.shared_is_read_only": [
+   "Core0.IndexExamples.sharedIsReadOnly",
+   "68d85baabaa8bb9885f2f656f16f9e646d666df48bfdfba2c28c8d6dc3718884"
+  ],
+  "theories/IndexExamples.shared_then_writer": [
+   "Core0.IndexExamples.sharedThenWriter",
+   "a48208f07bee7353c11885b045b83c63d62f2373ef6db4c12a8ead63a863456a"
+  ],
+  "theories/IndexExamples.sibling_allowed": [
+   "Core0.IndexExamples.siblingAllowed",
+   "d0c2032952c6b51bc577ea2cb5fc2350cb050b2a0c7f644d80156c6d37e83b3d"
+  ],
+  "theories/IndexExamples.siblings": [
+   "Core0.IndexExamples.siblings",
+   "fd71bcccb1e531fbe27173c5e9a3f49101aafb100491f788bc0dd83b0ed0f7d5"
+  ],
+  "theories/IndexExamples.stale": [
+   "Core0.IndexExamples.stale",
+   "bf929b208105a5896ebddea4fe7bceccab07eb24ad3e00f01e911ac16822ab38"
+  ],
+  "theories/IndexExamples.stale_is_wrong": [
+   "Core0.IndexExamples.staleIsWrong",
+   "04c8c7b7972e1d6c1b76751db48262927c56028f6a935c20ad4fbb7f5338f3d3"
+  ],
+  "theories/IndexExamples.two_reads": [
+   "Core0.IndexExamples.twoReads",
+   "ddb5b4c44311599977f66f9f8e1b214cee73ebfa5f308ec741f87627c67c3272"
+  ],
+  "theories/IndexExamples.two_writers": [
+   "Core0.IndexExamples.twoWriters",
+   "bf50616d69840b2ba99af576eae32ff51ee19f6e800b4f2cabc4dc727fd62a4b"
+  ],
+  "theories/IndexExamples.undeclared_bind": [
+   "Core0.IndexExamples.undeclaredBind",
+   "1e436430e662372cdb70691a9885791c35cd7ba74ec173e205f6681c9c64592a"
+  ],
+  "theories/IndexExamples.undeclared_replace": [
+   "Core0.IndexExamples.undeclaredReplace",
+   "910de576f63edc218af635cc1d46b7e94c96fd49304c5f2788121d03a7ce30ee"
+  ],
+  "theories/IndexExamples.writer_then_reader": [
+   "Core0.IndexExamples.writerThenReader",
+   "143c7112c40bf157796149c5a7e402613edcda1b5d3be9241414435ba590942c"
+  ],
+  "theories/IndexExamples.xs": [
+   "Core0.IndexExamples.xs",
+   "8b0896d3fda3c1794cbd8ce48665f7e9d2d1d4206f493975539d432ab73c844f"
+  ],
+  "theories/IndexExamples.ys": [
+   "Core0.IndexExamples.ys",
+   "8d88220b1e13897cc161674f5ab1ffe261f635f3f040f013a29d6664ade34ac1"
+  ],
+  "theories/IndexSoundness.allowed_clear": [
+   "Core2.IndexSoundness.allowedClear",
+   "b2fcd82f021b59d0c29bda416287bd8e41f7271f61cfa80638df3c5ba5d112b8"
+  ],
+  "theories/IndexSoundness.apart": [
+   "Core2.IndexSoundness.apart",
+   "f1cfd44a22ffb7fb26257626c6c94d1dc4a45ed241efaa563e6ca623ce7e7f1c"
+  ],
+  "theories/IndexSoundness.checked_run": [
+   "Core2.IndexSoundness.checkedRun",
+   "01f663824db0c569a70ce6c5578fd6b567eceb3d73ed68629f5e0d9b1c667a1e"
+  ],
+  "theories/IndexSoundness.exclusive_apart": [
+   "Core2.IndexSoundness.exclusiveApart",
+   "131795a3facd00568a9422963c09736e0e5aa93c8a54e727d51fe508055b06bc"
+  ],
+  "theories/IndexSoundness.finished": [
+   "Core2.IndexSoundness.finished",
+   "a771b433d71925fd2a5bf61eefad15c298b1934b5fe7a3b419098595c6b1fe87"
+  ],
+  "theories/IndexSoundness.finishes": [
+   "Core2.IndexSoundness.finishes",
+   "7fc71bba5d95f8ada78095d470b85bd5ed134690093dba71f576efbe40e72479"
+  ],
+  "theories/IndexSoundness.index_guarantees": [
+   "Core2.IndexSoundness.indexGuarantees",
+   "8370ddedd03b44665e044594dffd978be6daf7c9d011313a7223b5a8fa019d35"
+  ],
+  "theories/IndexSoundness.index_safety": [
+   "Core2.IndexSoundness.indexSafety",
+   "4bc6a32224db7d3d9b5cf6fb00a51af3429f6fd8f0089df44c03f8d124c08b69"
+  ],
+  "theories/IndexSoundness.live": [
+   "Core2.IndexSoundness.live",
+   "9385a79b3c612a484a5da8c1278ab881bfc639017c8f1a63a54efc2db82228c5"
+  ],
+  "theories/IndexSoundness.mask_nth": [
+   "Core2.IndexSoundness.maskNth",
+   "5ffca12fe56bb9e63a7b7c2ca02ab46e8bbfb84845b58ba677450f9fa37980f6"
+  ],
+  "theories/IndexSoundness.masked_access": [
+   "Core2.IndexSoundness.maskedAccess",
+   "30a8e91a1f489a2154ea39e9a125f0b879dfacba5e9787c81c0973d4f3848eb3"
+  ],
+  "theories/IndexSoundness.masked_move": [
+   "Core2.IndexSoundness.maskedMove",
+   "98b241fe338e3b3859a49bb1448163777f9f279550a6d4604b2a112c632aa62d"
+  ],
+  "theories/IndexSoundness.other_offset": [
+   "Core2.IndexSoundness.otherOffset",
+   "becc0d98f22887e95155a76dcbc0b214ac2b10f00bd7ab889e45c3e897606d3b"
+  ],
+  "theories/IndexSoundness.overlap_self": [
+   "Core2.IndexSoundness.overlapSelf",
+   "66718a9311b77f7783eeacefc97fd81fd22c7ee8266a5f64fbf0f041a4b323c2"
+  ],
+  "theories/IndexSoundness.preserve": [
+   "Core2.IndexSoundness.preserve",
+   "2f420a5ecfa049956e840e3b8b5592e52883bfd91d351eca389022f06faa1fb9"
+  ],
+  "theories/IndexSoundness.put_other": [
+   "Core2.IndexSoundness.putOther",
+   "8e91d58c4686b5e0fe2c3c915f109a2da0f3b890587dc661c8355656e726fe16"
+  ],
+  "theories/IndexSoundness.replace_live": [
+   "Core2.IndexSoundness.replaceLive",
+   "ecf9e6f402cfc809ff0fc262403350be2e70762c6a4b32c235a9af48c299840b"
+  ],
+  "theories/IndexSoundness.safe_step": [
+   "Core2.IndexSoundness.safeStep",
+   "9f35aee9cd2fc9374d3febe1f9e3413f3463865ac0e54f86a26b883ad31e3b8e"
+  ],
+  "theories/IndexSoundness.selected": [
+   "Core2.IndexSoundness.selected",
+   "8e3ac02d6dccfbdb677f42b6699254390dc9548a1e7bf4a091f43d6f5aff0adc"
+  ],
+  "theories/IndexSoundness.separated": [
+   "Core2.IndexSoundness.Separated",
+   "d3c7689a53351b0e1ea853cedbc80b8528a3eb90b95275b0f8f2047460628431"
+  ],
+  "theories/IndexSoundness.set_at_here": [
+   "Core2.IndexSoundness.setAtHere",
+   "f248142c433f0b6356d67d246861b6294073ee17d7b7edcbc7f5aecc2c867095"
+  ],
+  "theories/IndexSoundness.set_at_length": [
+   "Core2.IndexSoundness.setAtLength",
+   "6e8f91f62a472b1138e05c9e9a4ebe8eda0f72a20ee687d3c63fc35ff22594ec"
+  ],
+  "theories/IndexSoundness.shared_stable": [
+   "Core2.IndexSoundness.sharedStable",
+   "d974b83f1374569a031ae97e441f20d1ebdf16e82038572986410e8584b7b1a6"
+  ],
+  "theories/IndexSoundness.shorter": [
+   "Core2.IndexSoundness.shorter",
+   "d4451034eadcd06a87a3d921962d09c0727a3df1dc625c42845c6458ee0965de"
+  ],
+  "theories/IndexSoundness.store_effect": [
+   "Core2.IndexSoundness.storeEffect",
+   "697e783a852c3ff18a88ae1a27b9299cd84723b57225f6a73a82a60b883a1cc7"
+  ],
+  "theories/IndexSoundness.store_frame": [
+   "Core2.IndexSoundness.storeFrame",
+   "7307861650f7d949e0554d05e70761db93a4012a598bca4b348c7c5b8a343688"
+  ],
+  "theories/IndexSoundness.store_here": [
+   "Core2.IndexSoundness.storeHere",
+   "7757411dd139dfc1e3131ab182112eeeed43ef21fbfa61c42bb1558ea61aad1c"
+  ],
+  "theories/IndexSoundness.store_live": [
+   "Core2.IndexSoundness.storeLive",
+   "d74de96be7f71b83907524f149c7e5cb3a4fa74ec3ad8244bc7617f5b2be7867"
+  ],
+  "theories/IndexSoundness.valid": [
+   "Core2.IndexSoundness.valid",
+   "6629ad1054f7e88c19e1090315bfc50c25162ac2ee5c91422d106675f5742b7f"
+  ],
+  "theories/Live.bind": [
+   "Live.bind",
+   "f3ef727bd782035ef633f7b8d7a42660b9eea78afcc9e1c610187fbe742cb326"
+  ],
+  "theories/Live.change": [
+   "Live.change",
+   "5377f878de84e5606b204449a4aabffc9e49fb62fbf3c48118011df77c60acca"
+  ],
+  "theories/Live.empty": [
+   "Live.empty",
+   "f68e75cf1d0b2e5d8efbd924be517e94e4113267de949d0cf3497c0a16e81d72"
+  ],
+  "theories/Live.erased_last": [
+   "Live.erasedLast",
+   "525fe6480f6a2a3dff28d4e00e67c288ee5b51c8019f3c81d2bd3c03f22af891"
+  ],
+  "theories/Live.extract": [
+   "Live.extract",
+   "5298b67582535e26c74b07b8e2216a83c1637f8346d370fcc9bf0842947b207f"
+  ],
+  "theories/Live.history": [
+   "Live.History",
+   "9b4265efc714474a276c0abdea852491ffcd79a9b53f6e1b87db06036e0ed812"
+  ],
+  "theories/Live.locks": [
+   "Live.locks",
+   "f0f50d35f9084355d423f57d0c363ce91415515f1b68f548f6fac6ebbe117957"
+  ],
+  "theories/Live.mask_exact": [
+   "Live.maskExact",
+   "948dde5c117a2abb2fd107309b579af47ff4c8d3dca8e3db128e3cbadd518fc7"
+  ],
+  "theories/Live.names": [
+   "Live.Names",
+   "cab953daf5dbe6503916d451bd6d8c4ebdcb937ede7d786bc514a4c440170e85"
+  ],
+  "theories/Live.projection": [
+   "Live.projection",
+   "096fa346d7f94f4415107e0b5644935053910dd59a809dfbc57b0c9452939c59"
+  ],
+  "theories/Live.replace": [
+   "Live.replace",
+   "9575b317f6eaaa040ec4e547885066bd3cef58c6dadf4f64c8bcb9f467bda4dd"
+  ],
+  "theories/Live.selected": [
+   "Live.selected",
+   "1475ac411d631372d8c06228d9f31d194b2a6eb858c8709b91776d7c7d9ab030"
+  ],
+  "theories/Live.writer": [
+   "Live.Writer",
+   "435f5037ed6f70bb8ecd7f408fd78535d27fb5ad0f31131920bdad1dcd5327e0"
+  ],
+  "theories/Memory.empty_cells": [
+   "Pilot.Memory.emptyCells",
+   "3b34201631c3d54ff3de0848ed898d41413cb32df4bb4511419bf8c20808c585"
+  ],
+  "theories/Memory.get": [
+   "Pilot.Memory.get",
+   "6790d38dfcb1c48751e481b839d4f731cd8ff78c19b170d0bb5caae6fb40e509"
+  ],
+  "theories/Memory.get_fields": [
+   "Pilot.Memory.getFields",
+   "7e308e85f4270982dc4ab752a9ba6db21c79a70730fb99138fd8123a3b14c0aa"
+  ],
+  "theories/Memory.mark": [
+   "Pilot.Memory.mark",
+   "ac46b25d5c6f800a69840816c69cfba82e6b71609945ef31694f1c8dc26f20cb"
+  ],
+  "theories/Memory.mem_rel": [
+   "Pilot.Memory.MemRel",
+   "7bbe72215329264b16117ac8ad3f4e75bb221656d36549536793b037538a6f9a"
+  ],
+  "theories/Memory.occupied": [
+   "Pilot.Memory.occupied",
+   "3bd0235e37a964104fbe2c664ced9f2600e32c030407c916381b57e585382c94"
+  ],
+  "theories/Memory.put": [
+   "Pilot.Memory.put",
+   "85eff8c24a92f70e5c23cc7d138c9154346be790c909ddce540d38508637e488"
+  ],
+  "theories/Memory.related_get": [
+   "Pilot.Memory.relatedGet",
+   "91a8c3a87bf56c6b1e90aa96f3dbaaad542480d67568d2b6f8cdec08e36b00c2"
+  ],
+  "theories/Memory.related_get_fields": [
+   "Pilot.Memory.relatedGetFields",
+   "cb28e30bc993a8a52ebbc01e3471d92dfd68336bcf3b1ca0a5250f4b8d8ae970"
+  ],
+  "theories/Memory.related_nth": [
+   "Pilot.Memory.relatedNth",
+   "206a78007a457fd27a0c0718037c9bf34f7e2bb35e35da4c23b772c47b854e42"
+  ],
+  "theories/Memory.related_put": [
+   "Pilot.Memory.relatedPut",
+   "4d44f56b5ec323ca195e6cf34c490ff4a2422052335f464ee5810fd17fc5ec92"
+  ],
+  "theories/Memory.related_replace_local": [
+   "Pilot.Memory.relatedReplaceLocal",
+   "fdb5f43a9f3fdc422baafdb9ab2e2afd93c2e7e8631f03dcb115e8d35054c935"
+  ],
+  "theories/Memory.related_set_fields": [
+   "Pilot.Memory.relatedSetFields",
+   "327aebd51862b7e5869dc09dfb75cf56cafb794afb00acba6d300d248504e6d4"
+  ],
+  "theories/Memory.related_shape": [
+   "Pilot.Memory.relatedShape",
+   "e78c92167b9ffb1f7b373447438f430562b6014d4d9017a51e0af1aa063eee3e"
+  ],
+  "theories/Memory.replace_local": [
+   "Pilot.Memory.replaceLocal",
+   "8982b2445bf2b45d9946e50354dfcb04d5951b83bfa429f6d77fab9e32dee386"
+  ],
+  "theories/Memory.set_fields": [
+   "Pilot.Memory.setFields",
+   "2177b81b9dfb95e276c67543313dff33111f2671ed04b03538ef3623564b9776"
+  ],
+  "theories/Memory.shape": [
+   "Pilot.Memory.shape",
+   "3fbda6a9c14c5c8d0097a5307b2968de66462a406a60f62d7c1587f5f34255b9"
+  ],
+  "theories/Memory.shape_eqb": [
+   "Pilot.Memory.shapeEq",
+   "23f97fd31f67fdfc2fbded5fbc1247c2391e61288e0cc92b6646fe7783c32d1c"
+  ],
+  "theories/Memory.shape_eqb_refl": [
+   "Pilot.Memory.shapeEqRefl",
+   "2db54b749a8da2cfac978835869bfc08e9ca72c98c8e227f7935446028bc64ad"
+  ],
+  "theories/Memory.tree_map": [
+   "Pilot.Memory.treeMap",
+   "999f4f309cadff29b6fdb02b43ae2238a6f3f78b410b781d3f9684f401e2ea28"
+  ],
+  "theories/Memory.tree_rel": [
+   "Pilot.Memory.TreeRel",
+   "16e08136b525bf3a342cc50895126b7985d655c11863d41b6dcb9398d04316e3"
+  ],
   "theories/NestedTake.after_move": [
    "Core2.NestedTake.afterMove",
    "6fd630a920c326ea89ac4206428082b35635179f82a5ff797fd53205dd944c1a"
@@ -9372,11 +11485,495 @@
   "theories/NestedTake.select_value": [
    "Core2.NestedTake.selectValue",
    "50af59b0437cca36dd6e5a147d64c58df25c94443ed8906dca74c3cd444016d9"
+  ],
+  "theories/OriginOrder.Cases.dropping_is_unsafe": [
+   "OriginOrder.Cases.droppingIsUnsafe",
+   "aeb3e6826b0049068331809c48ed735d8f4b1ebabe3881aa1c48a509c3b8c156"
+  ],
+  "theories/OriginOrder.Cases.inventing_is_unsafe": [
+   "OriginOrder.Cases.inventingIsUnsafe",
+   "a2f2a30a79954eee666a1867e8c91210b55b84ba10a0cde114eaed5d56e24009"
+  ],
+  "theories/OriginOrder.Cases.no_common_state": [
+   "OriginOrder.Cases.noCommonState",
+   "f829f39b0609c7eb6d45e8f557e33d78c2ce1f6ed1d07db8d2a6961bfe43ce0c"
+  ],
+  "theories/OriginOrder.Cases.protects_root": [
+   "OriginOrder.Cases.protectsRoot",
+   "2db0a3e8578c3542c6444e2f5dba80746a0cf7b6c12463167ba546508aa44669"
+  ],
+  "theories/OriginOrder.Cases.reverse_fails": [
+   "OriginOrder.Cases.reverseFails",
+   "9c4cbce3eec8a43a8dcf4a215bebb711990520bbe3e02f9a63b24f9d6808a1e4"
+  ],
+  "theories/OriginOrder.Cases.scalar_into_loan": [
+   "OriginOrder.Cases.scalarIntoLoan",
+   "f82f910b131a299486d2689fcc743f2c73152741df9a8ebc02ce234f5fb70b5a"
+  ],
+  "theories/OriginOrder.Cases.slot": [
+   "OriginOrder.Cases.slot",
+   "d6c34ea259889e9f532ff1c364538ee903c6e809ae09faa485ff5d328e3a08c1"
+  ],
+  "theories/OriginOrder.Cases.x": [
+   "OriginOrder.Cases.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/OriginOrder.Cases.y": [
+   "OriginOrder.Cases.y",
+   "493923aafd6c783451126b6376e8a8ce439ee4af43b9669a124406bd46e868cd"
+  ],
+  "theories/OriginOrder.below": [
+   "OriginOrder.Below",
+   "9a71caf2703e8014ee6f596359e92d72b620c2c05d782aeeccbc57bd2641ca47"
+  ],
+  "theories/OriginOrder.bind_below": [
+   "OriginOrder.bindBelow",
+   "b1db438e22c6f5123044e45553ea2dcd28c77d532b24c21aaf17e7fb640848e9"
+  ],
+  "theories/OriginOrder.compressed": [
+   "OriginOrder.compressed",
+   "85795de11ce5cc7e5cdd32cb30c361b47f5f775d4678496e6c8c38d4fceb30df"
+  ],
+  "theories/OriginOrder.covers": [
+   "OriginOrder.covers",
+   "100d7f84d4e3468f6c05475e50b8fab4266367fcf1e6b7e9630f0b2ac23fc5b2"
+  ],
+  "theories/OriginOrder.forget_below": [
+   "OriginOrder.forgetBelow",
+   "5e901dde899c95f7c1a2e9fcb8e6687f7e08f34cd8945233c7b4db0f8bc1702d"
+  ],
+  "theories/OriginOrder.insert_below": [
+   "OriginOrder.insertBelow",
+   "29128275b79bfc5041b676b970c7abacfa0fe52cb488cb9605487c3e42111764"
+  ],
+  "theories/OriginOrder.lookup_below": [
+   "OriginOrder.lookupBelow",
+   "a3f35dee6f921328de2460f553ddd80310c0149a58e9157e680461559ca38156"
+  ],
+  "theories/OriginOrder.monotone": [
+   "OriginOrder.monotone",
+   "f343e0dc99ef18dfe2d27f9b8a88ae5830638a3f5357190d3e9445d0d304ffcd"
+  ],
+  "theories/OriginOrder.reflexive": [
+   "OriginOrder.reflexive",
+   "2a06f48271c4a358124ecdf8a7ca53571afa19edca15a6cd505c6c37f2632654"
+  ],
+  "theories/OriginOrder.represented": [
+   "OriginOrder.represented",
+   "0af1835f8334ff5a9eced38b38c12f748914cf2a7c413d444d831bff45117ee9"
+  ],
+  "theories/OriginOrder.transitive": [
+   "OriginOrder.transitive",
+   "bccf072dcb8098c82b34416e276f5a6224085b11e21b0a0ea7a76b67591a0b69"
+  ],
+  "theories/OriginOrder.write_below": [
+   "OriginOrder.writeBelow",
+   "cacb4bae3b348e1aba6945242175215868974c1963fe6d35c323a0501c0ac0a0"
+  ],
+  "theories/Panics.Examples.abort_in_drop": [
+   "Core0.Panics.Examples.abortInDrop",
+   "36c1a770e07cedbe4949ff85fcfb93294004d64001db9578b5d89a98d8152922"
+  ],
+  "theories/Panics.Examples.bad_cleanup_is_stuck": [
+   "Core0.Panics.Examples.badCleanupIsStuck",
+   "9623bb04f99bb433cfffb8aea5f84a4995474a885c6eaa0b0daf4216152fbf3d"
+  ],
+  "theories/Panics.Examples.clean": [
+   "Core0.Panics.Examples.clean",
+   "5ed9e48bd6459deabd14344805045153847df69f1d2e8b2791d789608ea76223"
+  ],
+  "theories/Panics.Examples.exact_boundary": [
+   "Core0.Panics.Examples.exactBoundary",
+   "dfe21ef5957eca155268218d94d45c81292c7294145ea8864ec506506a2e2b5f"
+  ],
+  "theories/Panics.Examples.no_unwind": [
+   "Core0.Panics.Examples.noUnwind",
+   "bef4542bd1da93b92be063f092619cd8d92fe3f615c89004f2fb551331a15967"
+  ],
+  "theories/Panics.Examples.normal_cleanup": [
+   "Core0.Panics.Examples.normalCleanup",
+   "8b4a0ccc04896172d4aa0b4a50d6a358ed078d195c0544c309a2f550bfc01977"
+  ],
+  "theories/Panics.Examples.pending": [
+   "Core0.Panics.Examples.pending",
+   "1832c5d29b1f1a56ac236b9129de46da4b24f8435f04bd98d48942ab5a710d40"
+  ],
+  "theories/Panics.Examples.slots": [
+   "Core0.Panics.Examples.slots",
+   "ec3564b84a06e27ca5ad3efb6f9e3887e2be0119f81d1f193e5e1524b14bab6e"
+  ],
+  "theories/Panics.Examples.start": [
+   "Core0.Panics.Examples.start",
+   "ab63461fc7d8b7619ebbec2a27ef374f270d8fd641db193fa827b59971b625d3"
+  ],
+  "theories/Panics.abort_safety": [
+   "Core0.Panics.abortSafety",
+   "ae64dcb387f49c210c65cdcd2a74781dff674bd0be22c99ddef83b42cc3739d5"
+  ],
+  "theories/Panics.abort_stops": [
+   "Core0.Panics.abortStops",
+   "fdd5666427a5485523ce1d17c5d717d2c0c72da1508595aaadbe4e571aa7c90f"
+  ],
+  "theories/Panics.append_run": [
+   "Core0.Panics.appendRun",
+   "c1f2848a4c6567eaf99dce2ac3a400c7eeb9ef7cf221a12c954e6ef16dfc786f"
+  ],
+  "theories/Panics.bounds_projects_to_abort": [
+   "Core0.Panics.boundsProjectsToAbort",
+   "1600ab77b1878e77be04f714f5fd402716a973b0b2740c3a1e0626f15f3ddab9"
+  ],
+  "theories/Panics.defined": [
+   "Core0.Panics.defined",
+   "769c9aaea6b9eb7928d8858b540916ac2c0243f512c09728a478a78b9235216b"
+  ],
+  "theories/Panics.execute": [
+   "Core0.Panics.execute",
+   "3d02435db0245d9e2ef087ea054ea175e7b6594dbe662b34462f92ac6fa4d124"
+  ],
+  "theories/Panics.fault": [
+   "Core0.Panics.fault",
+   "44101c9076fded9f8e12f53484bb2531200252c6922aa4b539716c7d7ac06952"
+  ],
+  "theories/Panics.index_defined": [
+   "Core0.Panics.indexDefined",
+   "8707abf9aae6a04f1c67040324c3b2fec5e10909eb193e40654a21ed03d3b7db"
+  ],
+  "theories/Panics.index_exit": [
+   "Core0.Panics.indexExit",
+   "8c6b624d40acc14289cc2fde83982537e636bb68ef2950df8bce25dfe6805ea0"
+  ],
+  "theories/Panics.instruction": [
+   "Core0.Panics.Instruction",
+   "456ead4f7be1b8f509541b3d070a538010227bcf100641588de257775203c64c"
+  ],
+  "theories/Panics.one": [
+   "Core0.Panics.one",
+   "4f7eac73f7c8d4588df576b6fe63b406a22a8c40983e010bc88741a946d8f302"
+  ],
+  "theories/Panics.one_safe": [
+   "Core0.Panics.oneSafe",
+   "64e1b52b231ca2a6cd11a191042fe8c92b1cd3e5bbec2de8b79491a60b13ab18"
+  ],
+  "theories/Panics.out_of_fuel_is_stuck": [
+   "Core0.Panics.outOfFuelIsStuck",
+   "1db6c6f846b7b3e222e264f163bdbe42690b6bbd0e83c483c4bd4c4f302d2e74"
+  ],
+  "theories/Panics.panic_exact": [
+   "Core0.Panics.panicExact",
+   "9d4cac124e95fee5fc64f45f7494357bee03c510dfbfb95bb2da38f711fb1cd9"
+  ],
+  "theories/Panics.path": [
+   "Core0.Panics.Path",
+   "06143574a3a194af2c9ed9c9fe72c47261c473fbe415631a43e104d51987a8ae"
+  ],
+  "theories/Panics.path_safe": [
+   "Core0.Panics.pathSafe",
+   "e69cf08c025dfe5b326abe49b7e18359b5a3a4b2c9277abdcf3ac6af1b342d17"
+  ],
+  "theories/Panics.reason": [
+   "Core0.Panics.Reason",
+   "32cc28e64fbbddef8b8d9d4552ab6a66a951d6cde747c74ecba9a3ac7d77e803"
+  ],
+  "theories/Panics.result": [
+   "Core0.Panics.Result",
+   "cad95383d931fe883626e15eb3567675bcdd8706b8b16824389dd719b9a1a7c1"
+  ],
+  "theories/Panics.safe": [
+   "Core0.Panics.safe",
+   "faaef547face1e6399ddd5964e4859e2cd705322840b6e92caa674a6de2e1afe"
+  ],
+  "theories/Panics.stale_projects_to_stuck": [
+   "Core0.Panics.staleProjectsToStuck",
+   "e1ccfd74710042311292765019578a649a51e59e07e25026cd68045dd62426c4"
+  ],
+  "theories/Panics.typed": [
+   "Core0.Panics.Typed",
+   "b7bc93ab8f52801074241dd4a5d385f3b8deda5e8ded1b30d2b0273ba22bdaa4"
+  ],
+  "theories/Semantics.advance": [
+   "Core0.advance",
+   "3f04f06fdb9ec3efe0f398351cf6a9d6c5618068c98646639d0095b76a47145b"
+  ],
+  "theories/Semantics.anchor_live": [
+   "Core0.live",
+   "69cd3aade740b0c71a7815f411afc053602ed84e4d801c184dd0dd770753c627"
+  ],
+  "theories/Semantics.choose": [
+   "Core0.choose",
+   "b00d721793a147ef97a80687c20c7751eccc845c1a1509a7a549fa8d2a2a682a"
+  ],
+  "theories/Semantics.config": [
+   "Core0.Config",
+   "9aab6cb6fbeff8f2846568ff821649389594ca13fa85dee84b781be19f1401bc"
+  ],
+  "theories/Semantics.eval": [
+   "Core0.eval",
+   "ae15cad38aded6287386f4e98b95959dff0dd2cd51fbdc9f62d7306c3d3c9d29"
+  ],
+  "theories/Semantics.frame": [
+   "Core0.Frame",
+   "8a170aebc174b6b83b82f703e20d80714bc64b63505ab6bf986ceef18bf4bf28"
+  ],
+  "theories/Semantics.load": [
+   "Core0.load",
+   "782b187f0e5f217959929e239b25073f23630726aee792a26d854fca36738391"
+  ],
+  "theories/Semantics.load_tree": [
+   "Core0.loadTree",
+   "f3091858f6fe55d7fb6b84b858370726ef0627d0345c081fa53bf884a821808d"
+  ],
+  "theories/Semantics.outcome": [
+   "Core0.Outcome",
+   "1c7a07ef8b238cb1f31cabb7ca79154b0a8df9306b4d22e69d954edebea6daf5"
+  ],
+  "theories/Semantics.reaches": [
+   "Core0.Reaches",
+   "2b95d02c099b7cd58da6e8d89d92255fcd2e31b398a6379cefc587ab9aececd3"
+  ],
+  "theories/Semantics.resume": [
+   "Core0.resume",
+   "628d060a7464269122657ceec3ee0ecd6289e29729623610bff97cd0546883c7"
+  ],
+  "theories/Semantics.start": [
+   "Core0.start",
+   "c34725ef06d395f59abcecd94af19e538e3b429b6b19be63db03c6e70a4f7cfc"
+  ],
+  "theories/Semantics.step": [
+   "Core0.step",
+   "0e0da15cf9f8c6f2cbcd7e24bdcda890da4611978ae61990cf0b6ebc6a73f58b"
+  ],
+  "theories/Semantics.write": [
+   "Core0.write",
+   "bc223f8b81f110e30862ab3c691959e6188c6d14c9878d71baad32fafef5ae67"
+  ],
+  "theories/Soundness.advance_sound": [
+   "Core0.advanceSound",
+   "c60fe0f83b982c968502080c039f6bc1ea06b3cdb6fc4902a81236b2e904e51f"
+  ],
+  "theories/Soundness.blank_matches": [
+   "Core0.blank",
+   "4004934feb8884fea0deb3cd07bb44fa611cc313b73c8112b26005cbe8133261"
+  ],
+  "theories/Soundness.core0_safety": [
+   "Core0.core0_safety",
+   "35a55dadc0979a220b8b5f619a1fe1e2f78c7c8fc23a413d840542657a88da8a"
+  ],
+  "theories/Soundness.eval_sound": [
+   "Core0.evalSound",
+   "3c0897ead0faec2823dc8acf0e1736647d8abc9663d7707bd48e3f9f3427757a"
+  ],
+  "theories/Soundness.filled_matches": [
+   "Core0.filled",
+   "627168489e2a58b0ec952f788b32349677f4f5f6bd527f375bc7011ed20c5a83"
+  ],
+  "theories/Soundness.guard_sound": [
+   "Core0.guardSound",
+   "255878cfcf4ec6fa99e6517b820a1eb5e08e7af17108db40219bd382cc969c8d"
+  ],
+  "theories/Soundness.preservation": [
+   "Core0.preservation",
+   "55165b40cb53dbc0c6a18a876d31bdfda114aefabcbe63fafefdc44b7f1c5035"
+  ],
+  "theories/Soundness.progress": [
+   "Core0.progress",
+   "1ef368cce25c72139ddc41e92457cee86727c616c1817474cd8db832aa6c91da"
+  ],
+  "theories/Soundness.ready_anchor": [
+   "Core0.readyAnchor",
+   "3b4afe26edcc829ce248d46deac959ec2aa32fbf8ca38e9dc1224683818dd87e"
+  ],
+  "theories/Soundness.ready_load": [
+   "Core0.readyLoad",
+   "04f2af715061befe8b78d91abdfc7a4480be242b623f2898c626d66685efba01"
+  ],
+  "theories/Soundness.ready_load_tree": [
+   "Core0.readyLoadTree",
+   "fb2777953522211aa3f9f530d8b2e9acd838b590eb34d2d65039e70a061545f0"
+  ],
+  "theories/Soundness.resume_sound": [
+   "Core0.resumeSound",
+   "d68f860f9c63703a6f2950c3972ed09d0a262872972e2834f2e3876812f2dc6c"
+  ],
+  "theories/Soundness.safe_outcome": [
+   "Core0.safe",
+   "57d1dfae81a8a49abe535cbfd6a710ebff29c6cf0642b4938a5b2663ed23e135"
+  ],
+  "theories/Soundness.weakened_matches": [
+   "Core0.weaken",
+   "edbb95264b8d975872b3c5f653f636a69b6a7386ad994cb5dd24e606410ad555"
+  ],
+  "theories/Soundness.weakened_tree_matches": [
+   "Core0.weakenTree",
+   "81159ab76313b61799de53a568f0b55037f0ed8b74ef74aa35245f7e3b268401"
+  ],
+  "theories/Soundness.write_sound": [
+   "Core0.writeSound",
+   "8a2781457ad78fb7556c9b7e4e239f2583944b3672c756c505d59c7c3824eba9"
+  ],
+  "theories/Syntax.access": [
+   "Pilot.Ownership.access",
+   "847ed3b236bc53165037d9b92945d0232005ab7fb13eb6203c6d58392feb2f28"
+  ],
+  "theories/Syntax.bit": [
+   "Core0.bit",
+   "200b7fa80e8d111dde68b8c52e14484bafa878cf934fe5e0be424b772ca7367d"
+  ],
+  "theories/Syntax.borrow_intent": [
+   "Pilot.Ownership.borrow_intent",
+   "79de6dab474be6dbef50e19570b947119dd3a7c5f3b2b91a726aef006f414818"
+  ],
+  "theories/Syntax.carrier": [
+   "Core0.carrier",
+   "b64af3f0c2fb885e5c13528b6d01adae1f8be1e8d5aa8f0bbd64e4b86264fe4c"
+  ],
+  "theories/Syntax.clear_of": [
+   "Pilot.Ownership.clear_of",
+   "dfa581d30b5e7a569029cadddaadb9a8c513360cea41fdc830ff60b63adcffcc"
+  ],
+  "theories/Syntax.erased": [
+   "Core0.erased",
+   "af3168b71989b99f7a475d37b821d1d5d50eee4ae07d131fdd7f5974470eead7"
+  ],
+  "theories/Syntax.expr": [
+   "Core0.Expr",
+   "715ff3ff6b4e2185ff3bed70edc825f1fa285fa7268e4a3e752f3dc536f2b9de"
+  ],
+  "theories/Syntax.facts": [
+   "Core0.Facts",
+   "2da28b2de6f928dc59d2594b02040a615ffda3bba378b81f9195c5ad822ad4cf"
+  ],
+  "theories/Syntax.field": [
+   "Pilot.Ownership.field",
+   "1edb26fe4cf8beb058932e256719e600ea83cfc474f2e38bc88ef35b300e1061"
+  ],
+  "theories/Syntax.int_ty": [
+   "Core0.intTy",
+   "ab3e81c02304264689a9956abd1ec934e31baf745b6d1b39fefd6096f89eea34"
+  ],
+  "theories/Syntax.int_val": [
+   "Core0.intVal",
+   "7d24dcbb6c10657fc050510f56ab91183213421e415b2afad7e4bc040198fb99"
+  ],
+  "theories/Syntax.intent": [
+   "Pilot.Ownership.intent",
+   "c982a7d861407e589ae8072d66219de213b436d68d5c7ee5eecb0f7d8d831a98"
+  ],
+  "theories/Syntax.loans": [
+   "Pilot.Ownership.loans",
+   "b0d02e4c35ef4e9548eefe6c126acbd2efc348b9edbe0cb0b19f33a5a186de63"
+  ],
+  "theories/Syntax.may_use": [
+   "Pilot.Ownership.may_use",
+   "bfdecceeded50b442edc4722749d26cb3d39b843349892216d1513c5b6e2c298"
+  ],
+  "theories/Syntax.mode": [
+   "Pilot.Ownership.mode",
+   "e2a7672f304e7847cee80adb530c39fe535ee7cebd1c9f2ebff1dbe68af18f45"
+  ],
+  "theories/Syntax.overlaps": [
+   "Pilot.Ownership.overlaps",
+   "aeac8ead859d14d7985b2279ee74013817ff3f650e4605ada102371d9b8311e4"
+  ],
+  "theories/Syntax.overlaps_prefix": [
+   "Pilot.Ownership.overlaps_prefix",
+   "f6bc411704d46bd67cc8ef602ed7376819fe00de7315c5375c23608876802296"
+  ],
+  "theories/Syntax.path": [
+   "Pilot.Ownership.path",
+   "d17528fa91ba3d5bfae5698374a832b294286f2492b6f736d5ead80cee24bc3b"
+  ],
+  "theories/Syntax.path_overlap": [
+   "Pilot.Ownership.path_overlap",
+   "60162830e165e34617960aafe2a8adbea64586b739d9a6ed1c79acbc561587f3"
+  ],
+  "theories/Syntax.path_overlap_prefix": [
+   "Pilot.Ownership.path_overlap_prefix",
+   "844195e8c454ac7ac92c6be190719b2b269cc805fe89444e0d81f5c8c28e4000"
+  ],
+  "theories/Syntax.place": [
+   "Pilot.Ownership.place",
+   "de9a6128cda75003955220ab314e6e85c0ffb3489b46b0464237310711c7c767"
+  ],
+  "theories/Syntax.prefix": [
+   "Pilot.Ownership.isPart",
+   "e7ab1ee8dd5e128498077e670831c48294871187ace00ffc908ee817926ab0ff"
+  ],
+  "theories/Syntax.resolve": [
+   "Pilot.Ownership.resolve",
+   "384e548e5368a8bddcb0853891b6229b6b147dc65267f8095d1ade79218388ad"
+  ],
+  "theories/Syntax.select_loan": [
+   "Pilot.Ownership.select_loan",
+   "b7f773f262ecf8b6ad106026d66e3412a4b4cc40e5b698bf94d168879ac95a35"
+  ],
+  "theories/Syntax.stmt": [
+   "Core0.Stmt",
+   "035a40878d7c2e9e0b155a929acaf00c1abebf468992969cdf4db05071eabeb0"
+  ],
+  "theories/Syntax.store": [
+   "Pilot.Memory.Store",
+   "0755acad9d381785aa7fd690cc57709ba4f68e23ba51e7d971bca4b586f81c7f"
+  ],
+  "theories/Syntax.tree": [
+   "Pilot.Memory.Tree",
+   "155bf966c0d55ca23dcc97affd75ede12e418036aeddc2c4ea806a566b8ef624"
+  ],
+  "theories/Syntax.ty": [
+   "Pilot.Memory.Ty",
+   "d4650c47807f66753d8cb32066df3cd8a5391a95b4b544e7567d5a36222457d1"
+  ],
+  "theories/Syntax.unit_val": [
+   "Core0.unitVal",
+   "d129dfab17b9f823f1c59177da42786c018be0ca4327edb13d63e6cb2c3e51cb"
+  ],
+  "theories/Syntax.value": [
+   "Pilot.Memory.Value",
+   "2342e1f0ac3dd1064582fea36e0e0d5003e3b7dbbf787758e5573958e8d578e9"
+  ],
+  "theories/Typing.anchor_ready": [
+   "Core0.anchor",
+   "716b4fa4b48918bceabc314602ebe9c6095b343b46ce9ba4758280fd2ccf5027"
+  ],
+  "theories/Typing.cont_type": [
+   "Core0.Cont",
+   "012eabcb1dc2ef2ffcb3ca68a2b4035e2fb969abf8800de878346338bd9da225"
+  ],
+  "theories/Typing.expr_type": [
+   "Core0.ExprType",
+   "7ea87c454d1af55c9c11affe76aff8e8eb8fbf5d08bde7eee02575cdc32ac103"
+  ],
+  "theories/Typing.forgets": [
+   "Core0.forgets",
+   "e99a11c7c697584229d721513287f57a70615e47d063086ad9c54e1a66c34f9f"
+  ],
+  "theories/Typing.matches": [
+   "Core0.Matches",
+   "3e6ef34c3bb836452871800743fbe0d767d3d7c9b35fc796e3cca4846153fb20"
+  ],
+  "theories/Typing.place_ready": [
+   "Core0.available",
+   "284a619c524a9762246782f129ba3f6e72f8d3002ac9796ed1450ec46ded2c10"
+  ],
+  "theories/Typing.present": [
+   "Core0.present",
+   "1e09d2aad1ade61d150fe72a1f6b8478cf488619375d0bde2f793ada6bd12d52"
+  ],
+  "theories/Typing.ready_tree": [
+   "Core0.ready",
+   "461f0539d8661c71c075b325ea445e948eedff7196d81bb0a6dbc757f7af74b2"
+  ],
+  "theories/Typing.stmt_type": [
+   "Core0.StmtType",
+   "7e04431d6a67aecacd35befafd75114a95ef9b7c974c31c9aeffd02173c3bf83"
+  ],
+  "theories/Typing.well_typed": [
+   "Core0.wellTyped",
+   "ff1f81b57544948138f5f05df56fd15fc929e075d1b491714107870e59b03912"
   ]
  },
  "files": {
   ".gitignore": "c5a06c7cda72bdde975c417280738d2d778dcb8ffd1aa2a2163185ac793a69ee",
-  "CONVERSION.md": "a4be51efe58390a9cb6b45415827b8a440df2cb9d14f7f7288f28ab63adea83f",
+  "CONVERSION.md": "c14945c1786ec8afbb8640a95d248f405d6ea41db4f8d0d1625aa0a65d8241a4",
   "Makefile": "bbdb696601491555278836d6f98cb49e7467767d3ca9b95c81da6a99ca0e4093",
   "README.md": "88a82341cbb1c0e18cb637885409ac961626f1d9635b28cb40a1167c00fb0b39",
   "_CoqProject": "b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8",
@@ -9457,26 +12054,35 @@
   "cases/services/README.md": "50b9c098b643d0942131d4ef922358f53097c79a00f7bd08356dfb48326aebec",
   "cases/services/providers.and": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
   "cases/services/window.and": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
-  "coverage-baseline.md": "ac7b65eb0fc7bb934b152e4bc3d466f3b3a6e65fc30326ba81a2a6560b51d5cb",
+  "coverage-baseline.md": "6b51a5d3dd21dd045244ef2d9c3ac59ab18090141160dc4a45c79bd9f62dc1db",
   "coverage_audits.py": "05eb1ae2bede4374f6eb01e5f7a9f0313ffa92ab80ed8c62c531f4b09e110dbf",
-  "coverage_links.py": "06ef216fa4878e0210eb181979a47a25882613a10708bc6e790a0c68f581d1f2",
+  "coverage_links.py": "d73488ab38d353fcb37d02ba4bb979cb95e8ac6f001e7f31e8173927cdf1c6bb",
   "coverage_members.py": "5dc63ec09cb060458b246ea6ecbcdf6d5b442cc5d2b16923af65afab91410f8e",
   "coverage_refs.lean": "bdbc283bac5c873b1929520dc15efdebbdafae43e1f47c31e042e8fce3af87aa",
-  "coverage_refs.py": "36a3ad38eebce762212fe3eb31a05779648d725fc996c9870dd1dfd46f294fa2",
+  "coverage_refs.py": "f21fd9c8673967d65cce6d700478002bb915e208477ada2a58ecc5472ab09555",
   "dev.mk": "3c67b645ce2a592598bb67cda1d07669678a74053f92f4b47a9ec4fc0a1fcd57",
   "development.md": "c14abc66893712275fd1b2e94a4b0b307f57c1a56ed5d7e6d243f3da8d361b50",
-  "lean/.gitignore": "229d8b38ac9387aa36f489942948231d7d44e79d8eff45ef554f698994d10041",
-  "lean/Backfill.md": "2de3ae8153f68571e8cdc4c93fd9b4d3f09cc20415f9ccb2222b9626b1787533",
-  "lean/BackfillArguments.md": "c9405ca78f875671bf4d4f29d71a9520b72967895fee3e1a70c634249f646110",
-  "lean/BackfillCore1.md": "f0f4e9367d4af79da5f1fb5bbad77d543ccc2c73d66120361ecf264d26eeed58",
+  "lean/.gitignore": "2a3046b0899b696b4efc125d53e303007dccd1fc46d829379c70de25128c9644",
+  "lean/Backfill.md": "7a3725668caa82de20bebc255498105c1ffff985788d8ef314a944bb8a603bb1",
+  "lean/BackfillArguments.md": "37311f1d85cf315a3aa523e60da9c843f8647b9c32340468be828691841ff951",
+  "lean/BackfillCore1.md": "a98ded5a0deeac80f1d2a3792738492ffd0c11e8cd50827e5a6491375026b034",
   "lean/BackfillCore2.md": "1d0ede7b108cf597b20d6a4b8938d81a1a052ff905ba8e1f3b81fe97a435e8e1",
+  "lean/BackfillEffects.md": "f49f8c6c98edfffc798c60ef06d1d718c7023158670f4983f4c9df8a18de69af",
+  "lean/BackfillIndex.md": "1aa054b6db66a9db9d1209e653074c82c2f6b5a099bd07b4a70cc9b987ddf9c5",
+  "lean/BackfillIndexExamples.md": "4e63df85325d1ade176b9a6b9dd4b7f79d45e0343bae8c332ceb4408420fb820",
+  "lean/BackfillLive.md": "25e64ef982c81e974ad9a3be8d91cd0dfc3ceb44a9e12a84a511fb952c17aae7",
+  "lean/BackfillOriginOrder.md": "40921c917223314316dbf1c29dd955f5b362e758ce539cd9f144935ba989b510",
+  "lean/BackfillPanics.md": "f9b2f490bd724cbcf3a4c5b25d7d9bcc8c08905b8529dc399987608a7b48cf71",
+  "lean/BackfillPilot.md": "286f7c6bb4bca446914a27a01a6bd423a6ee09bb6a57aab565679d20be17acb5",
   "lean/Cross.lean": "be7f78d872bb47e946e4213d872734be5be71dc600685b6d2af6997540fef718",
-  "lean/Pilot.lean": "fcbbc90f14189ea91e2c1e94a5cc33f38a6f57d13d3a41614f2d94313dd5d22c",
-  "lean/Pilot/Adequacy.lean": "208cb16681251e4c4fd47fdf76e3ecf52d11f99a9f42b3647d3052ab738d1e77",
-  "lean/Pilot/BackfillAdequacy.lean": "d3e6334ee837226ebbb87434cc1b840dee6bb50fc44343d623d897bcd68da418",
+  "lean/Pilot.lean": "bedc36077c87d3638c49058471d4b3763704e7aaf6d1139cb2850727eb02f9f0",
+  "lean/Pilot/Adequacy.lean": "a7fcef8ebaf4ddc961d2c9ae4a2b116924cfc91aff03e18478a4b730232e2222",
+  "lean/Pilot/BackfillAdequacy.lean": "505f2a192ff03f64495bdf4a0f70e5c280039783e21f4ca3c6ba9a719bef9de4",
   "lean/Pilot/BackfillArgumentArity.lean": "a03ab8ccb5b458abd59c56e781361b5963b2247a22a86508890780bcef3b85cb",
   "lean/Pilot/BackfillArgumentLoan.lean": "dce39923d6f199f460d7eb27d8599f1257b053c14043445457c42ea8fde83621",
   "lean/Pilot/BackfillArgumentThird.lean": "ab68c303ae3d4553ebf6d2824151e37acba1d3442a6c7f0f276ff5adf4838444",
+  "lean/Pilot/BackfillByteIs.lean": "5b20f04b614518c6b3965a651011f5cb81a6398375367ac2d8d936a4c99f3162",
+  "lean/Pilot/BackfillBytesAt.lean": "6a8cc44594970ac73ac5736aecc919c738321a337a4a612a3e3b70b76a94ab93",
   "lean/Pilot/BackfillCore0.lean": "3889d4d963610a03a8c4983849f1e5185ac9ff273b98ba8168f33404a2fc8421",
   "lean/Pilot/BackfillCore1.lean": "cd49d2f920448ccfde27fd2b130fb0824d5ba02b7ad123f400ac5e64e0ca786f",
   "lean/Pilot/BackfillCore1Examples.lean": "febbbc6759e3152b0441075ed1d6439f98b0e52cb4188b9806d3e21ec5d57d40",
@@ -9487,19 +12093,34 @@
   "lean/Pilot/BackfillCore2Soundness.lean": "d54682ec5653d0eaa8f24dd1465c3a7a6e5c5af67fd9e3a48e0c422e8e479184",
   "lean/Pilot/BackfillCore2Typing.lean": "16a9f58fc2fdc69c15eab8a364f74c97a21c6b2d6532812cf6e7b7437339820c",
   "lean/Pilot/BackfillDetermination.lean": "24673cea04049ca0cb78b1392f8d4c82616208625c80ca14f28280ef2b69c421",
+  "lean/Pilot/BackfillEffects.lean": "d41e65f9b2b4d708ffe249ccd376560adadb34a7b3eb6686bd2d6455f44da7be",
+  "lean/Pilot/BackfillEffectsProofs.lean": "b40b407822948e1c65e6e5d2250ff8535ace01587523bbb6f2618298e99785e8",
+  "lean/Pilot/BackfillEffectsStatements.lean": "0c39418a87d5484253941bba6cce2266950d7049793b5efb592fbae5e52ec3fc",
+  "lean/Pilot/BackfillFragment.lean": "2ed210df720b2abf807086b4aa2df59a283d33f07a1634f1bde5306d21203cc4",
+  "lean/Pilot/BackfillIndex.lean": "8ecbfb802697364e6abca1cd1cc6ab93cce5149c7fbb39c4443f9a8a06e7d872",
+  "lean/Pilot/BackfillIndexExamples.lean": "fdf5dd4dc5cc0d9ca17a20a188bfe1d1bc9dde655cae22e9027ee34a23a8eac6",
+  "lean/Pilot/BackfillIndexSoundness.lean": "75e0a157e2841ef1136234a0b17c6d05218f66cd36db3930712e2069a78396b3",
+  "lean/Pilot/BackfillIndexStatements.lean": "10ffca17526960fa3df1a0627a47aacec722cfce9fcaac86d5bfab1ad50498af",
+  "lean/Pilot/BackfillLive.lean": "48c6959bcc53261ddaaa25422353aeedcc35a606b4ddf565d4860081d552686e",
   "lean/Pilot/BackfillNestedTake.lean": "16c2836b09a9b45c4c388c77c98f16bb0066528866a385b6137daaf4762c35f7",
-  "lean/Pilot/BackfillStatements.lean": "c61fbde5e9fd8d6745f5256541190668a53e2cc7701dcfad776554bad84ea304",
-  "lean/Pilot/BackfillUniverses.lean": "b4a1b7ee5750358ae17fcaee85e9c4ded61d2ee2ca3708cfa243863c745b6979",
+  "lean/Pilot/BackfillObserved.lean": "d43d5973c93fe32cbaac5599052c1dc532639136c9056eef6931680ca9884f51",
+  "lean/Pilot/BackfillPanics.lean": "3b910ab7f017c0b6ba4e217fc8d9efe157bafb42fbc8cba0873eec9e75d60c94",
+  "lean/Pilot/BackfillPanicsProofs.lean": "087309e7eee67042e53c678234633f30f66b07a44e997a69615adcabbc0c3f85",
+  "lean/Pilot/BackfillPanicsStatements.lean": "4cf57657ca92647dfdec8641ae3e094f63f7d70811075eb80f64fe72e686f9f1",
+  "lean/Pilot/BackfillReport.lean": "901582270171c282fc7a47ea3424849ceccd4e3d1f84d7652429928fb99e7d34",
+  "lean/Pilot/BackfillSameBytes.lean": "4e142d5008bef2e60eb42a008fb2faccbd65f0c3df142aae7e05d85389435282",
+  "lean/Pilot/BackfillStatements.lean": "029a579f8b93f0a4bc092dae3f184123f9db13eb4eb3aca819a9fe9c28a2b016",
+  "lean/Pilot/BackfillUniverses.lean": "1b165c938547a84af3350424d997d1d45df69d7f6bcd3678b27bf5541c86dc0c",
   "lean/Pilot/Body.lean": "174d3845d15d71b3f0e3aa5aa0261437d17723a435879bb97168e88ef551d431",
   "lean/Pilot/Boundary.lean": "37892a7dd49edced9c5c44499b14cdedace9180a87e768742053024e8834d5c4",
   "lean/Pilot/Captures.lean": "e65e567dc6adaf695456c466afa85602090ace16ce78e0e6276bd89db5822eaf",
   "lean/Pilot/CleanupRuns.lean": "f3ad6dcdc85fa5b37af66e18bd0ea02f535f6d718ff98dfa343b4bc86c1dd6cc",
   "lean/Pilot/Contracts.lean": "411cacc94cf8687b29a561a77be288ecdb5096ca5d60c33bcfd9399774685d5d",
   "lean/Pilot/Controls.lean": "77caca7d359a002139d71e6d3fef96c381ce214b3bb968dfcdc74eb2fe8db232",
-  "lean/Pilot/Core.lean": "3e0930168b398c206f092671b82c1827591cad6ba4413d5dd773e7cd3f3ad697",
+  "lean/Pilot/Core.lean": "ba0c17c7f9ea77d60cf2ee3d9e3d6dc595b8e86956f0c00c732a39e20a3c3fbe",
   "lean/Pilot/Deferred.lean": "4f9dfdf66709f3facddd539b316b9c98092223ce75c4710f885612e9c221c20f",
   "lean/Pilot/Destruction.lean": "943e55cb6fd859716d559223e28c06260f33722d90802d516bd064fb5f142dc5",
-  "lean/Pilot/Determination.lean": "403e6ba632869a66a4e5092bbe5160d66f00459d24b16ea52c6bc4bdf460bab1",
+  "lean/Pilot/Determination.lean": "ae1d432f5e5fd4c0d84e9d5488ce318118ae8bf77f16048448a9b1df6ae76915",
   "lean/Pilot/Entry.lean": "25c17d19477567f09fc3308c5b3d0b3f28d83c119e75493559e4fc7067146236",
   "lean/Pilot/Equations.lean": "f25247df6a1247ced3d54d91e8f466638c8bc8d6c59f7748dc2174ee25a8b674",
   "lean/Pilot/Examples.lean": "0960ca251ccc1db7a03919ca6083691940a7582070629e374cfd7dba17377af7",
@@ -9510,27 +12131,30 @@
   "lean/Pilot/HandoffRuns.lean": "a1828be164bbcb19d3901a76c21867aa5c16d828b66d0d54d327d3d189c9a15c",
   "lean/Pilot/Join.lean": "24f6a4360dcab441ecb045d8c0e4ae8df2276b3473bde107edba21c17bf2bb66",
   "lean/Pilot/Lexer.lean": "9680be4783d0b58e36897640e5256416579737cf9fcd3d78c8a274976616a952",
+  "lean/Pilot/Loans.lean": "5ed2cbbb3571e69089ba1a6c417cfd088bbb837a5994fb929a32a9c4dc43b77b",
   "lean/Pilot/Machine.lean": "88297ebf2eb52b2e0240e213128b6bcd00543a1ebfb46f7a3dcdadc9b8d84260",
-  "lean/Pilot/Memory.lean": "5d266ec6ae85a688c70b4322050e3c8b81db9e1a13eed80df6252b132c5f80d4",
+  "lean/Pilot/Memory.lean": "6a3e7c117db115b99b7736e8a96792d876978cf9391f82f3064be59c7f000260",
   "lean/Pilot/Move.lean": "d1495ecd5d85c1bb20ef8348db816370dc5f578c49ca30d6bd09aea19c592ec2",
+  "lean/Pilot/OriginOrder.lean": "d16e389bee1a1707d145f3a7a2db5e4f91ddf3e6a128b906a8d526a2840c8b18",
+  "lean/Pilot/OriginOrderStatements.lean": "52f368873215d1b095754e37d68bf9017f0c196687a5e07a345da5324d7a8efc",
   "lean/Pilot/Origins.lean": "730a94dc83a4de5d692270078631778bdbcc52c85e047ead383e16f4915825b4",
   "lean/Pilot/Ownership.lean": "fb1e5feb66929484f6572f8cefe031246a143127059e6bd2f020126f0ba55a03",
-  "lean/Pilot/Recursive.lean": "cd0bd5f11dc8528d4eb8a470758362b8d41a6f0bc0cd03feb1fbecba9d7861ff",
+  "lean/Pilot/Recursive.lean": "82a6be7674f8e4d1ee04952a486617c154ea7f91093897b2a2490989432dfaf7",
   "lean/Pilot/Row.lean": "87ce7b25d5c8761f6d919f03ae165d8b7d87dd14389143bd0302120762616c88",
   "lean/Pilot/Safety.lean": "e4fc925d3b10c4fa661600c07a248fb6948f39a868415dc9b6932be602a30bfd",
   "lean/Pilot/Validator.lean": "de12ddc9de9ec15fe07e4d2073e9013068b1feac0f0f9048cac30d6e276f263f",
   "lean/Pilot/Watch.lean": "c0cb88a88568e24e2b8fe409b7960a079d1aa99ab2bb161aa35d2c7544ccabd9",
   "lean/Pilot/Window.lean": "34b8132f8cd5fc870c7383da3ad4ce59a6bbf156f4e22f824624c40684232fcf",
   "lean/Pilot/Witness.lean": "a075e6372d6fad54707e4cba14403b545e46b7f7a35b32b50233d2e00230a7a5",
-  "lean/Port.lean": "45952211ee7489e5e17dbb3a39094b8d051ef5e45529b4a5021730de9c71fe21",
-  "lean/README.md": "680d13ca92ceec3460625bd84ddb20cd2352210efe2b2000b87e7990f5bc48b8",
-  "lean/Replay.lean": "5cf97138c0a27646b555bfd82fe9a35291c8d5e0020f3d63e6aa5186791b6273",
+  "lean/Port.lean": "caa9316271639ea59f075da778483c091dc11574c770a75a5f1f65abde7560bc",
+  "lean/README.md": "f483f3afe7d526f6aa31c34b1a9291376efad50ca225d8c7d89b37c24f45c48a",
+  "lean/Replay.lean": "f7f3451fee27e3b9f866ade21ca4fa816de39cd22a39b3730f777e0683f38e51",
   "lean/check.sh": "32dd1c4395a9a220c42b06567858f40d6273a91a2ebf8e69a2ba97252e329650",
   "lean/cross.sh": "8baf362c829ce618ff43324f5e0a378749a176146733bd2b554ffc2d5d9ce582",
-  "lean/inputs.sha256": "6150a9efd529518cf936fccfd429c3603db9afb203ed9dad338a9751281336b7",
+  "lean/inputs.sha256": "c4bd5d3e02200c06f61097778563ed33ef1cba3036f2b8ac113bfe344d0bf180",
   "lean/lakefile.lean": "266ae3f390e10b4612e3960d66b6c0871dd35d29e22d154865ae5884f965a9b8",
   "lean/lean-toolchain": "f3ea78fdd417d39483583b721709727c225eeea0c0e9d29283de43f577411095",
-  "lean/negative.sh": "cd5d1737743a237897ebaeece88f7a3defb5c595a0bf6c70d43071680639dd7e",
+  "lean/negative.sh": "fc1fa1c439263806b7c75bbe3ae61e00f71eb68f2f34461cae88f5fc4f8e138b",
   "lean/transfer/ElementLocation.lean.inc": "e03e1bb267cabdf1b75b38422824ef78f36aebb642d6d9f05228ce99c4c37cb8",
   "lean/transfer/ReplayBatch.lean": "ea36eba0988cc3d1abaa90f1eec0ccc0f1e66dfaa534d9a5adc06b1cbccfc556",
   "lean/transfer/ReplayElement.lean": "76fe28c7657cc342e6af6b539181715c225489683dbcbb78c228449bb4c02846",
@@ -9867,12 +12491,12 @@
   "pilot/test_export_same_bytes.py": "407c79b458eec2aa33c68552c54013b7720489ce1b6584bcfa7fe128d4b163e1",
   "pilot/test_observed_calls_rocq.py": "67b4ecb2daa26c0775eb303cf3b3c77d048df9330ec3d09814cdb92c5a704ef2",
   "pilot/test_report.py": "e721c08ab80844c88e614391d87bbe2e60e5ea0cfa2799331fb986da246a55a5",
-  "port.py": "7c5f3598fe0bd13aff4add2b7ea1c1c0738778d357aac64657895073ce4ef3ac",
-  "port_coverage.py": "65ec2f30df7da627d987ab4b810aabdcacd4924e685b14de308e34f9bc36f719",
-  "test_coverage.py": "a6ee89cdbfdf7597c28731c1a7ffc3d869d3cec0a5984d55a3b8ab3f1bb24514",
+  "port.py": "bd93d1aae65d797474efccec9ffa42f1c5346ee2ea288b258a87e3623d38a25a",
+  "port_coverage.py": "c370da67175d7d8dcc4cb8560d15819879a25a43271bfcfbeb0c05548c71ced3",
+  "test_coverage.py": "d4b9b42893f8853c227fe5a6745a46e4f8005ba1a5fd5a4f034a7740a8d4f6fe",
   "test_coverage_audits.py": "acd5f51e4797d46f6a90558ea705a2ac4f33590de58e52d5029d690b14f4d1f3",
-  "test_coverage_links.py": "4ced9a4d3c62e5c9202d462be186e2148e78aeee1ae2318c5686a61d68db07d9",
-  "test_port.py": "4ab59714e58a0de89db6039c26f44db591e793f02c4f2fddcc9f407657efb705",
+  "test_coverage_links.py": "3ebb508ee72c53999baff6c83a0b0197984383b4788d2975a9293f8b04182953",
+  "test_port.py": "a660bdbde24d6b10b65ba82ddfb9d24efed8fee6d079477288eee110086b3271",
   "theories/Adequacy.v": "f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c",
   "theories/AdequacyAssumptions.v": "c718bdf78ec9af3899ebb14aaea481fc68d66ec25524732c13cb81935ca6d5c4",
   "theories/ArgumentArity.v": "179d715583e515ac8eefb1062184e82aec7dcca55c7008a74ae9841997474b38",
@@ -10349,27 +12973,90 @@
   "Core0.Deferred.deferSafety",
   "Core0.Destruction.destructionOrder",
   "Core0.Destruction.legalTrace",
+  "Core0.Effects.abortSource",
+  "Core0.Effects.allPrefixes",
+  "Core0.Effects.clearSound",
+  "Core0.Effects.effectSound",
+  "Core0.Effects.finiteClosed",
+  "Core0.Effects.prefixMatch",
+  "Core0.Effects.progressPreservation",
+  "Core0.Effects.reachableSafe",
+  "Core0.Effects.widen",
+  "Core0.Examples.clearType",
   "Core0.Examples.conflict",
   "Core0.Examples.deadAnchor",
   "Core0.Examples.exclusive",
   "Core0.Examples.expired",
+  "Core0.Examples.forgetSelf",
+  "Core0.Examples.ownerReady",
   "Core0.Examples.partialMove",
+  "Core0.Examples.readView",
   "Core0.Examples.rejectBranch",
   "Core0.Examples.rejectLexical",
   "Core0.Examples.rejectReassign",
+  "Core0.Examples.rejectWrite",
   "Core0.Examples.repair",
   "Core0.Examples.scopedType",
   "Core0.Examples.shared",
   "Core0.Examples.snapshotStarts",
+  "Core0.Examples.snapshotType",
   "Core0.Examples.whileGuard",
   "Core0.Exit.exitSafety",
   "Core0.Exit.exitsExact",
   "Core0.Exit.noIteration",
   "Core0.Exit.routeExact",
+  "Core0.IndexExamples.afterEnd",
+  "Core0.IndexExamples.ambientParentBlocksIndex",
+  "Core0.IndexExamples.atLength",
+  "Core0.IndexExamples.bothShared",
+  "Core0.IndexExamples.emptyCollection",
+  "Core0.IndexExamples.exactOffsets",
+  "Core0.IndexExamples.expiredName",
+  "Core0.IndexExamples.indexedAllowsSibling",
+  "Core0.IndexExamples.indexedBlocksParent",
+  "Core0.IndexExamples.olderNameCannotBypassMask",
+  "Core0.IndexExamples.onlySelectedElementChanges",
+  "Core0.IndexExamples.pendingReaderBlocksIndexWrite",
+  "Core0.IndexExamples.receiverCannotActivateOverIndex",
+  "Core0.IndexExamples.rejectStale",
+  "Core0.IndexExamples.sharedIsReadOnly",
+  "Core0.IndexExamples.sharedThenWriter",
+  "Core0.IndexExamples.siblingAllowed",
+  "Core0.IndexExamples.staleIsWrong",
+  "Core0.IndexExamples.twoWriters",
+  "Core0.IndexExamples.undeclaredBind",
+  "Core0.IndexExamples.undeclaredReplace",
+  "Core0.IndexExamples.writerThenReader",
+  "Core0.Panics.Examples.abortInDrop",
+  "Core0.Panics.Examples.badCleanupIsStuck",
+  "Core0.Panics.Examples.exactBoundary",
+  "Core0.Panics.Examples.noUnwind",
+  "Core0.Panics.Examples.normalCleanup",
+  "Core0.Panics.abortSafety",
+  "Core0.Panics.abortStops",
+  "Core0.Panics.appendRun",
+  "Core0.Panics.boundsProjectsToAbort",
+  "Core0.Panics.indexDefined",
+  "Core0.Panics.oneSafe",
+  "Core0.Panics.outOfFuelIsStuck",
+  "Core0.Panics.panicExact",
+  "Core0.Panics.pathSafe",
+  "Core0.Panics.staleProjectsToStuck",
   "Core0.advanceSound",
+  "Core0.blank",
   "Core0.core0_safety",
+  "Core0.evalSound",
+  "Core0.filled",
+  "Core0.guardSound",
   "Core0.preservation",
   "Core0.progress",
+  "Core0.readyAnchor",
+  "Core0.readyLoad",
+  "Core0.readyLoadTree",
+  "Core0.resumeSound",
+  "Core0.weaken",
+  "Core0.weakenTree",
+  "Core0.writeSound",
   "Core1.Examples.argumentDeterministic",
   "Core1.Examples.argumentsDeterministic",
   "Core1.Examples.atomMoveDeterministic",
@@ -10481,6 +13168,30 @@
   "Core2.Examples.setCopyExecutes",
   "Core2.Examples.setCopyTypable",
   "Core2.Examples.writerTyped",
+  "Core2.IndexSoundness.allowedClear",
+  "Core2.IndexSoundness.apart",
+  "Core2.IndexSoundness.checkedRun",
+  "Core2.IndexSoundness.exclusiveApart",
+  "Core2.IndexSoundness.finishes",
+  "Core2.IndexSoundness.indexGuarantees",
+  "Core2.IndexSoundness.indexSafety",
+  "Core2.IndexSoundness.maskNth",
+  "Core2.IndexSoundness.maskedAccess",
+  "Core2.IndexSoundness.maskedMove",
+  "Core2.IndexSoundness.otherOffset",
+  "Core2.IndexSoundness.overlapSelf",
+  "Core2.IndexSoundness.preserve",
+  "Core2.IndexSoundness.putOther",
+  "Core2.IndexSoundness.putSame",
+  "Core2.IndexSoundness.replaceLive",
+  "Core2.IndexSoundness.selected",
+  "Core2.IndexSoundness.setAtHere",
+  "Core2.IndexSoundness.setAtLength",
+  "Core2.IndexSoundness.sharedStable",
+  "Core2.IndexSoundness.shorter",
+  "Core2.IndexSoundness.storeFrame",
+  "Core2.IndexSoundness.storeHere",
+  "Core2.IndexSoundness.storeLive",
   "Core2.NestedTake.differentRootResult",
   "Core2.NestedTake.differentRootTyped",
   "Core2.NestedTake.functionsTyped",
@@ -10547,12 +13258,14 @@
   "D028.Debit.alternate",
   "D028.Debit.controls",
   "D028.Debit.direct",
+  "D028.Debit.feeOnly",
   "D028.Debit.feeOnlyBound",
   "D028.Debit.feeOnlyNotRequirement",
   "D028.Debit.goodBodyWeakSummary",
   "D028.Debit.implementation",
   "D028.Debit.nsfMustPreserve",
   "D028.Debit.observerGap",
+  "D028.Debit.omittedFee",
   "D028.Debit.omittedFeeNotRequirement70",
   "D028.Debit.omittedFeeRequirement68",
   "D028.Debit.omittedFeeWeak68",
@@ -10587,17 +13300,21 @@
   "D028.Finite.Boundary.noneAllowed",
   "D028.Finite.Boundary.overlappingAgreement",
   "D028.Finite.Boundary.tautology",
+  "D028.Finite.Boundary.unreachableOverlap",
   "D028.Finite.Boundary.unreachableOverlapAdequate",
   "D028.Finite.Boundary.unreachableOverlapDead",
   "D028.Finite.Boundary.vacuousSuccess",
+  "D028.Finite.cleanAt",
   "D028.Finite.cleanExact",
   "D028.Finite.exactCheck",
   "D028.Finite.forbiddenExact",
+  "D028.Finite.implication",
   "D028.Interleaving.controls",
   "D028.Interleaving.cyclicOrder",
   "D028.Interleaving.lostUpdate",
   "D028.Interleaving.serialAb",
   "D028.Interleaving.serialBa",
+  "D028.Lease.callerOwes",
   "D028.Lease.callerOwesNotSettled",
   "D028.Lease.callerOwesState",
   "D028.Lease.callerSettles",
@@ -10627,6 +13344,10 @@
   "HandoffRuns.two_origins",
   "HandoffRuns.via",
   "HandoffRuns.write_bound",
+  "Live.clearShared",
+  "Live.erasedLast",
+  "Live.maskExact",
+  "Live.projection",
   "Machine.test_CleanupRuns_Loop_printed_0",
   "Machine.test_CleanupRuns_read_first_0",
   "Machine.test_CleanupRuns_write_first_0",
@@ -10643,6 +13364,21 @@
   "Machine.test_GraphWatch_Controls_runs_0",
   "Machine.test_GraphWatch_Controls_stale_rejected_0",
   "Machine.test_GraphWatch_Controls_stale_runs_0",
+  "OriginOrder.Cases.droppingIsUnsafe",
+  "OriginOrder.Cases.inventingIsUnsafe",
+  "OriginOrder.Cases.noCommonState",
+  "OriginOrder.Cases.protectsRoot",
+  "OriginOrder.Cases.reverseFails",
+  "OriginOrder.Cases.scalarIntoLoan",
+  "OriginOrder.bindBelow",
+  "OriginOrder.compressed",
+  "OriginOrder.forgetBelow",
+  "OriginOrder.insertBelow",
+  "OriginOrder.lookupBelow",
+  "OriginOrder.monotone",
+  "OriginOrder.reflexive",
+  "OriginOrder.transitive",
+  "OriginOrder.writeBelow",
   "Origins.exactCheck",
   "Origins.invalidationExact",
   "Origins.originSafety",
@@ -10650,6 +13386,119 @@
   "Origins.validatedSafety",
   "Origins.witnessSafety",
   "Pilot.Boundary.correct",
+  "Pilot.Historical.addFits",
+  "Pilot.Historical.bindingControls",
+  "Pilot.Historical.blockRoundTrip",
+  "Pilot.Historical.byteIsAdequate",
+  "Pilot.Historical.byteIsBody",
+  "Pilot.Historical.byteIsEnsures",
+  "Pilot.Historical.byteIsEvidence",
+  "Pilot.Historical.byteIsPredicate",
+  "Pilot.Historical.byteRuns",
+  "Pilot.Historical.byte_is_false_0_actual",
+  "Pilot.Historical.byte_is_false_0_alternative",
+  "Pilot.Historical.byte_is_false_0_body",
+  "Pilot.Historical.byte_is_false_1_actual",
+  "Pilot.Historical.byte_is_false_1_alternative",
+  "Pilot.Historical.byte_is_false_1_body",
+  "Pilot.Historical.byte_is_false_2_actual",
+  "Pilot.Historical.byte_is_false_2_alternative",
+  "Pilot.Historical.byte_is_false_2_body",
+  "Pilot.Historical.byte_is_false_3_actual",
+  "Pilot.Historical.byte_is_false_3_alternative",
+  "Pilot.Historical.byte_is_false_3_body",
+  "Pilot.Historical.byte_is_false_4_actual",
+  "Pilot.Historical.byte_is_false_4_alternative",
+  "Pilot.Historical.byte_is_false_4_body",
+  "Pilot.Historical.byte_is_false_entries",
+  "Pilot.Historical.byte_is_true_0_actual",
+  "Pilot.Historical.byte_is_true_0_alternative",
+  "Pilot.Historical.byte_is_true_0_body",
+  "Pilot.Historical.byte_is_true_1_actual",
+  "Pilot.Historical.byte_is_true_1_alternative",
+  "Pilot.Historical.byte_is_true_1_body",
+  "Pilot.Historical.byte_is_true_2_actual",
+  "Pilot.Historical.byte_is_true_2_alternative",
+  "Pilot.Historical.byte_is_true_2_body",
+  "Pilot.Historical.byte_is_true_3_actual",
+  "Pilot.Historical.byte_is_true_3_alternative",
+  "Pilot.Historical.byte_is_true_3_body",
+  "Pilot.Historical.byte_is_true_4_actual",
+  "Pilot.Historical.byte_is_true_4_alternative",
+  "Pilot.Historical.byte_is_true_4_body",
+  "Pilot.Historical.byte_is_true_entries",
+  "Pilot.Historical.bytesAtAdequate",
+  "Pilot.Historical.bytesAtBody",
+  "Pilot.Historical.bytesAtBodySteps",
+  "Pilot.Historical.bytesAtEnsures",
+  "Pilot.Historical.bytesAtInit",
+  "Pilot.Historical.bytesAtLoop",
+  "Pilot.Historical.bytesAtPredicate",
+  "Pilot.Historical.bytesAtPredicateSteps",
+  "Pilot.Historical.bytesAtRejectsRequires",
+  "Pilot.Historical.bytesAtReturn",
+  "Pilot.Historical.bytes_at_false_0_actual",
+  "Pilot.Historical.bytes_at_false_0_alternative",
+  "Pilot.Historical.bytes_at_false_0_body",
+  "Pilot.Historical.bytes_at_false_1_actual",
+  "Pilot.Historical.bytes_at_false_1_alternative",
+  "Pilot.Historical.bytes_at_false_1_body",
+  "Pilot.Historical.bytes_at_false_entries",
+  "Pilot.Historical.bytes_at_prefix_false_0_actual",
+  "Pilot.Historical.bytes_at_prefix_false_0_alternative",
+  "Pilot.Historical.bytes_at_prefix_false_0_body",
+  "Pilot.Historical.bytes_at_prefix_false_1_actual",
+  "Pilot.Historical.bytes_at_prefix_false_1_alternative",
+  "Pilot.Historical.bytes_at_prefix_false_1_body",
+  "Pilot.Historical.bytes_at_prefix_false_2_actual",
+  "Pilot.Historical.bytes_at_prefix_false_2_alternative",
+  "Pilot.Historical.bytes_at_prefix_false_2_body",
+  "Pilot.Historical.bytes_at_prefix_false_entries",
+  "Pilot.Historical.bytes_at_prefix_true_0_actual",
+  "Pilot.Historical.bytes_at_prefix_true_0_alternative",
+  "Pilot.Historical.bytes_at_prefix_true_0_body",
+  "Pilot.Historical.bytes_at_prefix_true_1_actual",
+  "Pilot.Historical.bytes_at_prefix_true_1_alternative",
+  "Pilot.Historical.bytes_at_prefix_true_1_body",
+  "Pilot.Historical.bytes_at_prefix_true_2_actual",
+  "Pilot.Historical.bytes_at_prefix_true_2_alternative",
+  "Pilot.Historical.bytes_at_prefix_true_2_body",
+  "Pilot.Historical.bytes_at_prefix_true_entries",
+  "Pilot.Historical.bytes_at_true_0_actual",
+  "Pilot.Historical.bytes_at_true_0_alternative",
+  "Pilot.Historical.bytes_at_true_0_body",
+  "Pilot.Historical.bytes_at_true_1_actual",
+  "Pilot.Historical.bytes_at_true_1_alternative",
+  "Pilot.Historical.bytes_at_true_1_body",
+  "Pilot.Historical.bytes_at_true_entries",
+  "Pilot.Historical.completesWeaken",
+  "Pilot.Historical.cutStep",
+  "Pilot.Historical.cutTimeout",
+  "Pilot.Historical.entryArithmetic",
+  "Pilot.Historical.linkedStep",
+  "Pilot.Historical.linkedTimeout",
+  "Pilot.Historical.maxFacts",
+  "Pilot.Historical.maxFit",
+  "Pilot.Historical.outcomeRoundTrip",
+  "Pilot.Historical.predicateStep",
+  "Pilot.Historical.predicateTimeout",
+  "Pilot.Historical.recursiveStep",
+  "Pilot.Historical.recursiveTimeout",
+  "Pilot.Historical.sameBytesBoundary",
+  "Pilot.Historical.sameBytesFull",
+  "Pilot.Historical.sameBytesFullSteps",
+  "Pilot.Historical.sameBytesRejectSteps",
+  "Pilot.Historical.sameBytesRejectsRequires",
+  "Pilot.Historical.sameBytesSteps",
+  "Pilot.Historical.skipnRead",
+  "Pilot.Historical.subFits",
+  "Pilot.Historical.suffixBitBase",
+  "Pilot.Historical.suffixBitStep",
+  "Pilot.Historical.suffixBitTrue",
+  "Pilot.Historical.suffixCons",
+  "Pilot.Historical.usize64Down",
+  "Pilot.Historical.windowBitSuffix",
+  "Pilot.Historical.windowBitTrue",
   "Pilot.Memory.relatedGet",
   "Pilot.Memory.relatedGetFields",
   "Pilot.Memory.relatedNth",
@@ -10662,6 +13511,7 @@
   "Pilot.Ownership.Graph.certified",
   "Pilot.Ownership.Graph.noTable",
   "Pilot.Ownership.overlaps_prefix",
+  "Pilot.Ownership.path_overlap_prefix",
   "Pilot.Window.correct",
   "Pilot.Window.determined",
   "Pilot.Window.ensures",

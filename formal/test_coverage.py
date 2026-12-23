@@ -268,6 +268,8 @@ class Synthetic:
 
     FILES = {
         "_CoqProject": "-Q theories Core0\ntheories/Origins.v\ntheories/OriginsAssumptions.v\n",
+        "lean/lakefile.lean": "import Lake\\nopen Lake DSL\\npackage synthetic\\n",
+        "lean/lean-toolchain": "leanprover/lean4:v4.0.0\\n",
         "theories/Origins.v": (
             "Lemma origin_safety : True.\nProof. exact I. Qed.\n"
             "Lemma invalidation_exact : True.\nProof. exact I. Qed.\n"),

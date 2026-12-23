@@ -8,6 +8,7 @@ one of them changes. Building a module is not an independent replay.
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 
 import port
@@ -15,10 +16,32 @@ import port_coverage
 
 
 def _hashes(root):
-    sources = [root / "lean" / name for name in ("Pilot.lean", "lakefile.lean", "lean-toolchain")]
+    sources = [root / "lean" / name for name in ("lakefile.lean", "lean-toolchain")]
     sources += (root / "lean/Pilot").rglob("*.lean")
     return {p.relative_to(root).as_posix(): port_coverage.sha256(p.read_bytes())
-            for p in sources}
+            for p in sources if p.is_file()}
+
+
+def _dependency_sources(root, targets):
+    """Return target modules and their transitive in-tree imports, plus build pins."""
+    found = {"lean/lakefile.lean", "lean/lean-toolchain"}
+    todo = list(targets)
+    while todo:
+        rel = todo.pop()
+        if rel in found:
+            continue
+        path = root / rel
+        if not path.is_file():
+            raise ValueError(f"missing Lean dependency source: {rel}")
+        found.add(rel)
+        for module in re.findall(r"^import\s+([\w.]+)", path.read_text(), re.M):
+            dependency = "lean/" + module.replace(".", "/") + ".lean"
+            if (root / dependency).is_file():
+                todo.append(dependency)
+    missing = sorted(rel for rel in found if not (root / rel).is_file())
+    if missing:
+        raise ValueError(f"missing Lean dependency source: {', '.join(missing)}")
+    return found
 
 
 def generate(root, lake="lake"):
@@ -37,8 +60,7 @@ def generate(root, lake="lake"):
     out = run("env", "lean", "--run", str(reader), *modules,
               capture_output=True, text=True).stdout
     constants = [json.loads(line) for line in out.splitlines()]
-    read = {"lean/" + c["module"].replace(".", "/") + ".lean" for c in constants}
-    read |= {"lean/lakefile.lean", "lean/lean-toolchain"}
+    read = _dependency_sources(root, paths)
     after = _hashes(root)
     changed = sorted(p for p in read if before[p] != after[p])
     if changed:

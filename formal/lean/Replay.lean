@@ -3,6 +3,11 @@ import Lean.Replay
 open Lean
 open Lean.Elab.Command
 
+def isCompilerAuxiliary (name : Name) : Bool :=
+  let text := name.toString
+  name.isInternal &&
+    ((text.splitOn "._elambda_").length > 1 || (text.splitOn "._spec_").length > 1)
+
 -- No pilot module is imported into this checker at elaboration time.
 def main : IO Unit := do
   initSearchPath (← findSysroot)
@@ -10,17 +15,23 @@ def main : IO Unit := do
   let candidate ← importModules #[{ module := `Pilot }] {}
   let mut delta : Lean.HashMap Name ConstantInfo := {}
   let mut goals := #[]
+  let mut assumptions : CollectAxioms.State := {}
   for (n,ci) in candidate.constants.toList do
     if base.contains n then continue
+    if let .axiomInfo _ := ci then
+      unless ci.isUnsafe && isCompilerAuxiliary n do
+        throw (IO.userError s!"local axiom {n}")
+    assumptions := ((CollectAxioms.collect n).run candidate).run assumptions |>.2
+    if assumptions.axioms.contains `sorryAx then
+      throw (IO.userError s!"unexpected assumption sorryAx (reachable from {n})")
     if ci.isUnsafe || ci.isPartial then continue
-    if let .axiomInfo _ := ci then throw (IO.userError s!"local axiom {n}")
     delta := delta.insert n ci
     if let .thmInfo _ := ci then goals := goals.push n
   let eqs := goals.filter fun n => n.toString.startsWith "Machine.test_"
   if eqs.size != 365 then throw (IO.userError s!"changed equation count {eqs.size}")
   let checked ← Lean.Environment.replay delta base
   let mut state : CollectAxioms.State := {}
-  for n in goals do
+  for n in delta.toList.map Prod.fst do
     unless checked.contains n do throw (IO.userError s!"skipped {n}")
     state := ((CollectAxioms.collect n).run checked).run state |>.2
   for ax in state.axioms do
@@ -52,6 +63,8 @@ def main : IO Unit := do
       `Origins.witnessSafety, `Origins.validateExact, `Origins.validatedSafety,
       `Validator.Row.present8In,
       `Validator.Join.bothRequired, `Validator.Join.distinctJobs, `Validator.Join.identicalJobs,
+      `D028.Finite.implication, `D028.Finite.cleanAt, `D028.Finite.Boundary.unreachableOverlap,
+      `D028.Debit.omittedFee, `D028.Debit.feeOnly, `D028.Lease.callerOwes,
       `D028.Finite.exactCheck, `D028.Finite.forbiddenExact, `D028.Finite.cleanExact,
       `D028.Finite.Boundary.controls, `D028.Debit.implementation, `D028.Debit.refinement,
       `D028.Debit.goodBodyWeakSummary, `D028.Debit.unique, `D028.Debit.direct,
@@ -64,6 +77,12 @@ def main : IO Unit := do
       `D028.DebitControls.rejectWeak, `D028.DebitControls.forgetAmount,
       `D028.DebitControls.positive, `D028.DebitControls.deterministicWrong,
       `D028.Choice.intentional, `D028.Choice.noVacuity,
+      `Pilot.Ownership.path_overlap_prefix,
+      `Core0.readyLoadTree, `Core0.readyLoad, `Core0.readyAnchor, `Core0.blank, `Core0.filled,
+      `Core0.weakenTree, `Core0.weaken, `Core0.evalSound, `Core0.writeSound, `Core0.guardSound,
+      `Core0.resumeSound, `Core0.Examples.rejectWrite, `Core0.Examples.ownerReady,
+      `Core0.Examples.readView, `Core0.Examples.clearType, `Core0.Examples.forgetSelf,
+      `Core0.Examples.snapshotType,
       `Core0.core0_safety, `Core0.progress, `Core0.preservation, `Core0.advanceSound,
       `Core0.Examples.rejectReassign, `Core0.Examples.rejectLexical, `Core0.Examples.rejectBranch,
       `Core0.Examples.snapshotStarts, `Core0.Examples.scopedType, `Core0.Examples.repair,
@@ -73,6 +92,70 @@ def main : IO Unit := do
       `Pilot.Memory.relatedShape, `Pilot.Memory.shapeEqRefl, `Pilot.Memory.relatedNth,
       `Pilot.Memory.relatedGetFields, `Pilot.Memory.relatedGet, `Pilot.Memory.relatedSetFields,
       `Pilot.Memory.relatedReplaceLocal, `Pilot.Memory.relatedPut,
+      `Pilot.Historical.byteIsPredicate, `Pilot.Historical.byteIsBody,
+      `Pilot.Historical.byteIsAdequate, `Pilot.Historical.byteIsEnsures,
+      `Pilot.Historical.byteIsEvidence, `Pilot.Historical.usize64Down, `Pilot.Historical.addFits,
+      `Pilot.Historical.subFits, `Pilot.Historical.cutStep, `Pilot.Historical.cutTimeout,
+      `Pilot.Historical.sameBytesSteps, `Pilot.Historical.sameBytesBoundary,
+      `Pilot.Historical.suffixBitTrue, `Pilot.Historical.suffixBitBase,
+      `Pilot.Historical.skipnRead, `Pilot.Historical.suffixCons, `Pilot.Historical.suffixBitStep,
+      `Pilot.Historical.recursiveStep, `Pilot.Historical.recursiveTimeout,
+      `Pilot.Historical.sameBytesFullSteps, `Pilot.Historical.sameBytesFull,
+      `Pilot.Historical.sameBytesRejectSteps, `Pilot.Historical.sameBytesRejectsRequires,
+      `Pilot.Historical.windowBitTrue, `Pilot.Historical.windowBitSuffix,
+      `Pilot.Historical.maxFacts, `Pilot.Historical.maxFit, `Pilot.Historical.entryArithmetic,
+      `Pilot.Historical.linkedStep, `Pilot.Historical.linkedTimeout,
+      `Pilot.Historical.predicateStep, `Pilot.Historical.predicateTimeout,
+      `Pilot.Historical.completesWeaken, `Pilot.Historical.bindingControls,
+      `Pilot.Historical.bytesAtPredicateSteps, `Pilot.Historical.bytesAtReturn,
+      `Pilot.Historical.bytesAtLoop, `Pilot.Historical.bytesAtInit,
+      `Pilot.Historical.bytesAtBodySteps, `Pilot.Historical.bytesAtBody,
+      `Pilot.Historical.bytesAtPredicate, `Pilot.Historical.bytesAtEnsures,
+      `Pilot.Historical.bytesAtAdequate, `Pilot.Historical.bytesAtRejectsRequires,
+      `Pilot.Historical.byte_is_false_0_body, `Pilot.Historical.byte_is_false_0_actual,
+      `Pilot.Historical.byte_is_false_0_alternative, `Pilot.Historical.byte_is_false_1_body,
+      `Pilot.Historical.byte_is_false_1_actual, `Pilot.Historical.byte_is_false_1_alternative,
+      `Pilot.Historical.byte_is_false_2_body, `Pilot.Historical.byte_is_false_2_actual,
+      `Pilot.Historical.byte_is_false_2_alternative, `Pilot.Historical.byte_is_false_3_body,
+      `Pilot.Historical.byte_is_false_3_actual, `Pilot.Historical.byte_is_false_3_alternative,
+      `Pilot.Historical.byte_is_false_4_body, `Pilot.Historical.byte_is_false_4_actual,
+      `Pilot.Historical.byte_is_false_4_alternative, `Pilot.Historical.byte_is_false_entries,
+      `Pilot.Historical.byte_is_true_0_body, `Pilot.Historical.byte_is_true_0_actual,
+      `Pilot.Historical.byte_is_true_0_alternative, `Pilot.Historical.byte_is_true_1_body,
+      `Pilot.Historical.byte_is_true_1_actual, `Pilot.Historical.byte_is_true_1_alternative,
+      `Pilot.Historical.byte_is_true_2_body, `Pilot.Historical.byte_is_true_2_actual,
+      `Pilot.Historical.byte_is_true_2_alternative, `Pilot.Historical.byte_is_true_3_body,
+      `Pilot.Historical.byte_is_true_3_actual, `Pilot.Historical.byte_is_true_3_alternative,
+      `Pilot.Historical.byte_is_true_4_body, `Pilot.Historical.byte_is_true_4_actual,
+      `Pilot.Historical.byte_is_true_4_alternative, `Pilot.Historical.byte_is_true_entries,
+      `Pilot.Historical.bytes_at_false_0_body, `Pilot.Historical.bytes_at_false_0_actual,
+      `Pilot.Historical.bytes_at_false_0_alternative, `Pilot.Historical.bytes_at_false_1_body,
+      `Pilot.Historical.bytes_at_false_1_actual, `Pilot.Historical.bytes_at_false_1_alternative,
+      `Pilot.Historical.bytes_at_false_entries, `Pilot.Historical.bytes_at_true_0_body,
+      `Pilot.Historical.bytes_at_true_0_actual, `Pilot.Historical.bytes_at_true_0_alternative,
+      `Pilot.Historical.bytes_at_true_1_body, `Pilot.Historical.bytes_at_true_1_actual,
+      `Pilot.Historical.bytes_at_true_1_alternative, `Pilot.Historical.bytes_at_true_entries,
+      `Pilot.Historical.bytes_at_prefix_false_0_body,
+      `Pilot.Historical.bytes_at_prefix_false_0_actual,
+      `Pilot.Historical.bytes_at_prefix_false_0_alternative,
+      `Pilot.Historical.bytes_at_prefix_false_1_body,
+      `Pilot.Historical.bytes_at_prefix_false_1_actual,
+      `Pilot.Historical.bytes_at_prefix_false_1_alternative,
+      `Pilot.Historical.bytes_at_prefix_false_2_body,
+      `Pilot.Historical.bytes_at_prefix_false_2_actual,
+      `Pilot.Historical.bytes_at_prefix_false_2_alternative,
+      `Pilot.Historical.bytes_at_prefix_false_entries,
+      `Pilot.Historical.bytes_at_prefix_true_0_body,
+      `Pilot.Historical.bytes_at_prefix_true_0_actual,
+      `Pilot.Historical.bytes_at_prefix_true_0_alternative,
+      `Pilot.Historical.bytes_at_prefix_true_1_body,
+      `Pilot.Historical.bytes_at_prefix_true_1_actual,
+      `Pilot.Historical.bytes_at_prefix_true_1_alternative,
+      `Pilot.Historical.bytes_at_prefix_true_2_body,
+      `Pilot.Historical.bytes_at_prefix_true_2_actual,
+      `Pilot.Historical.bytes_at_prefix_true_2_alternative,
+      `Pilot.Historical.bytes_at_prefix_true_entries, `Pilot.Historical.blockRoundTrip,
+      `Pilot.Historical.outcomeRoundTrip, `Pilot.Historical.byteRuns,
       `Pilot.exactClause, `Pilot.clauseAll, `Pilot.bodyExact, `Pilot.Boundary.correct,
       `Pilot.Window.correct, `Pilot.Window.rejects, `Pilot.Window.predicate,
       `Pilot.Window.determined, `Pilot.Window.ensures,
@@ -164,7 +247,49 @@ def main : IO Unit := do
       `Core2.ArgumentThird.storeThirdTyped, `Core2.ArgumentThird.thirdDisjointTyped,
       `Core2.ArgumentThird.thirdDisjointResult, `Core2.ArgumentThird.thirdPlan,
       `Core2.ArgumentThird.thirdSameRootRejected, `Core2.ArgumentThird.sequencedTyped,
-      `Core2.ArgumentThird.sequencedResult] do
+      `Core2.ArgumentThird.sequencedResult,
+      `Core2.IndexSoundness.maskedAccess, `Core2.IndexSoundness.maskedMove,
+      `Core2.IndexSoundness.maskNth, `Core2.IndexSoundness.setAtLength,
+      `Core2.IndexSoundness.setAtHere, `Core2.IndexSoundness.otherOffset,
+      `Core2.IndexSoundness.allowedClear, `Core2.IndexSoundness.overlapSelf,
+      `Core2.IndexSoundness.apart, `Core2.IndexSoundness.putSame,
+      `Core2.IndexSoundness.putOther, `Core2.IndexSoundness.replaceLive, `Core2.IndexSoundness.storeLive,
+      `Core2.IndexSoundness.selected, `Core2.IndexSoundness.preserve,
+      `Core2.IndexSoundness.indexSafety, `Core2.IndexSoundness.exclusiveApart,
+      `Core2.IndexSoundness.sharedStable, `Core2.IndexSoundness.storeHere,
+      `Core2.IndexSoundness.shorter, `Core2.IndexSoundness.finishes,
+      `Core2.IndexSoundness.checkedRun, `Core2.IndexSoundness.storeFrame,
+      `Core2.IndexSoundness.indexGuarantees,
+      `Live.clearShared, `Live.maskExact, `Live.projection, `Live.erasedLast,
+      `OriginOrder.forgetBelow, `OriginOrder.insertBelow, `OriginOrder.bindBelow,
+      `OriginOrder.lookupBelow, `OriginOrder.writeBelow, `OriginOrder.Cases.scalarIntoLoan,
+      `OriginOrder.Cases.reverseFails, `OriginOrder.Cases.protectsRoot,
+      `OriginOrder.reflexive, `OriginOrder.transitive, `OriginOrder.monotone,
+      `OriginOrder.compressed, `OriginOrder.Cases.noCommonState,
+      `OriginOrder.Cases.droppingIsUnsafe, `OriginOrder.Cases.inventingIsUnsafe,
+      `Core0.IndexExamples.bothShared, `Core0.IndexExamples.exactOffsets,
+      `Core0.IndexExamples.atLength, `Core0.IndexExamples.emptyCollection,
+      `Core0.IndexExamples.sharedThenWriter, `Core0.IndexExamples.writerThenReader,
+      `Core0.IndexExamples.twoWriters, `Core0.IndexExamples.sharedIsReadOnly,
+      `Core0.IndexExamples.rejectStale, `Core0.IndexExamples.staleIsWrong,
+      `Core0.IndexExamples.afterEnd, `Core0.IndexExamples.expiredName,
+      `Core0.IndexExamples.siblingAllowed, `Core0.IndexExamples.onlySelectedElementChanges,
+      `Core0.IndexExamples.ambientParentBlocksIndex,
+      `Core0.IndexExamples.pendingReaderBlocksIndexWrite,
+      `Core0.IndexExamples.indexedBlocksParent, `Core0.IndexExamples.indexedAllowsSibling,
+      `Core0.IndexExamples.olderNameCannotBypassMask,
+      `Core0.IndexExamples.receiverCannotActivateOverIndex,
+      `Core0.IndexExamples.undeclaredBind, `Core0.IndexExamples.undeclaredReplace,
+      `Core0.Panics.oneSafe, `Core0.Panics.pathSafe, `Core0.Panics.appendRun,
+      `Core0.Panics.abortStops, `Core0.Panics.indexDefined, `Core0.Panics.abortSafety,
+      `Core0.Panics.Examples.badCleanupIsStuck, `Core0.Panics.Examples.noUnwind,
+      `Core0.Panics.Examples.exactBoundary, `Core0.Panics.Examples.abortInDrop,
+      `Core0.Panics.Examples.normalCleanup, `Core0.Panics.staleProjectsToStuck,
+      `Core0.Panics.boundsProjectsToAbort, `Core0.Panics.outOfFuelIsStuck,
+      `Core0.Panics.panicExact,
+      `Core0.Effects.clearSound, `Core0.Effects.prefixMatch, `Core0.Effects.effectSound,
+      `Core0.Effects.progressPreservation, `Core0.Effects.allPrefixes, `Core0.Effects.widen,
+      `Core0.Effects.finiteClosed, `Core0.Effects.reachableSafe, `Core0.Effects.abortSource] do
     unless goals.contains root do throw (IO.userError s!"missing {root}")
   IO.println s!"Kernel replay over Std: {delta.size} declarations, {goals.size} theorem constants (including generated lemmas)"
   IO.println s!"Transitive assumptions: {state.axioms}"

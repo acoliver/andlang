@@ -101,15 +101,21 @@ it is not a setting to rely on. In a shallow clone, run
 `## Declaration map` section. A table names a base commit, pins each Rocq
 source by Git blob and SHA-256, and lists pairs of exact qualified names.
 No pair is inferred from similar names. Lean-only names are the backticked
-names in a paragraph that says `Lean-only declaration`. Every pair gets the
-same `transfer_method`, a manual translation, so a generated port needs a
-new field in the table format first. The build fails when
+names in a paragraph that says `Lean-only declaration`. Pairs default to manual
+translation. The suffix `[emitLoans]` is required exactly for targets in
+`Pilot/Loans.lean`, where `Port.lean` keeps the source identifier from
+`Core0.Syntax`. The inventory scans this checked-in module. `check.sh`
+compares it with the rewrite; the inventory does not run the generator.
+
+The build fails when
 
 - a pinned source changed, or a Rocq or Lean name does not exist;
 - a declaration in a pinned source has no pair;
-- a public declaration in a file that holds a target is neither paired nor
-  listed as Lean-only;
+- a public declaration in a file that holds a target or Lean-only helper
+  is neither paired nor listed as Lean-only;
 - a Lean target is paired twice;
+- a paired theorem or lemma is not imported by `Pilot.lean` and named in
+  `Replay.lean` as a required replay root;
 - the constructor or field names listed for a type differ from the explicit
   names in either declaration, or a name or list is repeated;
 - a non-type pair has a member list;
@@ -141,6 +147,12 @@ No status means that the pair is equivalent or that anything was checked by
 a kernel. A row's older `status` field still follows audit mappings only, so
 it stays `unmapped`. Read `correspondence` on the row for pairing.
 
+Known domain restrictions are repeated in relevant row `limitations`: the
+`Core0.present` port excludes `Prop` payloads, debit examples use mathematical
+naturals and explicit models, the lease driver theorem needs its release
+premise, and bounded determination quantifies over the supplied lists and
+observation only.
+
 ## References
 
 `imports` come from the source text and say what a file may use.
@@ -156,9 +168,10 @@ import. A reference may name a constructor or field, which has no row.
 For Lean, `coverage_refs.py` builds the modules that hold targets and reads
 statement names, body names and transitive axioms from the kernel terms. It
 writes into `lean/.lake`, and the generated modules must already exist
-(`lean/check.sh` creates them). The map rejects the output after a source,
-the lakefile or the toolchain pin changes, and rejects an axiom outside the
-three that `Replay.lean` allows. Building is not an independent replay.
+(`lean/check.sh` creates them). The output pins each target module, its
+transitive in-tree imports, `lakefile.lean` and `lean-toolchain`. The map
+rejects missing or stale source hashes and an axiom outside the three that
+`Replay.lean` allows. Building is not an independent replay.
 
 ## Commands
 
@@ -222,12 +235,12 @@ another member of the same tuple has one.
 - Members of one Rocq `with` block share the references of the whole block.
 - Divergences written in a table's prose are not attached to rows.
 - A table without a declaration map is listed under `gaps` and pairs
-  nothing. That covers the first batch in `lean/Backfill.md`.
+  nothing.
 - Categories are `definition-port` and `translated-statement`. The map does
   not separate generated data, checked proofs or finite observations.
 - `Ltac`, `Arguments`, `Notation`, `Scheme`, `Fail`, `Hint`, Lean `example`
-  and notation commands appear under `gaps`, as do the modules that
-  `lean/Port.lean` generates and the `.lean.inc` fragment.
+  and notation commands appear under `gaps`, as do `Pilot.Generated`,
+  `Pilot.Observed` and the `.lean.inc` fragment.
 - Audit member resolution follows `Require` lines and names. It does not
   model Rocq `Import` shadowing, declaration order or lookup from inside a
   `Module`. An ambiguous written member stays unmapped and is not expanded.

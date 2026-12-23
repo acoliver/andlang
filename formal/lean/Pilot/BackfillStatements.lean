@@ -1,13 +1,23 @@
+import Pilot.BackfillLive
 import Pilot.BackfillCore1Soundness
 import Pilot.BackfillCore2Soundness
 import Pilot.BackfillArgumentThird
+import Pilot.BackfillAdequacy
+import Pilot.BackfillDetermination
 
-/- Statement contracts for safety and argument loan theorems. `Replay.lean` requires
+/- Statement contracts for safety, D028 and argument loan theorems. `Replay.lean` requires
    theorem names only, so each proposition is restated here from the Rocq
    source and `lake build` fails if the theorem no longer proves it.
    `example` adds no constant, so nothing here counts as another theorem. -/
 
 set_option autoImplicit false
+
+example : ∀ {initial reachable : Core0.Config},
+    Core0.wellTyped initial → Core0.Reaches initial reachable →
+    Core0.wellTyped reachable ∧
+      ((∃ M, Core0.advance reachable = .done M) ∨
+        (∃ next, Core0.step reachable next)) :=
+  @Core0.core0_safety
 
 example : ∀ {initial reachable : Core1.Config},
     Core1.wellTyped initial → Core1.Reaches initial reachable →
@@ -75,3 +85,61 @@ example : ∀ (F : Facts) (c d : Int),
   Core2.ArgumentThird.thirdSameRootRejected
 
 end Arguments
+
+/- Whole examples from Adequacy.v and Determination.v. A single projection
+   of a conjunction must not replace the theorem under its replay name. -/
+section
+open D028 D028.Finite D028.Finite.Boundary
+
+example : adequate both both Bool.not allB (· == ·) [right, wrong] = true ∧
+    dead both Bool.not allB wrong = true := unreachableOverlap
+
+open Debit Debit.Outcome in
+example : weak 100 (paid 68) ∧ weak 100 (paid 70) ∧
+    requirement 100 30 2 (paid 68) ∧ ¬ requirement 100 30 2 (paid 70) := omittedFee
+
+open Debit Debit.Outcome in
+example : 100 - 2 < 100 ∧ ¬ requirement 100 30 2 (paid 98) := feeOnly
+
+open Lease Lease.State in
+example : replay idle handoff = some (exported 1) ∧ ¬ settled handoff := callerOwes
+
+example : Caller.inRange 9 ∧ ¬ Caller.prime 9 := Caller.gap9
+example : ¬ Caller.prime 1 := Caller.oneIsNotPrime
+
+open Choice in
+example : Bounded.search both both allB allB [loose] obs = some (false,false,true) ∧
+    accept false = true ∧ accept true = false := intentional
+
+open Choice in
+example : strict [] both allB [right] = false ∧
+    Bounded.accept both both noneB allB (· == ·) [right] obs true = false ∧
+    strict both both noneB [right] = false ∧ strict both both allB [] = false ∧
+    strict both [] allB [right] = false ∧ strict both both allB [yes,no,wrong] = false ∧
+    strict both both allB [yes,no] = true := noVacuity
+end
+
+section
+open D028.DebitControls
+example : search weakB tagOnly = none ∧ accept weakB success amount true = false ∧
+    accept weakB success tagOnly true = true ∧ accept weakB exactMoney tagOnly true = false :=
+  forgetAmount
+example : search exactMoney amount = none ∧ accept exactMoney exactMoney amount true = true :=
+  positive
+example : search wrong amount = none ∧ accept wrong exactMoney amount true = false :=
+  deterministicWrong
+end
+
+example (s t : Live.Names) (xs : List Origins.Op) (h : Live.History s xs t) :
+    Origins.Derives s.active xs t.active :=
+  Live.projection s xs t h
+
+example (e : Origins.Env) (p : Pilot.Ownership.place) :
+    Pilot.Ownership.clear_of Pilot.Ownership.intent.Change p (Live.locks e) = true ↔
+      Origins.transfer e (.write p) = some e :=
+  Live.maskExact e p
+
+example (s t : Live.Names) (xs : List Origins.Op) (h : Live.History s xs t) :
+    ∀ c v, Origins.agrees s.active c v →
+      ∃ d w, Origins.run c v xs = some (d, w) ∧ Origins.agrees t.active d w :=
+  Live.erasedLast s xs t h

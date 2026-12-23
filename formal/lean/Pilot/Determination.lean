@@ -1,18 +1,20 @@
 import Pilot.Adequacy
 
 namespace D028
+universe u v
 namespace Bounded
 open Finite
-variable {X Y : Type} (xs : List X) (ys : List Y) (req adm : X → Bool)
+variable {X : Type u} {Y : Type v} (xs : List X) (ys : List Y) (req adm : X → Bool)
   (law : X → Y → Bool) (rs : List (Clause X Y)) (obs : X → Y → Nat)
 
+abbrev Candidate (X : Type u) (Y : Type v) := X × Y × Y
 def outputPairs := ys.bind fun y => ys.map fun z => (y,z)
 def candidates := xs.bind fun x => (outputPairs ys).map fun yz => (x,yz)
-def candidateOk (w : X × Y × Y) :=
+def candidateOk (w : Candidate X Y) :=
   let (x,y,z) := w
   req x && adm x && active rs x && allows rs x y && allows rs x z && !(obs x y == obs x z)
 def search := (candidates xs ys).find? (candidateOk req adm rs obs)
-def realWitness (w : X × Y × Y) :=
+def realWitness (w : Candidate X Y) :=
   let (x,y,z) := w
   x ∈ xs ∧ req x = true ∧ adm x = true ∧ active rs x = true ∧
   y ∈ ys ∧ z ∈ ys ∧ allows rs x y = true ∧ allows rs x z = true ∧ obs x y ≠ obs x z
@@ -32,7 +34,7 @@ theorem candidateOkIff (x : X) (y z : Y) :
     req x = true ∧ adm x = true ∧ active rs x = true ∧
     allows rs x y = true ∧ allows rs x z = true ∧ obs x y ≠ obs x z := by
   simp [candidateOk,and_assoc]
-theorem searchSound (w : X × Y × Y) (h : search xs ys req adm rs obs = some w) :
+theorem searchSound (w : Candidate X Y) (h : search xs ys req adm rs obs = some w) :
     realWitness xs ys req adm rs obs w := by
   obtain ⟨x,y,z⟩ := w
   unfold search at h
@@ -68,8 +70,11 @@ namespace DebitControls
 open Debit Debit.Outcome
 abbrev Input := Nat × Nat × Nat
 def tx : Input := (100,30,2)
+def inputUniverse := [tx]
 def outputs := [paid 68, paid 70]
 def allInputs (_ : Input) := true
+def required : Input → Bool := allInputs
+def admitted : Input → Bool := allInputs
 def weakB (x : Input) : Outcome → Bool
   | paid n => decide (n < x.1)
   | nsf n => n == x.1
@@ -90,11 +95,11 @@ def success (_ : Input) (r : Outcome) := tag r
 def wrong (_ : Input) : Outcome → Bool
   | paid n => n == 70
   | nsf _ => false
-def rules (post : Input → Outcome → Bool) : List (Finite.Clause Input Outcome) := [⟨allInputs,post⟩]
+def rules (post : Input → Outcome → Bool) : List (Finite.Clause Input Outcome) := [⟨admitted,post⟩]
 def search (post : Input → Outcome → Bool) :=
-  Bounded.search [tx] outputs allInputs allInputs (rules post)
+  Bounded.search inputUniverse outputs required admitted (rules post)
 def accept (post law : Input → Outcome → Bool) :=
-  Bounded.accept [tx] outputs allInputs allInputs law (rules post)
+  Bounded.accept inputUniverse outputs required admitted law (rules post)
 
 theorem feePair : search weakB amount = some (tx,paid 68,paid 70) := rfl
 theorem rejectWeak : accept weakB exactMoney amount false = false := rfl

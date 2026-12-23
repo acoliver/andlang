@@ -149,7 +149,7 @@ inductive Cont : loans → Facts → List Frame → Prop
   | endLoan {l ls f k} : Cont ls f k → Cont (l::ls) f (.endLoan :: k)
   | forget {ls f g k} : forgets f g → Cont ls g k → Cont ls f k
 
-def present (A : Type) (b : Bool) (v : Option A) := b = true → ∃ x, v = some x
+def present (A : Type u) (b : Bool) (v : Option A) := b = true → ∃ x, v = some x
 abbrev Matches (f : Facts) (m : Store) := MemRel (F := fun _ => Bool) present f m
 def wellTyped : Config → Prop
   | .run m ls s k => ∃ f g, Matches f m ∧ StmtType ls f s g ∧ Cont ls g k

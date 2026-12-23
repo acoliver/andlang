@@ -1,4 +1,5 @@
 import Pilot.BackfillCore0
+import Pilot.Determination
 import Pilot.BackfillCore1Soundness
 
 /- Universe contracts for the six type-generic helpers of `Core1Soundness.v`.
@@ -89,3 +90,32 @@ example : Core0.bit True := false
 example : Tree Core0.carrier = Value := rfl
 example : Tree Core0.erased = Ty := rfl
 example : Tree Core0.bit = Fact := rfl
+
+/- `present` also accepts a payload type above `Type`. -/
+example (X : Type u) : Core0.present (Type u) true (some X) := by
+  intro _
+  exact ⟨X, rfl⟩
+
+/- Memory simulation and bounded search must also work with independent
+   payload levels, beyond the concrete Core0 stores and debit controls. -/
+section
+variable {F : Type → Type u} {G : Type → Type v} {R : ∀ A, F A → G A → Prop}
+
+example {a : Tree F} {b : Tree G} (rel : TreeRel R a b) : shape a = shape b :=
+  relatedShape rel
+
+example {xs xs' : List (Tree F)} {ys : List (Tree G)} {a : Tree F} {b : Tree G}
+    {p : place} (h : MemRel R xs ys) (v : TreeRel R a b) (e : put xs p a = some xs') :
+    ∃ ys', put ys p b = some ys' ∧ MemRel R xs' ys' := relatedPut h v e
+
+example {xs : List (Tree F)} {ys : List (Tree G)} {a : Tree F} {p : place}
+    (h : MemRel R xs ys) (e : get xs p = some a) :
+    ∃ b, get ys p = some b ∧ TreeRel R a b := relatedGet h e
+end
+
+open D028 Finite Bounded in
+example {X : Type u} {Y : Type v} (xs : List X) (ys : List Y) (req adm : X → Bool)
+    (law : X → Y → Bool) (rs : List (Clause X Y)) (obs : X → Y → Nat) (want : Bool) :
+    accept xs ys req adm law rs obs want = true ↔
+    meaning xs ys req adm law rs ∧ (want = true → universal xs ys req adm rs obs) :=
+  strictAcceptance xs ys req adm law rs obs want

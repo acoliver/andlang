@@ -343,7 +343,8 @@ cover payment adequacy and generated input staleness.
 | 83 imported tuple occurrences, 75 declarations | follow-up | No Lean target; a mapping path exists but proves nothing | compiler-3; port and replay each claim, then add it to `port.LEAVES` |
 | Validation implies certification for the graph validator | `2b3ff4c3` | Lean proof still open | compiler-3; port the Rocq statement, then prove it |
 | Six Core1 helpers lack Rocq's `Prop` instances; tree `F` has domain `Type`; `related*` lemmas in `Pilot.Memory` stay at level 0 | follow-up | Lean `List` and `Type u` exclude `Prop`; the rest is not attempted | compiler-3; see [universe levels](lean/BackfillCore1.md#universe-levels) |
-| `NestedLoans.v` and `OriginOrder.v` unported | follow-up | Their graph and origin dependencies lack complete maps | compiler-3; see [loan obligations](lean/BackfillArguments.md#remaining-loan-obligations) |
+| `NestedLoans.v` and `OriginOrder.v` | historical progress below | OriginOrder now has a Lean counterpart; NestedLoans and its complete graph/origin dependencies remain incomplete | compiler-3; continue the loan work from [loan obligations](lean/BackfillArguments.md#remaining-loan-obligations) |
+| Index, Effects, Panics and Live declarations | historical progress below | Name maps and Lean proofs do not establish cross-assistant equivalence | compiler-3; review statement contracts and source correspondence |
 | Statement contracts cover only both safety theorems, six Core1 helpers and six argument loan roots among the backfill proofs for Core1, Core2 and loans | follow-up | Other same-name changes depend on baseline review | compiler-3; review and extend contracts |
 | Two `IllegalHole` rows above | historical run | Source checker accepts them; checker is outside this research change | compiler lead decision; rerun the tail recipe after a fix |
 | `angle_id_call` and `angle_index_generic` | `eb186c88` | Graph emitter does not support these generic definitions | emitter owner to be agreed; rerun `angle` |
@@ -352,12 +353,77 @@ cover payment adequacy and generated input staleness.
 
 The issue's full-baseline, map, replay and failure-control
 acceptance criteria remain open until these gaps and the
-declaration-level review are closed. Next, compiler-3 will
-continue the historical ports. At integration,
-fetch the conversion tip again, preserve both histories, and carry
-replay credit only where source and graph hashes both match. This
-entry does not change the Rocq release gates or claim equivalence
-between the two proof systems.
+declaration-level review are closed. Compiler-3 owns the historical
+Rocq-to-Lean ports and their source maps. The converter owns the
+upstream synchronization, new-delta pin ledger and independent graph
+replays. Next, compiler-3 will finish remaining historical ports and
+review statements against their Rocq sources. At integration, fetch
+the conversion tip again, preserve both histories, and carry replay
+credit only where source and graph hashes both match. This entry
+does not change the Rocq release gates or claim equivalence between
+the two proof systems.
+
+### Historical backfill progress on this checkout
+
+This is a partial historical batch, not a completed conversion through
+a new SHA. It adds the Lean sources and maps listed below to the earlier
+pilot, Core0, Core1 and Core2 work. The maps check names, kinds, source
+pins and listed constructors or fields. They do not establish that Rocq
+and Lean statements or proofs are equivalent.
+
+- [Core0 wrappers and examples](lean/Backfill.md) generalize `carrier`,
+  `erased` and `bit` to `Sort u`, and add the Adequacy and Determination
+  theorem-name batch. `Core0.carrier True` inhabits `Prop`; this does not
+  generalize tree payloads or the domain of `F`.
+- [Effects](lean/BackfillEffects.md) maps all 23 declarations. Nine proof
+  roots are replayed, and statement contracts check those signatures.
+  Its continuation index accepts `Sort u`, including the stated `Prop`
+  checks. Other Core0/Core1/Core2 carriers remain as previously defined.
+- [Index](lean/BackfillIndex.md) maps 18 declarations in `Index.v` and 29
+  in `IndexSoundness.v`; [Index examples](lean/BackfillIndexExamples.md)
+  maps 33 declarations in `IndexExamples.v`. The soundness port includes
+  `index_guarantees`, and the example fixtures are shared with Panics.
+- [OriginOrder](lean/BackfillOriginOrder.md) maps all 21 declarations.
+  Five audit members have Lean targets; its statement module checks five
+  audited propositions and two unsafe-transfer examples.
+- [Panics](lean/BackfillPanics.md) maps all 30 declarations, including
+  seven lemmas or theorems and eight examples. Its two assumptions-audit
+  members map to `abortSafety` and `panicExact`.
+- [Live](lean/BackfillLive.md) maps all 13 declarations and has three
+  required theorem roots: `maskExact`, `projection` and `erasedLast`.
+
+The actual coverage map for this checkout reports 470 manifest sources,
+92 audit files, 110 audit commands (44 mapped, 66 pending), and 756 audit
+members (123 mapped, 633 unmapped). It reports 6,171 Rocq declarations,
+1,004 explicit pairs and 5,167 declarations without a pair. Its 595
+required replay roots include 65 with no mapping. Counts are inventory
+facts, not proof parity. The audit members, declaration pairs and replay
+roots overlap; do not add their counts together.
+
+The baseline review found 959 changes: 226 replay roots added, 644
+correspondence records added, 35 audit-claim records changed, 27 files
+added and 27 file digests changed. These changes correspond to the new
+backfill modules, maps, replay roots, audited mappings, and the baseline
+and inventory tooling work already present in this checkout. No pin or
+retirement record changed. The baseline was regenerated after reviewing
+these categories and confirming the counts against the generated map.
+
+On this checkout, run the verification commands from the repository root:
+
+```sh
+sh formal/verify-conversion.sh inventory
+sh formal/verify-conversion.sh lean
+```
+
+| Command | Result on 2026-12-23 |
+| --- | --- |
+| `sh formal/verify-conversion.sh inventory` | exit 0; baseline matches; 144 inventory tests passed |
+| `sh formal/verify-conversion.sh lean` | exit 1 before compilation; pinned `lean` executable is unavailable in this environment |
+
+Neither command proves cross-assistant statement correspondence. The
+removed EOF blank lines affect neither source pins nor entries in
+`formal/lean/inputs.sha256`; the coverage baseline records their current
+file digests. No deliberately pinned Lean input hash needed refreshing.
 
 ## Current evidence
 

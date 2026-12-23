@@ -33,6 +33,11 @@ theorem unreachableOverlapAdequate :
 theorem unreachableOverlapDead :
     dead both Bool.not allB wrong = true := rfl
 
+theorem unreachableOverlap :
+    adequate both both Bool.not allB (· == ·) [right, wrong] = true ∧
+    dead both Bool.not allB wrong = true :=
+  ⟨unreachableOverlapAdequate, unreachableOverlapDead⟩
+
 /-- Rocq `Finite.Boundary.missing_error`. -/
 theorem missingError : report [yes] false = [missingCase false] := rfl
 
@@ -80,6 +85,11 @@ theorem omittedFeeNotRequirement70 :
     ¬ requirement 100 30 2 (paid 70) := by
   rintro (⟨_, h⟩ | ⟨_, h⟩) <;> simp at h
 
+theorem omittedFee :
+    weak 100 (paid 68) ∧ weak 100 (paid 70) ∧
+    requirement 100 30 2 (paid 68) ∧ ¬ requirement 100 30 2 (paid 70) :=
+  ⟨omittedFeeWeak68, omittedFeeWeak70, omittedFeeRequirement68, omittedFeeNotRequirement70⟩
+
 /-- Rocq `Debit.nsf_must_preserve`. -/
 theorem nsfMustPreserve : ¬ requirement 31 30 2 (nsf 0) := by
   rintro (⟨_, h⟩ | ⟨_, h⟩) <;> simp at h
@@ -89,6 +99,9 @@ theorem feeOnlyBound : 100 - 2 < 100 := by decide
 theorem feeOnlyNotRequirement :
     ¬ requirement 100 30 2 (paid 98) := by
   rintro (⟨_, h⟩ | ⟨_, h⟩) <;> simp at h
+
+theorem feeOnly : 100 - 2 < 100 ∧ ¬ requirement 100 30 2 (paid 98) :=
+  ⟨feeOnlyBound, feeOnlyNotRequirement⟩
 
 /-- Rocq `Debit.tag_agrees`. -/
 def tagAgrees (b w f : Nat) (r : Outcome) : Prop :=
@@ -117,6 +130,9 @@ theorem cleanupFailure : ¬ settled leaks := by unfold settled; decide
 theorem callerOwesState :
     replay idle handoff = some (exported 1) := rfl
 theorem callerOwesNotSettled : ¬ settled handoff := by unfold settled; decide
+
+theorem callerOwes : replay idle handoff = some (exported 1) ∧ ¬ settled handoff :=
+  ⟨callerOwesState, callerOwesNotSettled⟩
 
 /-- Rocq `Lease.caller_settles`. -/
 theorem callerSettles : settled (handoff ++ [receive 1, close 1]) := rfl

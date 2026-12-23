@@ -1,12 +1,13 @@
 import Std
 
 namespace D028
+universe u v
 namespace Finite
-structure Clause (X Y : Type) where
+structure Clause (X : Type u) (Y : Type v) where
   guard : X → Bool
   permits : X → Y → Bool
 
-variable {X Y : Type} (xs : List X) (ys : List Y) (req adm : X → Bool)
+variable {X : Type u} {Y : Type v} (xs : List X) (ys : List Y) (req adm : X → Bool)
   (law : X → Y → Bool) (rs : List (Clause X Y))
 
 def active (x : X) := rs.any fun c => c.guard x
@@ -30,7 +31,7 @@ theorem exactCheck : adequate xs ys req adm law rs = true ↔ meaning xs ys req 
   simp only [adequate, meaning, inhabited, soundAt, active, Bool.and_eq_true, implication,
     List.any_eq_true, List.all_eq_true, and_assoc]
 
-inductive Finding (X Y : Type) where
+inductive Finding (X : Type u) (Y : Type v) where
   | excluded (x : X)
   | missingCase (x : X)
   | noOutcome (x : X)

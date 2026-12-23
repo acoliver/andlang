@@ -6,12 +6,18 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir -p "$tmp/lean/Pilot" "$tmp/pilot" "$tmp/theories"
+cp Pilot/Loans.lean "$tmp/lean/Pilot/"
 cp Port.lean lean-toolchain "$tmp/lean/"
 cp ../pilot/*Core.v ../pilot/ObservedCalls.v "$tmp/pilot/"
 cp ../theories/Syntax.v "$tmp/theories/"
 (
   cd "$tmp/lean"
   lean --run Port.lean
+  cp Pilot/Loans.lean loans
+  sed 's/Change, Shared => false/Change, Shared => true/' loans > Pilot/Loans.lean
+  if lean --run Port.lean > log 2>&1; then exit 1; fi
+  grep 'stale Pilot/Loans.lean' log
+  mv loans Pilot/Loans.lean
   cp ../pilot/ByteIsCore.v backup
   sed 's/(Lt 3 0 2)/(Unsupported 3 0 2)/' backup > ../pilot/ByteIsCore.v
   if lean --run Port.lean > log 2>&1; then exit 1; fi
@@ -22,6 +28,53 @@ cp ../theories/Syntax.v "$tmp/theories/"
   if lean --run Port.lean > log 2>&1; then exit 1; fi
   grep 'observation inventory changed' log
 )
+# A sorry in a safe standalone definition must be found even when no theorem
+# in the required-root list depends on it.
+hole="$tmp/sorry-hole"
+mkdir -p "$hole/lean"
+cp -R . "$hole/lean/"
+cp -R ../theories ../pilot "$hole/"
+awk '
+  /^\/-- `Syntax.v` `unit_val`/ {
+    print "set_option warningAsError false"
+    print
+    next
+  }
+  /^def unitVal : Value := \.unit \(\)$/ {
+    print "def unitVal : Value := by sorry"
+    next
+  }
+  { print }
+' "$hole/lean/Pilot/BackfillCore0.lean" > "$hole/unitVal.lean"
+mv "$hole/unitVal.lean" "$hole/lean/Pilot/BackfillCore0.lean"
+(
+  cd "$hole/lean"
+  lake build Pilot
+  if lake env lean --run Replay.lean > "$tmp/log" 2>&1; then exit 1; fi
+  grep 'unexpected assumption sorryAx' "$tmp/log"
+)
+echo 'Standalone safe-definition sorry rejected.'
+# Unsafe and partial definitions must not be skipped before their axioms are audited.
+for kind in unsafe partial; do
+  hole="$tmp/$kind-hole"
+  mkdir -p "$hole/lean"
+  cp -R . "$hole/lean/"
+  cp -R ../theories ../pilot "$hole/"
+  if [ "$kind" = unsafe ]; then
+    printf '%s\n' 'set_option warningAsError false in' 'unsafe def reviewHole : Nat := by sorry' \
+      >> "$hole/lean/Pilot/BackfillCore0.lean"
+  else
+    printf '%s\n' 'set_option warningAsError false in' 'partial def partialHole : Nat := by sorry' \
+      >> "$hole/lean/Pilot/BackfillCore0.lean"
+  fi
+  (
+    cd "$hole/lean"
+    lake build Pilot
+    if lake env lean --run Replay.lean > "$tmp/log" 2>&1; then exit 1; fi
+    grep 'unexpected assumption sorryAx' "$tmp/log"
+  )
+done
+echo 'Standalone unsafe and partial definition sorries rejected.'
 # Change an expected result in an independent temporary proof file. The
 # actual imported program stays identical and must fail to prove the change.
 sed -n '1,5p' Pilot/Observed.lean | sed '5s/returned false/returned true/' > "$tmp/Wrong.lean"
@@ -38,6 +91,12 @@ sed 's/module := `Pilot /module := `Probe /' Replay.lean > "$tmp/probe/ProbeRepl
 if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/ProbeReplay.lean"' sh "$tmp/probe" > "$tmp/log" 2>&1; then exit 1; fi
 grep 'local axiom unrelatedLeak' "$tmp/log"
 # Reject the two false acceptance claims on the actual newly extracted
+mkdir "$tmp/unsafe-probe"
+printf '%s\n' 'import Pilot' 'unsafe axiom unsafeLeak : False' > "$tmp/unsafe-probe/UnsafeProbe.lean"
+lake env lean -R "$tmp/unsafe-probe" -o "$tmp/unsafe-probe/UnsafeProbe.olean" "$tmp/unsafe-probe/UnsafeProbe.lean"
+sed 's/module := `Pilot /module := `UnsafeProbe /' Replay.lean > "$tmp/unsafe-probe/UnsafeReplay.lean"
+if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/UnsafeReplay.lean"' sh "$tmp/unsafe-probe" > "$tmp/log" 2>&1; then exit 1; fi
+grep 'local axiom unsafeLeak' "$tmp/log"
 # WatchAt/TouchAt graphs. Change only the expected Boolean, not the graph.
 for claim in late_rejected stale_rejected; do
   {
@@ -56,7 +115,7 @@ for claim in late_rejected stale_rejected; do
   if lake env lean "$tmp/WrongWatch.lean" > "$tmp/log" 2>&1; then exit 1; fi
   grep 'rfl.*failed' "$tmp/log"
 done
-echo 'All six negative controls rejected.'
+echo 'All eight replay, hole, axiom, and watch negative controls rejected.'
 # The four `Fail Definition` checks in theories/Adequacy.v. Each term must
 # check at its own type, then fail at `Goal` with that mismatch as the only
 # output, so a broken import or preamble cannot count as a rejection.
@@ -93,12 +152,14 @@ reject_goal '∀ b w f, w + f ≤ b → requirement b w f (body b w f)' \
 echo 'All four Adequacy.v statement controls rejected.'
 # Keep a safety theorem's name but state less. The weakened module still
 # checks, so only the statement contract can stop check.sh before replay.
-for core in 1 2; do
+for core in 0 1 2; do
   weak="$tmp/weak$core"
   mkdir "$weak"
   cp -R . "$weak/lean"
   cp -R ../theories ../pilot "$weak/"
-  proof="$weak/lean/Pilot/BackfillCore${core}Soundness.lean"
+  module="Pilot.BackfillCore${core}Soundness"
+  if [ "$core" = 0 ]; then module=Pilot.Safety; fi
+  proof="$weak/lean/Pilot/${module#Pilot.}.lean"
   sed "s/^theorem core${core}_safety /theorem core${core}_safetyFull /" "$proof" > "$weak/proof"
   cat >> "$weak/proof" <<LEAN
 
@@ -109,10 +170,30 @@ theorem core${core}_safety {initial reachable : Config}
 end Core$core
 LEAN
   mv "$weak/proof" "$proof"
-  (cd "$weak/lean" && lake build "Pilot.BackfillCore${core}Soundness")
+  (cd "$weak/lean" && lake build "$module")
   if ANDC= sh "$weak/lean/check.sh" > "$tmp/log" 2>&1; then exit 1; fi
   grep "BackfillStatements.lean:.*type mismatch" "$tmp/log"
   grep "@Core$core.core${core}_safety" "$tmp/log"
   if grep 'Kernel replay' "$tmp/log"; then exit 1; fi
 done
-echo 'Both same-name statement weakenings rejected before replay.'
+echo 'All three same-name statement weakenings rejected before replay.'
+# Weakening the operational store effect to True must break its independent
+# statement contract, rather than pass by weakening both sides together.
+weak="$tmp/weak-store-effect"
+mkdir -p "$weak/lean"
+cp -R . "$weak/lean/"
+cp -R ../theories ../pilot "$weak/"
+awk '
+  /^def storeEffect :=/ { print "def storeEffect := True"; skip = 1; next }
+  skip == 1 && /^theorem storeFrame/ {
+    print "theorem storeFrame : storeEffect := True.intro"
+    skip = 2
+    next
+  }
+  skip == 2 && /^theorem indexGuarantees/ { skip = 0 }
+  !skip { print }
+' "$weak/lean/Pilot/BackfillIndexSoundness.lean" > "$weak/weak.lean"
+mv "$weak/weak.lean" "$weak/lean/Pilot/BackfillIndexSoundness.lean"
+if (cd "$weak/lean" && lake build Pilot.BackfillIndexStatements) > "$tmp/log" 2>&1; then exit 1; fi
+grep 'BackfillIndexStatements.lean:.*type mismatch' "$tmp/log"
+echo 'Weakened storeEffect negative control rejected.'

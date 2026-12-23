@@ -47,7 +47,6 @@ _RETIREMENT = {
 # imports are recorded here and their declarations are a gap.
 GENERATED_IMPORTS = {
     "lean/Pilot/Generated.lean": ("Pilot.Machine",),
-    "lean/Pilot/Loans.lean": (),
     "lean/Pilot/Observed.lean": ("Pilot.Generated",),
 }
 RETIRED = [
@@ -615,8 +614,15 @@ def _summary(coverage, manifests):
         "files": len(coverage["files"]),
         "gaps": len(coverage["gaps"]),
         "retired": len(RETIRED),
+        "replay_roots_without_mapping_lean_only": sum(
+            not t["sources"] and coverage["lean_targets"].get(name, {}).get("lean_only_in")
+            is not None for name, t in coverage["targets"].items()),
+        "replay_roots_without_mapping_unclassified": sum(
+            not t["sources"] and name not in coverage["lean_targets"]
+            for name, t in coverage["targets"].items()),
         "replay_roots_without_any_mapping": sum(
-            not (t["sources"] or t["declarations"]) for t in targets),
+            not t["sources"] and name not in coverage["lean_targets"]
+            for name, t in coverage["targets"].items()),
         "paired_declarations": len(records),
         "unpaired_declarations": len(coverage["rows"]) - len(records),
         "paired_replay_listed": statuses.count("paired-replay-listed"),

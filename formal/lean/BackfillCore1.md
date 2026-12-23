@@ -99,11 +99,11 @@ comparison is not a repeatable check in this tree. `Store`, `Ty`, `Value`,
   `F Unit` of some `F : Type → Type u`, so no tree type with `Type u` payloads
   is lost. A wider domain would need constructors over `ULift Int`, which
   changes the definition.
-- Other lemmas in `Pilot.Memory`. `relatedNth`, `relatedReplaceLocal` and the
-  other `related*` lemmas, with `treeMap`, `shape`, `mark`, `TreeRel` and
-  `MemRel`, still take level-0 payloads. The Rocq counterparts in `Memory.v`
-  are stated over any `Type`. They are outside the four Core1 sources and remain
-  narrower.
+- [The Core0 map](Backfill.md) extends `Pilot.Memory` beyond the six
+  Core1 helpers. Its `related*` lemmas and `TreeRel` and `MemRel` now
+  take independent payload levels. This does not change the limits on
+  propositions and the domain of `F` above. `BackfillUniverses` checks
+  simulation of both lookup and update at independent payload levels.
 
 ### Checks
 

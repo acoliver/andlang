@@ -278,6 +278,33 @@ class Inventory(unittest.TestCase):
                 self.scan()
 
 
+    def test_partial_case_groups_map_only_exact_replay_roots(self):
+        cases = {
+            "theories/LastCasesAssumptions.v": {
+                "Live.erased_last": ["Live.erasedLast"],
+                "Live.mask_exact": ["Live.maskExact"],
+            },
+            "theories/DropCasesAssumptions.v": {
+                "Effects.clear_sound": ["Core0.Effects.clearSound"],
+            },
+        }
+        pending = self.scan()
+        for source, expected in cases.items():
+            records = {r["member"]: r for r in self.records(source)}
+            self.assertTrue(set(expected) <= set(records))
+            self.assertTrue(all(
+                records[member]["status"] == "mapped-audit"
+                and records[member]["lean_targets"] == targets
+                for member, targets in expected.items()))
+            unmapped = set(records) - set(expected)
+            self.assertGreater(len(unmapped), 0)
+            self.assertTrue(all(
+                records[member]["status"] == "unmapped"
+                and records[member]["lean_targets"] == []
+                for member in unmapped))
+            self.assertIn((source, "audited"), pending)
+
+
 class Since(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()

@@ -99,7 +99,7 @@ class Paired(unittest.TestCase):
             return {"name": name, "module": "Pilot.Tree", "internal": False,
                     "parent": parent, "type": list(types), "value": list(values),
                     "axioms": list(axioms)}
-        files = ("lean/Pilot/Tree.lean",)
+        files = ("lean/Pilot/Tree.lean", "lean/lakefile.lean", "lean/lean-toolchain")
         return {
             "sources": {p: port_coverage.sha256((self.tree.root / p).read_bytes())
                         for p in files},
@@ -131,6 +131,18 @@ class Paired(unittest.TestCase):
         self.assertEqual(coverage["modules"]["lean/Pilot/Tree.lean"]["status"],
                          {"paired-target": 3, "lean-only": 1})
         self.assertEqual(coverage["summary"]["paired_declarations"], 3)
+        self.assertEqual(coverage["summary"]["replay_roots_without_mapping_lean_only"], 1)
+        self.assertEqual(coverage["summary"]["replay_roots_without_mapping_unclassified"], 1)
+        self.assertEqual(coverage["summary"]["replay_roots_without_any_mapping"], 1)
+
+    def test_paired_theorem_requires_an_imported_replay_root(self):
+        port_coverage.write_baseline(self.tree.root)
+        self.tree.edit("lean/Replay.lean", ", `Tree.picked, `Tree.helper", ", `Tree.helper")
+        message = "paired theorem Tree.picked is not a required imported replay root"
+        self.assert_rejected(message)
+        for action in (port_coverage.check_baseline, port_coverage.write_baseline):
+            with self.subTest(action=action.__name__), self.assertRaisesRegex(ValueError, message):
+                action(self.tree.root)
 
     def test_references_are_unknown_without_evidence(self):
         dependencies = self.records()["picked"]["dependencies"]
@@ -141,11 +153,10 @@ class Paired(unittest.TestCase):
         self.assertIn("lean declaration references are unknown",
                       self.records()["picked"]["limitations"])
 
-    def test_unimported_target(self):
+    def test_unimported_paired_theorem_is_rejected(self):
         self.tree.edit("lean/Pilot.lean", "import Pilot.Tree\n", "")
         self.tree.edit("lean/Replay.lean", ", `Tree.picked, `Tree.helper", "")
-        self.assertEqual({r["status"] for r in self.records().values()},
-                         {"paired-unimported"})
+        self.assert_rejected("paired theorem Tree.picked is not a required imported replay root")
 
     def test_mapping_omission(self):
         self.tree.edit(TABLE, "Core0.Tree.pick -> Tree.pick\n", "")
@@ -204,11 +215,26 @@ class Paired(unittest.TestCase):
                 self.assert_rejected(
                     f"Core0.Tree.picked has no completed proof: {closer}")
 
+    def test_conjunct_only_module_requires_full_classification(self):
+        self.tree.write("lean/Pilot/Parts.lean",
+                        "theorem firstPart : True := trivial\n"
+                        "theorem secondPart : True := trivial\n")
+        self.tree.edit("lean/Pilot.lean", "import Pilot.Tree\n",
+                       "import Pilot.Tree\nimport Pilot.Parts\n")
+        self.tree.edit(TABLE, "`Tree.helper`", "`Tree.helper`, `firstPart`")
+        self.assert_rejected("unclassified Lean declaration: secondPart")
+        self.tree.edit(TABLE, "`firstPart`", "`firstPart`, `secondPart`")
+        self.assertEqual(self.build()["lean_targets"]["secondPart"]["lean_only_in"], TABLE)
+
     def test_audit_cannot_target_a_lean_only_declaration(self):
         path = "theories/OriginsAssumptions.v"
         group = {**port.GROUPS[path]["audited"], "origin_safety": "Tree.helper"}
         with patch.dict(port.GROUPS, {path: {"audited": group}}):
             self.assert_rejected("audit target is listed as Lean-only.*Tree.helper")
+
+    def test_generator_label_cannot_be_applied_to_manual_pair(self):
+        self.tree.edit(TABLE, "-> Tree.pick\n", "-> Tree.pick [emitLoans]\n")
+        self.assert_rejected("unexpected emitLoans label")
 
     def test_dangling_names(self):
         for old, new, message in (
@@ -374,6 +400,13 @@ class Paired(unittest.TestCase):
         self.assertEqual(lean["body_references"], ["Tree.helper"])
         self.assertEqual(lean["axioms"], [])
 
+    def test_missing_transitive_lean_dependency_hash(self):
+        self.tree.edit("lean/Pilot/Tree.lean", "namespace Tree", "import Pilot.Origins\nnamespace Tree")
+        evidence = self.lean_refs()
+        self.assertTrue((self.tree.root / "lean/Pilot/Origins.lean").is_file())
+        with self.assertRaisesRegex(ValueError, "Lean references lack source hash: lean/Pilot/Origins.lean"):
+            self.records(lean_refs=evidence)
+
     def test_stale_lean_references(self):
         evidence = self.lean_refs()
         self.tree.edit("lean/Pilot/Tree.lean", "True := trivial", "True := .intro")
@@ -397,6 +430,84 @@ class Paired(unittest.TestCase):
 
 
 class RealTables(unittest.TestCase):
+    def test_pilot_audits_have_distinct_whole_claims(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        pairs = {r["rocq"]: r for r in coverage["correspondence"]}
+        claims = [c for c in coverage["audit_claims"] if c["source_path"].startswith("pilot/")]
+        owners = {}
+        for claim in claims:
+            declaration = claim["declaration"]
+            target, = claim["lean_targets"]
+            self.assertEqual(owners.setdefault(target, declaration), declaration)
+            self.assertEqual(pairs[declaration]["target"]["name"], target)
+            self.assertEqual(pairs[declaration]["status"], "paired-replay-listed")
+        self.assertEqual(len(owners), 13)
+        components = {"Pilot." + name for name in (
+            "bodyAll bodyExact clauseAll exactClause determination ensuresOnReturn".split())}
+        self.assertTrue(components.isdisjoint(owners))
+        self.assertTrue(components <= set(port.replay_roots(port.FORMAL)))
+        for part in ("body", "predicate", "adequate", "ensures", "evidence"):
+            target = "Pilot.Historical.byteIs" + part.title()
+            self.assertEqual(owners[target], "pilot/ByteIsProof.byte_is_" + part)
+        pilot = {r["qualified_name"] for r in coverage["rows"] if r["source_path"].startswith("pilot/")}
+        self.assertEqual(pilot, {name for name in pairs if name.startswith("pilot/")})
+        for name in pilot:
+            pair = pairs[name]
+            if name.startswith("pilot/ReportAssumptions."):
+                self.assertEqual(pair["category"], "definition-port")
+                self.assertNotIn(pair["target"]["name"], owners)
+            if pair["category"] == "translated-statement":
+                self.assertEqual(pair["status"], "paired-replay-listed", name)
+
+    def test_first_batch_covers_whole_claims(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        table = coverage_links.read_table(port.FORMAL, "lean/Backfill.md")
+        self.assertIsNotNone(table)
+        files = {f"theories/{stem}.v" for stem in (
+            "Syntax Memory Semantics Typing Soundness Examples Adequacy Determination".split())}
+        self.assertEqual(set(table["sources"]), files)
+        records = {r["rocq"]: r for r in coverage["correspondence"]
+                   if r["source"]["source_path"] in files}
+        self.assertEqual(len(records), 259)
+        for name, record in records.items():
+            if record["category"] == "translated-statement":
+                self.assertEqual(record["status"], "paired-replay-listed", name)
+        limitations = {r["target"]["name"]: r["limitations"] for r in records.values()}
+        self.assertIn("Lean payloads range over Type u, not Prop, unlike the Rocq Type domain",
+                      limitations["Core0.present"])
+        self.assertTrue(any("mathematical naturals" in limit
+                            for limit in limitations["D028.DebitControls.exactMoney"]))
+        for source, target in (
+                ("Finite.Boundary.unreachable_overlap", "Finite.Boundary.unreachableOverlap"),
+                ("Debit.omitted_fee", "Debit.omittedFee"), ("Debit.fee_only", "Debit.feeOnly"),
+                ("Lease.caller_owes", "Lease.callerOwes"), ("Caller.gap", "Caller.gap9"),
+                ("one_is_not_prime", "Caller.oneIsNotPrime")):
+            self.assertEqual(records["theories/Adequacy." + source]["target"]["name"],
+                             "D028." + target)
+        for name in ("D028.Debit.controls", "D028.Caller.gap", "D028.Debit.omittedFeeWeak68",
+                     "D028.Choice.noVacuousPartition", "D028.DebitControls.positiveExactSearch"):
+            self.assertEqual(coverage["lean_targets"][name]["lean_only_in"], table["path"])
+        loans = [r for r in records.values() if r["target"]["source_path"] == "lean/Pilot/Loans.lean"]
+        self.assertEqual(len(loans), 14)
+        for r in loans:
+            self.assertIn("emitLoans", r["transfer_method"])
+            self.assertIn("equivalence is not machine-checked", r["limitations"])
+
+    def test_generated_pair_cannot_be_manual_or_crossed(self):
+        read = coverage_links.read_table
+
+        def changed(root, rel):
+            table = read(root, rel)
+            for pair in table["pairs"] if table else []:
+                if pair["rocq"] == "Core0.Syntax.path":
+                    pair.update(change)
+            return table
+
+        with patch.object(coverage_links, "read_table", changed):
+            for change in ({"generated": False}, {"lean": "Pilot.Ownership.place"}):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "emitLoans"):
+                    port_coverage.build_coverage(port.FORMAL)
+
     def test_dropping_one_real_constructor_is_rejected(self):
         read = coverage_links.read_table
 

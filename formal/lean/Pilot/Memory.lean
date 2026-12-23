@@ -19,7 +19,7 @@ abbrev Value := Tree Id
 abbrev Fact := Tree (fun _ => Bool)
 abbrev Store := List (Tree Option)
 
-variable {F G : Type → Type}
+variable {F : Type → Type u} {G : Type → Type v}
 
 def treeMap (f : ∀ A, F A → G A) : Tree F → Tree G
   | .int x => .int (f _ x)
@@ -80,7 +80,7 @@ theorem relatedShape (h : TreeRel R t u) : shape t = shape u := by
   unfold shape
   induction h <;> simp_all [treeMap]
 
-theorem relatedNth {A B : Type} {r : A → B → Prop} {as : List A} {bs : List B}
+theorem relatedNth {A : Type u} {B : Type v} {r : A → B → Prop} {as : List A} {bs : List B}
     {n : Nat} {a : A} (h : All₂ r as bs) (atN : as[n]? = some a) :
     ∃ b, bs[n]? = some b ∧ r a b := by
   induction h generalizing n with
@@ -125,7 +125,7 @@ theorem relatedSetFields {p : path} (h : TreeRel R t u) (v : TreeRel R x y)
         obtain ⟨b, hb, rel⟩ := ih right ha
         exact ⟨_, ⟨b,hb,rfl⟩, .record left rel⟩
 
-theorem relatedReplaceLocal {A B : Type} {r : A → B → Prop} {as out : List A} {bs : List B}
+theorem relatedReplaceLocal {A : Type u} {B : Type v} {r : A → B → Prop} {as out : List A} {bs : List B}
     {n : Nat} {a : A} {b : B} (h : All₂ r as bs) (v : r a b)
     (update : replaceLocal n as a = some out) :
     ∃ us, replaceLocal n bs b = some us ∧ All₂ r out us := by
