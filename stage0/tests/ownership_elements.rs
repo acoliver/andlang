@@ -77,16 +77,26 @@ fn a_found_element_keeps_its_list() {
     }
 }
 
-/// Refused, never approximated. A call is lent by the parameter modes of
-/// the function it resolves to. A trait's method may be implemented with
-/// another mode than the trait declares (#219), and `check` decides the
-/// call by the trait's: `s.poke()` declared `mut self` and implemented
-/// `self` is rejected by `check` while a view of `s` is live, and was
-/// accepted by the MIR as a shared loan. Such a call is now refused,
-/// whichever way the modes differ. So is an element lent to a function
-/// returning a view, which would be of the element.
+/// A trait call lends its receiver by the mode the trait and the
+/// implementation share: a `mut` one conflicts with a live view of the
+/// value or of its list, a shared one does not.
+#[test]
+fn trait_receivers() {
+    for (name, source, expected) in [
+        ("trait_mut_receiver", "trait Poke {\n    fn poke(mut self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(mut self) {\n        self.n = 2\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    s.poke()\n    println(\"{s.n} {s.name}\")\n}\n", Legal),
+        ("trait_shared_receiver_under_view", "trait Peek {\n    fn peek(self) -> i64\n}\nstruct S { name: String, n: i64 }\nimpl Peek for S {\n    fn peek(self) -> i64 {\n        self.n\n    }\n}\nfn main() {\n    const s = S { name: \"a\".to_string(), n: 1 }\n    const v = s.name.as_str()\n    println(\"{s.peek()} {v}\")\n}\n", Legal),
+        ("trait_mut_receiver_under_view", "trait Poke {\n    fn poke(mut self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(mut self) {\n        self.n = 2\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    const v = s.name.as_str()\n    s.poke()\n    println(v)\n}\n", Illegal),
+        ("trait_mut_element_under_view", "struct Item { tag: i64, text: String }\ntrait Change {\n    fn bump(mut self)\n}\nimpl Change for Item {\n    fn bump(mut self) {\n        self.tag += 1\n    }\n}\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item { tag: 1, text: \"ab\".to_string() })\n    const v = xs[0].text.as_str()\n    xs[0].bump()\n    println(v)\n}\n", IllegalHole),
+    ] {
+        pin(name, source, expected);
+    }
+}
+
+/// Refused, never approximated. An implementation with another mode than
+/// its trait declares is an error (E0716, #219), pinned in
+/// `ownership_graph`.
 ///
-/// And `c && x is .A(s)`, where `s` borrows: the source checks `s` as
+/// `c && x is .A(s)`, where `s` borrows: the source checks `s` as
 /// live before the whole condition, so a write of `x` in `c`
 /// (`logic_then_is`), in an earlier statement (`logic_before_stmt`) or
 /// in an earlier turn of a loop (`logic_before_loop`) is rejected,
@@ -113,8 +123,6 @@ fn element_boundaries() {
         ("logic_view_assigned", "enum T { N(i64), B }\nfn main() {\n    const o = T.N(1)\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    if o is .N(k) && { v = \"static\"; true } {\n        println(v)\n    }\n}\n", IllegalUnbuilt),
         ("logic_view_assigned_defer", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    if true && { defer { v = \"a\" }; true } {\n        println(v)\n    }\n}\n", IllegalUnbuilt),
         ("logic_view_assigned_guard", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    match true {\n        _ if true && { v = \"static\"; true } && { println(v); true } => {},\n        _ => {},\n    }\n}\n", IllegalUnbuilt),
-        ("trait_mode", "trait Poke {\n    fn poke(mut self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(self) {\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    const v = s.name.as_str()\n    s.poke()\n    println(v)\n}\n", IllegalUnbuilt),
-        ("elem_trait_mode", "trait Poke {\n    fn poke(self)\n}\nstruct S { name: String, n: i64 }\nimpl Poke for S {\n    fn poke(mut self) {\n        self.n = 2\n    }\n}\nfn main() {\n    var s = S { name: \"a\".to_string(), n: 1 }\n    s.poke()\n    println(\"{s.n}\")\n}\n", IllegalUnbuiltHole),
     ] {
         pin(name, source, expected);
     }

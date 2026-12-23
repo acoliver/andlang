@@ -67,6 +67,7 @@ pub(crate) fn check(
     for i in 0..g.fns.len() {
         g.compute_sig(i);
     }
+    g.check_impl_sigs();
     // A library package checked on its own has no entry point and needs
     // none. Function 0 stands in for it; nothing reads it, since `check`
     // emits nothing.

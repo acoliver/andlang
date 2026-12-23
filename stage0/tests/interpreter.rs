@@ -155,8 +155,8 @@ fn interpreter_matches_compiled_run_fixtures() {
     );
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
-    assert_eq!(same + pending + slow.len(), 579, "applicable run fixtures");
-    assert_eq!(same, 573, "run fixtures identical when interpreted");
+    assert_eq!(same + pending + slow.len(), 580, "applicable run fixtures");
+    assert_eq!(same, 574, "run fixtures identical when interpreted");
     models::compare_refusals(&results, &cache);
 }
 

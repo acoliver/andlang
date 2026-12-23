@@ -1,0 +1,56 @@
+// spec: trait.impl
+// since: v0.07
+// expect-error: E0716 at 30:8
+// expect-error: E0716 at 31:22
+// expect-error: E0716 at 32:19
+// expect-error: E0716 at 33:8
+// expect-error: E0716 at 34:19
+// expect-error: E0716 at 35:8
+// expect-error: E0716 at 36:8
+// expect-error: E0716 at 37:8
+// expect-error: E0716 at 45:14
+// expect-error: E0716 at 53:8
+// no-other-diagnostics
+// An impl's method has the signature its trait declares: generic parameters,
+// `self`, parameter modes and types, result, and no stronger bounds.
+trait Shape[T] {
+    fn stop(self) -> Never
+    fn put(mut self, x: T)
+    fn give(self, take s: String) -> i64
+    fn make() -> Self
+    fn same(self, other: Self) -> bool
+    fn count(self, a: i64) -> i64
+    fn pick[A: Clone](self, a: A) -> A
+    fn plain[A](self, a: A) -> i64
+}
+
+struct P { x: i64 }
+
+impl Shape[str] for P {
+    fn stop(self) {} // E0716 result
+    fn put(mut self, x: i64) {} // E0716 trait argument
+    fn give(self, s: String) -> i64 { 1 } // E0716 mode
+    fn make(self) -> P { P { x: 1 } } // E0716 `self`
+    fn same(self, other: i64) -> bool { true } // E0716 `Self`
+    fn count(self) -> i64 { 1 } // E0716 parameters
+    fn pick[A: Clone + Display](self, a: A) -> A { a.clone() } // E0716 bound
+    fn plain(self, a: i64) -> i64 { a } // E0716 generics
+}
+
+trait Reset {
+    fn reset(mut self)
+}
+
+impl Reset for P {
+    fn reset(self) {} // E0716 receiver mode
+}
+
+trait First {
+    fn first[A: Iterator](self, take a: A) -> A.Item?
+}
+
+impl First for P {
+    fn first[A: Iterator](self, take a: A) -> i64? { None } // E0716 open type
+}
+
+fn main() {}

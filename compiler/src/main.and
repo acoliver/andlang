@@ -36,6 +36,7 @@ import self.instances
 import self.fields
 import self.tables
 import self.impls
+import self.impl_sigs
 import self.sigs
 import self.decls_dump
 import self.value

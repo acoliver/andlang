@@ -1,0 +1,249 @@
+// Impl methods against the trait methods they implement ([trait.impl],
+// E0716; stage0/src/check/impl_sigs.rs). A call is typed from the trait's
+// signature and then goes to the impl's method, so the two must agree.
+
+import self.ast.{ParamMode, Span}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Bound, fn_decl, copy_ids, copy_tys}
+
+impl Globals {
+    pub fn check_impl_sigs(mut self, src: Sources) {
+        for i in 0..self.impls.len() {
+            const bound = match self.impls[i].bound {
+                Some(b) => b.clone(),
+                None => continue,
+            }
+            for k in 0..self.impls[i].methods.len() {
+                const m = self.impls[i].methods[k].1 as usize
+                if self.sig_difference(src, i, bound, m) is Some((span, msg)) {
+                    const help = "an impl's method has the signature its trait declares; only parameter names may differ, and bounds may be weaker"
+                    self.error_help("E0716", self.fns[m].decl.file, span, msg.clone(), help)
+                }
+            }
+        }
+    }
+
+    /// The first difference between method `m` of impl `i` and the method
+    /// of the trait `bound` that it implements. Types are compared in terms
+    /// of the trait method's own generic parameters.
+    fn sig_difference(mut self, src: Sources, i: usize, bound: Bound, m: usize) -> (Span, String)? {
+        const t = self.fns[m].implements? as usize
+        const (d, member, td, tmember) = (self.fns[m].decl, self.fns[m].member, self.fns[t].decl, self.fns[t].member)
+        const decl = fn_decl(src, d, member)
+        const tdecl = fn_decl(src, td, tmember)
+        const name = decl.name.name.clone()
+        const tname = self.trait_name(src, bound)
+        const at = decl.name.span
+        const (n, want) = (decl.generics.len(), tdecl.generics.len())
+        if n != want {
+            return Some((at, "the method `{name}` has {n} generic parameter(s), but the trait `{tname}` declares {want}"))
+        }
+        const has_self = decl.self_param is Some(_)
+        if has_self != (tdecl.self_param is Some(_)) {
+            const has = if has_self { "takes" } else { "does not take" }
+            const declares = if has_self { "without" } else { "with" }
+            return Some((at, "the method `{name}` {has} `self`, but the trait `{tname}` declares it {declares} `self`"))
+        }
+        const (n, want) = (decl.params.len(), tdecl.params.len())
+        if n != want {
+            return Some((at, "the method `{name}` has {n} parameter(s), but the trait `{tname}` declares {want}"))
+        }
+        var tmap = List[(u32, Ty)].new()
+        tmap.push((self.traits[bound.trait_id as usize].self_param, self.impls[i].self_ty))
+        for k in 0..bound.args.len() {
+            tmap.push((self.traits[bound.trait_id as usize].params[k], bound.args[k]))
+        }
+        var found = self.own_params_map(src, i, m, t, tmap[..])
+        match take found {
+            Ok(map) => self.type_difference(src, (m, t), name.as_str(), tname.as_str(), map[..], tmap[..]),
+            Err((p, b)) => {
+                const msg = "the method `{name}` requires `{self.trait_name(src, b)}` of `{self.params[p as usize].name}`, but the trait `{tname}` does not"
+                Some((at, msg))
+            },
+        }
+    }
+
+    /// The first parameter mode or type, or result type, that differs.
+    fn type_difference(mut self, src: Sources, fns: (usize, usize), name: str, tname: str, map: [(u32, Ty)], tmap: [(u32, Ty)]) -> (Span, String)? {
+        const (m, t) = fns
+        for k in 0..self.sigs[m].params.len() {
+            const span = self.sigs[m].params[k].span
+            const pname = self.sigs[m].params[k].name.clone()
+            const have = mode_words(self.sigs[m].params[k].mode)
+            const want = mode_words(self.sigs[t].params[k].mode)
+            if have != want {
+                return Some((span, "the parameter `{pname}` of `{name}` is {have}, but the trait `{tname}` declares it as {want}"))
+            }
+            const (a, b) = (self.sigs[m].params[k].ty, self.sigs[t].params[k].ty)
+            if self.types_differ(src, a, map, b, tmap) is Some((x, y)) {
+                return Some((span, "the parameter `{pname}` of `{name}` has type `{x}`, but the trait `{tname}` declares `{y}`"))
+            }
+        }
+        const (a, b) = (self.sigs[m].ret, self.sigs[t].ret)
+        const (d, member) = (self.fns[m].decl, self.fns[m].member)
+        const decl = fn_decl(src, d, member)
+        const at = decl.name.span
+        if self.types_differ(src, a, map, b, tmap) is Some((x, y)) {
+            return Some((at, "the method `{name}` returns `{x}`, but the trait `{tname}` declares `{y}`"))
+        }
+        None
+    }
+
+    /// What the own generic parameters of impl method `m` stand for in the
+    /// trait method `t`: its parameters by position, and for an associated
+    /// type a bound leaves open, the one the trait's bound has. `Err` is a
+    /// parameter with a bound that the trait's bounds do not imply.
+    fn own_params_map(mut self, src: Sources, i: usize, m: usize, t: usize, tmap: [(u32, Ty)]) -> Result[List[(u32, Ty)], (u32, Bound)] {
+        const (d, member) = (self.fns[m].decl, self.fns[m].member)
+        const n = fn_decl(src, d, member).generics.len()
+        const first = self.impls[i].params.len()
+        const own = copy_ids(self.fns[m].generics[first..first + n])
+        const hidden = copy_ids(self.fns[m].generics[first + n..self.fns[m].generics.len()])
+        const town = copy_ids(self.fns[t].generics[tmap.len()..tmap.len() + n])
+        var map = List[(u32, Ty)].new()
+        for k in 0..n {
+            map.push((own[k], Ty.Param(town[k])))
+        }
+        for k in 0..n {
+            var implied = List[Bound].new()
+            for j in 0..self.params[town[k] as usize].bounds.len() {
+                const b = self.params[town[k] as usize].bounds[j].clone()
+                const wide = self.subst_bound(src, b, tmap)
+                self.bound_closure(wide, mut implied)
+            }
+            for j in 0..self.params[own[k] as usize].bounds.len() {
+                const b = self.params[own[k] as usize].bounds[j].clone()
+                var want = self.subst_bound(src, b, map[..])
+                const at = match self.implied_by(implied[..], b, want, hidden[..]) {
+                    Some(x) => x,
+                    None => return Err((own[k], take want)),
+                }
+                for a in 0..b.args.len() {
+                    if open_param(b.args[a], hidden[..]) is Some(h) {
+                        map.push((h, implied[at].args[a]))
+                    }
+                }
+            }
+        }
+        Ok(map)
+    }
+
+    /// The bound among `implied` that gives `b` (`want` once substituted);
+    /// an associated type that `b` leaves open can be anything.
+    fn implied_by(self, implied: [Bound], b: Bound, want: Bound, hidden: [u32]) -> usize? {
+        const declared = self.traits[b.trait_id as usize].declared
+        for x in 0..implied.len() {
+            if implied[x].trait_id != b.trait_id {
+                continue
+            }
+            var same = true
+            for k in 0..b.args.len() {
+                const open = k >= declared && open_param(b.args[k], hidden) is Some(_)
+                same = same && (open || implied[x].args[k] == want.args[k])
+            }
+            if same {
+                return Some(x)
+            }
+        }
+        None
+    }
+
+    /// The types for every generic parameter of method `m`, given those of
+    /// its impl's and its own: an associated type a bound leaves open comes
+    /// from the impl that applies to the bounded type.
+    pub fn with_open_assoc(mut self, src: Sources, m: usize, given: [Ty]) -> List[Ty] {
+        const generics = copy_ids(self.fns[m].generics[..])
+        const hidden = copy_ids(generics[given.len()..generics.len()])
+        var tys = copy_tys(given)
+        var map = List[(u32, Ty)].new()
+        for k in 0..given.len() {
+            map.push((generics[k], given[k]))
+        }
+        for k in 0..given.len() {
+            for j in 0..self.params[generics[k] as usize].bounds.len() {
+                const b = self.params[generics[k] as usize].bounds[j].clone()
+                var open = List[usize].new()
+                for a in 0..b.args.len() {
+                    if open_param(b.args[a], hidden[..]) is Some(_) {
+                        open.push(a)
+                    }
+                }
+                if open.is_empty() {
+                    continue
+                }
+                const wide = self.subst_bound(src, b, map[..])
+                // No impl: E0703 was reported where the bound was checked.
+                const actual = self.impl_args(src, given[k], wide)
+                for a in open {
+                    tys.push(if actual is Some(xs) { xs[a] } else { Ty.Error })
+                }
+            }
+        }
+        tys
+    }
+
+    fn subst_bound(mut self, src: Sources, b: Bound, map: [(u32, Ty)]) -> Bound {
+        var args = List[Ty].new()
+        for a in b.args {
+            args.push(self.subst(src, a, map))
+        }
+        Bound { trait_id: b.trait_id, args }
+    }
+
+    /// The names of the two types if they differ once substituted. A type
+    /// with an error in it was reported already.
+    fn types_differ(mut self, src: Sources, a: Ty, map: [(u32, Ty)], b: Ty, tmap: [(u32, Ty)]) -> (String, String)? {
+        const x = self.subst(src, a, map)
+        const y = self.subst(src, b, tmap)
+        if x == y || self.has_error(x) || self.has_error(y) {
+            return None
+        }
+        Some((self.ty_name(src, x), self.ty_name(src, y)))
+    }
+
+    fn has_error(self, t: Ty) -> bool {
+        match t {
+            .Error => true,
+            .Tuple(i) => self.any_error(self.tables.tuples[i as usize][..]),
+            .Array(i) => self.has_error(self.tables.arrays[i as usize].0),
+            .Slice(i) => self.has_error(self.tables.slices[i as usize]),
+            .Boxed(i) => self.has_error(self.tables.boxes[i as usize]),
+            .Ref(i) | .Ptr(i) => self.has_error(self.tables.refs[i as usize].0),
+            .Fn(i) => {
+                for p in self.tables.fn_types[i as usize].params {
+                    if self.has_error(p.ty) {
+                        return true
+                    }
+                }
+                self.has_error(self.tables.fn_types[i as usize].ret)
+            },
+            .Struct(_) | .Enum(_) => {
+                const args = self.type_args(t)
+                self.any_error(args[..])
+            },
+            _ => false,
+        }
+    }
+
+    fn any_error(self, ts: [Ty]) -> bool {
+        for t in ts {
+            if self.has_error(t) {
+                return true
+            }
+        }
+        false
+    }
+}
+
+/// The parameter among `hidden` that `t` is.
+fn open_param(t: Ty, hidden: [u32]) -> u32? {
+    if t is .Param(h) && hidden.contains(h) { Some(h) } else { None }
+}
+
+fn mode_words(m: ParamMode) -> str {
+    match m {
+        .Borrow => "a borrow",
+        .Mut => "`mut`",
+        .Take => "`take`",
+    }
+}

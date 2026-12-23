@@ -64,6 +64,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
     g.check_assoc_bounds(src)
     g.check_derives(src)
     g.compute_sigs(src)
+    g.check_impl_sigs(src)
     // A library package checked on its own has no entry point and needs
     // none. Function 0 stands in for it; `check` emits nothing, so nothing
     // reads it.

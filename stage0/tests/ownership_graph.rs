@@ -588,25 +588,11 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a temporary lent to a call whose result borrows",
         ),
         (
-            // The call has the trait's `Never` type, but the implementation
-            // returns (#219): ending the path there would skip the conflict.
-            "never_trait_mismatch",
-            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    t.halt()\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
-            "a `Never` value from a call whose callee may return",
-        ),
-        (
-            // A `Never` value from a call that returns (#219) passed on to a
-            // function that returns it: no value of type `Never` is lowered.
+            // A `Never` value passed on to a function that returns it: no value
+            // of type `Never` is lowered.
             "never_param",
-            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn relay(take x: Never) -> Never {\n    take x\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    relay(t.halt())\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
+            "fn halt() -> Never {\n    loop {}\n}\n\nfn relay(take x: Never) -> Never {\n    take x\n}\n\nfn main() {\n    relay(halt())\n}\n",
             "a value of type `Never`",
-        ),
-        (
-            // A `Never` function whose body ends in a trait call that returns
-            // (#219).
-            "never_wrapped_mismatch",
-            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn stop(t: Token) -> Never {\n    t.halt()\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    stop(t)\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
-            "a `Never` value from a call whose callee may return",
         ),
         (
             // A `defer` runs as its block ends, after a watched `ref` local's
@@ -744,14 +730,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a match guard on a copied element",
         ),
         (
-            // The implementation's receiver is shared where the trait's is
-            // `mut`: the graph would lend the element by the
-            // implementation's mode and miss the conflict with `v`.
-            "trait_receiver_mode",
-            "struct Item { tag: i64, text: String }\n\ntrait Change {\n    fn bump(mut self)\n}\n\nimpl Change for Item {\n    fn bump(self) {}\n}\n\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item { tag: 1, text: \"ab\".to_string() })\n    const v = xs[0].text.as_str()\n    xs[0].bump()\n    println(v)\n}\n",
-            "a call whose arguments do not match its function's parameters",
-        ),
-        (
             // A binding with a subpattern on a list element read in place:
             // each local is given a read of the list's leaf, and the
             // subpattern's locals would be missed.
@@ -822,14 +800,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "call_view_scoped",
             "struct Node {\n    tag: i64,\n}\n\nstruct Pool {\n    head: Node,\n}\n\nfn pick(p: Pool) -> ref Node {\n    p.head\n}\n\nfn first(n: Node) -> ref i64 {\n    n.tag\n}\n\nfn main() {\n    const p = Pool { head: Node { tag: 7 } }\n    println(\"{first(pick(p))}\")\n}\n",
             "a call's view lent to a call whose result borrows",
-        ),
-        (
-            // A view from a trait call whose implementation takes `self`
-            // `mut` where the trait's is shared: the skipped inner call
-            // must match its resolved function's modes (og_adapt.matched).
-            "call_view_receiver_mode",
-            "struct Node {\n    tag: i64,\n}\n\nstruct Pool {\n    head: Node,\n}\n\ntrait Head {\n    fn head(self) -> ref Node\n}\n\nimpl Head for Pool {\n    fn head(mut self) -> ref Node {\n        self.head\n    }\n}\n\nfn tag_of(n: Node) -> i64 {\n    n.tag\n}\n\nfn main() {\n    var p = Pool { head: Node { tag: 7 } }\n    const t = tag_of(p.head())\n    println(\"{t}\")\n}\n",
-            "this kind of expression",
         ),
         (
             // A computed value lent inside a call that is not the first
@@ -929,6 +899,39 @@ fn unported_forms_are_refused() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(3), "{name}: {err}");
         assert!(err.contains("not yet ported: ") && err.contains(reason), "{name}: {err}");
+        assert!(out.stdout.is_empty(), "{name}");
+    }
+}
+
+/// The graph takes a call's modes and result from the implementation, the
+/// checker from the trait. Programs where they differ do not reach the
+/// graph: each hid a conflict from it before E0716 (#219).
+#[test]
+fn mismatched_implementations_are_errors() {
+    for (name, text) in [
+        (
+            "never_trait_mismatch",
+            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    t.halt()\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
+        ),
+        (
+            "never_wrapped_mismatch",
+            "trait Stop {\n    fn halt(self) -> Never\n}\n\nstruct Token { value: i64 }\n\nimpl Stop for Token {\n    fn halt(self) {}\n}\n\nfn stop(t: Token) -> Never {\n    t.halt()\n}\n\nfn main() {\n    const t = Token { value: 1 }\n    var s = \"ab\".to_string()\n    const n = s.as_str()\n    stop(t)\n    s.push_str(\"c\")\n    println(\"{n}\")\n}\n",
+        ),
+        (
+            "trait_receiver_mode",
+            "struct Item { tag: i64, text: String }\n\ntrait Change {\n    fn bump(mut self)\n}\n\nimpl Change for Item {\n    fn bump(self) {}\n}\n\nfn main() {\n    var xs = List[Item].new()\n    xs.push(Item { tag: 1, text: \"ab\".to_string() })\n    const v = xs[0].text.as_str()\n    xs[0].bump()\n    println(v)\n}\n",
+        ),
+        (
+            "call_view_receiver_mode",
+            "struct Node {\n    tag: i64,\n}\n\nstruct Pool {\n    head: Node,\n}\n\ntrait Head {\n    fn head(self) -> ref Node\n}\n\nimpl Head for Pool {\n    fn head(mut self) -> ref Node {\n        self.head\n    }\n}\n\nfn tag_of(n: Node) -> i64 {\n    n.tag\n}\n\nfn main() {\n    var p = Pool { head: Node { tag: 7 } }\n    const t = tag_of(p.head())\n    println(\"{t}\")\n}\n",
+        ),
+    ] {
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og_{name}.and"));
+        std::fs::write(&file, text).unwrap();
+        let out = og(&file);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name}: {err}");
+        assert!(err.contains("error[E0716]"), "{name}: {err}");
         assert!(out.stdout.is_empty(), "{name}");
     }
 }

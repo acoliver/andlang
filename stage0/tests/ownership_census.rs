@@ -110,24 +110,20 @@ fn a_function_is_judged_on_its_own_nodes() {
     assert_eq!(reaches, closed);
 }
 
-/// A call typed `Never` by a trait, whose implementation returns (#219):
-/// the pilot refuses the caller instead of ending its path there. With the
-/// path ended, the second move of `t`, on the loop's next turn, would not
-/// be seen.
+/// A call typed `Never` by a trait, whose implementation returns (#219).
+/// With the path ended at the call, the second move of `t`, on the loop's
+/// next turn, would not be seen. The implementation is an error (E0716),
+/// so no command judges the caller.
 #[test]
-fn a_never_call_of_a_method_that_returns_is_not_valid() {
+fn a_never_method_that_returns_is_an_error() {
     let source = "trait Stop {\n    fn stop(self) -> Never\n}\n\nstruct S { n: i64 }\n\nimpl Stop for S {\n    fn stop(self) {\n    }\n}\n\nfn eat(take s: String) {}\n\nfn main() {\n    const s = S { n: 1 }\n    const t = \"a long enough string to be on the heap\".to_string()\n    loop {\n        eat(take t)\n        s.stop()\n    }\n}\n";
-    pin("never_trait", source, IllegalUnbuiltHole);
-    let (what, why) = fate("never_trait", source, "main");
-    if what == "rejected" {
-        assert!(why.starts_with('+'), "{why}");
-        return;
+    for command in ["check", "oc", "oc-census"] {
+        let out = pin::run(command, "never_trait", source);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{command}: {err}");
+        assert!(err.contains("error[E0716]"), "{command}: {err}");
+        assert!(out.stdout.is_empty(), "{command}");
     }
-    assert_eq!(what, "refused", "{why}");
-    assert!(
-        why.contains("`Never` value from other than a call of a function declared to return it"),
-        "{why}"
-    );
 }
 
 /// `view` returns a `ref Pair` said to come from a `String` parameter, no
