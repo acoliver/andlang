@@ -493,7 +493,9 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         deliver(g, src, b, mut cx, code, Dest.Discard)?
         return add(mut cx, Op.Stop)
     }
-    if dest is .Name(u) {
+    // A call that never returns gives the name nothing to view: it is
+    // built as any other such call, and its path ends below.
+    if dest is .Name(u) && !(x.ty is .Never && x.kind is .Call(_, _)) {
         return bind(g, src, b, mut cx, u, e)
     }
     if is_control(x.kind) {
