@@ -35,7 +35,7 @@ import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
-import self.oc_format.{literal_arms, guarded, text, match_text}
+import self.oc_format.{literal_arms, pure_guards, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
@@ -164,14 +164,16 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
 /// name's, whose view each read checks, may be guarded, and only one no
 /// guard can reassign (a `const` or a parameter passed shared): later
 /// arms compare the text the scrutinee viewed, not what it is set to.
+/// Guards that only read change no text, so one read stands for all.
 fn text_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, arms: [Arm]) -> Result[(usize, bool)?, String] {
-    if moves || !text(b.exprs.get(s).ty) || !literal_arms(arms) || (guarded(arms) && !fixed_name(b, s)) {
+    const reread = !pure_guards(g, src, b, arms)
+    if moves || !text(b.exprs.get(s).ty) || !literal_arms(arms) || (reread && !fixed_name(b, s)) {
         return Ok(None)
     }
     const rv = match_text(g, src, b, mut cx, s)?
     const t = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
-    Ok(Some((t, guarded(arms))))
+    Ok(Some((t, reread)))
 }
 
 /// Whether `s` is a text name nothing can reassign.
