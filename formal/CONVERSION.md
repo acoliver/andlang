@@ -361,6 +361,79 @@ between the two proof systems.
 
 ## Current evidence
 
+### Service and checked-window baseline delta (2026-12-23)
+
+Upstream synchronized through `13416283b67e20cc91424f33af8a020f74463c83`
+(PR [#216](https://github.com/acoliver/andlang/pull/216)), from
+`64fafeb841b24253921552b57ca0f31c03547455`. The four upstream changes
+are the two new [service fixtures](cases/services/README.md), their
+README and the Rust integration harness. Compiler, interpreter, proof
+sources, extraction tools and release gates are unchanged. No new Rocq
+source or audit command was introduced; the inventory and its four
+tests still pass (470 sources, 92 audit files). The existing pinned
+formal inputs all match. The fresh seed-built native compiler passes
+its self-check.
+
+[Focused delta runner](lean/transfer/services_delta.py) and
+[observations](lean/transfer/services_delta_evidence.json) preserve the
+exact fixture/harness SHA-256 values and actual compiler exports:
+
+- Four provider edit/revert executions on each of native and real Core
+  interpreter, with the same path/cache per group, match the complete
+  upstream expected answers (fee 3, 4, 6, 3; early 100, missing read
+  None, unmodified independent result 101). Three window executions on
+  each engine match the upstream contract-disabled controls: normal
+  returns `window ok`, overflow and exclusive endpoint separately
+  exit 101 with the intended addition-overflow and index-out-of-bounds
+  diagnostics. 14 runtime checks total; no Rust stage0 test credit
+  (Cargo unavailable).
+- One, two and four provider pairs emit fee/debit body counts 1/1,
+  2/2, 2/4 (121462, 124761, 129266 C bytes on this toolchain).
+  The bounds on specialization counts pass; bytes are observations,
+  not portability or cache-efficiency guarantees.
+- Eight distinct new or edited programs produce Core exports. The
+  fresh and preceding native compilers agree byte-for-byte on Core,
+  OG and OC results (including refusals). All eight ordinary OG
+  exports refuse the unsupported `ContractsOn` expression; five
+  provider OC exports refuse a generic definition. The three window
+  OC exports are positive ownership graphs with exact hashes, separately
+  pending independent kernel replay. A true ownership graph does not
+  establish numeric bounds, overflow behavior, correctness of the
+  executed window or its correspondence with the lexer's prior
+  `bytes_at` proof. No graph/proof credit for refusals.
+
+**Pending for this delta:** three ownership graph kernel replays; five
+provider graph exports and eight ordinary OG exports remain unsupported.
+The rule for scoped/provider selection, interference and specialization
+equivalence, window lowering and residual-check proof remain open.
+The upstream runtime controls are finite observations, not a formal
+contract discharge. No new axioms, holes, solver proof credit or parity
+claim. Lean/Lake, Rocq, Z3 and Cargo are unavailable in this environment;
+the historical backfill is not touched. Prior pending pin/foreign
+obligations remain; compiler-3's exact-head four-MIR replay evidence on
+[#270](https://github.com/acoliver/andlang/pull/270#issuecomment-8003219819)
+was reconciled by hash in
+[#268](https://github.com/acoliver/andlang/issues/268#issuecomment-8004501781)
+but remains unintegrated on its topic branch.
+
+Reproduce with a freshly built native compiler and optionally the prior
+compiler (both absolute paths; see the build recipe below):
+
+```sh
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/services_delta.py --before /absolute/path/to/prior/andc --evidence /tmp/services.json
+# After fresh Rocq certification and with the pinned Lean kernel:
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/services_delta.py --evidence /tmp/services-replay.json --replay
+cargo test --test formal_cases services:: -- --nocapture
+```
+
+The replay runner uses the existing accepting-graph Rocq extraction and
+Lean replay path for the fresh OC bytes, not a handwritten replacement
+model. The independent solver and interpreter paths receive no proof
+credit. No existing verification mode or upstream release gate was
+changed.
+
+### Previous interpreter-group delta
+
 Upstream synchronized through `64fafeb841b24253921552b57ca0f31c03547455`
 on 2026-12-23, twelve commits since `b872a3f6`. The interpreter
 group changes moving alternatives, non-returning match arms, elements
