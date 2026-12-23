@@ -184,7 +184,9 @@ moves tier 1 from v0.4 to v0.3, with C-backed objects. Tier 2 stays at v0.8.
 - **Later:** Objective-C header import (`import objc "Metal/Metal.h"`) after
   0.9.
 
-## D016. First public release is 0.9
+<a id="d016-first-public-release-is-09"></a>
+
+## D016. First public release is 0.9 (release date superseded by D032)
 
 - **Decision:** the first public release is **0.9**, not 1.0, to signal that
   the language is usable but not mature. Domains and package names are
@@ -760,3 +762,29 @@ on an issue or in the interpreter's design note.
 - **Scope.** The library requirement applies even outside the initial
   D023 compilation profile. Keep external platform assumptions explicit.
   An unproved library body cannot be classified as an external assumption.
+
+## D032. Nightly releases, and a release for every 0.x version
+
+- **Decision (Andrew, 2026-12-23).** Publish nightly builds of `main`, and
+  publish each 0.x milestone as its own 0.x release. This supersedes the
+  clause of D016 that made 0.9 the first public release. The 0.9 targets,
+  the registration of names before 0.9 and the 1.0 freeze stay as they are.
+- **Nightlies.** A scheduled run builds one `main` commit on macOS arm64,
+  Linux x86-64 and Windows x64, tests the unpacked archives and publishes
+  them as a prerelease. If a platform fails or gets no runner, nothing is
+  published and the last good nightly stays linked.
+- **Versions.** The tag `v0.N.0` publishes 0.N. It must match the version
+  in `compiler/andlang.toml` and is pushed once the milestone's exit
+  criteria pass. Fixes to it are `v0.N.1` and so on. The release notes list
+  the premises that are still assumed, from the
+  [trust table](../roadmap/formal-plan.md#trust-is-temporary). Releases
+  before 0.9 are marked as prereleases on GitHub.
+- **0.1.** `v0.1.0` is tagged on a `main` commit that contains the release
+  workflow, while the manifest still says 0.1.0. The commit measured for
+  the [v0.1 results](../evals/results/v0.1.md) has neither that workflow
+  nor the Windows seed, so it cannot be released itself.
+- **What a 0.x release promises.** It passed its milestone's criteria. The
+  language and library can still change in any 0.x release.
+- **How.** `.github/workflows/release.yml` calls andlang-build's release
+  workflow at a pinned commit, and `publish.yml` publishes what that run
+  verified ([#121](https://github.com/acoliver/andlang/issues/121)).
