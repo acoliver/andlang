@@ -1,0 +1,434 @@
+"""Declaration pairs from the porting tables, with linked dependency evidence.
+
+A table is a lean/Backfill*.md with a "## Declaration map" section. Pairs come
+only from the exact names it lists. Both ends must exist and the Rocq source
+must be the one the table pins. A pair is the porter's claim. It gives no
+proof or equivalence credit.
+
+Declaration references are "unknown" unless the caller supplies evidence:
+Rocq .glob files, or the JSON that coverage_refs.py writes from built Lean
+modules. Imports are read from the sources and are listed separately.
+"""
+from collections import Counter
+import hashlib
+import re
+
+import coverage_members
+import port
+
+_SECTION = re.compile(r"^## Declaration map$(.*?)(?=^## |\Z)", re.M | re.S)
+_BLOCK = re.compile(r"\s*^### `([\w.]+)` \((\d+)\)\n\s*^```text\n(.*?)^```$", re.M | re.S)
+_PAIR = re.compile(r"([\w.']+) -> ([\w.']+)")
+_MEMBERS = re.compile(r"\s+(constructors|fields): ((?:[\w']+=[\w']+ ?)+)")
+_SOURCE = re.compile(
+    r"^\| `formal/([\w/]+\.v)` \| `([0-9a-f]{40})` \| `([0-9a-f]{64})` \|$", re.M)
+_BASE = re.compile(r"^Base `([0-9a-f]{40})`", re.M)
+_STATEMENTS = frozenset(
+    "Theorem Lemma Corollary Proposition Fact Remark Example".split())
+# Lean kinds that can carry each Rocq kind. A Rocq kind that is absent cannot be
+# paired, so an assumption such as Axiom never counts as ported.
+_TARGET_KINDS = {
+    **dict.fromkeys(_STATEMENTS, ("theorem", "lemma")),
+    "Definition": ("def", "abbrev"), "Fixpoint": ("def",), "Abbreviation": ("abbrev",),
+    "Instance": ("instance",), "Inductive": ("inductive",), "Variant": ("inductive",),
+    "Record": ("structure",), "Structure": ("structure",), "Class": ("class",),
+}
+_GLOB_KINDS = frozenset(
+    "abbrev class constr def defax ex ind inst meth prfax proj rec scheme thm".split())
+TRANSFER = "manual translation, paired by name in a porting table"
+# The list lean/Replay.lean enforces.
+APPROVED_AXIOMS = frozenset(("propext", "Classical.choice", "Quot.sound"))
+
+
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _blob(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _is_table(path):
+    return path.startswith("lean/Backfill") and path.endswith(".md")
+
+
+def _block_pairs(rel, module, body, first_line):
+    pairs = []
+    for offset, line in enumerate(body.splitlines()):
+        found, members = _PAIR.fullmatch(line), _MEMBERS.fullmatch(line)
+        if found:
+            if not found.group(1).startswith(module + "."):
+                raise ValueError(f"{rel}: {found.group(1)} is outside {module}")
+            pairs.append({"rocq": found.group(1), "lean": found.group(2),
+                          "line": first_line + offset, "members": {}})
+        elif members and pairs:
+            if members.group(1) in pairs[-1]["members"]:
+                raise ValueError(f"{rel}: repeated {members.group(1)} list at {line.strip()!r}")
+            pairs[-1]["members"][members.group(1)] = [
+                item.split("=") for item in members.group(2).split()]
+        else:
+            raise ValueError(f"{rel}: unrecognized map line {line!r}")
+    return pairs
+
+
+def read_table(root, rel):
+    """Return one parsed table, or None if the file has no declaration map."""
+    text = (root / rel).read_text()
+    section = _SECTION.search(text)
+    if not section:
+        return None
+    body, pairs, pos = section.group(1).rstrip(), [], 0
+    while pos < len(body):
+        block = _BLOCK.match(body, pos)
+        if not block:
+            raise ValueError(f"{rel}: unrecognized declaration map block")
+        module, count, lines = block.groups()
+        first = text.count("\n", 0, section.start(1) + block.start(3)) + 1
+        found = _block_pairs(rel, module, lines, first)
+        if len(found) != int(count):
+            raise ValueError(f"{rel}: {module} heading says {count}, lists {len(found)}")
+        pairs += found
+        pos = block.end()
+    lean_only = [name for paragraph in re.split(r"\n\s*\n", text)
+                 if "Lean-only declaration" in paragraph
+                 for name in re.findall(r"`([\w.']+)`", paragraph)]
+    base = _BASE.search(text)
+    sources = {path: (blob, sha) for path, blob, sha in _SOURCE.findall(text)}
+    if not (base and sources and pairs):
+        raise ValueError(f"{rel}: needs a Base line, a source table and pairs")
+    return {"path": rel, "base": base.group(1), "sources": sources,
+            "pairs": pairs, "lean_only": lean_only}
+
+
+def _module_dirs(root):
+    """Rocq logical roots from the ``-Q directory Name`` lines."""
+    found = re.findall(r"^-Q (\S+) (\S+)$", (root / "_CoqProject").read_text(), re.M)
+    return {name: directory for directory, name in found}
+
+
+def _rocq_id(name, dirs):
+    """``Core0.File.x`` to the inventory name ``theories/File.x``, else None."""
+    top, _, rest = name.partition(".")
+    return f"{dirs[top]}/{rest}" if top in dirs else None
+
+
+def _check_sources(root, table, manifest):
+    for path, (blob, sha) in table["sources"].items():
+        if path not in manifest:
+            raise ValueError(f"{table['path']}: dangling source {path}")
+        data = (root / path).read_bytes()
+        if (_blob(data), hashlib.sha256(data).hexdigest()) != (blob, sha):
+            raise ValueError(f"stale mapping table {table['path']}: {path} changed")
+
+
+class _Linker:
+    """Pair table rows with scanned declarations."""
+
+    def __init__(self, root, rows, lean, unreached, roots):
+        self.root, self.roots, self.unreached = root, set(roots), set(unreached)
+        self.dirs = _module_dirs(root)
+        self.rocq = {r["qualified_name"]: r for r in rows}
+        self.lean = {r["qualified_name"]: r for r in lean
+                     if r["source_path"].startswith("lean/Pilot") and not r["private"]}
+        self.records, self.targets, self.skeletons = {}, set(), {}
+
+    def skeleton(self, rel, language):
+        if rel not in self.skeletons:
+            self.skeletons[rel] = port.scrub((self.root / rel).read_text(), language)[1]
+        return self.skeletons[rel]
+
+    def members(self, table, pair, source, target):
+        """Listed names must be exactly the members of both declarations."""
+        def fail(problem):
+            raise ValueError(f"{table['path']}: {problem} at {pair['rocq']}")
+
+        if source["kind"] not in coverage_members.ROCQ_TYPES:
+            if pair["members"]:
+                fail(f"{source['kind']} takes no member list")
+            return
+        sentence = self.skeleton(source["source_path"], "rocq")[
+            source["start_offset"]:source["end_offset"]]
+        lines = self.skeleton(target["source_path"], "lean").split("\n")
+        try:
+            rocq = coverage_members.rocq_members(
+                sentence, source["qualified_name"].rsplit(".", 1)[1])
+            lean, implicit = coverage_members.lean_members(
+                "\n".join(lines[target["line"] - 1:target["end_line"]]))
+        except ValueError as error:
+            fail(error)
+        for kind in ("constructors", "fields"):
+            listed = pair["members"].get(kind, [])
+            for column, declared, optional in (
+                    (0, rocq[kind], []), (1, lean[kind], implicit.get(kind, []))):
+                names = [item[column] for item in listed]
+                for problem, found in (
+                        ("repeated", [n for n, count in Counter(names).items() if count > 1]),
+                        ("dangling", sorted(set(names) - set(declared) - set(optional))),
+                        ("unlisted", sorted(set(declared) - set(names)))):
+                    if found:
+                        fail(f"{problem} {kind} name {found[0]}")
+
+    def pair(self, table, pair):
+        where = f"{table['path']}:{pair['line']}"
+        source = self.rocq.get(_rocq_id(pair["rocq"], self.dirs))
+        target = self.lean.get(pair["lean"])
+        if source is None:
+            raise ValueError(f"{where}: dangling Rocq name {pair['rocq']}")
+        if target is None:
+            raise ValueError(f"{where}: dangling Lean name {pair['lean']}")
+        name = source["qualified_name"]
+        if name in self.records:
+            raise ValueError(f"{where}: {pair['rocq']} is paired twice")
+        if source["source_path"] not in table["sources"]:
+            raise ValueError(f"{where}: no source pin for {source['source_path']}")
+        statement = source["kind"] in _STATEMENTS
+        if target["kind"] not in _TARGET_KINDS.get(source["kind"], ()):
+            raise ValueError(f"{where}: {source['kind']} paired with {target['kind']}")
+        if pair["lean"] in self.targets:
+            raise ValueError(f"{where}: {pair['lean']} is paired twice")
+        self.targets.add(pair["lean"])
+        self.members(table, pair, source, target)
+        self.records[name] = self.record(table, pair, source, target, statement)
+
+    def record(self, table, pair, source, target, statement):
+        imported = target["source_path"] not in self.unreached
+        root = pair["lean"] in self.roots
+        status = ("paired-unimported" if not imported else
+                  "paired-replay-listed" if root else "paired-imported")
+        limits = ["equivalence is not machine-checked",
+                  "no independent review of the pair is recorded",
+                  "Rocq assumptions of this declaration are not checked here",
+                  f"divergences described in {table['path']} are not attached to rows"]
+        if not imported:
+            limits.append("Lean module is not imported by Pilot.lean")
+        if statement and not root:
+            limits.append("Lean theorem is not a required replay root")
+        evidence = [f"listed at {table['path']}:{pair['line']}",
+                    "Rocq source blob and SHA-256 match the table"]
+        if root:
+            evidence.append("name is in the Replay.lean root list, which this map does not run")
+        fields = ("source_path", "line", "kind", "declaration_sha256")
+        return {
+            "rocq": source["qualified_name"],
+            "source": {**{k: source[k] for k in fields},
+                       "git_blob": table["sources"][source["source_path"]][0],
+                       "file_sha256": table["sources"][source["source_path"]][1],
+                       "table_base": table["base"]},
+            "target": {**{k: target[k] for k in fields}, "name": pair["lean"],
+                       "file_sha256": _sha256(self.root / target["source_path"]),
+                       "replay_root": root},
+            "members": pair["members"],
+            "premises": {"rocq": source["premises"], "lean": target["premises"]},
+            "premises_sha256": {"rocq": source["premises_sha256"],
+                                "lean": target["premises_sha256"]},
+            "category": "translated-statement" if statement else "definition-port",
+            "transfer_method": TRANSFER,
+            "status": status, "evidence": evidence, "limitations": limits,
+        }
+
+    def complete(self, table):
+        """Every declaration of a pinned source needs a pair."""
+        missing = sorted(n for n, r in self.rocq.items()
+                         if r["source_path"] in table["sources"] and n not in self.records)
+        if missing:
+            raise ValueError(f"{table['path']}: unpaired Rocq declaration {', '.join(missing)}")
+
+
+def _reverse(linker, tables):
+    """Classify every public declaration of every file that holds a target."""
+    reverse = {}
+    for record in linker.records.values():
+        target = record["target"]
+        entry = reverse.setdefault(target["name"], {
+            "source_path": target["source_path"], "rocq": [], "lean_only_in": None})
+        entry["rocq"].append(record["rocq"])
+    for table in tables:
+        for name in table["lean_only"]:
+            if name not in linker.lean:
+                raise ValueError(f"{table['path']}: dangling Lean-only name {name}")
+            if reverse.get(name, {}).get("rocq"):
+                raise ValueError(f"{table['path']}: {name} is both paired and Lean-only")
+            reverse[name] = {"source_path": linker.lean[name]["source_path"],
+                             "rocq": [], "lean_only_in": table["path"]}
+    files = {r["target"]["source_path"] for r in linker.records.values()}
+    orphans = sorted(n for n, r in linker.lean.items()
+                     if r["source_path"] in files and n not in reverse)
+    if orphans:
+        raise ValueError(f"unclassified Lean declaration: {', '.join(orphans)}")
+    for name, entry in reverse.items():
+        entry["replay_root"] = name in linker.roots
+    return reverse
+
+
+def correspond(root, files, manifest, rows, lean, unreached, roots):
+    """Return (records, reverse, gaps) for the pairs of every listed table."""
+    tables, gaps = [], []
+    for path in filter(_is_table, files):
+        table = read_table(root, path)
+        if table:
+            tables.append(table)
+        else:
+            gaps.append({"source_path": path, "line": 0, "command": "table",
+                         "reason": "no declaration map, so its rows are not paired"})
+    linker = _Linker(root, rows, lean, unreached, roots)
+    for table in tables:
+        _check_sources(root, table, manifest)
+        for pair in table["pairs"]:
+            linker.pair(table, pair)
+    for table in tables:
+        linker.complete(table)
+    return ([linker.records[n] for n in sorted(linker.records)],
+            _reverse(linker, tables), gaps)
+
+
+def add_imports(records, imports):
+    """Attach import lists, with declaration references still unknown."""
+    for record in records:
+        record["dependencies"] = {
+            "rocq": {"imports": imports(record["source"]["source_path"], "rocq"),
+                     "references": None, "reference_evidence": "unknown"},
+            "lean": {"imports": imports(record["target"]["source_path"], "lean"),
+                     "statement_references": None, "body_references": None,
+                     "axioms": None, "reference_evidence": "unknown"},
+        }
+
+
+def _glob_references(path, data, dirs):
+    """(byte offset, project name) pairs, only if the .glob matches ``data``."""
+    lines = path.read_text().splitlines()
+    if not lines or lines[0] != f"DIGEST {hashlib.md5(data).hexdigest()}":
+        raise ValueError(f"stale Rocq glob: {path}")
+    found = []
+    for line in lines:
+        fields = line.split()
+        if not line.startswith("R") or len(fields) != 5 or fields[4] not in _GLOB_KINDS:
+            continue
+        offset, module, section, name, _ = fields
+        # Members of a mutual block refer to each other as "name:N".
+        full = ".".join(p for p in (module, section, name.split(":")[0]) if p != "<>")
+        if _rocq_id(full, dirs):
+            found.append((int(offset[1:].split(":")[0]), _rocq_id(full, dirs)))
+    return found
+
+
+def add_rocq_references(root, globs, records, rows):
+    """Fill references from ``globs``, a tree laid out like formal/.
+
+    These are the names each declaration and its script write, as Rocq
+    resolved them. Constants that automation chose are not in a .glob.
+    """
+    by_name = {r["qualified_name"]: r for r in rows}
+    dirs, found, texts = _module_dirs(root), {}, {}
+    for rel in sorted({r["source"]["source_path"] for r in records}):
+        path = globs / (rel[:-2] + ".glob")
+        if path.is_file():
+            texts[rel] = (root / rel).read_text()
+            found[rel] = _glob_references(path, (root / rel).read_bytes(), dirs)
+    if records and not found:
+        raise ValueError(f"no .glob for any paired source under {globs}")
+    for record in records:
+        rel = record["source"]["source_path"]
+        if rel not in found:
+            continue
+        row = by_name[record["rocq"]]
+        first, last = (len(texts[rel][:row[k]].encode())
+                       for k in ("start_offset", "end_offset"))
+        record["dependencies"]["rocq"].update(
+            references=sorted({n for at, n in found[rel]
+                               if first <= at < last and n != record["rocq"]}),
+            reference_evidence="rocq .glob: names written in source; automation not covered")
+
+
+def _local_references(names, constants, indexed, scanned):
+    """Follow constructors and auxiliaries until a declaration is reached."""
+    found, seen, todo = set(), set(), list(names)
+    while todo:
+        name = todo.pop()
+        constant = constants.get(name)
+        if name in seen:
+            continue
+        seen.add(name)
+        if name in indexed:
+            found.add(name)
+        elif constant and constant["parent"]:
+            todo.append(constant["parent"])
+        elif constant and constant["module"] not in scanned and not constant["internal"]:
+            found.add(name)
+        elif constant:
+            todo += constant["type"] + constant["value"]
+    return found
+
+
+def _module_path(module):
+    return "lean/" + module.replace(".", "/") + ".lean"
+
+
+def add_lean_references(root, evidence, records, lean):
+    """Fill references and axioms from kernel terms of built modules."""
+    for rel, digest in evidence["sources"].items():
+        if not (root / rel).is_file() or _sha256(root / rel) != digest:
+            raise ValueError(f"stale Lean references: {rel} changed")
+    constants = {c["name"]: c for c in evidence["constants"]}
+    indexed = {r["qualified_name"] for r in lean
+               if r["source_path"].startswith("lean/Pilot") and not r["private"]}
+    paths = {r["source_path"] for r in lean}
+    scanned = {c["module"] for c in constants.values() if _module_path(c["module"]) in paths}
+    for record in records:
+        target = record["target"]
+        if target["source_path"] not in evidence["sources"]:
+            continue
+        constant = constants.get(target["name"])
+        if constant is None:
+            raise ValueError(f"Lean references lack target {target['name']}")
+
+        refused = sorted(set(constant["axioms"]) - APPROVED_AXIOMS)
+        if refused:
+            raise ValueError(f"unapproved axiom under {target['name']}: {', '.join(refused)}")
+
+        def local(kind):
+            found = _local_references(constant[kind], constants, indexed, scanned)
+            return sorted(found - {target["name"]})
+
+        record["dependencies"]["lean"].update(
+            statement_references=local("type"), body_references=local("value"),
+            axioms=sorted(constant["axioms"]),
+            reference_evidence="lean kernel terms of built modules; project names only")
+
+
+def add_known_limits(records):
+    for record in records:
+        for language, side in record["dependencies"].items():
+            if side["reference_evidence"] == "unknown":
+                record["limitations"].append(f"{language} declaration references are unknown")
+
+
+def module_totals(manifest, rows, lean, audits, gaps, records, reverse):
+    """Totals by source file and status, for both languages."""
+    modules = {}
+
+    def entry(path):
+        return modules.setdefault(path, {
+            "declarations": 0, "status": Counter(), "audit_members": Counter(), "gaps": 0})
+
+    for path in manifest:
+        entry(path)
+    statuses = {r["rocq"]: r["status"] for r in records}
+    for row in rows:
+        total = entry(row["source_path"])
+        total["declarations"] += 1
+        total["status"][statuses.get(row["qualified_name"], "unpaired")] += 1
+    for row in lean:
+        total, found = entry(row["source_path"]), reverse.get(row["qualified_name"])
+        total["declarations"] += 1
+        if row["private"]:
+            status = "private"
+        elif found is None or found["source_path"] != row["source_path"]:
+            status = "unclassified"
+        else:
+            status = "paired-target" if found["rocq"] else "lean-only"
+        total["status"][status] += 1
+    for record in audits:
+        entry(record["source_path"])["audit_members"][record["status"]] += 1
+    for gap in gaps:
+        entry(gap["source_path"])["gaps"] += 1
+    return modules

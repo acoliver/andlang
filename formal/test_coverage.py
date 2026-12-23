@@ -1,0 +1,407 @@
+"""Negative controls for the declaration-level coverage map.
+
+Scanner tests read real sources and mutate them in memory. Omission
+tests use a small synthetic git repository, so each mutation has one
+cause and nothing in the checkout is written.
+"""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import port
+import port_coverage
+from test_port import commit, git
+
+
+def source(rel):
+    return (port.FORMAL / rel).read_text()
+
+
+def rocq(rel, text=None):
+    rows, gaps = port_coverage.rocq_declarations(
+        source(rel) if text is None else text, rel)
+    return {r["qualified_name"]: r for r in rows}, gaps
+
+
+def lean(rel, text=None):
+    rows, gaps = port_coverage.lean_declarations(
+        source(rel) if text is None else text, rel)
+    return {r["qualified_name"]: r for r in rows}, gaps
+
+
+def digest(rows, name):
+    return rows[name]["declaration_sha256"]
+
+
+class RocqScanner(unittest.TestCase):
+    def assert_weakening_detected(self, rel, name, old, new):
+        text = source(rel)
+        self.assertIn(old, text)
+        before = digest(rocq(rel)[0], name)
+        after = digest(rocq(rel, text.replace(old, new, 1))[0], name)
+        self.assertNotEqual(before, after)
+
+    def test_strict_acceptance_final_conjunct(self):
+        self.assert_weakening_detected(
+            "theories/Determination.v",
+            "theories/Determination.Bounded.strict_acceptance",
+            "(requested = true -> universally_determined).", "True.")
+
+    def test_sections_are_not_exported(self):
+        rows = rocq("theories/Determination.v")[0]
+        self.assertFalse([n for n in rows if ".Search." in n])
+        self.assertIn("theories/Adequacy.Finite.exact", rocq("theories/Adequacy.v")[0])
+
+    def test_mutual_members(self):
+        rows = rocq("theories/Core2.v")[0]
+        for name in ("expression", "argument", "request"):
+            self.assertIn("theories/Core2." + name, rows)
+        self.assert_weakening_detected(
+            "theories/Core2.v", "theories/Core2.argument",
+            "| TakeLiteral (v : value)", "")
+
+    def test_section_abbreviations_may_repeat(self):
+        text = ("Section A.\nAbbreviation f := 1.\nEnd A.\n"
+                "Section B.\nAbbreviation f := 2.\nEnd B.\n")
+        self.assertEqual(list(rocq("theories/S.v", text)[0]),
+                         ["theories/S.f", "theories/S.f#2"])
+
+    def test_weakening_request(self):
+        self.assert_weakening_detected(
+            "theories/Core2.v", "theories/Core2.request",
+            "| WantView (s : statement) (k : kont)", "")
+
+    def test_weakening_finite_exact(self):
+        self.assert_weakening_detected(
+            "theories/Adequacy.v", "theories/Adequacy.Finite.exact",
+            "adequate = true <-> meaning.", "adequate = true -> meaning.")
+
+    def test_local_forms(self):
+        rows = rocq("pilot/BytesAtProof.v")[0]
+        for name in ("at_block", "pred_block", "candidates"):
+            self.assertIn("pilot/BytesAtProof." + name, rows)
+
+    def test_comments_strings_and_qualified_periods(self):
+        text = ('(* Lemma ghost : False. " *) " *)\n'
+                'Module M.\n'
+                'Lemma real : forall n,\n'
+                '  Nat.add n 0 = n (* not the end. *) /\\\n'
+                '  label "a.  (* b" = label "c. d".\n'
+                'Proof. auto. Qed.\n'
+                'End M.\n')
+        rows, _ = rocq("theories/X.v", text)
+        self.assertEqual(list(rows), ["theories/X.M.real"])
+        self.assertEqual((rows["theories/X.M.real"]["line"],
+                          rows["theories/X.M.real"]["end_line"]), (3, 5))
+        same = rocq("theories/X.v", text.replace("(* not the end. *)", ""))[0]
+        self.assertEqual(digest(rows, "theories/X.M.real"), digest(same, "theories/X.M.real"))
+        spaced = rocq("theories/X.v", text.replace('"c. d"', '"c.  d"'))[0]
+        self.assertNotEqual(digest(rows, "theories/X.M.real"),
+                            digest(spaced, "theories/X.M.real"))
+
+    def test_weakening_a_new_theorem(self):
+        strong = "Theorem fresh :\n  forall n, n = n /\\\n  0 <= n.\nProof. auto. Qed.\n"
+        before = rocq("theories/New.v", strong)[0]
+        after = rocq("theories/New.v", strong.replace("0 <= n", "True"))[0]
+        self.assertNotEqual(digest(before, "theories/New.fresh"),
+                            digest(after, "theories/New.fresh"))
+
+    def test_section_premises_reach_their_readers(self):
+        text = ("Section S.\nHypothesis H : 0 = 0.\nLemma inner : True.\nProof. auto. Qed.\n"
+                "End S.\nLemma outer : True.\nProof. auto. Qed.\n")
+        before = rocq("theories/P.v", text)[0]
+        after = rocq("theories/P.v", text.replace("H : 0 = 0", "H : False"))[0]
+        self.assertNotEqual(before["theories/P.inner"]["premises_sha256"],
+                            after["theories/P.inner"]["premises_sha256"])
+        self.assertEqual(before["theories/P.outer"]["premises_sha256"], "")
+
+    def test_defined_body_is_part_of_the_declaration(self):
+        text = "Definition pick : nat.\nProof. exact 1. Defined.\n"
+        before = rocq("theories/D.v", text)[0]
+        after = rocq("theories/D.v", text.replace("exact 1", "exact 2"))[0]
+        self.assertNotEqual(digest(before, "theories/D.pick"), digest(after, "theories/D.pick"))
+
+    def test_unsupported_syntax_is_listed(self):
+        text = ('Local Notation "\'g\'\'" := (1).\nFail Definition bad : nat := true.\n'
+                'Frobnicate thing.\n')
+        rows, gaps = rocq("theories/U.v", text)
+        self.assertEqual(rows, {})
+        self.assertEqual([g["command"] for g in gaps], ["Notation", "Fail", "Frobnicate"])
+
+    def test_duplicate_and_unbalanced(self):
+        for text, message in (
+                ("Definition a := 1.\nDefinition a := 2.\n", "duplicate Rocq declaration"),
+                ("Module M.\nDefinition a := 1.\n", "unclosed module"),
+                ("End M.\n", "unmatched End"),
+                ("Definition a := 1", "unterminated sentence"),
+                ("(* open", "unterminated comment")):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    rocq("theories/E.v", text)
+
+
+class LeanScanner(unittest.TestCase):
+    TEXT = ('import Std\n'
+            '/- theorem ghost : False -/\n'
+            'namespace N\n'
+            'section\n'
+            'variable (n : Nat)\n'
+            '/-- doc: theorem ghost2 -/\n'
+            '@[simp] private theorem hidden : n = n := rfl\n'
+            'theorem wide :\n'
+            '    n = n ∧\n'
+            '    "-- end N" = "-- end N" := ⟨rfl, rfl⟩\n'
+            'end\n'
+            'mutual\n'
+            'inductive A : Type where\n  | mk : B → A\n'
+            'inductive B : Type where\n  | nil : B\n'
+            'end\n'
+            'def byCases : Nat → Nat\n| 0 => 1\n| _ => 0\ntermination_by n => n\n'
+            'example : True := trivial\n'
+            'end N\n')
+
+    def test_multiline_mutual_private_and_gaps(self):
+        rows, gaps = lean("lean/Pilot/T.lean", self.TEXT)
+        self.assertEqual(sorted(rows), ["N.A", "N.B", "N.byCases", "N.hidden", "N.wide"])
+        self.assertTrue(rows["N.hidden"]["private"])
+        self.assertEqual((rows["N.wide"]["line"], rows["N.wide"]["end_line"]), (8, 10))
+        self.assertTrue(rows["N.wide"]["premises_sha256"])
+        self.assertEqual(rows["N.byCases"]["premises_sha256"], "")
+        self.assertEqual(rows["N.byCases"]["end_line"], 21)
+        self.assertEqual([g["command"] for g in gaps], ["example"])
+        nested = lean("lean/Pilot/I.lean", "mutual\n  inductive C : Type\nend\n")[1]
+        self.assertEqual([g["reason"] for g in nested], ["indented declaration not indexed"])
+        changed = lean("lean/Pilot/T.lean", self.TEXT.replace("| nil : B", "| nil : Nat → B"))[0]
+        self.assertNotEqual(digest(rows, "N.A"), digest(changed, "N.A"))
+
+    def test_multiline_digests_keep_strings(self):
+        for scan, name, text in (
+                (lean, "s", 'def s : String :=\n  "left"\n'),
+                (lean, "s", 'def s : String :=\n  "left" -- note\n\ndef t := 0\n'),
+                (lean, "s", 'def s : String := "a\nleft"\n'),
+                (lean, "s", "def s : Char :=\n  'l'\n"),
+                (rocq, "x/S.s", 'Definition s :=\n  "left".\n')):
+            with self.subTest(text=text):
+                new = text.replace("'l'", "'r'").replace("left", "right")
+                self.assertNotEqual(digest(scan("x/S.v", text)[0], name),
+                                    digest(scan("x/S.v", new)[0], name))
+        spaced = 'def s : String := "a \n\nb"\n'
+        self.assertNotEqual(
+            digest(lean("x/S.lean", spaced)[0], "s"),
+            digest(lean("x/S.lean", spaced.replace(" \n\n", "\n"))[0], "s"))
+
+    def test_strict_acceptance_final_conjunct(self):
+        rel = "lean/Pilot/Determination.lean"
+        old = "(requested = true → universal xs ys req adm rs obs) := by"
+        self.assertIn(old, source(rel))
+        before = lean(rel)[0]
+        after = lean(rel, source(rel).replace(old, "True := by"))[0]
+        name = "D028.Bounded.strictAcceptance"
+        self.assertNotEqual(digest(before, name), digest(after, name))
+
+
+class Synthetic:
+    """A git repository with the smallest tree build_coverage accepts."""
+
+    FILES = {
+        "_CoqProject": "-Q theories Core0\ntheories/Origins.v\ntheories/OriginsAssumptions.v\n",
+        "theories/Origins.v": (
+            "Lemma origin_safety : True.\nProof. exact I. Qed.\n"
+            "Lemma invalidation_exact : True.\nProof. exact I. Qed.\n"),
+        "theories/OriginsAssumptions.v": (
+            "From Core0 Require Import Origins.\n"
+            "Definition audited := (origin_safety,invalidation_exact).\n"
+            "Print Assumptions audited.\n"),
+        "lean/.gitignore": "Pilot/Generated.lean\n",
+        "lean/Pilot.lean": "import Pilot.Origins\nimport Pilot.Generated\n",
+        "lean/Pilot/Machine.lean": "def machine : Nat := 0\n",
+        "lean/Pilot/Origins.lean": (
+            "namespace Origins\ntheorem originSafety : True := trivial\n"
+            "theorem invalidationExact : True := trivial\n"
+            "theorem extra : True := trivial\nend Origins\n"),
+        "lean/Replay.lean": (
+            "def main : IO Unit := do\n  for root in [`Origins.originSafety,\n"
+            "      `Origins.invalidationExact, `Origins.extra] do\n    pure ()\n"),
+    }
+
+    def __init__(self, repo):
+        self.repo = repo
+        self.root = repo / "formal"
+        git(repo, "init", "-q")
+        for name, text in self.FILES.items():
+            self.write(name, text)
+        self.baseline = self.root / port_coverage.BASELINE_NAME
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def edit(self, name, old, new):
+        text = (self.root / name).read_text()
+        assert old in text, old
+        self.write(name, text.replace(old, new, 1))
+
+
+class Imports(unittest.TestCase):
+    def test_wrapped_require(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "A.v").write_text("From Core0 Require Import B\n  Core0.C.\n")
+            self.assertEqual(port_coverage._imports(Path(tmp), "A.v", "rocq"), ["B", "Core0.C"])
+
+
+class Omissions(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tree = Synthetic(Path(tmp.name))
+        port_coverage.write_baseline(self.tree.root)
+
+    def check(self):
+        return port_coverage.check_baseline(self.tree.root)
+
+    def assert_drift(self, message):
+        with self.assertRaisesRegex(ValueError, message):
+            self.check()
+
+    def test_stable_across_rewrite_build_products_and_commit(self):
+        first = self.tree.baseline.read_bytes()
+        self.tree.write("lean/Pilot/Generated.lean", "theorem generated : True := trivial\n")
+        port_coverage.write_baseline(self.tree.root)
+        self.assertEqual(self.tree.baseline.read_bytes(), first)
+        self.assertNotIn(port_coverage.BASELINE_NAME, self.check()["files"])
+        commit(self.tree.repo, "all")
+        self.check()
+
+    def test_full_map_reports_the_build_product_gap(self):
+        coverage = port_coverage.build_coverage(self.tree.root)
+        self.assertIn("lean/Pilot/Generated.lean",
+                      [g["source_path"] for g in coverage["gaps"]])
+        self.assertEqual(coverage["unreached_lean_modules"], [])
+
+    def test_import_without_a_source(self):
+        self.tree.edit("lean/Pilot.lean", "Pilot.Origins", "Pilot.Missing")
+        self.assert_drift("no listed source: lean/Pilot/Missing.lean")
+
+    def test_new_untracked_file(self):
+        self.tree.write("lean/Pilot/New.lean", "theorem new : True := trivial\n")
+        self.assert_drift("file added: lean/Pilot/New.lean")
+        coverage = port_coverage.build_coverage(self.tree.root)
+        self.assertIn("lean/Pilot/New.lean", coverage["unreached_lean_modules"])
+
+    def test_deleted_tracked_file(self):
+        self.tree.write("lean/notes.md", "n\n")
+        port_coverage.write_baseline(self.tree.root)
+        commit(self.tree.repo, "all")
+        (self.tree.root / "lean/notes.md").unlink()
+        self.assert_drift("file removed: lean/notes.md")
+
+    def test_weakened_statement(self):
+        self.tree.edit("lean/Pilot/Origins.lean", "extra : True", "extra : True ∨ False")
+        self.assert_drift("file changed: lean/Pilot/Origins.lean")
+
+    def test_unmanifested_rocq(self):
+        self.tree.write("theories/Loose.v", "Definition a := 1.\n")
+        self.assert_drift("unmanifested Rocq source.*Loose")
+
+    def test_removed_and_commented_replay_roots(self):
+        replay = self.tree.FILES["lean/Replay.lean"]
+        for replacement in ("", "/- `Origins.extra -/"):
+            with self.subTest(replacement=replacement):
+                self.tree.write("lean/Replay.lean", replay.replace(
+                    "`Origins.extra", replacement).replace(", ]", "]").replace(", /", " /"))
+                self.assert_drift("replay root removed: Origins.extra")
+
+    def test_audit_target_must_be_a_theorem(self):
+        for new in ("axiom originSafety : True", "def originSafety : Nat := 0"):
+            with self.subTest(new=new):
+                text = self.tree.FILES["lean/Pilot/Origins.lean"]
+                self.tree.write("lean/Pilot/Origins.lean", text.replace(
+                    "theorem originSafety : True := trivial", new))
+                self.assert_drift("audit target is not a theorem: Origins.originSafety")
+
+    def test_ghost_replay_root(self):
+        self.tree.edit("lean/Replay.lean", "`Origins.extra", "`Origins.ghost")
+        self.assert_drift("replay root has no declaration: Origins.ghost")
+
+    def test_ghost_audit_member(self):
+        with patch.dict(port.GROUPS, {"theories/OriginsAssumptions.v": {"audited": {
+                "origin_safety": "Origins.originSafety", "ghost": None}}}):
+            self.tree.edit("theories/OriginsAssumptions.v", "invalidation_exact", "ghost")
+            self.assert_drift("ghost audit member.*ghost")
+
+    def test_replaced_member(self):
+        self.tree.edit("theories/OriginsAssumptions.v", "invalidation_exact", "origin_other")
+        self.assert_drift("audit members changed")
+
+    def test_duplicate_lean_declaration(self):
+        self.tree.edit("lean/Pilot/Origins.lean", "end Origins",
+                       "theorem extra : True := trivial\nend Origins")
+        self.assert_drift("duplicate Lean declaration Origins.extra")
+
+    def test_unapproved_retirement_change(self):
+        record = dict(port_coverage.RETIRED[0], path="theories/Gone.v", reviewer="unapproved")
+        with patch.object(port_coverage, "RETIRED", [*port_coverage.RETIRED, record]):
+            self.assert_drift("retirement record changed: theories/Gone.v")
+            with self.assertRaisesRegex(ValueError, "unapproved retirement"):
+                port_coverage.write_baseline(self.tree.root)
+
+    def test_retired_path_cannot_be_present(self):
+        record = dict(port_coverage.RETIRED[0], path="lean/Pilot.lean")
+        with patch.object(port_coverage, "RETIRED", [record]):
+            self.assert_drift("retired path is present")
+
+    def test_missing_baseline(self):
+        self.tree.baseline.unlink()
+        self.assert_drift("missing reviewed baseline")
+
+    def test_map_output_must_stay_outside_the_tree(self):
+        with self.assertRaisesRegex(SystemExit, "outside"):
+            port_coverage.main(["--root", str(self.tree.root),
+                                "--output", str(self.tree.root / "map.json")])
+
+
+class RealTree(unittest.TestCase):
+    def test_determinism_and_record_consistency(self):
+        first = port_coverage.build_coverage(port.FORMAL)
+        self.assertEqual(first, port_coverage.build_coverage(port.FORMAL))
+        summary, audits = first["summary"], first["audits"]
+        commands = {(a["source_path"], a["audit_command"]) for a in audits}
+        self.assertEqual(summary["audit_commands"], len(commands))
+        self.assertEqual(summary["audit_members"], len(audits))
+        for kind in ("commands", "members"):
+            self.assertEqual(summary[f"audit_{kind}"],
+                             summary[f"audit_{kind}_mapped"] + summary[f"audit_{kind}_unmapped"])
+        self.assertEqual({r["status"] for r in first["rows"]}, {"unmapped"})
+        forward = {(a["source_path"], a["member"], t) for a in audits for t in a["lean_targets"]}
+        reverse = {(s["source_path"], s["member"], t)
+                   for t, record in first["targets"].items() for s in record["sources"]}
+        self.assertEqual(forward, reverse)
+        self.assertNotIn(port_coverage.BASELINE_NAME, first["files"])
+        self.assertNotIn("lean/Pilot/Generated.lean", first["files"])
+
+    def test_core_safety_members_resolve(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        for n in (1, 2):
+            with self.subTest(core=n):
+                record, = [a for a in coverage["audits"]
+                           if a["source_path"] == f"theories/Core{n}Assumptions.v"]
+                self.assertEqual(
+                    (record["member"], record["declaration"], record["lean_targets"]),
+                    (f"core{n}_safety", f"theories/Core{n}Soundness.core{n}_safety",
+                     [f"Core{n}.core{n}_safety"]))
+                self.assertEqual(
+                    coverage["targets"][f"Core{n}.core{n}_safety"]["source_path"],
+                    f"lean/Pilot/BackfillCore{n}Soundness.lean")
+
+    def test_finite_exact_member_resolves(self):
+        audits = port_coverage.build_coverage(port.FORMAL)["audits"]
+        record, = [a for a in audits if a["member"] == "Finite.exact"]
+        self.assertEqual(record["declaration"], "theories/Adequacy.Finite.exact")
+
+
+if __name__ == "__main__":
+    unittest.main()

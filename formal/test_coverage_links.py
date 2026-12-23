@@ -1,0 +1,380 @@
+"""Negative controls for declaration pairs and their linked evidence.
+
+A synthetic tree with one porting table, so each mutation has one cause.
+The .glob and Lean reference files are written by hand in the formats the
+real tools emit. No prover runs here.
+"""
+from contextlib import redirect_stderr
+import hashlib
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coverage_links
+import port
+import port_coverage
+from test_coverage import Synthetic
+
+ROCQ = (
+    "Inductive tree := Leaf | Node (t : tree).\n"
+    "Definition pick := Leaf.\n"
+    "Lemma picked : pick = Leaf.\nProof. reflexivity. Qed.\n"
+)
+LEAN = (
+    "namespace Tree\n"
+    "inductive Tree where\n  | leaf\n  | node (t : Tree)\n"
+    "def pick : Tree := .leaf\n"
+    "theorem picked : pick = .leaf := rfl\n"
+    "theorem helper : True := trivial\n"
+    "end Tree\n"
+)
+TABLE = "lean/BackfillTree.md"
+
+
+def table(source):
+    data = source.encode()
+    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return (
+        f"Base `{'0' * 40}`.\n\n"
+        f"| `formal/theories/Tree.v` | `{blob}` | `{hashlib.sha256(data).hexdigest()}` |\n\n"
+        "The only Lean-only declaration is `Tree.helper`.\n\n"
+        "## Declaration map\n\n"
+        "### `Core0.Tree` (3)\n\n"
+        "```text\n"
+        "Core0.Tree.tree -> Tree.Tree\n"
+        "    constructors: Leaf=leaf Node=node\n"
+        "Core0.Tree.pick -> Tree.pick\n"
+        "Core0.Tree.picked -> Tree.picked\n"
+        "```\n"
+    )
+
+
+class Paired(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name) / "repo"
+        repo.mkdir()
+        self.tree = Synthetic(repo)
+        self.globs = Path(tmp.name) / "globs"
+        self.tree.edit("_CoqProject", "-Q theories Core0\n",
+                       "-Q theories Core0\ntheories/Tree.v\n")
+        self.tree.edit("lean/Pilot.lean", "import Pilot.Origins\n",
+                       "import Pilot.Origins\nimport Pilot.Tree\n")
+        self.tree.edit("lean/Replay.lean", "`Origins.extra",
+                       "`Origins.extra, `Tree.picked, `Tree.helper")
+        self.tree.write("theories/Tree.v", ROCQ)
+        self.tree.write("lean/Pilot/Tree.lean", LEAN)
+        self.tree.write(TABLE, table(ROCQ))
+
+    def build(self, **evidence):
+        return port_coverage.build_coverage(self.tree.root, **evidence)
+
+    def assert_rejected(self, message, **evidence):
+        with self.assertRaisesRegex(ValueError, message):
+            self.build(**evidence)
+
+    def records(self, **evidence):
+        return {r["rocq"].split(".")[-1]: r
+                for r in self.build(**evidence)["correspondence"]}
+
+    def glob(self, digest=None):
+        at = ROCQ.index("pick = Leaf")
+        path = self.globs / "theories/Tree.glob"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"DIGEST {digest or hashlib.md5(ROCQ.encode()).hexdigest()}\n"
+            "FCore0.Tree\n"
+            f"R{at}:{at + 3} Core0.Tree <> pick def\n"
+            f"R{at + 7}:{at + 10} Core0.Tree <> Leaf constr\n"
+            f"R{at}:{at + 3} Corelib.Init.Logic <> eq ind\n")
+        return self.globs
+
+    def lean_refs(self, axioms=()):
+        def constant(name, types=(), values=(), parent=None):
+            return {"name": name, "module": "Pilot.Tree", "internal": False,
+                    "parent": parent, "type": list(types), "value": list(values),
+                    "axioms": list(axioms)}
+        files = ("lean/Pilot/Tree.lean",)
+        return {
+            "sources": {p: port_coverage.sha256((self.tree.root / p).read_bytes())
+                        for p in files},
+            "constants": [
+                constant("Tree.Tree", ["Tree.Tree"]),
+                constant("Tree.Tree.leaf", ["Tree.Tree"], parent="Tree.Tree"),
+                constant("Tree.pick", ["Tree.Tree"], ["Tree.Tree.leaf"]),
+                constant("Tree.picked", ["Tree.pick", "Tree.Tree.leaf", "Eq"],
+                         ["Tree.pick.match_1"]),
+                constant("Tree.pick.match_1", values=["Tree.helper"]),
+                constant("Tree.helper"),
+            ],
+        }
+
+    def test_pairs_reverse_records_and_totals(self):
+        coverage = self.build()
+        records = self.records()
+        self.assertEqual(sorted(records), ["pick", "picked", "tree"])
+        self.assertEqual(records["picked"]["status"], "paired-replay-listed")
+        self.assertEqual(records["picked"]["category"], "translated-statement")
+        self.assertEqual(records["pick"]["status"], "paired-imported")
+        self.assertEqual(coverage["lean_targets"]["Tree.picked"]["rocq"],
+                         ["theories/Tree.picked"])
+        self.assertEqual(coverage["targets"]["Tree.picked"]["declarations"],
+                         ["theories/Tree.picked"])
+        self.assertEqual(coverage["lean_targets"]["Tree.helper"]["lean_only_in"], TABLE)
+        self.assertEqual(coverage["modules"]["theories/Tree.v"]["status"],
+                         {"paired-imported": 2, "paired-replay-listed": 1})
+        self.assertEqual(coverage["modules"]["lean/Pilot/Tree.lean"]["status"],
+                         {"paired-target": 3, "lean-only": 1})
+        self.assertEqual(coverage["summary"]["paired_declarations"], 3)
+
+    def test_references_are_unknown_without_evidence(self):
+        dependencies = self.records()["picked"]["dependencies"]
+        self.assertEqual(dependencies["lean"]["imports"], [])
+        self.assertIsNone(dependencies["rocq"]["references"])
+        self.assertIsNone(dependencies["lean"]["body_references"])
+        self.assertIsNone(dependencies["lean"]["axioms"])
+        self.assertIn("lean declaration references are unknown",
+                      self.records()["picked"]["limitations"])
+
+    def test_unimported_target(self):
+        self.tree.edit("lean/Pilot.lean", "import Pilot.Tree\n", "")
+        self.tree.edit("lean/Replay.lean", ", `Tree.picked, `Tree.helper", "")
+        self.assertEqual({r["status"] for r in self.records().values()},
+                         {"paired-unimported"})
+
+    def test_mapping_omission(self):
+        self.tree.edit(TABLE, "Core0.Tree.pick -> Tree.pick\n", "")
+        self.assert_rejected("heading says 3, lists 2")
+        self.tree.edit(TABLE, "(3)", "(2)")
+        self.assert_rejected("unpaired Rocq declaration theories/Tree.pick$")
+
+    def test_new_declaration_on_either_side(self):
+        self.tree.write("lean/Pilot/Tree.lean",
+                        LEAN.replace("end Tree", "def stray := 0\nend Tree"))
+        self.assert_rejected("unclassified Lean declaration: Tree.stray")
+        self.tree.write("lean/Pilot/Tree.lean", LEAN)
+        source = ROCQ + "Definition more := Leaf.\n"
+        self.tree.write("theories/Tree.v", source)
+        self.tree.write(TABLE, table(source))
+        self.assert_rejected("unpaired Rocq declaration theories/Tree.more")
+
+    def test_dangling_names(self):
+        for old, new, message in (
+                ("-> Tree.pick\n", "-> Tree.ghost\n", "dangling Lean name Tree.ghost"),
+                ("Tree.pick ->", "Tree.ghost ->", "dangling Rocq name Core0.Tree.ghost"),
+                ("Node=node", "Node=ghost", "dangling constructors name ghost"),
+                ("`Tree.helper`", "`Tree.ghost`", "dangling Lean-only name Tree.ghost"),
+                ("theories/Tree.v", "theories/Gone.v", "dangling source theories/Gone.v"),
+                ("-> Tree.picked", "-> Tree.pick", "Lemma paired with def"),
+                ("`Tree.helper`", "`Tree.pick`", "both paired and Lean-only")):
+            with self.subTest(message=message):
+                self.tree.write(TABLE, table(ROCQ).replace(old, new))
+                self.assert_rejected(message)
+
+    def test_incompatible_kinds(self):
+        for old, new, message in (
+                ("def pick : Tree := .leaf", "axiom pick : Tree", "Definition paired with axiom"),
+                ("def pick : Tree := .leaf", "theorem pick : True := trivial",
+                 "Definition paired with theorem"),
+                ("inductive Tree where\n  | leaf\n  | node (t : Tree)\n", "def Tree := Nat\n",
+                 "Inductive paired with def")):
+            with self.subTest(message=message):
+                self.tree.write("lean/Pilot/Tree.lean", LEAN.replace(old, new))
+                self.assert_rejected(message)
+
+    def test_lean_target_is_paired_once(self):
+        source = ROCQ + "Definition again := Leaf.\n"
+        self.tree.write("theories/Tree.v", source)
+        self.tree.write(TABLE, table(source).replace("(3)", "(4)").replace(
+            "picked -> Tree.picked\n",
+            "picked -> Tree.picked\nCore0.Tree.again -> Tree.pick\n"))
+        self.assert_rejected("Tree.pick is paired twice")
+
+    def test_constructor_sets_are_exact_and_unique(self):
+        listed = "Leaf=leaf Node=node"
+        for new, message in (
+                ("Leaf=leaf", "unlisted constructors name Node"),
+                (listed + " Leaf=leaf", "repeated constructors name Leaf"),
+                ("Leaf=leaf Node=leaf", "repeated constructors name leaf"),
+                (listed + "\n    constructors: " + listed, "repeated constructors list"),
+                (listed + "\n    fields: t=t", "dangling fields name t")):
+            with self.subTest(members=new):
+                self.tree.write(TABLE, table(ROCQ).replace(listed, new))
+                self.assert_rejected(message)
+        self.tree.write(TABLE, table(ROCQ).replace("    constructors: " + listed + "\n", ""))
+        self.assert_rejected("unlisted constructors name Leaf")
+        self.tree.write(TABLE, table(ROCQ))
+        self.tree.write("lean/Pilot/Tree.lean", LEAN.replace("  | leaf\n", "  | leaf | stump\n"))
+        self.assert_rejected("unlisted constructors name stump")
+        self.tree.write("lean/Pilot/Tree.lean", LEAN)
+        self.tree.write(TABLE, table(ROCQ).replace(
+            "Core0.Tree.pick -> Tree.pick\n",
+            "Core0.Tree.pick -> Tree.pick\n    constructors: Leaf=leaf\n"))
+        self.assert_rejected("Definition takes no member list")
+
+    def record(self, rocq="Record box := Box { width : nat; height : nat }.",
+               lean="structure Box where\n  width : Nat\n  height : Nat\n",
+               members="    constructors: Box=mk\n    fields: width=width height=height\n"):
+        source = ROCQ + rocq + "\n"
+        self.tree.write("theories/Tree.v", source)
+        self.tree.write("lean/Pilot/Tree.lean", LEAN.replace("end Tree", lean + "end Tree"))
+        self.tree.write(TABLE, table(source).replace("(3)", "(4)").replace(
+            "picked -> Tree.picked\n",
+            "picked -> Tree.picked\nCore0.Tree.box -> Tree.Box\n" + members))
+
+    def test_record_fields_are_exact_and_unique(self):
+        self.record()
+        self.assertIn("box", self.records())
+        for options, message in (
+                ({"members": "    constructors: Box=mk\n    fields: width=width\n"},
+                 "unlisted fields name height"),
+                ({"members": "    fields: width=width height=height\n"},
+                 "unlisted constructors name Box"),
+                ({"members": "    constructors: Box=mk\n    fields: width=width height=width\n"},
+                 "repeated fields name width"),
+                ({"lean": "structure Box where\n  width : Nat\n  height : Nat\n  depth : Nat\n"},
+                 "unlisted fields name depth"),
+                ({"lean": "structure Box where\n  make ::\n  width : Nat\n  height : Nat\n"},
+                 "dangling constructors name mk"),
+                ({"rocq": "Record box := Box { width : nat; height : nat; depth : nat }."},
+                 "unlisted fields name depth")):
+            with self.subTest(message=message, options=options):
+                self.record(**options)
+                self.assert_rejected(message)
+
+    def test_unnamed_record_constructor_needs_no_entry(self):
+        self.record(rocq="Record box := { width : nat; height : nat }.",
+                    members="    fields: width=width height=height\n")
+        self.assertIn("box", self.records())
+
+    def test_unsupported_member_syntax_is_refused(self):
+        head = "structure Box where\n"
+        for lean in (head + "  (width height : Nat)\n",
+                     "structure Box extends Nat where\n  width : Nat\n  height : Nat\n",
+                     head + "  width : Nat\n    height : Nat\n",
+                     head + "  @[simp] width : Nat\n  height : Nat\n"):
+            with self.subTest(lean=lean):
+                self.record(lean=lean)
+                self.assert_rejected("unsupported member syntax")
+        self.record(rocq="Class box := width : nat.", lean="class Box where\n  width : Nat\n")
+        self.assert_rejected("unsupported member syntax")
+        self.tree.write("theories/Tree.v", ROCQ)
+        self.tree.write(TABLE, table(ROCQ))
+        for new in ("inductive Tree where\n  leaf : Tree\n  | node (t : Tree)\n",
+                    "inductive Tree : match 0 with | _ => Type where\n  | leaf\n"
+                    "  | node (t : Tree)\n",
+                    "inductive Tree where\n  | leaf : match 0 with\n    | node => Tree\n"):
+            with self.subTest(lean=new):
+                self.tree.write("lean/Pilot/Tree.lean", LEAN.replace(
+                    "inductive Tree where\n  | leaf\n  | node (t : Tree)\n", new))
+                self.assert_rejected("unsupported member syntax")
+
+    def test_stale_source(self):
+        self.tree.edit("theories/Tree.v", "pick = Leaf", "Leaf = Leaf")
+        self.assert_rejected("stale mapping table lean/BackfillTree.md: theories/Tree.v")
+
+    def test_mutual_members_can_be_paired(self):
+        block = ("mutual\n  inductive Tree where\n    | leaf\n    | node (t : Tree)\n"
+                 "  inductive Other where\n    | one\nend\n")
+        text = LEAN.replace("inductive Tree where\n  | leaf\n  | node (t : Tree)\n", block)
+        self.tree.write("lean/Pilot/Tree.lean", text)
+        self.assert_rejected("unclassified Lean declaration: Tree.Other")
+        self.tree.edit(TABLE, "`Tree.helper`", "`Tree.helper` and `Tree.Other`")
+        self.assertEqual(self.records()["tree"]["target"]["line"], 3)
+
+    def test_universe_in_is_not_an_ambient_premise(self):
+        self.tree.write("lean/Pilot/Tree.lean", LEAN.replace(
+            "def pick", "universe u in\ntheorem wide : True := trivial\ndef pick").replace(
+            "end Tree", "end Tree\n"))
+        self.tree.edit(TABLE, "`Tree.helper`", "`Tree.helper` and `Tree.wide`")
+        self.assertEqual(self.records()["pick"]["premises"]["lean"], [])
+
+    def test_table_without_a_map_is_a_gap(self):
+        self.tree.write("lean/BackfillOther.md", "# prose only\n")
+        gaps = self.build()["gaps"]
+        self.assertIn("lean/BackfillOther.md", [g["source_path"] for g in gaps])
+
+    def test_baseline_reports_changed_and_dropped_pairs(self):
+        port_coverage.write_baseline(self.tree.root)
+        self.tree.edit("lean/Pilot/Tree.lean", "pick = .leaf := rfl", "True := trivial")
+        with self.assertRaisesRegex(ValueError, "correspondence changed: theories/Tree.picked"):
+            port_coverage.check_baseline(self.tree.root)
+        (self.tree.root / TABLE).unlink()
+        with self.assertRaisesRegex(ValueError, "correspondence removed: theories/Tree.pick"):
+            port_coverage.check_baseline(self.tree.root)
+
+    def test_rocq_references(self):
+        records = self.records(rocq_globs=self.glob())
+        self.assertIsNone(records["picked"]["dependencies"]["lean"]["body_references"])
+        self.assertEqual(records["picked"]["dependencies"]["rocq"]["references"],
+                         ["theories/Tree.Leaf", "theories/Tree.pick"])
+        self.assertEqual(records["pick"]["dependencies"]["rocq"]["references"], [])
+
+    def test_stale_and_missing_glob(self):
+        self.assert_rejected("stale Rocq glob", rocq_globs=self.glob("0" * 32))
+        self.assert_rejected("no .glob for any paired source",
+                             rocq_globs=self.globs / "absent")
+
+    def test_lean_references(self):
+        records = self.records(lean_refs=self.lean_refs())
+        lean = records["picked"]["dependencies"]["lean"]
+        self.assertEqual(lean["statement_references"], ["Tree.Tree", "Tree.pick"])
+        self.assertEqual(lean["body_references"], ["Tree.helper"])
+        self.assertEqual(lean["axioms"], [])
+
+    def test_stale_lean_references(self):
+        evidence = self.lean_refs()
+        self.tree.edit("lean/Pilot/Tree.lean", "True := trivial", "True := .intro")
+        self.assert_rejected("stale Lean references", lean_refs=evidence)
+
+    def test_dangling_lean_reference_target(self):
+        evidence = self.lean_refs()
+        evidence["constants"] = evidence["constants"][:-3]
+        self.assert_rejected("Lean references lack target Tree.picked", lean_refs=evidence)
+
+    def test_forbidden_axiom(self):
+        self.assert_rejected("unapproved axiom under .*sorryAx",
+                             lean_refs=self.lean_refs(["sorryAx"]))
+
+    def test_evidence_cannot_enter_the_baseline(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit):
+            port_coverage.main(["--root", str(self.tree.root), "--check",
+                                "--rocq-globs", str(self.globs)])
+        self.assertIn("applies only to the printed map", errors.getvalue())
+
+
+class RealTables(unittest.TestCase):
+    def test_dropping_one_real_constructor_is_rejected(self):
+        read = coverage_links.read_table
+
+        def without_by_take(root, rel):
+            table = read(root, rel)
+            for pair in table["pairs"] if table else []:
+                if pair["rocq"] == "Core0.Core1.passing":
+                    pair["members"]["constructors"].remove(["ByTake", "byTake"])
+            return table
+
+        with patch.object(coverage_links, "read_table", without_by_take):
+            with self.assertRaisesRegex(ValueError, "unlisted constructors name ByTake"):
+                port_coverage.build_coverage(port.FORMAL)
+
+    def test_tables_pair_every_declaration_of_their_sources(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        tables = ["lean/BackfillCore1.md"] + [
+            p for p in coverage["files"] if p == "lean/BackfillCore2.md"]
+        for name in tables:
+            with self.subTest(table=name):
+                sources = coverage_links.read_table(port.FORMAL, name)["sources"]
+                rows = [r for r in coverage["rows"] if r["source_path"] in sources]
+                self.assertTrue(rows)
+                self.assertNotIn("unpaired", {r["correspondence"] for r in rows})
+
+
+if __name__ == "__main__":
+    unittest.main()

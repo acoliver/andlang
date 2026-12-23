@@ -4,7 +4,6 @@ This migration tool reports correspondence claims, never equivalence or certific
 The kernel, not this inventory, checks the Lean theorems. Give no credit for Z3.
 """
 import argparse
-from collections import Counter
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +12,8 @@ FORMAL = Path(__file__).resolve().parent
 # Keys are actual Rocq identifiers. Repeated report aliases do not add obligations.
 MAP = {
     "core0_safety": "Core0.core0_safety",
+    "core1_safety": "Core1.core1_safety",
+    "core2_safety": "Core2.core2_safety",
     "byte_is_body": "Pilot.bodyAll Pilot.bodyExact",
     "byte_is_predicate": "Pilot.clauseAll Pilot.exactClause",
     "byte_is_ensures": "Pilot.ensuresOnReturn",
@@ -31,6 +32,8 @@ MAP["byte_is_evidence"] = " ".join(v for k, v in MAP.items() if k.startswith("by
 # 'audited' accidentally count for every importer.
 DIRECT = {
     "theories/Assumptions.v": {"core0_safety"},
+    "theories/Core1Assumptions.v": {"core1_safety"},
+    "theories/Core2Assumptions.v": {"core2_safety"},
     "pilot/ByteIsAssumptions.v": {"byte_is_evidence"},
     "pilot/SameBytesAssumptions.v": {"same_bytes_boundary"},
     "pilot/SameBytesFullAssumptions.v": {"same_bytes_full"},
@@ -39,80 +42,159 @@ DIRECT = {
 }
 
 
+# Each member of an audit command names its own Lean targets. A member mapped
+# to None stays unmapped, and a changed member set fails.
 GROUPS = {
-    "theories/GraphHandoffAssumptions.v": {
+    "theories/GraphHandoffAssumptions.v": {"validate11_conservative": {
         "validate11_conservative": "Validator.Handoff.validate11_conservative",
-    },
-    "theories/OriginsAssumptions.v": {
-        "audited": (
-            "Origins.originSafety Origins.invalidationExact Origins.exactCheck"
-        ),
-    },
-    "theories/WitnessAssumptions.v": {
-        "witness_safety": (
-            "Origins.witnessSafety"
-        ),
-    },
-    "theories/ValidatorAssumptions.v": {
-        "audited": (
-            "Origins.validateExact Origins.validatedSafety"
-        ),
-    },
-    "theories/ExitAssumptions.v": {
-        "audited": (
-            "Core0.Exit.exitSafety Core0.Exit.exitsExact Core0.Exit.noIteration "
-            "Core0.Exit.routeExact"
-        ),
-    },
-    "theories/DeferredAssumptions.v": {
-        "defer_safety": (
-            "Core0.Deferred.deferSafety"
-        ),
-    },
-    "theories/DestructionAssumptions.v": {
-        "audited": (
-            "Core0.Destruction.destructionOrder Core0.Destruction.legalTrace"
-        ),
-    },
-    "theories/CapturesAssumptions.v": {
-        "audited": (
-            "Core0.Captures.captureSafety Core0.Captures.footprint"
-        ),
-    },
-    "theories/AdequacyAssumptions.v": {
-        "audited": (
-            "D028.Finite.exactCheck D028.Finite.forbiddenExact D028.Finite.cleanExact "
-            "D028.Finite.Boundary.controls D028.Debit.implementation D028.Debit.refinement "
-            "D028.Debit.goodBodyWeakSummary D028.Debit.unique D028.Debit.direct "
-            "D028.Debit.alternate D028.Debit.controls D028.Lease.conditional D028.Lease.controls "
-            "D028.Lease.sameResult D028.Lease.lyingDriver D028.Caller.filtered D028.Caller.gap "
-            "D028.Interleaving.cyclicOrder D028.Interleaving.controls"
-        ),
-    },
-    "theories/GraphIndexAssumptions.v": {"audited": "Validator.Row.present8In"},
-    "theories/GraphJoinAssumptions.v": {
-        "audited": (
-            "Validator.Join.bothRequired Validator.Join.distinctJobs Validator.Join.identicalJobs "
+    }},
+    "theories/OriginsAssumptions.v": {"audited": {
+        "origin_safety": "Origins.originSafety",
+        "invalidation_exact": "Origins.invalidationExact",
+    }},
+    "theories/WitnessAssumptions.v": {"witness_safety": {
+        "witness_safety": "Origins.witnessSafety",
+    }},
+    "theories/ValidatorAssumptions.v": {"audited": {
+        "validate_exact": "Origins.validateExact",
+        "validated_safety": "Origins.validatedSafety",
+    }},
+    "theories/ExitAssumptions.v": {"audited": {
+        "exit_safety": "Core0.Exit.exitSafety",
+        "exits_exact": "Core0.Exit.exitsExact",
+        "no_iteration": "Core0.Exit.noIteration",
+        "route_exact": "Core0.Exit.routeExact",
+    }},
+    "theories/DeferredAssumptions.v": {"defer_safety": {
+        "defer_safety": "Core0.Deferred.deferSafety",
+    }},
+    "theories/DestructionAssumptions.v": {"audited": {
+        "destruction_order": "Core0.Destruction.destructionOrder",
+        "legal_trace": "Core0.Destruction.legalTrace",
+    }},
+    "theories/CapturesAssumptions.v": {"audited": {
+        "capture_safety": "Core0.Captures.captureSafety",
+        "footprint": "Core0.Captures.footprint",
+    }},
+    "theories/AdequacyAssumptions.v": {"audited": {
+        "Finite.exact": "D028.Finite.exactCheck",
+        "Finite.forbidden_exact": "D028.Finite.forbiddenExact",
+        "Finite.clean_exact": "D028.Finite.cleanExact",
+        "Debit.implementation": "D028.Debit.implementation",
+        "Debit.refinement": "D028.Debit.refinement",
+        "Debit.good_body_weak_summary": "D028.Debit.goodBodyWeakSummary",
+        "Debit.unique": "D028.Debit.unique",
+        "Debit.direct": "D028.Debit.direct",
+        "Debit.alternate": "D028.Debit.alternate",
+        "Lease.conditional": "D028.Lease.conditional",
+        "Caller.filtered": "D028.Caller.filtered",
+        "Interleaving.cyclic_order": "D028.Interleaving.cyclicOrder",
+    }},
+    "theories/GraphIndexAssumptions.v": {"audited": {
+        "present8_in": "Validator.Row.present8In",
+    }},
+    "theories/GraphJoinAssumptions.v": {"audited": {
+        "both_required": "Validator.Join.bothRequired",
+        "distinct_jobs": "Validator.Join.distinctJobs",
+        "identical_jobs": "Validator.Join.identicalJobs",
+        "branch_traces": (
             "Machine.test_GraphJoin_branch_traces_0 Machine.test_GraphJoin_branch_traces_1"
         ),
-    },
+    }},
     "theories/DeterminationAssumptions.v": {
-        "proof_audit": (
-            "D028.Bounded.outputPairsIff D028.Bounded.candidatesIff D028.Bounded.candidateOkIff "
-            "D028.Bounded.searchSound D028.Bounded.noWitnessUniversal D028.Bounded.noWitnessNone "
-            "D028.Bounded.strictAcceptance"
-        ),
-        "controls": (
-            "D028.DebitControls.weakSpec D028.DebitControls.moneySpec D028.DebitControls.feePair "
-            "D028.DebitControls.rejectWeak D028.DebitControls.forgetAmount "
-            "D028.DebitControls.positive D028.DebitControls.deterministicWrong "
-            "D028.Choice.intentional D028.Choice.noVacuity"
-        ),
+        "proof_audit": {
+            "Bounded.output_pairs_iff": "D028.Bounded.outputPairsIff",
+            "Bounded.candidates_iff": "D028.Bounded.candidatesIff",
+            "Bounded.candidate_ok_iff": "D028.Bounded.candidateOkIff",
+            "Bounded.search_sound": "D028.Bounded.searchSound",
+            "Bounded.no_witness_iff_universal": "D028.Bounded.noWitnessUniversal",
+            "Bounded.no_witness_iff_none": "D028.Bounded.noWitnessNone",
+            "Bounded.strict_acceptance": "D028.Bounded.strictAcceptance",
+        },
+        "controls": {
+            "DebitControls.weakb_spec": "D028.DebitControls.weakSpec",
+            "DebitControls.exact_money_spec": "D028.DebitControls.moneySpec",
+            "DebitControls.fee_pair_pinned": "D028.DebitControls.feePair",
+            "DebitControls.fee_law_rejects_even_without_determination":
+                "D028.DebitControls.rejectWeak",
+            "DebitControls.forgetting_amount_hides_pair": "D028.DebitControls.forgetAmount",
+            "DebitControls.positive_exact_contract": "D028.DebitControls.positive",
+            "DebitControls.deterministic_but_wrong": "D028.DebitControls.deterministicWrong",
+            "ChoiceControl.intentional_choice": "D028.Choice.intentional",
+            "ChoiceControl.no_vacuous_acceptance": "D028.Choice.noVacuity",
+        },
     },
 }
 
+REPORT = "pilot/ReportAssumptions.v"
+REPORT_IMPORT = ("From ContractPilot Require Import ByteIsCore ByteIsProof SameBytesCore "
+                 "SameBytesProof SameBytesFullProof SameBytesRequiresProof BytesAtCore "
+                 "BytesAtProof.")
+# (goal after "u0_lexer_", theorem), in report_evidence_1.. order.
+REPORT_EVIDENCE = (
+    ("Lexer_byte_is_body", "byte_is_body"),
+    ("Lexer_byte_is_ensures_0", "byte_is_predicate"),
+    ("Lexer_byte_is_ensures_0_on_return", "byte_is_ensures"),
+    ("Lexer_byte_is_ensures_0_determined", "byte_is_adequate"),
+    ("same_bytes_full", "same_bytes_full"),
+    ("same_bytes_requires_0_rejects", "same_bytes_rejects_requires"),
+    ("same_bytes_boundary", "same_bytes_boundary"),
+    ("Lexer_bytes_at_body", "bytes_at_body"),
+    ("Lexer_bytes_at_requires_0_rejects", "bytes_at_rejects_requires"),
+    ("Lexer_bytes_at_ensures_0", "bytes_at_predicate"),
+    ("Lexer_bytes_at_ensures_0_on_return", "bytes_at_ensures"),
+    ("Lexer_bytes_at_ensures_0_determined", "bytes_at_adequate"),
+)
 
-def inventory(root, verbose=False):
+# Comments nest in both languages. Rocq also reads strings inside comments.
+_ROCQ_CODE = re.compile(
+    r'(?P<open>\(\*)|(?P<close>\*\))|(?P<string>"(?:""|[^"])*")|(?P<quote>")'
+    r'|(?P<text>[^"(*]+|.)', re.S)
+_ROCQ_COMMENT = re.compile(
+    r'(?P<open>\(\*)|(?P<close>\*\))|(?P<string>"(?:""|[^"])*")|(?P<text>[^"(*]+|.)', re.S)
+_LEAN_CODE = re.compile(
+    r"""(?P<open>/-)|(?P<line>--[^\n]*)|(?P<quote>"(?!(?:\\.|[^"\\])*"))"""
+    r"""|(?P<string>"(?:\\.|[^"\\])*"|(?<![\w'])'(?:\\[^'\n]+|[^\\'\n])')"""
+    r"""|(?P<text>[^"'/\-]+|.)""", re.S)
+_LEAN_COMMENT = re.compile(r"(?P<open>/-)|(?P<close>-/)|(?P<text>[^/\-]+|.)", re.S)
+_LEXERS = {"rocq": (_ROCQ_CODE, _ROCQ_COMMENT), "lean": (_LEAN_CODE, _LEAN_COMMENT)}
+
+
+def scrub(text, language):
+    """Return (code, skeleton) with the same offsets and lines as ``text``.
+
+    Both blank comments. The skeleton also blanks string literals, so a
+    structural scan cannot see a delimiter or keyword inside one.
+    """
+    code, skeleton, depth, pos = [], [], 0, 0
+    while pos < len(text):
+        match = _LEXERS[language][bool(depth)].match(text, pos)
+        token, kind, pos = match.group(), match.lastgroup, match.end()
+        if kind == "text" and not depth:
+            code.append(token)
+            skeleton.append(token)
+            continue
+        blank = re.sub(r"[^\n]", " ", token)
+        if kind == "quote":
+            raise ValueError("unterminated string")
+        if kind == "open":
+            depth += 1
+        elif kind == "close":
+            if not depth:
+                raise ValueError("unmatched comment close")
+            depth -= 1
+        elif not depth and kind != "line":
+            code.append(token)
+            skeleton.append(blank if kind == "string" else token)
+            continue
+        code.append(blank)
+        skeleton.append(blank)
+    if depth:
+        raise ValueError("unterminated comment")
+    return "".join(code), "".join(skeleton)
+
+
+def manifest(root):
     paths = []
     for line in (root / "_CoqProject").read_text().splitlines():
         if not line.strip() or line.startswith(("-Q ", "#")):
@@ -122,64 +204,178 @@ def inventory(root, verbose=False):
         paths.append(line)
     if not paths or len(paths) != len(set(paths)):
         raise ValueError("empty or duplicated manifest")
-    audits = {p for p in paths if p.endswith("Assumptions.v")}
-    report = "pilot/ReportAssumptions.v"
-    if not (set(DIRECT) | set(GROUPS) | {report}) <= audits:
-        raise ValueError("mapped audit disappeared")
-    replay = (root / "lean/Replay.lean").read_text().split("for root in [", 1)[1].split("] do", 1)[0]
-    roots = set(re.findall(r"`([\w.]+)", replay))
-    pending = []
-    mapped = 0
-    for path in paths:
-        if path not in audits:
-            continue
-        code = (root / path).read_text()
-        names = re.findall(r"^Print Assumptions ([\w.]+)\.$", code, re.M)
-        if not names or len(names) != code.count("Print Assumptions"):
-            raise ValueError(f"unrecognized audit in {path}")
-        if path == report:
-            pairs = re.findall(r"^Definition (report_evidence_\d+) : \w+ := (\w+)\.$", code, re.M)
-            if Counter(names) != Counter(k for k, _ in pairs):
-                raise ValueError("report aliases changed")
-            direct = {k: v for k, v in pairs}
+    return paths
+
+
+def replay_roots(root):
+    """Return the uncommented names in the Replay.lean root list, in order."""
+    skeleton = scrub((root / "lean/Replay.lean").read_text(), "lean")[1]
+    body = re.search(r"for root in \[(.*?)\] do", skeleton, re.S)
+    if not body or not re.fullmatch(r"(?:\s*`[\w.']+\s*,)*(?:\s*`[\w.']+)?\s*", body.group(1)):
+        raise ValueError("Replay.lean root list not recognized")
+    roots = re.findall(r"`([\w.']+)", body.group(1))
+    if len(roots) != len(set(roots)):
+        raise ValueError("duplicate replay root")
+    return roots
+
+
+def _tuple_members(code, name):
+    """Return the members of a local audit tuple, or None."""
+    match = re.search(r"^Definition\s+" + re.escape(name) + r"(?![\w'])[^\n]*?:=\s*\(",
+                      code, re.M)
+    if not match:
+        return None
+    depth, pos = 0, match.end() - 1
+    while pos < len(code):
+        depth += {"(": 1, ")": -1}.get(code[pos], 0)
+        if not depth:
+            break
+        pos += 1
+    if depth:
+        raise ValueError(f"unbalanced audit tuple {name}")
+    members = []
+    for part in code[match.end():pos].split(","):
+        # Audits nest tuples, so only the parentheses around a name are ignored.
+        member = re.fullmatch(r"[\s(]*@?([A-Za-z_][\w.']*)[\s)]*", part)
+        if not member:
+            raise ValueError(f"unsupported audit tuple {name}: {part.strip()!r}")
+        members.append(member.group(1))
+    if len(members) != len(set(members)):
+        raise ValueError(f"duplicate audit member in {name}")
+    return members
+
+
+def _report_aliases(code):
+    """Alias to theorem. The whole generated file must match, so nothing shadows a name."""
+    expected, aliases = [REPORT_IMPORT], {}
+    for number, (goal, theorem) in enumerate(REPORT_EVIDENCE, 1):
+        alias = f"report_evidence_{number}"
+        aliases[alias] = theorem
+        expected += [f"Definition {alias} : u0_lexer_{goal} := {theorem}.",
+                     f"Print Assumptions {alias}."]
+    found = [" ".join(line.split()) for line in code.splitlines() if line.strip()]
+    if found != expected:
+        changed = next((line for line in expected if line not in found), "extra or reordered line")
+        raise ValueError(f"report aliases changed, expected: {changed}")
+    return aliases
+
+
+def _file_records(path, code, roots):
+    """One record per member of each audit command in one file."""
+    names = re.findall(r"^Print Assumptions ([\w.']+)\.(?=\s|$)", code, re.M)
+    if not names or len(names) != code.count("Print Assumptions"):
+        raise ValueError(f"unrecognized audit in {path}")
+    if len(names) != len(set(names)):
+        raise ValueError(f"duplicate audit command in {path}")
+    aliases = {}
+    if path == REPORT:
+        aliases = _report_aliases(code)
+    elif not (DIRECT.get(path, set()) | GROUPS.get(path, {}).keys()) <= set(names):
+        raise ValueError(f"mapped root disappeared from {path}")
+    records = []
+    for name in names:
+        if name in aliases:
+            members = [aliases[name]]
+            mapping = {aliases[name]: MAP.get(aliases[name])}
         else:
-            direct = {k: k for k in DIRECT.get(path, set())}
-            if not (direct.keys() | GROUPS.get(path, {}).keys()) <= set(names):
-                raise ValueError(f"mapped root disappeared from {path}")
-        for name in names:
-            key = direct.get(name)
-            target = GROUPS.get(path, {}).get(name, MAP.get(key))
-            if not target:
-                pending.append((path, name))
-                continue
-            missing = set(target.split()) - roots
-            if missing:
-                raise ValueError(f"missing required replay roots {missing}")
-            if verbose:
-                print(path, name, "->", target)
-            mapped += 1
+            members = _tuple_members(code, name) or [name]
+            mapping = GROUPS.get(path, {}).get(name)
+            if name in DIRECT.get(path, set()):
+                mapping = {name: MAP[name]}
+        if mapping is not None and set(members) != set(mapping):
+            raise ValueError(
+                f"audit members changed in {path}: {name}, "
+                f"unexpected {sorted(set(members) - set(mapping))}, "
+                f"missing {sorted(set(mapping) - set(members))}")
+        for member in members:
+            targets = ((mapping or {}).get(member) or "").split()
+            if set(targets) - set(roots):
+                raise ValueError(f"missing required replay roots {set(targets) - set(roots)}")
+            records.append({
+                "source_path": path, "audit_command": name, "member": member,
+                "status": "mapped-audit" if targets else "unmapped",
+                "lean_targets": targets,
+            })
+    return records
+
+
+def audit_records(root, paths):
+    """Audit records for every audit file among the manifest ``paths``."""
+    roots = replay_roots(root)
+    records = []
+    for path in paths:
+        if path.endswith("Assumptions.v"):
+            code = scrub((root / path).read_text(), "rocq")[1]
+            records += _file_records(path, code, roots)
+    return records
+
+
+def inventory(root, verbose=False):
+    paths = manifest(root)
+    audits = {p for p in paths if p.endswith("Assumptions.v")}
+    if not (set(DIRECT) | set(GROUPS) | {REPORT}) <= audits:
+        raise ValueError("mapped audit disappeared")
+    records = audit_records(root, paths)
+    used = {r["member"] for r in records
+            if r["source_path"] == REPORT or r["member"] in DIRECT.get(r["source_path"], ())}
+    if set(MAP) - used:
+        raise ValueError(f"unused mapping names {sorted(set(MAP) - used)}")
+    commands = {(r["source_path"], r["audit_command"]): True for r in records}
+    for r in records:
+        if r["status"] == "unmapped":
+            commands[r["source_path"], r["audit_command"]] = False
+        elif verbose:
+            print(r["source_path"], r["audit_command"], r["member"], "->",
+                  " ".join(r["lean_targets"]))
+    pending = [command for command, mapped in commands.items() if not mapped]
+    unmapped = sum(r["status"] == "unmapped" for r in records)
     print(f"{len(paths)} sources, {len(audits)} audit files")
-    print(f"{mapped} mapped Print Assumptions commands including aliases, {len(pending)} pending")
-    print("Commands can audit tuples or repeat a claim. Counts do not measure proof parity.")
+    print(f"{len(commands) - len(pending)} mapped Print Assumptions commands including aliases, "
+          f"{len(pending)} pending")
+    print(f"{len(records) - unmapped} mapped audit members, {unmapped} unmapped")
+    print("Mappings are name correspondences. Counts do not measure proof parity.")
     return pending
 
 
-if __name__ == "__main__":
+def since_delta(rev, through="HEAD", repo=None):
+    """Unrestricted rename-aware diff of one upstream interval.
+
+    Returns ``(status, path)`` rows, or ``(status, old, new)`` for renames
+    and copies. An unknown revision raises instead of printing nothing.
+    """
+    repo = repo or FORMAL.parent
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, check=True,
+                              capture_output=True, text=True).stdout
+
+    ends = [git("rev-parse", "--verify", "--end-of-options", r + "^{commit}").strip()
+            for r in (rev, through)]
+    fields = iter(git("diff", "-M", "--name-status", "-z", *ends).split("\0")[:-1])
+    return [(status, *(next(fields) for _ in range(2 if status[0] in "RC" else 1)))
+            for status in fields]
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pending", action="store_true")
     parser.add_argument("--mapped", action="store_true")
     parser.add_argument("--require-all", action="store_true")
     parser.add_argument("--since", metavar="REV", help="report upstream changes relative to REV")
-    args = parser.parse_args()
+    parser.add_argument("--through", metavar="REV",
+                        help="end the --since interval at this commit instead of HEAD")
+    args = parser.parse_args(argv)
+    if args.through and not args.since:
+        parser.error("--through requires --since")
     todo = inventory(FORMAL, args.mapped)
     if args.pending:
         for path, name in todo:
             print(path, name)
     if args.since:
-        rev = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
-                                       args.since + "^{commit}"], cwd=FORMAL, text=True).strip()
-        subprocess.run(["git", "diff", "--name-status", rev, "HEAD", "--", "formal/_CoqProject",
-                        "formal/theories", "formal/pilot", "formal/oracle", "compiler/src"],
-                       cwd=FORMAL.parent, check=True)
-    if todo and args.require_all:
-        raise SystemExit(1)
+        for row in since_delta(args.since, args.through or "HEAD"):
+            print(*row, sep="\t")
+    return 1 if todo and args.require_all else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
