@@ -26,7 +26,7 @@ import std.process
 import std.path
 import std.fs
 import self.og_lower.{lower_program}
-import self.oc_emit.{oc_program}
+import self.oc_emit.{RAW_POINTER, oc_program}
 import self.oc_census.{oc_census}
 import self.og_graph.{Request}
 import self.og_evidence.{evidence_each, first_failure, validate11}
@@ -459,10 +459,7 @@ pub fn og_command(o: Options) -> i32 {
     }
     match take lowered {
         Ok(l) => {
-            if !premises.is_empty() {
-                const names = premises.join(", ")
-                eprintln("ownership: under premises about the foreign functions {names}")
-            }
+            premise_notes(premises)
             const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
             // The oracle records the admitting check's own answer on the
             // printed tables; why a table did not build is only reported.
@@ -477,6 +474,22 @@ pub fn og_command(o: Options) -> i32 {
             0
         },
         Err(why) => not_ported(why.as_str()),
+    }
+}
+
+/// Says what the verdict rests on that the graph does not check.
+fn premise_notes(premises: List[String]) {
+    var symbols = List[String].new()
+    for p in premises {
+        if p.as_str() == RAW_POINTER {
+            eprintln("ownership: under the premise that every use of a raw pointer is defined")
+        } else {
+            symbols.push(p.clone())
+        }
+    }
+    if !symbols.is_empty() {
+        const names = symbols.join(", ")
+        eprintln("ownership: under premises about the foreign functions {names}")
     }
 }
 

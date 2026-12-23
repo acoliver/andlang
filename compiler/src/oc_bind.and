@@ -23,7 +23,7 @@ import self.ir.{Expr, ExprKind, Pat, Place, Arm}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns}
+import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Origins}
 import self.og_values.{default_value}
 import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path, field_path, index_path}
 import self.og_views_ok.{origin_indices, valid_originb}
@@ -31,6 +31,7 @@ import self.og_facts.{clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
 import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, open_scope, close_scope}
 import self.oc_call.{call_of}
+import self.oc_args.{arguments, Consumer}
 import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto, copy_slot}
@@ -40,11 +41,13 @@ import self.oc_hand.{returns_scoped, handing}
 import self.oc_named.{lent_origins, named_hold, named_scrutinee}
 
 /// Whether `s` is a call of a function of the graph, or of a trusted
-/// library function, that returns a scoped value.
+/// library function, that returns a scoped value, or is the built-in
+/// `strip_prefix`.
 pub fn scoped_scrutinee(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr]) -> bool {
     ref x = b.exprs.get(s)
     match x.kind {
         .Call(f, _) => (cx.index[f as usize] is Some(_) || cx.trusted[f as usize]) && scoped_kind(g, src, x.ty) && returns_scoped(g, src, f as usize),
+        .Intrinsic(name, _) => name == "StripPrefix",
         _ => false,
     }
 }
@@ -88,6 +91,15 @@ pub fn scoped_call(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -
     ref x = b.exprs.get(s)
     const (callee, rv) = match x.kind {
         .Call(f, args) => (f, call_of(g, src, b, mut cx, s, f, args)?),
+        // Its stand-in keeps every text it is lent borrowed, as the source
+        // checker does; static text is not lent and needs no loan.
+        .Intrinsic("StripPrefix", args) => {
+            const (out, ps) = arguments(g, src, b, mut cx, args, false, Consumer.Builtin)?
+            const d = Descriptor { params: ps, returns: Returns.Scoped(scoped_shape(g, src, x.ty)?, Origins.Default(false)), locals: List.new() }
+            const (origin, from) = result_origins(d)?
+            const k = stand(mut cx, take d)
+            return Ok((Rv.Call(Callee.Stand(k), out), origin, from))
+        },
         _ => return Err("oc: a scoped value from this kind of expression (not yet)".to_string()),
     }
     const (origin, from) = match rv {
@@ -257,16 +269,63 @@ pub fn owned_copies(g: Globals, src: Sources, b: Body, p: Pat, mut out: List[u32
 pub fn lends_temporary(cx: Cx, ns: [usize], rv: Rv) -> Result[(), String] {
     if rv is .Call(_, args) {
         for k in ns {
-            if k < args.len() && args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp {
-                const lit = cx.lit is Some(t) && t == q.slot
-                const still = q.slot < cx.frozen.len() && cx.frozen[q.slot]
-                if !lit && !still {
-                    return Err("oc: a scoped call that borrows a temporary (not yet)".to_string())
-                }
+            if k < args.len() && of_temporary(cx, args[k]) {
+                return Err("oc: a scoped call that borrows a temporary (not yet)".to_string())
             }
         }
     }
     Ok(())
+}
+
+/// Whether what argument `a` lends is, or may view, a temporary that ends
+/// with its full-expression. A view a nested call returned is followed to
+/// what that call was lent: `f(id(mk().as_str()))` lends what `mk` made.
+fn of_temporary(cx: Cx, a: Arg) -> bool {
+    match a {
+        .Lend(l) => in_temporary(cx, l),
+        .Held(h) => holds_temporary(cx, h),
+        .Give(_) => false,
+    }
+}
+
+fn in_temporary(cx: Cx, a: Access) -> bool {
+    match a {
+        .Owner(q) => {
+            const lit = cx.lit is Some(t) && t == q.slot
+            const still = q.slot < cx.frozen.len() && cx.frozen[q.slot]
+            q.slot >= cx.first_temp && !lit && !still
+        },
+        .Via(n, _) => match held_of(n) {
+            Some(h) => holds_temporary(cx, h),
+            None => false,
+        },
+    }
+}
+
+/// Whether hold `h` lends such a temporary: the place it was opened on, or
+/// any argument lent to the call whose result it keeps.
+fn holds_temporary(cx: Cx, h: usize) -> bool {
+    for op in cx.ops {
+        match op {
+            .Hold(k, _, a, _) | .Open(.Lent(k, _, a)) => {
+                if k == h {
+                    return in_temporary(cx, a)
+                }
+            },
+            .Assign(.View(k), .Call(_, args)) | .Assign(.Bind(k, _), .Call(_, args)) => {
+                if k == h {
+                    for a in args {
+                        if of_temporary(cx, a) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+            },
+            _ => {},
+        }
+    }
+    false
 }
 
 /// The shape of the first origin of scoped callee `d`, which its grant

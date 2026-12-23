@@ -138,8 +138,9 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         }
         // Alternatives that bind are an arm each, binding its own parts.
         if arm.pat is .Or(alts) && binds(arm.pat) {
-            // Owned alternatives need the selected path for cleanup.
-            if how is .Owned && keeps(g, src, b, arm.pat) {
+            // Without a guard each is an arm of its own, and moves its own
+            // parts. A guard that failed would try the next alternative's.
+            if how is .Owned && guard is Some(_) && keeps(g, src, b, arm.pat) {
                 return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
             }
             for j in 0..alts.len() {

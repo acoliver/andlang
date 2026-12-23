@@ -1,0 +1,446 @@
+{
+  "upstream": "64fafeb841b24253921552b57ca0f31c03547455",
+  "previous": "b872a3f63bd669316a7b92c881af9e17ff0f144a",
+  "before": {
+    "sha256": "da3fa2d5f199626a1e1b661b3a4b5c7d6ce925f9ae326ae9aa82299798ea2d63",
+    "summary": "oc-census: 4209 functions: valid 4198 (3859 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 11, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 318"
+  },
+  "after": {
+    "sha256": "e84960c98c9b69c7f7d200253d4f5a5a4675198be952cde6bb337c4cefda565b",
+    "summary": "oc-census: 4221 functions: valid 4216 (3878 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 5, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 334"
+  },
+  "prior_hash_matches": true,
+  "prior_summary_matches": true,
+  "removed": [
+    {
+      "key": "std:fs:read",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a read through a dereference of other than a call (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:aggregate",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a read of a non-place",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:call_with",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:compute",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:destroy",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:destroy_parts",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: alternative patterns moving their bindings (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:drop_at",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:evidence",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:read_text",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:replay_ensures",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:run_core",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:sample_json",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:step",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:step_block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:text_op",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_env",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_fs",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:read_bytes",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a read through a dereference of other than a call (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:span",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a view from a function outside the graph (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_text:str_method",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `Option[str]`, which is scoped",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "std:fs:read",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:check_main:premise_notes",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:aggregate",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:call_with",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:compute",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:destroy",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:destroy_parts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:drop_at",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:evidence",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:read_text",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:replay_ensures",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:run_core",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:sample_json",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:step",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:step_block",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp:text_op",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_env",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:host_fs",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:read_bytes",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_host:span",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_text:str_method",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_args:sliced_call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_bind:holds_temporary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_bind:in_temporary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_bind:of_temporary",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_build:element_part",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_build:part_path",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_build:stop",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:raw_args",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:raw_builtin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:raw_place",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_emit:uses_raw",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [],
+  "evidence": "compiler_census_observation",
+  "raw_pointer_rows": [
+    "u0:main:main",
+    "u0:interp:run_core",
+    "u0:interp:call",
+    "u0:interp:step_block",
+    "u0:interp:step",
+    "u0:interp:drop_at",
+    "u0:interp:destroy",
+    "u0:interp:destroy_parts",
+    "u0:interp:call_with",
+    "u0:interp:compute",
+    "u0:interp:evidence",
+    "u0:interp:sample_json",
+    "u0:interp:replay_ensures",
+    "u0:interp_host:host_fs",
+    "u0:interp_host:read_bytes",
+    "u0:interp_host:host_call",
+    "u0:interp_main:interp_command",
+    "std:fs:read"
+  ]
+}

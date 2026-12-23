@@ -163,7 +163,7 @@ fn element(g: Globals, t: Ty) -> Result[Ty, String] {
 
 /// Index `x`, evaluated into a temporary the graph never looks at again;
 /// a literal does nothing.
-fn index(g: Globals, src: Sources, b: Body, mut cx: Cx, x: Id[Expr]) -> Result[(), String] {
+pub fn index(g: Globals, src: Sources, b: Body, mut cx: Cx, x: Id[Expr]) -> Result[(), String] {
     if literal(b, x) {
         return Ok(())
     }

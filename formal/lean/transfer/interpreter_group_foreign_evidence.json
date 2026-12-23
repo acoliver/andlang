@@ -1,0 +1,272 @@
+{
+  "upstream": "64fafeb841b24253921552b57ca0f31c03547455",
+  "previous": "b872a3f63bd669316a7b92c881af9e17ff0f144a",
+  "cases": [
+    {
+      "name": "raw",
+      "source_sha256": "1fc6c021e8acad5000402ecb41cd518fedac62e654d16066629b6561e7b11529",
+      "before": {
+        "census": "CENSUS\trefused\t1\toc: a dereference of other than a box (not yet)\tu0:raw:first\tnormal\nCENSUS\trefused\t2\toc: a built-in (PtrAdd) (not yet)\tu0:raw:moved\tnormal\nCENSUS\tvalid\t3\t\tu0:raw:taken\tnormal\nCENSUS\tvalid\t4\topen\tu0:raw:both\tnormal\nCENSUS\tvalid\t5\topen\tu0:raw:main\tnormal\noc-census: 5 functions: valid 3 (1 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 2, unknown 0; generic definitions 0\nFOREIGN\tu0:raw:both\tc_same\nFOREIGN\tu0:raw:main\tc_same\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 1)\n"
+      },
+      "after": {
+        "census": "CENSUS\tvalid\t1\tforeign\tu0:raw:first\tnormal\nCENSUS\tvalid\t2\tforeign\tu0:raw:moved\tnormal\nCENSUS\tvalid\t3\t\tu0:raw:taken\tnormal\nCENSUS\tvalid\t4\tforeign\tu0:raw:both\tnormal\nCENSUS\tvalid\t5\tforeign\tu0:raw:main\tnormal\noc-census: 5 functions: valid 5 (1 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 0; valid under foreign premises 4\nFOREIGN\tu0:raw:first\traw-pointer\nFOREIGN\tu0:raw:moved\traw-pointer\nFOREIGN\tu0:raw:both\tc_same,raw-pointer\nFOREIGN\tu0:raw:main\tc_same,raw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 0,
+        "graph_verdict": "true",
+        "graph_sha256": "c87d44c5a25d5f918a1dc83151dbeec51f52017146597a11bcb79b69ea7bedad",
+        "graph_diagnostic": "ownership: under the premise that every use of a raw pointer is defined\nownership: under premises about the foreign functions c_same\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_compound",
+      "source_sha256": "7b1ba3aae01c3244196c4fec01ac178ebf3d00caef1f128a7612fef519b5fd2c",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_compound:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_compound:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_compound:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_compound:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_compound:f\traw-pointer\nFOREIGN\tu0:raw_place_compound:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_assign",
+      "source_sha256": "f3660ee52b467f9f808c9d65852ce8e17b4ea75cc8fbfcd9c2045c5a73c63b0d",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_assign:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_assign:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_assign:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_assign:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_assign:f\traw-pointer\nFOREIGN\tu0:raw_place_assign:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_let_ref",
+      "source_sha256": "8f9130578348bc94e852c992d046e289b064e7cc37aeafe90187f52ee8dc1ccf",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_let_ref:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_let_ref:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_let_ref:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_let_ref:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_let_ref:f\traw-pointer\nFOREIGN\tu0:raw_place_let_ref:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_field",
+      "source_sha256": "31ec83f52236d2aa0f69fba92f1880c8e8242a5a043a044db071aa4430868fba",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_field:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_field:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_field:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_field:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_field:f\traw-pointer\nFOREIGN\tu0:raw_place_field:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_addr_of",
+      "source_sha256": "b83aa81f6815445d0f13b6e4f90c8f3c5d45fa71371adf28207abba62c134583",
+      "before": {
+        "census": "CENSUS\tvalid\t0\t\tu0:raw_place_addr_of:g\tnormal\nCENSUS\trefused\t1\toc: a dereference of other than a box (not yet)\tu0:raw_place_addr_of:f\tnormal\nCENSUS\tvalid\t2\topen\tu0:raw_place_addr_of:main\tnormal\noc-census: 3 functions: valid 2 (1 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 1)\n"
+      },
+      "after": {
+        "census": "CENSUS\tvalid\t0\t\tu0:raw_place_addr_of:g\tnormal\nCENSUS\trefused\t1\toc: a dereference of other than a box (not yet)\tu0:raw_place_addr_of:f\tnormal\nCENSUS\tvalid\t2\topen\tu0:raw_place_addr_of:main\tnormal\noc-census: 3 functions: valid 2 (1 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_addr_of:f\traw-pointer\nFOREIGN\tu0:raw_place_addr_of:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 1)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_mut_arg",
+      "source_sha256": "9f1bddd82e82a248a7e6db4879df7ae514e7b61b72bc4d7064e441da43d0d44b",
+      "before": {
+        "census": "CENSUS\tvalid\t0\t\tu0:raw_place_mut_arg:bump\tnormal\nCENSUS\trefused\t1\toc: a dereference of other than a box (not yet)\tu0:raw_place_mut_arg:f\tnormal\nCENSUS\tvalid\t2\topen\tu0:raw_place_mut_arg:main\tnormal\noc-census: 3 functions: valid 2 (1 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 1)\n"
+      },
+      "after": {
+        "census": "CENSUS\tvalid\t0\t\tu0:raw_place_mut_arg:bump\tnormal\nCENSUS\trefused\t1\toc: a dereference of other than a box (not yet)\tu0:raw_place_mut_arg:f\tnormal\nCENSUS\tvalid\t2\topen\tu0:raw_place_mut_arg:main\tnormal\noc-census: 3 functions: valid 2 (1 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_mut_arg:f\traw-pointer\nFOREIGN\tu0:raw_place_mut_arg:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 1)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_place_each",
+      "source_sha256": "fdbe9906fa7f69c66f216320f9a78d3bf041beb48b2d1af520bd6be28e3f9d78",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_each:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_each:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a dereference of other than a box (not yet)\tu0:raw_place_each:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_place_each:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_place_each:f\traw-pointer\nFOREIGN\tu0:raw_place_each:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a dereference of other than a box (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_builtin_read",
+      "source_sha256": "49db3e5d7b718d4c063c6ff9777b7ad22bacc6a8236b40e5462e7900e788296d",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (PtrRead) (not yet)\tu0:raw_builtin_read:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_read:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (PtrRead) (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (PtrRead) (not yet)\tu0:raw_builtin_read:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_read:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_builtin_read:f\traw-pointer\nFOREIGN\tu0:raw_builtin_read:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (PtrRead) (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_builtin_write",
+      "source_sha256": "bc24de792da09e41fad504b16984d583e0c49cb98d73f6dd1051e5d9bf9c5515",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (PtrWrite) (not yet)\tu0:raw_builtin_write:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_write:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (PtrWrite) (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (PtrWrite) (not yet)\tu0:raw_builtin_write:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_write:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_builtin_write:f\traw-pointer\nFOREIGN\tu0:raw_builtin_write:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (PtrWrite) (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_builtin_copy",
+      "source_sha256": "cf619020073c99f72ed278beb50b2e9554fc406333e500bbc984af257a34bf3d",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (PtrCopyNonoverlapping) (not yet)\tu0:raw_builtin_copy:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_copy:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (PtrCopyNonoverlapping) (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (PtrCopyNonoverlapping) (not yet)\tu0:raw_builtin_copy:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_copy:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_builtin_copy:f\traw-pointer\nFOREIGN\tu0:raw_builtin_copy:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (PtrCopyNonoverlapping) (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    },
+    {
+      "name": "raw_builtin_realloc",
+      "source_sha256": "322cb2d6ec0f03ef09951f88e5181c9c3f0f44025e5b1fea1241eb0b45bd6d58",
+      "before": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (MemRealloc) (not yet)\tu0:raw_builtin_realloc:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_realloc:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (MemRealloc) (not yet) (in function 0)\n"
+      },
+      "after": {
+        "census": "CENSUS\trefused\t0\toc: a built-in (MemRealloc) (not yet)\tu0:raw_builtin_realloc:f\tnormal\nCENSUS\tvalid\t1\topen\tu0:raw_builtin_realloc:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\nFOREIGN\tu0:raw_builtin_realloc:f\traw-pointer\nFOREIGN\tu0:raw_builtin_realloc:main\traw-pointer\n",
+        "census_stderr": "",
+        "graph_exit": 3,
+        "graph_verdict": null,
+        "graph_sha256": null,
+        "graph_diagnostic": "not yet ported: oc: a built-in (MemRealloc) (not yet) (in function 0)\n"
+      },
+      "shard_reachability": "independent_fixed_point_1_2_3_shards",
+      "evidence": "compiler_observation_only"
+    }
+  ],
+  "runtime": "not executed",
+  "solver_credit": "none"
+}
