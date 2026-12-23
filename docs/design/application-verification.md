@@ -169,8 +169,27 @@ changes the [v0.2 gates](../roadmap/v0.2-plan.md), Gate 7 migration or
   `app1`: require public `effects(...)` even when it lists every `mut`
   root. A shorter list promises to preserve the omitted roots. Check
   that promise against the body. The declaration cannot grant access
-  beyond the parameter modes. [#212](https://github.com/acoliver/andlang/issues/212)
-  proposes effect summaries without prescribing this syntax.
+  beyond the parameter modes. The [verification design](formal-verification.md#21-clauses-logic-and-effects)
+  allows narrower `reads` and `modifies` clauses but keeps them optional.
+  The compiler lead [accepted #212's summaries for v0.3](https://github.com/acoliver/andlang/issues/212#issuecomment-7703929498)
+  as one effect projection and deferred new language syntax. Approving
+  `effects(...)` for `app1` would be an exception to that deferral. This
+  clause lists writes only. `app1` rejects I/O and allocation, so their public
+  form stays with that projection. [Typed services](https://github.com/acoliver/andlang/blob/b872a3f63bd669316a7b92c881af9e17ff0f144a/docs/design/typed-services.md#L11-L23)
+  proposes `needs` in the same position, after the return type and before
+  contracts. Settle the order of the two clauses before activating either.
+- [ ] **Calls and service.** Approve the [call rules](../spec/full/19-contracts.md#what-a-call-establishes)
+  and the separate `service` goal. A law about normal returns alone stays
+  true for a body that always panics. A discarded result gets no row of
+  its own. The [adequacy rules](contract-adequacy.md) allow ignoring a value
+  only after a proof that nothing required is lost. `app1` instead proves
+  the caller's goals on every alternative of the discarded result.
+- [ ] **Law files.** Approve the `[verify]` manifest table that
+  [lists law modules](../spec/full/19-contracts.md#roots-and-laws). It
+  extends [pkg.manifest] and avoids a directory scan.
+- [ ] **Edits.** Approve the [reuse and approval rules](../spec/full/19-contracts.md#changes-and-approval):
+  what an edit invalidates, what survives a failed run, and which changes
+  to promises need independent review.
 - [ ] **Interfaces.** Freeze cross-package IDs, protected semantic
   dependencies and separate fulfillment records with D022. Require the
   [#108](https://github.com/acoliver/andlang/issues/108) failure, repair
@@ -184,6 +203,8 @@ changes the [v0.2 gates](../roadmap/v0.2-plan.md), Gate 7 migration or
   Approve the [negative evidence rules](../spec/full/19-contracts.md#negative-evidence)
   separately: D028 §2.3 gives no two-result witness for a unique wrong
   answer or an impossible postcondition. Keep the pilot unchanged.
+  Approve the checked harness that builds witness entries with public
+  constructors. The pilot used only entries reached by real callers.
   Require independent approval of changed intent and new premises.
 
 The [coverage matrix](../roadmap/formal-plan.md#3-coverage-matrix-for-11)

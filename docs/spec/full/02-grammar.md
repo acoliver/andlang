@@ -617,7 +617,7 @@ application_clause = contract_clause
 application_loop = loop_inv { loop_inv } "decreases" cond_expr ;
 loop_inv         = "invariant" [ "ghost" ] cond_expr ;
 quantified       = ( "forall" | "exists" ) identifier "in"
-                   or_expr ".." or_expr "=>" cond_expr ;
+                   or_expr ".." or_expr "=>" ( quantified | or_expr ) ;
 ghost_binding    = "ghost" "const" identifier "=" expr END ;
 lemma_call       = "proof" lemma_use END ;
 lemma_use        = path "(" [ expr { "," expr } ] ")" ;
@@ -638,18 +638,32 @@ semicolons (§2.5). Lemmas follow `proof_item`. Steps and statements keep
 `END`. Parse `compute; omega` and the newline variant. Reject
 `compute omega` on one line.
 
-Recognize `effects` only before clauses in a function definition, `requirement`
-only after item-level `ghost`, and a quantifier only with the binder and
-`in`. Its body extends as far right as possible. Parenthesize it to use
-it as an operand. Resolve `int`, `seq`, `math`, `snapshot`, `sum` and
-`narrow` as proof built-ins in proof contexts only. Parse `narrow`'s
-first argument as a machine type name. Reject a conflicting unqualified
-binding there. Use ordinary expression syntax for calls and `old`.
+Recognize `effects` only when followed by `(` at the clause position of a
+function signature, including one in a trait or `extern` block. There it
+continues the line like the clause keywords of [lex.semi], so a signature
+without a body may put it on the next line. Elsewhere `effects` stays an
+ordinary identifier. Recognize `requirement` only after item-level
+`ghost`, and a quantifier only with the binder and `in`. Each quantifier
+endpoint is an `or_expr`, which cannot be a closure. Do not apply the
+closure scan of [gram.ambiguity] to it: in `forall i in 0..(n) => p` and
+`forall i in 0..n => p` the arrow belongs to the quantifier. Its body
+extends as far right as possible but cannot be a closure, so a second
+arrow never belongs to it. Parenthesize a quantifier to use it as an
+operand or in a match guard: write `x if (forall i in 0..n => ok) => true`
+and reject the same arm without the parentheses. Reject a quantifier
+binder named `result`, `old` or a proof built-in, including a raw spelling
+such as `r#result`. Resolve `int`, `seq`, `math`, `snapshot`, `sum` and
+`narrow` as proof built-ins in proof contexts only. Parse `narrow`'s first
+argument as a machine type name. Reject a conflicting unqualified binding
+there.
+Use ordinary expression syntax for calls and `old`.
 
 Restrict `proof_item` and `requirement_item` to module scope, named
 parameters without modes or `self`, and no variadics. Parse the #170
 step vocabulary above. Require a `lemma_use` after `apply` in `app1`.
 Only `apply`, `compute` and `omega` have verification rules in this profile.
+For the other steps check only syntax and name resolution. Their operand
+types wait for the #170 rules. Selecting one gives `unsupported:tactic`.
 A statement `proof extend(s, i)` adds a fact in a function body;
 `apply extend(s, i)` works backwards inside a proof. Reject `proof fn`
 in statement position and a ghost value used by an executable clause.
@@ -659,4 +673,6 @@ Other #170 productions remain separate proposals.
 At activation add positive, malformed and identifier-collision cases to
 both compiler parsers, tree-sitter, formatter and diagnostics in one change.
 Include empty proof bodies, missing postconditions, unknown tactics,
-semicolon and newline endings, nested regions and raw identifiers.
+semicolon and newline endings, nested regions and raw identifiers. Include
+quantifiers with name and parenthesized endpoints, nested quantifiers, both
+forms of the match guard above and each rejected binder name.

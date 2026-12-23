@@ -201,8 +201,16 @@ pub fn receipt() -> i64
 }
 ```
 
-Neither library imports `laws`. The proposed [driver](spec/full/19-contracts.md#roots-and-laws)
-indexes `shop/src/laws.and` alongside `lib.and`. Even selecting only
+Neither library imports `laws`. List it in `shop/andlang.toml` so that the
+proposed [driver](spec/full/19-contracts.md#roots-and-laws) reads
+`shop/src/laws.and` alongside `lib.and`:
+
+```toml
+[verify]
+laws = ["laws"]
+```
+
+Even selecting only
 `--root=shop:lib:receipt` reaches `pay:lib:charged` and therefore
 `shop:laws:debit`. The receipt owes I and A, including determination
 by `result == 68`. The example policy requires R only for `charged`.
@@ -251,14 +259,15 @@ checked Core semantics and replay for every successful goal, and one
 open premise `front` (the resolved source elaborates to this Core).
 Assume the protected baseline approves that exact premise for these
 claims and providers. These are test inputs. No such application replay
-has run. Here are selected text rows, followed by one row from the
-same `verify` with `--format=json`. Paths start at the package name.
+has run. Here is an extract of the text rows, followed by one row from
+the same `verify` with `--format=json`. Paths start at the package name.
+Each span is line, column and length in bytes.
 
 ```text
-pay/src/lib.and:6:5 I/pay:lib:charged/clause-holds/ensures.1 conditional evidence=g1:t1 premises=front next=discharge front
-pay/src/lib.and:1:8 A/pay:lib:charged/determined/root conditional evidence=g2:t2 premises=front next=discharge front
-shop/src/laws.and:5:5 R/shop:laws:debit/law/ensures.0 conditional evidence=g3:t3 premises=front next=discharge front
-shop/src/lib.and:5:5 I/shop:lib:receipt/clause-holds/ensures.0 conditional evidence=g4:t4 premises=front next=discharge front
+pay/src/lib.and:1:8/7 A/pay:lib:charged/determined/root conditional evidence=g2:t2 premises=front next=discharge front
+pay/src/lib.and:6:5/44 I/pay:lib:charged/clause-holds/ensures.1 conditional evidence=g1:t1 premises=front next=discharge front
+shop/src/lib.and:5:5/20 I/shop:lib:receipt/clause-holds/ensures.0 conditional evidence=g4:t4 premises=front next=discharge front
+shop/src/laws.and:5:5/51 R/shop:laws:debit/law/ensures.0 conditional evidence=g3:t3 premises=front next=discharge front
 ```
 
 ```json
@@ -273,8 +282,10 @@ shop/src/lib.and:5:5 I/shop:lib:receipt/clause-holds/ensures.0 conditional evide
 ```
 
 Each command exits 0. Remove approval for `front` and strict replay
-exits 1 with the same conditional rows. Close `front` by replay and
-the rows become `proved` with empty premise lists.
+exits 1 with the same conditional rows. Replaying these Core goals cannot
+close `front`. That takes separate checked evidence that the source
+elaborates to this Core. With that evidence replayed too, the rows become
+`proved` with empty premise lists.
 
 ### Read a report without a bundle
 
@@ -297,6 +308,7 @@ manifest. Add `--bundle=idle.av` to retain the evidence.
   },
   "budgets":{"search_ms":5000,"replay_ms":30000},
   "changes":[], "diagnostics":[],
+  "trust":[{"id":"front","proposition":"the resolved source elaborates to this Core"}],
   "rows":[{
     "id":"I/small:lib:idle/frame/root", "judgment":"I",
     "function":"small:lib:idle", "kind":"frame", "identity":"root",
@@ -309,10 +321,12 @@ manifest. Add `--bundle=idle.av` to retain the evidence.
 
 ### Remove the law but keep the code
 
-Back in `shop`, remove `src/laws.and` without approval. The receipt
-still returns 68. Without a baseline, `andlang verify --total` reports
-no attached laws and exits 0 under the same proof assumptions. It makes
-no claim about debit intent. Compare against the protected inventory:
+Back in `shop`, remove `src/laws.and` and its `laws` entry in the manifest
+without approval. Removing only the file is a source error (exit 2),
+because the manifest still names the module. The receipt still returns 68.
+Without a baseline, `andlang verify --total` reports no attached laws and
+exits 0 under the same proof assumptions. It makes no claim about debit
+intent. Compare against the protected inventory:
 
 ```sh
 andlang claims --baseline=/ci/shop.base
@@ -328,9 +342,12 @@ removed R/shop:laws:debit/law/ensures.0 old=5b17 new=null readers=[] approval=mi
 strict refusal: R/shop:laws:debit/law/ensures.0 uncovered:missing-law next=restore shop/src/laws.and
 ```
 
-Restore the law before the next examples. Adding a public operation
-also changes the inventory. Strict CI requires approval and coverage of
-the new operation even if a filter still selects only the old receipt.
+The full output also lists the law's `domain` and `service` rows. The law
+has no partial operation, so it has no definedness rows. Restore the law
+and its manifest entry before the next examples.
+Adding a public operation also changes the inventory. Strict CI requires
+approval and coverage of the new operation even if a filter still selects
+only the old receipt.
 
 ### Three changes with different repairs
 
@@ -346,8 +363,27 @@ interpreter can run `receipt()` with checks on to confirm the failure.
 
 | Site | Status | Next action |
 |---|---|---|
-| I receipt, call-permitted | `refuted` | Handle insufficient funds before calling. |
+| I receipt, call-permitted, requires.0 | `conditional` on `front` | `0 < 30 <= 31` holds. |
+| I receipt, call-permitted, requires.1 | `refuted` | Handle insufficient funds before calling. |
+| I receipt, no-panic | `refuted` | The same run stops at the failed precondition. |
 | I receipt, ensures.0 | `uncovered` | Establish the call first. No guarantee applies here. |
+
+The refuted precondition has this row in the JSON report:
+
+```json
+{
+  "id":"I/shop:lib:receipt/call-permitted/sem.desugar.call@+4%3A5%2F22.requires.1",
+  "judgment":"I", "function":"shop:lib:receipt",
+  "kind":"call-permitted",
+  "identity":"sem.desugar.call@+4%3A5%2F22.requires.1",
+  "span":{"file":"shop/src/lib.and","line":7,"column":5,"bytes":22},
+  "status":"refuted", "reason":"precondition is false",
+  "path":["shop:lib:receipt","pay:lib:charged"],
+  "premises":[], "evidence":[{"run":"interp:1"}],
+  "witness":{"args":[31,30,2],"requires":[true,false]},
+  "next":"Handle insufficient funds before calling"
+}
+```
 
 **Omit the fee.** Restore the client. Replace the provider with the
 function from [`omitted_fee.and`](../formal/cases/adequacy/omitted_fee.and),
@@ -364,15 +400,23 @@ pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
 }
 ```
 
-Run `receipt()` in the interpreter. It reaches the provider's check
-with 70, where the clause demands 68. No lemma can establish that equality.
+The extra `balance >= 0` follows from `0 < withdrawal <= balance`, so
+both versions admit the same calls. Run `receipt()` in the interpreter.
+It reaches the provider's check with 70, where the clause demands 68, and
+stops there. No lemma can establish that equality.
 
 | Site | Status | Next action |
 |---|---|---|
 | I charged, ensures.0 | `refuted` | Restore `- fee` in the body. |
 | A charged, determined | `conditional` on `front` | The equality still determines one result. |
 | R debit, law | `conditional` on `front` | The summaries still imply the law. |
-| I receipt, ensures.0 | `conditional` on `front` and provider fulfillment | Recheck the replacement provider before relying on the receipt. |
+| R debit, service | `refuted` | The provider fails on a required input. |
+| I receipt, ensures.0 | `conditional` on `front` and I charged, ensures.0 | The implication holds, but its second premise is refuted above. |
+| I receipt, no-panic | `refuted` | The run stops in the provider's check. |
+
+The receipt's `ensures.0` row says only what follows if the provider keeps
+its promise. No approval can waive the refuted premise, so the package
+cannot pass until the provider is repaired.
 
 **Weaken the guarantee.** Instead use the correct body and the range
 clause from [`withdraw.and`](../formal/cases/adequacy/withdraw.and):
@@ -423,7 +467,9 @@ For comparison, keep the preconditions but use `balance - withdrawal`
 as the body and `ensures result == balance - withdrawal` as the guarantee.
 Now 70 is the **only** permitted result at `(100,30,2)`. Determination
 passes conditionally. That one observation gives
-`R/shop:laws:debit/law/ensures.0` status `weak` (exit 1).
+`R/shop:laws:debit/law/ensures.0` status `weak` (exit 1). The run also
+refutes `I/shop:lib:receipt/clause-holds/ensures.0`: the receipt's body
+produces 70, its exit check requires 68 and the call never returns.
 
 ### Check every prefix of a batch
 
@@ -431,7 +477,8 @@ Use a fresh package `batch` with no dependencies. Process at most four
 payments of 1 to 100 units each. Charge 2 per payment. Require 408 units
 up front even for a shorter list. That policy reserves enough for four
 maximum charges. The independent rule in `batch/src/laws.and` counts
-payments and fees separately. It covers the empty list too.
+payments and fees separately. It covers the empty list too. List the
+module under `[verify]` in `batch/andlang.toml`, as for `shop`.
 
 ```andlang-fragment
 import self.lib
@@ -503,8 +550,8 @@ The proof covers every admitted list by the following steps:
    proves `settle` from the summary alone.
 
 Run `andlang verify --total` from `batch` with the same target and
-`front` premise. The complete version exits 0. These selected goals
-are all `conditional` on `front`:
+`front` premise. The complete version exits 0. Every row is
+`conditional` on `front`, as in this extract:
 
 ```text
 A/batch:lib:post/determined/root
@@ -518,6 +565,7 @@ I/batch:lib:post/init/loop.0.entry.invariant.2
 I/batch:lib:post/premise/call.0.requires.0
 I/batch:lib:post/preserve/loop.0.back.0.invariant.2
 R/batch:laws:settle/law/ensures.0
+R/batch:laws:settle/service/root
 ```
 
 The preservation row points to `batch/src/lib.and:20:9`, the third
@@ -525,17 +573,25 @@ invariant on the first loop's fallthrough edge. Both edits below keep
 that locator. The inputs to its proof change.
 
 **Delete `proof extend(s, i)`.** The application and premise disappear.
+So do the rows of `extend` itself, since nothing selected uses it now.
 `I/batch:lib:post/preserve/loop.0.back.0.invariant.2` is `unknown`
 (exit 1). After substitution and cancellation, the remaining goal is
 `sum(s,i+1) == sum(s,i) + math(s[i])` given `i < s.len()`, the snapshot
 and the header facts. Default search cannot unfold this symbolic sum.
-Restore the lemma call.
+The guarantee and the `service` row of `settle` depend on this goal and are
+`uncovered`. This case assumes a clean session, default search and no
+other submitted evidence. A replayed proof found another way would close
+the goal. Restore the lemma call.
 
 **Replace the update with `left = left - xs[i]`.** Now
 `I/batch:lib:post/preserve/loop.0.back.0.invariant.2` is `refuted`
 (exit 1). On `(408, [30])` the interpreter reaches the back edge with
 `i = 1` and `left = 378`. Rocq reconstructs `s` from the entry trace
-and checks `378 + 30 + 2 != 408` at that visit. Restore the fee.
+and checks `378 + 30 + 2 != 408` at that visit. The same run returns 378
+where the ghost guarantee requires 376, so
+`I/batch:lib:post/clause-holds/ensures.0` is `refuted` too. That input is in
+the domain of `settle`, so `R/batch:laws:settle/service/root` is also
+`refuted`. Restore the fee.
 
 For either failing edit the summary still determines the result and
 implies `settle`. Reuse those derivations. To resume, fix the indicated
@@ -549,6 +605,12 @@ executable, the [witness rules](spec/full/19-contracts.md#negative-evidence) req
 On `(408, [30, 10])` the interpreter checks admission and returns 364.
 Rocq replays that trace and checks the ghost guarantee for 364 and the
 alternative 365 at the same entry. Both pass, so `determined` is `weak`
-(exit 1). Two abstract results alone leave a `candidate`, as does a
-refusal by either evaluator (exit 1). The law rejects 365 because
-`365 + 40 + 4 != 408`.
+(exit 1). The law rejects 365 because `365 + 40 + 4 != 408`, so
+`R/batch:laws:settle/law/ensures.0` is `weak` as well.
+
+The two rows need different evidence. `determined` needs the actual return
+of 364 and the guarantee checked at both results. Without that run the pair
+is only a `candidate`. The law row needs the entry checked against both
+domains, then the guarantee and the law evaluated at 365. It does not need
+the run. If an evaluator refuses a step, only the rows that need that step
+lose their evidence.
