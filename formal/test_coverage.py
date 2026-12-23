@@ -124,6 +124,38 @@ class RocqScanner(unittest.TestCase):
         after = rocq("theories/D.v", text.replace("exact 1", "exact 2"))[0]
         self.assertNotEqual(digest(before, "theories/D.pick"), digest(after, "theories/D.pick"))
 
+    def test_unfinished_proofs_are_marked(self):
+        for statement in (
+                "Theorem t : True.\nProof.",
+                "Theorem t : True.",
+                "Theorem t : let x := 0 in x = 0.",
+                "Example t : let x := 0 in x = 0.",
+                "Theorem t : forall (P := True), P.",
+                "Lemma t : exists n, {| field := n |} = {| field := 0 |}."):
+            for command, closer in (("Admitted", "Admitted"), ("Abort", "Abort"),
+                                    ("Time Admitted", "Admitted")):
+                with self.subTest(statement=statement, command=command):
+                    rows, gaps = rocq("theories/A.v", f"{statement}\n{command}.\n")
+                    self.assertEqual(rows["theories/A.t"].get("unfinished"), closer)
+                    self.assertEqual([g["command"] for g in gaps], [closer])
+
+    def test_finished_proofs_are_not_marked(self):
+        for text in (
+                "Theorem t : True.\nProof. exact I. Qed.\n",
+                "Theorem t : let x := 0 in x = 0.\nreflexivity. Qed.\n",
+                "Example t : True := I.\n",
+                "Definition t : nat := let x := 0 in x.\n",
+                "Theorem t : True.\nProof. exact I. (* Admitted. *) Qed.\nGoal True. Abort.\n"):
+            with self.subTest(text=text):
+                self.assertNotIn("unfinished", rocq("theories/A.v", text)[0]["theories/A.t"])
+
+    def test_anonymous_proof_does_not_touch_the_previous_declaration(self):
+        text = "Lemma t : True.\nProof. exact I. Qed.\n"
+        before = rocq("theories/A.v", text)[0]["theories/A.t"]
+        after = rocq("theories/A.v",
+                     text + "Instance : Inhabited nat.\nProof. Admitted.\n")[0]["theories/A.t"]
+        self.assertEqual(after, before)
+
     def test_unsupported_syntax_is_listed(self):
         text = ('Local Notation "\'g\'\'" := (1).\nFail Definition bad : nat := true.\n'
                 'Frobnicate thing.\n')
@@ -176,6 +208,33 @@ class LeanScanner(unittest.TestCase):
         self.assertEqual([g["reason"] for g in nested], ["indented declaration not indexed"])
         changed = lean("lean/Pilot/T.lean", self.TEXT.replace("| nil : B", "| nil : Nat → B"))[0]
         self.assertNotEqual(digest(rows, "N.A"), digest(changed, "N.A"))
+
+    def test_indented_declarations_outside_the_index(self):
+        for text, public in (
+                ("  theorem stray : True := trivial\n", True),
+                ("  @[simp] theorem stray : True := trivial\n", True),
+                ("  @[simp]\n  protected theorem stray : True := trivial\n", True),
+                ("  @[attr #[1]] theorem stray : True := trivial\n", True),
+                ("  set_option autoImplicit false in def stray := 0\n", True),
+                ("/- note -/ theorem stray : True := trivial\n", True),
+                ("  instance : Inhabited Nat := ⟨0⟩\n", True),
+                ("  private theorem stray : True := trivial\n", False),
+                ("  @[simp] private theorem stray : True := trivial\n", False)):
+            with self.subTest(text=text):
+                rows, gaps = lean("lean/Pilot/I.lean", "def first := 0\n" + text)
+                self.assertEqual(list(rows), ["first"])
+                self.assertEqual(
+                    [(g["reason"], g.get("public_declaration", False)) for g in gaps],
+                    [("indented declaration not indexed", public)])
+
+    def test_indented_declaration_after_a_prefix_line_is_indexed(self):
+        for prefix in ("@[simp]", "set_option autoImplicit false in"):
+            with self.subTest(prefix=prefix):
+                rows, gaps = lean("lean/Pilot/I.lean", (
+                    f"{prefix}\n  theorem a : True := trivial\n"
+                    "theorem b : True := trivial\n"))
+                self.assertEqual(list(rows), ["a", "b"])
+                self.assertEqual(gaps, [])
 
     def test_multiline_digests_keep_strings(self):
         for scan, name, text in (
@@ -332,6 +391,14 @@ class Omissions(unittest.TestCase):
                 "origin_safety": "Origins.originSafety", "ghost": None}}}):
             self.tree.edit("theories/OriginsAssumptions.v", "invalidation_exact", "ghost")
             self.assert_drift("ghost audit member.*ghost")
+
+    def test_audit_counterpart_needs_a_completed_proof(self):
+        for closer in ("Admitted", "Abort"):
+            with self.subTest(closer=closer):
+                text = self.tree.FILES["theories/Origins.v"]
+                self.tree.write("theories/Origins.v", text.replace("Qed", closer, 1))
+                self.assert_drift(
+                    "audit counterpart has no completed proof.*origin_safety.*" + closer)
 
     def test_replaced_member(self):
         self.tree.edit("theories/OriginsAssumptions.v", "invalidation_exact", "origin_other")

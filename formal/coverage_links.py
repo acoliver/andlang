@@ -179,6 +179,9 @@ class _Linker:
         name = source["qualified_name"]
         if name in self.records:
             raise ValueError(f"{where}: {pair['rocq']} is paired twice")
+        if "unfinished" in source:
+            raise ValueError(
+                f"{where}: {pair['rocq']} has no completed proof: {source['unfinished']}")
         if source["source_path"] not in table["sources"]:
             raise ValueError(f"{where}: no source pin for {source['source_path']}")
         statement = source["kind"] in _STATEMENTS
@@ -234,7 +237,7 @@ class _Linker:
             raise ValueError(f"{table['path']}: unpaired Rocq declaration {', '.join(missing)}")
 
 
-def _reverse(linker, tables):
+def _reverse(linker, tables, scan_gaps):
     """Classify every public declaration of every file that holds a target."""
     reverse = {}
     for record in linker.records.values():
@@ -251,6 +254,11 @@ def _reverse(linker, tables):
             reverse[name] = {"source_path": linker.lean[name]["source_path"],
                              "rocq": [], "lean_only_in": table["path"]}
     files = {r["target"]["source_path"] for r in linker.records.values()}
+    hidden = [f"{g['source_path']}:{g['line']}" for g in scan_gaps
+              if g.get("public_declaration") and g["source_path"] in files]
+    if hidden:
+        raise ValueError(
+            f"unindexed public Lean declaration in a paired module: {', '.join(hidden)}")
     orphans = sorted(n for n, r in linker.lean.items()
                      if r["source_path"] in files and n not in reverse)
     if orphans:
@@ -260,7 +268,7 @@ def _reverse(linker, tables):
     return reverse
 
 
-def correspond(root, files, manifest, rows, lean, unreached, roots):
+def correspond(root, files, manifest, rows, lean, unreached, roots, scan_gaps):
     """Return (records, reverse, gaps) for the pairs of every listed table."""
     tables, gaps = [], []
     for path in filter(_is_table, files):
@@ -278,7 +286,7 @@ def correspond(root, files, manifest, rows, lean, unreached, roots):
     for table in tables:
         linker.complete(table)
     return ([linker.records[n] for n in sorted(linker.records)],
-            _reverse(linker, tables), gaps)
+            _reverse(linker, tables, scan_gaps), gaps)
 
 
 def add_imports(records, imports):

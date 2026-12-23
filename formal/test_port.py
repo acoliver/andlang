@@ -111,6 +111,59 @@ class Inventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mapped root disappeared"):
             self.scan()
 
+    def test_audit_command_layouts(self):
+        name = "theories/DeferredAssumptions.v"
+        original = (self.root / name).read_text()
+        baseline = self.records(name)
+        for command in (
+                "Print  Assumptions\tdefer_safety .",
+                "Print\nAssumptions\n  defer_safety.",
+                "  Print Assumptions defer_safety.",
+                "Print (* a (* nested *) note *) Assumptions(**)defer_safety(* end *)."):
+            with self.subTest(command=command):
+                (self.root / name).write_text(original.replace(
+                    "Print Assumptions defer_safety.", command))
+                self.assertEqual(self.records(name), baseline)
+
+    def test_extra_obligation_in_any_layout_is_pending(self):
+        name = "theories/DeferredAssumptions.v"
+        original = (self.root / name).read_text()
+        for command in (
+                "Print Assumptions unknown.",
+                "Print  Assumptions unknown.",
+                "Print\n\nAssumptions\nunknown\n.",
+                "Print (* note *) Assumptions unknown.",
+                "Print Assumptions (* note\n *) unknown.",
+                "  Print Assumptions unknown.",
+                "Check nat. Print Assumptions unknown."):
+            with self.subTest(command=command):
+                (self.root / name).write_text(original + command + "\n")
+                self.assertEqual([r["member"] for r in self.records(name)],
+                                 ["defer_safety", "unknown"])
+                self.assertIn((name, "unknown"), self.scan())
+
+    def test_audit_text_in_comments_and_strings_is_ignored(self):
+        name = "theories/DeferredAssumptions.v"
+        baseline = self.records(name)
+        with (self.root / name).open("a") as audit:
+            audit.write('(* Print\n  Assumptions ghost. *)\n'
+                        'Definition note := "Print  Assumptions ghost.".\n')
+        self.assertEqual(self.records(name), baseline)
+
+    def test_unreadable_audit_command_is_rejected(self):
+        name = "theories/DeferredAssumptions.v"
+        original = (self.root / name).read_text()
+        for command in (
+                "Fail Print Assumptions unknown.",
+                "Fail\nPrint Assumptions unknown.",
+                "Time  Print\nAssumptions unknown.",
+                "Print  Assumptions @unknown.",
+                "Print\nAssumptions unknown"):
+            with self.subTest(command=command):
+                (self.root / name).write_text(original + command + "\n")
+                with self.assertRaisesRegex(ValueError, "unrecognized audit"):
+                    self.records(name)
+
     def test_missing_manifest_input(self):
         (self.root / "theories/Syntax.v").unlink()
         with self.assertRaisesRegex(ValueError, "unexpected manifest"):

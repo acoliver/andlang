@@ -55,6 +55,8 @@ ROCQ_KINDS = frozenset((
     "Theorem Lemma Corollary Proposition Fact Remark Example Definition Fixpoint "
     "CoFixpoint Inductive CoInductive Record Structure Variant Class Instance "
     "Abbreviation Axiom Parameter Conjecture").split())
+# Rocq gives these no ":=" body, so a proof script always follows.
+ROCQ_SCRIPTED = frozenset("Theorem Lemma Corollary Proposition Fact Remark".split())
 ROCQ_MUTUAL = frozenset(
     "Theorem Lemma Fixpoint CoFixpoint Inductive CoInductive Record".split())
 ROCQ_PREMISES = frozenset("Hypothesis Hypotheses Variable Variables Context Let".split())
@@ -77,8 +79,12 @@ LEAN_QUIET = frozenset("import open set_option".split())
 LEAN_CONTINUATIONS = frozenset("termination_by decreasing_by deriving where by".split())
 _LEAN_LITERAL = r""""(?:\\.|[^"\\])*"|(?<![\w'])'(?:\\[^'\n]+|[^\\'\n])'"""
 _LEAN_MODIFIERS = r"(?:private|protected|noncomputable|unsafe|partial|scoped|local|nonrec)"
+_LEAN_ATTRIBUTE = r"@\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]"
 _LEAN_PREFIX = re.compile(
-    rf"(?:(?:@\[[^\]]*\]|{_LEAN_MODIFIERS}\b|(?:open|set_option|universe)\b[^\n]*?\bin\b)\s*)*")
+    rf"(?:(?:{_LEAN_ATTRIBUTE}|{_LEAN_MODIFIERS}\b"
+    rf"|(?:open|set_option|universe)\b[^\n]*?\bin\b)\s*)*")
+_LEAN_INDENTED = re.compile(
+    rf"^[ \t]+({_LEAN_PREFIX.pattern})({'|'.join(sorted(LEAN_KINDS))})(?![\w'])", re.M)
 
 
 def sha256(data):
@@ -127,6 +133,25 @@ def _mutual_names(sentence):
     return names
 
 
+def _has_body(sentence):
+    """Whether a ":=" gives a body, not one of a let, record or named argument."""
+    depth, lets = 0, 0
+    for token in re.finditer(r"[(\[{)\]}]|:=|(?<![\w'.])let(?![\w'])", sentence):
+        word = token.group()
+        if word in ("(", "[", "{"):
+            depth += 1
+        elif word in (")", "]", "}"):
+            depth -= 1
+        elif not depth:
+            if word == "let":
+                lets += 1
+            elif lets:
+                lets -= 1
+            else:
+                return True
+    return False
+
+
 class _Rocq:
     """Walk the sentences of one Rocq file."""
 
@@ -165,7 +190,7 @@ class _Rocq:
         for row in self.open_rows:
             row["end_offset"] = end
         closed = re.match(r"(Qed|Defined|Admitted|Abort|Save)\b|Proof\s+(?!using\b|with\b)[^.\s]",
-                          sentence)
+                          sentence[len(_ROCQ_PREFIX.match(sentence).group()):])
         if not closed:
             return
         word = closed.group(1)
@@ -175,6 +200,8 @@ class _Rocq:
                     row["declaration_sha256"] + "\n".join(self.script))
                 row["end_line"] = self.line(end - 1)
         if word in ("Admitted", "Abort"):
+            for row in self.open_rows:
+                row["unfinished"] = word
             self.gap(start, word, "proof not completed")
         self.script = None
 
@@ -192,7 +219,8 @@ class _Rocq:
         elif word in ROCQ_KINDS:
             self.declare(start, end, word, rest, "Local" in prefix)
             if word not in ROCQ_NO_PROOF and (
-                    ":=" not in sentence or re.match(r"Proof\b|Next\b", following)):
+                    word in ROCQ_SCRIPTED or not _has_body(sentence)
+                    or re.match(r"Proof\b|Next\b", following)):
                 self.script = []
         elif word not in ROCQ_QUIET:
             self.gap(start, word or sentence.split()[0], "not indexed")
@@ -214,6 +242,8 @@ class _Rocq:
                 self.gap(start, word, "module signature not expanded")
 
     def declare(self, start, end, kind, rest, local):
+        # An anonymous declaration's proof must not extend the previous one.
+        self.open_rows = []
         name = re.match(r"\s+([A-Za-z_][\w']*)", rest)
         if not name:
             self.gap(start, kind, "anonymous declaration")
@@ -223,7 +253,6 @@ class _Rocq:
             names += _mutual_names(rest)
         modules = [f["name"] for f in self.frames if f["module"]]
         digest = sha256(_normal_rocq(self.code[start:end]))
-        self.open_rows = []
         for declared in names:
             qualified = ".".join([self.rel[:-2], *modules, declared])
             taken = {r["qualified_name"] for r in self.rows}
@@ -267,8 +296,9 @@ def _lean_commands(code, skeleton):
             if not pending:
                 starts.append(offset)
             pending = bool(prefix) and not line[len(prefix):].strip()
-        elif pending and word:
-            pending = False
+        elif pending:
+            body = line.lstrip()
+            pending = not body[_LEAN_PREFIX.match(body).end():].strip()
         elif re.match(r"[A-Za-z_]", line) and word not in LEAN_CONTINUATIONS:
             strays.append((offset, word))
         offset += len(line)
@@ -284,25 +314,27 @@ class _Lean:
         self.frames = [{"name": None, "kind": "file", "premises": []}]
         self.rows, self.gaps = [], []
         self.mutual_rows, self.mutual_start = [], 0
+        self.heads = set()
 
     def line(self, offset):
         return self.skeleton.count("\n", 0, offset) + 1
 
-    def gap(self, start, command, reason):
+    def gap(self, start, command, reason, **flags):
         self.gaps.append({"source_path": self.rel, "line": self.line(start),
-                          "command": command, "reason": reason})
+                          "command": command, "reason": reason, **flags})
 
     def scan(self):
         starts, strays = _lean_commands(self.code, self.skeleton)
         for offset, word in strays:
             self.gap(offset, word, "unrecognized column-zero line")
-        kinds = "|".join(sorted(LEAN_KINDS))
-        for found in re.finditer(rf"^[ \t]+(?:{_LEAN_MODIFIERS}\s+)*({kinds})\s",
-                                 self.skeleton, re.M):
-            self.gap(found.start(1), found.group(1), "indented declaration not indexed")
         for start, end in zip(starts, starts[1:] + [len(self.skeleton)]):
             # The skeleton blanks strings, so only the code shows where a command ends.
             self.command(start, start + len(self.code[start:end].rstrip()))
+        for found in _LEAN_INDENTED.finditer(self.skeleton):
+            if found.start(2) not in self.heads:
+                private = "private" in found.group(1).split()
+                self.gap(found.start(2), found.group(2), "indented declaration not indexed",
+                         **({} if private else {"public_declaration": True}))
         if len(self.frames) > 1:
             raise ValueError(f"unclosed namespace or section in {self.rel}")
         return self.rows, self.gaps
@@ -317,6 +349,7 @@ class _Lean:
         elif word in ("variable", "universe"):
             self.frames[-1]["premises"].append(_normal_lean(self.code[start:end]))
         elif word in LEAN_KINDS:
+            self.heads.add(start + len(prefix))
             self.declare(start, end, word, rest, "private" in prefix.split())
         elif word not in LEAN_QUIET:
             self.gap(start, word or "@[", "not indexed")
@@ -446,6 +479,7 @@ class _Resolver:
         self.root = root
         self.modules = {Path(p).stem: p for p in manifests}
         self.rows, self.imports, self.closures = {}, {}, {}
+        self.unfinished = {r["qualified_name"]: r["unfinished"] for r in rows if "unfinished" in r}
         for row in rows:
             self.rows.setdefault(row["source_path"], []).append(row)
 
@@ -487,6 +521,11 @@ def _audit_map(root, manifests, rows):
         found = resolver.resolve(record)
         record["declaration"] = found[0] if len(found) == 1 else None
         record["blocker"] = "" if record["lean_targets"] else "no mapping"
+        if len(found) == 1 and record["lean_targets"]:
+            unfinished = resolver.unfinished.get(found[0])
+            if unfinished:
+                raise ValueError(f"audit counterpart has no completed proof: "
+                                 f"{found[0]} ends in {unfinished}")
         if len(found) > 1:
             record.update(status="unmapped", lean_targets=[],
                           blocker=f"ambiguous declaration: {', '.join(found)}")
@@ -516,7 +555,7 @@ def _link(root, coverage, manifests, roots):
     """Add declaration pairs, reverse records and totals by module."""
     records, reverse, gaps = coverage_links.correspond(
         root, coverage["files"], manifests, coverage["rows"], coverage["lean"],
-        coverage["unreached_lean_modules"], roots)
+        coverage["unreached_lean_modules"], roots, coverage["gaps"])
     coverage["gaps"] = sorted(coverage["gaps"] + gaps,
                               key=lambda g: (g["source_path"], g["line"], g["command"]))
 

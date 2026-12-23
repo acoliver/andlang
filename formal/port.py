@@ -158,6 +158,9 @@ _LEAN_CODE = re.compile(
     r"""|(?P<text>[^"'/\-]+|.)""", re.S)
 _LEAN_COMMENT = re.compile(r"(?P<open>/-)|(?P<close>-/)|(?P<text>[^/\-]+|.)", re.S)
 _LEXERS = {"rocq": (_ROCQ_CODE, _ROCQ_COMMENT), "lean": (_LEAN_CODE, _LEAN_COMMENT)}
+# Every mention of the command, and the one form that is read.
+_AUDIT = re.compile(r"(?<![\w'])Print\s+Assumptions(?![\w'])")
+_AUDIT_COMMAND = re.compile(_AUDIT.pattern + r"\s+([\w.']+)\s*\.(?=\s|$)")
 
 
 def scrub(text, language):
@@ -262,8 +265,10 @@ def _report_aliases(code):
 
 def _file_records(path, code, roots):
     """One record per member of each audit command in one file."""
-    names = re.findall(r"^Print Assumptions ([\w.']+)\.(?=\s|$)", code, re.M)
-    if not names or len(names) != code.count("Print Assumptions"):
+    # A preceding word such as Fail or Time would change what the command does.
+    names = [found.group(1) for found in _AUDIT_COMMAND.finditer(code)
+             if code[:found.start()].rstrip()[-1:] in ("", ".")]
+    if not names or len(names) != len(_AUDIT.findall(code)):
         raise ValueError(f"unrecognized audit in {path}")
     if len(names) != len(set(names)):
         raise ValueError(f"duplicate audit command in {path}")

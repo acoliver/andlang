@@ -163,6 +163,47 @@ class Paired(unittest.TestCase):
         self.tree.write(TABLE, table(source))
         self.assert_rejected("unpaired Rocq declaration theories/Tree.more")
 
+    def test_indented_public_declaration_in_a_paired_module(self):
+        for added in (
+                "  theorem stray : True := trivial\n",
+                "  @[simp] theorem stray : True := trivial\n",
+                "  @[simp]\n  def stray := 0\n",
+                "  set_option autoImplicit false in def stray := 0\n",
+                "/- note -/ def stray := 0\n",
+                "section\n    lemma stray : True := trivial\nend\n"):
+            with self.subTest(added=added):
+                self.tree.write("lean/Pilot/Tree.lean",
+                                LEAN.replace("end Tree", added + "end Tree"))
+                self.assert_rejected(
+                    r"unindexed public Lean declaration in a paired module: "
+                    r"lean/Pilot/Tree\.lean:")
+
+    def test_indented_text_that_needs_no_classification(self):
+        for added in (
+                "  private theorem stray : True := trivial\n",
+                "/- prose\n  theorem ghost : False\n-/\n",
+                "-- note\n  -- theorem ghost : False\n",
+                'private def note := "\n  theorem ghost : False\n"\n'):
+            with self.subTest(added=added):
+                self.tree.write("lean/Pilot/Tree.lean",
+                                LEAN.replace("end Tree", added + "end Tree"))
+                self.assertEqual(sorted(self.records()), ["pick", "picked", "tree"])
+
+    def test_indented_declaration_outside_paired_modules_is_a_gap(self):
+        self.tree.edit("lean/Pilot/Machine.lean", "def machine : Nat := 0\n",
+                       "def machine : Nat := 0\n  def stray := 0\n")
+        self.assertIn("lean/Pilot/Machine.lean", [
+            g["source_path"] for g in self.build()["gaps"] if g.get("public_declaration")])
+
+    def test_unfinished_theorem_is_not_a_counterpart(self):
+        for closer in ("Admitted", "Abort"):
+            with self.subTest(closer=closer):
+                source = ROCQ.replace("Qed", closer)
+                self.tree.write("theories/Tree.v", source)
+                self.tree.write(TABLE, table(source))
+                self.assert_rejected(
+                    f"Core0.Tree.picked has no completed proof: {closer}")
+
     def test_dangling_names(self):
         for old, new, message in (
                 ("-> Tree.pick\n", "-> Tree.ghost\n", "dangling Lean name Tree.ghost"),
