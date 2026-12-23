@@ -348,7 +348,7 @@ prompts a model saw.
 |---|---|
 | v0.09 | harness and translator ready; baseline recorded for the project's local open-weight models |
 | v0.2 | agent-loop pass@1 ≥ 80% of the same model's Rust pass@1 |
-| 0.9 (first public release) | agent-loop pass@1 ≥ 95% of Rust; zero-shot ≥ 85% of Rust; core spec ≤ 30k tokens |
+| 0.9 | agent-loop pass@1 ≥ 95% of Rust; zero-shot ≥ 85% of Rust; core spec ≤ 30k tokens |
 
 ## Running
 
