@@ -119,14 +119,19 @@ libraries = ["sqlite3"]
 
 ## 9.6 Package interfaces [pkg.interface] [full]
 
-Compiling a package produces an interface containing its `pub` items'
-signatures, `pub` type definitions (private fields included as opaque size
-and layout information, not names), trait impls, and bodies of `@inline`,
-`@inlinable` and cross-package `comptime` functions. Downstream packages
-depend only on the interface ([`../../design/architecture.md`](../../design/architecture.md)).
+The planned `.andi` interface records public signatures, type definitions,
+layout information for private fields, trait implementations and any
+bodies consumers need for inlining, generics or compile-time evaluation.
+It also records the [contracts](19-contracts.md#196-contracts-in-interfaces-contractinterface-core)
+and proof dependencies visible to callers.
 
-A change that does not alter the interface must not cause dependent packages
-to be recompiled or to change their behavior.
+The [build model](../../design/build-architecture.md) tracks which parts
+a consumer uses. Changing a private implementation without changing any
+of those inputs requires no downstream recompilation. The new body can
+still behave differently within the contract. It must be checked again
+against that contract. A caller proof may be reused when all premises
+it used still hold. A change to a helper used in a contract can invalidate
+that proof even if the signature and contract text are unchanged.
 
 ## 9.7 Editions [pkg.edition] [full]
 

@@ -88,6 +88,10 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D010. Panics abort
 
+**Scope.** This is the default. [#10](https://github.com/acoliver/andlang/issues/10)
+also requires an opt-in containment design for trusted hosts before
+v0.4 fixes the ABI. See [panics in libraries](../spec/full/10-errors.md#104-panics-in-libraries-errlib-full).
+
 - **Decision:** a panic prints a message (and a backtrace when available)
   and terminates the process. There is no catching and no unwinding.
 - **Why:** no landing pads, smaller and faster code, simpler ABI. Tests run
@@ -128,7 +132,10 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D013. Shared libraries in two tiers
 
-- **Tier 1 (v0.4): same-compiler dynamic linking.** Any package can be built
+**Schedule amended by D022.** The [build plan](build-architecture.md#10-milestones-and-unresolved-risks)
+moves tier 1 from v0.4 to v0.3, with C-backed objects. Tier 2 stays at v0.8.
+
+- **Tier 1 (v0.3 under D022).** Any package can be built
   as an Andlang shared library usable by programs built with the *same
   compiler version and target*. The ABI is the internal one, recorded in the
   library with a compiler/ABI hash checked at load time. Dev and CI builds
@@ -188,35 +195,31 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D017. Formal methods are part of the language from the start
 
-**Historical schedule.** D023 brought static verification of user
+**Schedule updated.** D023 brought static verification of user
 programs forward to before 0.9 and superseded D019's CompCert route.
-D028 added contract adequacy and independent requirements. See the
+D028 added contract adequacy and independent requirements. D031 makes
+proofs for all of `std` a condition of 1.0. See the
 [current milestones](../roadmap/README.md) and
 [example for application developers](../verification.md).
 
-Formalism is split by who benefits: tiers 1–3 help **users** show their
-programs are correct; tiers 0 and 4 help **us** show the language and
-compiler are correct.
+Tiers 1–3 let developers check their programs. Tiers 0 and 4 supply the
+semantics and evidence behind those checks, including proofs of the
+library functions applications call.
 
 | Tier | What | Benefits | Milestone |
 |---|---|---|---|
-| 0 | Every surface feature defined by desugaring to a small **core language**; one **reference interpreter** for the core runs `comptime`, serves as the semantics oracle and checks undefined behavior | language, compiler | v0.2 |
-| 1 | **Contracts** in the language: `requires`, `ensures`, `invariant`, `pure fn`, and `requires(safety)` on every `unsafe fn` | users | v0.08 (run-time checks in stage0) |
+| 0 | Formal semantics for every shipped feature, with an executable Core interpreter | language, compiler | Core interpreter in v0.2. Further interpreter checks are planned. |
+| 1 | **Contracts** in the language: `requires`, `ensures`, `invariant`, `pure fn`, and [safety obligations](../spec/full/19-contracts.md#194-safety-contracts-contractsafety-core) on public unsafe functions | users | v0.08 (run-time checks in stage0) |
 | 2 | **Cheap automatic checking**: contracts checked at run time in debug/test; bounded model checking with CBMC on the generated C; fuzzing and property tests generated from contracts | users | v0.5 |
-| 3 | **Optional static proofs** of contracts (SMT-based, Verus/SPARK style) | users with critical code | after 0.9; `ghost` and `proof` reserved now |
+| 3 | Static verification of user programs with independent replay (D023, D028) | users | v0.5 safety preview, v0.6 functional contracts, v0.7 stable subset |
 | 4a | **Rocq model of the ownership core** (Lean originally; changed by D019) with a mechanized type-safety proof: well-typed safe programs never reach undefined behavior | language design | before v0.2 (gates the exclusivity checker) |
-| 4b | Extend the model (origins, closures, threads); semantic proofs that `std`'s `unsafe` code is encapsulated safely (RustBelt-style) | language, std | after 0.9 |
-| 4c | **Compiler assurance**: differential testing against the interpreter, random program generation, diverse double-compiling of the bootstrap, translation validation; a **certified pipeline** (verified checker + verified core-to-Clight + CompCert) by 0.9 (D019) | compiler | staged; see [`../spec/full/20-semantics.md`](../spec/full/20-semantics.md) |
+| 4b | Extend the model and prove safe encapsulation of `unsafe` library code | language, std | [All of `std` before 1.0](../roadmap/formal-plan.md#standard-library-proofs-before-10), including unsafe internals |
+| 4c | [Compiler assurance](../spec/full/20-semantics.md) through the exact pre-optimization LLVM input (D023) | compiler and users | reference artifact by 0.9, approved profile at 1.0 |
 
-- **Why now:** Rust is adding contracts (nightly since 2025), a formal
-  semantics (MiniRust, a-mir-formality, the 2026 executable-spec goal) and
-  standard-library verification after a decade of code. Its contracts
-  tracking issue still has open questions (purity, panicking contracts,
-  safety vs. correctness conditions) that Andlang can settle in the spec.
-  Our standard library gets contracts as it is written. Andlang's ownership
-  model (second-class borrows) is new and unproven, so a design hole found
-  after 0.9 would break users; tier 4a is placed before the rules are
-  enforced.
+- **Why now.** Specifying the ownership rules and contracts early lets
+  us correct design errors before callers rely on them. The [ownership
+  model](../../formal/README.md) passed its proof gate. Transferring
+  the result to the source checker is separate work.
 - **Precedents:** Rust contracts and verify-rust-std; SPARK/Ada and Dafny
   (contracts as language features); Wasm SpecTec (one definition generates
   spec text, interpreter and prover definitions); RustBelt (found a real
@@ -226,7 +229,11 @@ compiler are correct.
 
 ## D018. Backends: when Andlang stops going through C (native in-house backend superseded by D022)
 
-- **Decision:**
+**Historical schedule.** D022 moved the build model to v0.3 and direct
+LLVM for both development and release to v0.4. D023 replaced the
+certification route. See the [current plan](../roadmap/post-0.1.md).
+
+- **Original decision:**
 
   | Backend | Generates | Used for | Milestone |
   |---|---|---|---|
@@ -261,7 +268,10 @@ compiler are correct.
 
 ## D019. A verified compiler path by 0.9 (certified CompCert mode replaced by D023)
 
-- **Decision:** 0.9 ships a **certified build mode**,
+**Historical decision.** D023 replaced the following plan. Neither the
+CompCert backend nor the command below is a release requirement.
+
+- **Original decision:** 0.9 would ship a **certified build mode**,
   `andlang build --certified`, with a machine-checked proof that the
   produced machine code behaves as the core-language semantics says, for
   programs that pass the checker. The proved chain is:
@@ -371,7 +381,8 @@ compiler are correct.
     link.exe); the package manager resolves and fetches sources.
   - **Linking:** D013 tier-1 dylibs in development and CI, static linking
     of Andlang packages in release.
-  - **C** stays for bootstrap, unusual targets and D019's Clight route.
+  - **C** stays for bootstrap and unusual targets. D023 superseded
+    D019's planned Clight route.
 - **Sequencing:** v0.2 unchanged; v0.3 is the build model (interfaces,
   invalidation, shared generic instances, the shared store and the
   20-worktree gate, still emitting C per module); v0.4 switches development
@@ -400,9 +411,10 @@ compiler are correct.
   [`formal-verification.md`](formal-verification.md).
 - **Decision:**
   - One formal semantics, in Rocq, is used both to verify user programs
-    and to verify the self-hosted compiler, its verifier and selected
-    `std` components. Search (the compiler, SMT solvers) is untrusted;
-    acceptance is replay of evidence against independently checked rules.
+    and to verify the self-hosted compiler, its verifier and `std`.
+    D031 sets the deadline for complete library coverage.
+    The compiler and solver search for evidence. Independent replay
+    determines whether to accept it.
   - The ownership core is proved in Rocq, and the proof independently
     replayed, before the v0.2 checker is implemented; the executable core
     interpreter stays as the oracle. #15 and #16 are mandatory
@@ -693,7 +705,10 @@ on an issue or in the interpreter's design note.
 
 - **Status:** adopted on 2026-12-08 by the compiler lead, under the
   delegation of D028. The design, with the measurements behind it, is
-  [`contract-pilot.md`](contract-pilot.md). Nothing in it is implemented.
+  [`contract-pilot.md`](contract-pilot.md). The [gate 4 report](../../formal/pilot/Report.md)
+  now covers `byte_is`, `same_bytes` and `bytes_at`. Its 20 rows are
+  conditional on the named premises. General proof generation remains
+  planned.
 - **Decision:**
   - A contract clause is lowered once, as a function of the executable
     core that returns `bool`. The checker records each clause check it
@@ -725,3 +740,23 @@ on an issue or in the interpreter's design note.
 - **Named premises of the pilot's result:** the Rocq definitions of the
   fragment's operations, and the export, are tested and not proved; a
   `str` is at most `usize.MAX` bytes long.
+
+## D031. Prove the entire standard library before 1.0
+
+- **Decision (2026-12-22).** Require machine-checked proofs for every
+  shipped implementation in `std` before releasing 1.0. This makes the
+  target in [#211](https://github.com/acoliver/andlang/issues/211) a
+  release condition. The [library proof plan](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+  sets the coverage and replay criteria.
+- **Why.** An application proof that assumes a library's contract still
+  depends on the library meeting it. Verify the actual implementation,
+  the adequacy of the contract and the independent requirements.
+- **Evidence.** Check ownership for all library bodies before 0.9 and
+  prove the contracts of the reference programs' library dependencies
+  by 0.9. Before 1.0, independently replay proofs for all of `std` in
+  Rocq. The [Lean pilot](https://github.com/acoliver/andlang/pull/231#issuecomment-7721475260)
+  remains a research comparison. Any change of proof system would need
+  a separate decision and equivalent checked evidence.
+- **Scope.** The library requirement applies even outside the initial
+  D023 compilation profile. Keep external platform assumptions explicit.
+  An unproved library body cannot be classified as an external assumption.

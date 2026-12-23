@@ -103,8 +103,9 @@ Decision D013 ([abi.dylib], [abi.stable]).
 | Release | Static, with LTO across packages | Maximum performance; single self-contained binary |
 | Distributed binary libraries / plugins | `@stable` tier-2 ABI or C ABI | Compatibility across compiler versions |
 
-This is a large part of avoiding "CI from hell": a CI run that changes one
-leaf package rebuilds and relinks only that package.
+With compatible link inputs, an edit to a private body can rebuild
+and relink just its package. A change to an imported body, contract
+or ABI invalidates the consumers of that input.
 
 ## Release builds: the honest trade-off
 

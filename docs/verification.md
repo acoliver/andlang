@@ -99,6 +99,20 @@ returns a `Result` and specifies when the caller gets an error. The
 in a mathematical model and replay selected Andlang calls. Proving those
 properties for the compiled application is a further step.
 
+## When your program uses the standard library
+
+Suppose a payment is appended to a list. To prove the ledger still
+contains every earlier payment, you need more than the new length.
+You need a guarantee that `List.push` leaves all earlier entries in
+order. Your application can use that guarantee at each call. The
+library must prove it even when the list grows and moves its storage.
+
+Andlang requires [proofs for the entire standard library](roadmap/formal-plan.md#standard-library-proofs-before-10)
+before 1.0. Until a dependency has checked evidence, an application
+proof relying on its contract remains conditional. A claim about an
+external service, such as whether a write reaches durable storage,
+also depends on the guarantees of that service.
+
 ## What works and what is planned
 
 **Available today.** The compiler checks contract types and purity. You

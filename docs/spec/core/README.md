@@ -67,7 +67,8 @@ the v0.1 MVP language.
 | `mut ref` fields in scoped types | no | — | [own.scoped] |
 | Contracts: `requires`, `ensures`, `invariant`, `pure fn`, `requires(safety)`, run-time checking | yes | v0.08 | [contract.syntax], [contract.pure], [contract.meaning], [contract.safety], [contract.check], [contract.interface] |
 | Loop invariants, `assert` | no (assert yes) | v0.08 | [contract.loop] |
-| Reference interpreter, `--check-ub` | no | v0.2 | [sem.interp] |
+| Core interpreter in the self-hosted compiler | no | v0.2 | [sem.interp] |
+| Additional undefined behavior checks (`--check-ub`) | no | planned | [sem.interp] |
 | Explicit origins `ref(a) T` | no | — | [own.origin] |
 | SIMD (`Simd[T, N]`, `std.arch`) | no | — | [simd.*] |
 | GPU layouts, volatile, inline assembly, Objective-C runtime library | no | — | [hw.*] |

@@ -12,6 +12,7 @@ How we know each milestone is done and whether Andlang is meeting its goals.
 | Self-hosting fixed point and diverse double-compiling | Compiler compiles itself identically, from two independent bootstraps | G6 | v0.1 ([`../roadmap/v0.1-mvp.md`](../roadmap/v0.1-mvp.md)) |
 | [Proof maintenance](proof-maintenance.md) | Handwritten repair, invalidation and replay after controlled edits | D023, D028 | v0.3 measurement plan (#203) |
 | [User-program verification](../roadmap/formal-plan.md) | Implementation, contract adequacy and requirements, with proof coverage and named assumptions | D023, D028 | [Conditional lexer pilot](../../formal/pilot/Report.md) in v0.2, general verification in stages |
+| [Standard library proofs](../roadmap/formal-plan.md#standard-library-proofs-before-10) | Ownership, implementation, adequacy and independent requirements, with Rocq replay | D031 | Ownership before 0.9, contracts for reference modules by 0.9, all of `std` before 1.0 |
 | [Language and compiler assurance](../spec/full/20-semantics.md) | Ownership proofs, interpreter comparisons and preservation of checked properties through lowering | D023 | [Model](../../formal/README.md) in v0.2, combined reference artifact in 0.9, approved profile in 1.0 |
 
 All eval results are written as JSON under `evals/results/<version>/` and

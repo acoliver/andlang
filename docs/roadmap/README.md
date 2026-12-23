@@ -24,8 +24,16 @@ prove a particular property of programs that use it.
 | v0.6 | Threads, full-profile features and graphics | Prove functional contracts, invariants and termination measures in the supported sequential subset |
 | v0.7 | Python, JS and WebAssembly integration | Stabilize `andlang verify` for the supported subset. Check contract adequacy and independent requirements. |
 | v0.8 | Stable ABI, Rust integration and async runtime | Check composition across packages and explicit foreign assumptions. Exercise protocols. |
-| 0.9 | First public release under D016 | Publish verification coverage and replay the combined proof for a reference program |
+| Before 0.9 | Standard library ownership | Validate ownership evidence for every `std` body, including those temporarily trusted in v0.2 |
+| 0.9 | First public release under D016 | Prove the contracts of the library modules used by the reference programs. Publish coverage and replay the combined proof for a reference program. |
+| Before 1.0 | Entire standard library and compiler phases | Replay machine-checked proofs for all of `std`. Prove or validate each compiler phase against Core. |
 | 1.0 | Language freeze after feedback | Require the composed source-to-LLVM proof for accepted artifacts in the approved profile |
+
+**Any missing standard library proof blocks 1.0.** The
+[library release check](formal-plan.md#standard-library-proofs-before-10)
+covers every shipped implementation, including code outside the example
+programs. The [trust table](formal-plan.md#trust-is-temporary) lists the
+temporary assumptions that must be discharged.
 
 The [theorem ledger](../design/formal-verification.md#13-theorem-ledger)
 defines the technical claims. The [coverage matrix](formal-plan.md#3-coverage-matrix-for-11)
@@ -65,8 +73,9 @@ scope. Keep the approved v0.2 gates and D023 assurance boundary intact.
 
 1. A milestone is done only when its exit criteria pass in CI on macOS
    (arm64) and Linux (x86_64).
-2. Every feature lands with conformance tests labeled with the spec rules
-   they check ([`../evals/conformance.md`](../evals/conformance.md)).
+2. Give every shipped feature a formal definition and
+   [conformance tests](../evals/conformance.md) labeled with the rules
+   they check. Report proof coverage and remaining assumptions separately.
 3. Tests from earlier milestones never regress.
 4. Spec changes made while implementing are recorded in
    [`../design/decisions.md`](../design/decisions.md) and applied to the spec

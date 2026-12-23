@@ -26,7 +26,9 @@ feature. A failed prototype does not delay ownership soundness.
 | v0.7 | Review restricted predicates with #170 and outcome-sensitive facts with D028. Keep proof search optional. |
 | v0.8–0.9 | Validate cross-package claims, foreign reentry, non-exhaustive enums, same-layout generic sharing and private edit cost before promotion. |
 
-## v0.2: safety complete and tooling basics
+<a id="v02-safety-complete-and-tooling-basics"></a>
+
+## v0.2: ownership enforcement and tooling
 
 The detailed plan, with acceptance evidence and the decisions that come
 first, is [`v0.2-plan.md`](v0.2-plan.md) (approved 2026-12-06).
@@ -194,7 +196,9 @@ out-of-bounds strides and host lifetime. Record foreign premises.
 > **Proposed for 0.9** · [Sparquic #146](sparquic-udp.md). Stage verified datagrams before async and require observable equivalence for batched I/O.
 
 - **`@stable` tier-2 ABI** ([abi.stable]) with `andlang abi-check`.
-- Rust crate bridge (cached single staticlib).
+- Extend [Rust interoperability](../design/interop.md) to the D025
+  provider and API projection model. Preserve the existing Cargo dependency,
+  crate export and managed development workflows.
 - Build integrations: Cargo helper crate, CMake, Bazel, npm.
 - Git dependencies with content hashes.
 - Structured async and an I/O runtime library.
@@ -208,6 +212,12 @@ round trip, early return and refusal of an escaping child. Tie the
 lifetime to its owner and pin layout and panic assumptions. Keep
 adapter costs separate from the pure Andlang measurements.
 
+## Before 0.9
+
+- Validate ownership evidence for every `std` implementation. Retire
+  the temporary assumptions for library bodies, borrowed results and
+  consuming iterators in the [trust table](formal-plan.md#trust-is-temporary).
+
 ## 0.9: first public release
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
@@ -219,6 +229,9 @@ adapter costs separate from the pure Andlang measurements.
   program properties and LLVM lowering on a closed reference example.
   General static contract verification for the supported subset comes
   before this milestone.
+- Prove the contracts for every library module used by the reference
+  programs and their dependencies. Publish the outstanding proofs by
+  module against the [full library plan](formal-plan.md#standard-library-proofs-before-10).
 - Spec complete for everything shipped; every `[core]` and shipped `[full]`
   label has conformance tests.
 - Stable diagnostic codes and JSON schema.
@@ -238,15 +251,22 @@ and floating-point algebra from sequential proof claims.
 
 ## After 0.9, toward 1.0
 
-- Collect public feedback; make remaining breaking changes.
+- **Block 1.0 until every shipped standard library implementation has
+  machine-checked proofs.** Independently replay the evidence for the
+  release revision, including private, generic and unsafe code. Follow
+  the [library release check](formal-plan.md#standard-library-proofs-before-10).
+- Prove or validate the compiler's ownership lowering, elaboration,
+  move and initialization checks and code generation against their
+  specifications ([#211](https://github.com/acoliver/andlang/issues/211)).
+- Collect public feedback and make remaining breaking changes.
 - Require the [D023 compilation argument](../spec/full/20-semantics.md)
   for every accepted artifact in the approved profile. It ends at
   the exact IR supplied to LLVM before optimization. Name the remaining
   trust assumptions for each target.
 - Report adequacy and requirements for the reference artifact. Publish
   open items with reasons, including any unsupported concurrency,
-  progress or relational claims. Keep expanding coverage for library
-  abstractions, effects and exceptional exits.
+  progress or relational claims. An open research question cannot
+  excuse a missing proof of a shipped library operation.
 - Objective-C header import; Andlang compute kernels (SPIR-V/MSL/PTX,
   [hw.kernels]); shader binding generator.
 - C++ import if demand is proven.

@@ -97,8 +97,11 @@ them never changes what the program does.
 |---|---|---|
 | `--contracts=all` | every `requires`, `ensures`, `invariant` and safety clause | debug and test builds |
 | `--contracts=safety` | only `requires(safety)` | release builds |
-| `--contracts=none` | nothing | explicit opt-out |
+| `--contracts=none` | no contract clauses | explicit opt-out |
 
+- `assert`, `assert_eq` and `assert_ne` run in every mode, including
+  `--contracts=none`. `debug_assert` runs only in `all` mode. Overflow
+  and bounds checks are independent of the contract mode.
 - The mode is chosen when the **final program** is built, so contracts in
   dependencies (including `std`) follow the program's setting; libraries
   are not compiled with a fixed choice.
@@ -150,9 +153,9 @@ while i < xs.len()
 }
 ```
 
-`invariant` and `decreases` on loops, and `assert(expr)` (always checked
-unless `--contracts=none`) and `debug_assert(expr)` statements, support
-model checking and proofs.
+A loop `invariant` states what must hold at the loop header. A `decreases`
+measure must decrease on each back edge to establish termination.
+Assertions follow the checking modes in [contract.check].
 
 ## 19.8 Ghost code and proofs [contract.ghost] [reserved]
 

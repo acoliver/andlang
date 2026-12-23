@@ -495,8 +495,8 @@ can help, not that Andlang needs multiple maintained backends without similar me
    link inputs/run views. Add opt-in remote cache over the same protocol after local reuse is
    proven. Implement independent proof keys and settle #10's boundary/ABI RFC before LLVM fixes
    the ABI. Establish native stub/loader behavior on the initial targets rather than delay all
-   linking evidence until LLVM. This swaps the current [post-0.1 roadmap](../roadmap/post-0.1.md)
-   v0.3/v0.4 order as proposed in #14.
+   linking evidence until LLVM. The [post-0.1 roadmap](../roadmap/post-0.1.md)
+   follows the D022 order agreed in #14.
 4. **v0.4, LLVM:** object emission and profiling on macOS arm64, then Linux arm64/x86-64;
    promote the same direct backend to dev and release on supported targets. Prototype Windows
    COFF/CodeView and EH early; declare support only with native tests (full Windows support

@@ -8,7 +8,7 @@ compiler, verifier and standard library written in Andlang.
 A feature's definition tells us what a program means. A proof establishes
 a particular property for a stated set of programs under named assumptions.
 Releases must report that coverage separately. This chapter describes
-the requirements of D023 and D028 and identifies the evidence available
+the requirements of D023, D028 and D031 and identifies the evidence available
 during v0.2. See the [design decisions](../../design/decisions.md) and
 [theorem ledger](../../design/formal-verification.md#13-theorem-ledger).
 
@@ -80,6 +80,15 @@ pointers and safe interfaces to unsafe library code need their own models
 and evidence. For example, a safe interface to an `unsafe` collection
 must preserve its representation invariant across every permitted
 sequence of calls.
+
+### Standard library proofs
+
+An application can use a library function's contract without expanding
+its body. Its proof still depends on the selected implementation meeting
+that contract. D031 requires [independent proof replay for all of `std`](../../roadmap/formal-plan.md#standard-library-proofs-before-10)
+before 1.0, even for code outside the initial compilation profile.
+Prove the library's behavior against its requirements, including safety
+and cleanup. Record any assumptions about external services separately.
 
 ## 20.4 Compiler assurance [sem.compiler]
 

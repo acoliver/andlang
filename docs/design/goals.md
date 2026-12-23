@@ -27,7 +27,9 @@ how we build Andlang itself.
   agent changes the implementation.
 - **Use the same rules ourselves.** Apply the same semantics and evidence
   standards to the self-hosted compiler, verifier and standard library.
-  Check how source guarantees carry through compilation.
+  Check how source guarantees carry through compilation. Require
+  [machine-checked proofs for the entire standard library](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+  before 1.0.
 - **Keep verification practical.** Make proof work incremental and
   separately requested. A project can require proofs for release while
   keeping ordinary builds independent of solvers.
@@ -58,7 +60,8 @@ semantics and evidence requirements above apply across these goals.
   packing).
 - No hidden costs: no implicit allocation, no implicit reference counting,
   no implicit copies of non-`copy` types, no hidden dynamic dispatch.
-- No stack unwinding. Panics abort. Errors are values.
+- Errors are values. Panics abort by default. Keep [host containment](../spec/full/10-errors.md#104-panics-in-libraries-errlib-full)
+  opt-in at explicit boundaries.
 - Release builds specialize where measurements justify the cost (D022).
   Track actual cross-module body imports.
 - Target for the first public release (0.9): geometric mean within 5% of idiomatic Rust on the
@@ -129,7 +132,7 @@ These are deliberately out of scope. Proposals that need them are rejected
 unless the goals above change.
 
 - **A tracing garbage collector**, optional or otherwise.
-- **Exceptions and stack unwinding.**
+- **General exception handling or implicit unwinding.**
 - **Function overloading and implicit conversions.**
 - **Token-level macros or user-compiled procedural macros.** Compile-time
   evaluation (`comptime`) covers the use cases.
@@ -146,8 +149,9 @@ unless the goals above change.
 
 1. **Explicit beats implicit.** Writing code costs an LLM nothing; reading
    hidden behavior costs everyone.
-2. **Interfaces are stable, bodies are free.** Nothing about a function body
-   leaks into its callers' compilation.
+2. **Track interface dependencies.** A private body edit leaves callers
+   alone unless they used the body or a fact that changed. Track code
+   and proof dependencies separately.
 3. **Local reasoning.** A function can be type-checked, borrow-checked and
    understood from its own body plus the signatures it uses.
 4. **Pay only for what you use, and see what you pay.**

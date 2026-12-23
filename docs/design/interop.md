@@ -1,8 +1,21 @@
 # Interop and ecosystem strategy (long-term)
 
-Andlang starts with no ecosystem. It succeeds by being useful *inside* other
-ecosystems before it needs one of its own. These are long-term goals; the
-only interop in v0.1 is hand-written `extern "C"` declarations.
+## What works today
+
+The compiler supports explicit C ABI declarations and static or shared
+library output. The [build driver](https://github.com/acoliver/andlang-build)
+supports three Rust workflows with explicit bindings.
+
+- [Consume Cargo dependencies](https://github.com/acoliver/andlang-build/blob/main/docs/design/cargo.md)
+  through an `extern "C"` interface on the host.
+- [Export an Andlang library as a Cargo crate](https://github.com/acoliver/andlang-build/blob/main/docs/design/cargo-export.md)
+  with a static library and Rust glue.
+- [Develop with a replaceable shared library](https://github.com/acoliver/andlang-build/blob/main/docs/design/cargo-andlang.md)
+  so compatible private edits can reuse the Rust build.
+
+[D025](rust-interop.md) goes further. Generating Andlang declarations
+from Rust APIs and substituting a provider behind an existing Rust API
+remain design goals. The table below describes the long-term scope.
 
 ## Priorities
 
@@ -15,7 +28,7 @@ only interop in v0.1 is hand-written `extern "C"` declarations.
 | P1 | **JS/TS** | One build emits a `.wasm` + JS glue + `.d.ts`, per-platform Node-API addons, and a plain shared library for `bun:ffi`. Second beachhead. |
 | P1 | **WASM Component Model** | Import and export WIT interfaces; `jco` for JS hosts. |
 | P1 | **Build integrations** | Cargo `build.rs` helper crate, CMake, Bazel, Python build backend, npm. |
-| P2 | **Rust crate bridge** | Read rustdoc JSON, generate an `extern "C"` shim crate, build once into one staticlib, cache by content hash, discard `target/`. |
+| P2 | **Rust crate bridge** | Project foreign declarations, check provider contracts and generate adapters for the selected ABI under D025. |
 | P2 | **JVM and .NET** | Panama (FFM) and P/Invoke bindings generated from exported C headers. |
 | P2 | **LLM-assisted porting** | Translate permissively licensed libraries to native Andlang; verify by differential testing against the original through FFI. |
 | P1 | **Graphics and GPU libraries** | wgpu-native, Vulkan, SDL3 GPU, D3D12 via `import c`; reference binding packages maintained by the project (D015) |
@@ -30,11 +43,13 @@ only interop in v0.1 is hand-written `extern "C"` declarations.
 
 - The C ABI is the universal boundary. Everything else (Python, Node, JVM,
   .NET) is generated from it.
-- Rust dependencies never put Cargo's `target/` directory into the normal
-  build. One bridge crate per project, one staticlib, cached by hash.
+- A pure Andlang graph needs no Rust tools. Cache Rust providers by the
+  inputs they consume and rebuild only affected providers on mixed edits.
 - Ownership crossing a boundary is explicit in the binding: who frees, with
   which allocator.
-- No unwinding across any boundary (panics abort).
+- No unwinding across foreign interfaces. Panics abort by default.
+  [Opt-in containment](../spec/full/10-errors.md#104-panics-in-libraries-errlib-full)
+  for trusted hosts is planned.
 
 ## Beachhead demo
 

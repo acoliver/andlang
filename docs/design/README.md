@@ -14,8 +14,8 @@ Its proof obligations are proposals, separate from the adopted ledger.
 1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.
 2. The [decision log](decisions.md) records who adopted each policy and
    when. See D017 for formal methods, D022 for separate compilation,
-   D023 for formal verification, D028 for checked intent and D030 for
-   the gate 4 pilot. When documents disagree about a deliverable,
+   D023 for formal verification, D028 for checked intent, D030 for
+   the gate 4 pilot and D031 for the standard library. When documents disagree about a deliverable,
    follow the decision log and the plan it references.
 3. [`formal-verification.md`](formal-verification.md): the theorem ledger and
    the verification architecture. §1.3 is the ledger of what is claimed;
@@ -36,6 +36,7 @@ Its proof obligations are proposals, separate from the adopted ledger.
 |---|---|
 | What are we trying to prove? | Theorem ledger, `formal-verification.md` §1.3; coverage matrix, `formal-plan.md` §3 |
 | What can be proved, and when? | The First evidence / Stable columns of the coverage matrix; the claims ruled out for 1.0 in `formal-plan.md` §3 |
+| What must be proved about `std` before 1.0? | [Library coverage, proof obligations and release check](../roadmap/formal-plan.md#standard-library-proofs-before-10) |
 | What is proved today? | `formal/README.md` (per theory, with exact theorems); `formal/pilot/Report.md` (the lexer pilot's rows) |
 | How could the compiler represent ownership tables? | [Andlang evidence prototype](ownership-evidence.md) |
 | What is the evidence rule? | D028 §2.3 in `formal-plan.md`: proved only by independent replay; refuted/weak only by a run witness |

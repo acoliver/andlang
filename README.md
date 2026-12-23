@@ -6,17 +6,21 @@ performance and memory safety, Go-class build times, deterministic
 destruction without a garbage collector, and syntax people and coding
 agents can read and write reliably.
 
-Two commitments shape the language. Every feature we ship must have a
-formal meaning. Developers must be able to use those definitions to verify their own
-programs, from a single function to requirements that span packages.
-The same standard applies to Andlang's compiler, verifier and standard
-library.
+Every language feature we ship must have a formal meaning. Developers
+must be able to use those definitions to verify their own programs,
+from a single function to requirements that span packages.
+
+**Andlang 1.0 requires machine-checked proofs for the entire standard
+library.** The [library proof plan](docs/roadmap/formal-plan.md#standard-library-proofs-before-10)
+uses Rocq to check the evidence. The compiler must also be verified
+against the same language definition.
 
 > **Pre-alpha · v0.2 in progress.** The [v0.1 compiler](docs/evals/results/v0.1.md)
 > builds itself and emits C11. You can run contracts and inspect individual
 > calls today. The [new ownership checker](docs/design/ownership-migration.md)
 > is still being integrated.
-> General static verification with `andlang verify` is planned.
+> General static verification with `andlang verify` is planned before 0.9.
+> The full library proofs are still ahead.
 > [Current milestones](docs/roadmap/README.md) · [Proof coverage](formal/README.md)
 
 ## What should a withdrawal guarantee?

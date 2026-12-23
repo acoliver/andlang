@@ -1,8 +1,17 @@
 # 16. Standard library surface
 
 This chapter lists the standard library items the language depends on and
-the minimum API each must provide. Full API documentation is generated from
-the library source.
+the minimum API each must provide. The [core profile](../core/stdlib.md)
+describes the bootstrap subset.
+
+**Release requirement (D031).** Before 1.0, every shipped standard
+library implementation must have machine-checked proofs of its safety
+and specified behavior. This includes private code, generic operations
+and safe interfaces backed by `unsafe` code. The
+[standard library proof plan](../../roadmap/formal-plan.md#standard-library-proofs-before-10)
+defines coverage, independent requirements and the release check.
+This chapter describes the required API. It makes no claim that the
+library has been proved yet.
 
 ## 16.1 Prelude [std.prelude] [core]
 

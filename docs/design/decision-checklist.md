@@ -16,6 +16,10 @@ be justified against the goals in [`goals.md`](goals.md).
       [coverage plan](../roadmap/formal-plan.md).
 - [ ] Would weakening a contract or one of its helpers change a protected
       requirement? Which callers and proofs would need checking again?
+- [ ] For a library change, which requirements, contracts and proofs
+      cover every affected implementation? Record open obligations in
+      the [library inventory](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+      during development. All must be discharged before 1.0.
 - [ ] Does the [verification workflow](../verification.md) keep ordinary
       builds independent of proof tools and runtime costs?
 

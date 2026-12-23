@@ -59,6 +59,11 @@ theorem would require separate evidence.
   artifact for each. Containment, unsafe and foreign interfaces get explicit effects and trust
   boundaries, not implied coverage.
 
+The [standard library release requirement](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+extends the initial examples to all of `std` before 1.0. Library-wide
+proofs and the composed D023 argument for a particular program have
+different scopes. Both are required.
+
 ### Runtime cost of verification
 
 Run verification during an explicitly requested build or offline against
@@ -435,11 +440,11 @@ Keep **Rocq**: D017/D019 continuity, kernel-checked inductive/coinductive models
 Iris/RustBelt ecosystem, and proof terms for reflection/replay. **HOL4** (LCF-style) gives direct
 composition with CakeML/Pancake and verified Dafny artifacts; use it for a native experiment, not a
 second unconditional foundation for the primary claim. A theorem in one assistant doesn't establish
-the interpretation of an AST imported into the other. **Lean** offers a small kernel, executable
-definitions and verified bit-blasting (`bv_decide`, with its published execution TCB); not worth
-switching the ownership/lowering track and losing direct Rocq composition. Neither a change of kernel
-nor a certificate file cures a wrong VCG. Reopen only if pinned replay cannot cover representative
-obligations after the v0.4 evidence gate.
+the interpretation of an AST imported into the other. The [Lean 4 comparison](https://github.com/acoliver/andlang/pull/231)
+explores an alternative proof environment. The [proof-system decision](https://github.com/acoliver/andlang/issues/225#issuecomment-7721479785)
+retains Rocq for v0.2 and all obligations in #211. A port with separate
+semantics needs a checked correspondence before it can contribute to
+that argument.
 
 | Precedent | Specific lesson for Andlang |
 | --- | --- |
@@ -714,12 +719,16 @@ source/IR witness and replay evidence, not guaranteed.
 
 ## 6. Delivery, caching and release gates
 
-### 6.1 First experiment (can start alongside the v0.2 model)
+### 6.1 First experiment
+
+The [lexer report](../../formal/pilot/Report.md) records 20 conditional
+results on three functions. The original experiment below also describes
+extensions beyond the completed gate 4 pilot.
 
 Take `compiler/src/lexer.and::Lexer.bytes_at` and `byte_is` from the actual compiler. For `bytes_at`,
 prove for `i <= usize::MAX - p.len()` and valid borrowed UTF-8 values: no D008 overflow or byte index
 failure, and (next) result iff the byte sequence `p` is a prefix at `i` within bounds, with no
-caller-visible writes. Current `i + p.len()` is evaluated **before** its range test: prove its
+caller-visible writes. In the original example `i + p.len()` is evaluated **before** its range test: prove its
 premise at call sites or, in a future implementation, change the guard to subtract only after `i <=
 len`. Do not silently bake representability into `str`'s length model. `byte_is` needs no
 character-boundary premise. Model `len`/`byte_at` as resolved string primitives and name any trusted
@@ -779,8 +788,10 @@ can still survive this experiment.
 | v0.6 | Extend accepted-core checker to agreed core constructs incl. enum/match, drops and default scoped borrows. Prove simulation of move/loan facts into actual states and erasure of ghost/proof constructs. Add `V` for functional postconditions/invariants and ranks in the admitted sequential fragment. | Replay functional UTF-8/sequence example and move/borrow join cases; reject illicit ghost flow, missing decreases and inconsistent trait witnesses. Publish extended models separately for experimental full-profile features; raw pointers need explicit validity assumptions, not `S` for arbitrary unsafe. |
 | v0.7 | Stable pre-0.9 `verify`: `V` for a real checked compiler traversal (selected lexer/parser routines) and a `std` buffer API (`push`/index preserves length/content and frame under its bounds). Add a scoped total parser termination claim: admitted valid token-stream work monotonically decreases a well-founded rank on recursion/recovery within the verified routine. | Publish exact routines and coverage denominators; model/replay allocator boundary or choose bounded storage. Require at least one quantified functional property and honest diagnostics; measure self-hosted/compiler corpora, optionally #12 ports without release dependency. Native spike may compare a single closed kernel; WASM not claimed. |
 | v0.8 | Source and backend joins: accepted elaboration of designated closed source corpus yields its typed core (`E`); accepted drop/lowering witnesses plus validated imports imply `L` for the staged slice incl. aggregates, drop paths and selected static generic instances. Dual-exit verification: modeled recoverable panic under restricted cleanup satisfies the checked exceptional postcondition; no LLVM EH refinement claimed. | Prove two-package import/instance composition; reject changed match/tag/cleanup/witness; audit FFI summaries and containment tests on actual platform wrappers. Report remaining feature gaps against §1.2 and binary-bridge feasibility, not Windows/async certification. |
-| v0.9 | First public release D016: useful `S` and `V` in documented scopes, and a kernel-replayed `E+S+V+L` reference artifact for a closed slice including one real compiler component; not a general 0.9 certified machine-code mode. | Publish assumption/coverage matrix, replay bundle, exact profile and status per D017 tier. Complete the required reference gates, ordinary build gates and early 1.0 go/no-go review. D023 supersedes D019. |
-| 1.0 | For every accepted artifact in the approved profile on each admitted target, `E+S+V+L` compose: the exact pre-opt module implements the checked source, and requested proved properties hold at that boundary under the published premises. `X` is explicitly conditional. For optional native label require a separate theorem over exact modeled loaded bytes. | Replay independent of production compiler/solver on published clean inputs; module identity, lemma/assumption and licenses audit, admitted feature/target corpus and adversarial-negative replay all pass. Require selected compiler move/check/VC pipeline component evidence and a verified `std` abstraction in addition to end-user examples. If baseline fails, hold the claim/release or get Andrew's approved revised gate, never substitute test parity. |
+| Before 0.9 | Every `std` function has validated ownership evidence. | Retire the stand-ins for unverified library bodies, returned views and consuming iteration ([trust table](../roadmap/formal-plan.md#trust-is-temporary)). |
+| v0.9 | First public release D016: useful `S` and `V` in documented scopes, and a kernel-replayed `E+S+V+L` reference artifact for a closed slice including one real compiler component; not a general 0.9 certified machine-code mode. | Prove the contracts for the library modules used by the reference programs and their dependencies. Publish the coverage matrix, replay bundle and exact profile. Complete the required reference gates, ordinary build gates and early 1.0 go/no-go review. D023 supersedes D019. |
+| Before 1.0 | [Prove all of `std`](../roadmap/formal-plan.md#standard-library-proofs-before-10). Prove or validate each compiler phase through LLVM input. | Replay against the release inventory. Missing library proofs and unresolved compiler obligations in [#211](https://github.com/acoliver/andlang/issues/211) block 1.0. |
+| 1.0 | For every accepted artifact in the approved profile on each admitted target, `E+S+V+L` compose: the exact pre-opt module implements the checked source, and requested proved properties hold at that boundary under the published premises. `X` is explicitly conditional. For optional native label require a separate theorem over exact modeled loaded bytes. | Replay independent of production compiler/solver on published clean inputs; module identity, lemma/assumption and licenses audit, admitted feature/target corpus and adversarial-negative replay all pass. Check the composition against the actual release implementations and the user-program examples. If baseline fails, hold the claim/release or get Andrew's approved revised gate, never substitute test parity. |
 
 ### 6.3 Incrementality, operating cost and coverage
 

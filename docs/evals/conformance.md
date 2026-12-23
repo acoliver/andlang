@@ -85,16 +85,21 @@ error codes tested.
 
 ## Differential and semantic checks (from v0.2)
 
-- Every `tests/run` test is executed twice: compiled, and under the
-  reference interpreter (`andlang interp`). Exit code, stdout, stderr and
-  panic text must be identical ([sem.diff]). A mismatch is a bug in the
-  compiler, the interpreter or the spec, and blocks the release.
-- Tests under `tests/run/unsafe/` and all `std` tests also run with
-  `--check-ub`.
-- Core-language tests (`tests/core/`) run through the interpreter and the
-  executable Rocq model ([sem.model]); results must match.
-- Nightly: randomly generated programs through stage-current compiler (C
-  and LLVM backends) and interpreter (from v0.3).
+- Compare compiled and interpreted runs ([sem.diff]) on the applicable
+  fixtures. Exit code, stdout, stderr and panic text must agree.
+  Record refusals separately and name any [foreign model](../design/executable-core.md)
+  a run requires. A refusal cannot count as a match.
+- At v0.4, the [LLVM plan](../roadmap/post-0.1.md#v04-llvm-backend-for-development-and-release)
+  calls for nightly comparisons of generated programs across C, LLVM
+  and the interpreter.
+- Further checks include running unsafe and library tests with the planned
+  `--check-ub` mode and comparing the interpreter with the executable Rocq
+  model on common inputs ([sem.model]). These are outside the current
+  [v0.2 interpreter gate](../roadmap/v0.2-plan.md).
+
+Conformance tests exercise specific examples. The [library release check](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+also requires independent proof replay for every shipped implementation
+before 1.0.
 
 ## External suites to adapt
 
