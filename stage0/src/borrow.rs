@@ -27,6 +27,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod live;
+mod pattern;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
@@ -445,6 +446,13 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A `ref(static) str` field built from `x` holds only static text.
+    fn static_field(&mut self, static_ref: bool, x: &Expr) {
+        if static_ref && self.value(x).iter().any(|o| *o != Origin::Static) {
+            self.static_field_error(x.loc.span);
+        }
+    }
+
     fn static_field_error(&mut self, span: Span) {
         self.error(
             "E0611",
@@ -742,27 +750,31 @@ impl Analyzer<'_> {
             }
             ExprKind::Struct(sid, fs) => {
                 for (i, x) in fs {
-                    if self.p.structs[*sid as usize].fields[*i as usize].static_ref
-                        && self.value(x).iter().any(|o| *o != Origin::Static)
-                    {
-                        self.static_field_error(x.loc.span);
-                    }
+                    self.static_field(self.p.structs[*sid as usize].fields[*i as usize].static_ref, x);
                 }
             }
             ExprKind::Variant(eid, v, fs) => {
+                let def = &self.p.enums[*eid as usize].variants[*v as usize];
                 for (i, x) in fs {
-                    if self.p.enums[*eid as usize].variants[*v as usize].fields[*i as usize].static_ref
-                        && self.value(x).iter().any(|o| *o != Origin::Static)
-                    {
-                        self.static_field_error(x.loc.span);
-                    }
+                    self.static_field(def.fields[*i as usize].static_ref, x);
                 }
             }
-            ExprKind::Is(x, pat, moves) => self.bind_pat(x, pat, *moves, depth),
+            // Names bound inside the matched value get their origins first:
+            // origins only grow, so one read too early would stay wrong.
+            ExprKind::Is(x, pat, moves) => {
+                self.expr(x, depth);
+                return self.bind_pat(x, pat, *moves, depth);
+            }
             ExprKind::Match { scrutinee, arms, moves } => {
+                self.expr(scrutinee, depth);
                 for a in arms {
                     self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
+                    if let Some(g) = &a.guard {
+                        self.expr(g, depth);
+                    }
+                    self.expr(&a.body, depth);
                 }
+                return;
             }
             ExprKind::ForEach { var, index, src, body, .. } => {
                 return self.for_each_borrows(*var, *index, src, body, depth)
@@ -840,6 +852,7 @@ impl Analyzer<'_> {
         if let Some(i) = index {
             self.depth[i] = depth + 1;
         }
+        src.for_each_expr(&mut |x| self.expr(x, depth));
         let o = match src {
             IterSrc::Elems(p, ..) => {
                 self.alias[var] = true;
@@ -852,7 +865,6 @@ impl Analyzer<'_> {
         };
         self.add(var, &o);
         self.block(body, depth + 1);
-        src.for_each_expr(&mut |x| self.expr(x, depth));
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
@@ -874,76 +886,6 @@ impl Analyzer<'_> {
         if !self.alias[id] {
             self.add(id, o);
         }
-    }
-
-    /// Pattern bindings take the origins of the matched value; bindings
-    /// that borrow parts of a place stand for that place.
-    fn bind_pat(&mut self, x: &Expr, pat: &crate::ir::Pat, moves: bool, depth: u32) {
-        let mut binds = Vec::new();
-        crate::flow::pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
-        let place = place_of(x);
-        let mut o = if self.scoped(x.ty) { self.value(x) } else { Origins::new() };
-        if let (Some(p), false) = (&place, moves) {
-            o.extend(self.place_origins(p));
-        }
-        let mut statics = Vec::new();
-        static_binds(self.p, pat, &mut statics);
-        for (id, _, through) in binds {
-            self.depth[id] = depth;
-            // A name bound to a `ref(static) str` field holds static text
-            // whatever the matched value borrows (E0611 keeps it static).
-            if statics.contains(&id) {
-                self.add(id, &Origins::from([Origin::Static]));
-                continue;
-            }
-            // Beneath a `Deref` a binding borrows what the matched borrow
-            // points to, so it has that borrow's origins.
-            let borrows = (place.is_some() && !moves) || through;
-            if borrows && !self.p.is_copy(self.f.locals[id].ty) {
-                self.alias[id] = true;
-            }
-            if self.scoped(self.f.locals[id].ty) || self.alias[id] {
-                self.add(id, &o);
-            }
-        }
-    }
-}
-
-/// The names `pat` binds directly to a `ref(static) str` field of a struct
-/// or variant.
-fn static_binds(p: &Program, pat: &crate::ir::Pat, out: &mut Vec<LocalId>) {
-    use crate::ir::Pat;
-    let field = |p: &Program, f: &[(u32, Pat)], st: &dyn Fn(u32) -> bool, out: &mut Vec<LocalId>| {
-        for (i, sub) in f {
-            match sub {
-                Pat::Bind(id, None) if st(*i) => out.push(*id),
-                _ => static_binds(p, sub, out),
-            }
-        }
-    };
-    match pat {
-        Pat::Struct(sid, fs) => {
-            field(p, fs, &|i| p.structs[*sid as usize].fields[i as usize].static_ref, out)
-        }
-        Pat::Variant(eid, v, fs) => {
-            field(p, fs, &|i| p.enums[*eid as usize].variants[*v as usize].fields[i as usize].static_ref, out)
-        }
-        Pat::Bind(_, Some(sub)) | Pat::Deref(sub) => static_binds(p, sub, out),
-        Pat::Tuple(ps) => ps.iter().for_each(|q| static_binds(p, q, out)),
-        // A name is static only if every alternative binds it to a static
-        // field.
-        Pat::Or(ps) => {
-            let mut each = ps.iter().map(|q| {
-                let mut v = Vec::new();
-                static_binds(p, q, &mut v);
-                v
-            });
-            if let Some(first) = each.next() {
-                let rest: Vec<Vec<LocalId>> = each.collect();
-                out.extend(first.into_iter().filter(|id| rest.iter().all(|r| r.contains(id))));
-            }
-        }
-        _ => {}
     }
 }
 

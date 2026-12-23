@@ -4,7 +4,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Proj, Expr, ExprKind, Block, LocalKind, IterSrc, Pat, CallArg, copy_place}
+import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, LocalKind, IterSrc, Pat, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union}
 import self.borrow_ir.{iter_src_exprs}
@@ -54,22 +54,22 @@ impl Globals {
             .Variant(eid, v, fs) => for f in fs {
                 self.bw_static_field(src, self.enums[eid as usize].variants[v as usize].fields[f.0 as usize].static_ref, f.1)
             },
-            .Is(x, pat, moves) => self.bw_bind_pat(src, x, pat, moves, depth),
+            // The matched value first, as in `bw_match`.
+            .Is(x, pat, moves) => {
+                self.bw_expr(src, x, depth)
+                self.bw_bind_pat(src, x, pat, moves, depth)
+                return false
+            },
             .Match(scrutinee, arms, moves) => {
-                for a in arms {
-                    self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
-                }
+                self.bw_match(src, scrutinee, arms[..], moves, depth)
+                return false
             },
             .ForEach(_, index, elem, it, body) => {
                 self.bw_for_each(src, elem, index, it, body, depth)
                 return false
             },
             .If(c, t, el) => {
-                self.bw_expr(src, c, depth)
-                self.bw_block(src, t, depth + 1)
-                if el is Some(b) {
-                    self.bw_block(src, b, depth + 1)
-                }
+                self.bw_if(src, c, t, el, depth)
                 return false
             },
             .Block(b) | .Loop(_, b) => {
@@ -91,6 +91,27 @@ impl Globals {
             _ => {},
         }
         true
+    }
+
+    fn bw_if(mut self, src: Sources, c: Id[Expr], t: Id[Block], el: Id[Block]?, depth: u32) {
+        self.bw_expr(src, c, depth)
+        self.bw_block(src, t, depth + 1)
+        if el is Some(b) {
+            self.bw_block(src, b, depth + 1)
+        }
+    }
+
+    /// Names bound inside the matched value get their origins first:
+    /// origins only grow, so one read too early would stay wrong.
+    fn bw_match(mut self, src: Sources, scrutinee: Id[Expr], arms: [Arm], moves: bool, depth: u32) {
+        self.bw_expr(src, scrutinee, depth)
+        for a in arms {
+            self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
+            if a.guard is Some(g) {
+                self.bw_expr(src, g, depth)
+            }
+            self.bw_expr(src, a.body, depth)
+        }
     }
 
     /// The callee can write its captures while its arguments are live.
@@ -163,6 +184,11 @@ impl Globals {
         if index is Some(i) {
             self.bw.depth[i as usize] = depth + 1
         }
+        var xs = List[Id[Expr]].new()
+        iter_src_exprs(it, mut xs)
+        for x in xs {
+            self.bw_expr(src, x, depth)
+        }
         var o = List[Origin].new()
         match it {
             .Elems(p, _, _) => {
@@ -175,11 +201,6 @@ impl Globals {
         }
         self.bw_add(elem, o[..])
         self.bw_block(src, body, depth + 1)
-        var xs = List[Id[Expr]].new()
-        iter_src_exprs(it, mut xs)
-        for x in xs {
-            self.bw_expr(src, x, depth)
-        }
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
