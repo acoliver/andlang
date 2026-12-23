@@ -53,6 +53,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.leafy = List.new()
     cx.binds = List.new()
     cx.named = List.new()
+    cx.released = List.new()
     for _ in 0..b.locals.len() {
         cx.stills.push(false)
         cx.derefs.push(false)

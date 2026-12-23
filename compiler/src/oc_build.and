@@ -35,7 +35,7 @@ import self.oc_hand.{handing, init_local}
 import self.og_facts.{clone_access, clone_ty, clone_value}
 import self.og_values.{literal_bits, default_value, put}
 import self.og_lower.{same_descriptor}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan}
 import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
@@ -147,6 +147,8 @@ pub struct Cx {
     /// Each `const` naming the value of a scoped call, and the binding
     /// that keeps it (oc_named.name_scoped).
     pub named: List[(u32, usize)]
+    /// Those of them whose loan ended where they were bound.
+    pub released: List[Released]
     /// The statement being built in each enclosing block: the block, the
     /// index after it, and the expression it is (oc_view.release_dead).
     pub at: List[(Id[Block], usize, Id[Expr]?)]
