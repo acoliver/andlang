@@ -228,8 +228,9 @@ fn a_use_of_a_raw_pointer_is_a_premise() {
     assert!(notes.contains("under premises about the foreign functions c_same\n"), "{notes}");
 }
 
-/// A place reached through a raw pointer rests on the same premise as a
-/// read, whether or not the function is built.
+/// A place reached through a raw pointer, and a built-in that reads,
+/// writes, copies or reallocates through one, rest on the same premise
+/// as a read, whether or not the function is built.
 #[test]
 fn a_place_behind_a_raw_pointer_is_a_premise() {
     let programs = [
@@ -240,6 +241,10 @@ fn a_place_behind_a_raw_pointer_is_a_premise() {
         ("raw_place_addr_of", "struct S { a: i64, b: i64 }\nfn g(p: *i64) -> i64 { 1 }\nfn f(p: *mut S) -> i64 {\n    unsafe { g(std.ptr.addr_of((*p).a)) }\n}\nfn main() {\n    var v = S { a: 1, b: 2 }\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v.a}\")\n}\n"),
         ("raw_place_mut_arg", "fn bump(mut x: i64) { x += 1 }\nfn f(p: *mut i64) -> i64 {\n    unsafe { bump(mut *p) }\n    1\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n"),
         ("raw_place_each", "fn f(p: *mut [i64; 2]) -> i64 {\n    var n = 0\n    unsafe {\n        for x in *p { n += x }\n    }\n    n\n}\nfn main() {\n    var v = [1, 2]\n    println(\"{f(std.ptr.addr_of_mut(mut v))}\")\n}\n"),
+        ("raw_builtin_read", "fn f(p: *i64) -> i64 { unsafe { std.ptr.read(p) } }\nfn main() {\n    const v = 7\n    println(\"{f(std.ptr.addr_of(v))}\")\n}\n"),
+        ("raw_builtin_write", "fn f(p: *mut i64) { unsafe { std.ptr.write(p, 3) } }\nfn main() {\n    f(std.ptr.null[i64]())\n}\n"),
+        ("raw_builtin_copy", "fn f(p: *i64, q: *mut i64) { unsafe { std.ptr.copy_nonoverlapping(p, q, 1) } }\nfn main() {\n    f(std.ptr.null[i64](), std.ptr.null[i64]())\n}\n"),
+        ("raw_builtin_realloc", "fn f(p: *mut i64) -> bool { unsafe { std.mem.realloc(p, 2).is_null() } }\nfn main() {\n    println(\"{f(std.ptr.null[i64]())}\")\n}\n"),
     ];
     for (name, source) in programs {
         let census = text(&run(&["oc-census"], name, source));

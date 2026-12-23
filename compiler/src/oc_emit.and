@@ -100,6 +100,15 @@ pub fn context(take index: List[usize?], take trusted: List[bool], take foreign:
 /// symbols. No C symbol has a `-` in it.
 pub const RAW_POINTER: str = "raw-pointer"
 
+/// The built-ins that are defined only for some raw pointers.
+fn raw_builtin(name: str) -> bool {
+    match name {
+        "PtrAdd" | "PtrOffset" | "PtrRead" | "PtrWrite" | "PtrCopy" | "PtrCopyNonoverlapping" => true,
+        "MemRealloc" | "MemFree" => true,
+        _ => false,
+    }
+}
+
 /// Whether `b` reaches a place through a raw pointer, moves one or frees
 /// one. The graph does not follow what a pointer reaches, so that the
 /// access is defined ([ub.deref], [ub.bounds], [ub.free]) is a premise.
@@ -108,7 +117,7 @@ fn uses_raw(g: Globals, b: Body) -> bool {
         ref x = b.exprs.get(e)
         const raw = match x.kind {
             .Deref(y) => b.exprs.get(y).ty is .Ptr(_),
-            .Intrinsic(name, args) => name == "PtrAdd" || name == "PtrOffset" || name == "MemFree" || raw_args(g, b, args[..]),
+            .Intrinsic(name, args) => raw_builtin(name) || raw_args(g, b, args[..]),
             .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) => raw_args(g, b, args[..]),
             .Take(p) | .Move(p) | .AddrOf(p, _) | .ForEach(_, _, _, .Elems(p, _, _), _) => raw_place(g, b, p),
             _ => false,
