@@ -4,8 +4,14 @@
 //! are only checked: no foreign function here is linked or run.
 mod fixtures;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+fn compiler() -> &'static Path {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| fixtures::build_stage1("andlang-ofr-stage1"))
+}
 
 fn run(args: &[&str], name: &str, source: &str) -> Output {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ofr_{name}.and"));
@@ -14,9 +20,7 @@ fn run(args: &[&str], name: &str, source: &str) -> Output {
 }
 
 fn at(args: &[&str], target: &Path) -> Output {
-    static EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    let exe = EXE.get_or_init(|| fixtures::build_stage1("andlang-ofr-stage1"));
-    Command::new(exe)
+    Command::new(compiler())
         .args(args)
         .arg("--error-format=short")
         .arg(target)
@@ -193,7 +197,7 @@ fn foreign_lines_survive_sharding() {
         for n in ["1", "2", "3"] {
             let out = Command::new("python3")
                 .arg(fixtures::root().join("tools/oc_census_sharded.py"))
-                .arg(fixtures::build_stage1("andlang-ofr-stage1"))
+                .arg(compiler())
                 .args([&tmp.join(format!("ofr_{name}.and")), &merged])
                 .arg(n)
                 .current_dir(fixtures::root())
@@ -222,4 +226,24 @@ fn a_use_of_a_raw_pointer_is_a_premise() {
     let notes = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(notes.contains("under the premise that every use of a raw pointer is defined"), "{notes}");
     assert!(notes.contains("under premises about the foreign functions c_same\n"), "{notes}");
+}
+
+/// A place reached through a raw pointer rests on the same premise as a
+/// read, whether or not the function is built.
+#[test]
+fn a_place_behind_a_raw_pointer_is_a_premise() {
+    let programs = [
+        ("raw_place_compound", "fn f(p: *mut i64) -> i64 {\n    unsafe { *p += 1 }\n    1\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n"),
+        ("raw_place_assign", "fn f(p: *mut i64) -> i64 {\n    unsafe { *p = 3 }\n    1\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n"),
+        ("raw_place_let_ref", "fn f(p: *mut i64) -> i64 {\n    unsafe {\n        ref x = *p\n        x + 1\n    }\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n"),
+        ("raw_place_field", "struct S { a: i64, b: i64 }\nfn f(p: *mut S) -> i64 {\n    unsafe { (*p).a += 1 }\n    1\n}\nfn main() {\n    var v = S { a: 1, b: 2 }\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v.a}\")\n}\n"),
+        ("raw_place_addr_of", "struct S { a: i64, b: i64 }\nfn g(p: *i64) -> i64 { 1 }\nfn f(p: *mut S) -> i64 {\n    unsafe { g(std.ptr.addr_of((*p).a)) }\n}\nfn main() {\n    var v = S { a: 1, b: 2 }\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v.a}\")\n}\n"),
+        ("raw_place_mut_arg", "fn bump(mut x: i64) { x += 1 }\nfn f(p: *mut i64) -> i64 {\n    unsafe { bump(mut *p) }\n    1\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n"),
+        ("raw_place_each", "fn f(p: *mut [i64; 2]) -> i64 {\n    var n = 0\n    unsafe {\n        for x in *p { n += x }\n    }\n    n\n}\nfn main() {\n    var v = [1, 2]\n    println(\"{f(std.ptr.addr_of_mut(mut v))}\")\n}\n"),
+    ];
+    for (name, source) in programs {
+        let census = text(&run(&["oc-census"], name, source));
+        assert_eq!(row(&census, "f").2, "raw-pointer", "{name}: {census}");
+        assert_eq!(row(&census, "main").2, "raw-pointer", "{name}: {census}");
+    }
 }

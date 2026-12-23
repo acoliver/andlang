@@ -6,6 +6,8 @@
 // open hold. Nothing renumbers the graph afterwards.
 
 import self.body.{Body}
+import self.ir.{CallArg, Place, copy_place}
+import self.core_mem.{place_type}
 import self.emit_walk.{preorder}
 import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
@@ -98,20 +100,58 @@ pub fn context(take index: List[usize?], take trusted: List[bool], take foreign:
 /// symbols. No C symbol has a `-` in it.
 pub const RAW_POINTER: str = "raw-pointer"
 
-/// Whether `b` reads through a raw pointer, moves one or frees one. The
-/// graph does not follow what a pointer reaches, so that the access is
-/// defined ([ub.deref], [ub.bounds], [ub.free]) is a premise.
-fn uses_raw(b: Body) -> bool {
+/// Whether `b` reaches a place through a raw pointer, moves one or frees
+/// one. The graph does not follow what a pointer reaches, so that the
+/// access is defined ([ub.deref], [ub.bounds], [ub.free]) is a premise.
+fn uses_raw(g: Globals, b: Body) -> bool {
     for e in preorder(b) {
         ref x = b.exprs.get(e)
         const raw = match x.kind {
             .Deref(y) => b.exprs.get(y).ty is .Ptr(_),
-            .Intrinsic(name, _) => name == "PtrAdd" || name == "PtrOffset" || name == "MemFree",
+            .Intrinsic(name, args) => name == "PtrAdd" || name == "PtrOffset" || name == "MemFree" || raw_args(g, b, args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) => raw_args(g, b, args[..]),
+            .Take(p) | .Move(p) | .AddrOf(p, _) | .ForEach(_, _, _, .Elems(p, _, _), _) => raw_place(g, b, p),
             _ => false,
         }
         if raw {
             return true
         }
+    }
+    for (_, blk) in b.blocks {
+        for s in blk.stmts {
+            const raw = match s {
+                .LetRef(_, p) | .Assign(p, _) | .CompoundAssign(p, _, _, _) => raw_place(g, b, p),
+                _ => false,
+            }
+            if raw {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn raw_args(g: Globals, b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        const raw = match a {
+            .Mut(p, _) | .MutView(_, p, _) => raw_place(g, b, p),
+            _ => false,
+        }
+        if raw {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether place `p` is reached through a raw pointer.
+fn raw_place(g: Globals, b: Body, p: Place) -> bool {
+    var t = place_type(g, b, Place { root: copy_place(p).root, path: List.new() })
+    for pr in p.path {
+        if pr is .Deref && t is .Ptr(_) {
+            return true
+        }
+        t = g.proj_ty(t, pr)
     }
     false
 }
@@ -277,7 +317,7 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
 pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
-    if uses_raw(b) {
+    if uses_raw(g, b) {
         cx.raw.push(cx.i)
     }
     // The preflight reads only state set for this function: what a
