@@ -1,12 +1,11 @@
-// Rendering diagnostics as stage0's `--error-format=short` does
+// Rendering diagnostics as stage0 does
 // (stage0/src/diag.rs `render_with_locations`, source.rs `line_col`):
-// `path:line:column: error[CODE]: message`, the column counted in
+// the human, short and JSON formats, the column counted in
 // characters from 1.
 
 import self.ast.{Span}
 
-/// How diagnostics are printed (stage0's `Format`). The human format is
-/// not ported.
+/// How diagnostics are printed (stage0's `Format`).
 pub copy enum Format { Human, Short, Json }
 
 /// A secondary span of a diagnostic, in the diagnostic's own file, and
@@ -107,12 +106,14 @@ pub fn clone_extra(x: Extra) -> Extra {
     out
 }
 
-/// One diagnostic in `format`: stage0's short line, or its JSON line
+/// One diagnostic in `format`: stage0's human, short or JSON line
 /// (docs/design/tooling.md, version 1), with its advice as `help` and
 /// then what `extra` holds.
 pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, end: usize, message: str, help: String?, extra: Extra) -> String {
-    if !(format is .Json) {
-        return short(path, text, code, start, message)
+    match format {
+        .Human => return human(path, text, code, start, end, message, help, extra),
+        .Short => return short(path, text, code, start, message),
+        .Json => {},
     }
     const (line, col) = line_col(text, start)
     const sev = if code.starts_with("W") { "warning" } else { "error" }
@@ -132,6 +133,121 @@ pub fn rendered(format: Format, path: str, text: str, code: str, start: usize, e
     out.push_str(json_tail(path, text, extra).as_str())
     out.push_str("\}\n")
     out
+}
+
+/// The text of 1-based line `line` of `text`, without its line ending
+/// (stage0's `SourceFile.line_text`); `None` if there is no such line.
+fn line_text(text: str, line: u32) -> String? {
+    var start: usize = 0
+    var n: u32 = 1
+    while n < line {
+        var end = start
+        while end < text.len() && text.byte_at(end) != 10 {
+            end += 1
+        }
+        if end >= text.len() {
+            return None
+        }
+        start = end + 1
+        n += 1
+    }
+    var end = start
+    while end < text.len() && text.byte_at(end) != 10 {
+        end += 1
+    }
+    var out = text[start..end]
+    while out.len() > 0 && out.byte_at(out.len() - 1) == 13 {
+        out = out[0..out.len() - 1]
+    }
+    Some(out.to_string())
+}
+
+/// The human format (stage0's `render_human`): the header, the location,
+/// the source line and the carets, then the related notes, help and fixes,
+/// with a blank line after. A secondary span without a place in `text`
+/// is left out, as the JSON format leaves one out.
+pub fn human(path: str, text: str, code: str, start: usize, end: usize, message: str, help: String?, extra: Extra) -> String {
+    const (line, col) = line_col(text, start)
+    const sev = if code.starts_with("W") { "warning" } else { "error" }
+    const gutter = "{line}"
+    var pad = String.new()
+    for _ in 0..gutter.len() {
+        pad.push(' ')
+    }
+    var out = String.from("{sev}[{code}]: {message}\n")
+    out.push_str("{pad}--> {path}:{line}:{col}\n")
+    if line_text(text, line) is Some(shown) {
+        out.push_str("{pad} |\n")
+        out.push_str("{gutter} | {shown}\n")
+        out.push_str("{pad} | {caret_pad(shown.as_str(), col)}{carets(shown.as_str(), start, end, col)}\n")
+    }
+    for r in extra.related {
+        if located(text, r.span) {
+            const (rline, rcol) = line_col(text, r.span.start)
+            out.push_str("{pad} = note: {path}:{rline}:{rcol}: {r.message}\n")
+        }
+    }
+    if help is Some(h) {
+        out.push_str("{pad} = help: {h}\n")
+    }
+    for f in extra.fixes {
+        if located_fix(text, f.span) {
+            const original = text[f.span.start..f.span.end]
+            out.push_str("{pad} = fix: replace `{original}` with `{f.replacement}`\n")
+        } else {
+            out.push_str("{pad} = fix: write `{f.replacement}`\n")
+        }
+    }
+    out.push('\n')
+    out
+}
+
+/// The spaces (or tabs) before the carets: one per character of the
+/// source line before `col`, a tab keeping its width.
+fn caret_pad(line: str, col: u32) -> String {
+    var out = String.new()
+    var n: u32 = 0
+    for c in line.chars() {
+        if n >= col - 1 {
+            break
+        }
+        if c == '\t' {
+            out.push('\t')
+        } else {
+            out.push(' ')
+        }
+        n += 1
+    }
+    out
+}
+
+/// The carets under the span of the source line (stage0's `render_human`).
+fn carets(line: str, start: usize, end: usize, col: u32) -> String {
+    var width = end.saturating_sub(start)
+    if width < 1 {
+        width = 1
+    }
+    const past = if col >= 1 { col - 1 } else { 0 }
+    var room = line.len().saturating_sub(past as usize)
+    if room < 1 {
+        room = 1
+    }
+    if width > room {
+        width = room
+    }
+    var out = String.new()
+    for _ in 0..width {
+        out.push('^')
+    }
+    out
+}
+
+/// Whether `span` can be read as a fix's original text (stage0's
+/// `text.get(start..end)`): an insertion reads as the empty string,
+/// including at the end of `text`, and a span past the end or with
+/// `end` before `start` reads as nothing.
+fn located_fix(text: str, span: Span) -> bool {
+    span.start <= span.end && span.end <= text.len()
 }
 
 /// The JSON members after `help` (stage0's `json_tail`): `borrow`, then

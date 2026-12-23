@@ -26,18 +26,30 @@ jobs:
       - name: Corpus tests
         working-directory: grammar/tree-sitter-andlang
         run: npx tree-sitter test
-      - name: Build stage0
-        run: cargo build
-      - name: Repair pilot fixtures and trial tooling (no model calls)
-        run: ANDLANG_STAGE0=target/debug/andlang python3 tools/test_repair_trial.py
-      - name: Every andlang code block in the docs parses (tree-sitter and stage0)
-        run: python3 tools/check_doc_examples.py -v --stage0 target/debug/andlang
+      - name: Build stage2 from the C seed
+        run: |
+          # The docs checks use the self-hosted compiler, not stage0.
+          # tools/bootstrap sets ANDLANG_STD_DIR and ANDLANG_RUNTIME_DIR
+          # to the root std/ and runtime/ before the first seed
+          # invocation, and keeps every generated file in this private
+          # directory. The runner removes $RUNNER_TEMP when the job ends.
+          work=$(mktemp -d "$RUNNER_TEMP/bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work"
+          echo "ANDLANG_STAGE2=$work/andlang2" >> "$GITHUB_ENV"
+          echo "ANDLANG_BOOTSTRAP_DIR=$work" >> "$GITHUB_ENV"
+      - name: Every andlang code block in the docs parses (tree-sitter and stage2)
+        # The self-hosted compiler has no `check --syntax-only`. With
+        # --stage2 the script runs `parse` for every block that
+        # tree-sitter accepts, the syntax-only equivalent: lexer and
+        # parser only, never the checker. The first error diagnostic
+        # must be E0200 or there must be none.
+        run: python3 tools/check_doc_examples.py -v --stage2 "$ANDLANG_STAGE2"
       - name: Compare Andlang links and spec labels with the Python oracle
         run: |
           work="$RUNNER_TEMP/doc-links"
           fixture="$work/sample root"
           mkdir -p "$fixture/tools" "$fixture/docs/a" "$fixture/docs-old" "$fixture/node_modules"
-          target/debug/andlang build tools/doc_links -o "$work/check"
+          ANDLANG_STD_DIR="$PWD/std" ANDLANG_RUNTIME_DIR="$PWD/runtime" ANDLANG_CACHE_DIR="$work/cache" "$ANDLANG_STAGE2" build tools/doc_links -o "$work/check"
           compare() {
             local root=$1 expected=$2 py=0 andlang=0
             python3 "$root/tools/check_doc_links.py" >"$work/py.out" 2>"$work/py.err" || py=$?
@@ -60,3 +72,19 @@ jobs:
           compare "$fixture" 1
       - name: Generated library files are up to date
         run: python3 tools/gen_prelude.py --check
+
+  repair-trial:
+    # The frozen repair trial pins stage0 diagnostics. Its fixtures and
+    # trial tooling run against the Rust stage0 compiler, never stage2.
+    # This job runs on every push and pull request, including changes
+    # that do not trigger stage0.yml, so the trial keeps its prior
+    # coverage. The stage0.yml rust-bootstrap job runs the same trial.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        run: rustup show && cc --version && python3 --version
+      - name: Build stage0
+        run: cargo build
+      - name: Repair pilot fixtures and trial tooling (no model calls)
+        run: ANDLANG_STAGE0="$PWD/target/debug/andlang" ANDLANG_STD_DIR="$PWD/std" ANDLANG_RUNTIME_DIR="$PWD/runtime" python3 tools/test_repair_trial.py

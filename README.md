@@ -58,22 +58,38 @@ evidence in CI.
 
 ## Build and run
 
-With the [Andlang toolchain](https://github.com/acoliver/andlang-build)
-installed, build the self-hosted compiler from the repository root.
-The [bootstrap guide](bootstrap/README.md) covers a first build with only
-a C compiler and explains how to select the checkout’s standard library.
+Build the self-hosted compiler from the repository root with the default
+bootstrap path. It compiles the checked-in C seed, then builds the current
+compiler into a private temporary directory as `andlang2`:
 
 ```sh
-andlang build --locked --release
-compiler/target/andl/release/andlang run tests/run/hello.and
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+./tools/bootstrap "$build_dir"
+"$build_dir/andlang2" run tests/run/hello.and
 ```
 
-For the Rust bootstrap compiler and conformance suite, use Cargo.
+To also build `andlang3` and check that stage2 and stage3 emit identical
+C for the compiler, pass `--verify`:
 
 ```sh
-cargo build
-./target/debug/andlang run tests/run/hello.and   # Hello, world!
-cargo test                                       # conformance suite
+./tools/bootstrap "$build_dir" --verify
+```
+
+The [bootstrap guide](bootstrap/README.md) covers the seed’s library paths,
+manual C compilation and Windows commands. `tools/bootstrap` sets the
+library paths itself; manual `cc` and seed invocations need
+`ANDLANG_STD_DIR`, `ANDLANG_RUNTIME_DIR` and `--error-format=short`.
+For the optional Rust bootstrap compiler and the conformance test
+harness, use Cargo. Export both test variables pointing at the verified
+stage3 before `cargo test`, and use `ANDLANG_TEST_COMPILER=rust` for
+Rust conformance:
+
+```sh
+export ANDLANG_TEST_STAGE1="$build_dir/andlang3"
+export ANDLANG_TEST_COMPILER="$build_dir/andlang3"
+cargo test
+ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact conformance
 ```
 
 ## Project goals
@@ -106,7 +122,9 @@ cargo test                                       # conformance suite
 |---|---|
 | [compiler/](compiler/) | Self-hosted compiler, Core interpreter and C emitter |
 | [bootstrap/](bootstrap/) | C seed for building the compiler without Rust |
-| [stage0/](stage0/) | Rust bootstrap compiler, shared library sources, runtime and conformance harness |
+| [std/](std/) | Standard library read by the self-hosted compiler |
+| [runtime/](runtime/) | C runtime shared by the compilers |
+| [stage0/](stage0/) | Optional Rust bootstrap compiler and Cargo test harness |
 | [formal/](formal/) | Rocq models, proofs, reference cases and replay tools |
 | [docs/](docs/) | Specification, designs, roadmap and evaluations |
 | [tests/](tests/) | Programs that must run or produce specific diagnostics |

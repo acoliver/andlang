@@ -56,29 +56,37 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: File size limits and size-exemption ratchet
         run: cargo test --test size_limits
-      - name: Build
-        run: cargo build
-      - name: Generated package mappings (stage0)
-        run: sh tests/package-dir.sh "$PWD/target/debug/andlang"
+      - name: Bootstrap the self-hosted compiler (seed, stage2, stage3 fixed point)
+        shell: bash
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          chmod a-w "$work/andlang3"
+          {
+            echo "ANDLANG_BOOTSTRAP_DIR=$work"
+            echo "ANDLANG_TEST_STAGE1=$work/andlang3"
+            echo "ANDLANG_TEST_COMPILER=$work/andlang3"
+          } >> "$GITHUB_ENV"
+      - name: Generated package mappings (stage3)
+        run: sh tests/package-dir.sh "$ANDLANG_TEST_STAGE1"
+      - name: Hello world (stage3)
+        shell: bash
+        run: |
+          ANDLANG_CACHE_DIR="$ANDLANG_BOOTSTRAP_DIR/cache" "$ANDLANG_TEST_STAGE1" run tests/run/hello.and
       - name: Tests (unit, conformance, determinism, syntax corpus)
         shell: bash
         run: |
-          # One release compiler for this checkout and this test invocation.
-          # Scope its build cache to that build. Tests still own their caches.
-          work=$(mktemp -d "$RUNNER_TEMP/stage1.XXXXXXXX")
-          trap 'rm -rf "$work"' EXIT
-          ANDLANG_CACHE_DIR="$work/cache" ./target/debug/andlang build --release compiler -o "$work/andlang"
-          chmod a-w "$work/andlang"
-          ANDLANG_TEST_STAGE1="$work/andlang" cargo test
-      - name: Compile speed (the whole test suite in under 10 s, optimized compiler)
-        run: cargo test --release --test compile_speed -- --nocapture
-      - name: Hello world
-        run: ./target/debug/andlang run tests/run/hello.and
+          # Both variables point at the verified stage3, so the harness
+          # uses the self-hosted compiler for every suite that selects one.
+          cargo test
 
   bootstrap:
-    # v0.1 criterion 4: the checked-in C builds the compiler with only a C
-    # compiler (no Rust on the path), and the compiler it builds reaches a
-    # fixed point.
+    # v0.1 criterion 4: the checked-in C builds the compiler with only a
+    # C compiler (no Rust on the path), and the compiler it builds
+    # reaches a fixed point. This job is independent of the Cargo
+    # workspace: no Rust build, no Rust test harness, no Cargo driver
+    # build. The pinned driver check below runs in this same job, reusing
+    # the stage2 and stage3 built here.
     strategy:
       fail-fast: false
       matrix:
@@ -90,21 +98,19 @@ jobs:
       - uses: actions/checkout@v5
       - name: No Rust
         run: "! command -v cargo && ! command -v rustc && cc --version"
-      - name: Compile bootstrap/andlang.c
-        run: cc -std=c11 -O1 -fno-strict-aliasing -fwrapv -ffp-contract=off -w -o andlang0 bootstrap/andlang.c -lm
-      - name: Build the compiler from source with it (stage2), and stage2 with itself (stage3)
+      - name: Build from the C seed (stage2, then stage3) and check the fixed point
         run: |
-          ./andlang0 build --release --error-format=short compiler -o andlang2
-          ./andlang2 build --release --error-format=short compiler -o andlang3
-          ./andlang2 emit-c compiler -o stage2.c
-          ./andlang3 emit-c compiler -o stage3.c
-          cmp stage2.c stage3.c
+          work=$(mktemp -d "$RUNNER_TEMP/bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          {
+            echo "ANDLANG_BOOTSTRAP_DIR=$work"
+            echo "ANDLANG_STAGE3=$work/andlang3"
+          } >> "$GITHUB_ENV"
+          cp "$work/stage3.c" "$RUNNER_TEMP/stage3.c"
+          echo "STAGE3_C=$RUNNER_TEMP/stage3.c" >> "$GITHUB_ENV"
+          ANDLANG_CACHE_DIR="$work/cache" "$work/andlang3" run --error-format=short tests/run/hello.and
       - name: Generated package mappings (stage3)
-        run: sh tests/package-dir.sh "$PWD/andlang3"
-      - name: Hello world
-        run: ./andlang3 run --error-format=short tests/run/hello.and
-      # Keep the independent C-seed check above. Build just the driver
-      # from pinned sources with this checkout's compiler, std and runtime.
+        run: sh tests/package-dir.sh "$ANDLANG_STAGE3"
       - name: Check out andlang-build without its compiler submodule
         uses: actions/checkout@v5
         with:
@@ -114,11 +120,48 @@ jobs:
           persist-credentials: false
       - name: Build the locked compiler workspace and compare with stage3
         run: |
-          export ANDLANG_COMPILER="$PWD/andlang2"
-          export ANDLANG_STD_DIR="$PWD/stage0/std"
-          export ANDLANG_RUNTIME_DIR="$PWD/stage0/runtime"
-          ./andlang2 build --release --error-format=short .scratch/andlang-build/cmd/andlang-build -o .scratch/driver
+          export ANDLANG_COMPILER="$ANDLANG_BOOTSTRAP_DIR/andlang2"
+          export ANDLANG_STD_DIR="$PWD/std"
+          export ANDLANG_RUNTIME_DIR="$PWD/runtime"
+          "$ANDLANG_BOOTSTRAP_DIR/andlang2" build --release --error-format=short .scratch/andlang-build/cmd/andlang-build -o .scratch/driver
           .scratch/driver build --locked --release
           compiler/target/andl/release/andlang emit-c compiler -o .scratch/workspace.c
-          cmp stage3.c .scratch/workspace.c
+          cmp "$STAGE3_C" .scratch/workspace.c
           compiler/target/andl/release/andlang run --error-format=short tests/run/hello.and
+
+  rust-bootstrap:
+    # The Rust stage0 path. Covers what the self-hosted compiler cannot:
+    # the v0.09 conformance fixtures, Rust-only determinism and
+    # panic-frame checks, and the optimized compile-speed criterion.
+    # The test job runs the full Cargo suite against stage3.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain
+        run: rustup show && cc --version
+      - name: Build stage0
+        run: cargo build
+      - name: Bootstrap the current compiler with Rust stage0
+        run: |
+          export ANDLANG_CACHE_DIR="$RUNNER_TEMP/rust-bootstrap-cache"
+          ./target/debug/andlang build --release compiler -o "$RUNNER_TEMP/stage1"
+          "$RUNNER_TEMP/stage1" check compiler
+      - name: Generated package mappings (stage0)
+        run: sh tests/package-dir.sh "$PWD/target/debug/andlang"
+      - name: Rust conformance fixtures at v0.09
+        shell: bash
+        run: |
+          ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact conformance
+      - name: Rust-specific checks (determinism, panic source frames)
+        shell: bash
+        run: |
+          ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact deterministic_c_output
+          ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact library_panic_source_frame
+      - name: Compile speed (the whole test suite in under 10 s, optimized compiler)
+        run: cargo test --release --test compile_speed -- --nocapture
+      - name: Hello world
+        run: ./target/debug/andlang run tests/run/hello.and

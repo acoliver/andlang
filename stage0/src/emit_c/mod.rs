@@ -33,8 +33,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-pub const RUNTIME_H: &str = include_str!("../../runtime/andlang_rt.h");
-pub const UNICODE_H: &str = include_str!("../../runtime/andlang_unicode.h");
+pub const RUNTIME_H: &str = include_str!("../../../runtime/andlang_rt.h");
+pub const UNICODE_H: &str = include_str!("../../../runtime/andlang_unicode.h");
 
 /// Turns an arbitrary name into a C identifier fragment.
 pub fn sanitize(name: &str) -> String {

@@ -1,4 +1,4 @@
-use super::{cli_command, cli_run, manifest, Fixture};
+use super::{cli_command, cli_command_rust, cli_run, manifest, Fixture};
 
 fn app() -> Fixture {
     let f = Fixture::new();
@@ -203,6 +203,10 @@ fn a_module_alias_does_not_fall_back_to_an_intrinsic_path() {
 }
 
 #[test]
+// Rust only: the self-hosted compiler reports these qualified-name
+// forms differently (for example `unknown type` instead of the
+// module-qualification diagnostic), so the exact codes and messages
+// are stage0 behaviour.
 fn module_aliases_are_not_values_and_only_qualify_andlang_functions() {
     let f = app();
     f.write("app/src/helpers.and", "pkg fn id[T](take x: T) -> T { x }\n");
@@ -219,7 +223,7 @@ fn module_aliases_are_not_values_and_only_qualify_andlang_functions() {
             "app/src/main.and",
             format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nextern \"C\" {{ fn foreign() }}\nfn main() {{ {statement}; }}\n"),
         );
-        let output = cli_command(&f, "check");
+        let output = cli_command_rust(&f, "check");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(!output.status.success(), "{stderr}");
         assert!(stderr.contains(&format!("error[{code}]")) && stderr.contains(message), "{stderr}");

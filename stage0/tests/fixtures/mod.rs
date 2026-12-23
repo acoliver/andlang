@@ -3,6 +3,8 @@
 //! harness (stage0) and the self-hosting tests (the self-hosted compiler).
 #![allow(dead_code)]
 
+pub mod compiler;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -444,10 +446,13 @@ pub fn check_output(out: &Output, h: &Headers) -> Result<(), String> {
     }
 }
 
-/// The self-hosted compiler built by stage0 with `--release`. The CI
-/// test step can supply one fresh executable for the entire invocation.
-/// Standalone suites still build their own copy with a distinct name.
+/// Parity tests always need a self-hosted side, even in explicit Rust mode.
+/// Only that mode may need to bootstrap a second compiler through stage0.
 pub fn build_stage1(name: &str) -> PathBuf {
+    let selected = compiler::selected();
+    if selected.self_hosted {
+        return selected.exe;
+    }
     if let Some(path) = std::env::var_os("ANDLANG_TEST_STAGE1") {
         let exe = PathBuf::from(path);
         assert!(exe.is_absolute() && exe.is_file(), "invalid ANDLANG_TEST_STAGE1: {}", exe.display());

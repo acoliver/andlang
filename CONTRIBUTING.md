@@ -12,13 +12,17 @@ for choosing a blocker and comparing results before the full checks.
 | | Rust `stage0/` | Self-hosted `compiler/` |
 |---|---|---|
 | Milestone it implements | v0.09 | v0.2 |
-| Standard library | `stage0/std/*.and`, embedded when stage0 is built | the same files, read from disk when it runs |
-| Runtime | `stage0/runtime/andlang_rt.h`, embedded | the same file, read from disk |
-| Finds them | always (they are in the binary) | `ANDLANG_STD_DIR` and `ANDLANG_RUNTIME_DIR`, else `stage0/std` and `stage0/runtime` under the current directory |
+| Standard library | root `std/*.and`, embedded when stage0 is built | the same files, read from disk when it runs |
+| Runtime | root `runtime/andlang_rt.h`, embedded | the same file, read from disk |
+| Finds them | always (they are in the binary) | `ANDLANG_STD_DIR` and `ANDLANG_RUNTIME_DIR`, else root `std` and `runtime` under the current directory |
 
-So after editing a library or runtime file, rebuild stage0 (`cargo
-build`) before testing with it, and run the self-hosted compiler from
-the repository root or with both variables set (#26).
+After editing a library or runtime file, rebuild stage0 (`cargo build`)
+before testing with it. The self-hosted compiler reads these directories
+from disk. Run it from the repository root or set both variables (#26).
+The checked-in C seed predates this relocation and still looks under
+`stage0/`; set both variables before its first invocation, and use
+`--error-format=short` with it. The
+[bootstrap guide](bootstrap/README.md) has the commands.
 
 Both compilers must accept the library and give the same result. The
 self-hosted compiler enforces rules stage0 does not: a move into a
@@ -49,15 +53,14 @@ adds the markers.
   the generator, not the files (`python3 tools/gen_prelude.py --check`).
 - **Operating system access** is an `extern "C"` declaration of an
   `and_rt_*` function in the module and its definition in
-  `stage0/runtime/andlang_rt.h`, for macOS and Linux. `std/fs.and` is
-  the pattern: the runtime returns the system's error code and the
-  module turns it into `io.Error`.
+  `runtime/andlang_rt.h`, for macOS and Linux. `std/fs.and` is the
+  pattern: the runtime returns the system's error code and the module
+  turns it into `io.Error`.
 - **The compiler uses the library.** `compiler/src` calls `std.fs`,
   `std.path`, `std.env` and `std.process`, so a renamed or reshaped item
   changes `compiler/` in the same commit.
 - **Size limits** (`cargo test --test size_limits`): a function in
-  `stage0/std` or `compiler/` is at most 60 lines, and a file at most
-  1000.
+  `std/` or `compiler/` is at most 60 lines, and a file at most 1000.
 
 ## Tests are fixtures
 
@@ -156,33 +159,48 @@ where the old one fails, before the old one is deleted.
 
 ## Before a pull request
 
-CI runs on every push and pull request: the compiler tests on macOS and
-Linux (`.github/workflows/stage0.yml`) and the documentation checks on
-Linux (`docs.yml`). From the repository root:
+CI runs the seed-first compiler checks on macOS and Linux
+(`.github/workflows/stage0.yml`), with Cargo as the test harness, and the
+documentation checks on Linux (`docs.yml`). From the repository root,
+use a private output directory for the self-hosted compiler:
 
 ```sh
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+./tools/bootstrap "$build_dir" --verify
+"$build_dir/andlang3" check compiler
+"$build_dir/andlang3" fmt --check compiler/src/*.and
+
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --test size_limits
-cargo build
-./target/debug/andlang check compiler            # stage0 accepts the compiler
-
-cargo build --release
-target/release/andlang build --release compiler -o /tmp/andc
-/tmp/andc check --error-format=short compiler    # the compiler accepts itself
-/tmp/andc fmt --check compiler/src/*.and         # required of compiler/src only
-
+export ANDLANG_TEST_STAGE1="$build_dir/andlang3"
+export ANDLANG_TEST_COMPILER="$build_dir/andlang3"
 cargo test
 cargo test --release --test compile_speed        # `cargo test` skips it
 python3 tools/check_doc_links.py
 python3 tools/gen_prelude.py --check
 ```
 
-A new fixture should give its expected output three ways:
-`./target/debug/andlang run F`, `/tmp/andc run --error-format=short F`
-and `/tmp/andc interp --error-format=short F` (or the refusal above).
-Set `ANDLANG_CACHE_DIR` when running fixtures by hand, or each run
-leaves an `.andlang-cache` directory beside the source.
+`tools/bootstrap OUTPUT_DIR [--verify]` builds `OUTPUT_DIR/andlang2`
+from the C seed and sets `ANDLANG_STD_DIR` and `ANDLANG_RUNTIME_DIR` to
+the root `std/` and `runtime/` before the first seed invocation, so no
+export is needed for the wrapper. With `--verify`, it also builds
+`OUTPUT_DIR/andlang3` and compares their emitted `stage2.c` and
+`stage3.c`. Export both `ANDLANG_TEST_STAGE1` and
+`ANDLANG_TEST_COMPILER` pointing at the verified `andlang3` before
+`cargo test`; `ANDLANG_TEST_COMPILER` takes precedence over
+`ANDLANG_TEST_STAGE1`. For Rust conformance only, set
+`ANDLANG_TEST_COMPILER=rust` (not an absolute Rust executable path).
+Manual `cc` and seed invocations need the variables and
+`--error-format=short` for the old seed. The pre-push hook runs the
+fast checks plus a seed-built compiler smoke check.
+
+A new fixture should give its expected output three ways: the Rust compiler,
+`"$build_dir/andlang3" run F`, and
+`"$build_dir/andlang3" interp F` (or the refusal described above). Set
+`ANDLANG_CACHE_DIR` when running fixtures by hand, or each run leaves an
+`.andlang-cache` directory beside the source.
 
 `compile_speed` compiles every fixture under `tests/` with an optimized
 stage0, in under 10 seconds (the best of up to three passes: one pass on
@@ -217,11 +235,13 @@ and let CI be the measurement.
 
 Two more things CI checks that are easy to miss:
 
-- The `bootstrap` job builds the compiler from `bootstrap/andlang.c`
-  with only a C compiler. That seed is an earlier build of the compiler
-  and reads today's `stage0/std`, so the library has to stay within
-  what the seed accepts. [`bootstrap/README.md`](bootstrap/README.md)
-  says when the file is regenerated.
+- The default bootstrap builds from `bootstrap/andlang.c` with only a C
+  compiler. That seed is an earlier build of the compiler and needs
+  `ANDLANG_STD_DIR` and `ANDLANG_RUNTIME_DIR` set to the root `std/` and
+  `runtime/` paths before its first invocation, with
+  `--error-format=short`. `tools/bootstrap` sets the variables itself.
+  The [`bootstrap guide`](bootstrap/README.md) covers the overrides
+  and seed regeneration.
 - `tools/install-hooks` installs the fast checks as a pre-push hook.
 
 `main` moves often, so rebase before asking for review. Commit subjects

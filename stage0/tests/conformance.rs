@@ -2,12 +2,30 @@
 //! `tests/maturity`, `tests/compile_fail` and `tests/check` at the
 //! repository root (format:
 //! docs/evals/conformance.md), plus determinism checks.
+//!
+//! By default it builds a self-hosted compiler once, with the checked-in
+//! C seed, and runs every fixture applicable at v0.2 against it.
+//! `ANDLANG_TEST_COMPILER` chooses the compiler instead: an absolute
+//! path to a self-hosted compiler, or `rust` for the Rust stage0
+//! binary at v0.09. An explicit value beats `ANDLANG_TEST_STAGE1`,
+//! which CI sets to a compiler it built for the invocation. An invalid
+//! value fails before any fixture runs. The default seed build runs
+//! `tools/bootstrap` on POSIX and pins `ANDLANG_STD_DIR` and
+//! `ANDLANG_RUNTIME_DIR` to this checkout's root `std/` and
+//! `runtime/`; fixture commands pin the same variables, so they do
+//! not inherit the caller's overrides. The Rust-only checks below
+//! stay pinned to the Rust binary under every selection.
+//!
+//! `cargo test --test conformance conformance`
+//! `ANDLANG_TEST_COMPILER=rust cargo test --test conformance conformance`
+//! `ANDLANG_TEST_COMPILER=<absolute-path> cargo test --test conformance conformance`
 
 mod common;
 mod fixtures;
 
 use common::spec_labels;
-use fixtures::{applies, check_diagnostics, check_run, collect, headers, rel};
+use fixtures::compiler::{command_for, selected, stage0, Selection};
+use fixtures::{applies, applies_at, check_diagnostics, check_run, collect, headers, rel};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,19 +33,13 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-fn andlang() -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_andlang"));
-    c.current_dir(repo_root());
-    c.env("ANDLANG_CACHE_DIR", cache_dir());
-    c
-}
-
-fn cache_dir() -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-cache")
+fn env_value<'a>(cmd: &'a Command, key: &str) -> Option<&'a std::ffi::OsStr> {
+    cmd.get_envs().find_map(|(k, v)| (k == key).then_some(v)).flatten()
 }
 
 #[test]
 fn conformance() {
+    let sel = selected();
     let root = repo_root();
     let mut tests: Vec<(PathBuf, &str)> = Vec::new();
     for kind in ["run", "maturity", "compile_fail", "check"] {
@@ -52,21 +64,28 @@ fn conformance() {
             failures.push(format!("FAIL {}: `{}` is not a label in docs/spec/full", rel(p), l));
             continue;
         }
-        if !applies(&h) {
+        if !applies_at(&h, sel.milestone) {
             not_due += 1;
             continue;
         }
         let result = match *kind {
-            "run" | "maturity" => check_run(andlang(), p, &h),
-            "compile_fail" => check_diagnostics(andlang(), p, &h, 1),
-            _ => check_diagnostics(andlang(), p, &h, 0),
+            "run" | "maturity" => check_run(command_for(&sel), p, &h),
+            "compile_fail" => check_diagnostics(command_for(&sel), p, &h, 1),
+            _ => check_diagnostics(command_for(&sel), p, &h, 0),
         };
         match result {
             Ok(()) => passed += 1,
             Err(e) => failures.push(format!("FAIL {}: {}", rel(p), e)),
         }
     }
-    eprintln!("conformance: {} passed, {} failed, {} not yet due", passed, failures.len(), not_due);
+    eprintln!(
+        "conformance: {} passed, {} failed, {} not yet due (milestone {}, compiler {})",
+        passed,
+        failures.len(),
+        not_due,
+        sel.milestone,
+        sel.exe.display()
+    );
     if !failures.is_empty() {
         panic!("\n{}\n", failures.join("\n"));
     }
@@ -88,7 +107,7 @@ fn library_panic_source_frame() {
             "panic: load failed: -7\n  at expect_err.and:9:15\n  in std/prelude.and:68:19\n",
         ),
     ] {
-        let out = andlang()
+        let out = stage0()
             .args(["run", &format!("tests/run/panic/{file}")])
             .env("ANDLANG_BACKTRACE", "1")
             .output()
@@ -109,7 +128,7 @@ fn deterministic_c_output() {
     // A library package has no program, so stage0 has no C to emit for it.
     run.retain(|p| !fixtures::library_package(p));
     for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies(&h))) {
-        let a = andlang().args(["emit-c", &rel(p)]).output().unwrap();
+        let a = stage0().args(["emit-c", &rel(p)]).output().unwrap();
         let b = Command::new(env!("CARGO_BIN_EXE_andlang"))
             .current_dir(p.parent().unwrap())
             .args(["emit-c", p.file_name().unwrap().to_str().unwrap()])
@@ -120,5 +139,108 @@ fn deterministic_c_output() {
         assert_eq!(a.stdout, b.stdout, "{}: C output differs between runs", rel(p));
         let text = String::from_utf8_lossy(&a.stdout);
         assert!(!text.contains(&*root.to_string_lossy()), "{}: C output contains an absolute path", rel(p));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fixtures::compiler::{resolve, Resolution};
+    use std::ffi::{OsStr, OsString};
+
+    fn ready(sel: Resolution) -> Selection {
+        match sel {
+            Resolution::Ready(sel) => sel,
+            Resolution::SeedBuild => panic!("expected a ready selection"),
+        }
+    }
+
+    fn assert_env(cmd: &Command, key: &str, want: &Path) {
+        assert_eq!(env_value(cmd, key), Some(OsStr::new(want.as_os_str())), "{key}");
+    }
+
+    fn valid_exe() -> PathBuf {
+        std::env::current_exe().unwrap()
+    }
+
+    #[test]
+    fn no_overrides_builds_from_seed() {
+        assert_eq!(resolve(None, None).unwrap(), Resolution::SeedBuild);
+    }
+
+    #[test]
+    fn rust_selection_uses_stage0_milestone_and_cache() {
+        let sel = ready(resolve(Some(OsString::from("rust")), None).unwrap());
+        assert_eq!(sel.milestone, fixtures::MILESTONE);
+        assert!(!sel.self_hosted);
+        assert_eq!(sel.exe, PathBuf::from(env!("CARGO_BIN_EXE_andlang")));
+
+        let cmd = command_for(&sel);
+        assert_eq!(cmd.get_program(), OsStr::new(env!("CARGO_BIN_EXE_andlang")));
+        assert_eq!(cmd.get_current_dir(), Some(repo_root().as_path()));
+        assert_eq!(env_value(&cmd, "ANDLANG_STD_DIR"), None);
+        assert_eq!(env_value(&cmd, "ANDLANG_RUNTIME_DIR"), None);
+    }
+
+    #[test]
+    fn explicit_compiler_uses_self_hosted_milestone_and_separate_cache() {
+        let exe = valid_exe();
+        assert_ne!(exe, PathBuf::from(env!("CARGO_BIN_EXE_andlang")));
+        let sel = ready(resolve(Some(exe.clone().into_os_string()), None).unwrap());
+        assert_eq!(sel.milestone, fixtures::SELF_HOSTED);
+        assert!(sel.self_hosted);
+        assert_eq!(sel.exe, exe);
+
+        let cmd = command_for(&sel);
+        let root = repo_root();
+        assert_eq!(cmd.get_program(), OsStr::new(exe.as_os_str()));
+        assert_eq!(cmd.get_current_dir(), Some(root.as_path()));
+        assert_env(&cmd, "ANDLANG_CACHE_DIR", &sel.cache);
+        assert_env(&cmd, "ANDLANG_STD_DIR", &root.join("std"));
+        assert_env(&cmd, "ANDLANG_RUNTIME_DIR", &root.join("runtime"));
+    }
+
+    #[test]
+    fn stage1_is_used_when_no_explicit_compiler() {
+        let exe = valid_exe();
+        let sel = ready(resolve(None, Some(exe.clone().into_os_string())).unwrap());
+        assert_eq!(sel.milestone, fixtures::SELF_HOSTED);
+        assert!(sel.self_hosted);
+        assert_eq!(sel.exe, exe);
+    }
+
+    #[test]
+    fn explicit_compiler_beats_stage1() {
+        let exe = valid_exe();
+        let other = PathBuf::from("/tmp/no-such-andlang");
+        assert!(resolve(Some(OsString::from("rust")), Some(other.clone().into_os_string())).is_ok());
+        let sel = ready(resolve(Some(exe.clone().into_os_string()), Some(other.into_os_string())).unwrap());
+        assert_eq!(sel.exe, exe);
+        assert_eq!(sel.milestone, fixtures::SELF_HOSTED);
+    }
+
+    #[test]
+    fn invalid_overrides_are_rejected() {
+        let missing = repo_root().join("no-such-andlang");
+        assert!(!missing.exists());
+        for bad in [OsStr::new("relative/andlang"), OsStr::new(""), missing.as_os_str()] {
+            assert!(resolve(Some(bad.to_os_string()), None).is_err(), "{bad:?}");
+            assert!(resolve(None, Some(bad.to_os_string())).is_err(), "{bad:?}");
+        }
+        assert!(resolve(Some(OsString::from("/")), None).is_err());
+        assert!(resolve(None, Some(OsString::from("rust"))).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_executable_file_is_rejected() {
+        use std::os::unix::fs::PermissionsExt;
+        // An existing checked-in file with no execute bit. Nothing is
+        // written or removed here, so a failed assertion cannot leave
+        // a file behind in the checkout.
+        let path = repo_root().join("README.md");
+        assert!(path.is_file());
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o111, 0);
+        assert!(resolve(Some(path.into_os_string()), None).is_err());
     }
 }

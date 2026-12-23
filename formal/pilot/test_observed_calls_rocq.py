@@ -90,8 +90,8 @@ def controls(scratch, andc, rocq):
     shutil.copyfile(pilot.PILOT / "observed_calls.py", work / "observed_calls.py")
     shutil.copytree(pilot.ROOT / "compiler", scratch / "compiler")
     env = dict(os.environ, ANDLANG_CACHE_DIR=str(scratch / "cache"))
-    env.setdefault("ANDLANG_STD_DIR", str(pilot.ROOT / "stage0/std"))
-    env.setdefault("ANDLANG_RUNTIME_DIR", str(pilot.ROOT / "stage0/runtime"))
+    env.setdefault("ANDLANG_STD_DIR", str(pilot.ROOT / "std"))
+    env.setdefault("ANDLANG_RUNTIME_DIR", str(pilot.ROOT / "runtime"))
     proc = subprocess.run([sys.executable, work / "observed_calls.py", andc, "--check"],
                           cwd=scratch, env=env, capture_output=True, text=True, check=False)
     pilot.require(proc.returncode == 1 and "stale: formal/pilot/observed/byte_is.false.json" in proc.stderr,
