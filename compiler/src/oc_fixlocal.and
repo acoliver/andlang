@@ -30,7 +30,7 @@ import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, owner, deliver, temp, FixedLocal}
 import self.oc_args.{Pend, pure, lent_place}
-import self.oc_fixed.{fixed_view, reads}
+import self.oc_fixed.{fixed_view, reads, note_origins}
 import self.oc_hand.{returns_scoped}
 
 /// Whether local `u` is a `var` or `const` of a scoped struct type whose
@@ -312,6 +312,9 @@ pub fn fixed_into(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], ta
     }
     const sh = fixed_shape(g, src, b.exprs.get(e).ty)?
     reads(g, src, b, mut cx, e)?
+    if dest is .Init(a) {
+        note_origins(g, src, b, mut cx, a, e)?
+    }
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(default_value(sh)))))
 }
 

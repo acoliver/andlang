@@ -151,7 +151,7 @@ pub struct Cx {
     /// index after it, and the expression it is (oc_view.release_dead).
     pub at: List[(Id[Block], usize, Id[Expr]?)]
     /// Fixed temporaries whose every view is of a known origin (oc_fixed).
-    pub text_temps: List[(usize, List[Origin])]
+    pub text_temps: List[(usize, List[(List[Field], Origin)])]
     /// Fixed temporaries holding a shared parameter's value: (temporary,
     /// parameter), oc_fixed.fixed_temp.
     pub param_temps: List[(usize, usize)]
