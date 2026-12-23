@@ -43,7 +43,7 @@ import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
-import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place, call_element}
+import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
@@ -51,7 +51,7 @@ import self.oc_mutref.{mut_place}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
-import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, owned_part}
+import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, sliced_call, scalar_literal, owned_part}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -72,6 +72,8 @@ pub struct Cx {
     /// descriptor and do not say what they stand for.
     pub foreign: List[bool]
     pub premises: List[(usize, Id[Expr], u32)]
+    /// The functions met so far that use a raw pointer (oc_emit.uses_raw).
+    pub raw: List[usize]
     pub stands: List[Descriptor]
     pub ops: List[Op]
     pub temps: List[Tree[()]]
@@ -475,25 +477,28 @@ pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
     release_to(mut cx, before)
 }
 
+/// A contract failure, a panic or an exit: the path ends.
+fn stop(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Panic(parts) => format_parts(g, src, b, mut cx, parts)?,
+        .Exit(code) => deliver(g, src, b, mut cx, code, Dest.Discard)?,
+        _ => if !(x.ty is .Never) || b.clause_check(e) is None {
+            return Err("oc: a contract failure without its terminal clause".to_string())
+        },
+    }
+    add(mut cx, Op.Stop)
+}
+
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
-    if x.kind is .ContractFail(..) {
-        // Terminal contract failure.
-        if !(x.ty is .Never) || b.clause_check(e) is None {
-            return Err("oc: a contract failure without its terminal clause".to_string())
-        }
-        return add(mut cx, Op.Stop)
+    if x.kind is .ContractFail(..) || x.kind is .Panic(_) || x.kind is .Exit(_) {
+        return stop(g, src, b, mut cx, e)
     }
-    if x.kind is .Panic(parts) {
-        format_parts(g, src, b, mut cx, parts)?
-        return add(mut cx, Op.Stop)
-    }
-    if x.kind is .Exit(code) {
-        deliver(g, src, b, mut cx, code, Dest.Discard)?
-        return add(mut cx, Op.Stop)
-    }
-    if dest is .Name(u) {
+    // A call that never returns gives the name nothing to view: it is
+    // built as any other such call, and its path ends below.
+    if dest is .Name(u) && !(x.ty is .Never && x.kind is .Call(_, _)) {
         return bind(g, src, b, mut cx, u, e)
     }
     if is_control(x.kind) {
@@ -726,6 +731,13 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         // Static text, owned by nothing: only a static `str` slot takes it.
         .Str(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
         .Array(es) => builtin(g, src, b, mut cx, "", taken(es[..]), x.ty),
+        // A scalar read through a raw pointer: the pointer is evaluated, and
+        // what it points to is not followed ([own.excl]).
+        .Deref(y) if b.exprs.get(y).ty is .Ptr(_) && (scalar(x.ty) || x.ty is .Ptr(_)) => {
+            var wrapped = List[CallArg].new()
+            wrapped.push(CallArg.Take(y))
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
         .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
         .Is(s, pat, false) if !binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) => scoped_is(g, src, b, mut cx, s, pat),
         .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
@@ -814,10 +826,8 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     builtin(g, src, b, mut cx, "", wrapped, ty)
 }
 
-/// Part `e` (fields and dereferences of a call returning a shared `ref`)
-/// of the view the call returns, reached through the call's loan, which
-/// stays held: the caller ends it. With the part's type.
-pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+/// The expression `e` is a part of, and the fields that lead to the part.
+fn part_path(b: Body, e: Id[Expr]) -> Result[(Id[Expr], List[u32]), String] {
     var fields = List[u32].new()
     var y = e
     var done = false
@@ -840,7 +850,20 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             },
         }
     }
+    Ok((y, take fields))
+}
+
+/// Part `e` (fields and dereferences of a call returning a shared `ref`)
+/// of the view the call returns, reached through the call's loan, which
+/// stays held: the caller ends it. With the part's type.
+pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+    const (y, fields) = part_path(b, e)?
     ref call = b.exprs.get(y)
+    if call.kind is .Index(base, i) {
+        if sliced_call(b, base) {
+            return element_part(g, src, b, mut cx, base, i, call.ty, fields[..])
+        }
+    }
     if !(call.kind is .Call(_, _)) {
         return owned_part(g, src, b, mut cx, y, fields[..])
     }
@@ -873,6 +896,22 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         path.clear()
     }
     Ok((held(h, take path), ty))
+}
+
+/// Part `fields` of element `i`, of type `elem`, of the slice call `base`
+/// returns. The call's loan is open while the index runs, which may read
+/// what the slice is of and may not change it. The slice is one leaf, so
+/// any part of an element is that leaf.
+fn element_part(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], i: Id[Expr], elem: Ty, fields: [u32]) -> Result[(Access, Ty), String] {
+    const h = open_view(g, src, b, mut cx, base)?
+    cx.leafy.push(h)
+    index(g, src, b, mut cx, i)?
+    var ty = elem
+    for f in fields {
+        var ignored = List[Field].new()
+        ty = project(g, ty, f, mut ignored)?
+    }
+    Ok((held(h, List.new()), ty))
 }
 
 /// A read of a place: an integer leaf is copied, a non-copy value moved.
