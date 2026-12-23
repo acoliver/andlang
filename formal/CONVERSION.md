@@ -6,6 +6,94 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Scoped tuple, text-array and pure-guard delta (2026-12-23)
+
+Upstream synchronized through `7108dd2be1c35cd005ceff9c1887da3c35cb0fc1`
+from `13416283b67e20cc91424f33af8a020f74463c83` (12 commits).
+The scoped-result last-use release, all-origin tuple matching,
+shared array/slice text iteration and calls, and pure computed-text
+guards change compiler ownership rules and generated graphs.
+The 0.x release/nightly workflows ([#271](https://github.com/acoliver/andlang/pull/271))
+and all upstream files are kept byte-for-byte. No new Rocq theorem
+source, audit file or solver input was introduced. The inventory
+(470 sources, 92 audit files), four port tests, pinned Lean input
+hashes and fresh seed-built native compiler self-check pass.
+
+[Delta runner](lean/transfer/scoped_tail_delta.py),
+[pin observations](lean/transfer/scoped_tail_pin_delta.json) and
+[updated pin ledger](lean/transfer/pin_evidence.tsv) compare the
+preceding and fresh native compiler:
+
+- 1,904 source/check/graph pins: 1,416 OK, 460 pending, 28 improved
+  relative to the upstream expectations, zero mismatches. 105 new
+  pins (41 Legal, 13 LegalPending, 51 illegal); 36 previously
+  inventoried pins changed, including the three same-source
+  LegalPending-to-Legal scoped tuple promotions. Five previously
+  non-accepting/refused graph exports are now accepting. The 36
+  changed rows have fresh graph hashes; earlier replay evidence is
+  retained only for identical graph bytes.
+- Among the 141 affected rows, 55 accepting, 49 rejecting graphs
+  and 37 explicit refusals. All 104 graphs are pending independent
+  Rocq/Lean kernel replay, including the previously mirrored
+  cases affected by this upstream delta. Refusals receive no proof
+  credit. The existing historical inventory is not filled in here.
+- Real Core interpreter: 56 new/promoted legal cases match source-derived
+  output; the intentionally overflowing pure guard traps as expected
+  (57 checks, no mismatches). No illegal case is executed. These
+  checks are not proofs of guard purity or numeric safety.
+- The complete [compiler census](lean/transfer/scoped_tail_compiler_census.json)
+  progresses from 4,216/4,221 validating functions to 4,238/4,238,
+  with closure 3,878 to 3,901, and five refusals to zero. The two
+  removed closed keys are source deletions (`oc_format:guarded`
+  replaced by `pure_guards`, and `oc_leaf:literal_texts` removed).
+  Foreign-premise count rises 334 to 337; `check_main:exec_command`,
+  `interp_main:interp_command` and `main:main` are now valid under
+  foreign premises, not closed proofs. The census is a compiler
+  observation, not kernel certification.
+- Read-only comparison of all 377 existing explicit MIR case
+  exports found no changed status, diagnostics or graph hash
+  ([evidence](lean/transfer/scoped_tail_mir_evidence.json)).
+  The preceding service/window delta was also checked on the new
+  native compiler: all eight source exports are identical and
+  all 14 native/interpreter runtime checks pass, with unchanged
+  specialization counts ([evidence](lean/transfer/scoped_tail_services_evidence.json)).
+  Existing proof obligations and compiler-3's topic corrections
+  remain untouched.
+
+**Pending for this delta:** independent replay of the 104 emitted
+graphs, 37 graphless cases, and the rule/lowering correspondence
+for all tuple origins, preserving loans over whole shared text
+arrays/slices and early release at the final reachable use.
+The pure-guard change still needs a correspondence proof covering
+effects, branch/loop exits and overflow (ordinary execution
+including the panic is only a finite observation). The new whole
+compiler census and changed foreign premises do not discharge
+those obligations. Lean/Lake, Rocq, Z3 and Cargo are unavailable;
+the Lean gate and focused replay were attempted and blocked.
+No holes, new axioms, solver proof credit or parity claim.
+Compiler-3's historical assignment and previous pending deltas
+remain separate.
+
+Reproduce from this synchronized source with the fresh and preceding
+native compilers (absolute paths, with the runtime/std environment
+configured as below). The prior pin ledger is from conversion
+`534277851fc1e13c613ac0874578c4bd31f6384c`.
+
+```sh
+git show 53427785:formal/lean/transfer/pin_evidence.tsv > /tmp/previous-pins.tsv
+ANDC=/absolute/path/to/andc python3 -B formal/lean/transfer/scoped_tail_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/previous-pins.tsv --ledger /tmp/pins.tsv --evidence /tmp/pin-delta.json
+ANDC=/absolute/path/to/andc python3 -B formal/lean/transfer/scoped_tail_delta.py --replay /tmp/pin-delta.json
+ANDC=/absolute/path/to/andc python3 -B formal/lean/transfer/scoped_tail_delta.py --before /absolute/path/to/prior/andc --mir-delta --evidence /tmp/mir-delta.json
+python3 -B tools/oc_census_sharded.py /absolute/path/to/andc compiler /tmp/census.tsv 3
+python3 -B formal/lean/transfer/scoped_tail_delta.py --census-before /tmp/previous-census.tsv --census-after /tmp/census.tsv --evidence /tmp/census-delta.json
+```
+
+Generate the previous census from the prior compiler and prior
+source tree, not from this changed compiler source. The focused
+replay entry point requires both kernels and the existing
+`ownership_pins.py` extraction/replay path. It does not replace
+upstream release checks.
+
 ### Service and checked-window baseline delta (2026-12-23)
 
 Upstream synchronized through `13416283b67e20cc91424f33af8a020f74463c83`

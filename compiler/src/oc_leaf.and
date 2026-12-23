@@ -314,30 +314,6 @@ fn element(b: Body, s: Id[Expr], k: usize) -> Id[Expr] {
     }
 }
 
-/// `const ops = ["+", "-"]`: an array of text literals, which has no
-/// storage of its own in the graph (og_types.text_array). Any other text
-/// array is refused, and so is any use but iterating it (oc_each).
-pub fn literal_texts(b: Body, u: u32, init: Id[Expr]?) -> Result[(), String] {
-    if !(b.locals[u as usize].kind is .Const) {
-        return Err("oc: a text array other than a `const` (not yet)".to_string())
-    }
-    const e = match init {
-        Some(e) => e,
-        None => return Err("oc: a text array without a value".to_string()),
-    }
-    ref x = b.exprs.get(e)
-    if x.kind is .Array(es) {
-        for y in es {
-            ref item = b.exprs.get(y)
-            if !(item.kind is .Str(_)) {
-                return Err("oc: a text array of other than literals (not yet)".to_string())
-            }
-        }
-        return Ok(())
-    }
-    Err("oc: a text array of other than literals (not yet)".to_string())
-}
-
 /// A text literal or a `str` parameter lent shared.
 fn fixed_text(b: Body, y: Id[Expr]) -> bool {
     ref x = b.exprs.get(y)

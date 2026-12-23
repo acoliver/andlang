@@ -1,0 +1,306 @@
+{
+  "upstream": "7108dd2be1c35cd005ceff9c1887da3c35cb0fc1",
+  "previous": "13416283b67e20cc91424f33af8a020f74463c83",
+  "before": {
+    "sha256": "e84960c98c9b69c7f7d200253d4f5a5a4675198be952cde6bb337c4cefda565b",
+    "summary": "oc-census: 4221 functions: valid 4216 (3878 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 5, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 334"
+  },
+  "after": {
+    "sha256": "54b929effb7f8a196cc7bf12b3ad5e8706656e785a52d4b1383b542abe26780a",
+    "summary": "oc-census: 4238 functions: valid 4238 (3901 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 337"
+  },
+  "removed": [
+    {
+      "key": "u0:check_main:exec_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:core_fn:Lower.lifted",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `([u32], Id[Expr], [(u32, bool)])`, which is scoped",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:Lower.next",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:lower_program",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:build_executable",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `[str; 4]`, which is scoped",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:build_units",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of `[str; 3]`, which is scoped",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:fnv1a",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a view used before it is bound",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_main:interp_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:main:main",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "a value of type `str`",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_format:guarded",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_leaf:literal_texts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "u0:check_main:exec_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:core_fn:Lower.lifted",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:Lower.next",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:lower_program",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:build_executable",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:build_units",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:driver:fnv1a",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:interp_main:interp_command",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:main:main",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:name_texts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:param_texts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_each:text_param",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:held_part",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:held_texts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:note_origins",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:one_root",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:part_origins",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:same_root",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_fixed:still_origin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_format:pure_guards",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:release_named",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:watched_origin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_released:released",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_released:text_name",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_released:use_released",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_released:view_source",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_statval:chosen_temp",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_view:param_name",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [
+    {
+      "key": "u0:oc_format:guarded",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_leaf:literal_texts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "evidence": "compiler_census_observation"
+}

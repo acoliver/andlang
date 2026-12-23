@@ -1,0 +1,85 @@
+name: Publish
+# Publishes what a successful Release run verified. A workflow_run
+# workflow always runs from the default branch, so the gate and the
+# publisher are reviewed code, never a pull request's. Publishing also
+# needs the repository variable ANDLANG_RELEASES_ENABLED to be `true`.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    concurrency: publish
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      # The same commit as in release.yml.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: acoliver/andlang-build
+          ref: cef914640110222564118302b2c5f424adeadfce
+          path: tools
+          persist-credentials: false
+      # Release runs on push only for v tags, so a push event's head branch
+      # is the tag.
+      - id: gate
+        env:
+          ENABLED: ${{ vars.ANDLANG_RELEASES_ENABLED }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -eo pipefail
+          if [[ $EVENT == push ]]; then export REF="refs/tags/$HEAD_BRANCH"; else export REF="refs/heads/$HEAD_BRANCH"; fi
+          bash tools/scripts/release/gate.sh | tee -a "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-plan-*
+          path: plans
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      # The plan is data from the release run: read, never sourced.
+      - if: steps.gate.outputs.publish == 'true'
+        id: plan
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          plans=(plans/*/plan.txt)
+          [[ ${#plans[@]} == 1 ]] || { echo "expected one plan, found ${#plans[@]}" >&2; exit 1; }
+          mv "${plans[0]}" plan.txt
+          get() { grep -m1 "^$1=" plan.txt | cut -d= -f2-; }
+          [[ $(get source) == "$HEAD_SHA" ]] || { echo "the plan is for another commit" >&2; exit 1; }
+          echo "artifact=verified-$(get name)-$(get id)" >> "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ steps.plan.outputs.artifact }}
+          path: bundle
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - if: steps.gate.outputs.publish == 'true'
+        name: Publish the verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          REF_NAME: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -eo pipefail
+          get() { grep -m1 "^$1=" plan.txt | cut -d= -f2-; }
+          # Only a nightly's plan has a creation time.
+          TAG=$(get tag); SOURCE=$(get source); PRE=$(get pre)
+          LANG_SHA=$(get lang); TOOLS_SHA=$(get tools)
+          name=$(get name); id=$(get id)
+          CREATED_AT=$(get created || true)
+          BASE="$name-$id"; TITLE="$name $id"
+          export TAG SOURCE PRE LANG_SHA TOOLS_SHA CREATED_AT BASE TITLE
+          bash tools/scripts/release/publish.sh

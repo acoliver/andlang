@@ -16,7 +16,7 @@
 // paths about to break or return. A `mut` loop lends the list `mut`
 // around the whole loop instead (`mut_elements`).
 
-import self.ir.{IterSrc, Block, Place, LocalKind, Expr}
+import self.ir.{IterSrc, Block, Place, LocalKind, Expr, CallArg}
 import self.core_place.{place_in}
 import self.ast.{ParamMode}
 import self.body.{Body}
@@ -30,8 +30,8 @@ import self.oc_flow.{label, contents, full_expression}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
-import self.oc_args.{viewed, text_slot}
-import self.oc_view.{names, touch, fixed, element_name, bind_view, end_view, shared_grant}
+import self.oc_args.{viewed, text_slot, arguments, Consumer}
+import self.oc_view.{names, touch, fixed, element_name, param_name, grant_name, granted, bind_view, end_view, shared_grant}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy}
 import self.oc_bind.{grant_shape}
@@ -59,7 +59,10 @@ pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
         },
         .Elems(p, false, _) => {
             if texts(g, b, p) {
-                return text_elements(g, src, b, mut cx, id, idx, v, body)
+                return text_elements(g, src, b, mut cx, id, idx, v, p, body)
+            }
+            if text_param(g, b, cx, p) is Some(n) {
+                return param_texts(g, src, b, mut cx, id, idx, v, n, body)
             }
             elements(g, src, b, mut cx, id, idx, v, p, body)
         },
@@ -108,9 +111,53 @@ fn lent_text(mut cx: Cx, take a: Access, mut holds: List[usize]) -> Result[Acces
     Ok(held(h, List.new()))
 }
 
-/// Whether `p` is a text array the MIR keeps (a `const` of literals,
-/// oc_leaf.literal_texts) or a static array of text: every element is
-/// static text.
+/// `const w = [a.as_str(), "x"]`, or the array a `for` iterates: a name
+/// for one view of every element that is not static text, each lent as a
+/// call's argument is. An array of static text views nothing. Any use but
+/// iterating it is refused (oc_build.place_access).
+pub fn name_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
+    if !(b.locals[u as usize].kind is .Const) {
+        return Err("oc: a text array other than a `const` (not yet)".to_string())
+    }
+    const e = match init {
+        Some(e) => e,
+        None => return Err("oc: a text array without a value".to_string()),
+    }
+    ref x = b.exprs.get(e)
+    var elems = List[CallArg].new()
+    match x.kind {
+        .Array(es) => {
+            for y in es {
+                elems.push(CallArg.Borrow(y))
+            }
+        },
+        _ => return Err("oc: a text array of other than its elements (not yet)".to_string()),
+    }
+    const before = cx.open.len()
+    const (args, ps) = arguments(g, src, b, mut cx, elems, false, Consumer.Builtin)?
+    if cx.open.len() != before {
+        return Err("oc: a text array whose elements are held (not yet)".to_string())
+    }
+    if args.is_empty() {
+        return Ok(())
+    }
+    var from = List[usize].new()
+    for k in 0..args.len() {
+        if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp {
+            return Err("oc: a text array that borrows a temporary (not yet)".to_string())
+        }
+        // The view must be of each element, so each must be one leaf.
+        if !(ps[k].1 is .Int(_)) {
+            return Err("oc: a text array element lent from other than text (not yet)".to_string())
+        }
+        from.push(k)
+    }
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.View(Mode.Shared, Tree.Int(()), Origins.Named(take from)), locals: List.new() })
+    bind_view(mut cx, u as usize, Rv.Call(Callee.Stand(k), args), true)
+}
+
+/// Whether `p` is a text array the MIR names (`name_texts`) or a static
+/// array of text, whose elements are static text.
 fn texts(g: Globals, b: Body, p: Place) -> bool {
     if !p.path.is_empty() {
         return false
@@ -124,15 +171,44 @@ fn texts(g: Globals, b: Body, p: Place) -> bool {
     }
 }
 
-/// `for v in texts`: each element is static text, so `v` names static
-/// text and the array is read through the function's literal slot.
-fn text_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, body: Id[Block]) -> Result[(), String] {
+/// `for v in texts`: `v` is a name for the array's view of its elements
+/// (`name_texts`). Without one each element is static text, read through
+/// the function's literal slot.
+fn text_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
     if idx is Some(_) {
         return Err("oc: an enumerated text array (not yet)".to_string())
+    }
+    if p.root is .Local(u) {
+        if granted(cx, u as usize) is Some(h) {
+            grant_name(mut cx, v as usize, h)
+            return iterate(g, src, b, mut cx, id, None, v, held(h, List.new()), Tree.Int(()), Binding.Text, body)
+        }
     }
     element_name(mut cx, v as usize)
     const t = text_slot(mut cx)
     iterate(g, src, b, mut cx, id, None, v, owner(t), Tree.Int(()), Binding.Text, body)
+}
+
+/// The parameter `p` is, if it is a whole slice of text lent shared.
+fn text_param(g: Globals, b: Body, cx: Cx, p: Place) -> usize? {
+    if p.path.is_empty() && p.root is .Local(u) {
+        const n = u as usize
+        if b.locals[n].ty is .Slice(s) && g.tables.slices[s as usize] is .Str && shared_grant(g, b, cx, n) {
+            return Some(n)
+        }
+    }
+    None
+}
+
+/// `for v in texts`, of shared slice parameter `n`: the caller keeps the
+/// slice and every text in it lent for the whole call, so `v` is a name
+/// for a part of the parameter and needs no loan of its own.
+fn param_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, n: usize, body: Id[Block]) -> Result[(), String] {
+    if idx is Some(_) {
+        return Err("oc: an enumerated text slice (not yet)".to_string())
+    }
+    param_name(mut cx, v as usize, n)
+    iterate(g, src, b, mut cx, id, None, v, Access.Via(n, List.new()), Tree.Int(()), Binding.Text, body)
 }
 
 enum Binding {

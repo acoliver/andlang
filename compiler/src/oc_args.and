@@ -32,7 +32,7 @@ import self.oc_elem.{collapsed}
 import self.oc_static.{static_read}
 import self.og_scoped.{str_scoped}
 import self.oc_fixlocal.{fixed_input, fixed_element}
-import self.oc_fixed.{fixed_lent, fixed_arg, held_variant}
+import self.oc_fixed.{fixed_lent, fixed_arg, held_variant, held_texts}
 import self.oc_lent.{lent_copy, viewable, exposed}
 
 /// An argument while later ones are evaluated: a loan or move still
@@ -793,6 +793,9 @@ fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result:
         return Ok(Some(fixed_arg(g, src, b, mut cx, e, mut ps)?))
     }
     if held_variant(g, src, b, mut cx, f, a, mut ps, mut pend)? is Some(p) {
+        return Ok(Some(p))
+    }
+    if held_texts(g, src, b, mut cx, f, a, mut ps, mut pend)? is Some(p) {
         return Ok(Some(p))
     }
     if formal.ty is .Struct(_) && str_scoped(g, src, formal.mode, formal.ty) {

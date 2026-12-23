@@ -1,0 +1,323 @@
+{
+  "upstream": "13416283b67e20cc91424f33af8a020f74463c83",
+  "previous": "64fafeb841b24253921552b57ca0f31c03547455",
+  "inputs": {
+    "formal/cases/services/README.md": "50b9c098b643d0942131d4ef922358f53097c79a00f7bd08356dfb48326aebec",
+    "formal/cases/services/providers.and": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
+    "formal/cases/services/window.and": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
+    "stage0/tests/formal_cases.rs": "3ee13b903e7ed5994ab50239d974739be00c9194719ec1d79e7d1523015efa6d"
+  },
+  "contracts": "none",
+  "runtime": [
+    {
+      "engine": "run",
+      "group": "edits",
+      "name": "base",
+      "source_sha256": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
+      "status": 0,
+      "stdout": "fee 3\nbefore 100\nat 97\nafter 97\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "run",
+      "group": "edits",
+      "name": "body",
+      "source_sha256": "2427e9c94f52fabd177b85f072303cc48bd2bb75c6a3566aa43b4fd50cb9bc0a",
+      "status": 0,
+      "stdout": "fee 4\nbefore 100\nat 96\nafter 96\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "run",
+      "group": "edits",
+      "name": "fixture",
+      "source_sha256": "404819d5797c71d9d808568b1b5d4dc882c126b0faf13583d8571d4f8fb510ec",
+      "status": 0,
+      "stdout": "fee 6\nbefore 100\nat 94\nafter 94\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "run",
+      "group": "edits",
+      "name": "reverted",
+      "source_sha256": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
+      "status": 0,
+      "stdout": "fee 3\nbefore 100\nat 97\nafter 97\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "run",
+      "group": "window",
+      "name": "base",
+      "source_sha256": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
+      "status": 0,
+      "stdout": "window ok\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "run",
+      "group": "window",
+      "name": "overflow",
+      "source_sha256": "a04cf98f161120b2b3d34f7fdae5a9288166ba9f2f877461d0d94f4f860f17be",
+      "status": 101,
+      "stdout": "",
+      "expected_panic": "attempt to add with overflow"
+    },
+    {
+      "engine": "run",
+      "group": "window",
+      "name": "endpoint",
+      "source_sha256": "fed7eb7a1fba1f32bbcb282de40315c0d9c137dafbd8ac7b16acc84449769cc6",
+      "status": 101,
+      "stdout": "",
+      "expected_panic": "index out of bounds"
+    },
+    {
+      "engine": "interp",
+      "group": "edits",
+      "name": "base",
+      "source_sha256": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
+      "status": 0,
+      "stdout": "fee 3\nbefore 100\nat 97\nafter 97\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "interp",
+      "group": "edits",
+      "name": "body",
+      "source_sha256": "2427e9c94f52fabd177b85f072303cc48bd2bb75c6a3566aa43b4fd50cb9bc0a",
+      "status": 0,
+      "stdout": "fee 4\nbefore 100\nat 96\nafter 96\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "interp",
+      "group": "edits",
+      "name": "fixture",
+      "source_sha256": "404819d5797c71d9d808568b1b5d4dc882c126b0faf13583d8571d4f8fb510ec",
+      "status": 0,
+      "stdout": "fee 6\nbefore 100\nat 94\nafter 94\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "interp",
+      "group": "edits",
+      "name": "reverted",
+      "source_sha256": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
+      "status": 0,
+      "stdout": "fee 3\nbefore 100\nat 97\nafter 97\nmissing true\nskipped 100\nindependent 101\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "interp",
+      "group": "window",
+      "name": "base",
+      "source_sha256": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
+      "status": 0,
+      "stdout": "window ok\n",
+      "expected_panic": null
+    },
+    {
+      "engine": "interp",
+      "group": "window",
+      "name": "overflow",
+      "source_sha256": "a04cf98f161120b2b3d34f7fdae5a9288166ba9f2f877461d0d94f4f860f17be",
+      "status": 101,
+      "stdout": "",
+      "expected_panic": "attempt to add with overflow"
+    },
+    {
+      "engine": "interp",
+      "group": "window",
+      "name": "endpoint",
+      "source_sha256": "fed7eb7a1fba1f32bbcb282de40315c0d9c137dafbd8ac7b16acc84449769cc6",
+      "status": 101,
+      "stdout": "",
+      "expected_panic": "index out of bounds"
+    }
+  ],
+  "specialization": [
+    {
+      "pairs": 1,
+      "fee_bodies": 1,
+      "debit_bodies": 1,
+      "c_bytes": 121462
+    },
+    {
+      "pairs": 2,
+      "fee_bodies": 2,
+      "debit_bodies": 2,
+      "c_bytes": 124761
+    },
+    {
+      "pairs": 4,
+      "fee_bodies": 2,
+      "debit_bodies": 4,
+      "c_bytes": 129266
+    }
+  ],
+  "exports": [
+    {
+      "name": "provider_base",
+      "source_sha256": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
+      "core": {
+        "status": 0,
+        "sha256": "3be38b25276b76a2d1c33e810bc79727ed0f66e863349bea09a9d5dbdb56c768",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 36)"
+      },
+      "oc": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+      },
+      "ownership_evidence": "no_graph"
+    },
+    {
+      "name": "provider_body",
+      "source_sha256": "2427e9c94f52fabd177b85f072303cc48bd2bb75c6a3566aa43b4fd50cb9bc0a",
+      "core": {
+        "status": 0,
+        "sha256": "a1dc5e855e73ed67a2139249109920fb764623d8e07d40046e2a4d116704ea5c",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 36)"
+      },
+      "oc": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+      },
+      "ownership_evidence": "no_graph"
+    },
+    {
+      "name": "provider_fixture",
+      "source_sha256": "404819d5797c71d9d808568b1b5d4dc882c126b0faf13583d8571d4f8fb510ec",
+      "core": {
+        "status": 0,
+        "sha256": "cae10fb3aa9067cfa6eee9b2b703b35e97d5956498b7f5fe357b9b29e27a8b99",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 36)"
+      },
+      "oc": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+      },
+      "ownership_evidence": "no_graph"
+    },
+    {
+      "name": "provider_one",
+      "source_sha256": "7dad4d92c8992683831b45781885917f215896ff00d02499bfd5fd4ebd4a801c",
+      "core": {
+        "status": 0,
+        "sha256": "5ebd769713f14ba65da46a3aca443c1caabd95894dd8f2b1ff997b3a2e537343",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 36)"
+      },
+      "oc": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+      },
+      "ownership_evidence": "no_graph"
+    },
+    {
+      "name": "provider_two",
+      "source_sha256": "e188cdcf16d3d64f0bf14ca297117850ef00e74b998f19def1b1f23209517245",
+      "core": {
+        "status": 0,
+        "sha256": "f07ed2becd738e029090e1cfcfd0efe92c0a08b5c577dcefd8223417d31c573a",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 36)"
+      },
+      "oc": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: oc: a generic definition (in function 0) (not yet)"
+      },
+      "ownership_evidence": "no_graph"
+    },
+    {
+      "name": "window_base",
+      "source_sha256": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
+      "core": {
+        "status": 0,
+        "sha256": "c317501e189bf821a28f642fdc05a5035a97cda28b324a946e8475963325ed22",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 0)"
+      },
+      "oc": {
+        "status": 0,
+        "sha256": "ecdff7de085dd72156173d759b4b814aa7e4b3505b41aa56916d07a3f32d643b",
+        "diagnostic": ""
+      },
+      "ownership_evidence": "pending_kernel"
+    },
+    {
+      "name": "window_overflow",
+      "source_sha256": "a04cf98f161120b2b3d34f7fdae5a9288166ba9f2f877461d0d94f4f860f17be",
+      "core": {
+        "status": 0,
+        "sha256": "32ef17e285fc35f1a53404aa5e09ac987987c88db4e767628540d6b88257f057",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 0)"
+      },
+      "oc": {
+        "status": 0,
+        "sha256": "26fa87135a1b073abf5101c941b41c1dc972918aedfd83463bc940404d187158",
+        "diagnostic": ""
+      },
+      "ownership_evidence": "pending_kernel"
+    },
+    {
+      "name": "window_endpoint",
+      "source_sha256": "fed7eb7a1fba1f32bbcb282de40315c0d9c137dafbd8ac7b16acc84449769cc6",
+      "core": {
+        "status": 0,
+        "sha256": "f6e025264940c6a06404fb99b156daba17e558b889ee251b4d934f32a0427b4c",
+        "diagnostic": ""
+      },
+      "og": {
+        "status": 3,
+        "sha256": null,
+        "diagnostic": "not yet ported: this kind of expression (ContractsOn) (in function 0)"
+      },
+      "oc": {
+        "status": 0,
+        "sha256": "25ba51a919482cd510f60891a887387bd2246934300da163777e02430a08ac68",
+        "diagnostic": ""
+      },
+      "ownership_evidence": "pending_kernel"
+    }
+  ],
+  "compared_prior_exports": true,
+  "kernel_replay": "not_run"
+}

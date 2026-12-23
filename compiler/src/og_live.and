@@ -22,10 +22,11 @@ pub fn is_name(b: Body, u: u32) -> bool {
 
 /// Whether liveness follows local `u`: a `str` name, a pattern binding,
 /// which may be a set of names (og_match), or a local holding a borrow,
-/// which may keep a watched local's loans (og_refs).
+/// which may keep a watched local's loans (og_refs). An array may be one
+/// of text, a name for a view of its elements (oc_each.name_texts).
 fn tracked(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
-    holder(b, u) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || l.ty is .Slice(_)
+    holder(b, u) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || l.ty is .Slice(_) || l.ty is .Array(_)
 }
 
 /// Whether a declared local may hold names: a `str`, a closure, or a
