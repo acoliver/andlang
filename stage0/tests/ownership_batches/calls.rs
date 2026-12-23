@@ -158,6 +158,17 @@ fn b72_pure_scalar_builtins() {
     ]);
 }
 
+/// Saturating arithmetic reads two copied integers and returns a third. An
+/// operand that changes or moves a viewed value is still caught.
+#[test]
+fn saturating_builtins() {
+    pins(&[
+        ("t_saturating_scalars", "fn f(line: String, start: usize, end: usize) -> usize {\n    const width = end.saturating_sub(start)\n    const room = line.len().saturating_sub(width)\n    room.saturating_add(1).saturating_mul(2)\n}\nfn main() { const s = \"abcdef\".to_string(); const n = f(s, 1, 3); println(\"{n} {s}\") }\n", Legal, "f"),
+        ("f_saturating_change_under_view", "fn clear(mut s: String) -> usize { s.clear(); 1 }\nfn see(s: str) -> usize { s.len() }\nfn f(mut s: String) -> usize {\n    const v = s.as_str()\n    const n = s.len().saturating_sub(clear(mut s))\n    see(v) + n\n}\nfn main() { var s = \"abc\".to_string(); const n = f(mut s); println(\"{n}\") }\n", Illegal, "f"),
+        ("f_saturating_operand_moved", "fn eat(take s: String) -> usize { s.len() }\nfn f(take s: String) -> usize {\n    const n = s.len().saturating_sub(eat(take s))\n    n + s.len()\n}\nfn main() { const n = f(\"abc\".to_string()); println(\"{n}\") }\n", Illegal, "f"),
+    ]);
+}
+
 /// A non-copy part of a call's owned result is moved out of its
 /// temporary (gate 3 S5f).
 #[test]

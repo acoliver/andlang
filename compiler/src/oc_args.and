@@ -62,6 +62,7 @@ pub fn known_builtin(name: str) -> bool {
         "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" | "ToAsciiLowercase" | "ToAsciiUppercase" => true,
         "Powi" | "Powf" => true,
         "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
+        "SaturatingAdd" | "SaturatingSub" | "SaturatingMul" => true,
         "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
         // The text of a copied number: an owned `String`, an integer leaf.
         "IntToString" | "FloatToString" => true,
