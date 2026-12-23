@@ -216,6 +216,9 @@ impl<'a> FnEmitter<'a> {
             },
             alias_binds: false,
             aliases: HashMap::new(),
+            // A closure lifted out of a handler is an ordinary C function,
+            // so its `return` is a C `return`.
+            interrupt: false,
         };
         child.closure_prelude(params, body, locals);
         let depth = child.push_scope();

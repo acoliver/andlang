@@ -415,6 +415,7 @@ fn main() {
     unsafe {
         std.x86.set_ds(0x1234)
         std.x86.set_es(0x5678)
+        const es = std.x86.get_es()
         std.x86.set_ss_sp(0x9ABC, 0xDEF0)
         const sp = std.x86.get_sp()
         if sp == 0 {
@@ -429,16 +430,59 @@ fn main() {
     assert!(out.contains("#define AND_DOS 1"), "the kernel must enable the DOS prelude block");
     assert!(out.contains("_asm mov ds, ax;"), "set_ds must load DS via inline asm");
     assert!(out.contains("_asm mov es, ax;"), "set_es must load ES via inline asm");
+    assert!(out.contains("and_es_tmp"), "get_es must stage ES through the prelude static");
     assert!(out.contains("_asm mov ss, ax;"), "set_ss_sp must load SS via inline asm");
     assert!(out.contains("_asm mov sp, ax;"), "set_ss_sp must load SP via inline asm");
     assert!(out.contains("and_sp_tmp"), "get_sp must stage SP through the prelude static");
 }
 
+/// `std.x86.get_ss()` reads the stack segment register the same way
+/// `get_ds` reads DS: wcc's assembler cannot move a segment register into a
+/// C local directly, so the value is staged through a file-scope static.
+#[test]
+fn get_ss_reads_ss_via_inline_asm() {
+    let dir = std::env::temp_dir().join("andlang-c89-getss");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("getss.and");
+    std::fs::write(
+        &src,
+        "@unchecked
+fn main() {
+    unsafe {
+        const ss = std.x86.get_ss()
+        if ss == 0 {
+        }
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+
+    assert!(out.contains("_asm mov ax, ss;"), "get_ss must load SS into AX via inline asm: {out}");
+    assert!(
+        out.contains("_asm mov word ptr [and_ss_tmp], ax;"),
+        "get_ss must stage SS through the prelude static: {out}"
+    );
+    assert!(out.contains("and_ss_tmp"), "get_ss must read back the prelude static: {out}");
+    // The read must be of SS, not DS or ES: the `mov ax, ss` line must
+    // immediately precede the staging store.
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines
+            .windows(2)
+            .any(|w| w[0].trim() == "_asm mov ax, ss;" && w[1].trim() == "_asm mov word ptr [and_ss_tmp], ax;"),
+        "get_ss must load SS and then stage it through and_ss_tmp: {out}"
+    );
+}
+
 /// `std.x86.set_vector` installs a handler whose C signature is
-/// `void (*)(void)` in OpenWatcom's `_dos_setvect`, but an andlang
-/// `@interrupt` handler takes a register frame by value. The emitter casts
-/// the handler to the C-ABI function-pointer type at the call site so the
-/// parameter types agree (wcc E1071 otherwise).
+/// `void (*)(void)`, but an andlang `@interrupt` handler takes a register
+/// frame by value. The emitter casts the handler to the C-ABI
+/// function-pointer type at the call site so the parameter types agree (wcc
+/// E1071 otherwise). The vector is written directly into the IVT by
+/// `and_x86_set_vector` rather than through DOS's `_dos_setvect`, which is a
+/// no-op on bare metal.
 #[test]
 fn set_vector_casts_handler_to_c_abi_function_pointer() {
     let dir = std::env::temp_dir().join("andlang-c89-setvector");
@@ -481,7 +525,7 @@ fn main() {
     .unwrap();
     let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
     assert!(
-        out.contains("(void)_dos_setvect(") && out.contains("(void (*)(void))"),
+        out.contains("and_x86_set_vector(") && out.contains("(void (*)(void))"),
         "set_vector must cast the handler to a C-ABI function pointer: {out}"
     );
 }
@@ -519,17 +563,31 @@ fn main() {
     )
     .unwrap();
     let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
-    // int86 is called with a private output frame, not the same pointer twice.
-    assert!(out.contains("int86("), "interrupt must lower to int86: {out}");
+    // int86x is called through the segment-preserving helper with a private
+    // output frame, not the same pointer twice.
+    assert!(out.contains("and_x86_interrupt("), "interrupt must lower to and_x86_interrupt: {out}");
     // The input and output frame arguments must differ: there is a separate
-    // `union REGS` output temp whose address is passed to int86.
+    // `union REGS` output temp whose address is passed to the helper.
     assert!(
         out.lines().any(|l| l.trim_start().starts_with("union REGS t") && l.trim_end().ends_with(";")),
         "interrupt must declare a private output frame: {out}"
     );
     assert!(
-        out.contains("&t") && out.contains("int86("),
-        "int86 must receive the address of the private output frame: {out}"
+        out.contains("&t") && out.contains("and_x86_interrupt("),
+        "and_x86_interrupt must receive the address of the private output frame: {out}"
+    );
+}
+
+#[test]
+fn kernel_dos_regs_matches_openwatcom_wordregs_size() {
+    let dir = std::env::temp_dir().join("andlang-c89-dos-regs-layout");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("regs.and");
+    std::fs::write(&src, "@unchecked\nfn main() {}\n").unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    assert!(
+        out.contains("unsigned int cflag;"),
+        "OpenWatcom WORDREGS includes a trailing cflag word: {out}"
     );
 }
 
@@ -617,6 +675,82 @@ fn main() {
         "the inline asm must not read a C cast expression directly: {out}"
     );
     assert!(out.contains("[bp+22]"), "the staged value must still be written to the saved-AX slot: {out}");
+}
+
+/// An explicit early `return` in an `@interrupt` handler returning `u16`
+/// must take the same path as the tail return: restore the program's
+/// SS:SP, stage the value through a local, and write it to the saved-AX
+/// slot at `[bp+22]`. A plain C `return` is discarded by Watcom's `iret`
+/// epilogue, so the early return must not emit one.
+#[test]
+fn interrupt_early_return_writes_ax_slot() {
+    let dir = std::env::temp_dir().join("andlang-c89-interrupt-early-return");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("isr_early.and");
+    std::fs::write(
+        &src,
+        "@repr(C)
+struct Frame {
+    gs: u16
+    fs: u16
+    es: u16
+    ds: u16
+    di: u16
+    si: u16
+    bp: u16
+    sp: u16
+    bx: u16
+    dx: u16
+    cx: u16
+    ax: u16
+    ip: u16
+    cs: u16
+    flags: u32
+}
+
+@interrupt @unchecked
+fn isr(r: Frame) -> u16 {
+    if r.ax == 0 {
+        return 0x42
+    }
+    r.bx
+}
+
+@unchecked
+fn main() {
+    unsafe {
+        std.x86.set_vector(0x60, isr)
+    }
+}
+",
+    )
+    .unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    // Returning across a stack switch would pop the wrong return address.
+    assert!(!out.contains("and_x86_restore_program_stack();"));
+    assert!(!out.contains("and_x86_set_kernel_stack();"));
+    assert_eq!(
+        out.matches("_asm mov word ptr [bp+22], ax;").count(),
+        2,
+        "early and tail returns must each write the saved-AX slot: {out}"
+    );
+    // The early return's value must be staged through a local before the
+    // inline asm reads it (0x42 renders as the decimal literal 66).
+    assert!(
+        out.lines().any(|l| l.contains("= ((uint16_t)66ULL);")),
+        "the early return must stage its value through a local: {out}"
+    );
+    // The early return must not hand its value to a C `return`: it exits
+    // with a bare `return;` after the saved-AX write instead.
+    assert!(
+        !out.lines().any(|l| l.contains("return ((uint16_t)")),
+        "an interrupt handler must not emit a C return carrying its value: {out}"
+    );
+    assert_eq!(
+        out.lines().filter(|l| l.trim() == "return;").count(),
+        1,
+        "the early return must exit with a bare return after the AX write: {out}"
+    );
 }
 
 /// The inline-assembly escape (`asm "..."`, [hw.asm]) emits the template's
@@ -714,4 +848,16 @@ fn main() {
         out.contains("static uint16_t and_far_ptr[2];"),
         "the prelude must stage the far pointer through a two-word array: {out}"
     );
+}
+#[test]
+fn segmented_copy_intrinsics_lower_to_ds_es_copy_helpers() {
+    let dir = std::env::temp_dir().join("andlang-c89-segmented-copy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("copy.and");
+    std::fs::write(&src, "@unchecked\nfn main() {\n    var bytes: [u8; 16] = [0; 16]\n    unsafe {\n        std.x86.far_copy_from_seg(0x1234, 0x0100, bytes.as_mut_ptr(), 16)\n        std.x86.far_copy_to_seg(0x1234, 0x0100, bytes.as_ptr(), 16)\n    }\n}\n").unwrap();
+    let out = cli(&["emit-c", "--kernel", src.to_str().unwrap()]);
+    assert!(out.contains("and_x86_far_copy_from_seg("), "from-segment intrinsic missing: {out}");
+    assert!(out.contains("and_x86_far_copy_to_seg("), "to-segment intrinsic missing: {out}");
+    assert!(out.contains("_asm rep movsb;"), "helpers must emit the byte-copy instruction: {out}");
+    assert!(out.contains("_asm push es;"), "helpers must preserve ES: {out}");
 }

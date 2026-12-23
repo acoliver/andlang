@@ -302,6 +302,36 @@ fn c_init(p: &Program, t: Ty, v: &Value) -> Option<String> {
     })
 }
 
+/// True when a compile-time value is the all-zero (default) value of its type.
+///
+/// A `static` whose initializer is entirely zero can be emitted without an
+/// initializer (`static T name;`), which the C compiler places in `.bss`
+/// instead of `.data`. For a 16-bit DOS target that is the difference between
+/// costing file bytes and costing none: a COM program is capped at 64 KB and
+/// every initialized byte counts against it, while `.bss` is zeroed at load by
+/// the runtime startup and occupies no file space. Only aggregates and integer
+/// /bool/float zero values qualify; a zero-length string or a non-zero element
+/// keeps its explicit initializer.
+pub fn is_all_zero(p: &Program, t: Ty, v: &Value) -> bool {
+    match (t, v) {
+        (Ty::Int(_), Value::Int(x)) => *x == 0,
+        (Ty::Float(_), Value::Float(x)) => *x == 0.0,
+        (Ty::Bool, Value::Bool(b)) => !*b,
+        (Ty::Array(a), Value::Agg(vals)) => {
+            let et = p.arrays[a as usize].0;
+            vals.iter().all(|x| is_all_zero(p, et, x))
+        }
+        (Ty::Struct(_) | Ty::Tuple(_), Value::Agg(vals)) => vals
+            .iter()
+            .enumerate()
+            .all(|(i, x)| is_all_zero(p, p.field_ty(t, i as u32), x)),
+        // Str/String/Ptr/Slice/Boxed/Fn and any other shape keep an explicit
+        // initializer: a zero-length string still needs its `{ ptr, len }`
+        // pair, and the rest are not zero-initialized buffers.
+        _ => false,
+    }
+}
+
 fn int_ty(t: Ty) -> IntTy {
     match t {
         Ty::Int(i) => i,
@@ -523,6 +553,11 @@ struct FnEmitter<'a> {
     /// matched place is, not that of a copy that ends with the function
     /// ([own.ref.return]).
     aliases: HashMap<LocalId, String>,
+    /// Whether the enclosing C function is an `@interrupt` handler: a
+    /// `return` in it must write the value to the saved-AX slot rather
+    /// than hand it to a C `return`, which the `iret` epilogue discards
+    /// (see [`Self::emit_interrupt_return`]).
+    interrupt: bool,
 }
 
 /// C functions lifted out of the program's functions ([abi.closure]).
@@ -548,6 +583,28 @@ impl<'a> FnEmitter<'a> {
     pub(super) fn temp(&mut self) -> String {
         self.tmp += 1;
         format!("t{}", self.tmp)
+    }
+
+    /// The exit of an `@interrupt` handler carrying a value: the value is
+    /// the AX register the interrupted program sees on `iret`. OpenWatcom's
+    /// handler epilogue restores every register from the saved frame after
+    /// the body runs, so a C `return` (or a write to the by-value frame
+    /// parameter) is overwritten before `iret`. The value is therefore
+    /// written straight into the frame's saved-AX slot: wcc's prologue
+    /// pushes a fixed register set before `mov bp, sp`, and the slot ends
+    /// up at a fixed `bp` offset (+22) regardless of the handler body, so
+    /// the inline write survives the epilogue. The value is staged through
+    /// a local first, because wcc's inline assembler takes a bare symbol
+    /// rather than a C cast expression. The handler owns any stack switch:
+    /// a C helper cannot return through a different stack. Both explicit
+    /// and tail returns use the original interrupt frame.
+    pub(super) fn emit_interrupt_return(&mut self, value: Option<&str>) {
+        // A valueless return preserves AX.
+        if let Some(c) = value {
+            let tmp = self.declare_temp(Ty::Int(IntTy::U16), c);
+            self.line(&format!("_asm mov ax, {};", tmp));
+            self.line("_asm mov word ptr [bp+22], ax;");
+        }
     }
 
     /// Declares a fresh temporary of type `ty` initialized with `init`, and

@@ -14,7 +14,7 @@
  *   - the 8086 instruction interface (`and_x86_*`), the language's bare-metal
  *     ABI: software interrupts with register state, port I/O, interrupt-vector
  *     install, and flag control. These compile to OpenWatcom's intrinsic
- *     primitives (`int86`, `inp`/`outp`, `_dos_setvect`, `_disable`/`_enable`)
+ *     primitives (`int86x`, `inp`/`outp`, `_dos_setvect`, `_disable`/`_enable`)
  *     on the DOS target and to `__asm__` elsewhere; the kernel's dispatch,
  *     disk geometry, file management and device drivers are written in andlang
  *     on top of them.
@@ -57,6 +57,13 @@ typedef signed short isize;
  * is its signed counterpart, used by pointer arithmetic. */
 typedef usize size_t;
 typedef isize ptrdiff_t;
+
+/* `NULL` for pointer comparisons and null-pointer casts. Defined here so the
+ * kernel prelude stays header-free; a hosted runtime's stddef.h is not
+ * available in the freestanding 8086 translation unit. */
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
 
 /* `AND_UNUSED` marks a definition the compiler may legitimately leave
  * unreferenced (a kernel calls only the primitives it needs). The hosted
@@ -191,7 +198,7 @@ AND_KERNEL_CHECKED(isize, isize, isize, 1, 0x8000)
  * general-purpose registers as words, in AX BX CX DX SI DI order. */
 #if defined(AND_DOS)
 /* One general-purpose register set, word-wise: the six 16-bit registers the
- * 8086 exposes to a software interrupt, in the order `int86` fills them. */
+ * 8086 exposes to a software interrupt, in the order `int86x` fills them. */
 typedef struct {
     uint16_t ax;
     uint16_t bx;
@@ -201,14 +208,10 @@ typedef struct {
     uint16_t di;
 } and_regs;
 
-/* OpenWatcom's register frame, laid out to match its own `union REGS`: the
- * six word registers, in the order `int86` fills them. `int86` reads the
- * input frame and writes the results into the output frame; the andlang
- * kernel passes an `and_regs` (or a `@repr(C)` struct with the same word
- * order) cast to this type. OpenWatcom's `union REGS` is exactly these six
- * words (its `x`/`w`/`h` members are aliases over the same 12 bytes), so the
- * frame must not grow a flags field: a wider struct makes the copy in and out
- * of the frame read and write past what `int86` expects. */
+/* OpenWatcom's 16-bit WORDREGS has six general-purpose words followed by
+ * the 16-bit carry-flag result. The int86 implementation copies this entire
+ * 14-byte union, even though callers normally consume only the first six
+ * words. Keep this layout in sync with <i86.h>. */
 typedef struct {
     uint16_t ax;
     uint16_t bx;
@@ -216,6 +219,7 @@ typedef struct {
     uint16_t dx;
     uint16_t si;
     uint16_t di;
+    uint16_t cflag;
 } and_regs_w;
 
 union REGS {
@@ -226,10 +230,19 @@ union REGS {
         uint16_t dx;
         uint16_t si;
         uint16_t di;
+        unsigned int cflag;
     } w;
 };
 
-extern int int86(int nr, const union REGS *in, union REGS *out);
+struct SREGS {
+    unsigned short es;
+    unsigned short cs;
+    unsigned short ss;
+    unsigned short ds;
+};
+
+extern int int86x(int nr, const union REGS *in, union REGS *out, struct SREGS *seg);
+extern void segread(struct SREGS *seg);
 extern unsigned inp(unsigned port);
 extern unsigned outp(unsigned port, unsigned value);
 extern unsigned inpw(unsigned port);
@@ -243,17 +256,117 @@ extern void _enable(void);
  * inline assembler writes a named symbol, which C then reads back. */
 static uint16_t and_sp_tmp;
 
-/* `std.x86.get_ds()` stages the data segment the same way. */
-static uint16_t and_ds_tmp;
+/* `std.x86.get_bp()` stages the base pointer through this static, the same
+ * way `get_sp` stages SP. Initialized so it lands in _DATA, not _BSS: the
+ * BSS size drives cstart's stack-top wrap, and a 2-byte _BSS growth here
+ * pushed the kernel's stack into a live static. */
+static uint16_t and_bp_tmp = 0;
 
-/* Interrupt-vector access for a kernel that replaces DOS. The interrupt
- * vector table lives at physical address 0; entry `nr` holds the far
- * pointer (offset, then segment) of handler `nr`. `and_x86_read_vector`
- * returns `(segment << 16) | offset`, reading the table through ES with the
- * segment registers it clobbers saved and restored. A kernel uses this to
- * save the vector it is about to replace. */
+static uint16_t and_ds_tmp;
+static uint16_t and_es_tmp;
+static uint16_t and_ss_tmp;
+static uint16_t and_x86_ss_tmp;
+static uint16_t and_x86_sp_tmp;
+static uint16_t and_x86_push_tmp;
+static uint16_t and_x86_input_es;
+static uint8_t and_x86_es_explicit;
+static uint16_t and_x86_restore_ds;
+static uint16_t and_x86_restore_es;
+
+/* The kernel's interrupt stack (SS:SP) and data segment, set by the kernel
+ * at boot. `and_x86_set_kernel_stack` switches to them when a handler runs
+ * with a program's stack (SS != DS). Initialized so the statics land in
+ * _DATA, not _BSS: the BSS size drives cstart's stack-top wrap. */
+static uint16_t and_x86_kernel_ss = 0;
+static uint16_t and_x86_kernel_sp = 0;
+static uint16_t and_x86_kernel_ds = 0;
+static uint16_t and_x86_saved_ss = 0;
+static uint16_t and_x86_saved_sp = 0;
+
+/* Watcom's segread()/int86x() write through pointer arguments using DS-relative
+ * addressing (mov [bx],ax). That is only correct when DS==SS, as in a normal
+ * Watcom DOS program whose stack lives inside DGROUP. The bare-metal kernel
+ * runs with SS==DS==DGROUP (the boot engine places the stack high inside the
+ * DGROUP segment, above all statics), so a stack-local SREGS/Regs is written
+ * through DS correctly. We still stage SREGS in a DGROUP static because
+ * int86x's trampoline stores the *interrupt's* DS/ES back into the SREGS
+ * struct on return, and a BIOS handler that leaves DS=0 (e.g. SeaBIOS int 10h
+ * teletype) would otherwise collapse the kernel's DGROUP base; the static plus
+ * the explicit DS/ES restore below keeps the base stable. */
+static struct SREGS and_seg_static;
+static union REGS  and_regs_static;
+/* Initialized so it lands in _DATA, not _BSS: an uninitialized
+ * static here lands at the top of _BSS, above the cstart BSS_end
+ * that sets the stack top, and the stack grows down through it,
+ * aliasing the output frame with the current call frame. */
+static union REGS  and_regs_out_static = { { 0 } };
+
+static int and_x86_interrupt(int nr, const union REGS *in, union REGS *out) {
+    int status;
+    uint16_t ds_before;
+    uint16_t es_before;
+    _asm mov ax, ds;
+    _asm mov and_ds_tmp, ax;
+    _asm mov ax, es;
+    _asm mov and_es_tmp, ax;
+    segread(&and_seg_static);
+    ds_before = and_ds_tmp;
+    es_before = and_es_tmp;
+    if (and_x86_es_explicit) {
+        and_seg_static.es = and_x86_input_es;
+    }
+    and_regs_static = *in;
+    status = int86x(nr, &and_regs_static, &and_regs_out_static, &and_seg_static);
+    *out = and_regs_out_static;
+    and_x86_input_es = es_before;
+    and_x86_restore_ds = ds_before;
+    and_x86_restore_es = es_before;
+    _asm mov ax, and_x86_restore_es;
+    _asm mov es, ax;
+    _asm mov ax, and_x86_restore_ds;
+    _asm mov ds, ax;
+    return status;
+}
+
 static uint16_t and_ivt_off;
 static uint16_t and_ivt_seg;
+/* Switch to the kernel's interrupt stack and data segment. An
+ * @interrupt handler entered with a program's SS != DS must switch
+ * before any near pointer struct is copied: the Watcom frame copy
+ * uses DS-defaulted movsw/rep movs, which is only correct when
+ * SS==DS, and the handler's own locals are addressed through SS:BP.
+ * The interrupted program's SS:SP is saved in file-scope statics
+ * first, and the kernel's SS:SP and DS are staged the same way, so
+ * no stack local is read through SS:BP after the switch. The
+ * caller restores the saved SS:SP before its epilogue's iret: the
+ * hardware frame (IP, CS, FLAGS) is still on the program's stack,
+ * so the epilogue's pops must run on that stack, not the kernel's. */
+static uint16_t and_x86_set_kernel_stack(void) {
+    _asm mov ax, ss;
+    _asm mov word ptr and_x86_saved_ss, ax;
+    _asm mov ax, sp;
+    _asm mov word ptr and_x86_saved_sp, ax;
+    _asm mov ax, and_x86_kernel_sp;
+    _asm mov sp, ax;
+    _asm mov ax, and_x86_kernel_ss;
+    _asm mov ss, ax;
+    _asm mov ax, and_x86_kernel_ds;
+    _asm mov ds, ax;
+    return and_x86_saved_sp;
+}
+
+/* Restore the interrupted program's SS:SP before an @interrupt
+ * handler's epilogue runs iret. The hardware frame sits on the
+ * program's stack, so the epilogue's pops must run there. The
+ * saved values are read from file-scope statics (DS-relative), so
+ * the switch is safe even after the handler's DS was moved. */
+static void and_x86_restore_program_stack(void) {
+    _asm mov ax, and_x86_saved_sp;
+    _asm mov sp, ax;
+    _asm mov ax, and_x86_saved_ss;
+    _asm mov ss, ax;
+}
+
 
 static uint32_t and_x86_read_vector(uint16_t nr) {
     _asm push es;
@@ -270,6 +383,34 @@ static uint32_t and_x86_read_vector(uint16_t nr) {
     _asm pop bx;
     _asm pop es;
     return ((uint32_t)and_ivt_seg << 16) | (uint32_t)and_ivt_off;
+}
+
+/* Install a handler by writing the IVT entry directly (ES:BX = nr*4). The
+ * bare-metal kernel has no DOS, so Watcom's `_dos_setvect` (which issues
+ * INT 21h AH=25h) silently does nothing: INT 21h falls through to the SeaBIOS
+ * default vector. The handler offset/segment are staged through file-scope
+ * statics because wcc's inline assembler takes a bare symbol, not a C cast
+ * expression; the caller stores the handler pointer into `and_ivt_handler`
+ * before calling. */
+static void (*and_ivt_handler)(void);
+static uint16_t and_ivt_nr;
+
+static void and_x86_set_vector(uint16_t nr, void (*handler)(void)) {
+    and_ivt_handler = handler;
+    and_ivt_nr = nr;
+    _asm push es;
+    _asm push bx;
+    _asm xor ax, ax;
+    _asm mov es, ax;
+    _asm mov bx, and_ivt_nr;
+    _asm shl bx, 1;
+    _asm shl bx, 1;
+    _asm mov ax, word ptr and_ivt_handler;
+    _asm mov word ptr es:[bx], ax;
+    _asm mov ax, cs;
+    _asm mov word ptr es:[bx+2], ax;
+    _asm pop bx;
+    _asm pop es;
 }
 
 /* Far control transfer for a kernel that installs its own interrupt vectors
@@ -295,6 +436,105 @@ static void and_x86_far_jump(uint16_t seg, uint16_t off) {
     and_far_ptr[0] = off;
     and_far_ptr[1] = seg;
     _asm jmp dword ptr [and_far_ptr];
+}
+
+/* Copy between DS and an explicit real-mode segment. `rep movsb` uses
+ * DS:SI -> ES:DI, and DS must keep pointing at kernel statics for every
+ * compiler-generated access, so the two directions need different handling.
+ * Callers must reject offset wrap. */
+/* Far -> near: the SOURCE must be DS:SI, so DS is temporarily loaded with the
+ * far segment and the kernel segment moves to ES (the destination side). All
+ * C parameters are read into registers BEFORE DS changes, because an _asm
+ * operand naming a C variable may resolve through whatever DS holds at that
+ * moment. DS is restored before returning so kernel statics stay reachable. */
+static void and_x86_far_copy_from_seg(uint16_t segment, uint16_t offset_value, uint8_t *dst, uint16_t len) {
+    uint16_t dst_off;
+    if (len == 0) return;
+    dst_off = (uint16_t)dst;
+    _asm push es;
+    _asm push ds;
+    _asm push si;
+    _asm push di;
+    _asm push cx;
+    _asm mov si, offset_value;
+    _asm mov di, dst_off;
+    _asm mov cx, len;
+    _asm mov ax, segment;
+    _asm push ax;
+    _asm mov ax, ds;
+    _asm mov es, ax;
+    _asm pop ax;
+    _asm mov ds, ax;
+    _asm cld;
+    _asm rep movsb;
+    _asm pop cx;
+    _asm pop di;
+    _asm pop si;
+    _asm pop ds;
+    _asm pop es;
+}
+
+static void and_x86_far_copy_to_seg(uint16_t segment, uint16_t offset_value, const uint8_t *src, uint16_t len) {
+    uint16_t src_off;
+    uint16_t dst_off;
+    if (len == 0) return;
+    src_off = (uint16_t)src;
+    dst_off = offset_value;
+    _asm push es;
+    _asm push si;
+    _asm push di;
+    _asm push cx;
+    _asm mov ax, segment;
+    _asm mov es, ax;
+    _asm mov si, src_off;
+    _asm mov di, dst_off;
+    _asm mov cx, len;
+    _asm cld;
+    _asm rep movsb;
+    _asm pop cx;
+    _asm pop di;
+    _asm pop si;
+    _asm pop es;
+}
+
+/* Probe one byte at ES=segment:DI=offset: read it, write its complement,
+ * re-read, and report whether the toggle stuck (1 = real RAM, 0 = ROM/mirror).
+ * The whole toggle happens inside this routine through ES, so the kernel's DS
+ * is never disturbed and there is no per-byte C-call overhead: this is the
+ * fast path the boot memory scan uses to walk thousands of segments. The
+ * original byte is restored before returning so the probe is side-effect free.
+ * The boolean result is staged through a file-scope static because wcc cannot
+ * move FLAGS into a C value directly. */
+static uint16_t and_probe_ok;
+static uint16_t and_probe_orig;
+static uint16_t and_probe_back;
+static uint16_t and_x86_mem_probe(uint16_t segment, uint16_t offset_value) {
+    uint16_t res;
+    _asm push es;
+    _asm push bx;
+    _asm push ax;
+    _asm push dx;
+    _asm mov ax, segment;
+    _asm mov es, ax;
+    _asm mov bx, offset_value;
+    _asm mov al, es:[bx];      /* al = orig */
+    _asm mov ah, al;
+    _asm not ah;               /* ah = ~orig */
+    _asm mov es:[bx], ah;      /* write complement */
+    _asm mov dl, es:[bx];      /* dl = read-back */
+    _asm not ah;               /* ah = orig */
+    _asm mov es:[bx], ah;      /* restore original */
+    _asm mov ah, 0;            /* zero-extend al -> ax = orig */
+    _asm mov word ptr and_probe_orig, ax;
+    _asm xor ah, ah;           /* zero-extend dl -> ax = read-back */
+    _asm mov word ptr and_probe_back, ax;
+    _asm pop dx;
+    _asm pop ax;
+    _asm pop bx;
+    _asm pop es;
+    /* toggle stuck iff read-back == complement of orig, i.e. orig != back */
+    if (and_probe_orig != and_probe_back) { res = 1; } else { res = 0; }
+    return res;
 }
 #endif /* AND_DOS */
 

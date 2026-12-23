@@ -484,9 +484,23 @@ impl<'a> FnEmitter<'a> {
                     None => Val::Unit,
                 };
                 self.unwind(None);
-                match v {
-                    Val::C(c) => self.line(&format!("return {};", c)),
-                    _ => self.line("return;"),
+                if self.interrupt {
+                    // An `@interrupt` handler's value reaches the
+                    // interrupted program through the saved-AX slot, not
+                    // a C `return`, which the `iret` epilogue discards.
+                    // The handler's fall-through exit (`fn_definition`)
+                    // uses the same path; a bare `return;` here only
+                    // skips the rest of the body.
+                    match v {
+                        Val::C(c) => self.emit_interrupt_return(Some(&c)),
+                        _ => self.emit_interrupt_return(None),
+                    }
+                    self.line("return;");
+                } else {
+                    match v {
+                        Val::C(c) => self.line(&format!("return {};", c)),
+                        _ => self.line("return;"),
+                    }
                 }
                 Val::Never
             }

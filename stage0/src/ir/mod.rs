@@ -507,17 +507,51 @@ pub enum Intrinsic {
     X86SetSsSp,
     /// `x86::get_sp()` — read the stack pointer.
     X86GetSp,
+    /// `x86::get_bp()` — read the base pointer. A loader needs this to read
+    /// the near return address at [bp+2] before it switches SS:SP to a
+    /// program's stack, so ABORT can far-return to the caller's continuation.
+    X86GetBp,
+    /// `x86::set_kernel_stack()` — switch to the kernel's own SS:SP and
+    /// restore DS to the kernel data segment, staging every value through
+    /// file-scope statics so no stack local is read through SS:BP after the
+    /// switch. An `@interrupt` handler that runs with the interrupted
+    /// program's SS != DS (the program's stack is not in DGROUP) needs this
+    /// before any near pointer struct is copied: the Watcom frame copy
+    /// uses DS-defaulted addressing, which is only correct when SS==DS.
+    X86SetKernelStack,
     /// `x86::get_ds()` — read the data segment register. A kernel needs this
     /// to point `ES` at the same segment as `DS` before a BIOS disk transfer,
     /// whose buffer address is `ES:BX`.
     X86GetDs,
+    /// `x86::get_es()` stages the extra segment register through the prelude.
+    X86GetEs,
+    /// `x86::get_ss()` — read the stack segment register, staged through the
+    /// prelude like `get_ds`/`get_es`.
+    X86GetSs,
     /// `x86::far_call(seg, off)` — a far call to the given segment:offset.
     /// A kernel uses it to dispatch through a vector table it read with
     /// `read_vector`.
     X86FarCall,
+    /// `x86::push_word(value)` — push a 16-bit word onto the current stack.
+    /// The COM loader uses it to lay down the 0 / PSP / 100h return frame
+    /// COMMAND.ASM's COMLOAD pushes before the far return into PSP:100h.
+    X86PushWord,
+    /// `x86::far_ret()` — a far return: pop IP:CS from the current stack and
+    /// transfer control there. COMLOAD enters a program this way: it pushes
+    /// 0, PSP, 100h and far-returns into PSP:100h.
+    X86FarRet,
+    /// Pop AX before returning through the far address beneath it.
+    X86PopAxFarRet,
     /// `x86::far_jump(seg, off)` — a far jump to the given segment:offset,
     /// transferring control without returning to the caller.
     X86FarJump,
+    /// Copy bytes between a near pointer and a real-mode far address.
+    X86FarCopyFromSeg,
+    X86FarCopyToSeg,
+    /// `x86::mem_probe(seg, off)` — toggle a byte at a real-mode far address
+    /// and report whether it inverted (1 = RAM, 0 = ROM/mirror). Fast path for
+    /// the boot memory scan: the whole toggle happens in the runtime helper.
+    X86MemProbe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

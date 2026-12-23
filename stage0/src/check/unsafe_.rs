@@ -474,8 +474,10 @@ impl FnChecker<'_, '_> {
             In::X86Inw => U16,
             In::X86GetVector => self.g.intern_ptr(Ty::Unit, true),
             In::X86ReadVector => U32,
-            In::X86GetSp => U16,
-            In::X86GetDs => U16,
+        In::X86GetSp | In::X86GetBp => U16,
+        In::X86GetDs | In::X86GetEs | In::X86GetSs => U16,
+        In::X86SetKernelStack => U16,
+            In::X86MemProbe => U8,
             _ => Ty::Unit,
         })
     }
@@ -546,9 +548,19 @@ fn unsafe_std_sig(path: &[&str]) -> Option<(In, Vec<P>, bool)> {
         ["std", "x86", "set_es"] => (In::X86SetEs, vec![P::Val(Some(U16))], true),
         ["std", "x86", "set_ss_sp"] => (In::X86SetSsSp, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
         ["std", "x86", "get_sp"] => (In::X86GetSp, vec![], true),
+        ["std", "x86", "get_bp"] => (In::X86GetBp, vec![], true),
+        ["std", "x86", "set_kernel_stack"] => (In::X86SetKernelStack, vec![], true),
         ["std", "x86", "get_ds"] => (In::X86GetDs, vec![], true),
+        ["std", "x86", "get_es"] => (In::X86GetEs, vec![], true),
+        ["std", "x86", "get_ss"] => (In::X86GetSs, vec![], true),
         ["std", "x86", "far_call"] => (In::X86FarCall, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
+        ["std", "x86", "push_word"] => (In::X86PushWord, vec![P::Val(Some(U16))], true),
+        ["std", "x86", "far_ret"] => (In::X86FarRet, vec![], true),
+        ["std", "x86", "pop_ax_far_ret"] => (In::X86PopAxFarRet, vec![], true),
         ["std", "x86", "far_jump"] => (In::X86FarJump, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
+        ["std", "x86", "far_copy_from_seg"] => (In::X86FarCopyFromSeg, vec![P::Val(Some(U16)), P::Val(Some(U16)), P::Ptr, P::Val(Some(U16))], true),
+        ["std", "x86", "far_copy_to_seg"] => (In::X86FarCopyToSeg, vec![P::Val(Some(U16)), P::Val(Some(U16)), P::Ptr, P::Val(Some(U16))], true),
+        ["std", "x86", "mem_probe"] => (In::X86MemProbe, vec![P::Val(Some(U16)), P::Val(Some(U16))], true),
         _ => return None,
     })
 }

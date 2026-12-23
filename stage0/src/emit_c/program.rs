@@ -293,12 +293,22 @@ pub fn emit(p: &Program, source_location: &SourceLocation<'_>, dos: bool, kernel
 
     emit_types(p, &mut head);
     for (i, st) in p.statics.iter().enumerate() {
-        if let (Some(ct), Some(init)) = (c_type(p, st.ty), c_init(p, st.ty, &st.value)) {
+        if let Some(ct) = c_type(p, st.ty) {
             // A `static mut` ([items.static]) is emitted without `const`: the
             // kernel writes its drive tables and current-drive index as the
             // system runs. A plain `static` stays a compile-time constant.
             let qual = if st.mut_ { "" } else { "const " };
-            let _ = writeln!(head, "static {qual}{} {} = {};", ct, static_c_name(p, i), init);
+            // An all-zero `static mut` is emitted without an initializer so the
+            // symbol lands in `.bss` instead of `.data`: on a 16-bit DOS target
+            // `.data` costs file bytes (which a 64 KB COM cannot spare) while
+            // `.bss` is zeroed at load by the runtime startup and costs none. A
+            // plain `const` keeps its initializer, since an uninitialized `const`
+            // would be indeterminate.
+            if st.mut_ && crate::emit_c::is_all_zero(p, st.ty, &st.value) {
+                let _ = writeln!(head, "static {qual}{} {};", ct, static_c_name(p, i));
+            } else if let Some(init) = c_init(p, st.ty, &st.value) {
+                let _ = writeln!(head, "static {qual}{} {} = {};", ct, static_c_name(p, i), init);
+            }
         }
     }
     head.push('\n');
@@ -426,6 +436,7 @@ fn fn_definition(
         ret_borrows: holds_ref(p, f.ret),
         alias_binds: false,
         aliases: HashMap::new(),
+        interrupt: f.interrupt,
     };
     // An unused parameter (`self` of a method that ignores it) is not
     // a C warning.
@@ -472,20 +483,7 @@ fn fn_definition(
     }
     if let Val::C(c) = v {
         if f.interrupt {
-            // An `@interrupt` handler's return value is the AX register the
-            // interrupted program sees on `iret`. OpenWatcom's handler
-            // epilogue restores every register from the saved frame after the
-            // body runs, so a C `return` (or a write to the by-value frame
-            // parameter) is overwritten before `iret`. The value is therefore
-            // written straight into the frame's saved-AX slot: wcc's prologue
-            // pushes a fixed register set before `mov bp, sp`, and the slot
-            // ends up at a fixed `bp` offset (+22) regardless of the handler
-            // body, so the inline write survives the epilogue. The value is
-            // staged through a local first, because wcc's inline assembler
-            // takes a bare symbol rather than a C cast expression.
-            let tmp = fe.declare_temp(Ty::Int(IntTy::U16), &c);
-            fe.line(&format!("_asm mov ax, {};", tmp));
-            fe.line("_asm mov word ptr [bp+22], ax;");
+            fe.emit_interrupt_return(Some(&c));
         } else {
             fe.line(&format!("return {};", c));
         }
