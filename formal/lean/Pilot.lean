@@ -20,3 +20,15 @@ import Pilot.Handoff
 import Pilot.HandoffRuns
 
 import Pilot.Watch
+import Pilot.BackfillCore0
+import Pilot.BackfillAdequacy
+import Pilot.BackfillDetermination
+import Pilot.BackfillCore1
+import Pilot.BackfillCore1Typing
+import Pilot.BackfillCore1Soundness
+import Pilot.BackfillCore1Examples
+import Pilot.BackfillCore2
+import Pilot.BackfillCore2Typing
+import Pilot.BackfillCore2Soundness
+import Pilot.BackfillCore2Examples
+import Pilot.BackfillStatements

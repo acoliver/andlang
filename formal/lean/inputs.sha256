@@ -56,3 +56,12 @@ b8bad13106bf21615981330ac13ee728da4f1990bfed6f2c304cd3889cba93e3  ../theories/Gr
 78798dbe70bf4191a25445ad9eac65a03e44683a9fd3b264a2f89905c325d040  ../theories/GraphSelect.v
 7470e1196ccf96d99228e376679b50ce02d01443131b41b294c0a69fe61d4f2b  ../theories/GraphWatch.v
 6d0006f4114fd3e90c4cfddf9972f8bfdef54eea3d5d3ff10ad318945c36a313  ../theories/GraphWatchAssumptions.v
+69d513df0932d81f225740f7aa3b26c86364ef0ecb348d7ae4e45609a476c68f  ../theories/Core1Typing.v
+1d3e6fca68694af509bc32ee589cbd591e6950bea6d39822836647f18da1d7a7  ../theories/Core1Soundness.v
+14d69fea7bf7f5498b478a19e9299cc1a03bebe1b1d6fd5eae01f1b6c86124e6  ../theories/Core1Examples.v
+66e968f285b0c32581e3d482df70f1aa73efe347138de0daefd95bf3681b1768  ../theories/Core1Assumptions.v
+5f88b8ab2bd5f5486e0c160ca6d3b8af2245c74b76b3713e34f5ae17552f24ad  ../theories/Core2.v
+0024145b06e410c7d999a98f1ec897ca40e15f4af1a84d46aa11c738d606f9ca  ../theories/Core2Typing.v
+d3c0474794ba51a16853c0c7ea21235d5f711d664c35a4ea22cf53d7b8721db3  ../theories/Core2Soundness.v
+9a0212857487e2b6df7f33502abdb288ed5055159db63b1912361dc1db89ec42  ../theories/Core2Examples.v
+2b052ec72d05f3c9a298bf8442a83962c100420d70149a71f2228d9d6de8b121  ../theories/Core2Assumptions.v
