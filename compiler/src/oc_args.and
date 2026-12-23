@@ -350,7 +350,7 @@ fn referent(g: Globals, t: Ty) -> Ty {
 }
 
 /// Whether `e` is a call returning a shared `ref` of a non-copy value, or
-/// a non-copy part of what one returns.
+/// a part of what one returns, or of an element of the slice one returns.
 pub fn through_call(b: Body, e: Id[Expr]) -> bool {
     var y = e
     loop {
@@ -359,10 +359,17 @@ pub fn through_call(b: Body, e: Id[Expr]) -> bool {
             .Field(base, _) | .Deref(base) => {
                 y = base
             },
+            .Index(base, _) => return sliced_call(b, base),
             .Call(_, _) => return x.ty is .Ref(_),
             _ => return false,
         }
     }
+}
+
+/// Whether `e` is a call returning a slice.
+pub fn sliced_call(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    x.kind is .Call(_, _) && x.ty is .Slice(_)
 }
 
 /// Whether `y` is a place reached through an element that is lent, not

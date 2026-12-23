@@ -43,7 +43,7 @@ import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
-import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place, call_element}
+import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_place, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
@@ -51,7 +51,7 @@ import self.oc_mutref.{mut_place}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
-import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, scalar_literal, owned_part}
+import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, sliced_call, scalar_literal, owned_part}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -843,6 +843,11 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         }
     }
     ref call = b.exprs.get(y)
+    if call.kind is .Index(base, i) {
+        if sliced_call(b, base) {
+            return element_part(g, src, b, mut cx, base, i, call.ty, fields[..])
+        }
+    }
     if !(call.kind is .Call(_, _)) {
         return owned_part(g, src, b, mut cx, y, fields[..])
     }
@@ -875,6 +880,22 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         path.clear()
     }
     Ok((held(h, take path), ty))
+}
+
+/// Part `fields` of element `i`, of type `elem`, of the slice call `base`
+/// returns. The call's loan is open while the index runs, which may read
+/// what the slice is of and may not change it. The slice is one leaf, so
+/// any part of an element is that leaf.
+fn element_part(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], i: Id[Expr], elem: Ty, fields: [u32]) -> Result[(Access, Ty), String] {
+    const h = open_view(g, src, b, mut cx, base)?
+    cx.leafy.push(h)
+    index(g, src, b, mut cx, i)?
+    var ty = elem
+    for f in fields {
+        var ignored = List[Field].new()
+        ty = project(g, ty, f, mut ignored)?
+    }
+    Ok((held(h, List.new()), ty))
 }
 
 /// A read of a place: an integer leaf is copied, a non-copy value moved.
