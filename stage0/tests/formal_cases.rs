@@ -96,3 +96,78 @@ fn refinement_transfers_agree() {
         assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), "refinements ok\n");
     }
 }
+
+mod services {
+    use super::{fixtures, self_hosted, stage0};
+    use std::path::Path;
+    use std::process::Command;
+
+    const PROVIDERS: &str = include_str!("../../formal/cases/services/providers.and");
+    const WINDOW: &str = include_str!("../../formal/cases/services/window.and");
+    const BASE: &str = "fee 3\nbefore 100\nat 97\nafter 97\nmissing true\nskipped 100\nindependent 101\n";
+
+    // Reuse the path and executable cache across edits. Never edit the checkout.
+    fn evaluate(compiler: &Path, engine: &str, case: &str, src: &str, failure: Option<&str>) -> String {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("service-cases").join(case);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.and");
+        std::fs::write(&file, src).unwrap();
+        let out = Command::new(compiler)
+            .args([engine, "--error-format=short", "--contracts=none"])
+            .arg(&file)
+            .env("ANDLANG_CACHE_DIR", dir.join("cache"))
+            .current_dir(fixtures::root())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        let expected = if failure.is_some() { 101 } else { 0 };
+        assert_eq!(out.status.code(), Some(expected), "{case} {engine}: {err}");
+        if let Some(reason) = failure {
+            assert!(err.contains(reason), "{case} {engine}: {err}");
+        }
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn provider_edits_reach_only_the_expected_answers() {
+        let body = PROVIDERS.replace("Some(amount + 1)", "Some(amount + 2)");
+        let fixture = PROVIDERS.replace("Memory { fee: 2 }", "Memory { fee: 5 }");
+        let changed = "fee 4\nbefore 100\nat 96\nafter 96\nmissing true\nskipped 100\nindependent 101\n";
+        let shifted = "fee 6\nbefore 100\nat 94\nafter 94\nmissing true\nskipped 100\nindependent 101\n";
+        for (compiler, engine) in [(stage0(), "run"), (self_hosted(), "run"), (self_hosted(), "interp")] {
+            for (src, expected) in
+                [(PROVIDERS, BASE), (&body, changed), (&fixture, shifted), (PROVIDERS, BASE)]
+            {
+                assert_eq!(evaluate(compiler, engine, "edits", src, None), expected, "{engine}");
+            }
+        }
+    }
+
+    #[test]
+    fn disabling_contracts_preserves_window_checks() {
+        let overflow = WINDOW.replace("usize.MAX - 1", "usize.MAX");
+        let endpoint = WINDOW.replace("element(data[..], 1)", "element(data[..], 2)");
+        for (compiler, engine) in [(stage0(), "run"), (self_hosted(), "run"), (self_hosted(), "interp")] {
+            let run = |src: &str, reason| evaluate(compiler, engine, "window", src, reason);
+            assert_eq!(run(WINDOW, None), "window ok\n");
+            assert_eq!(run(&overflow, Some("attempt to add with overflow")), "");
+            assert_eq!(run(&endpoint, Some("index out of bounds")), "");
+        }
+    }
+
+    #[test]
+    fn measure_provider_specialization() {
+        // Exercise one, two and four concrete pairs while keeping all call sites.
+        let two = PROVIDERS.replace("Offset { tick: 9 }", "Fixed { tick: 10 }");
+        let one = two.replace("Empty { fee: 2 }", "Memory { fee: 2 }");
+        for (pairs, src) in [(1, one.as_str()), (2, two.as_str()), (4, PROVIDERS)] {
+            let code = evaluate(self_hosted(), "emit-c", "sizes", src, None);
+            let count = |name: &str| code.lines().filter(|s| s.contains(name) && s.ends_with(" {")).count();
+            let fees = count("fee_for_g");
+            let debits = count("debit_g");
+            eprintln!("{pairs} pairs, {fees} fee_for bodies, {debits} debit bodies, {} C bytes", code.len());
+            assert!((1..=pairs.min(2)).contains(&fees));
+            assert!((1..=pairs).contains(&debits));
+        }
+    }
+}
