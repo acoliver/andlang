@@ -28,7 +28,8 @@ pub fn parse_u32(s: str) -> Result[u32, ParseError] {
 - Functions that can fail return `Result[T, E]` or `T?`.
 - Ignoring a `Result` value is a warning (W1001); write `const _ = f()` to
   discard it deliberately.
-- `?` propagates errors, converting with `From` ([expr.try]).
+- `?` propagates errors, converting with `From` when the error types
+  differ ([expr.try]).
 - Error types should implement `Display`. `std.error.Error` is the trait for
   error types with an optional source chain ([full]).
 

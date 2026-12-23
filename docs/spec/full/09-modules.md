@@ -97,6 +97,14 @@ libraries = ["sqlite3"]
   entry is a bare key and a value: a string, a bare word such as `2` or
   `true`, or an array or inline table of such values. A manifest with a
   `[workspace]` table still needs its `[package]` table to be compiled.
+- **`[verify]`** (proposed with §19.10, inactive). A manifest may have one
+  `[verify]` table. Its only key is `laws`, an array of distinct module
+  names under `src/` as in [mod.file], empty by default. Paths, file
+  extensions and wildcards are not allowed. Only the verification driver
+  reads the list. It adds those modules and their imports to the files it
+  checks. A malformed list or a missing module is an error there. Once the
+  table is active, an ordinary build ignores it and gains no modules from
+  it. Until then the compiler rejects the table (E0203).
 - A byte order mark at the start of `andlang.toml` is ignored, as at the
   start of a source file ([lex.source]).
 - **[full]** git dependencies are pinned by revision and content hash.

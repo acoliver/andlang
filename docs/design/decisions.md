@@ -646,6 +646,7 @@ CompCert backend nor the command below is a release requirement.
   - Evidence: proved only by Rocq replay; refuted or weak only by a
     witness that `andlang interp` (or the Rocq model, for proof-only
     clauses) has run. An unreplayed solver answer is a candidate.
+    The amendment for #267 below adds three cases.
   - Outcomes, clause and site identities, and duties are part of the
     executable core. A duty is a must-settle value the ownership checker
     enforces on every exit.
@@ -662,6 +663,33 @@ CompCert backend nor the command below is a release requirement.
   one misunderstanding, and they will agree. Evidence is worth having
   when the question was fixed before the answer, when a pass says what
   it covered, and when nothing is believed because a tool said so.
+- **Amendment for application verification**
+  ([#267](https://github.com/acoliver/andlang/issues/267)), approved by the
+  compiler lead on 2026-12-23
+  ([review](https://github.com/acoliver/andlang/pull/269#issuecomment-7987483192))
+  and effective when [#269](https://github.com/acoliver/andlang/pull/269)
+  merges. Two different permitted results show that a contract is
+  ambiguous. They cannot show that its only permitted result is wrong, or
+  that it permits none. Three kinds of evidence are added, each for one
+  judgment:
+  - A requirement's law for one postcondition is weak when one permitted
+    result at a required, admitted entry satisfies the requirement's
+    earlier postconditions and falsifies that one.
+  - A clause in a public contract or requirement is refuted as undefined
+    by a replayed trap at the point where it is evaluated. A precondition
+    runs at entry, after the earlier preconditions held. An `old` operand
+    is captured at entry, and no postcondition guards it. The rest of a
+    postcondition runs on a possible result, even one that no body
+    returned, after the earlier postconditions held. A requirement's
+    postcondition runs only on results the public contract permits.
+  - The feasibility of a public contract is refuted by an admitted entry
+    that has been run and a Rocq proof that every possible result there
+    makes some postcondition false. This judges the postconditions
+    together, not any one of them. An undefined clause does not count as
+    false.
+
+  None of these says that a body is wrong. The Gate 4 pilot (D030) keeps
+  its rules.
 
 ## D029. Smaller decisions of 2026-12-08
 
