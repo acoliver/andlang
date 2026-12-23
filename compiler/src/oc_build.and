@@ -26,7 +26,7 @@ import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, P
 import self.og_types.{shape, stored_access, ref_lead, field_path, index_path, variant_path, project, text_array, fixed_shape, scoped_kind, fixed_const, named_kind}
 import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
-import self.oc_leaf.{read_through, copied_test, split_tuple, literal_texts, held_leaf, leafy, leaf_view, viewing, taken, rebound}
+import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
@@ -48,6 +48,7 @@ import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
 import self.oc_mutref.{mut_place}
+import self.oc_each.{name_texts}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
@@ -290,7 +291,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             cx.depths[u as usize] = cx.scopes.len()
             const t = b.locals[u as usize].ty
             if text_array(g, t) {
-                return literal_texts(b, u, init)
+                return name_texts(g, src, b, mut cx, u, init)
             } else if t is .Str || t is .Slice(_) {
                 if !is_name(b, u) {
                     return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
