@@ -102,6 +102,10 @@ replay and lowering checks. Test stale child rejection and parent reuse.
 
 ## v0.4: LLVM backend for development and release
 
+**Proposed in #213.** Measure [bounds and overflow checks in the lexer](../design/lexer-checks.md)
+at the LLVM handoff. Keep entry traps and demonstrate loop check removal
+only with adequate evidence. Report optimized machine code separately.
+
 > **Proposed for 0.9** · [Sparquic #144](sparquic-runtime.md). Use the first LLVM target to demonstrate an Andlang-only application dependency graph.
 
 - LLVM IR generated directly through the LLVM C API (D022), emitting

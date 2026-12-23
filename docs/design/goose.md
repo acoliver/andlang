@@ -119,6 +119,7 @@ implemented. Start with reporting before accepting annotations.
 | Candidate | What the request would guarantee | What defeats it |
 |---|---|---|
 | `@checkfree(bounds)` | No residual element or slice bounds check in the requested emitted scope for this profile | One surviving site, unknown callee or unchecked implementation substituted to hide the check |
+| `@checkfree(overflow)` ([#213 proposal](lexer-checks.md)) | No residual arithmetic overflow checks in the requested scope | A retained entry check, unaccounted helper or unproved replacement |
 | `@noalloc` | No dynamic allocation, reallocation or allocator acquisition in the declared scope, including implicit temporaries, callbacks, formatting, drops and error paths | An allocating branch, implicit growth or missing provider summary |
 | `@no_panic` | D023's existing no_panic judgment under explicit entry assumptions, with coverage of intentional panic and contract evaluation | A reachable modeled panic, uncovered site or unproved premise outside policy |
 
