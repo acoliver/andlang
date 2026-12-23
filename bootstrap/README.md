@@ -70,6 +70,27 @@ Stage0 embeds the library and runtime when it is built. Rebuild it after
 changing either tree so its embedded copy is current. Cargo remains the
 test harness even when conformance tests use a self-hosted compiler.
 
+### Build the current compiler without a C seed
+
+Run this from the current repository root with the bridge's pinned Rust
+toolchain installed. Set `bridge` to a checkout of the bracket-syntax
+revision, including its `stage0`, `compiler`, `std`, `runtime` and
+`docs/spec`. For a same-tree preflight, use `bridge=$PWD`.
+
+```sh
+out=$(mktemp -d)
+./tools/bootstrap-rust "$bridge" "$PWD" "$out"
+"$out/next-compiler" run tests/run/hello.and
+```
+
+Use an empty output directory outside both inputs. Cargo builds stage0
+with `--offline --locked`. Stage0 builds `bridge-compiler`, which builds
+`current-compiler` using the bridge's library and runtime. With current
+resources, `current-compiler` checks its sources and builds `next-compiler`.
+The script compares their emitted `current.c` and `next.c` byte for byte.
+It needs a C compiler to link the programs but neither checkout needs
+`bootstrap/andlang.c`.
+
 ## Build with the Andlang toolchain
 
 The root [workspace](../andlang.toml) selects the existing
@@ -114,6 +135,33 @@ gcc -std=c11 -O1 -w -fno-strict-aliasing -fwrapv -ffp-contract=off '-Wa,-mbig-ob
 Use forward slashes in package paths. This host port targets local drives,
 pure Andlang programs and the C backend. MSVC, cross compilation, UNC
 paths and Windows stack overflow diagnostics remain outside this check.
+
+The Windows workflow compiles a second copy of the wrapper with
+`stage3.c` as its seed in a temporary directory. The resulting compiler
+must run hello and reproduce `stage3.c` byte for byte.
+
+## Bridge preflight and cutover rehearsal
+
+Run `tools/check-bootstrap-bridge BRIDGE_DIR CURRENT_DIR [--keep]`
+with the pinned Rust toolchain and a C11 compiler installed. The
+script uses private source copies and caches. It rejects symlinks in
+the copied inputs. Use `--keep` to inspect the temporary directory.
+
+1. Run `tools/bootstrap-rust` on the two copies before copying any seed.
+2. Copy the current C seed and `tools/bootstrap`, run it with `--verify`
+   and compare its stage3 C with the Rust bootstrap's `current.c`.
+3. Run `tests/run/hello.and` with both Rust-path generations and the
+   seed-built stage3 and compare their output with the expected greeting.
+4. In the private current copy only, the script replaces the seed with
+   `stage3.c` and removes the old seed's `std/arena.and`. It repeats
+   `tools/bootstrap --verify` with a fresh cache. The rebuilt compiler
+   must reproduce the candidate C and run hello.
+
+For changes to the bootstrap scripts or seed, Linux CI runs a preflight
+with the same checkout on both sides. To test the transition, supply
+two snapshots: the last bracket revision and the newer source tree.
+Check their revisions separately. The script compares paths, not Git
+history, and neither changes the tracked seed nor creates a tag.
 
 ## Temporary bridge for phantom parameters
 
