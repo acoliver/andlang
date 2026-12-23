@@ -630,7 +630,7 @@ arithmetic in the validator. `ContractsOn(true)` tests mode >=1; `false` >=2;
 D010: panic stops the program, flushes stdout before the diagnostic, no drop,
 defer, success check, or return, exit **101**. Bind template IDs and operands
 at lowering; render from typed fields, not a guessed host exception string.
-Use the following byte protocol from `stage0/runtime/andlang_rt.h`
+Use the following byte protocol from `runtime/andlang_rt.h`
 (`and_panic*`, `and_contract_failed`, `and_index`, `and_check_range`,
 `AND_INT_OPS`) and `emit_def.and::em_loc`/`em_line_col`, `emit_call.and`,
 `emit_misc.and::em_contract_fail`:
@@ -794,7 +794,7 @@ headers. Required families:
   it actually truncates; substring/lines/split return views, not clones.
   Byte comparisons, Unicode tables (`andlang_unicode.h`), UTF-8 indexing and
   char transforms follow the pinned runtime; no host locale heuristics.
-- **Collections:** execute concrete `stage0/std/list.and`, `map.and`, their
+- **Collections:** execute concrete `std/list.and`, `map.and`, their
   iterators, Set, Arena, derived/user `Drop`, Hash/Eq and formatter bodies as
   guest functions. List is `ptr/len/cap`, reserve starts at 4 or doubles or
   meets need; compiler indexing/slicing uses the ptr/len pair, not a host List.

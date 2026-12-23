@@ -76,8 +76,8 @@ From the repository root with Rocq 9.3, Python 3, Cargo and the C toolchain:
 cargo test --test contract_pilot
 make -C formal check
 r=$(mktemp -d)
-export ANDLANG_STD_DIR="$PWD/stage0/std"
-export ANDLANG_RUNTIME_DIR="$PWD/stage0/runtime"
+export ANDLANG_STD_DIR="$PWD/std"
+export ANDLANG_RUNTIME_DIR="$PWD/runtime"
 cargo build --bin andlang
 ANDLANG_CACHE_DIR="$r/build-cache" target/debug/andlang build --release \
   --error-format=short compiler -o "$r/andlang"

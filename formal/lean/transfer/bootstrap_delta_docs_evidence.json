@@ -1,0 +1,82 @@
+{
+  "upstream": "d2b34be82f793e0b2931e639c1f4edadfb627fd3",
+  "cases": [
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 20,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 74,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 86,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 165,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 177,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 192,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 212,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/05-expressions.md",
+      "line": 271,
+      "first_error": "E0200",
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/09-modules.md",
+      "line": 17,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/10-errors.md",
+      "line": 11,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/spec/full/19-contracts.md",
+      "line": 15,
+      "first_error": null,
+      "diagnostic": ""
+    },
+    {
+      "path": "docs/verification.md",
+      "line": 19,
+      "first_error": null,
+      "diagnostic": ""
+    }
+  ],
+  "summary": {
+    "None": 11,
+    "E0200": 1
+  },
+  "scope": "changed documentation files only; parser only, not tree-sitter"
+}

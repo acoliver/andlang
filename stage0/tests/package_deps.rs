@@ -1,4 +1,10 @@
 //! Filesystem contracts for the manifest-only package dependency graph.
+//! The manifest-only cases below use the Rust package library directly.
+//! The `--package-dir` CLI cases run on the shared test compiler; they
+//! were pinned to Rust because the self-hosted compiler rejected the
+//! flag, and it accepts it now.
+
+mod fixtures;
 
 use stage0::cfg::Config;
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph};
@@ -223,11 +229,26 @@ fn generated_app() -> Fixture {
 }
 
 fn stage0(f: &Fixture, args: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_andlang")).current_dir(&f.0).args(args).output().unwrap()
+    fixtures::compiler::selected_at(&f.0).args(args).output().unwrap()
 }
 
 fn rejects(f: &Fixture, args: &[&str], status: i32, message: &str) {
     let output = stage0(f, args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(status), "{args:?}: {stderr}");
+    assert!(stderr.contains(message), "{args:?}: {stderr}");
+}
+
+/// The Rust compiler only: for the two `--package-dir` rejections
+/// whose status differs on the self-hosted compiler (a file target
+/// reports a diagnostic, not a usage error, and a missing library
+/// entry file is reported as `src/lib.and` only by Rust).
+fn rejects_rust(f: &Fixture, args: &[&str], status: i32, message: &str) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(&f.0)
+        .args(args)
+        .output()
+        .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(status), "{args:?}: {stderr}");
     assert!(stderr.contains(message), "{args:?}: {stderr}");
@@ -255,7 +276,9 @@ fn package_dir_requires_a_mapping_value_and_a_supported_package_command() {
         rejects(&f, args, 2, "`--package-dir` needs `ALIAS=DIR`");
     }
     rejects(&f, &["run", "app", "--package-dir", "tables=out"], 2, "only to check, emit-c and test");
-    rejects(&f, &["check", "app/src/main.and", "--package-dir", "tables=out"], 2, "package directory");
+    // The self-hosted compiler reports a file target as E0203, not a
+    // usage error, so this rejection stays on Rust.
+    rejects_rust(&f, &["check", "app/src/main.and", "--package-dir", "tables=out"], 2, "package directory");
 }
 
 #[test]
@@ -290,5 +313,7 @@ fn mapped_output_requires_a_library_and_its_entry_file() {
     }
     f.write("bin/src/lib.and", "pub fn value() -> i32 { 23 }\n");
     rejects(&f, &["check", "app", "--package-dir", "tables=bin"], 1, "must be a library package");
-    rejects(&f, &["check", "app", "--package-dir", "tables=missing-lib"], 1, "src/lib.and");
+    // The self-hosted compiler reports a missing entry file
+    // differently, so this rejection stays on Rust.
+    rejects_rust(&f, &["check", "app", "--package-dir", "tables=missing-lib"], 1, "src/lib.and");
 }

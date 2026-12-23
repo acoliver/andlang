@@ -48,7 +48,7 @@ tests in that setting, and the plan is organised around them:
 |---|---|
 | Ownership model | Core0, Core1 and Core2, the rule fragments and the composed graph machine replay in Rocq ([proofs](../../formal/README.md)). `Modular.link` links per-function graph proofs; the loop example uses a header invariant. Separate drop-flag proofs cover moving a hooked record on one or both paths. The graph has checked last use for local owners and can pass a nonescaping callback. These are not yet one checker for source programs. The remaining obligations are in [gate 1](v0.2-plan.md) and [#38](https://github.com/acoliver/andlang/issues/38). For view origins, a boolean validator accepts exactly the certificates and a search finds the least one. |
 | Reference interpreter | 563 of the 569 applicable run fixtures give the same output, status and panic text interpreted as compiled; none differs. All 6 `andlang test` fixtures match `test --interp`. All 6 default refusals name a foreign function. One additional fixture matches under the explicit `libc.abs.i32` premise (tested, not proved). A refusal is by function, when a run reaches it; interpreted, the compiler's own `lex` prints what the compiled one prints. All 24 of the runtime's functions are run as host bindings (2.5). Contracts are interpreted at every checking level. |
-| Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `stage0/std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
+| Contracts in our own code | `compiler/src` has its first four clause lines, in `lexer.and`: `byte_is` and `bytes_at` state what they return, `bytes_at` through a definition without its loop and under the precondition that keeps its sum from overflowing. They are checked on every source file of the repository in the bootstrap tests, and a wrong body fails them there. `std` has one clause (`requires(safety)` in `ffi.and`). The run fixtures have 31 clause lines in 9 files. |
 | Static verification | Manual Rocq replay of generated Core for `Lexer.byte_is`, `same_bytes`, and the [`Lexer.bytes_at` implementation and adequacy (I and A)](../../formal/pilot/BytesAt.md); there is no `verify` command. |
 | Borrow checker | The self-hosted live-borrow pass rejects all 22 marked conflicts in the [ownership pairs](../../formal/cases/ownership/README.md) and accepts their legal neighbors. This is regression coverage, not a proof or the replacement checker. Stage0 retains 15 known gaps. The broader issues remain open: [#15](https://github.com/acoliver/andlang/issues/15), [#16](https://github.com/acoliver/andlang/issues/16), [#35](https://github.com/acoliver/andlang/issues/35) and [#99](https://github.com/acoliver/andlang/issues/99). |
 | #36's examples | 19 contract queries and 18 protocol queries; Z3 4.14.0 gives every annotated result here, none unknown. They isolate obligations; they verify no Andlang code. |
@@ -108,6 +108,22 @@ not. The formal modules in the adopted designs are such modules
   If a clause is proof-only, the witness is evaluated in the Rocq
   model. A solver's `sat` that has not been replayed is a
   **candidate**, never a defect.
+- **Added for application verification** by the #267 amendment to
+  [D028](../design/decisions.md#d028-checked-intent-adequacy-protocols-and-protected-claims-11).
+  A requirement's law for one postcondition is **weak** when one permitted
+  result, at an entry that the requirement covers and the contract admits,
+  satisfies the requirement's earlier postconditions and falsifies that one. A
+  clause is **refuted** as undefined by a replayed trap where it is evaluated.
+  A precondition runs at entry after the earlier ones held. An `old` operand
+  is captured at entry, and no postcondition guards it. The rest of a
+  postcondition runs after the earlier postconditions held: a public one on
+  any possible result at an admitted entry, a requirement's only on results
+  the public contract permits at an entry it covers. A contract's feasibility
+  is **refuted** by an admitted entry that has been run and a Rocq proof that
+  every possible result there makes some postcondition false. That judges the
+  postconditions together, not any one of them. An undefined clause does not
+  count as false. These judge the contract, never the body.
+  [§19.10](../spec/full/19-contracts.md#negative-evidence) has the full rules.
 
 This is why the interpreter is on the formal critical path and not only
 gate (b)2 of v0.2: it is the checker of counterexamples. It is also why
@@ -208,10 +224,12 @@ requirement forbids) · `vacuous` · `uncovered` · `conditional` (names
 its premises) · `candidate` · `unknown` (budget exhausted or theory
 missing) · `unsupported` · `tool-error` · `not-requested`.
 
-Strict mode fails on anything but `proved`, and `conditional` where
-policy admits the named premises. A timeout is `unknown`, never a
-defect and never a pass. The lexer pilot fixes its machine-readable
-spelling in the [report format](../../formal/pilot/Report.md).
+Strict mode fails on anything but `proved`, and `conditional` where policy
+admits the named premises. A proof search or check that times out is
+`unknown`. A proposed witness that a timeout left unchecked stays a
+`candidate`. Neither is a defect or a pass. The lexer pilot fixes its
+machine-readable spelling in the [report
+format](../../formal/pilot/Report.md).
 
 ### 2.8 Mutants are for our tests, not for users' proofs
 

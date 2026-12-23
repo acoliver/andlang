@@ -18,8 +18,8 @@ repo=$(CDPATH='' cd "${0%/*}/.." && pwd -P)
 work=$(mktemp -d /tmp/andlang-package-dir.XXXXXX)
 printf 'Scratch directory: %s\n' "$work"
 cd "$work"
-export ANDLANG_STD_DIR="$repo/stage0/std"
-export ANDLANG_RUNTIME_DIR="$repo/stage0/runtime"
+export ANDLANG_STD_DIR="$repo/std"
+export ANDLANG_RUNTIME_DIR="$repo/runtime"
 export ANDLANG_CACHE_DIR="$work/cache"
 
 stdout=$work/stdout

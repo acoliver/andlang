@@ -131,7 +131,7 @@ writers. Overlapping windows stay shared.
 ## 2. Sequential semantics first
 
 [std.array_ops] describes the operations. Preserve the eager allocation
-and callback order of [the list and slice library](../../stage0/std/list.and). For example,
+and callback order of [the list and slice library](../../std/list.and). For example,
 eager map followed by filter runs every map before the first predicate.
 An iterator map followed by filter interleaves them on demand. The
 compiler must never silently substitute one trace for the other.

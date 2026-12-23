@@ -83,16 +83,16 @@ pub fn program_sources(o: Options) -> Result[Sources, i32] {
         },
         Err(msg) => {
             const unported = msg.as_str().starts_with("not yet ported")
-            // A driver error (`error[CODE]: message`, no place) reads the
-            // same in the human and short formats; rendered diagnostics
-            // are short or JSON.
-            if msg.as_str().starts_with("error[") {
-                eprint(driver_text(o.format, msg.as_str(), o.file.as_str()))
+            // Driver errors are plain `error[CODE]: message` lines with
+            // no place, unrendered in every format. In human format
+            // they are plain messages too, so the human path below
+            // prints them as written and fix application still runs.
+            // In short and JSON, driver_text converts the line (JSON
+            // escaping a filename with a newline), which rendered
+            // diagnostics, that never start with `error[`, cannot do.
+            if !(o.format is .Human) && driver_line(msg.as_str()) is Some((code, message)) {
+                eprint(driver_text(o.format, "error[{code}]: {message}".as_str(), o.file.as_str()))
                 return Err(1)
-            }
-            if o.format is .Human && !unported {
-                eprintln(HUMAN_NOT_PORTED)
-                return Err(3)
             }
             // Rendered diagnostics end with a newline already.
             if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
@@ -108,13 +108,30 @@ pub fn program_sources(o: Options) -> Result[Sources, i32] {
     }
 }
 
-const HUMAN_NOT_PORTED: str = "not yet ported: human-readable diagnostics (use --error-format=short)"
-
 /// A driver error (stage0's `render_driver_error`), status 1. `path` is
 /// the file it concerns, which the JSON form names.
 fn driver_error(format: Format, code: str, msg: str, path: str) -> i32 {
     eprint(driver_text(format, "error[{code}]: {msg}".as_str(), path))
     1
+}
+
+/// The code and message of a driver error line (`error[CODE]: message`,
+/// no place), or `None` for anything else. Short and JSON rendered
+/// diagnostics never start with `error[`, so this only matches the
+/// loader's unrendered lines. The message may contain newlines, from a
+/// filename carried in the line.
+fn driver_line(msg: str) -> (String, String)? {
+    if !msg.starts_with("error[") {
+        return None
+    }
+    const close = match msg.find("]: ") {
+        Some(c) => c,
+        None => return None,
+    }
+    if close < 6 {
+        return None
+    }
+    Some((msg[6..close].to_string(), msg[close + 3..msg.len()].to_string()))
 }
 
 /// `andlang build` and `andlang run`: the C compiled to an executable in
@@ -547,9 +564,9 @@ fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: St
     Ok(main.unwrap())
 }
 
-/// Prints the diagnostics as stage0's short format does (the syntax
-/// warnings, then the checker's), status 1; or, if one marks a missing
-/// port, only that, status 3.
+/// Prints the diagnostics as stage0 does (the syntax warnings, then the
+/// checker's), status 1; or, if one marks a missing port, only that,
+/// status 3.
 fn report(g: Globals, src: Sources) -> i32 {
     const problems = remap_derived(g, src)
     for p in problems {
@@ -563,10 +580,6 @@ fn report(g: Globals, src: Sources) -> i32 {
         const f = p.file as usize
         const shown = src.paths[f].as_str()
         out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str(), p.help, p.extra).as_str())
-    }
-    if src.format is .Human && !out.is_empty() {
-        eprintln(HUMAN_NOT_PORTED)
-        return 3
     }
     eprint(out)
     1
@@ -801,8 +814,8 @@ pub struct CUnit {
 }
 
 /// Compiles the program `o` names to C, for its build. Diagnostics are
-/// printed in stage0's short format (only that format is ported); the
-/// status of a failure, after reporting it.
+/// printed in the chosen format; the status of a failure, after
+/// reporting it.
 pub fn compile_c(o: Options) -> Result[CUnit, i32] {
     const src = program_sources(o)?
     var g = new_globals(src)
@@ -846,8 +859,8 @@ enum BuildC {
     Units(CUnits),
 }
 
-/// Prints the warnings of a program that compiles, as stage0 prints them;
-/// true if printing them is not ported.
+/// Prints the warnings of a program that compiles, as stage0 prints
+/// them; true if reporting them stops the command (an unported form).
 pub fn warned_unported(g: Globals, src: Sources) -> bool {
     (!src.warnings.is_empty() || !g.problems.is_empty()) && report(g, src) == 3
 }

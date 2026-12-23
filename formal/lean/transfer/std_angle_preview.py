@@ -28,7 +28,7 @@ def main():
     opt = ap.parse_args()
     compiler = Path(os.environ["ANDC"]).resolve(strict=True)
     constants = delta.rust_constants(delta.TESTS / "angle_package.rs")
-    real = ROOT / "stage0/std"
+    real = ROOT / "std"
     original_std = delta.snapshot(real)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

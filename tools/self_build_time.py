@@ -45,8 +45,8 @@ def copy_sources(work):
 
 
 def build(compiler, work, cache, release):
-    env = dict(os.environ, ANDLANG_CACHE_DIR=str(cache), ANDLANG_STD_DIR=str(ROOT / "stage0/std"),
-               ANDLANG_RUNTIME_DIR=str(ROOT / "stage0/runtime"))
+    env = dict(os.environ, ANDLANG_CACHE_DIR=str(cache), ANDLANG_STD_DIR=str(ROOT / "std"),
+               ANDLANG_RUNTIME_DIR=str(ROOT / "runtime"))
     args = [compiler, "build", "--error-format=short", "compiler", "-o", str(work / "andc")]
     if release:
         args.insert(2, "--release")

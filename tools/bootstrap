@@ -1,0 +1,87 @@
+#!/bin/sh
+# Builds the self-hosted compiler from the checked-in C seed.
+#
+#   tools/bootstrap OUTPUT_DIR
+#       Compile bootstrap/andlang.c, then build compiler/ with the seed
+#       into OUTPUT_DIR/andlang2.
+#
+#   tools/bootstrap OUTPUT_DIR --verify
+#       Also build OUTPUT_DIR/andlang3 with andlang2, then compare the
+#       C emitted by andlang2 and andlang3 for compiler/ (stage2.c and
+#       stage3.c in OUTPUT_DIR). The fixed point must be byte-identical.
+#
+# The seed is an older compiler that still looks for the library and
+# runtime under stage0/, so ANDLANG_STD_DIR and ANDLANG_RUNTIME_DIR are
+# exported to the repository root std/ and runtime/ before the first
+# seed invocation. Every generated file, including the build cache,
+# goes in OUTPUT_DIR. The caller owns OUTPUT_DIR and removes it.
+set -eu
+
+usage() {
+    printf '%s\n' "usage: $0 OUTPUT_DIR [--verify]" >&2
+    exit 2
+}
+
+verify=0
+output_dir=
+for arg in "$@"; do
+    case $arg in
+        --verify)
+            [ "$verify" -eq 0 ] || usage
+            verify=1
+            ;;
+        -*)
+            usage
+            ;;
+        *)
+            [ -z "$output_dir" ] || usage
+            output_dir=$arg
+            ;;
+    esac
+done
+[ -n "$output_dir" ] || usage
+[ "$output_dir" != "/" ] || usage
+
+# Absolute output path, before changing directories. All paths below
+# are quoted, so a repository or output path with spaces works.
+case $output_dir in
+    /*) ;;
+    *) output_dir=$PWD/$output_dir ;;
+esac
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+root=$(CDPATH='' cd -- "$script_dir/.." && pwd -P) || exit 1
+[ -d "$root/std" ] || { printf '%s\n' "bootstrap: $root/std not found" >&2; exit 1; }
+[ -d "$root/runtime" ] || { printf '%s\n' "bootstrap: $root/runtime not found" >&2; exit 1; }
+[ -f "$root/bootstrap/andlang.c" ] || { printf '%s\n' "bootstrap: $root/bootstrap/andlang.c not found" >&2; exit 1; }
+mkdir -p -- "$output_dir" || exit 1
+cd -- "$root" || exit 1
+
+cc=${CC:-cc}
+# Split CC into program and arguments, as the test harness does, so a
+# value such as "gcc -Wl,--stack,33554432" works. Word splitting here
+# is intentional; a C compiler path with spaces is not supported.
+# shellcheck disable=SC2086
+set -- $cc
+[ "$#" -ge 1 ] || { printf '%s\n' "bootstrap: CC is empty" >&2; exit 1; }
+cc_program=$1
+shift
+
+export ANDLANG_STD_DIR="$root/std"
+export ANDLANG_RUNTIME_DIR="$root/runtime"
+export ANDLANG_CACHE_DIR="$output_dir/cache"
+
+seed="$output_dir/andlang1"
+andlang2="$output_dir/andlang2"
+andlang3="$output_dir/andlang3"
+
+"$cc_program" "$@" -std=c11 -O1 -fno-strict-aliasing -fwrapv -ffp-contract=off -w \
+    -o "$seed" bootstrap/andlang.c -lm
+"$seed" build --release --error-format=short compiler -o "$andlang2"
+
+if [ "$verify" -eq 1 ]; then
+    "$andlang2" build --release --error-format=short compiler -o "$andlang3"
+    "$andlang2" emit-c compiler -o "$output_dir/stage2.c"
+    "$andlang3" emit-c compiler -o "$output_dir/stage3.c"
+    cmp "$output_dir/stage2.c" "$output_dir/stage3.c"
+fi

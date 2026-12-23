@@ -253,7 +253,7 @@ def std_markers(compiler, work):
     set_std(False, None)
     (lib / "language-version").mkdir()
     require(run(compiler, "check", plain, std=lib), 1, ("cannot read", "language-version"))
-    real = ROOT / "stage0/std"
+    real = ROOT / "std"
     require(run(compiler, "check", imported, std=real), 0)
     shutil.rmtree(lib)
     shutil.copytree(real, lib)
