@@ -734,7 +734,8 @@ fn scoped_tuples_chosen_by_a_match_effects() {
 
 /// A name for one part of a scoped tuple borrows from all the tuple does:
 /// there are no origins per field ([own.origin]). Returned from a method, it
-/// may be only of `self`, whichever part it names.
+/// is refused if any part views something other than `self`. Where every part
+/// views the same parameter or slot, the name may leave wherever any part may.
 #[test]
 fn parts_of_a_scoped_tuple_share_its_origins() {
     pins(&[
