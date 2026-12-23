@@ -3,7 +3,9 @@
 You can put executable contracts on your own Andlang functions today.
 This guide uses two ordinary programs to show how to find a contract that
 allows a wrong answer. It then shows which questions the planned static
-verifier must answer for an application.
+verifier must answer for an application. For the proposed syntax, see
+[the two-package debit](#prove-the-debit-in-another-package-proposal) and
+[the batch proof](#check-every-prefix-of-a-batch).
 
 ## Check a withdrawal
 
@@ -146,3 +148,407 @@ The [roadmap](roadmap/README.md) gives the delivery order. The
 the same semantics applies to applications and to the compiler that
 builds them. [Chapter 20](spec/full/20-semantics.md) describes how far
 a checked source property is intended to carry into generated code.
+
+## Prove the debit in another package (proposal)
+
+The remaining examples are conformance cases for the [proposed rules](spec/full/19-contracts.md#first-profile).
+Their syntax and commands are inactive. All output, including exit status,
+is illustrative. Start each variation from the indicated files. The
+[design review](design/application-verification.md) explains the choices.
+
+Use two [library packages](spec/full/09-modules.md). Give `shop` the path
+dependency `pay = { path = "../pay" }`. Run the proposed commands from
+`shop`. A reviewer supplies the rule in `shop/src/laws.and`: for every
+funded payment, the closing balance plus the two charges must equal the
+opening balance. Count in mathematical integers so that even asking
+whether the funds suffice cannot overflow.
+
+```andlang-fragment
+import pay
+
+ghost requirement debit(b: i64, w: i64, f: i64) for pay.charged {
+    requires w > 0 && f >= 0 && math(w) + math(f) <= math(b)
+    ensures math(result) + math(w) + math(f) == math(b)
+}
+```
+
+Here is `pay/src/lib.and`, adapted from [`exact_fee.and`](../formal/cases/adequacy/exact_fee.and).
+`effects()` allows no writes through the arguments. The implementation
+uses machine subtraction even in the executable clauses.
+
+```andlang-fragment
+pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
+    effects()
+    requires withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures balance > result
+    ensures balance - withdrawal - fee == result
+{
+    balance - withdrawal - fee
+}
+```
+
+The client in `shop/src/lib.and` needs only the public interface:
+
+```andlang-fragment
+import pay
+
+pub fn receipt() -> i64
+    effects()
+    ensures result == 68
+{
+    pay.charged(100, 30, 2)
+}
+```
+
+Neither library imports `laws`. The proposed [driver](spec/full/19-contracts.md#roots-and-laws)
+indexes `shop/src/laws.and` alongside `lib.and`. Even selecting only
+`--root=shop:lib:receipt` reaches `pay:lib:charged` and therefore
+`shop:laws:debit`. The receipt owes I and A, including determination
+by `result == 68`. The example policy requires R only for `charged`.
+
+To check the same law from `pay`, supply `shop` separately. Adding a
+dependency on `shop` to `pay` would create a package cycle.
+
+```sh
+andlang claims --law-package=../shop --baseline=/ci/pay.base
+andlang verify --law-package=../shop --root=pay:lib:charged --total --bundle=pay.av
+andlang proof replay pay.av --strict --baseline=/ci/pay.base
+```
+
+`shop` resolves its import to this instance of `pay`. The driver attaches
+`debit` without selecting `receipt`. Replay takes `../shop` from `pay.av`
+and resolves it again. Assume `/ci/pay.base` protects `shop` and this
+attachment and approves the `front` premise below. All three commands
+exit 0. Without the extra package, the command
+`andlang verify --total --strict --baseline=/ci/pay.base` reports
+`uncovered:missing-law` (exit 1). Return to `shop` for the receipt proof.
+
+At the call, prove `0 < 30 <= 100`, then `0 <= 2 <= 100 - 30`.
+Substitute in the second guarantee: `100 - 30 - 2 == result`.
+Thus the receipt can promise 68. The first guarantee alone only puts
+an upper bound on the result.
+
+No hand proof is needed. For arbitrary admitted `b, w, f`, the first
+precondition puts `b - w` in `[0, b)` even on entries rejected by the
+second. The second puts `(b - w) - f` in `[0, b - w]`. Both intervals
+fit `i64`. Check five subtraction sites separately: one in the second
+precondition, two in the body and two in the guarantee. The body returns
+the specified value, strictly below `b`. For adequacy, `(1,1,0)`
+inhabits the domain, every required input satisfies both preconditions,
+and the same arithmetic supplies a feasible result. Equality fixes it
+uniquely. For the requirement, add `w` and `f` back to **any** result
+allowed by the interface. The range proofs justify that step.
+
+```sh
+andlang claims --format=json
+andlang verify --total --bundle=debit.av
+andlang proof replay debit.av --strict --baseline=/ci/shop.base
+```
+
+For these examples assume a Linux x86-64 target, contracts `all`,
+checked Core semantics and replay for every successful goal, and one
+open premise `front` (the resolved source elaborates to this Core).
+Assume the protected baseline approves that exact premise for these
+claims and providers. These are test inputs. No such application replay
+has run. Here are selected text rows, followed by one row from the
+same `verify` with `--format=json`. Paths start at the package name.
+
+```text
+pay/src/lib.and:6:5 I/pay:lib:charged/clause-holds/ensures.1 conditional evidence=g1:t1 premises=front next=discharge front
+pay/src/lib.and:1:8 A/pay:lib:charged/determined/root conditional evidence=g2:t2 premises=front next=discharge front
+shop/src/laws.and:5:5 R/shop:laws:debit/law/ensures.0 conditional evidence=g3:t3 premises=front next=discharge front
+shop/src/lib.and:5:5 I/shop:lib:receipt/clause-holds/ensures.0 conditional evidence=g4:t4 premises=front next=discharge front
+```
+
+```json
+{
+  "id": "I/pay:lib:charged/clause-holds/ensures.1",
+  "judgment": "I", "function": "pay:lib:charged",
+  "kind": "clause-holds", "identity": "ensures.1",
+  "span": {"file":"pay/src/lib.and","line":6,"column":5,"bytes":44},
+  "status": "conditional", "premises": ["front"],
+  "evidence": [{"goal":"g1","theorem":"t1"}], "next":"discharge front"
+}
+```
+
+Each command exits 0. Remove approval for `front` and strict replay
+exits 1 with the same conditional rows. Close `front` by replay and
+the rows become `proved` with empty premise lists.
+
+### Read a report without a bundle
+
+Put `fn idle() {}` alone in `small/src/lib.and` and run
+`andlang verify --root=small:lib:idle --format=json`. The private
+function has no checks or calls. At the default level only its inferred
+empty frame needs proof. This complete development report exits 0.
+The digests are illustrative. `g1` and `t1` refer to the in-memory
+manifest. Add `--bundle=idle.av` to retain the evidence.
+
+```json
+{
+  "schema":"app1-v1", "command":"verify", "profile":"app1",
+  "target":"x86_64-unknown-linux-gnu", "mode":"all", "level":"aorte",
+  "roots":["small:lib:idle"], "law_packages":[], "attachments":[],
+  "strict":false,
+  "inputs":{
+    "sources":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "core":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "budgets":{"search_ms":5000,"replay_ms":30000},
+  "changes":[], "diagnostics":[],
+  "rows":[{
+    "id":"I/small:lib:idle/frame/root", "judgment":"I",
+    "function":"small:lib:idle", "kind":"frame", "identity":"root",
+    "span":{"file":"small/src/lib.and","line":1,"column":4,"bytes":4},
+    "status":"conditional", "premises":["front"],
+    "evidence":[{"goal":"g1","theorem":"t1"}], "next":"discharge front"
+  }]
+}
+```
+
+### Remove the law but keep the code
+
+Back in `shop`, remove `src/laws.and` without approval. The receipt
+still returns 68. Without a baseline, `andlang verify --total` reports
+no attached laws and exits 0 under the same proof assumptions. It makes
+no claim about debit intent. Compare against the protected inventory:
+
+```sh
+andlang claims --baseline=/ci/shop.base
+andlang verify --total --strict --baseline=/ci/shop.base
+```
+
+The comparison exits 0. Strict verification exits 1 even with a fresh
+proof of the receipt. Here are selected lines with shortened digests:
+
+```text
+removed A/pay:lib:charged/inclusion/shop:laws:debit old=2f14 new=null readers=[R/shop:laws:debit/law/ensures.0] approval=missing
+removed R/shop:laws:debit/law/ensures.0 old=5b17 new=null readers=[] approval=missing
+strict refusal: R/shop:laws:debit/law/ensures.0 uncovered:missing-law next=restore shop/src/laws.and
+```
+
+Restore the law before the next examples. Adding a public operation
+also changes the inventory. Strict CI requires approval and coverage of
+the new operation even if a filter still selects only the old receipt.
+
+### Three changes with different repairs
+
+For each trial run `andlang verify --total` again. Each exits 1.
+Keep the law fixed. The tables show selected rows by judgment and site.
+Assume search proposes the inputs and alternatives shown and the driver
+runs them through its library harness. A run of the original fixture alone
+cannot supply evidence for a different package.
+
+**Reject the call.** Replace the receipt call with `pay.charged(31, 30, 2)`.
+Only 1 remains before the fee. The second precondition fails. The
+interpreter can run `receipt()` with checks on to confirm the failure.
+
+| Site | Status | Next action |
+|---|---|---|
+| I receipt, call-permitted | `refuted` | Handle insufficient funds before calling. |
+| I receipt, ensures.0 | `uncovered` | Establish the call first. No guarantee applies here. |
+
+**Omit the fee.** Restore the client. Replace the provider with the
+function from [`omitted_fee.and`](../formal/cases/adequacy/omitted_fee.and),
+exported under the same name so the client's imports stay fixed:
+
+```andlang-fragment
+pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
+    effects()
+    requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures result == balance - withdrawal - fee
+{
+    balance - withdrawal
+}
+```
+
+Run `receipt()` in the interpreter. It reaches the provider's check
+with 70, where the clause demands 68. No lemma can establish that equality.
+
+| Site | Status | Next action |
+|---|---|---|
+| I charged, ensures.0 | `refuted` | Restore `- fee` in the body. |
+| A charged, determined | `conditional` on `front` | The equality still determines one result. |
+| R debit, law | `conditional` on `front` | The summaries still imply the law. |
+| I receipt, ensures.0 | `conditional` on `front` and provider fulfillment | Recheck the replacement provider before relying on the receipt. |
+
+**Weaken the guarantee.** Instead use the correct body and the range
+clause from [`withdraw.and`](../formal/cases/adequacy/withdraw.and):
+
+```andlang-fragment
+pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
+    effects()
+    requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures result >= 0 && result < balance
+{
+    balance - withdrawal - fee
+}
+```
+
+Observe the call from `receipt()` with alternative 70 as in the
+[executable example](#try-a-different-result). Both 68 and 70 pass.
+The Rocq model evaluates the independent law on that permitted alternative:
+`70 + 30 + 2 != 100`. This pair rules out determination. Observing 68
+alone could never establish the general debit law.
+
+| Site | Status | Next action |
+|---|---|---|
+| I charged, ensures.0 | `conditional` on `front` | The body satisfies the range. |
+| A charged, determined | `weak` | Exclude the alternative 70. |
+| R debit, law | `weak` | Specify the fee for every admitted input. |
+| I receipt, ensures.0 | `uncovered` | At 70 the implication from `0 <= r < 100` to `r == 68` fails. The observed body returned 68. |
+
+Here is the corresponding row from `andlang verify --total --format=json`
+when the interpreter confirms the alternative. Without confirmation the
+solver's pair would remain a `candidate`.
+
+```json
+{
+  "id":"A/pay:lib:charged/determined/root",
+  "judgment":"A", "function":"pay:lib:charged",
+  "kind":"determined", "identity":"root",
+  "span":{"file":"pay/src/lib.and","line":1,"column":8,"bytes":7},
+  "status":"weak", "reason":"two permitted results",
+  "path":["shop:lib:receipt","pay:lib:charged"],
+  "premises":[], "evidence":[{"run":"interp:1"}],
+  "witness":{"args":[100,30,2],"actual":68,"alternative":70,"ensures":[[true],[true]]},
+  "next":"Specify the exact debit in pay.charged"
+}
+```
+
+For comparison, keep the preconditions but use `balance - withdrawal`
+as the body and `ensures result == balance - withdrawal` as the guarantee.
+Now 70 is the **only** permitted result at `(100,30,2)`. Determination
+passes conditionally. That one observation gives
+`R/shop:laws:debit/law/ensures.0` status `weak` (exit 1).
+
+### Check every prefix of a batch
+
+Use a fresh package `batch` with no dependencies. Process at most four
+payments of 1 to 100 units each. Charge 2 per payment. Require 408 units
+up front even for a shorter list. That policy reserves enough for four
+maximum charges. The independent rule in `batch/src/laws.and` counts
+payments and fees separately. It covers the empty list too.
+
+```andlang-fragment
+import self.lib
+
+ghost requirement settle(b: i64, xs: [i64]) for lib.post {
+    requires b >= 408 && xs.len() <= 4
+    requires forall j in 0..xs.len() => xs[j] > 0 && xs[j] <= 100
+    ensures math(result) + sum(snapshot(xs), xs.len()) + 2 * math(xs.len()) == math(b)
+}
+```
+
+Here is `batch/src/lib.and`. The snapshot freezes the input elements.
+`sum(s, i)` adds the first `i` elements as mathematical integers.
+The lemma opens one step of that definition. Its call supplies the
+relation between consecutive sums at the point the loop needs it.
+
+```andlang-fragment
+proof fn extend(s: seq, k: usize)
+    requires k < s.len()
+    ensures sum(s, k + 1) == sum(s, k) + math(s[k])
+{
+    compute
+}
+
+pub fn post(opening: i64, xs: [i64]) -> i64
+    effects()
+    requires opening >= 408 && xs.len() <= 4
+    requires forall j in 0..xs.len() => xs[j] > 0 && xs[j] <= 100
+    ensures ghost math(result) == math(opening) - sum(snapshot(xs), xs.len()) - 2 * math(xs.len())
+{
+    ghost const s = snapshot(xs)
+    var left = opening
+    var i: usize = 0
+    while i < xs.len()
+        invariant i <= xs.len()
+        invariant ghost math(left) >= 102 * (4 - math(i))
+        invariant ghost math(left) + sum(s, i) + 2 * math(i) == math(opening)
+        decreases xs.len() - i
+    {
+        proof extend(s, i)
+        left = left - xs[i] - 2
+        i += 1
+    }
+    left
+}
+```
+
+For `opening = 408` and `[30, 10]`, check the balances `408, 376, 364`.
+The proof covers every admitted list by the following steps:
+
+1. At entry `i = 0`, `sum(s, 0) = 0` and `left = opening >= 4 * 102`.
+   The empty list exits here. The length bound makes the initial measure
+   defined. The quantifier reads only indices strictly below the length.
+2. On the true edge `i < xs.len() = s.len() <= 4`. Thus both reads are
+   in bounds, `i + 1` fits `usize` and the lemma's precondition holds.
+   For arbitrary `k < s.len()`, the successor fits since the length fits.
+   Expanding the successor sum gives exactly the lemma's right side.
+3. The quantified clause gives `1 <= xs[i] <= 100`. The reserve gives
+   `left >= 102`. Both subtractions stay between zero and the old `left`.
+   Spending at most 102 leaves at least `102 * (4 - (i + 1))`.
+   Substitute `sum(s,i+1) = sum(s,i) + math(s[i])` and `s[i] = xs[i]` in
+   the new balance equation. The extra amount and 2 cancel the debit.
+4. The index stays within the length. The measure falls by one and
+   stays nonnegative. At exit `i = xs.len()` gives the postcondition.
+   The shared borrow leaves the input unchanged. The required domain
+   implies the preconditions, and `(408, [])` witnesses admission. For
+   length `n`, the total charge is between `3*n` and `102*n <= 408`.
+   The specified result fits and is unique. Rearranging its equation
+   proves `settle` from the summary alone.
+
+Run `andlang verify --total` from `batch` with the same target and
+`front` premise. The complete version exits 0. These selected goals
+are all `conditional` on `front`:
+
+```text
+A/batch:lib:post/determined/root
+I/batch:lib:extend/clause-holds/ensures.0
+I/batch:lib:extend/step/step.0
+I/batch:lib:post/application/call.0
+I/batch:lib:post/binding/ghost.0
+I/batch:lib:post/descent/loop.0.back.0.decreases.0
+I/batch:lib:post/exit/loop.0.false.root
+I/batch:lib:post/init/loop.0.entry.invariant.2
+I/batch:lib:post/premise/call.0.requires.0
+I/batch:lib:post/preserve/loop.0.back.0.invariant.2
+R/batch:laws:settle/law/ensures.0
+```
+
+The preservation row points to `batch/src/lib.and:20:9`, the third
+invariant on the first loop's fallthrough edge. Both edits below keep
+that locator. The inputs to its proof change.
+
+**Delete `proof extend(s, i)`.** The application and premise disappear.
+`I/batch:lib:post/preserve/loop.0.back.0.invariant.2` is `unknown`
+(exit 1). After substitution and cancellation, the remaining goal is
+`sum(s,i+1) == sum(s,i) + math(s[i])` given `i < s.len()`, the snapshot
+and the header facts. Default search cannot unfold this symbolic sum.
+Restore the lemma call.
+
+**Replace the update with `left = left - xs[i]`.** Now
+`I/batch:lib:post/preserve/loop.0.back.0.invariant.2` is `refuted`
+(exit 1). On `(408, [30])` the interpreter reaches the back edge with
+`i = 1` and `left = 378`. Rocq reconstructs `s` from the entry trace
+and checks `378 + 30 + 2 != 408` at that visit. Restore the fee.
+
+For either failing edit the summary still determines the result and
+implies `settle`. Reuse those derivations. To resume, fix the indicated
+line and repeat the command. Recheck the affected proof and bind the
+new body before accepting the package. The [edit rules](spec/full/19-contracts.md#changes-and-approval)
+explain when a caller needs new proof search.
+
+**Weaken only the ghost guarantee.** Restore the body and use
+`ensures ghost math(result) <= math(opening)`. Because admission is
+executable, the [witness rules](spec/full/19-contracts.md#negative-evidence) require an actual normal return.
+On `(408, [30, 10])` the interpreter checks admission and returns 364.
+Rocq replays that trace and checks the ghost guarantee for 364 and the
+alternative 365 at the same entry. Both pass, so `determined` is `weak`
+(exit 1). Two abstract results alone leave a `candidate`, as does a
+refusal by either evaluator (exit 1). The law rejects 365 because
+`365 + 40 + 4 != 408`.

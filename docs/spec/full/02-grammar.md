@@ -170,6 +170,11 @@ origin          = "(" origin_name { "," origin_name } ")" ;   (* own.origin, ful
 origin_name     = identifier | "static" | "self" ;
 ```
 
+The `contract_clause` above describes executable clauses. The inactive
+proposal in §2.15 shows exactly where to add proof-only clauses and an
+effect declaration. Neither changes the bootstrap grammar. The `loop_spec`
+production in §2.10 also remains outside the bootstrap profile.
+
 ## 2.6 Generics [gram.generics]
 
 **v0.2 (D026).** These two productions replace their v0.1 counterparts;
@@ -583,11 +588,73 @@ region_stmt        = "region" identifier block ;
 
 `proof` is already reserved. Treat tactic names contextually only at the
 start of a step. Steps consume the first pending goal and prepend new
-goals in declaration order. Require an empty goal list at the closing brace.
+goals in declaration order. A completed proof has no goals at the closing
+brace. Completion is a verification judgment, never a parsing condition.
+For the proposed `app1` diagnostics see [§19.8](19-contracts.md#198-ghost-code-and-proofs-contractghost-reserved).
 Only immutable value parameters are eligible. Proof calls have no
 executable result. Recognize `region` only in the statement prefix
 `region identifier {` and `assert` only after item-level `comptime` here.
 Keep `region(x)`, `comptime fn` and `comptime { ... }` unchanged.
+
+### Application verification delta (inactive) [gram.proofs] [experimental]
+
+For [§19](19-contracts.md#first-profile) use the following substitutions
+only in the proposal. In §2.5 replace `{ contract_clause }` after the
+optional `where_clause` with `application_spec`. Add `requirement_item`
+to `item_kind` and `ghost_binding` and `lemma_call` to `statement`.
+Keep `proof_item` above. In §2.10 replace `{ loop_spec }` with
+`[ application_loop ]` for `while` only. Only `loop_inv` accepts
+`invariant ghost`. Struct and enum invariants keep §2.8's executable
+`invariant_clause`. Add `quantified` to `expr` inside clauses and proof
+expressions. Apply condition position to the endpoints and body so that
+a following block remains the function or loop body.
+
+```ebnf
+application_spec = [ effect_clause ] { application_clause } ;
+effect_clause    = "effects" "(" [ identifier { "," identifier } ] ")" ;
+application_clause = contract_clause
+                   | ( "requires" | "ensures" ) "ghost" cond_expr ;
+application_loop = loop_inv { loop_inv } "decreases" cond_expr ;
+loop_inv         = "invariant" [ "ghost" ] cond_expr ;
+quantified       = ( "forall" | "exists" ) identifier "in"
+                   or_expr ".." or_expr "=>" cond_expr ;
+ghost_binding    = "ghost" "const" identifier "=" expr END ;
+lemma_call       = "proof" lemma_use END ;
+lemma_use        = path "(" [ expr { "," expr } ] ")" ;
+requirement_item = "ghost" "requirement" identifier "(" [ param_list ] ")"
+                   "for" path "{" { proof_pre [ ";" ] }
+                   proof_post [ ";" ] { proof_post [ ";" ] } "}" ;
+```
+
+Inside a `requirement_item`, each clause may end with one `;`.
+A newline before the next clause adds no `END` [lex.semi]. Test
+`requires a; requires b; ensures c; ensures d;` in a requirement body.
+Replacing each semicolon with a newline or removing all four must give
+the same four clauses. In that body reject `;;`, `requires` after
+`ensures` and a missing `ensures`.
+
+Ordinary functions still allow either clause kind in any order without
+semicolons (§2.5). Lemmas follow `proof_item`. Steps and statements keep
+`END`. Parse `compute; omega` and the newline variant. Reject
+`compute omega` on one line.
+
+Recognize `effects` only before clauses in a function definition, `requirement`
+only after item-level `ghost`, and a quantifier only with the binder and
+`in`. Its body extends as far right as possible. Parenthesize it to use
+it as an operand. Resolve `int`, `seq`, `math`, `snapshot`, `sum` and
+`narrow` as proof built-ins in proof contexts only. Parse `narrow`'s
+first argument as a machine type name. Reject a conflicting unqualified
+binding there. Use ordinary expression syntax for calls and `old`.
+
+Restrict `proof_item` and `requirement_item` to module scope, named
+parameters without modes or `self`, and no variadics. Parse the #170
+step vocabulary above. Require a `lemma_use` after `apply` in `app1`.
+Only `apply`, `compute` and `omega` have verification rules in this profile.
+A statement `proof extend(s, i)` adds a fact in a function body;
+`apply extend(s, i)` works backwards inside a proof. Reject `proof fn`
+in statement position and a ghost value used by an executable clause.
+For absent and partial loop annotations see [§19.7](19-contracts.md#197-loop-invariants-and-assertions-contractloop-full).
+Other #170 productions remain separate proposals.
 
 At activation add positive, malformed and identifier-collision cases to
 both compiler parsers, tree-sitter, formatter and diagnostics in one change.
