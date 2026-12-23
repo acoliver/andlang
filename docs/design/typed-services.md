@@ -9,7 +9,7 @@ through helpers, reject an undeclared host read and keep D022 sharing.
 ## Candidate syntax for review
 
 This grammar is inactive. Read `Clock` and `Files` as ordinary traits
-with methods `now(self) -> i64` and `read(self, path: str) -> Result[String, Error]`
+with methods `now(self) -> i64` and `read(self, path: str) -> Result<String, Error>`
 respectively, subject to normal lifetime and return-origin rules.
 For a first prototype restrict service methods to shared, synchronous
 borrows. A file reader can return owned bytes where a view cannot escape.
@@ -30,7 +30,7 @@ pub fn expired(deadline: i64) -> bool needs Clock {
     Clock.now() >= deadline
 }
 
-pub fn refresh(path: str, deadline: i64) -> Result[bool, Error]
+pub fn refresh(path: str, deadline: i64) -> Result<bool, Error>
     needs Clock, Files
 {
     if !expired(deadline) { return Ok(false) }
@@ -67,7 +67,10 @@ update both parsers, formatter, grammar corpus and diagnostics together.
   socket in a closed test declaring only fixture access. A bound mutable
   global or foreign function cannot acquire purity through a wrapper.
 
-Use the [existing effect analysis](goose.md) for both projections.
+Use the [effect analysis proposed for #135](goose.md) for both projections.
+It is not implemented. Today the compiler checks only `unsafe` and `pure`
+declarations at calls. Computing the transitive summaries comes first: the
+closed-test guarantee and test reuse below depend on them.
 Include argument and provider construction, all reachable trait targets,
 callbacks, `?`, defer, drop and enabled executable contract expressions.
 Propagate unions to a fixed point in recursive groups. A missing summary,
