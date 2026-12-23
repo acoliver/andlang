@@ -132,10 +132,12 @@ Set both `ANDLANG_*_DIR` variables. An earlier `all` run at this
 commit exited 1 without them because a check that runs from a
 temporary directory could not read `stage0/std/prelude.and`.
 
-This section was added after the tested commit. The coverage
-baseline hashes `CONVERSION.md`, so
-`port_coverage.py --check` will report this file on a tree that
-contains the section until the baseline is reviewed and rewritten.
+After the inventory corrections, a clean build at
+`dbb604203baa079b36683de29e783a6de8cc451f` reproduced these results.
+The 97 inventory tests passed, the baseline matched after the build,
+and the map had references from both systems for all 291 pairs.
+The separate `angle` and `--require-all` checks still exited 1.
+The hashes below refer to the earlier candidate `2b3ff4c3`.
 
 SHA-256 of inputs and the built compiler at the candidate:
 
@@ -185,15 +187,20 @@ bootstrap. Then, in a disposable clean checkout of `61a9b104`:
 ```sh
 git checkout 605ae223 -- formal/lean/transfer/suite.py
 make -C formal -j4 dev
+export ANDLANG_STD_DIR=/absolute/path/to/f8b44330/stage0/std
+export ANDLANG_RUNTIME_DIR=/absolute/path/to/f8b44330/stage0/runtime
 ANDC=/absolute/path/to/f8b44330/andc python3 -B \
   formal/lean/transfer/gate3_tail_delta.py --jobs 4 \
   --replay formal/lean/transfer/gate3_tail_pin_delta.json
 ```
 
-`rocq` and `lean` must be on `PATH`. The expected exit status is
-1. This recipe is reconstructed from the retained log and tracked
-evidence and was not rerun while writing this entry. The log,
-`16c-tail-replay-f8.log`, has SHA-256
+`rocq` and `lean` must be on `PATH`. Check all 86 verdicts and both
+names above. Exit 1 alone can also mean that the compiler failed to
+find the prelude. The retained compiler and a fresh C-bootstrap build
+of `f8b44330` both reproduced 84 verified pins and the two disagreements
+at PCs 40 and 31, respectively. The fresh binary's SHA-256 was
+`5bd4be2561f8c03e0cf0f3dc8dc90670c5d710527886c343351102f96b3420c9`.
+The original log, `16c-tail-replay-f8.log`, has SHA-256
 `5f0d6a0d2f4c1841829c4b246bcf2278815445db206da7b64367cfbfdf97de03`.
 It does not record the compiler's hash; the `f8b44330` build used
 for the pin delta was
