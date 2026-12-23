@@ -5,7 +5,11 @@ import Pilot.Loans
 namespace Pilot.Memory
 open Pilot.Ownership
 
-inductive Tree (F : Type → Type) where
+universe u v
+
+-- The payload universe is a parameter, as in the source. The domain stays `Type`
+-- because a tree applies `F` only to `Int` and `Unit`.
+inductive Tree (F : Type → Type u) : Type u where
   | int : F Int → Tree F
   | unit : F Unit → Tree F
   | record : Tree F → Tree F → Tree F
@@ -32,25 +36,25 @@ def shapeEq : Ty → Ty → Bool
   | .record l r, .record a b => shapeEq l a && shapeEq r b
   | _, _ => false
 
-def getFields : path → Tree F → Option (Tree F)
+def getFields {F : Type → Type u} : path → Tree F → Option (Tree F)
   | [], t => some t
   | .Fst :: p, .record l _ => getFields p l
   | .Snd :: p, .record _ r => getFields p r
   | _, _ => none
 
-def setFields : path → Tree F → Tree F → Option (Tree F)
+def setFields {F : Type → Type u} : path → Tree F → Tree F → Option (Tree F)
   | [], _, x => some x
   | .Fst :: p, .record l r, x => (setFields p l x).map (fun a => .record a r)
   | .Snd :: p, .record l r, x => (setFields p r x).map (.record l)
   | _, _, _ => none
 
-def replaceLocal {A : Type} : Nat → List A → A → Option (List A)
+def replaceLocal {A : Type u} : Nat → List A → A → Option (List A)
   | _, [], _ => none
   | 0, _ :: rest, x => some (x :: rest)
   | n+1, a :: rest, x => (replaceLocal n rest x).map (a :: ·)
 
-def get (xs : List (Tree F)) (p : place) := xs[p.1]?.bind (getFields p.2)
-def put (xs : List (Tree F)) (p : place) (new : Tree F) := do
+def get {F : Type → Type u} (xs : List (Tree F)) (p : place) := xs[p.1]?.bind (getFields p.2)
+def put {F : Type → Type u} (xs : List (Tree F)) (p : place) (new : Tree F) := do
   let old ← xs[p.1]?
   let t ← setFields p.2 old new
   replaceLocal p.1 xs t
@@ -60,7 +64,7 @@ inductive TreeRel (R : ∀ A, F A → G A → Prop) : Tree F → Tree G → Prop
   | unit {x y} : R Unit x y → TreeRel R (.unit x) (.unit y)
   | record {l a r b} : TreeRel R l a → TreeRel R r b → TreeRel R (.record l r) (.record a b)
 
-inductive All₂ {A B : Type} (R : A → B → Prop) : List A → List B → Prop
+inductive All₂ {A : Type u} {B : Type v} (R : A → B → Prop) : List A → List B → Prop
   | nil : All₂ R [] []
   | cons {x y xs ys} : R x y → All₂ R xs ys → All₂ R (x::xs) (y::ys)
 

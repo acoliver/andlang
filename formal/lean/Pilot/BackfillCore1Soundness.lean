@@ -8,7 +8,8 @@ namespace Core1
 open Pilot.Ownership Pilot.Memory
 open Core0 (Expr Facts ready forgets weaker intTy Matches present load loadTree eval write)
 
-theorem relatedApp {A B : Type} {R : A → B → Prop} {P F : List A} {Q M : List B}
+universe u v in
+theorem relatedApp {A : Type u} {B : Type v} {R : A → B → Prop} {P F : List A} {Q M : List B}
     (h : All₂ R P Q) (k : All₂ R F M) : All₂ R (P++F) (Q++M) := by
   induction h with
   | nil => exact k
@@ -51,7 +52,8 @@ theorem getLocalBase {I : Layout} {P : Facts} (F : Facts) (p : place) (base : ba
   unfold baseOk at base
   simp [Pilot.Memory.get, localPlace, base, nthShift]
 
-theorem replaceLocalShift {A : Type} (P F : List A) (n : Nat) (a : A) :
+universe u in
+theorem replaceLocalShift {A : Type u} (P F : List A) (n : Nat) (a : A) :
     replaceLocal (P.length+n) (P++F) a = (replaceLocal n F a).map (P ++ ·) := by
   induction P with
   | nil => cases h : replaceLocal n F a <;> simp [h]
@@ -77,14 +79,16 @@ theorem putLocalBase {I : Layout} {P F G : Facts} {p : place} {a : Fact}
       simp [e, s] at h
       simp [s, replaceLocalShift, h]
 
-theorem putGetSameFields {F : Type → Type} {fs : path} {t u : Tree F}
+universe u in
+theorem putGetSameFields {F : Type → Type u} {fs : path} {t u : Tree F}
     (h : getFields fs t = some u) : setFields fs t u = some t := by
   induction fs generalizing t with
   | nil => simp [getFields] at h; simp [setFields, h]
   | cons f fs ih =>
     cases f <;> cases t <;> simp [getFields] at h <;> simp [setFields, ih h]
 
-theorem replaceLocalSame {A : Type} {xs : List A} {n : Nat} {a : A} (h : xs[n]? = some a) :
+universe u in
+theorem replaceLocalSame {A : Type u} {xs : List A} {n : Nat} {a : A} (h : xs[n]? = some a) :
     replaceLocal n xs a = some xs := by
   induction xs generalizing n with
   | nil => simp at h
@@ -93,7 +97,8 @@ theorem replaceLocalSame {A : Type} {xs : List A} {n : Nat} {a : A} (h : xs[n]? 
     | zero => simp at h; simp [replaceLocal, h]
     | succ n => simp at h; simp [replaceLocal, ih h]
 
-theorem putGetSame {F : Type → Type} {M : List (Tree F)} {p : place} {a : Tree F}
+universe u in
+theorem putGetSame {F : Type → Type u} {M : List (Tree F)} {p : place} {a : Tree F}
     (h : Pilot.Memory.get M p = some a) : put M p a = some M := by
   unfold Pilot.Memory.get at h
   unfold put
@@ -374,7 +379,8 @@ theorem deliverSound {T : Table} {M : Store} {I : Layout} {C : Scope} {P F : Fac
       · exact configWellTyped tables base hm st (.finish yes)
     | unit | record => simp [shape, treeMap, intTy] at sv
 
-theorem getFieldsApp {F : Type → Type} (a : Tree F) (xs ys : path) :
+universe u in
+theorem getFieldsApp {F : Type → Type u} (a : Tree F) (xs ys : path) :
     getFields (xs++ys) a =
       match getFields xs a with
       | some b => getFields ys b

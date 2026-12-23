@@ -24,9 +24,10 @@ The candidate is on `compiler-3/268-backfill`, three commits above
 `db92072f`: `605ae223` (pin Lean for temporary graph replays),
 `38bdb9cb` (Core1 and Core2 backfill) and `2b3ff4c3` (inventory
 checks). It leaves the converter's pin ledger and new-delta
-evidence files as they were at `db92072f`. Inventory tooling is
-being corrected separately, and the results below do not cover
-those corrections.
+evidence files as they were at `db92072f`. The next commit,
+`dbb60420`, corrects the inventory tooling. The candidate results
+below do not include that correction or the later
+[follow-up](#follow-up-on-4d858d67).
 
 ### What the candidate adds
 
@@ -164,6 +165,92 @@ values are:
 The candidate run did not include the `pins`, `angle-package`,
 `std-angle`, `host` or `blockers` modes, or `cargo test`.
 
+### Follow-up on `4d858d67`
+
+These changes sit on top of `4d858d67`. They are separate evidence
+from the candidate results above.
+
+- [Argument loans](lean/BackfillArguments.md): counterparts for all
+  69 named declarations in `ArgumentLoan.v`, `ArgumentArity.v`,
+  `NestedTake.v` and `ArgumentThird.v`, with 38 theorem replay
+  roots, 37 more mapped audit members in four commands, and
+  statement contracts for six roots.
+- [Universe levels](lean/BackfillCore1.md#universe-levels): the six
+  Core1 helpers that were fixed at level 0 now take any `Type`
+  level. `Pilot.BackfillUniverses` fails the build if that is
+  undone. `Prop` instances and a larger domain for `F` are still
+  missing.
+- [Core0 wrappers](lean/Backfill.md): `carrier`, `erased` and `bit`
+  now take `Sort u`, so they accept a larger universe or a
+  proposition as the Rocq definitions do. `Core0.carrier True` is a
+  `Prop`, while Rocq rejects `(carrier True : Prop)`. This does not
+  widen tree payloads or the domain of `F`.
+- [Adequacy rejections](lean/Backfill.md#rejected-statements):
+  `negative.sh` now carries the four `Fail Definition` checks. Each
+  rejects one term at one type.
+- [Audit claims](coverage-baseline.md#audit-claims): the inventory
+  reads audits outside `*Assumptions.v` files, expands imported
+  tuples into qualified claims and pins each claim and its targets
+  in the baseline. A declaration pair and an audit target must
+  agree.
+- [Imported leaf mappings](coverage-baseline.md#imported-leaf-mappings):
+  `port.LEAVES` can give a target to a claim inside an imported
+  tuple, so `--require-all` can pass once every claim has one. A
+  tuple, or a declaration whose `:=` body only names another,
+  cannot take a target. The table is empty.
+- [Retirement records](coverage-baseline.md#retirements) are checked
+  against Git history. Use a full clone (CI fetch depth 0).
+- The temporary replay test in `transfer/test_suite.py` now checks
+  the pinned Lean version and the exact false verdict diagnostic.
+
+All 83 imported occurrences (75 `Example` declarations in four
+tuple members) remain unmapped. No proof was added for them. The
+inventory reads text and does not compare statements. A mapped
+target without a declaration pair has not been compared with
+anything.
+
+The checks ran in a new full clone of `4d858d67` with the
+follow-up changes copied over it, so this is not a tested commit.
+They used Rocq 9.3.1, Lean 4.10.0 and the compiler built at
+`dbb60420` (SHA-256
+`0be8396da0aa3d50290d090ffaacac6a088271fd5e40de1339f94b11a4198fed`).
+`compiler/`, `bootstrap/`, `stage0/` and the Rocq theories are
+unchanged since that build.
+
+| Check | Result on 2026-12-23 |
+| --- | --- |
+| `make -C formal check` | exit 0; 110 reports of `Closed under the global context`; independent Rocq kernel replay passed |
+| `verify-conversion.sh inventory` | exit 0; 136 tests and the reviewed baseline |
+| `verify-conversion.sh lean` | exit 0; 9,325 declarations and 3,318 theorem constants replayed; `propext`, `Quot.sound`, `Classical.choice`; all negative controls rejected |
+| `verify-conversion.sh solver` | exit 0; bounded diagnostics, no proof credit |
+| `verify-conversion.sh compare` | exit 0; see below |
+| `verify-conversion.sh angle` | **exit 1**; 12 cases, 10 kernel replayed, 2 without graphs |
+| Linked map with fresh Rocq and Lean references | exit 0; references from both systems for all 360 pairs |
+| `port.py --require-all` | **exit 1** |
+
+The `compare` mode agreed on 248 graphs, 9,632 rows and 48,605 slot
+readiness checks, matched `validate11` on 248 Rocq verdicts (113
+accepted, 135 refused) and both join controls, replayed 313 MIR
+verdicts (147 accepted, 166 refused, 61 unsupported exports), ran
+36 foreign-call cases with 27 graphs, and reported 365 equalities
+in 298 of 489 example statements from 59 modules.
+
+| Inventory measure | Candidate | Follow-up |
+| --- | --- | --- |
+| `Print Assumptions` commands, mapped; pending | 37; 73 | 41; 69 |
+| Audit members, mapped; unmapped | 72; 684 | 109; 647 |
+| Claim occurrences, mapped (of 835) | not measured | 109 |
+| Unique claims, mapped (of 809) | not measured | 101 |
+| Unique mapped claims without a declaration pair | not measured | 62 |
+| Rocq declaration rows, explicitly paired (of 6,171) | 291 | 360 |
+| Rocq declaration rows without a pair | 5,880 | 5,811 |
+| Required replay names | 331 | 369 |
+| Replay names without any mapping | 160 | 160 |
+
+The follow-up did not run the `pins`, `angle-package`, `std-angle`,
+`host` or `blockers` modes, `cargo test` or the historical tail
+replay.
+
 ### Historical tail graph replay, a separate run
 
 This run is not part of the candidate results. It used the
@@ -218,10 +305,12 @@ candidate compiler, so this replay is historical evidence only.
 
 | Gap | Last checked | Blocker or decision | Owner; next step |
 | --- | --- | --- | --- |
-| 73 audit commands, 684 members and most declaration pairs | `2b3ff4c3` | Ports and proofs not done or not recorded | compiler-3; work from `port.py --pending` in dependency order |
+| 69 audit commands, 647 members and most declaration pairs | follow-up | Ports and proofs not done or not recorded | compiler-3; work from `port.py --pending` in dependency order |
+| 83 imported tuple occurrences, 75 declarations | follow-up | No Lean target; a mapping path exists but proves nothing | compiler-3; port and replay each claim, then add it to `port.LEAVES` |
 | Validation implies certification for the graph validator | `2b3ff4c3` | Lean proof still open | compiler-3; port the Rocq statement, then prove it |
-| Six Core1 helpers cover fewer universe levels than Rocq | `2b3ff4c3` | Needs universe-polymorphic `Pilot.Memory`; narrower theorems stay open | compiler-3; see [universe levels](lean/BackfillCore1.md#universe-levels) |
-| Statement contracts cover only `core1_safety` and `core2_safety` among Core1/Core2 roots | `2b3ff4c3` | Other same-name changes depend on baseline review | compiler-3; review and extend contracts |
+| Six Core1 helpers lack Rocq's `Prop` instances; tree `F` has domain `Type`; `related*` lemmas in `Pilot.Memory` stay at level 0 | follow-up | Lean `List` and `Type u` exclude `Prop`; the rest is not attempted | compiler-3; see [universe levels](lean/BackfillCore1.md#universe-levels) |
+| `NestedLoans.v` and `OriginOrder.v` unported | follow-up | Their graph and origin dependencies lack complete maps | compiler-3; see [loan obligations](lean/BackfillArguments.md#remaining-loan-obligations) |
+| Statement contracts cover only both safety theorems, six Core1 helpers and six argument loan roots among the backfill proofs for Core1, Core2 and loans | follow-up | Other same-name changes depend on baseline review | compiler-3; review and extend contracts |
 | Two `IllegalHole` rows above | historical run | Source checker accepts them; checker is outside this research change | compiler lead decision; rerun the tail recipe after a fix |
 | `angle_id_call` and `angle_index_generic` | `2b3ff4c3` | Graph emitter does not support these generic definitions | emitter owner to be agreed; rerun `angle` |
 | Five or-pattern destructor cases | recorded at `7454445e` | Graph emitter refuses them; destructor correspondence unproved | owner to be agreed; see the evidence below |
@@ -230,9 +319,8 @@ candidate compiler, so this replay is historical evidence only.
 
 The issue's full-baseline, map, replay and failure-control
 acceptance criteria remain open until these gaps and the
-declaration-level review are closed. Next, compiler-3 will finish
-the separate inventory correction, review and refresh the
-baseline, and continue the historical ports. At integration,
+declaration-level review are closed. Next, compiler-3 will
+continue the historical ports. At integration,
 fetch the conversion tip again, preserve both histories, and carry
 replay credit only where source and graph hashes both match. This
 entry does not change the Rocq release gates or claim equivalence

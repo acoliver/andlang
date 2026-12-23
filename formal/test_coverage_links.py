@@ -59,7 +59,7 @@ class Paired(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name) / "repo"
         repo.mkdir()
-        self.tree = Synthetic(repo)
+        self.tree = Synthetic(self, repo)
         self.globs = Path(tmp.name) / "globs"
         self.tree.edit("_CoqProject", "-Q theories Core0\n",
                        "-Q theories Core0\ntheories/Tree.v\n")
@@ -203,6 +203,12 @@ class Paired(unittest.TestCase):
                 self.tree.write(TABLE, table(source))
                 self.assert_rejected(
                     f"Core0.Tree.picked has no completed proof: {closer}")
+
+    def test_audit_cannot_target_a_lean_only_declaration(self):
+        path = "theories/OriginsAssumptions.v"
+        group = {**port.GROUPS[path]["audited"], "origin_safety": "Tree.helper"}
+        with patch.dict(port.GROUPS, {path: {"audited": group}}):
+            self.assert_rejected("audit target is listed as Lean-only.*Tree.helper")
 
     def test_dangling_names(self):
         for old, new, message in (

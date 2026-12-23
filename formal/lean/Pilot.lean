@@ -32,3 +32,8 @@ import Pilot.BackfillCore2Typing
 import Pilot.BackfillCore2Soundness
 import Pilot.BackfillCore2Examples
 import Pilot.BackfillStatements
+import Pilot.BackfillUniverses
+import Pilot.BackfillArgumentLoan
+import Pilot.BackfillArgumentArity
+import Pilot.BackfillNestedTake
+import Pilot.BackfillArgumentThird

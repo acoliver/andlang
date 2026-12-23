@@ -145,7 +145,26 @@ def main : IO Unit := do
       `Core2.Examples.pushLenExecutes, `Core2.Examples.setCopyExecutes,
       `Core2.Examples.laterSharedLendRejected, `Core2.Examples.laterExclusiveLendRejected,
       `Core2.Examples.receiverFieldMoveRejected, `Core2.Examples.nonreceiverMutRejectsCopyout,
-      `Core2.Examples.nestedReceiverWriterRejected] do
+      `Core2.Examples.nestedReceiverWriterRejected,
+      `Core2.ArgumentLoan.argumentProtected, `Core2.ArgumentLoan.sharedThenRead,
+      `Core2.ArgumentLoan.writerInputs, `Core2.ArgumentLoan.copyThenWrite,
+      `Core2.ArgumentLoan.sharedThenWriteRejected, `Core2.ArgumentLoan.disjointMove,
+      `Core2.ArgumentLoan.sharedThenMoveRejected, `Core2.ArgumentLoan.copyResult,
+      `Core2.ArgumentArity.plannedLend, `Core2.ArgumentArity.ownedOperandTyped,
+      `Core2.ArgumentArity.operandReservation, `Core2.ArgumentArity.nestedMutDisjoint,
+      `Core2.ArgumentArity.sharedWriterAnyArity, `Core2.ArgumentArity.threeSlotWriter,
+      `Core2.ArgumentArity.threeSlotReader, `Core2.ArgumentArity.middleConflict,
+      `Core2.ArgumentArity.middleDisjoint, `Core2.NestedTake.readTyped,
+      `Core2.NestedTake.readSlot, `Core2.NestedTake.functionsTyped, `Core2.NestedTake.outerInputs,
+      `Core2.NestedTake.innerInputs, `Core2.NestedTake.differentRootTyped,
+      `Core2.NestedTake.sameRootRejected, `Core2.NestedTake.differentRootResult,
+      `Core2.ArgumentThird.nestedChangeDisjoint, `Core2.ArgumentThird.thirdOuterTyped,
+      `Core2.ArgumentThird.thirdFunctionsTyped, `Core2.ArgumentThird.thirdOuterInputs,
+      `Core2.ArgumentThird.secondWriterInputs, `Core2.ArgumentThird.secondWriterTyped,
+      `Core2.ArgumentThird.storeThirdTyped, `Core2.ArgumentThird.thirdDisjointTyped,
+      `Core2.ArgumentThird.thirdDisjointResult, `Core2.ArgumentThird.thirdPlan,
+      `Core2.ArgumentThird.thirdSameRootRejected, `Core2.ArgumentThird.sequencedTyped,
+      `Core2.ArgumentThird.sequencedResult] do
     unless goals.contains root do throw (IO.userError s!"missing {root}")
   IO.println s!"Kernel replay over Std: {delta.size} declarations, {goals.size} theorem constants (including generated lemmas)"
   IO.println s!"Transitive assumptions: {state.axioms}"

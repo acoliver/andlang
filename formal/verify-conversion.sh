@@ -4,10 +4,12 @@ set -eu
 cd "$(dirname "$0")/.."
 case "${1:-all}" in
   inventory)
-    # Needs a git checkout: the coverage file list comes from git ls-files.
+    # Needs a full clone: the file list comes from git ls-files, and the
+    # retirement checks read history.
     python3 -B formal/port.py
     python3 -B formal/test_port.py
     python3 -B formal/test_coverage.py
+    python3 -B formal/test_coverage_audits.py
     python3 -B formal/test_coverage_links.py
     python3 -B formal/port_coverage.py --check
     ;;

@@ -2,11 +2,13 @@
 
 Text only. Nothing here runs Rocq or Lean or gives proof credit. A
 ``mapped-audit`` record says that port.py names a Lean target for one
-audit member and that Replay.lean requires it. Equivalence is unreviewed.
+audit member, or for every claim of its imported tuple, and that Replay.lean
+requires each target. Equivalence is unreviewed.
 
 The default mode prints the full map, built on demand. ``--check`` compares
 the tree with coverage-baseline.json, which holds per-path hashes, replay
-roots, audit members, retirements and declaration pairs. Run
+roots, audit members, resolved audit claims with their targets, retirements
+and declaration pairs. coverage_audits.py expands imported audit tuples. Run
 ``--write-baseline`` only after reviewing what ``--check`` reports.
 
 coverage_links.py pairs declarations from the porting tables. ``--rocq-globs``
@@ -20,10 +22,12 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import textwrap
 
+import coverage_audits
 import coverage_links
 import port
 
@@ -406,6 +410,59 @@ def lean_declarations(text, rel):
     return _Lean(text, rel).scan()
 
 
+def _git(root, *args):
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+
+
+def _check_provenance(root, record):
+    """The path left history at ``removed_in``, a child of ``last_sha``."""
+    path, last, removed = record["path"], record["last_sha"], record["removed_in"]
+    for sha in (last, removed):
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError(f"retirement of {path} needs a full commit SHA, got {sha!r}")
+        if _git(root, "cat-file", "-e", f"{sha}^{{commit}}").returncode:
+            raise ValueError(f"unknown retirement commit for {path}: {sha}; "
+                             "the check needs full Git history")
+    if last not in _git(root, "rev-parse", f"{removed}^@").stdout.split():
+        raise ValueError(f"retirement of {path}: {last} is not a parent of {removed}")
+    if _git(root, "merge-base", "--is-ancestor", removed, "HEAD").returncode:
+        raise ValueError(f"retirement of {path}: {removed} is not an ancestor of HEAD")
+    if _git(root, "cat-file", "-e", f"{last}:./{path}").returncode:
+        raise ValueError(f"retired path {path} is not present at last_sha {last}")
+    if not _git(root, "cat-file", "-e", f"{removed}:./{path}").returncode:
+        raise ValueError(f"retired path {path} is still present at removed_in {removed}")
+
+
+def _unique_paths(records):
+    paths = [r["path"] for r in records]
+    repeated = sorted({p for p in paths if paths.count(p) > 1})
+    if repeated:
+        raise ValueError(f"duplicate retirement path: {', '.join(repeated)}")
+
+
+def _check_retirements(root, records):
+    """Every record is complete, reviewed and matches Git history.
+
+    The reviewer is a statement in the record. Nothing authenticates it.
+    """
+    fields = {"path", "last_sha", "removed_in", "replacement", "reviewer"}
+    for record in records:
+        if set(record) != fields:
+            raise ValueError(f"retirement record needs exactly {', '.join(sorted(fields))}")
+        for field in sorted(fields):
+            if not record[field].strip():
+                raise ValueError(f"empty retirement {field}: {record['path']!r}")
+        if record["reviewer"].strip() == "unapproved":
+            raise ValueError(f"unapproved retirement: {record['path']}")
+        # Another spelling of a path would pass the duplicate and presence checks.
+        path = record["path"]
+        if posixpath.normpath(path) != path or path.startswith(("/", "../")):
+            raise ValueError(f"retirement path is not a plain relative path: {path!r}")
+    _unique_paths(records)
+    for record in records:
+        _check_provenance(root, record)
+
+
 def listed_files(root):
     out = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others",
@@ -472,68 +529,22 @@ def _lean_index(root, files):
     return rows, gaps, declared, sorted(library - reached)
 
 
-class _Resolver:
-    """Resolve an audit member to one Rocq declaration through its imports."""
+def audit_members(root, manifests, rows=None):
+    """Return (member records, claim occurrences) with imported tuples expanded."""
+    if rows is None:
+        rows = [row for rel in manifests
+                for row in rocq_declarations((root / rel).read_text(), rel)[0]]
 
-    def __init__(self, root, manifests, rows):
-        self.root = root
-        self.modules = {Path(p).stem: p for p in manifests}
-        self.rows, self.imports, self.closures = {}, {}, {}
-        self.unfinished = {r["qualified_name"]: r["unfinished"] for r in rows if "unfinished" in r}
-        for row in rows:
-            self.rows.setdefault(row["source_path"], []).append(row)
+    def imports(rel):
+        return _imports(root, rel, "rocq")
 
-    def direct(self, rel):
-        if rel not in self.imports:
-            stems = [n.split(".")[-1] for n in _imports(self.root, rel, "rocq")]
-            self.imports[rel] = [self.modules[s] for s in stems if s in self.modules]
-        return self.imports[rel]
-
-    def closure(self, rel):
-        if rel not in self.closures:
-            seen, todo = set(), list(self.direct(rel))
-            while todo:
-                path = todo.pop()
-                if path not in seen:
-                    seen.add(path)
-                    todo += self.direct(path)
-            self.closures[rel] = sorted(seen)
-        return self.closures[rel]
-
-    def resolve(self, record):
-        rel, member = record["source_path"], record["member"]
-        for scope in ([rel, *self.direct(rel)], [rel, *self.closure(rel)]):
-            # "File.Module.name", which a member may give with or without File.
-            dotted = [(r["qualified_name"].split("/")[-1], r["qualified_name"])
-                      for p in scope for r in self.rows.get(p, ())]
-            for match in (lambda n: member in (n, n.partition(".")[2]),
-                          lambda n: n.endswith("." + member)):
-                found = sorted({full for name, full in dotted if match(name)})
-                if found:
-                    return found
-        raise ValueError(f"ghost audit member in {rel}: {member}")
-
-
-def _audit_map(root, manifests, rows):
-    resolver = _Resolver(root, manifests, rows)
+    resolver = coverage_audits.Resolver(root, manifests, rows, imports)
     audits = port.audit_records(root, manifests)
-    for record in audits:
-        found = resolver.resolve(record)
-        record["declaration"] = found[0] if len(found) == 1 else None
-        record["blocker"] = "" if record["lean_targets"] else "no mapping"
-        if len(found) == 1 and record["lean_targets"]:
-            unfinished = resolver.unfinished.get(found[0])
-            if unfinished:
-                raise ValueError(f"audit counterpart has no completed proof: "
-                                 f"{found[0]} ends in {unfinished}")
-        if len(found) > 1:
-            record.update(status="unmapped", lean_targets=[],
-                          blocker=f"ambiguous declaration: {', '.join(found)}")
-    return audits
+    return audits, coverage_audits.map_members(resolver, audits)
 
 
-def _targets(roots, declared, audits):
-    """Reverse records: every replay root and the audit members naming it."""
+def _targets(roots, declared, claims):
+    """Reverse records: every replay root and the audit claims naming it."""
     targets = {}
     for name in sorted(roots):
         if name not in declared:
@@ -541,7 +552,7 @@ def _targets(roots, declared, audits):
         row = declared[name]
         targets[name] = {"source_path": row["source_path"], "line": row["line"],
                          "declaration_sha256": row["declaration_sha256"], "sources": []}
-    for record in audits:
+    for record in claims:
         for name in record["lean_targets"]:
             # A replay root may be any declaration, but an audit claims a proof.
             if declared[name]["kind"] not in ("theorem", "lemma"):
@@ -589,13 +600,14 @@ def _summary(coverage, manifests):
     statuses = [r["status"] for r in records]
     return {
         "manifest_sources": len(manifests),
-        "audit_files": sum(p.endswith("Assumptions.v") for p in manifests),
+        "audit_files": len({r["source_path"] for r in audits}),
         "audit_commands": len(commands),
         "audit_commands_mapped": sum(commands.values()),
         "audit_commands_unmapped": len(commands) - sum(commands.values()),
         "audit_members": len(audits),
         "audit_members_mapped": members,
         "audit_members_unmapped": len(audits) - members,
+        **coverage_audits.totals(audits, coverage["audit_claims"], records),
         "declarations": len(coverage["rows"]),
         "lean_declarations": len(coverage["lean"]),
         "replay_roots": len(coverage["targets"]),
@@ -603,7 +615,6 @@ def _summary(coverage, manifests):
         "files": len(coverage["files"]),
         "gaps": len(coverage["gaps"]),
         "retired": len(RETIRED),
-        "retired_unapproved": sum(r["reviewer"] == "unapproved" for r in RETIRED),
         "replay_roots_without_any_mapping": sum(
             not (t["sources"] or t["declarations"]) for t in targets),
         "paired_declarations": len(records),
@@ -626,6 +637,7 @@ def build_coverage(root, rocq_globs=None, lean_refs=None):
     ``lean_refs`` is the parsed output of coverage_refs.py.
     """
     root = Path(root)
+    _check_retirements(root, RETIRED)
     manifests = port.manifest(root)
     files = listed_files(root)
     loose = sorted(p for p in set(files) - set(manifests) if p.endswith(".v"))
@@ -644,7 +656,7 @@ def build_coverage(root, rocq_globs=None, lean_refs=None):
     gaps += missed
     gaps += [{"source_path": p, "line": 0, "command": "include",
               "reason": "Lean fragment not scanned"} for p in files if p.endswith(".lean.inc")]
-    audits = _audit_map(root, manifests, rows)
+    audits, claims = audit_members(root, manifests, rows)
     roots = port.replay_roots(root)
     coverage = {
         "pins": dict(PINS),
@@ -652,13 +664,15 @@ def build_coverage(root, rocq_globs=None, lean_refs=None):
         "rows": rows,
         "lean": lean,
         "audits": audits,
-        "targets": _targets(roots, declared, audits),
+        "audit_claims": claims,
+        "targets": _targets(roots, declared, claims),
         "gaps": gaps,
         "unreached_lean_modules": unreached,
         "retired": RETIRED,
     }
     _link(root, coverage, manifests, roots)
     records = coverage["correspondence"]
+    coverage_audits.check_targets(claims, records, coverage["lean_targets"])
     if rocq_globs is not None:
         coverage_links.add_rocq_references(root, Path(rocq_globs), records, rows)
     if lean_refs is not None:
@@ -679,9 +693,21 @@ def _snapshot(coverage):
         "retired": coverage["retired"],
         "replay_roots": sorted(coverage["targets"]),
         "audit_members": members,
+        "audit_claims": _claim_pins(coverage["audit_claims"]),
         "files": coverage["files"],
         "correspondence": {r["rocq"]: _pair_entry(r) for r in coverage["correspondence"]},
     }
+
+
+def _claim_pins(claims):
+    """Identity chain and target list of every occurrence, keyed by written names."""
+    pins = {}
+    for claim in claims:
+        key = (f"{claim['source_path']} {claim['audit_command']} "
+               f"{' > '.join(claim['names'])}")
+        pins.setdefault(key, []).append(
+            [[*claim["chain"], claim["declaration"]], claim["lean_targets"]])
+    return pins
 
 
 def _pair_entry(record):
@@ -692,7 +718,15 @@ def _pair_entry(record):
 
 
 def _retirements(snapshot):
+    _unique_paths(snapshot["retired"])
     return {r["path"]: r for r in snapshot["retired"]}
+
+
+def _keyed_drift(label, old, new):
+    problems = [f"{label} removed: {n}" for n in sorted(old.keys() - new.keys())]
+    problems += [f"{label} added: {n}" for n in sorted(new.keys() - old.keys())]
+    return problems + [f"{label} changed: {n}"
+                       for n in sorted(old.keys() & new.keys()) if old[n] != new[n]]
 
 
 def _diff(expected, actual):
@@ -714,11 +748,8 @@ def _diff(expected, actual):
         problems += [f"{label} added: {x}" for x in sorted(new - old)]
     problems += [f"file changed: {p}" for p, digest in expected["files"].items()
                  if actual["files"].get(p, digest) != digest]
-    old, new = expected.get("correspondence", {}), actual["correspondence"]
-    problems += [f"correspondence removed: {n}" for n in sorted(old.keys() - new.keys())]
-    problems += [f"correspondence added: {n}" for n in sorted(new.keys() - old.keys())]
-    problems += [f"correspondence changed: {n}"
-                 for n in sorted(old.keys() & new.keys()) if old[n] != new[n]]
+    for label, key in (("audit claim", "audit_claims"), ("correspondence", "correspondence")):
+        problems += _keyed_drift(label, expected.get(key, {}), actual[key])
     return problems
 
 
@@ -736,15 +767,13 @@ def check_baseline(root=port.FORMAL):
 
 
 def write_baseline(root=port.FORMAL):
-    """Write the snapshot. Refuses an unapproved change to a retirement."""
+    """Write the snapshot. Refuses to drop a retirement."""
     path = Path(root) / BASELINE_NAME
     snapshot = _snapshot(build_coverage(root))
     if path.is_file():
         before, after = _retirements(json.loads(path.read_text())), _retirements(snapshot)
-        refused = sorted(
-            p for p in before.keys() | after.keys()
-            if before.get(p) != after.get(p)
-            and after.get(p, {}).get("reviewer", "unapproved") == "unapproved")
+        # A changed record was validated by the build. A dropped one has no reviewer.
+        refused = sorted(before.keys() - after.keys())
         if refused:
             raise ValueError(f"unapproved retirement change: {', '.join(refused)}")
     path.write_text(json.dumps(snapshot, indent=1, sort_keys=True) + "\n")

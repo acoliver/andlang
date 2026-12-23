@@ -23,12 +23,12 @@ _MEMBERS = re.compile(r"\s+(constructors|fields): ((?:[\w']+=[\w']+ ?)+)")
 _SOURCE = re.compile(
     r"^\| `formal/([\w/]+\.v)` \| `([0-9a-f]{40})` \| `([0-9a-f]{64})` \|$", re.M)
 _BASE = re.compile(r"^Base `([0-9a-f]{40})`", re.M)
-_STATEMENTS = frozenset(
+STATEMENTS = frozenset(
     "Theorem Lemma Corollary Proposition Fact Remark Example".split())
 # Lean kinds that can carry each Rocq kind. A Rocq kind that is absent cannot be
 # paired, so an assumption such as Axiom never counts as ported.
 _TARGET_KINDS = {
-    **dict.fromkeys(_STATEMENTS, ("theorem", "lemma")),
+    **dict.fromkeys(STATEMENTS, ("theorem", "lemma")),
     "Definition": ("def", "abbrev"), "Fixpoint": ("def",), "Abbreviation": ("abbrev",),
     "Instance": ("instance",), "Inductive": ("inductive",), "Variant": ("inductive",),
     "Record": ("structure",), "Structure": ("structure",), "Class": ("class",),
@@ -184,7 +184,7 @@ class _Linker:
                 f"{where}: {pair['rocq']} has no completed proof: {source['unfinished']}")
         if source["source_path"] not in table["sources"]:
             raise ValueError(f"{where}: no source pin for {source['source_path']}")
-        statement = source["kind"] in _STATEMENTS
+        statement = source["kind"] in STATEMENTS
         if target["kind"] not in _TARGET_KINDS.get(source["kind"], ()):
             raise ValueError(f"{where}: {source['kind']} paired with {target['kind']}")
         if pair["lean"] in self.targets:

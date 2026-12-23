@@ -27,6 +27,25 @@ pending audit counts in `port.py`.
 | `carrier`, `erased`, `bit` | `Core0.carrier`, `Core0.erased`, `Core0.bit` |
 | `int_val`, `unit_val` | `Core0.intVal`, `Core0.unitVal` |
 
+The three wrappers differ from the source in their universes:
+
+| Name | Rocq 9.3.1 | Lean |
+|---|---|---|
+| `carrier` | `Type@{carrier.u0} -> Type@{carrier.u0}` | `Sort u → Sort u` |
+| `erased` | `Type@{erased.u0} -> Set` | `Sort u → Type` |
+| `bit` | `Type@{bit.u0} -> Set` | `Sort u → Type` |
+
+None of the Rocq three is universe polymorphic, but each accepts
+`Type` below its global level and, by cumulativity, a proposition
+such as `True`. Lean needs `Sort u` for both. One difference
+remains: Rocq rejects `(carrier True : Prop)`, while in Lean
+`Core0.carrier True` is a `Prop`.
+
+`Pilot/BackfillUniverses.lean` applies each wrapper to a larger
+universe and to `True`, and checks that `Tree` over the three is
+`Value`, `Ty` and `Fact`. The domain of a tree's `F` is still
+`Type`; see [universe levels](BackfillCore1.md#universe-levels).
+
 Other names in the same area already had counterparts, so they
 are not declared again:
 
@@ -96,11 +115,26 @@ Targets are under `D028`.
 Statements were compared with the Rocq source by reading both.
 No premise was added or removed.
 
-## Not ported
+## Rejected statements
 
-`Adequacy.v` has four `Fail Definition` checks that require a
-type error: `unrelated`, `swapped`, `changed_observer` and
-`dropped_nsf`. They have no Lean counterpart.
+`negative.sh` carries the four `Fail Definition` checks from
+`Adequacy.v`. Each term checks at its own type, then must fail at
+`Debit.Goal` with the expected type mismatch as the only output.
+
+| Rocq | Term checked in Lean | Its type |
+|---|---|---|
+| `Debit.unrelated` | `@Eq.refl Nat 1` | `1 = 1` |
+| `Debit.swapped` | `Debit.goodBodyWeakSummary` | weak summary, under `0 < w` |
+| `Debit.changed_observer` | `onlyTag`, `Debit.tagOnly` restated with `tagAgrees` | tag agreement |
+| `Debit.dropped_nsf` | `restrictedSuccess`, `Debit.successOnly` at `Debit.restricted` | requirement, under `w + f ≤ b` |
+
+Limits: each control rejects one term at one type. It does not show
+that the other proposition is unprovable or that no other proof of
+`Goal` could be built from the term. `Goal` itself holds by
+`Debit.direct`. The probe files are temporary, so `Replay.lean`
+does not list their declarations and they get no independent replay.
+The Lean kernel checks the accepted ones when `negative.sh` runs.
+The expected error text is tied to Lean 4.10.0.
 
 ## Reproduce
 

@@ -4,6 +4,7 @@ Scanner tests read real sources and mutate them in memory. Omission
 tests use a small synthetic git repository, so each mutation has one
 cause and nothing in the checkout is written.
 """
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -286,7 +287,13 @@ class Synthetic:
             "      `Origins.invalidationExact, `Origins.extra] do\n    pure ()\n"),
     }
 
-    def __init__(self, repo):
+    def __init__(self, case, repo):
+        # The real retirement records name commits this repository lacks.
+        # Real leaf mappings name declarations this tree lacks.
+        for patcher in (patch.object(port_coverage, "RETIRED", []),
+                        patch.dict(port.LEAVES, clear=True)):
+            patcher.start()
+            case.addCleanup(patcher.stop)
         self.repo = repo
         self.root = repo / "formal"
         git(repo, "init", "-q")
@@ -316,7 +323,7 @@ class Omissions(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tree = Synthetic(Path(tmp.name))
+        self.tree = Synthetic(self, Path(tmp.name))
         port_coverage.write_baseline(self.tree.root)
 
     def check(self):
@@ -409,18 +416,6 @@ class Omissions(unittest.TestCase):
                        "theorem extra : True := trivial\nend Origins")
         self.assert_drift("duplicate Lean declaration Origins.extra")
 
-    def test_unapproved_retirement_change(self):
-        record = dict(port_coverage.RETIRED[0], path="theories/Gone.v", reviewer="unapproved")
-        with patch.object(port_coverage, "RETIRED", [*port_coverage.RETIRED, record]):
-            self.assert_drift("retirement record changed: theories/Gone.v")
-            with self.assertRaisesRegex(ValueError, "unapproved retirement"):
-                port_coverage.write_baseline(self.tree.root)
-
-    def test_retired_path_cannot_be_present(self):
-        record = dict(port_coverage.RETIRED[0], path="lean/Pilot.lean")
-        with patch.object(port_coverage, "RETIRED", [record]):
-            self.assert_drift("retired path is present")
-
     def test_missing_baseline(self):
         self.tree.baseline.unlink()
         self.assert_drift("missing reviewed baseline")
@@ -429,6 +424,128 @@ class Omissions(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "outside"):
             port_coverage.main(["--root", str(self.tree.root),
                                 "--output", str(self.tree.root / "map.json")])
+
+
+class Retirements(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tree = Synthetic(self, Path(tmp.name))
+        repo = self.tree.repo
+        self.tree.write("theories/Gone.v", "Definition gone := 1.\n")
+        self.older = commit(repo, "added")
+        self.tree.write("lean/notes.md", "n\n")
+        self.last = commit(repo, "last")
+        (self.tree.root / "theories/Gone.v").unlink()
+        self.removed = commit(repo, "removed")
+        self.tree.write("lean/notes.md", "later\n")
+        self.later = commit(repo, "later")
+        self.record = {"path": "theories/Gone.v", "last_sha": self.last,
+                       "removed_in": self.removed, "replacement": "none, dead code",
+                       "reviewer": "R"}
+
+    def retired(self, *records):
+        return patch.object(port_coverage, "RETIRED", list(records))
+
+    def invalid(self):
+        def change(**fields):
+            return [{**self.record, **fields}]
+
+        missing = {k: v for k, v in self.record.items() if k != "reviewer"}
+        return (
+            (change(reviewer=""), "empty retirement reviewer"),
+            (change(reviewer="  "), "empty retirement reviewer"),
+            (change(reviewer="unapproved"), "unapproved retirement"),
+            (change(replacement=""), "empty retirement replacement"),
+            (change(path=""), "empty retirement path"),
+            ([missing], "retirement record needs exactly"),
+            (change(extra="x"), "retirement record needs exactly"),
+            (change(last_sha=self.last[:12]), "full commit SHA"),
+            (change(removed_in="HEAD"), "full commit SHA"),
+            (change(last_sha="0" * 40), "unknown retirement commit"),
+            (change(last_sha=self.older), "is not a parent of"),
+            (change(path="theories/Never.v"), "not present at last_sha"),
+            (change(last_sha=self.removed, removed_in=self.later), "not present at last_sha"),
+            (change(last_sha=self.older, removed_in=self.last), "still present at removed_in"),
+            (change() + change(replacement="other"), "duplicate retirement path"),
+            (change() + change(path="./theories/Gone.v"), "not a plain relative path"),
+            (change(path="theories//Gone.v"), "not a plain relative path"),
+            (change(path="lean/../theories/Gone.v"), "not a plain relative path"),
+            (change(path="../formal/theories/Gone.v"), "not a plain relative path"),
+        )
+
+    def assert_rejected_on_write(self, records, message):
+        with self.retired(*records):
+            with self.assertRaisesRegex(ValueError, message):
+                port_coverage.write_baseline(self.tree.root)
+
+    def test_valid_record_is_written_and_checked(self):
+        with self.retired(self.record):
+            port_coverage.write_baseline(self.tree.root)
+            port_coverage.check_baseline(self.tree.root)
+
+    def test_clone_needs_the_retirement_history(self):
+        with self.retired(self.record):
+            port_coverage.write_baseline(self.tree.root)
+            commit(self.tree.repo, "baseline")
+            source = self.tree.repo.as_uri()
+            with tempfile.TemporaryDirectory() as tmp:
+                full, shallow = Path(tmp) / "full", Path(tmp) / "shallow"
+                git(Path(tmp), "clone", "-q", "--no-local", source, str(full))
+                port_coverage.check_baseline(full / "formal")
+                # last_sha is the fourth commit back, so three are one short.
+                git(Path(tmp), "clone", "-q", "--depth", "3", source, str(shallow))
+                with self.assertRaisesRegex(ValueError, "needs full Git history"):
+                    port_coverage.check_baseline(shallow / "formal")
+                git(shallow, "fetch", "-q", "--deepen", "1")
+                port_coverage.check_baseline(shallow / "formal")
+
+    def test_invalid_record_at_initial_creation(self):
+        for records, message in self.invalid():
+            with self.subTest(message=message, records=records):
+                self.assert_rejected_on_write(records, message)
+                self.assertFalse(self.tree.baseline.exists())
+
+    def test_invalid_record_at_a_later_change(self):
+        with self.retired(self.record):
+            port_coverage.write_baseline(self.tree.root)
+        before = self.tree.baseline.read_bytes()
+        for records, message in self.invalid():
+            with self.subTest(message=message, records=records):
+                self.assert_rejected_on_write(records, message)
+                self.assertEqual(self.tree.baseline.read_bytes(), before)
+
+    def test_removal_must_be_in_history(self):
+        git(self.tree.repo, "checkout", "-q", "-b", "side", self.older)
+        with self.retired(self.record):
+            with self.assertRaisesRegex(ValueError, "not an ancestor of HEAD"):
+                port_coverage.build_coverage(self.tree.root)
+
+    def test_record_cannot_be_dropped(self):
+        with self.retired(self.record):
+            port_coverage.write_baseline(self.tree.root)
+        with self.assertRaisesRegex(ValueError, "retirement record changed"):
+            port_coverage.check_baseline(self.tree.root)
+        self.assert_rejected_on_write([], "unapproved retirement change")
+
+    def test_stored_baseline_cannot_repeat_a_path(self):
+        with self.retired(self.record):
+            port_coverage.write_baseline(self.tree.root)
+            stored = json.loads(self.tree.baseline.read_text())
+            stored["retired"] *= 2
+            self.tree.baseline.write_text(json.dumps(stored))
+            for action in (port_coverage.check_baseline, port_coverage.write_baseline):
+                with self.subTest(action=action.__name__):
+                    with self.assertRaisesRegex(ValueError, "duplicate retirement path"):
+                        action(self.tree.root)
+
+    def test_retired_path_cannot_be_present(self):
+        self.tree.write("theories/Gone.v", "Definition gone := 1.\n")
+        self.tree.edit("_CoqProject", "theories/Origins.v\n",
+                       "theories/Origins.v\ntheories/Gone.v\n")
+        with self.retired(self.record):
+            with self.assertRaisesRegex(ValueError, "retired path is present"):
+                port_coverage.build_coverage(self.tree.root)
 
 
 class RealTree(unittest.TestCase):
@@ -443,7 +560,8 @@ class RealTree(unittest.TestCase):
             self.assertEqual(summary[f"audit_{kind}"],
                              summary[f"audit_{kind}_mapped"] + summary[f"audit_{kind}_unmapped"])
         self.assertEqual({r["status"] for r in first["rows"]}, {"unmapped"})
-        forward = {(a["source_path"], a["member"], t) for a in audits for t in a["lean_targets"]}
+        forward = {(c["source_path"], c["member"], t)
+                   for c in first["audit_claims"] for t in c["lean_targets"]}
         reverse = {(s["source_path"], s["member"], t)
                    for t, record in first["targets"].items() for s in record["sources"]}
         self.assertEqual(forward, reverse)

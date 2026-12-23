@@ -48,6 +48,51 @@ GROUPS = {
     "theories/GraphHandoffAssumptions.v": {"validate11_conservative": {
         "validate11_conservative": "Validator.Handoff.validate11_conservative",
     }},
+    "theories/ArgumentLoanAssumptions.v": {"audited": {
+        "argument_protected": "Core2.ArgumentLoan.argumentProtected",
+        "Core2Examples.defs_typed": "Core2.Examples.defsTyped",
+        "shared_then_read": "Core2.ArgumentLoan.sharedThenRead",
+        "copy_then_write": "Core2.ArgumentLoan.copyThenWrite",
+        "shared_then_write_rejected": "Core2.ArgumentLoan.sharedThenWriteRejected",
+        "disjoint_move": "Core2.ArgumentLoan.disjointMove",
+        "shared_then_move_rejected": "Core2.ArgumentLoan.sharedThenMoveRejected",
+        "copy_result": "Core2.ArgumentLoan.copyResult",
+    }},
+    "theories/ArgumentArityAssumptions.v": {"audited": {
+        "planned_lend": "Core2.ArgumentArity.plannedLend",
+        "owned_operand_typed": "Core2.ArgumentArity.ownedOperandTyped",
+        "operand_reservation": "Core2.ArgumentArity.operandReservation",
+        "nested_mut_disjoint": "Core2.ArgumentArity.nestedMutDisjoint",
+        "shared_writer_any_arity": "Core2.ArgumentArity.sharedWriterAnyArity",
+        "three_slot_writer": "Core2.ArgumentArity.threeSlotWriter",
+        "three_slot_reader": "Core2.ArgumentArity.threeSlotReader",
+        "middle_conflict": "Core2.ArgumentArity.middleConflict",
+        "middle_disjoint": "Core2.ArgumentArity.middleDisjoint",
+    }},
+    "theories/NestedTakeAssumptions.v": {"audited": {
+        "functions_typed": "Core2.NestedTake.functionsTyped",
+        "different_root_typed": "Core2.NestedTake.differentRootTyped",
+        "same_root_rejected": "Core2.NestedTake.sameRootRejected",
+        "different_root_result": "Core2.NestedTake.differentRootResult",
+    }},
+    "theories/ArgumentThirdAssumptions.v": {"audited": {
+        "Core2Examples.writer_typed": "Core2.Examples.writerTyped",
+        "NestedTake.read_typed": "Core2.NestedTake.readTyped",
+        "NestedTake.read_slot": "Core2.NestedTake.readSlot",
+        "nested_change_disjoint": "Core2.ArgumentThird.nestedChangeDisjoint",
+        "third_outer_typed": "Core2.ArgumentThird.thirdOuterTyped",
+        "third_functions_typed": "Core2.ArgumentThird.thirdFunctionsTyped",
+        "third_outer_inputs": "Core2.ArgumentThird.thirdOuterInputs",
+        "second_writer_inputs": "Core2.ArgumentThird.secondWriterInputs",
+        "second_writer_typed": "Core2.ArgumentThird.secondWriterTyped",
+        "store_third_typed": "Core2.ArgumentThird.storeThirdTyped",
+        "third_disjoint_typed": "Core2.ArgumentThird.thirdDisjointTyped",
+        "third_disjoint_result": "Core2.ArgumentThird.thirdDisjointResult",
+        "third_plan": "Core2.ArgumentThird.thirdPlan",
+        "third_same_root_rejected": "Core2.ArgumentThird.thirdSameRootRejected",
+        "sequenced_typed": "Core2.ArgumentThird.sequencedTyped",
+        "sequenced_result": "Core2.ArgumentThird.sequencedResult",
+    }},
     "theories/OriginsAssumptions.v": {"audited": {
         "origin_safety": "Origins.originSafety",
         "invalidation_exact": "Origins.invalidationExact",
@@ -125,6 +170,11 @@ GROUPS = {
         },
     },
 }
+
+# Lean targets for claims inside imported tuples, keyed by qualified Rocq
+# declaration ("theories/File.name"). A written member name or a tuple is not a
+# key, and a target given here cannot serve a second declaration.
+LEAVES = {}
 
 REPORT = "pilot/ReportAssumptions.v"
 REPORT_IMPORT = ("From ContractPilot Require Import ByteIsCore ByteIsProof SameBytesCore "
@@ -222,27 +272,38 @@ def replay_roots(root):
     return roots
 
 
-def _tuple_members(code, name):
-    """Return the members of a local audit tuple, or None."""
-    match = re.search(r"^Definition\s+" + re.escape(name) + r"(?![\w'])[^\n]*?:=\s*\(",
-                      code, re.M)
-    if not match:
-        return None
-    depth, pos = 0, match.end() - 1
-    while pos < len(code):
-        depth += {"(": 1, ")": -1}.get(code[pos], 0)
+def tuple_members(expression, name):
+    """Names of a parenthesised tuple that is the whole ``expression``."""
+    expression = expression.strip()
+    depth, pos = 0, 0
+    for pos, char in enumerate(expression):
+        depth += {"(": 1, ")": -1}.get(char, 0)
         if not depth:
             break
-        pos += 1
     if depth:
         raise ValueError(f"unbalanced audit tuple {name}")
+    if not expression.startswith("(") or pos != len(expression) - 1:
+        raise ValueError(f"unsupported audit tuple {name}: {expression[:60]!r}")
     members = []
-    for part in code[match.end():pos].split(","):
+    for part in expression[1:-1].split(","):
         # Audits nest tuples, so only the parentheses around a name are ignored.
         member = re.fullmatch(r"[\s(]*@?([A-Za-z_][\w.']*)[\s)]*", part)
         if not member:
             raise ValueError(f"unsupported audit tuple {name}: {part.strip()!r}")
         members.append(member.group(1))
+    return members
+
+
+def _local_members(code, name):
+    """Return the members of a tuple defined in the audit file, or None."""
+    found = list(re.finditer(
+        r"^Definition\s+" + re.escape(name) + r"(?![\w'])[^\n]*?:=\s*(?=\()", code, re.M))
+    if not found:
+        return None
+    if len(found) > 1:
+        raise ValueError(f"ambiguous audit tuple {name}")
+    body = re.split(r"\.(?=\s|$)", code[found[0].end():], maxsplit=1)[0]
+    members = tuple_members(body, name)
     if len(members) != len(set(members)):
         raise ValueError(f"duplicate audit member in {name}")
     return members
@@ -283,7 +344,7 @@ def _file_records(path, code, roots):
             members = [aliases[name]]
             mapping = {aliases[name]: MAP.get(aliases[name])}
         else:
-            members = _tuple_members(code, name) or [name]
+            members = _local_members(code, name) or [name]
             mapping = GROUPS.get(path, {}).get(name)
             if name in DIRECT.get(path, set()):
                 mapping = {name: MAP[name]}
@@ -305,22 +366,26 @@ def _file_records(path, code, roots):
 
 
 def audit_records(root, paths):
-    """Audit records for every audit file among the manifest ``paths``."""
+    """Audit records for every manifest file that is or contains an audit."""
     roots = replay_roots(root)
     records = []
     for path in paths:
-        if path.endswith("Assumptions.v"):
-            code = scrub((root / path).read_text(), "rocq")[1]
+        code = scrub((root / path).read_text(), "rocq")[1]
+        if path.endswith("Assumptions.v") or _AUDIT.search(code):
             records += _file_records(path, code, roots)
     return records
 
 
 def inventory(root, verbose=False):
     paths = manifest(root)
-    audits = {p for p in paths if p.endswith("Assumptions.v")}
-    if not (set(DIRECT) | set(GROUPS) | {REPORT}) <= audits:
+    if not (set(DIRECT) | set(GROUPS) | {REPORT}) <= set(paths):
         raise ValueError("mapped audit disappeared")
     records = audit_records(root, paths)
+    if LEAVES:
+        # Only leaf mappings cover an imported tuple, and they need declarations.
+        import port_coverage  # it imports this module
+        records = port_coverage.audit_members(root, paths)[0]
+    audits = {r["source_path"] for r in records}
     used = {r["member"] for r in records
             if r["source_path"] == REPORT or r["member"] in DIRECT.get(r["source_path"], ())}
     if set(MAP) - used:
@@ -331,7 +396,7 @@ def inventory(root, verbose=False):
             commands[r["source_path"], r["audit_command"]] = False
         elif verbose:
             print(r["source_path"], r["audit_command"], r["member"], "->",
-                  " ".join(r["lean_targets"]))
+                  " ".join(r["lean_targets"]) or "every imported claim is mapped")
     pending = [command for command, mapped in commands.items() if not mapped]
     unmapped = sum(r["status"] == "unmapped" for r in records)
     print(f"{len(paths)} sources, {len(audits)} audit files")
@@ -379,7 +444,14 @@ def main(argv=None):
     if args.since:
         for row in since_delta(args.since, args.through or "HEAD"):
             print(*row, sep="\t")
-    return 1 if todo and args.require_all else 0
+    if not args.require_all:
+        return 0
+    if todo:
+        return 1
+    # Member counts do not check targets or see inside an unmapped tuple.
+    import port_coverage  # it imports this module
+    claims = port_coverage.build_coverage(FORMAL)["audit_claims"]
+    return 0 if all(c["lean_targets"] for c in claims) else 1
 
 
 if __name__ == "__main__":

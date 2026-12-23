@@ -58,9 +58,8 @@ and Lean print. No tool proves that the statements mean the same.
 8. Universe levels: in the four Core2 sources, `Check` on the named
    declarations shows no statement that quantifies over `Type`, and the Lean
    modules declare no type-generic helper. `activateSound` and the lemmas
-   before it reuse `Core1.relatedApp`, which `Pilot.Memory.All₂` limits to
-   `A B : Type`. They apply it to lists of trees with small payloads, which
-   are in `Type`, so the limit does not weaken any Core2 statement. See
+   before it reuse `Core1.relatedApp`, which takes `A : Type u` and
+   `B : Type v`. They apply it to lists of trees with small payloads. See
    "Universe levels" in `BackfillCore1.md`.
 
 The only Lean-only declaration is `Core2.StmtType.refCallSource`.
@@ -268,7 +267,9 @@ input hashes and replay names against the coverage baseline.
 
 ## Checks
 
-Run on the wired tree with Lean 4.10.0.
+Run on the wired Core1 and Core2 tree with Lean 4.10.0, before the argument
+loan and universe follow-up. Current counts are in
+[CONVERSION.md](../CONVERSION.md#follow-up-on-4d858d67).
 
 - `check.sh` with `ANDC` built from this checkout: input hashes, compiler
   export comparison, build and replay pass. Replay reports 9234

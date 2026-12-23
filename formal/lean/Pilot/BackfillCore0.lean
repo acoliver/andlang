@@ -8,14 +8,16 @@ import Pilot.Memory
 namespace Core0
 open Pilot.Memory
 
+universe u
+
 /-- `Syntax.v` `carrier`: the identity carrier for values. -/
-abbrev carrier (A : Type) := A
+abbrev carrier (A : Sort u) : Sort u := A
 
 /-- `Syntax.v` `erased`: the unit carrier for types. -/
-abbrev erased (_ : Type) := Unit
+abbrev erased (_ : Sort u) : Type := Unit
 
 /-- `Syntax.v` `bit`: the boolean carrier for facts. -/
-abbrev bit (_ : Type) := Bool
+abbrev bit (_ : Sort u) : Type := Bool
 
 /-- `Syntax.v` `int_val`. -/
 def intVal (z : Int) : Value := .int z

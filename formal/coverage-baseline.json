@@ -1,4 +1,6995 @@
 {
+ "audit_claims": {
+  "pilot/ByteIsAssumptions.v byte_is_evidence byte_is_evidence": [
+   [
+    [
+     "pilot/ByteIsProof.byte_is_evidence"
+    ],
+    [
+     "Pilot.bodyAll",
+     "Pilot.bodyExact",
+     "Pilot.clauseAll",
+     "Pilot.exactClause",
+     "Pilot.ensuresOnReturn",
+     "Pilot.determination"
+    ]
+   ]
+  ],
+  "pilot/BytesAtAssumptions.v bytes_at_adequate bytes_at_adequate": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_adequate"
+    ],
+    [
+     "Pilot.Window.determined"
+    ]
+   ]
+  ],
+  "pilot/BytesAtAssumptions.v bytes_at_body bytes_at_body": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_body"
+    ],
+    [
+     "Pilot.Window.correct"
+    ]
+   ]
+  ],
+  "pilot/BytesAtAssumptions.v bytes_at_ensures bytes_at_ensures": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_ensures"
+    ],
+    [
+     "Pilot.Window.ensures"
+    ]
+   ]
+  ],
+  "pilot/BytesAtAssumptions.v bytes_at_predicate bytes_at_predicate": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_predicate"
+    ],
+    [
+     "Pilot.Window.predicate"
+    ]
+   ]
+  ],
+  "pilot/BytesAtAssumptions.v bytes_at_rejects_requires bytes_at_rejects_requires": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_rejects_requires"
+    ],
+    [
+     "Pilot.Window.rejects"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_1 byte_is_body": [
+   [
+    [
+     "pilot/ByteIsProof.byte_is_body"
+    ],
+    [
+     "Pilot.bodyAll",
+     "Pilot.bodyExact"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_10 bytes_at_predicate": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_predicate"
+    ],
+    [
+     "Pilot.Window.predicate"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_11 bytes_at_ensures": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_ensures"
+    ],
+    [
+     "Pilot.Window.ensures"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_12 bytes_at_adequate": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_adequate"
+    ],
+    [
+     "Pilot.Window.determined"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_2 byte_is_predicate": [
+   [
+    [
+     "pilot/ByteIsProof.byte_is_predicate"
+    ],
+    [
+     "Pilot.clauseAll",
+     "Pilot.exactClause"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_3 byte_is_ensures": [
+   [
+    [
+     "pilot/ByteIsProof.byte_is_ensures"
+    ],
+    [
+     "Pilot.ensuresOnReturn"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_4 byte_is_adequate": [
+   [
+    [
+     "pilot/ByteIsProof.byte_is_adequate"
+    ],
+    [
+     "Pilot.determination"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_5 same_bytes_full": [
+   [
+    [
+     "pilot/SameBytesFullProof.same_bytes_full"
+    ],
+    [
+     "Pilot.sameFull"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_6 same_bytes_rejects_requires": [
+   [
+    [
+     "pilot/SameBytesRequiresProof.same_bytes_rejects_requires"
+    ],
+    [
+     "Pilot.sameRejects"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_7 same_bytes_boundary": [
+   [
+    [
+     "pilot/SameBytesProof.same_bytes_boundary"
+    ],
+    [
+     "Pilot.Boundary.correct"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_8 bytes_at_body": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_body"
+    ],
+    [
+     "Pilot.Window.correct"
+    ]
+   ]
+  ],
+  "pilot/ReportAssumptions.v report_evidence_9 bytes_at_rejects_requires": [
+   [
+    [
+     "pilot/BytesAtProof.bytes_at_rejects_requires"
+    ],
+    [
+     "Pilot.Window.rejects"
+    ]
+   ]
+  ],
+  "pilot/SameBytesAssumptions.v same_bytes_boundary same_bytes_boundary": [
+   [
+    [
+     "pilot/SameBytesProof.same_bytes_boundary"
+    ],
+    [
+     "Pilot.Boundary.correct"
+    ]
+   ]
+  ],
+  "pilot/SameBytesFullAssumptions.v same_bytes_full same_bytes_full": [
+   [
+    [
+     "pilot/SameBytesFullProof.same_bytes_full"
+    ],
+    [
+     "Pilot.sameFull"
+    ]
+   ]
+  ],
+  "pilot/SameBytesRequiresAssumptions.v same_bytes_rejects_requires same_bytes_rejects_requires": [
+   [
+    [
+     "pilot/SameBytesRequiresProof.same_bytes_rejects_requires"
+    ],
+    [
+     "Pilot.sameRejects"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Caller.filtered": [
+   [
+    [
+     "theories/Adequacy.Caller.filtered"
+    ],
+    [
+     "D028.Caller.filtered"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Debit.alternate": [
+   [
+    [
+     "theories/Adequacy.Debit.alternate"
+    ],
+    [
+     "D028.Debit.alternate"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Debit.direct": [
+   [
+    [
+     "theories/Adequacy.Debit.direct"
+    ],
+    [
+     "D028.Debit.direct"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Debit.good_body_weak_summary": [
+   [
+    [
+     "theories/Adequacy.Debit.good_body_weak_summary"
+    ],
+    [
+     "D028.Debit.goodBodyWeakSummary"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Debit.implementation": [
+   [
+    [
+     "theories/Adequacy.Debit.implementation"
+    ],
+    [
+     "D028.Debit.implementation"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Debit.refinement": [
+   [
+    [
+     "theories/Adequacy.Debit.refinement"
+    ],
+    [
+     "D028.Debit.refinement"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Debit.unique": [
+   [
+    [
+     "theories/Adequacy.Debit.unique"
+    ],
+    [
+     "D028.Debit.unique"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Finite.clean_exact": [
+   [
+    [
+     "theories/Adequacy.Finite.clean_exact"
+    ],
+    [
+     "D028.Finite.cleanExact"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Finite.exact": [
+   [
+    [
+     "theories/Adequacy.Finite.exact"
+    ],
+    [
+     "D028.Finite.exactCheck"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Finite.forbidden_exact": [
+   [
+    [
+     "theories/Adequacy.Finite.forbidden_exact"
+    ],
+    [
+     "D028.Finite.forbiddenExact"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Interleaving.cyclic_order": [
+   [
+    [
+     "theories/Adequacy.Interleaving.cyclic_order"
+    ],
+    [
+     "D028.Interleaving.cyclicOrder"
+    ]
+   ]
+  ],
+  "theories/AdequacyAssumptions.v audited Lease.conditional": [
+   [
+    [
+     "theories/Adequacy.Lease.conditional"
+    ],
+    [
+     "D028.Lease.conditional"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited middle_conflict": [
+   [
+    [
+     "theories/ArgumentArity.middle_conflict"
+    ],
+    [
+     "Core2.ArgumentArity.middleConflict"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited middle_disjoint": [
+   [
+    [
+     "theories/ArgumentArity.middle_disjoint"
+    ],
+    [
+     "Core2.ArgumentArity.middleDisjoint"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited nested_mut_disjoint": [
+   [
+    [
+     "theories/ArgumentArity.nested_mut_disjoint"
+    ],
+    [
+     "Core2.ArgumentArity.nestedMutDisjoint"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited operand_reservation": [
+   [
+    [
+     "theories/ArgumentArity.operand_reservation"
+    ],
+    [
+     "Core2.ArgumentArity.operandReservation"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited owned_operand_typed": [
+   [
+    [
+     "theories/ArgumentArity.owned_operand_typed"
+    ],
+    [
+     "Core2.ArgumentArity.ownedOperandTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited planned_lend": [
+   [
+    [
+     "theories/ArgumentArity.planned_lend"
+    ],
+    [
+     "Core2.ArgumentArity.plannedLend"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited shared_writer_any_arity": [
+   [
+    [
+     "theories/ArgumentArity.shared_writer_any_arity"
+    ],
+    [
+     "Core2.ArgumentArity.sharedWriterAnyArity"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited three_slot_reader": [
+   [
+    [
+     "theories/ArgumentArity.three_slot_reader"
+    ],
+    [
+     "Core2.ArgumentArity.threeSlotReader"
+    ]
+   ]
+  ],
+  "theories/ArgumentArityAssumptions.v audited three_slot_writer": [
+   [
+    [
+     "theories/ArgumentArity.three_slot_writer"
+    ],
+    [
+     "Core2.ArgumentArity.threeSlotWriter"
+    ]
+   ]
+  ],
+  "theories/ArgumentClosureAssumptions.v audited alias_at_reservation": [
+   [
+    [
+     "theories/ArgumentClosure.alias_at_reservation"
+    ],
+    []
+   ]
+  ],
+  "theories/ArgumentClosureAssumptions.v audited alias_rejected": [
+   [
+    [
+     "theories/ArgumentClosure.alias_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/ArgumentClosureAssumptions.v audited capture_compatibility": [
+   [
+    [
+     "theories/ArgumentClosure.capture_compatibility"
+    ],
+    []
+   ]
+  ],
+  "theories/ArgumentClosureAssumptions.v audited dispatch": [
+   [
+    [
+     "theories/ArgumentClosure.dispatch"
+    ],
+    []
+   ]
+  ],
+  "theories/ArgumentClosureAssumptions.v audited separate_certified": [
+   [
+    [
+     "theories/ArgumentClosure.separate_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/ArgumentClosureAssumptions.v audited separate_result": [
+   [
+    [
+     "theories/ArgumentClosure.separate_result"
+    ],
+    []
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited Core2Examples.defs_typed": [
+   [
+    [
+     "theories/Core2Examples.defs_typed"
+    ],
+    [
+     "Core2.Examples.defsTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited argument_protected": [
+   [
+    [
+     "theories/ArgumentLoan.argument_protected"
+    ],
+    [
+     "Core2.ArgumentLoan.argumentProtected"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited copy_result": [
+   [
+    [
+     "theories/ArgumentLoan.copy_result"
+    ],
+    [
+     "Core2.ArgumentLoan.copyResult"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited copy_then_write": [
+   [
+    [
+     "theories/ArgumentLoan.copy_then_write"
+    ],
+    [
+     "Core2.ArgumentLoan.copyThenWrite"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited disjoint_move": [
+   [
+    [
+     "theories/ArgumentLoan.disjoint_move"
+    ],
+    [
+     "Core2.ArgumentLoan.disjointMove"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited shared_then_move_rejected": [
+   [
+    [
+     "theories/ArgumentLoan.shared_then_move_rejected"
+    ],
+    [
+     "Core2.ArgumentLoan.sharedThenMoveRejected"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited shared_then_read": [
+   [
+    [
+     "theories/ArgumentLoan.shared_then_read"
+    ],
+    [
+     "Core2.ArgumentLoan.sharedThenRead"
+    ]
+   ]
+  ],
+  "theories/ArgumentLoanAssumptions.v audited shared_then_write_rejected": [
+   [
+    [
+     "theories/ArgumentLoan.shared_then_write_rejected"
+    ],
+    [
+     "Core2.ArgumentLoan.sharedThenWriteRejected"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited Core2Examples.writer_typed": [
+   [
+    [
+     "theories/Core2Examples.writer_typed"
+    ],
+    [
+     "Core2.Examples.writerTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited NestedTake.read_slot": [
+   [
+    [
+     "theories/NestedTake.read_slot"
+    ],
+    [
+     "Core2.NestedTake.readSlot"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited NestedTake.read_typed": [
+   [
+    [
+     "theories/NestedTake.read_typed"
+    ],
+    [
+     "Core2.NestedTake.readTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited nested_change_disjoint": [
+   [
+    [
+     "theories/ArgumentThird.nested_change_disjoint"
+    ],
+    [
+     "Core2.ArgumentThird.nestedChangeDisjoint"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited second_writer_inputs": [
+   [
+    [
+     "theories/ArgumentThird.second_writer_inputs"
+    ],
+    [
+     "Core2.ArgumentThird.secondWriterInputs"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited second_writer_typed": [
+   [
+    [
+     "theories/ArgumentThird.second_writer_typed"
+    ],
+    [
+     "Core2.ArgumentThird.secondWriterTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited sequenced_result": [
+   [
+    [
+     "theories/ArgumentThird.sequenced_result"
+    ],
+    [
+     "Core2.ArgumentThird.sequencedResult"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited sequenced_typed": [
+   [
+    [
+     "theories/ArgumentThird.sequenced_typed"
+    ],
+    [
+     "Core2.ArgumentThird.sequencedTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited store_third_typed": [
+   [
+    [
+     "theories/ArgumentThird.store_third_typed"
+    ],
+    [
+     "Core2.ArgumentThird.storeThirdTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_disjoint_result": [
+   [
+    [
+     "theories/ArgumentThird.third_disjoint_result"
+    ],
+    [
+     "Core2.ArgumentThird.thirdDisjointResult"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_disjoint_typed": [
+   [
+    [
+     "theories/ArgumentThird.third_disjoint_typed"
+    ],
+    [
+     "Core2.ArgumentThird.thirdDisjointTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_functions_typed": [
+   [
+    [
+     "theories/ArgumentThird.third_functions_typed"
+    ],
+    [
+     "Core2.ArgumentThird.thirdFunctionsTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_outer_inputs": [
+   [
+    [
+     "theories/ArgumentThird.third_outer_inputs"
+    ],
+    [
+     "Core2.ArgumentThird.thirdOuterInputs"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_outer_typed": [
+   [
+    [
+     "theories/ArgumentThird.third_outer_typed"
+    ],
+    [
+     "Core2.ArgumentThird.thirdOuterTyped"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_plan": [
+   [
+    [
+     "theories/ArgumentThird.third_plan"
+    ],
+    [
+     "Core2.ArgumentThird.thirdPlan"
+    ]
+   ]
+  ],
+  "theories/ArgumentThirdAssumptions.v audited third_same_root_rejected": [
+   [
+    [
+     "theories/ArgumentThird.third_same_root_rejected"
+    ],
+    [
+     "Core2.ArgumentThird.thirdSameRootRejected"
+    ]
+   ]
+  ],
+  "theories/Assumptions.v core0_safety core0_safety": [
+   [
+    [
+     "theories/Soundness.core0_safety"
+    ],
+    [
+     "Core0.core0_safety"
+    ]
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited backward": [
+   [
+    [
+     "theories/CoreBridge.backward"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited bad_is_translated": [
+   [
+    [
+     "theories/BridgeCases.bad_is_translated"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited built": [
+   [
+    [
+     "theories/LowerCore.built"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited certified_target": [
+   [
+    [
+     "theories/BridgeCases.certified_target"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited emitted": [
+   [
+    [
+     "theories/BridgeCases.emitted"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited empty_loop_back_edge": [
+   [
+    [
+     "theories/BridgeCases.empty_loop_back_edge"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited graph_result": [
+   [
+    [
+     "theories/BridgeCases.graph_result"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited layout_ok": [
+   [
+    [
+     "theories/LowerCore.layout_ok"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited negative_run": [
+   [
+    [
+     "theories/BridgeCases.negative_run"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited no_bad_certificate": [
+   [
+    [
+     "theories/BridgeCases.no_bad_certificate"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited positive_run": [
+   [
+    [
+     "theories/BridgeCases.positive_run"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited preserve_failure": [
+   [
+    [
+     "theories/CoreBridge.preserve_failure"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited preserve_store": [
+   [
+    [
+     "theories/CoreBridge.preserve_store"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited safe_original": [
+   [
+    [
+     "theories/BridgeCases.safe_original"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited simulate": [
+   [
+    [
+     "theories/CoreBridge.simulate"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited source_safety": [
+   [
+    [
+     "theories/CoreBridge.source_safety"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited unsupported_call": [
+   [
+    [
+     "theories/BridgeCases.unsupported_call"
+    ],
+    []
+   ]
+  ],
+  "theories/BridgeCasesAssumptions.v audited unsupported_view": [
+   [
+    [
+     "theories/BridgeCases.unsupported_view"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited CallGraph.graph_safety": [
+   [
+    [
+     "theories/CallGraph.graph_safety"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited Effects.abort_source": [
+   [
+    [
+     "theories/Effects.abort_source"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited Effects.all_prefixes": [
+   [
+    [
+     "theories/Effects.all_prefixes"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited Effects.reachable_safe": [
+   [
+    [
+     "theories/Effects.reachable_safe"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited cannot_write_returned_origin": [
+   [
+    [
+     "theories/CallCases.cannot_write_returned_origin"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited nested_checks": [
+   [
+    [
+     "theories/CallCases.nested_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited nested_read_checks": [
+   [
+    [
+     "theories/CallCases.nested_read_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited nested_writer": [
+   [
+    [
+     "theories/CallCases.nested_writer"
+    ],
+    []
+   ]
+  ],
+  "theories/CallCasesAssumptions.v audited returned_view_checks": [
+   [
+    [
+     "theories/CallCases.returned_view_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited Cases.exact_index": [
+   [
+    [
+     "theories/CallEntry.Cases.exact_index"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited Cases.intact": [
+   [
+    [
+     "theories/CallEntry.Cases.intact"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited Cases.stale": [
+   [
+    [
+     "theories/CallEntry.Cases.stale"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited Cases.wrong_channel": [
+   [
+    [
+     "theories/CallEntry.Cases.wrong_channel"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited activate_pair": [
+   [
+    [
+     "theories/CallEntry.activate_pair"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited failure_iff": [
+   [
+    [
+     "theories/CallEntry.failure_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited gather_pair": [
+   [
+    [
+     "theories/CallEntry.gather_pair"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited reserve_pair": [
+   [
+    [
+     "theories/CallEntry.reserve_pair"
+    ],
+    []
+   ]
+  ],
+  "theories/CallEntryAssumptions.v audited resume_pair": [
+   [
+    [
+     "theories/CallEntry.resume_pair"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/CallbackBridge.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.blocked": [
+   [
+    [
+     "theories/CallbackBridge.Controls.blocked"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.gather_reached": [
+   [
+    [
+     "theories/CallbackBridge.Controls.gather_reached"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.literal_typed_iff": [
+   [
+    [
+     "theories/CallbackBridge.Controls.literal_typed_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.no_edge": [
+   [
+    [
+     "theories/CallbackBridge.Controls.no_edge"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.reserved": [
+   [
+    [
+     "theories/CallbackBridge.Controls.reserved"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.site_matches": [
+   [
+    [
+     "theories/CallbackBridge.Controls.site_matches"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited Controls.site_reached": [
+   [
+    [
+     "theories/CallbackBridge.Controls.site_reached"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited decode_invocation": [
+   [
+    [
+     "theories/CallbackBridge.decode_invocation"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited listed_invocation": [
+   [
+    [
+     "theories/CallbackBridge.listed_invocation"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited passed_invocation": [
+   [
+    [
+     "theories/CallbackBridge.passed_invocation"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited reserve_invocation": [
+   [
+    [
+     "theories/CallbackBridge.reserve_invocation"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackBridgeAssumptions.v audited typed_invocation": [
+   [
+    [
+     "theories/CallbackBridge.typed_invocation"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackCopyAssumptions.v audited move_rejected": [
+   [
+    [
+     "theories/CallbackCopy.move_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackCopyAssumptions.v audited snapshot_certified": [
+   [
+    [
+     "theories/CallbackCopy.snapshot_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackCopyAssumptions.v audited snapshot_result": [
+   [
+    [
+     "theories/CallbackCopy.snapshot_result"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited both_sites": [
+   [
+    [
+     "theories/CallbackInterface.both_sites"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited callback_inputs": [
+   [
+    [
+     "theories/CallbackInterface.callback_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited callback_nested_inputs": [
+   [
+    [
+     "theories/CallbackInterface.callback_nested_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited callback_receiver": [
+   [
+    [
+     "theories/CallbackInterface.callback_receiver"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited literal_target": [
+   [
+    [
+     "theories/CallbackInterface.literal_target"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited read_target": [
+   [
+    [
+     "theories/CallbackInterface.read_target"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited results": [
+   [
+    [
+     "theories/CallbackInterface.results"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited target_library": [
+   [
+    [
+     "theories/CallbackInterface.target_library"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackInterfaceAssumptions.v audited upgrade_rejected": [
+   [
+    [
+     "theories/CallbackInterface.upgrade_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited callback_abort": [
+   [
+    [
+     "theories/Callbacks.callback_abort"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited callback_edge": [
+   [
+    [
+     "theories/Callbacks.callback_edge"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited cannot_capture_live_owner": [
+   [
+    [
+     "theories/Callbacks.cannot_capture_live_owner"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited cannot_upgrade_capture": [
+   [
+    [
+     "theories/Callbacks.cannot_upgrade_capture"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited captured_checks": [
+   [
+    [
+     "theories/Callbacks.captured_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited comparator": [
+   [
+    [
+     "theories/CallbackLink.comparator"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited comparison_result": [
+   [
+    [
+     "theories/CallbackLink.comparison_result"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited different_target": [
+   [
+    [
+     "theories/Callbacks.different_target"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited forwarded": [
+   [
+    [
+     "theories/Callbacks.forwarded"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited hidden_argument": [
+   [
+    [
+     "theories/Callbacks.hidden_argument"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited hidden_capture": [
+   [
+    [
+     "theories/Callbacks.hidden_capture"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited invented_continuation": [
+   [
+    [
+     "theories/Callbacks.invented_continuation"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited linked_comparator": [
+   [
+    [
+     "theories/CallbackLink.linked_comparator"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited missing_successor": [
+   [
+    [
+     "theories/Callbacks.missing_successor"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited no_ambient_callback": [
+   [
+    [
+     "theories/Callbacks.no_ambient_callback"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited no_private_operand": [
+   [
+    [
+     "theories/Callbacks.no_private_operand"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited receiver": [
+   [
+    [
+     "theories/CallbackLink.receiver"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited receiver_closed": [
+   [
+    [
+     "theories/Callbacks.receiver_closed"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackLinkAssumptions.v audited writes_capture": [
+   [
+    [
+     "theories/Callbacks.writes_capture"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited argument_slots": [
+   [
+    [
+     "theories/CallbackMutable.argument_slots"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited both_sites": [
+   [
+    [
+     "theories/CallbackMutable.both_sites"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited callback_mut_receiver": [
+   [
+    [
+     "theories/CallbackMutable.callback_mut_receiver"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited callback_mut_receiver_inputs": [
+   [
+    [
+     "theories/CallbackMutable.callback_mut_receiver_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited capture_target": [
+   [
+    [
+     "theories/CallbackMutable.capture_target"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited private_slot_rejected": [
+   [
+    [
+     "theories/CallbackMutable.private_slot_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited results": [
+   [
+    [
+     "theories/CallbackMutable.results"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited snapshot_target": [
+   [
+    [
+     "theories/CallbackMutable.snapshot_target"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited target_inputs": [
+   [
+    [
+     "theories/CallbackMutable.target_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited target_library": [
+   [
+    [
+     "theories/CallbackMutable.target_library"
+    ],
+    []
+   ]
+  ],
+  "theories/CallbackMutableAssumptions.v audited upgrade_rejected": [
+   [
+    [
+     "theories/CallbackMutable.upgrade_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/CanonicalAssumptions.v audited canonical": [
+   [
+    [
+     "theories/Canonical.canonical"
+    ],
+    []
+   ]
+  ],
+  "theories/CanonicalAssumptions.v audited generated_ordered": [
+   [
+    [
+     "theories/Canonical.generated_ordered"
+    ],
+    []
+   ]
+  ],
+  "theories/CanonicalAssumptions.v audited transfer_ordered": [
+   [
+    [
+     "theories/Canonical.transfer_ordered"
+    ],
+    []
+   ]
+  ],
+  "theories/CanonicalAssumptions.v audited transfer_perm": [
+   [
+    [
+     "theories/Canonical.transfer_perm"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited Controls.first_exclusive": [
+   [
+    [
+     "theories/CaptureGrants.Controls.first_exclusive"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited Controls.offset_and_ancestry": [
+   [
+    [
+     "theories/CaptureGrants.Controls.offset_and_ancestry"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited Controls.pending_blocks_forwarding": [
+   [
+    [
+     "theories/CaptureGrants.Controls.pending_blocks_forwarding"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited forwarded_grant": [
+   [
+    [
+     "theories/CaptureGrants.forwarded_grant"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited install_prefix": [
+   [
+    [
+     "theories/CaptureGrants.install_prefix"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited lookup_prefix": [
+   [
+    [
+     "theories/CaptureGrants.lookup_prefix"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited reborrow_path": [
+   [
+    [
+     "theories/CaptureGrants.reborrow_path"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited receiver_slot": [
+   [
+    [
+     "theories/CaptureGrants.receiver_slot"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureGrantsAssumptions.v audited reserved_lend": [
+   [
+    [
+     "theories/CaptureGrants.reserved_lend"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureOrderAssumptions.v audited both_certified": [
+   [
+    [
+     "theories/CaptureOrder.both_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureOrderAssumptions.v audited ordered": [
+   [
+    [
+     "theories/CaptureOrder.ordered"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureOrderAssumptions.v audited permuted": [
+   [
+    [
+     "theories/CaptureOrder.permuted"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited boundary_cases": [
+   [
+    [
+     "theories/CapturePrefix.boundary_cases"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited capture_prefix_spec": [
+   [
+    [
+     "theories/CapturePrefix.capture_prefix_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited forwarded_slots": [
+   [
+    [
+     "theories/CapturePrefix.forwarded_slots"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited later_mismatch": [
+   [
+    [
+     "theories/CapturePrefix.later_mismatch"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited mixed_suffixes": [
+   [
+    [
+     "theories/CapturePrefix.mixed_suffixes"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited passage_iff": [
+   [
+    [
+     "theories/CapturePrefix.passage_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited prefix_lengths": [
+   [
+    [
+     "theories/CapturePrefix.prefix_lengths"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited prefix_suffixes": [
+   [
+    [
+     "theories/CapturePrefix.prefix_suffixes"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturePrefixAssumptions.v audited shape_eqb_spec": [
+   [
+    [
+     "theories/CapturePrefix.shape_eqb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureReadyAssumptions.v audited Controls.before_borrow": [
+   [
+    [
+     "theories/CaptureReady.Controls.before_borrow"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureReadyAssumptions.v audited Controls.borrowed_slot_iff": [
+   [
+    [
+     "theories/CaptureReady.Controls.borrowed_slot_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureReadyAssumptions.v audited Controls.move_owned": [
+   [
+    [
+     "theories/CaptureReady.Controls.move_owned"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureReadyAssumptions.v audited forwarded_ready": [
+   [
+    [
+     "theories/CaptureReady.forwarded_ready"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureReadyAssumptions.v audited recheck_inputs": [
+   [
+    [
+     "theories/CaptureReady.recheck_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited Controls.checked": [
+   [
+    [
+     "theories/CaptureSuffix.Controls.checked"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited Controls.literal_plan": [
+   [
+    [
+     "theories/CaptureSuffix.Controls.literal_plan"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited Controls.mixed_call": [
+   [
+    [
+     "theories/CaptureSuffix.Controls.mixed_call"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited Controls.wrong_literal": [
+   [
+    [
+     "theories/CaptureSuffix.Controls.wrong_literal"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited forward_arguments": [
+   [
+    [
+     "theories/CaptureSuffix.forward_arguments"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited forwarded_call_iff": [
+   [
+    [
+     "theories/CaptureSuffix.forwarded_call_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited lend_cons": [
+   [
+    [
+     "theories/CaptureSuffix.lend_cons"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureSuffixAssumptions.v audited lend_prefix": [
+   [
+    [
+     "theories/CaptureSuffix.lend_prefix"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Controls.owned_typed": [
+   [
+    [
+     "theories/CaptureTyped.Controls.owned_typed"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Controls.shared_cannot_clear": [
+   [
+    [
+     "theories/CaptureTyped.Controls.shared_cannot_clear"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Controls.shared_plan": [
+   [
+    [
+     "theories/CaptureTyped.Controls.shared_plan"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Controls.shared_typed": [
+   [
+    [
+     "theories/CaptureTyped.Controls.shared_typed"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Siblings.nested_overlap_rejected": [
+   [
+    [
+     "theories/CaptureTyped.Siblings.nested_overlap_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Siblings.nested_sibling": [
+   [
+    [
+     "theories/CaptureTyped.Siblings.nested_sibling"
+    ],
+    []
+   ]
+  ],
+  "theories/CaptureTypedAssumptions.v audited Siblings.outer_plan": [
+   [
+    [
+     "theories/CaptureTyped.Siblings.outer_plan"
+    ],
+    []
+   ]
+  ],
+  "theories/CapturesAssumptions.v audited capture_safety": [
+   [
+    [
+     "theories/Captures.capture_safety"
+    ],
+    [
+     "Core0.Captures.captureSafety"
+    ]
+   ]
+  ],
+  "theories/CapturesAssumptions.v audited footprint": [
+   [
+    [
+     "theories/Captures.footprint"
+    ],
+    [
+     "Core0.Captures.footprint"
+    ]
+   ]
+  ],
+  "theories/ChildBranchAssumptions.v audited branch_certified": [
+   [
+    [
+     "theories/ChildBranch.branch_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildBranchAssumptions.v audited certificate_iff_both": [
+   [
+    [
+     "theories/ChildBranch.certificate_iff_both"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildBranchAssumptions.v audited integer_matches": [
+   [
+    [
+     "theories/ChildBranch.integer_matches"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildBranchAssumptions.v audited join_write": [
+   [
+    [
+     "theories/ChildBranch.join_write"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildBranchAssumptions.v audited outcomes": [
+   [
+    [
+     "theories/ChildBranch.outcomes"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildBranchAssumptions.v audited releases_required": [
+   [
+    [
+     "theories/ChildBranch.releases_required"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited child_cleanup_certified": [
+   [
+    [
+     "theories/ChildCleanup.child_cleanup_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited child_cleanup_outcomes": [
+   [
+    [
+     "theories/ChildCleanup.child_cleanup_outcomes"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited drain_job": [
+   [
+    [
+     "theories/ChildCleanup.drain_job"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited early_child_release_uncertified": [
+   [
+    [
+     "theories/ChildCleanup.early_child_release_uncertified"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited early_site": [
+   [
+    [
+     "theories/ChildCleanup.early_site"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited observe_hook": [
+   [
+    [
+     "theories/ChildCleanup.observe_hook"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited queued_child": [
+   [
+    [
+     "theories/ChildCleanup.queued_child"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited release_boundary": [
+   [
+    [
+     "theories/ChildCleanup.release_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildCleanupAssumptions.v audited restore_parent": [
+   [
+    [
+     "theories/ChildCleanup.restore_parent"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited accepted": [
+   [
+    [
+     "theories/ChildLast.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited agrees": [
+   [
+    [
+     "theories/ChildLast.agrees"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited certificate_iff": [
+   [
+    [
+     "theories/ChildLast.certificate_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited dead_name": [
+   [
+    [
+     "theories/ChildLast.dead_name"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited live_retirement": [
+   [
+    [
+     "theories/ChildLast.live_retirement"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited parent_exact": [
+   [
+    [
+     "theories/ChildLast.parent_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited pending_cleanup": [
+   [
+    [
+     "theories/ChildLast.pending_cleanup"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited projected_pair": [
+   [
+    [
+     "theories/ChildLast.projected_pair"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited projected_write_blocked": [
+   [
+    [
+     "theories/ChildLast.projected_write_blocked"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited projected_write_restored": [
+   [
+    [
+     "theories/ChildLast.projected_write_restored"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited rejected": [
+   [
+    [
+     "theories/ChildLast.rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited release_fresh": [
+   [
+    [
+     "theories/ChildLast.release_fresh"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited released_retirement": [
+   [
+    [
+     "theories/ChildLast.released_retirement"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited retirement_checks": [
+   [
+    [
+     "theories/ChildLast.retirement_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLastAssumptions.v audited stale_child": [
+   [
+    [
+     "theories/ChildLast.stale_child"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited child_loop_body": [
+   [
+    [
+     "theories/ChildLoop.child_loop_body"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited child_loop_certified": [
+   [
+    [
+     "theories/ChildLoop.child_loop_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited enter_header": [
+   [
+    [
+     "theories/ChildLoop.enter_header"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited header_reachable": [
+   [
+    [
+     "theories/ChildLoop.header_reachable"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited loop_certificate_iff": [
+   [
+    [
+     "theories/ChildLoop.loop_certificate_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited loop_inputs": [
+   [
+    [
+     "theories/ChildLoop.loop_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited loop_slots": [
+   [
+    [
+     "theories/ChildLoop.loop_slots"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited one_back_edge": [
+   [
+    [
+     "theories/ChildLoop.one_back_edge"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited prefix_append": [
+   [
+    [
+     "theories/ChildLoop.prefix_append"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited repeat_header": [
+   [
+    [
+     "theories/ChildLoop.repeat_header"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited zero_exit": [
+   [
+    [
+     "theories/ChildLoop.zero_exit"
+    ],
+    []
+   ]
+  ],
+  "theories/ChildLoopAssumptions.v audited zero_parent_exit": [
+   [
+    [
+     "theories/ChildLoop.zero_parent_exit"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited Loop.entered": [
+   [
+    [
+     "theories/CleanupRuns.Loop.entered"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited Loop.entered_uncertified": [
+   [
+    [
+     "theories/CleanupRuns.Loop.entered_uncertified"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited Loop.printed": [
+   [
+    [
+     "theories/CleanupRuns.Loop.printed"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited Loop.rejected": [
+   [
+    [
+     "theories/CleanupRuns.Loop.rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited read_first": [
+   [
+    [
+     "theories/CleanupRuns.read_first"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited write_first": [
+   [
+    [
+     "theories/CleanupRuns.write_first"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited write_first_uncertified": [
+   [
+    [
+     "theories/CleanupRuns.write_first_uncertified"
+    ],
+    []
+   ]
+  ],
+  "theories/CleanupRunsAssumptions.v audited wrong_excludes_certificate": [
+   [
+    [
+     "theories/CleanupRuns.wrong_excludes_certificate"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited ambient_fallthrough": [
+   [
+    [
+     "theories/ClosureCases.ambient_fallthrough"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited closure_lie": [
+   [
+    [
+     "theories/ClosureCases.closure_lie"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited combined_checks": [
+   [
+    [
+     "theories/ClosureCases.combined_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited combined_order": [
+   [
+    [
+     "theories/ClosureCases.combined_order"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > closure_gap": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/ClosureCases.closure_gap"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > discriminant": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.discriminant"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > indexed_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/Selection.indexed_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > one_arm_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.one_arm_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > reassignment_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.reassignment_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > saved_break_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.saved_break_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > saved_fall_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.saved_fall_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited gap_obligations > stored_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/ClosureCases.stored_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited no_escape": [
+   [
+    [
+     "theories/ClosureCases.no_escape"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited owner_conflict": [
+   [
+    [
+     "theories/ClosureCases.owner_conflict"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited private_names": [
+   [
+    [
+     "theories/ClosureCases.private_names"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited restore_keeps_names": [
+   [
+    [
+     "theories/ClosureCases.restore_keeps_names"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited through_closure": [
+   [
+    [
+     "theories/ClosureCases.through_closure"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited twice_checks": [
+   [
+    [
+     "theories/ClosureCases.twice_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/ClosureCasesAssumptions.v audited unused_bad": [
+   [
+    [
+     "theories/ClosureCases.unused_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited Examples.cannot_certify": [
+   [
+    [
+     "theories/Composed.Examples.cannot_certify"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited Examples.cannot_hide_return": [
+   [
+    [
+     "theories/Composed.Examples.cannot_hide_return"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited Examples.every_input": [
+   [
+    [
+     "theories/Composed.Examples.every_input"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited Examples.stale_has_no_typing": [
+   [
+    [
+     "theories/Composed.Examples.stale_has_no_typing"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited abort_exact": [
+   [
+    [
+     "theories/Composed.abort_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited composed_safety": [
+   [
+    [
+     "theories/Composed.composed_safety"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited observed_safe": [
+   [
+    [
+     "theories/Composed.observed_safe"
+    ],
+    []
+   ]
+  ],
+  "theories/ComposedAssumptions.v audited progress_preservation": [
+   [
+    [
+     "theories/Composed.progress_preservation"
+    ],
+    []
+   ]
+  ],
+  "theories/Core1Assumptions.v core1_safety core1_safety": [
+   [
+    [
+     "theories/Core1Soundness.core1_safety"
+    ],
+    [
+     "Core1.core1_safety"
+    ]
+   ]
+  ],
+  "theories/Core2Assumptions.v core2_safety core2_safety": [
+   [
+    [
+     "theories/Core2Soundness.core2_safety"
+    ],
+    [
+     "Core2.core2_safety"
+    ]
+   ]
+  ],
+  "theories/DeferredAssumptions.v defer_safety defer_safety": [
+   [
+    [
+     "theories/Deferred.defer_safety"
+    ],
+    [
+     "Core0.Deferred.deferSafety"
+    ]
+   ]
+  ],
+  "theories/DestructionAssumptions.v audited destruction_order": [
+   [
+    [
+     "theories/Destruction.destruction_order"
+    ],
+    [
+     "Core0.Destruction.destructionOrder"
+    ]
+   ]
+  ],
+  "theories/DestructionAssumptions.v audited legal_trace": [
+   [
+    [
+     "theories/Destruction.legal_trace"
+    ],
+    [
+     "Core0.Destruction.legalTrace"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls ChoiceControl.intentional_choice": [
+   [
+    [
+     "theories/Determination.ChoiceControl.intentional_choice"
+    ],
+    [
+     "D028.Choice.intentional"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls ChoiceControl.no_vacuous_acceptance": [
+   [
+    [
+     "theories/Determination.ChoiceControl.no_vacuous_acceptance"
+    ],
+    [
+     "D028.Choice.noVacuity"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.deterministic_but_wrong": [
+   [
+    [
+     "theories/Determination.DebitControls.deterministic_but_wrong"
+    ],
+    [
+     "D028.DebitControls.deterministicWrong"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.exact_money_spec": [
+   [
+    [
+     "theories/Determination.DebitControls.exact_money_spec"
+    ],
+    [
+     "D028.DebitControls.moneySpec"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.fee_law_rejects_even_without_determination": [
+   [
+    [
+     "theories/Determination.DebitControls.fee_law_rejects_even_without_determination"
+    ],
+    [
+     "D028.DebitControls.rejectWeak"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.fee_pair_pinned": [
+   [
+    [
+     "theories/Determination.DebitControls.fee_pair_pinned"
+    ],
+    [
+     "D028.DebitControls.feePair"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.forgetting_amount_hides_pair": [
+   [
+    [
+     "theories/Determination.DebitControls.forgetting_amount_hides_pair"
+    ],
+    [
+     "D028.DebitControls.forgetAmount"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.positive_exact_contract": [
+   [
+    [
+     "theories/Determination.DebitControls.positive_exact_contract"
+    ],
+    [
+     "D028.DebitControls.positive"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v controls DebitControls.weakb_spec": [
+   [
+    [
+     "theories/Determination.DebitControls.weakb_spec"
+    ],
+    [
+     "D028.DebitControls.weakSpec"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.candidate_ok_iff": [
+   [
+    [
+     "theories/Determination.Bounded.candidate_ok_iff"
+    ],
+    [
+     "D028.Bounded.candidateOkIff"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.candidates_iff": [
+   [
+    [
+     "theories/Determination.Bounded.candidates_iff"
+    ],
+    [
+     "D028.Bounded.candidatesIff"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.no_witness_iff_none": [
+   [
+    [
+     "theories/Determination.Bounded.no_witness_iff_none"
+    ],
+    [
+     "D028.Bounded.noWitnessNone"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.no_witness_iff_universal": [
+   [
+    [
+     "theories/Determination.Bounded.no_witness_iff_universal"
+    ],
+    [
+     "D028.Bounded.noWitnessUniversal"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.output_pairs_iff": [
+   [
+    [
+     "theories/Determination.Bounded.output_pairs_iff"
+    ],
+    [
+     "D028.Bounded.outputPairsIff"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.search_sound": [
+   [
+    [
+     "theories/Determination.Bounded.search_sound"
+    ],
+    [
+     "D028.Bounded.searchSound"
+    ]
+   ]
+  ],
+  "theories/DeterminationAssumptions.v proof_audit Bounded.strict_acceptance": [
+   [
+    [
+     "theories/Determination.Bounded.strict_acceptance"
+    ],
+    [
+     "D028.Bounded.strictAcceptance"
+    ]
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Effects.clear_sound": [
+   [
+    [
+     "theories/Effects.clear_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Lifetime.all_prefixes": [
+   [
+    [
+     "theories/Lifetime.all_prefixes"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Lifetime.drain_exact": [
+   [
+    [
+     "theories/Lifetime.drain_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Lifetime.finite_closed": [
+   [
+    [
+     "theories/Lifetime.finite_closed"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Lifetime.ordered_step": [
+   [
+    [
+     "theories/Lifetime.ordered_step"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Lifetime.plain_lift": [
+   [
+    [
+     "theories/Lifetime.plain_lift"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited Lifetime.plan_exact": [
+   [
+    [
+     "theories/Lifetime.plan_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited block_safe": [
+   [
+    [
+     "theories/DropCases.block_safe"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited failed_hook_no_install": [
+   [
+    [
+     "theories/DropCases.failed_hook_no_install"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited pop_after_defer": [
+   [
+    [
+     "theories/DropCases.pop_after_defer"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited replacement_order": [
+   [
+    [
+     "theories/DropCases.replacement_order"
+    ],
+    []
+   ]
+  ],
+  "theories/DropCasesAssumptions.v audited skip_moved": [
+   [
+    [
+     "theories/DropCases.skip_moved"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited competing": [
+   [
+    [
+     "theories/ExclusiveLast.competing"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited delayed": [
+   [
+    [
+     "theories/ExclusiveLast.delayed"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited duplicate_key": [
+   [
+    [
+     "theories/ExclusiveLast.duplicate_key"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited extract_exact": [
+   [
+    [
+     "theories/ExclusiveLast.extract_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited indexed_checks": [
+   [
+    [
+     "theories/ExclusiveLast.indexed_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited indexed_conflict": [
+   [
+    [
+     "theories/ExclusiveLast.indexed_conflict"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited owner_excluded": [
+   [
+    [
+     "theories/ExclusiveLast.owner_excluded"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited premature": [
+   [
+    [
+     "theories/ExclusiveLast.premature"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited private_exclusion": [
+   [
+    [
+     "theories/ExclusiveLast.private_exclusion"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited reuse_checks": [
+   [
+    [
+     "theories/ExclusiveLast.reuse_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited reused": [
+   [
+    [
+     "theories/ExclusiveLast.reused"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited selection_for": [
+   [
+    [
+     "theories/Selection.selection_for"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited still_exclusive": [
+   [
+    [
+     "theories/ExclusiveLast.still_exclusive"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited two_disjoint": [
+   [
+    [
+     "theories/ExclusiveLast.two_disjoint"
+    ],
+    []
+   ]
+  ],
+  "theories/ExclusiveLastAssumptions.v audited writes_selected": [
+   [
+    [
+     "theories/ExclusiveLast.writes_selected"
+    ],
+    []
+   ]
+  ],
+  "theories/ExitAssumptions.v audited exit_safety": [
+   [
+    [
+     "theories/Exit.exit_safety"
+    ],
+    [
+     "Core0.Exit.exitSafety"
+    ]
+   ]
+  ],
+  "theories/ExitAssumptions.v audited exits_exact": [
+   [
+    [
+     "theories/Exit.exits_exact"
+    ],
+    [
+     "Core0.Exit.exitsExact"
+    ]
+   ]
+  ],
+  "theories/ExitAssumptions.v audited no_iteration": [
+   [
+    [
+     "theories/Exit.no_iteration"
+    ],
+    [
+     "Core0.Exit.noIteration"
+    ]
+   ]
+  ],
+  "theories/ExitAssumptions.v audited route_exact": [
+   [
+    [
+     "theories/Exit.route_exact"
+    ],
+    [
+     "Core0.Exit.routeExact"
+    ]
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited Flags.prefixes": [
+   [
+    [
+     "theories/Flags.prefixes"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited Flags.step": [
+   [
+    [
+     "theories/Flags.step"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited checked_runs": [
+   [
+    [
+     "theories/FlagCases.checked_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited half_rejected": [
+   [
+    [
+     "theories/FlagCases.half_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited hooked_closed": [
+   [
+    [
+     "theories/FlagCases.hooked_closed"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited moved_skips_hook": [
+   [
+    [
+     "theories/FlagCases.moved_skips_hook"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited retained_can_abort": [
+   [
+    [
+     "theories/FlagCases.retained_can_abort"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagCasesAssumptions.v audited retained_runs_hook": [
+   [
+    [
+     "theories/FlagCases.retained_runs_hook"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited FlagLink.link": [
+   [
+    [
+     "theories/FlagLink.link"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited FlagLink.link_closed": [
+   [
+    [
+     "theories/FlagLink.link_closed"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited FlagLink.straight": [
+   [
+    [
+     "theories/FlagLink.straight"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited abort": [
+   [
+    [
+     "theories/FlagTransfer.abort"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited callee": [
+   [
+    [
+     "theories/FlagTransfer.callee"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited caller_proof": [
+   [
+    [
+     "theories/FlagTransfer.caller_proof"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited cannot_weaken": [
+   [
+    [
+     "theories/FlagTransfer.cannot_weaken"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited linked_flags": [
+   [
+    [
+     "theories/FlagTransfer.linked_flags"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited once": [
+   [
+    [
+     "theories/FlagTransfer.once"
+    ],
+    []
+   ]
+  ],
+  "theories/FlagTransferAssumptions.v audited safe_prefix": [
+   [
+    [
+     "theories/FlagTransfer.safe_prefix"
+    ],
+    []
+   ]
+  ],
+  "theories/GenerateAssumptions.v audited complete": [
+   [
+    [
+     "theories/Generate.complete"
+    ],
+    []
+   ]
+  ],
+  "theories/GenerateAssumptions.v audited generated": [
+   [
+    [
+     "theories/Generate.generated"
+    ],
+    []
+   ]
+  ],
+  "theories/GenerateAssumptions.v audited rejection": [
+   [
+    [
+     "theories/Generate.rejection"
+    ],
+    []
+   ]
+  ],
+  "theories/GenerateAssumptions.v audited terminates": [
+   [
+    [
+     "theories/Generate.terminates"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited Controls.callback_accepted": [
+   [
+    [
+     "theories/GraphApply.Controls.callback_accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited Controls.callback_boundaries": [
+   [
+    [
+     "theories/GraphApply.Controls.callback_boundaries"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited Controls.callback_certified": [
+   [
+    [
+     "theories/GraphApply.Controls.callback_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited Controls.callback_needs_slice4c": [
+   [
+    [
+     "theories/GraphApply.Controls.callback_needs_slice4c"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited Controls.callback_runs": [
+   [
+    [
+     "theories/GraphApply.Controls.callback_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited frame9_fn": [
+   [
+    [
+     "theories/GraphApply.frame9_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited inv9_shape": [
+   [
+    [
+     "theories/GraphApply.inv9_shape"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited lifted_stable": [
+   [
+    [
+     "theories/GraphApply.lifted_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited step_rel": [
+   [
+    [
+     "theories/GraphApply.step_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited validated10_certified": [
+   [
+    [
+     "theories/GraphApply.validated10_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphApplyAssumptions.v audited validated10_fn": [
+   [
+    [
+     "theories/GraphApply.validated10_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphCall.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.alias_boundary": [
+   [
+    [
+     "theories/GraphCall.Controls.alias_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.aliased_exclusive": [
+   [
+    [
+     "theories/GraphCall.Controls.aliased_exclusive"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.certified_graph": [
+   [
+    [
+     "theories/GraphCall.Controls.certified_graph"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.lend_uninitialized": [
+   [
+    [
+     "theories/GraphCall.Controls.lend_uninitialized"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.move_boundary": [
+   [
+    [
+     "theories/GraphCall.Controls.move_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.move_while_lent": [
+   [
+    [
+     "theories/GraphCall.Controls.move_while_lent"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphCall.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited Controls.shared_callee_write": [
+   [
+    [
+     "theories/GraphCall.Controls.shared_callee_write"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited arg_atom_sound": [
+   [
+    [
+     "theories/GraphCall.arg_atom_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited frame_stable": [
+   [
+    [
+     "theories/GraphCall.frame_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited reserve_shift": [
+   [
+    [
+     "theories/GraphCall.reserve_shift"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited sym_inputs_sound": [
+   [
+    [
+     "theories/GraphCall.sym_inputs_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited validated2_certified": [
+   [
+    [
+     "theories/GraphCall.validated2_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallAssumptions.v audited validated_fn2": [
+   [
+    [
+     "theories/GraphCall.validated_fn2"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited at_rel": [
+   [
+    [
+     "theories/GraphCallback.at_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited compute_rel": [
+   [
+    [
+     "theories/GraphCallback.compute_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited deliver_rel": [
+   [
+    [
+     "theories/GraphCallback.deliver_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited formals_eqb_spec": [
+   [
+    [
+     "theories/GraphCallback.formals_eqb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited free_conts": [
+   [
+    [
+     "theories/GraphCallback.free_conts"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited free_same": [
+   [
+    [
+     "theories/GraphCallback.free_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited gather_rel": [
+   [
+    [
+     "theories/GraphCallback.gather_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited inputs_sig": [
+   [
+    [
+     "theories/GraphCallback.inputs_sig"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited inst_fun": [
+   [
+    [
+     "theories/GraphCallback.inst_fun"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited lift": [
+   [
+    [
+     "theories/GraphCallback.lift"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited lift_push": [
+   [
+    [
+     "theories/GraphCallback.lift_push"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited node_conts": [
+   [
+    [
+     "theories/GraphCallback.node_conts"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited owned_eqb_spec": [
+   [
+    [
+     "theories/GraphCallback.owned_eqb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCallbackAssumptions.v audited plain_top": [
+   [
+    [
+     "theories/GraphCallback.plain_top"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited Controls.capture_order": [
+   [
+    [
+     "theories/GraphCapture.Controls.capture_order"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited Controls.closure_accepted": [
+   [
+    [
+     "theories/GraphCapture.Controls.closure_accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited Controls.closure_boundaries": [
+   [
+    [
+     "theories/GraphCapture.Controls.closure_boundaries"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited Controls.closure_certified": [
+   [
+    [
+     "theories/GraphCapture.Controls.closure_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited Controls.closure_needs_slice4b": [
+   [
+    [
+     "theories/GraphCapture.Controls.closure_needs_slice4b"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited Controls.closure_runs": [
+   [
+    [
+     "theories/GraphCapture.Controls.closure_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited validated9_certified": [
+   [
+    [
+     "theories/GraphCapture.validated9_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCaptureAssumptions.v audited validated9_fn": [
+   [
+    [
+     "theories/GraphCapture.validated9_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphCheck.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.certified_graph": [
+   [
+    [
+     "theories/GraphCheck.Controls.certified_graph"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.missing_table": [
+   [
+    [
+     "theories/GraphCheck.Controls.missing_table"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.read_before_write": [
+   [
+    [
+     "theories/GraphCheck.Controls.read_before_write"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphCheck.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.shared_write": [
+   [
+    [
+     "theories/GraphCheck.Controls.shared_write"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.wrong_final_facts": [
+   [
+    [
+     "theories/GraphCheck.Controls.wrong_final_facts"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited Controls.wrong_result_shape": [
+   [
+    [
+     "theories/GraphCheck.Controls.wrong_result_shape"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited atom_infer_sound": [
+   [
+    [
+     "theories/GraphCheck.atom_infer_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited local_access": [
+   [
+    [
+     "theories/GraphCheck.local_access"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited local_stable": [
+   [
+    [
+     "theories/GraphCheck.local_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited main_stable": [
+   [
+    [
+     "theories/GraphCheck.main_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited param_access": [
+   [
+    [
+     "theories/GraphCheck.param_access"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited sym_atom_sound": [
+   [
+    [
+     "theories/GraphCheck.sym_atom_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited sym_write_sound": [
+   [
+    [
+     "theories/GraphCheck.sym_write_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited validated_certified": [
+   [
+    [
+     "theories/GraphCheck.validated_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited validated_function": [
+   [
+    [
+     "theories/GraphCheck.validated_function"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphCheckAssumptions.v audited write_infer_sound": [
+   [
+    [
+     "theories/GraphCheck.write_infer_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited closure_parts": [
+   [
+    [
+     "theories/GraphClosure.closure_parts"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited frame9_stable": [
+   [
+    [
+     "theories/GraphClosure.frame9_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited ob_cap": [
+   [
+    [
+     "theories/GraphClosure.ob_cap"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited ob_clo": [
+   [
+    [
+     "theories/GraphClosure.ob_clo"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited ob_inst": [
+   [
+    [
+     "theories/GraphClosure.ob_inst"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited ob_jobsc": [
+   [
+    [
+     "theories/GraphClosure.ob_jobsc"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited ob_rest": [
+   [
+    [
+     "theories/GraphClosure.ob_rest"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited ob_val": [
+   [
+    [
+     "theories/GraphClosure.ob_val"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphClosureAssumptions.v audited obligation_mono": [
+   [
+    [
+     "theories/GraphClosure.obligation_mono"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphForward.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited Controls.alias_boundary": [
+   [
+    [
+     "theories/GraphForward.Controls.alias_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited Controls.caller_alias": [
+   [
+    [
+     "theories/GraphForward.Controls.caller_alias"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited Controls.certified_graph": [
+   [
+    [
+     "theories/GraphForward.Controls.certified_graph"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphForward.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited Controls.upgrade_boundary": [
+   [
+    [
+     "theories/GraphForward.Controls.upgrade_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited arg_atom2_sound": [
+   [
+    [
+     "theories/GraphForward.arg_atom2_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited compat_real": [
+   [
+    [
+     "theories/GraphForward.compat_real"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited frame3_stable": [
+   [
+    [
+     "theories/GraphForward.frame3_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited reserve_disjoint": [
+   [
+    [
+     "theories/GraphForward.reserve_disjoint"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited reserve_real": [
+   [
+    [
+     "theories/GraphForward.reserve_real"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited sym_inputs2_sound": [
+   [
+    [
+     "theories/GraphForward.sym_inputs2_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited validated3_certified": [
+   [
+    [
+     "theories/GraphForward.validated3_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphForwardAssumptions.v audited validated3_fn": [
+   [
+    [
+     "theories/GraphForward.validated3_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphHandoff.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.after_end": [
+   [
+    [
+     "theories/GraphHandoff.Controls.after_end"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.certified_good": [
+   [
+    [
+     "theories/GraphHandoff.Controls.certified_good"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.escape": [
+   [
+    [
+     "theories/GraphHandoff.Controls.escape"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.frozen": [
+   [
+    [
+     "theories/GraphHandoff.Controls.frozen"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.frozen_inside": [
+   [
+    [
+     "theories/GraphHandoff.Controls.frozen_inside"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.rejected": [
+   [
+    [
+     "theories/GraphHandoff.Controls.rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphHandoff.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited Controls.two_origins": [
+   [
+    [
+     "theories/GraphHandoff.Controls.two_origins"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited callee_scoped": [
+   [
+    [
+     "theories/GraphHandoff.callee_scoped"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited frame11_fn": [
+   [
+    [
+     "theories/GraphHandoff.frame11_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited frame11_stable": [
+   [
+    [
+     "theories/GraphHandoff.frame11_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited inv11_shape": [
+   [
+    [
+     "theories/GraphHandoff.inv11_shape"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited lifted_stable11": [
+   [
+    [
+     "theories/GraphHandoff.lifted_stable11"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited validated11_fn": [
+   [
+    [
+     "theories/GraphHandoff.validated11_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v audited validated11_fn_cb": [
+   [
+    [
+     "theories/GraphHandoff.validated11_fn_cb"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v validate11_conservative validate11_conservative": [
+   [
+    [
+     "theories/GraphHandoff.validate11_conservative"
+    ],
+    [
+     "Validator.Handoff.validate11_conservative"
+    ]
+   ]
+  ],
+  "theories/GraphHandoffAssumptions.v validated11_certified validated11_certified": [
+   [
+    [
+     "theories/GraphHandoff.validated11_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphIndexAssumptions.v audited present8_in": [
+   [
+    [
+     "theories/GraphIndex.present8_in"
+    ],
+    [
+     "Validator.Row.present8In"
+    ]
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited eff7": [
+   [
+    [
+     "theories/GraphJobs.eff7"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited frame7_cons": [
+   [
+    [
+     "theories/GraphJobs.frame7_cons"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited job_eqb_spec": [
+   [
+    [
+     "theories/GraphJobs.job_eqb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited jobs_ok_cons": [
+   [
+    [
+     "theories/GraphJobs.jobs_ok_cons"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited present7_in": [
+   [
+    [
+     "theories/GraphJobs.present7_in"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited retire_sound": [
+   [
+    [
+     "theories/GraphJobs.retire_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited sauth_owner": [
+   [
+    [
+     "theories/GraphJobs.sauth_owner"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited value_eqb_spec": [
+   [
+    [
+     "theories/GraphJobs.value_eqb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJobsAssumptions.v audited view_back7": [
+   [
+    [
+     "theories/GraphJobs.view_back7"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphJoinAssumptions.v audited both_required": [
+   [
+    [
+     "theories/GraphJoin.both_required"
+    ],
+    [
+     "Validator.Join.bothRequired"
+    ]
+   ]
+  ],
+  "theories/GraphJoinAssumptions.v audited branch_traces": [
+   [
+    [
+     "theories/GraphJoin.branch_traces"
+    ],
+    [
+     "Machine.test_GraphJoin_branch_traces_0",
+     "Machine.test_GraphJoin_branch_traces_1"
+    ]
+   ]
+  ],
+  "theories/GraphJoinAssumptions.v audited distinct_jobs": [
+   [
+    [
+     "theories/GraphJoin.distinct_jobs"
+    ],
+    [
+     "Validator.Join.distinctJobs"
+    ]
+   ]
+  ],
+  "theories/GraphJoinAssumptions.v audited identical_jobs": [
+   [
+    [
+     "theories/GraphJoin.identical_jobs"
+    ],
+    [
+     "Validator.Join.identicalJobs"
+    ]
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.job_boundary": [
+   [
+    [
+     "theories/GraphLoop.Controls.job_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.loop_accepted": [
+   [
+    [
+     "theories/GraphLoop.Controls.loop_accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.loop_certified": [
+   [
+    [
+     "theories/GraphLoop.Controls.loop_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.loop_needs_jobs": [
+   [
+    [
+     "theories/GraphLoop.Controls.loop_needs_jobs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.loop_runs": [
+   [
+    [
+     "theories/GraphLoop.Controls.loop_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.perform_runs": [
+   [
+    [
+     "theories/GraphLoop.Controls.perform_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.retire_boundary": [
+   [
+    [
+     "theories/GraphLoop.Controls.retire_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited Controls.retire_runs": [
+   [
+    [
+     "theories/GraphLoop.Controls.retire_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited end_child7": [
+   [
+    [
+     "theories/GraphLoop.end_child7"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited frame7_stable": [
+   [
+    [
+     "theories/GraphLoop.frame7_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited ob_at": [
+   [
+    [
+     "theories/GraphLoop.ob_at"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited ob_jobs": [
+   [
+    [
+     "theories/GraphLoop.ob_jobs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited ob_unwind": [
+   [
+    [
+     "theories/GraphLoop.ob_unwind"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited unwind_pop": [
+   [
+    [
+     "theories/GraphLoop.unwind_pop"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited validated7_certified": [
+   [
+    [
+     "theories/GraphLoop.validated7_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphLoopAssumptions.v audited validated7_fn": [
+   [
+    [
+     "theories/GraphLoop.validated7_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited atom_same": [
+   [
+    [
+     "theories/GraphNames.atom_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited authorize_same": [
+   [
+    [
+     "theories/GraphNames.authorize_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited eff_same": [
+   [
+    [
+     "theories/GraphNames.eff_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited effective_rel": [
+   [
+    [
+     "theories/GraphNames.effective_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited guarded_rel": [
+   [
+    [
+     "theories/GraphNames.guarded_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited guarding_rel": [
+   [
+    [
+     "theories/GraphNames.guarding_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited inputs_same": [
+   [
+    [
+     "theories/GraphNames.inputs_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited jobs8_cons": [
+   [
+    [
+     "theories/GraphNames.jobs8_cons"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited named_rel": [
+   [
+    [
+     "theories/GraphNames.named_rel"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited nclear_sound": [
+   [
+    [
+     "theories/GraphNames.nclear_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited nrel_bind": [
+   [
+    [
+     "theories/GraphNames.nrel_bind"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited nrel_change": [
+   [
+    [
+     "theories/GraphNames.nrel_change"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited nrel_empty": [
+   [
+    [
+     "theories/GraphNames.nrel_empty"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited nrel_writers": [
+   [
+    [
+     "theories/GraphNames.nrel_writers"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited owner_sound": [
+   [
+    [
+     "theories/GraphNames.owner_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited place_readyb_sound": [
+   [
+    [
+     "theories/GraphNames.place_readyb_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited renv_bind": [
+   [
+    [
+     "theories/GraphNames.renv_bind"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited reserve_same": [
+   [
+    [
+     "theories/GraphNames.reserve_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited snm_eqb_spec": [
+   [
+    [
+     "theories/GraphNames.snm_eqb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited top_atom_sound": [
+   [
+    [
+     "theories/GraphNames.top_atom_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited top_write_sound": [
+   [
+    [
+     "theories/GraphNames.top_write_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNamesAssumptions.v audited write_same": [
+   [
+    [
+     "theories/GraphNames.write_same"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphNested.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited Controls.certified_graph": [
+   [
+    [
+     "theories/GraphNested.Controls.certified_graph"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited Controls.needs_nesting": [
+   [
+    [
+     "theories/GraphNested.Controls.needs_nesting"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited Controls.pending_boundary": [
+   [
+    [
+     "theories/GraphNested.Controls.pending_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphNested.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited frame4_stable": [
+   [
+    [
+     "theories/GraphNested.frame4_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited inputs_protect": [
+   [
+    [
+     "theories/GraphNested.inputs_protect"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited nested_atom": [
+   [
+    [
+     "theories/GraphNested.nested_atom"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited nested_inputs": [
+   [
+    [
+     "theories/GraphNested.nested_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited nested_reserve": [
+   [
+    [
+     "theories/GraphNested.nested_reserve"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited reserve_protect": [
+   [
+    [
+     "theories/GraphNested.reserve_protect"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited scopeL_layers": [
+   [
+    [
+     "theories/GraphNested.scopeL_layers"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited validated4_certified": [
+   [
+    [
+     "theories/GraphNested.validated4_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphNestedAssumptions.v audited validated4_fn": [
+   [
+    [
+     "theories/GraphNested.validated4_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited call_reserve8": [
+   [
+    [
+     "theories/GraphPrivate.call_reserve8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited dec_job": [
+   [
+    [
+     "theories/GraphPrivate.dec_job"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited end_child8": [
+   [
+    [
+     "theories/GraphPrivate.end_child8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited frame8_stable": [
+   [
+    [
+     "theories/GraphPrivate.frame8_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_at8": [
+   [
+    [
+     "theories/GraphPrivate.ob_at8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_compute8": [
+   [
+    [
+     "theories/GraphPrivate.ob_compute8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_deliverI": [
+   [
+    [
+     "theories/GraphPrivate.ob_deliverI"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_gather8": [
+   [
+    [
+     "theories/GraphPrivate.ob_gather8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_gatherV8": [
+   [
+    [
+     "theories/GraphPrivate.ob_gatherV8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_jobs8": [
+   [
+    [
+     "theories/GraphPrivate.ob_jobs8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_select": [
+   [
+    [
+     "theories/GraphPrivate.ob_select"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited ob_unwind8": [
+   [
+    [
+     "theories/GraphPrivate.ob_unwind8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited unwind_pop8": [
+   [
+    [
+     "theories/GraphPrivate.unwind_pop8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphPrivateAssumptions.v audited view_back8": [
+   [
+    [
+     "theories/GraphPrivate.view_back8"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphRegion.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited Controls.borrow_boundary": [
+   [
+    [
+     "theories/GraphRegion.Controls.borrow_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited Controls.certified_graph": [
+   [
+    [
+     "theories/GraphRegion.Controls.certified_graph"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited Controls.levels_checked": [
+   [
+    [
+     "theories/GraphRegion.Controls.levels_checked"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited Controls.needs_regions": [
+   [
+    [
+     "theories/GraphRegion.Controls.needs_regions"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphRegion.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited frame5_stable": [
+   [
+    [
+     "theories/GraphRegion.frame5_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited validated5_certified": [
+   [
+    [
+     "theories/GraphRegion.validated5_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphRegionAssumptions.v audited validated5_fn": [
+   [
+    [
+     "theories/GraphRegion.validated5_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited arg_atom3_sound": [
+   [
+    [
+     "theories/GraphScope.arg_atom3_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited nested_inputs5": [
+   [
+    [
+     "theories/GraphScope.nested_inputs5"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited nested_reserve5": [
+   [
+    [
+     "theories/GraphScope.nested_reserve5"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited reserve_real3": [
+   [
+    [
+     "theories/GraphScope.reserve_real3"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited rscope_shape": [
+   [
+    [
+     "theories/GraphScope.rscope_shape"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited sauth_sound": [
+   [
+    [
+     "theories/GraphScope.sauth_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited slook_kid": [
+   [
+    [
+     "theories/GraphScope.slook_kid"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited slook_par": [
+   [
+    [
+     "theories/GraphScope.slook_par"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited sym_atom3_sound": [
+   [
+    [
+     "theories/GraphScope.sym_atom3_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited sym_inputs3_sound": [
+   [
+    [
+     "theories/GraphScope.sym_inputs3_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopeAssumptions.v audited sym_write3_sound": [
+   [
+    [
+     "theories/GraphScope.sym_write3_sound"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.accepts": [
+   [
+    [
+     "theories/GraphScoped.Controls.accepts"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.cannot_mix_rows": [
+   [
+    [
+     "theories/GraphScoped.Controls.cannot_mix_rows"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.checked_frame": [
+   [
+    [
+     "theories/GraphScoped.Controls.checked_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.delegated": [
+   [
+    [
+     "theories/GraphScoped.Controls.delegated"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.exclusion": [
+   [
+    [
+     "theories/GraphScoped.Controls.exclusion"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.handoff": [
+   [
+    [
+     "theories/GraphScoped.Controls.handoff"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.malformed": [
+   [
+    [
+     "theories/GraphScoped.Controls.malformed"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.needs_initialized_result": [
+   [
+    [
+     "theories/GraphScoped.Controls.needs_initialized_result"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited Controls.restricted": [
+   [
+    [
+     "theories/GraphScoped.Controls.restricted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited append_payload": [
+   [
+    [
+     "theories/GraphScoped.append_payload"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited scoped_access": [
+   [
+    [
+     "theories/GraphScoped.scoped_access"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited scoped_back_frame": [
+   [
+    [
+     "theories/GraphScoped.scoped_back_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited scoped_back_single": [
+   [
+    [
+     "theories/GraphScoped.scoped_back_single"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited scoped_cont_in": [
+   [
+    [
+     "theories/GraphScoped.scoped_cont_in"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphScopedAssumptions.v audited scoped_move": [
+   [
+    [
+     "theories/GraphScoped.scoped_move"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.index_bounds": [
+   [
+    [
+     "theories/GraphSelect.Controls.index_bounds"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.index_needs_slice4": [
+   [
+    [
+     "theories/GraphSelect.Controls.index_needs_slice4"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.private_accepted": [
+   [
+    [
+     "theories/GraphSelect.Controls.private_accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.private_certified": [
+   [
+    [
+     "theories/GraphSelect.Controls.private_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.private_direct_rejected": [
+   [
+    [
+     "theories/GraphSelect.Controls.private_direct_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.private_direct_runs": [
+   [
+    [
+     "theories/GraphSelect.Controls.private_direct_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.private_runs": [
+   [
+    [
+     "theories/GraphSelect.Controls.private_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_accepted": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_certified": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_late_rejected": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_late_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_late_runs": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_late_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_late_uncertified": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_late_uncertified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_needs_names": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_needs_names"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_protects": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_protects"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited Controls.shared_runs": [
+   [
+    [
+     "theories/GraphSelect.Controls.shared_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited validated8_certified": [
+   [
+    [
+     "theories/GraphSelect.validated8_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphSelectAssumptions.v audited validated8_fn": [
+   [
+    [
+     "theories/GraphSelect.validated8_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphView.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited Controls.certified_graph": [
+   [
+    [
+     "theories/GraphView.Controls.certified_graph"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited Controls.every_selection": [
+   [
+    [
+     "theories/GraphView.Controls.every_selection"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited Controls.needs_views": [
+   [
+    [
+     "theories/GraphView.Controls.needs_views"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphView.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited Controls.view_boundary": [
+   [
+    [
+     "theories/GraphView.Controls.view_boundary"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited callee_view": [
+   [
+    [
+     "theories/GraphView.callee_view"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited frame6_stable": [
+   [
+    [
+     "theories/GraphView.frame6_stable"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited origin_locks_real": [
+   [
+    [
+     "theories/GraphView.origin_locks_real"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited paths_of_complete": [
+   [
+    [
+     "theories/GraphView.paths_of_complete"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited selectorb_spec": [
+   [
+    [
+     "theories/GraphView.selectorb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited valid_originb_spec": [
+   [
+    [
+     "theories/GraphView.valid_originb_spec"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited validated6_certified": [
+   [
+    [
+     "theories/GraphView.validated6_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited validated6_fn": [
+   [
+    [
+     "theories/GraphView.validated6_fn"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphViewAssumptions.v audited view_back": [
+   [
+    [
+     "theories/GraphView.view_back"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.accepted": [
+   [
+    [
+     "theories/GraphWatch.Controls.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.certified_good": [
+   [
+    [
+     "theories/GraphWatch.Controls.certified_good"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.late_rejected": [
+   [
+    [
+     "theories/GraphWatch.Controls.late_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.late_runs": [
+   [
+    [
+     "theories/GraphWatch.Controls.late_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.named_is_the_parameter_part": [
+   [
+    [
+     "theories/GraphWatch.Controls.named_is_the_parameter_part"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.runs": [
+   [
+    [
+     "theories/GraphWatch.Controls.runs"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.stale_rejected": [
+   [
+    [
+     "theories/GraphWatch.Controls.stale_rejected"
+    ],
+    []
+   ]
+  ],
+  "theories/GraphWatchAssumptions.v audited Controls.stale_runs": [
+   [
+    [
+     "theories/GraphWatch.Controls.stale_runs"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited both": [
+   [
+    [
+     "theories/HookBoundary.both"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited field_blocked": [
+   [
+    [
+     "theories/HookBoundary.field_blocked"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited half_forbidden": [
+   [
+    [
+     "theories/HookBoundary.half_forbidden"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited no_hook_certificate": [
+   [
+    [
+     "theories/HookBoundary.no_hook_certificate"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited ordinary": [
+   [
+    [
+     "theories/HookBoundary.ordinary"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited ordinary_pop": [
+   [
+    [
+     "theories/HookBoundary.ordinary_pop"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited plain_field": [
+   [
+    [
+     "theories/HookBoundary.plain_field"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited same_result": [
+   [
+    [
+     "theories/HookBoundary.same_result"
+    ],
+    []
+   ]
+  ],
+  "theories/HookBoundaryAssumptions.v audited whole_allowed": [
+   [
+    [
+     "theories/HookBoundary.whole_allowed"
+    ],
+    []
+   ]
+  ],
+  "theories/IndexAssumptions.v index_guarantees index_guarantees": [
+   [
+    [
+     "theories/IndexSoundness.index_guarantees"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited Live.erased_last": [
+   [
+    [
+     "theories/Live.erased_last"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited Live.mask_exact": [
+   [
+    [
+     "theories/Live.mask_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited cannot_delegate_writer": [
+   [
+    [
+     "theories/LastCases.cannot_delegate_writer"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited discriminant": [
+   [
+    [
+     "theories/LastCases.discriminant"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited forged_last": [
+   [
+    [
+     "theories/LastCases.forged_last"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited indexed_sibling": [
+   [
+    [
+     "theories/LastCases.indexed_sibling"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited last_use_checks": [
+   [
+    [
+     "theories/LastCases.last_use_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited move_projects": [
+   [
+    [
+     "theories/LastCases.move_projects"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited one_arm_bad": [
+   [
+    [
+     "theories/LastCases.one_arm_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited owned_exit_checks": [
+   [
+    [
+     "theories/LastCases.owned_exit_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited read_projects": [
+   [
+    [
+     "theories/LastCases.read_projects"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited reassignment_bad": [
+   [
+    [
+     "theories/LastCases.reassignment_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited saved_break_bad": [
+   [
+    [
+     "theories/LastCases.saved_break_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited saved_fall_bad": [
+   [
+    [
+     "theories/LastCases.saved_fall_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/LastCasesAssumptions.v audited write_projects": [
+   [
+    [
+     "theories/LastCases.write_projects"
+    ],
+    []
+   ]
+  ],
+  "theories/LoopsAssumptions.v audited body": [
+   [
+    [
+     "theories/Loops.body"
+    ],
+    []
+   ]
+  ],
+  "theories/LoopsAssumptions.v audited induction_at_cut": [
+   [
+    [
+     "theories/Loops.induction_at_cut"
+    ],
+    []
+   ]
+  ],
+  "theories/LoopsAssumptions.v audited loop_certificate": [
+   [
+    [
+     "theories/Loops.loop_certificate"
+    ],
+    []
+   ]
+  ],
+  "theories/MissingBodyAssumptions.v audited caller_still_proved": [
+   [
+    [
+     "theories/MissingBody.caller_still_proved"
+    ],
+    []
+   ]
+  ],
+  "theories/MissingBodyAssumptions.v audited incomplete_library": [
+   [
+    [
+     "theories/MissingBody.incomplete_library"
+    ],
+    []
+   ]
+  ],
+  "theories/MissingBodyAssumptions.v audited missing_body_has_no_certificate": [
+   [
+    [
+     "theories/MissingBody.missing_body_has_no_certificate"
+    ],
+    []
+   ]
+  ],
+  "theories/MissingBodyAssumptions.v audited missing_entry_unprovable": [
+   [
+    [
+     "theories/MissingBody.missing_entry_unprovable"
+    ],
+    []
+   ]
+  ],
+  "theories/MissingBodyAssumptions.v audited reaches_missing_entry": [
+   [
+    [
+     "theories/MissingBody.reaches_missing_entry"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited Modular.link": [
+   [
+    [
+     "theories/Modular.link"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited Modular.link_closed": [
+   [
+    [
+     "theories/Modular.link_closed"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited Modular.segments": [
+   [
+    [
+     "theories/Modular.segments"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited link_view": [
+   [
+    [
+     "theories/Modules.link_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited one_body": [
+   [
+    [
+     "theories/Modules.one_body"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited recursive_returns": [
+   [
+    [
+     "theories/Modules.recursive_returns"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited two_sites_and_recursion": [
+   [
+    [
+     "theories/Modules.two_sites_and_recursion"
+    ],
+    []
+   ]
+  ],
+  "theories/ModulesAssumptions.v audited view_body": [
+   [
+    [
+     "theories/Modules.view_body"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > closure_gap": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/ClosureCases.closure_gap"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > discriminant": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.discriminant"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > indexed_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/Selection.indexed_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > one_arm_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.one_arm_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > reassignment_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.reassignment_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > saved_break_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.saved_break_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > saved_fall_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/LastCases.saved_fall_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > stored_bad": [
+   [
+    [
+     "theories/ClosureCases.gap_obligations",
+     "theories/ClosureCases.stored_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited break_preserved": [
+   [
+    [
+     "theories/Neighbors.break_preserved"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited copy_preserved": [
+   [
+    [
+     "theories/Neighbors.copy_preserved"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited fall_preserved": [
+   [
+    [
+     "theories/Neighbors.fall_preserved"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > break_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.break_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > copy_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.copy_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > index_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.index_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > join_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.join_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > overwritten_slot": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/LastCases.overwritten_slot"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > pattern_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.pattern_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > saved_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.saved_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > stored_end": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/Neighbors.stored_end"
+    ],
+    []
+   ]
+  ],
+  "theories/NeighborsAssumptions.v audited legal_neighbors > through_closure": [
+   [
+    [
+     "theories/Neighbors.legal_neighbors",
+     "theories/ClosureCases.through_closure"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited ThreeSlots.accepted": [
+   [
+    [
+     "theories/NestedLoans.ThreeSlots.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited ThreeSlots.disjoint_operand": [
+   [
+    [
+     "theories/NestedLoans.ThreeSlots.disjoint_operand"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited ThreeSlots.no_table": [
+   [
+    [
+     "theories/NestedLoans.ThreeSlots.no_table"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited ThreeSlots.result": [
+   [
+    [
+     "theories/NestedLoans.ThreeSlots.result"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited ThreeSlots.safe": [
+   [
+    [
+     "theories/NestedLoans.ThreeSlots.safe"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited ThreeSlots.same_root": [
+   [
+    [
+     "theories/NestedLoans.ThreeSlots.same_root"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited checked_descendant": [
+   [
+    [
+     "theories/NestedLoans.checked_descendant"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited checked_operand": [
+   [
+    [
+     "theories/NestedLoans.checked_operand"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited descendant_compatible": [
+   [
+    [
+     "theories/NestedLoans.descendant_compatible"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedLoansAssumptions.v audited reaches_continuation": [
+   [
+    [
+     "theories/NestedLoans.reaches_continuation"
+    ],
+    []
+   ]
+  ],
+  "theories/NestedTakeAssumptions.v audited different_root_result": [
+   [
+    [
+     "theories/NestedTake.different_root_result"
+    ],
+    [
+     "Core2.NestedTake.differentRootResult"
+    ]
+   ]
+  ],
+  "theories/NestedTakeAssumptions.v audited different_root_typed": [
+   [
+    [
+     "theories/NestedTake.different_root_typed"
+    ],
+    [
+     "Core2.NestedTake.differentRootTyped"
+    ]
+   ]
+  ],
+  "theories/NestedTakeAssumptions.v audited functions_typed": [
+   [
+    [
+     "theories/NestedTake.functions_typed"
+    ],
+    [
+     "Core2.NestedTake.functionsTyped"
+    ]
+   ]
+  ],
+  "theories/NestedTakeAssumptions.v audited same_root_rejected": [
+   [
+    [
+     "theories/NestedTake.same_root_rejected"
+    ],
+    [
+     "Core2.NestedTake.sameRootRejected"
+    ]
+   ]
+  ],
+  "theories/OgNoTableAssumptions.v audited bad_frame": [
+   [
+    [
+     "theories/OgNoTable.bad_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/OgNoTableAssumptions.v audited branch_moved": [
+   [
+    [
+     "theories/OgNoTable.branch_moved"
+    ],
+    []
+   ]
+  ],
+  "theories/OgNoTableAssumptions.v audited loop_moved": [
+   [
+    [
+     "theories/OgNoTable.loop_moved"
+    ],
+    []
+   ]
+  ],
+  "theories/OgNoTableAssumptions.v audited moved": [
+   [
+    [
+     "theories/OgNoTable.moved"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited alias_write": [
+   [
+    [
+     "theories/OgViewConflict.alias_write"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited arm_write": [
+   [
+    [
+     "theories/OgViewConflict.arm_write"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited field_write": [
+   [
+    [
+     "theories/OgViewConflict.field_write"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited first_frame": [
+   [
+    [
+     "theories/OgViewConflict.first_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited pattern_write": [
+   [
+    [
+     "theories/OgViewConflict.pattern_write"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited payload_write": [
+   [
+    [
+     "theories/OgViewConflict.payload_write"
+    ],
+    []
+   ]
+  ],
+  "theories/OgViewConflictAssumptions.v audited reassign_write": [
+   [
+    [
+     "theories/OgViewConflict.reassign_write"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited activation_inputs": [
+   [
+    [
+     "theories/OperandFrame.activation_inputs"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited atom_frame": [
+   [
+    [
+     "theories/OperandFrame.atom_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited operands_preserve": [
+   [
+    [
+     "theories/OperandFrame.operands_preserve"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited other_fields": [
+   [
+    [
+     "theories/OperandFrame.other_fields"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited put_frame": [
+   [
+    [
+     "theories/OperandFrame.put_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited replace_frame": [
+   [
+    [
+     "theories/OperandFrame.replace_frame"
+    ],
+    []
+   ]
+  ],
+  "theories/OperandFrameAssumptions.v audited typed_owned_call": [
+   [
+    [
+     "theories/OperandFrame.typed_owned_call"
+    ],
+    []
+   ]
+  ],
+  "theories/OriginOrderAssumptions.v audited Cases.no_common_state": [
+   [
+    [
+     "theories/OriginOrder.Cases.no_common_state"
+    ],
+    []
+   ]
+  ],
+  "theories/OriginOrderAssumptions.v audited compressed": [
+   [
+    [
+     "theories/OriginOrder.compressed"
+    ],
+    []
+   ]
+  ],
+  "theories/OriginOrderAssumptions.v audited monotone": [
+   [
+    [
+     "theories/OriginOrder.monotone"
+    ],
+    []
+   ]
+  ],
+  "theories/OriginOrderAssumptions.v audited reflexive": [
+   [
+    [
+     "theories/OriginOrder.reflexive"
+    ],
+    []
+   ]
+  ],
+  "theories/OriginOrderAssumptions.v audited transitive": [
+   [
+    [
+     "theories/OriginOrder.transitive"
+    ],
+    []
+   ]
+  ],
+  "theories/OriginsAssumptions.v audited invalidation_exact": [
+   [
+    [
+     "theories/Origins.invalidation_exact"
+    ],
+    [
+     "Origins.invalidationExact"
+    ]
+   ]
+  ],
+  "theories/OriginsAssumptions.v audited origin_safety": [
+   [
+    [
+     "theories/Origins.origin_safety"
+    ],
+    [
+     "Origins.originSafety"
+    ]
+   ]
+  ],
+  "theories/OwnedReturnAssumptions.v audited graph_accepts": [
+   [
+    [
+     "theories/OwnedReturn.graph_accepts"
+    ],
+    []
+   ]
+  ],
+  "theories/OwnedReturnAssumptions.v audited graph_refuses": [
+   [
+    [
+     "theories/OwnedReturn.graph_refuses"
+    ],
+    []
+   ]
+  ],
+  "theories/OwnedReturnAssumptions.v audited pop_exact": [
+   [
+    [
+     "theories/OwnedReturn.pop_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/OwnedReturnAssumptions.v audited source_accepts": [
+   [
+    [
+     "theories/OwnedReturn.source_accepts"
+    ],
+    []
+   ]
+  ],
+  "theories/OwnedReturnAssumptions.v audited typed_delivery": [
+   [
+    [
+     "theories/OwnedReturn.typed_delivery"
+    ],
+    []
+   ]
+  ],
+  "theories/OwnedReturnAssumptions.v audited typed_tail_pop": [
+   [
+    [
+     "theories/OwnedReturn.typed_tail_pop"
+    ],
+    []
+   ]
+  ],
+  "theories/PanicsAssumptions.v audited abort_safety": [
+   [
+    [
+     "theories/Panics.abort_safety"
+    ],
+    []
+   ]
+  ],
+  "theories/PanicsAssumptions.v audited panic_exact": [
+   [
+    [
+     "theories/Panics.panic_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited agrees": [
+   [
+    [
+     "theories/PatternLowering.agrees"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited conflict_excludes_every_post": [
+   [
+    [
+     "theories/PatternLowering.conflict_excludes_every_post"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited exact_acceptance": [
+   [
+    [
+     "theories/PatternLowering.exact_acceptance"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited identical_replacement_invalidates": [
+   [
+    [
+     "theories/PatternLowering.identical_replacement_invalidates"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited inactive_unread": [
+   [
+    [
+     "theories/PatternLowering.inactive_unread"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited legal_checks": [
+   [
+    [
+     "theories/PatternLowering.legal_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited live_move": [
+   [
+    [
+     "theories/PatternLowering.live_move"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited live_root": [
+   [
+    [
+     "theories/PatternLowering.live_root"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited mut_after_last": [
+   [
+    [
+     "theories/PatternLowering.mut_after_last"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited mut_conflict": [
+   [
+    [
+     "theories/PatternLowering.mut_conflict"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited narrow_anchor_misses_tag": [
+   [
+    [
+     "theories/PatternLowering.narrow_anchor_misses_tag"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited tag_protected": [
+   [
+    [
+     "theories/PatternLowering.tag_protected"
+    ],
+    []
+   ]
+  ],
+  "theories/PatternLoweringAssumptions.v audited wrong_kind_is_observable": [
+   [
+    [
+     "theories/PatternLowering.wrong_kind_is_observable"
+    ],
+    []
+   ]
+  ],
+  "theories/ReflectCoreAssumptions.v audited exact_outcomes": [
+   [
+    [
+     "theories/ReflectCore.exact_outcomes"
+    ],
+    []
+   ]
+  ],
+  "theories/ReflectCoreAssumptions.v audited no_terminal": [
+   [
+    [
+     "theories/ReflectCore.no_terminal"
+    ],
+    []
+   ]
+  ],
+  "theories/ReflectCoreAssumptions.v audited reflect_run": [
+   [
+    [
+     "theories/ReflectCore.reflect_run"
+    ],
+    []
+   ]
+  ],
+  "theories/ReflectCoreAssumptions.v audited spin_forever": [
+   [
+    [
+     "theories/ReflectCore.spin_forever"
+    ],
+    []
+   ]
+  ],
+  "theories/ReflectCoreAssumptions.v audited spin_lower": [
+   [
+    [
+     "theories/ReflectCore.spin_lower"
+    ],
+    []
+   ]
+  ],
+  "theories/ReturnedOriginAssumptions.v audited accepted": [
+   [
+    [
+     "theories/ReturnedOrigin.accepted"
+    ],
+    []
+   ]
+  ],
+  "theories/ReturnedOriginAssumptions.v audited after_release": [
+   [
+    [
+     "theories/ReturnedOrigin.after_release"
+    ],
+    []
+   ]
+  ],
+  "theories/ReturnedOriginAssumptions.v audited no_table": [
+   [
+    [
+     "theories/ReturnedOrigin.no_table"
+    ],
+    []
+   ]
+  ],
+  "theories/ReturnedOriginAssumptions.v audited result": [
+   [
+    [
+     "theories/ReturnedOrigin.result"
+    ],
+    []
+   ]
+  ],
+  "theories/ReturnedOriginAssumptions.v audited safe": [
+   [
+    [
+     "theories/ReturnedOrigin.safe"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.argument_sink_in_a_node": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.argument_sink_in_a_node"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.borrow_blocks_owner_write": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.borrow_blocks_owner_write"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.borrow_of_an_empty_place": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.borrow_of_an_empty_place"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.borrow_then_read": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.borrow_then_read"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.defer_outside_any_region": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.defer_outside_any_region"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.failed_assertion_aborts": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.failed_assertion_aborts"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.later_defers_run_first": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.later_defers_run_first"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.no_code_at_entry": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.no_code_at_entry"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.project_checks_live": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.project_checks_live"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.project_live_neighbor": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.project_live_neighbor"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.raise_aborts": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.raise_aborts"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.reserve_checks_live": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.reserve_checks_live"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.reserve_live_neighbor": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.reserve_live_neighbor"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.scope_alone_accepts_path": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.scope_alone_accepts_path"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewCalls.wrong_result_shape": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewCalls.wrong_result_shape"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.a_shared_capture_cannot_be_written": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.a_shared_capture_cannot_be_written"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.an_exclusive_capture_after_the_view_has_ended": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.an_exclusive_capture_after_the_view_has_ended"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.an_owner_read_beside_a_shared_capture": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.an_owner_read_beside_a_shared_capture"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.capture_bad": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.capture_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.capture_good": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.capture_good"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.captures_are_numbered_in_order": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.captures_are_numbered_in_order"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewClosures.no_exclusive_capture_under_a_live_view": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewClosures.no_exclusive_capture_under_a_live_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.a_failing_hook_stops_the_rest": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.a_failing_hook_stops_the_rest"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.a_hooked_record_keeps_its_fields": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.a_hooked_record_keeps_its_fields"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.a_local_cannot_retire_under_a_live_view": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.a_local_cannot_retire_under_a_live_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.and_its_destruction_is_not_permitted": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.and_its_destruction_is_not_permitted"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.defers_run_before_locals_are_destroyed": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.defers_run_before_locals_are_destroyed"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.it_retires_once_the_view_has_ended": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.it_retires_once_the_view_has_ended"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.no_obligation_after_a_whole_move": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.no_obligation_after_a_whole_move"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.no_retirement_as_a_statement": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.no_retirement_as_a_statement"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.no_retirement_in_a_deferred_body": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.no_retirement_in_a_deferred_body"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.unknown_matches_a_half_empty_record": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.unknown_matches_a_half_empty_record"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewDrops.yet_the_run_is_defined": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewDrops.yet_the_run_is_defined"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.an_index_beside_a_shared_view": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.an_index_beside_a_shared_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.an_index_must_be_an_integer": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.an_index_must_be_an_integer"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.authorized_pair_bounds": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.authorized_pair_bounds"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.exclusive_before_bounds": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.exclusive_before_bounds"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.exclusive_in_range": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.exclusive_in_range"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.missing_before_bounds": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.missing_before_bounds"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.missing_in_range": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.missing_in_range"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.present_integer_bounds": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.present_integer_bounds"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.the_collection_is_free_after_the_last_use": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.the_collection_is_free_after_the_last_use"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewIndex.the_indexed_element_is_protected": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewIndex.the_indexed_element_is_protected"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewReads.a_named_read_keeps_the_view": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewReads.a_named_read_keeps_the_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewReads.and_keeps_its_protection": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewReads.and_keeps_its_protection"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.a_store_respects_a_live_view": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.a_store_respects_a_live_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.a_view_outlives_its_block": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.a_view_outlives_its_block"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.a_view_reads_its_projection": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.a_view_reads_its_projection"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.absent_projection": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.absent_projection"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.an_alias_copies_the_projection": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.an_alias_copies_the_projection"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.an_alias_of_nothing": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.an_alias_of_nothing"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.an_exclusive_borrow_under_a_live_view": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.an_exclusive_borrow_under_a_live_view"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.and_still_protects": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.and_still_protects"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.defer_order_bad": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.defer_order_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.defer_order_good_certified": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.defer_order_good_certified"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.last_is_idempotent": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.last_is_idempotent"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.named_offset": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.named_offset"
+    ],
+    []
+   ]
+  ],
+  "theories/ReviewSuiteAssumptions.v audited regressions > ReviewViews.private_names": [
+   [
+    [
+     "theories/ReviewSuite.regressions",
+     "theories/ReviewViews.private_names"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited at_length": [
+   [
+    [
+     "theories/Selection.at_length"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited converted_max": [
+   [
+    [
+     "theories/Selection.converted_max"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited first_checks": [
+   [
+    [
+     "theories/Selection.first_checks"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited indexed_bad": [
+   [
+    [
+     "theories/Selection.indexed_bad"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited malformed_signed": [
+   [
+    [
+     "theories/Selection.malformed_signed"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited selection_exact": [
+   [
+    [
+     "theories/Selection.selection_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/SelectionAssumptions.v audited selects_second": [
+   [
+    [
+     "theories/Selection.selects_second"
+    ],
+    []
+   ]
+  ],
+  "theories/UsizeAssumptions.v audited Selection.converted_max": [
+   [
+    [
+     "theories/Selection.converted_max"
+    ],
+    []
+   ]
+  ],
+  "theories/UsizeAssumptions.v audited Selection.malformed_signed": [
+   [
+    [
+     "theories/Selection.malformed_signed"
+    ],
+    []
+   ]
+  ],
+  "theories/UsizeAssumptions.v audited Selection.selection_exact": [
+   [
+    [
+     "theories/Selection.selection_exact"
+    ],
+    []
+   ]
+  ],
+  "theories/UsizeAssumptions.v audited bounds_iff": [
+   [
+    [
+     "theories/Usize.bounds_iff"
+    ],
+    []
+   ]
+  ],
+  "theories/ValidatorAssumptions.v audited validate_exact": [
+   [
+    [
+     "theories/Validator.validate_exact"
+    ],
+    [
+     "Origins.validateExact"
+    ]
+   ]
+  ],
+  "theories/ValidatorAssumptions.v audited validated_safety": [
+   [
+    [
+     "theories/Validator.validated_safety"
+    ],
+    [
+     "Origins.validatedSafety"
+    ]
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited Cases.callee_only": [
+   [
+    [
+     "theories/ViewReturn.Cases.callee_only"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited Cases.extra_cleanup": [
+   [
+    [
+     "theories/ViewReturn.Cases.extra_cleanup"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited Cases.missing_other_origin": [
+   [
+    [
+     "theories/ViewReturn.Cases.missing_other_origin"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited Cases.survives": [
+   [
+    [
+     "theories/ViewReturn.Cases.survives"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited project_pair": [
+   [
+    [
+     "theories/ViewReturn.project_pair"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited typed_resume": [
+   [
+    [
+     "theories/ViewReturn.typed_resume"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited unwind_empty": [
+   [
+    [
+     "theories/ViewReturn.unwind_empty"
+    ],
+    []
+   ]
+  ],
+  "theories/ViewReturnAssumptions.v audited view_agreement": [
+   [
+    [
+     "theories/ViewReturn.view_agreement"
+    ],
+    []
+   ]
+  ],
+  "theories/WitnessAssumptions.v witness_safety witness_safety": [
+   [
+    [
+     "theories/Witness.witness_safety"
+    ],
+    [
+     "Origins.witnessSafety"
+    ]
+   ]
+  ]
+ },
  "audit_members": {
   "pilot/ByteIsAssumptions.v": [
    "byte_is_evidence byte_is_evidence"
@@ -942,6 +7933,214 @@
   ]
  },
  "correspondence": {
+  "theories/ArgumentArity.extra": [
+   "Core2.ArgumentArity.extra",
+   "8c05e2fd405f6e48bd69b6851f01a545c0c6cb3c076c31a12ca19c41c7f35712"
+  ],
+  "theories/ArgumentArity.middle_args": [
+   "Core2.ArgumentArity.middleArgs",
+   "9d39b8a385ff32bea22a52fe22b031af69d3535e6a596290844482d93fd5030a"
+  ],
+  "theories/ArgumentArity.middle_call": [
+   "Core2.ArgumentArity.middleCall",
+   "1dfabe2a46b6c47a9f0a35050eb79aa3a2626f4019be610356b0c8a1e08880f0"
+  ],
+  "theories/ArgumentArity.middle_conflict": [
+   "Core2.ArgumentArity.middleConflict",
+   "20486e7cd5793fb06cb7886dba41c2ad97b9dce3799287d2488e1d515eb7d622"
+  ],
+  "theories/ArgumentArity.middle_disjoint": [
+   "Core2.ArgumentArity.middleDisjoint",
+   "3bc47c2061bbf2dad7972a8343be8f37db1c3b56beead171a4490ebf9af24e61"
+  ],
+  "theories/ArgumentArity.middle_slots": [
+   "Core2.ArgumentArity.middleSlots",
+   "65aca7250397e41a3b0bc77e379c1ca9ce6b5ad6f53f3217a58163ebd82993d5"
+  ],
+  "theories/ArgumentArity.nested_mut_disjoint": [
+   "Core2.ArgumentArity.nestedMutDisjoint",
+   "8741f46713e156322d8e7b00d5ef679c051e73c82d35d23c899f3da53b5094eb"
+  ],
+  "theories/ArgumentArity.operand_reservation": [
+   "Core2.ArgumentArity.operandReservation",
+   "5aae38a1dd63ca402c33aafdb86a78268434dad8b6a0ed218d7ddb78f0cd920a"
+  ],
+  "theories/ArgumentArity.owned_operand_typed": [
+   "Core2.ArgumentArity.ownedOperandTyped",
+   "eeac03cb2b28bbf54e0947ac9c6c8b2237a42cc13ceeb37cc9f9b9d4d88fa278"
+  ],
+  "theories/ArgumentArity.planned_lend": [
+   "Core2.ArgumentArity.plannedLend",
+   "34118f71a2233d99c61e3b523ad058b65616921e1f85f7bcfdd8fffd212343b4"
+  ],
+  "theories/ArgumentArity.shared_writer_any_arity": [
+   "Core2.ArgumentArity.sharedWriterAnyArity",
+   "82688942e48152f09df10d1450d4d755a373b2691b4798e1766ffb74f5964182"
+  ],
+  "theories/ArgumentArity.three_slot_reader": [
+   "Core2.ArgumentArity.threeSlotReader",
+   "c092bf8bf11ff6421f584f300d494c0f94d4530107e24163d400db1e124bda45"
+  ],
+  "theories/ArgumentArity.three_slot_writer": [
+   "Core2.ArgumentArity.threeSlotWriter",
+   "07133b7bfd911333a27e43db90653b6d9366383b9e9a70fb6f22f52f11a07d37"
+  ],
+  "theories/ArgumentArity.three_slots": [
+   "Core2.ArgumentArity.threeSlots",
+   "d27d37c7f85cbf10103604e5d8e07250efde19d13cdc665a7974b8e027502aeb"
+  ],
+  "theories/ArgumentLoan.argument_protected": [
+   "Core2.ArgumentLoan.argumentProtected",
+   "2c2d05c31ac470d780f82c9bebdbb09502c5fb0a337d02b8d3b45407109463ab"
+  ],
+  "theories/ArgumentLoan.borrow_take": [
+   "Core2.ArgumentLoan.borrowTake",
+   "1fda2f46788038e2e43d3500aeb86412e895a0b90b38ab60d9b6b62219aadc37"
+  ],
+  "theories/ArgumentLoan.borrowed": [
+   "Core2.ArgumentLoan.borrowed",
+   "329395a5cb11cf9395d656df80159a5ddd425fca8fe16eae73e026c602d8ae17"
+  ],
+  "theories/ArgumentLoan.copy_program": [
+   "Core2.ArgumentLoan.copyProgram",
+   "bc9ddc251ae46d755ed6d54c953cb0d7f4e3daedb944f06e2b77c28875efbb94"
+  ],
+  "theories/ArgumentLoan.copy_result": [
+   "Core2.ArgumentLoan.copyResult",
+   "ed29cd1f135239f16b26710b237cc5850f5388430f771ed481868e226c72db96"
+  ],
+  "theories/ArgumentLoan.copy_then_write": [
+   "Core2.ArgumentLoan.copyThenWrite",
+   "715565c8af3f5a28eeb64fe168386e603784848716a8c0749c96f29da663cdbf"
+  ],
+  "theories/ArgumentLoan.disjoint_move": [
+   "Core2.ArgumentLoan.disjointMove",
+   "00ee21823bc8e9255eb65581e659403db46c9161d62ec60f15f582c6c8043270"
+  ],
+  "theories/ArgumentLoan.keep_first": [
+   "Core2.ArgumentLoan.keepFirst",
+   "02d6789ca8f6b3ff2e97eca8d95b2d21c698fd4b9a9199266f043dbcb5cf90b3"
+  ],
+  "theories/ArgumentLoan.mutate": [
+   "Core2.ArgumentLoan.mutate",
+   "7011cb947dac3648039ca24cd97c2cb6cbf5dcbacedd8e136e75619076a83296"
+  ],
+  "theories/ArgumentLoan.operands": [
+   "Core2.ArgumentLoan.operands",
+   "5bef1e3aaff7813085b8da86d5b89cf2b10f0b28b6dba85916082000cfca5aaf"
+  ],
+  "theories/ArgumentLoan.shared_then_move_rejected": [
+   "Core2.ArgumentLoan.sharedThenMoveRejected",
+   "1d6f052ed2270893bd4ceca821dee81178f9cca7f7bc5743ba1cc36a0e562d01"
+  ],
+  "theories/ArgumentLoan.shared_then_read": [
+   "Core2.ArgumentLoan.sharedThenRead",
+   "05ff535035069bbc2e4f366cbe0cdc531e82d534a4f6f7f5d5ae4112cee389bd"
+  ],
+  "theories/ArgumentLoan.shared_then_write_rejected": [
+   "Core2.ArgumentLoan.sharedThenWriteRejected",
+   "f06622f46f38059706ecc48ca8bb9478766dcacd66049f92803b5c2f0b918466"
+  ],
+  "theories/ArgumentLoan.snapshot": [
+   "Core2.ArgumentLoan.snapshot",
+   "ebe5f656ad100c131e79e5ce047eae55ed8d5147e507b59fcfad488993dbaaed"
+  ],
+  "theories/ArgumentLoan.two_pairs": [
+   "Core2.ArgumentLoan.twoPairs",
+   "f78470299eb8c4cce5e5024551ba6844b29b5e88cc0a5ba4c68a443f618fdc8f"
+  ],
+  "theories/ArgumentLoan.writer_inputs": [
+   "Core2.ArgumentLoan.writerInputs",
+   "3423399990968f19bebaa19f56d8b9bb3588f957445ed73d8f220d8539809e2d"
+  ],
+  "theories/ArgumentThird.nested_change_disjoint": [
+   "Core2.ArgumentThird.nestedChangeDisjoint",
+   "9e9a09d1c2fe51c98b6a066b69648e1d22066c8b8c50a31c842624193c4bcf37"
+  ],
+  "theories/ArgumentThird.saved": [
+   "Core2.ArgumentThird.saved",
+   "2e6ba0821f12a0cd51c7a132c9f94016db2299f81dcb51e7473ecab3fa97b688"
+  ],
+  "theories/ArgumentThird.second_root": [
+   "Core2.ArgumentThird.secondRoot",
+   "2dde45be35462c881c8acd7ec71489acc32f088336b6cf276b7dcc1f41658334"
+  ],
+  "theories/ArgumentThird.second_writer_inputs": [
+   "Core2.ArgumentThird.secondWriterInputs",
+   "b047db34c3dbe7e3d4a77d4245e609961e611c974194c1ad38167ccd10505856"
+  ],
+  "theories/ArgumentThird.second_writer_typed": [
+   "Core2.ArgumentThird.secondWriterTyped",
+   "9c44e73a25c34f23b9e33fed84368b1a9133858bd02aca50ad5bee749cc89621"
+  ],
+  "theories/ArgumentThird.sequenced": [
+   "Core2.ArgumentThird.sequenced",
+   "eea6018b2b43e637dc7c4c8caaa16a430f44fe55ed02401d5df908840cee16b7"
+  ],
+  "theories/ArgumentThird.sequenced_result": [
+   "Core2.ArgumentThird.sequencedResult",
+   "cbd9bf05c9b60946da16b0f712f6773829ddde0d24c4e063ea43f2c348de33d7"
+  ],
+  "theories/ArgumentThird.sequenced_typed": [
+   "Core2.ArgumentThird.sequencedTyped",
+   "a9583081671e616166377943b935e1b866af071ab8cbdfdf880fc2c8708181c2"
+  ],
+  "theories/ArgumentThird.store_third": [
+   "Core2.ArgumentThird.storeThird",
+   "4c357f6c11012c4db92f7aa77f6df734e18679cdf1eec6bdb797aa5642564e73"
+  ],
+  "theories/ArgumentThird.store_third_typed": [
+   "Core2.ArgumentThird.storeThirdTyped",
+   "eb46c276ce665ceee4056f9f848c8afcc68a9580e82d101f4df4de20f9729722"
+  ],
+  "theories/ArgumentThird.third_disjoint_result": [
+   "Core2.ArgumentThird.thirdDisjointResult",
+   "9733847ae64c3f6d0c189c55eee1f5603f8f60cc8d96c104ff4171376b9df750"
+  ],
+  "theories/ArgumentThird.third_disjoint_typed": [
+   "Core2.ArgumentThird.thirdDisjointTyped",
+   "26014e50e595318d17ac321a1510fc61af70afdcf5458fb098d1f1e4b308a007"
+  ],
+  "theories/ArgumentThird.third_example": [
+   "Core2.ArgumentThird.thirdExample",
+   "629f79082f365f118c3618e0a15fa573900f7c6b06a5404c64dadefe9830d65d"
+  ],
+  "theories/ArgumentThird.third_functions": [
+   "Core2.ArgumentThird.thirdFunctions",
+   "e850e27d601763d4af5055a8d35905bce3fe62b9c56c4145f36c1ccc1636f93e"
+  ],
+  "theories/ArgumentThird.third_functions_typed": [
+   "Core2.ArgumentThird.thirdFunctionsTyped",
+   "a6db9f45842ff0f472534a4f61e4d043a14ba32042c67d367d1ea6a83dd74e63"
+  ],
+  "theories/ArgumentThird.third_grants": [
+   "Core2.ArgumentThird.thirdGrants",
+   "a18942218dceac4a752e8cc202c9141c8e33e3bd7065a8abf78aa1ca0168ba84"
+  ],
+  "theories/ArgumentThird.third_outer": [
+   "Core2.ArgumentThird.thirdOuter",
+   "61c2e70b4bdce23968945f054786e75900349008b2f92e049ed75197e9ba1f79"
+  ],
+  "theories/ArgumentThird.third_outer_inputs": [
+   "Core2.ArgumentThird.thirdOuterInputs",
+   "3ce3cd5c94cd976ad9332d5ea4709fbdf318be5419c544f2e23f8113947cbebd"
+  ],
+  "theories/ArgumentThird.third_outer_typed": [
+   "Core2.ArgumentThird.thirdOuterTyped",
+   "03d22dfa510bf7f45ae370bd370d5f9c1871073048e8ccd49873d5f38b61e601"
+  ],
+  "theories/ArgumentThird.third_plan": [
+   "Core2.ArgumentThird.thirdPlan",
+   "ca86c1ed0945c04180e61430ed9f5fd4c36874dae4790c7a09e79cb4b144324f"
+  ],
+  "theories/ArgumentThird.third_same_root_rejected": [
+   "Core2.ArgumentThird.thirdSameRootRejected",
+   "9a6abc980265ff883c556544374023b14df96ae710eb5dce457c35a51e3b020b"
+  ],
+  "theories/ArgumentThird.third_writer": [
+   "Core2.ArgumentThird.thirdWriter",
+   "10a0dcb50894947b7c8fc7330708f4f1fe18ddf12fa969008c3dae523209b8b2"
+  ],
   "theories/Core1.advance": [
    "Core1.advance",
    "916cb5ce06fe2b32e843384dd01c09ae6c110c0db2765ba68fac9746217aaa95"
@@ -1392,7 +8591,7 @@
   ],
   "theories/Core1Soundness.get_fields_app": [
    "Core1.getFieldsApp",
-   "6616abd442797d14c625ba0c159d2c2aac5c7780845ca0484df0a39515a2067b"
+   "43703109e4886b27883091023445a821fd71ac7402a7cbd40053bfc7417ef0c4"
   ],
   "theories/Core1Soundness.get_local_base": [
    "Core1.getLocalBase",
@@ -1440,11 +8639,11 @@
   ],
   "theories/Core1Soundness.put_get_same": [
    "Core1.putGetSame",
-   "812a9a1f4e284b1f5ab5734eb669c4a337be14f8f9f2b7658df7c7001bbd5ad4"
+   "13e3f52450a03a8a89536283c3d0f14deecdc64059c5d29d71f3fb9929f2dd13"
   ],
   "theories/Core1Soundness.put_get_same_fields": [
    "Core1.putGetSameFields",
-   "b47f043e7e735ecd169cea87b090ee86a73ad257218be399677621d6d188706c"
+   "ca543d9ffcfe8e99599d16dda51f5468bbac1177c33c94d37ffb49198ac4a46c"
   ],
   "theories/Core1Soundness.put_local_base": [
    "Core1.putLocalBase",
@@ -1460,15 +8659,15 @@
   ],
   "theories/Core1Soundness.related_app": [
    "Core1.relatedApp",
-   "7d14e562bbea9214a0e61b890f19d40400f5642a9d59125bbe934afac30ee6d0"
+   "b7b314a410c22ae22670a0828d067ccd9d3e0d97515b4bf1c270cf09e256f6bc"
   ],
   "theories/Core1Soundness.replace_local_same": [
    "Core1.replaceLocalSame",
-   "95143fdf07da5980d60f36242570ae1957e36c902b498a93d5e4ef406b7ae3db"
+   "79fdaba1dcea333b676b2951ac10eabce9eb7571e0efe448b120513a1efda2fb"
   ],
   "theories/Core1Soundness.replace_local_shift": [
    "Core1.replaceLocalShift",
-   "457c19d3ced6f06dd5119035811bc67fd2773a77a3f1b55684a1cac1d8e34eb6"
+   "f56e95f5ceced496a0062d937099e1121fba79d53e98d410502fbe150bfde36e"
   ],
   "theories/Core1Soundness.resume_sound": [
    "Core1.resumeSound",
@@ -2105,11 +9304,79 @@
   "theories/Core2Typing.write_type": [
    "Core2.writeType",
    "ede85aaa132255e8817efb8eb6b0cdde25acf9a84fb21a3a3f4c2fd505259df8"
+  ],
+  "theories/NestedTake.after_move": [
+   "Core2.NestedTake.afterMove",
+   "6fd630a920c326ea89ac4206428082b35635179f82a5ff797fd53205dd944c1a"
+  ],
+  "theories/NestedTake.consume": [
+   "Core2.NestedTake.consume",
+   "7ac3b6194e9baaec9844bd6212d20b49cd7f0eed4e8e3181e3cd83eae5259375"
+  ],
+  "theories/NestedTake.different_root_result": [
+   "Core2.NestedTake.differentRootResult",
+   "2c3e28fe2325419c8be84f49a807d9d5d681599e58445db0db22879a2bbbabb9"
+  ],
+  "theories/NestedTake.different_root_typed": [
+   "Core2.NestedTake.differentRootTyped",
+   "6142db4818e3c02d0e6a95e05f7b2eef5e816cfc6a80b55f468a4a569c3b2cdd"
+  ],
+  "theories/NestedTake.example": [
+   "Core2.NestedTake.exampleProgram",
+   "16ce435f0daef108072346a0764e912a71be25019cb065fdca5991eaf7f92833"
+  ],
+  "theories/NestedTake.functions2": [
+   "Core2.NestedTake.functions2",
+   "a8479c22e722e10581961ad5f004a14a9a35662c57d3ba5dd3f4ea00437f9b9f"
+  ],
+  "theories/NestedTake.functions_typed": [
+   "Core2.NestedTake.functionsTyped",
+   "739fb86bdc11e9c4339869f779b2ac2dc4c86f53bff3889da96d903a1bc9448e"
+  ],
+  "theories/NestedTake.inner_inputs": [
+   "Core2.NestedTake.innerInputs",
+   "c90baa2ded3903aa335dba2e702bcc712ead22845b98ed48461794f5f7c234a9"
+  ],
+  "theories/NestedTake.nested_arg": [
+   "Core2.NestedTake.nestedArg",
+   "9498f5e578f42fcd796c2c6e512154ed74b8001f070b64570dc7e1f8b5cfb2ee"
+  ],
+  "theories/NestedTake.outer_grants": [
+   "Core2.NestedTake.outerGrants",
+   "c6f1c123430c1bb3f6c070fa6b69dc3e1a1641739fc9e33934e8e28c12b29b68"
+  ],
+  "theories/NestedTake.outer_inputs": [
+   "Core2.NestedTake.outerInputs",
+   "a1e93e7910bd70e042431a540859892945f289aa9cbb2fed2f64aa82318864cd"
+  ],
+  "theories/NestedTake.read_int": [
+   "Core2.NestedTake.readInt",
+   "72a2d93c60cba490039dd243542bd84900dd24872c4b85b671fe189f9192a3b3"
+  ],
+  "theories/NestedTake.read_slot": [
+   "Core2.NestedTake.readSlot",
+   "f3beb2f4a5fc485d2094048eadbf171d05b5a84c11b8bd1ed86b880684a5200c"
+  ],
+  "theories/NestedTake.read_typed": [
+   "Core2.NestedTake.readTyped",
+   "654076bedb6853c49005a24bff440690672793e97414a6501bdf89a5907e681a"
+  ],
+  "theories/NestedTake.same_root_rejected": [
+   "Core2.NestedTake.sameRootRejected",
+   "aedff7df9fe6ac700b435ea1e9c52bcdb17f57a794f99ff9484dd7ecb3f25830"
+  ],
+  "theories/NestedTake.second": [
+   "Core2.NestedTake.second",
+   "8dada3f803db5ed8fbd90e9b2f26dc33dd2644385239edfa3001a409a8bcc5d0"
+  ],
+  "theories/NestedTake.select_value": [
+   "Core2.NestedTake.selectValue",
+   "50af59b0437cca36dd6e5a147d64c58df25c94443ed8906dca74c3cd444016d9"
   ]
  },
  "files": {
   ".gitignore": "c5a06c7cda72bdde975c417280738d2d778dcb8ffd1aa2a2163185ac793a69ee",
-  "CONVERSION.md": "4784978c3f19263ff54d0651a4b1f526999add0531ddd55db28d3481f95cc534",
+  "CONVERSION.md": "a51315fbf22207fc36fc6287abb66827081bc65a8bf58466cd1abea32226b3c6",
   "Makefile": "bbdb696601491555278836d6f98cb49e7467767d3ca9b95c81da6a99ca0e4093",
   "README.md": "88a82341cbb1c0e18cb637885409ac961626f1d9635b28cb40a1167c00fb0b39",
   "_CoqProject": "b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8",
@@ -2187,32 +9454,39 @@
   "cases/regions/README.md": "8839bd84a59538eb9f97ebbad2c3a2969eda90cfc9e5b3b09241ab785c535f75",
   "cases/regions/view.bad.and": "6eb21ceccb7edcd3cbe9ae5abfd38573f16de5a4cbb1b0708219623ad8cbefb3",
   "cases/regions/view.good.and": "3aa29e3994e52797243ead05b9c5b62a383127c3768a7a9f95d6118b00c685bb",
-  "coverage-baseline.md": "e2d53668a64b4eba70446d92060c3592e7df95407235fce5a9f854a303ea1dc1",
-  "coverage_links.py": "7a1871a2273922f30b69e605ad5ed3b585c484f63fa285cbadf3950770e6b598",
+  "coverage-baseline.md": "ac7b65eb0fc7bb934b152e4bc3d466f3b3a6e65fc30326ba81a2a6560b51d5cb",
+  "coverage_audits.py": "05eb1ae2bede4374f6eb01e5f7a9f0313ffa92ab80ed8c62c531f4b09e110dbf",
+  "coverage_links.py": "06ef216fa4878e0210eb181979a47a25882613a10708bc6e790a0c68f581d1f2",
   "coverage_members.py": "5dc63ec09cb060458b246ea6ecbcdf6d5b442cc5d2b16923af65afab91410f8e",
   "coverage_refs.lean": "bdbc283bac5c873b1929520dc15efdebbdafae43e1f47c31e042e8fce3af87aa",
   "coverage_refs.py": "36a3ad38eebce762212fe3eb31a05779648d725fc996c9870dd1dfd46f294fa2",
   "dev.mk": "3c67b645ce2a592598bb67cda1d07669678a74053f92f4b47a9ec4fc0a1fcd57",
   "development.md": "c14abc66893712275fd1b2e94a4b0b307f57c1a56ed5d7e6d243f3da8d361b50",
   "lean/.gitignore": "229d8b38ac9387aa36f489942948231d7d44e79d8eff45ef554f698994d10041",
-  "lean/Backfill.md": "f952eb2cf601f3ae049fd0ae66b4dac5e6398e9cdbc776db525a5f558abb164b",
-  "lean/BackfillCore1.md": "7e37c8cc708a8d0c88ceb6da39710240b20323df11617700eb51013e804854ca",
-  "lean/BackfillCore2.md": "f80397f9c7976b9c25768946b541d7195f9cb160a9bc0fc3219b3c38ca172c47",
+  "lean/Backfill.md": "2de3ae8153f68571e8cdc4c93fd9b4d3f09cc20415f9ccb2222b9626b1787533",
+  "lean/BackfillArguments.md": "c9405ca78f875671bf4d4f29d71a9520b72967895fee3e1a70c634249f646110",
+  "lean/BackfillCore1.md": "f0f4e9367d4af79da5f1fb5bbad77d543ccc2c73d66120361ecf264d26eeed58",
+  "lean/BackfillCore2.md": "1d0ede7b108cf597b20d6a4b8938d81a1a052ff905ba8e1f3b81fe97a435e8e1",
   "lean/Cross.lean": "be7f78d872bb47e946e4213d872734be5be71dc600685b6d2af6997540fef718",
-  "lean/Pilot.lean": "0e77b0bc2847c17db894087ca2f710252d1a0e81321b9a447a06afe23c788047",
+  "lean/Pilot.lean": "fcbbc90f14189ea91e2c1e94a5cc33f38a6f57d13d3a41614f2d94313dd5d22c",
   "lean/Pilot/Adequacy.lean": "208cb16681251e4c4fd47fdf76e3ecf52d11f99a9f42b3647d3052ab738d1e77",
   "lean/Pilot/BackfillAdequacy.lean": "d3e6334ee837226ebbb87434cc1b840dee6bb50fc44343d623d897bcd68da418",
-  "lean/Pilot/BackfillCore0.lean": "c6e523f402c4e3175ab35ad2dfa64fb42fc64ac35cbe19b948afd86304e3857f",
+  "lean/Pilot/BackfillArgumentArity.lean": "a03ab8ccb5b458abd59c56e781361b5963b2247a22a86508890780bcef3b85cb",
+  "lean/Pilot/BackfillArgumentLoan.lean": "dce39923d6f199f460d7eb27d8599f1257b053c14043445457c42ea8fde83621",
+  "lean/Pilot/BackfillArgumentThird.lean": "ab68c303ae3d4553ebf6d2824151e37acba1d3442a6c7f0f276ff5adf4838444",
+  "lean/Pilot/BackfillCore0.lean": "3889d4d963610a03a8c4983849f1e5185ac9ff273b98ba8168f33404a2fc8421",
   "lean/Pilot/BackfillCore1.lean": "cd49d2f920448ccfde27fd2b130fb0824d5ba02b7ad123f400ac5e64e0ca786f",
   "lean/Pilot/BackfillCore1Examples.lean": "febbbc6759e3152b0441075ed1d6439f98b0e52cb4188b9806d3e21ec5d57d40",
-  "lean/Pilot/BackfillCore1Soundness.lean": "4b5e687ebda9d9c25ae0a89b3708f8b09ae590f9111d2b03701383af7249618e",
+  "lean/Pilot/BackfillCore1Soundness.lean": "3fe9b899eadb46f7873f4f039f8b034075f161d3f38d0d0a1572ca6e6fecf020",
   "lean/Pilot/BackfillCore1Typing.lean": "39d31cf8ff7493908f426821c6e8b5507a1e62832f1e180f0ebf706d683fd182",
   "lean/Pilot/BackfillCore2.lean": "e923f739dcb006c606710ff8f470b54b74205bab35c341d9d1d74c7d7695bca1",
   "lean/Pilot/BackfillCore2Examples.lean": "6336c0d2de39888c191ce4e2cb368f6a7ec296f97b0b40ddb8f1384359c0ce9e",
   "lean/Pilot/BackfillCore2Soundness.lean": "d54682ec5653d0eaa8f24dd1465c3a7a6e5c5af67fd9e3a48e0c422e8e479184",
   "lean/Pilot/BackfillCore2Typing.lean": "16a9f58fc2fdc69c15eab8a364f74c97a21c6b2d6532812cf6e7b7437339820c",
   "lean/Pilot/BackfillDetermination.lean": "24673cea04049ca0cb78b1392f8d4c82616208625c80ca14f28280ef2b69c421",
-  "lean/Pilot/BackfillStatements.lean": "4fd555212d05c1c7c6636c02adb56e7bd7bef37725a7eab22015fb6c93eaccab",
+  "lean/Pilot/BackfillNestedTake.lean": "16c2836b09a9b45c4c388c77c98f16bb0066528866a385b6137daaf4762c35f7",
+  "lean/Pilot/BackfillStatements.lean": "c61fbde5e9fd8d6745f5256541190668a53e2cc7701dcfad776554bad84ea304",
+  "lean/Pilot/BackfillUniverses.lean": "b4a1b7ee5750358ae17fcaee85e9c4ded61d2ee2ca3708cfa243863c745b6979",
   "lean/Pilot/Body.lean": "174d3845d15d71b3f0e3aa5aa0261437d17723a435879bb97168e88ef551d431",
   "lean/Pilot/Boundary.lean": "37892a7dd49edced9c5c44499b14cdedace9180a87e768742053024e8834d5c4",
   "lean/Pilot/Captures.lean": "e65e567dc6adaf695456c466afa85602090ace16ce78e0e6276bd89db5822eaf",
@@ -2234,7 +9508,7 @@
   "lean/Pilot/Join.lean": "24f6a4360dcab441ecb045d8c0e4ae8df2276b3473bde107edba21c17bf2bb66",
   "lean/Pilot/Lexer.lean": "9680be4783d0b58e36897640e5256416579737cf9fcd3d78c8a274976616a952",
   "lean/Pilot/Machine.lean": "88297ebf2eb52b2e0240e213128b6bcd00543a1ebfb46f7a3dcdadc9b8d84260",
-  "lean/Pilot/Memory.lean": "2602778f866b6ed99ffc1a6a0752cfad4a0f6f48b6e2785a05b6e3f6f5d220ab",
+  "lean/Pilot/Memory.lean": "5d266ec6ae85a688c70b4322050e3c8b81db9e1a13eed80df6252b132c5f80d4",
   "lean/Pilot/Move.lean": "d1495ecd5d85c1bb20ef8348db816370dc5f578c49ca30d6bd09aea19c592ec2",
   "lean/Pilot/Origins.lean": "730a94dc83a4de5d692270078631778bdbcc52c85e047ead383e16f4915825b4",
   "lean/Pilot/Ownership.lean": "fb1e5feb66929484f6572f8cefe031246a143127059e6bd2f020126f0ba55a03",
@@ -2247,13 +9521,13 @@
   "lean/Pilot/Witness.lean": "a075e6372d6fad54707e4cba14403b545e46b7f7a35b32b50233d2e00230a7a5",
   "lean/Port.lean": "45952211ee7489e5e17dbb3a39094b8d051ef5e45529b4a5021730de9c71fe21",
   "lean/README.md": "680d13ca92ceec3460625bd84ddb20cd2352210efe2b2000b87e7990f5bc48b8",
-  "lean/Replay.lean": "727d93f123540921aca99dd2637e08149f5f552f70a6f73aa931519f342883b0",
+  "lean/Replay.lean": "5cf97138c0a27646b555bfd82fe9a35291c8d5e0020f3d63e6aa5186791b6273",
   "lean/check.sh": "32dd1c4395a9a220c42b06567858f40d6273a91a2ebf8e69a2ba97252e329650",
   "lean/cross.sh": "8baf362c829ce618ff43324f5e0a378749a176146733bd2b554ffc2d5d9ce582",
-  "lean/inputs.sha256": "f476e8467dbaff0ae8583799ce501ec5ada13e3110230a7a1812734e4848b088",
+  "lean/inputs.sha256": "6150a9efd529518cf936fccfd429c3603db9afb203ed9dad338a9751281336b7",
   "lean/lakefile.lean": "266ae3f390e10b4612e3960d66b6c0871dd35d29e22d154865ae5884f965a9b8",
   "lean/lean-toolchain": "f3ea78fdd417d39483583b721709727c225eeea0c0e9d29283de43f577411095",
-  "lean/negative.sh": "8a256c04e4ce380862a492e24b353ddc03cd7abdb652f6d81aa5454e1239c33b",
+  "lean/negative.sh": "cd5d1737743a237897ebaeece88f7a3defb5c595a0bf6c70d43071680639dd7e",
   "lean/transfer/ElementLocation.lean.inc": "e03e1bb267cabdf1b75b38422824ef78f36aebb642d6d9f05228ce99c4c37cb8",
   "lean/transfer/ReplayBatch.lean": "ea36eba0988cc3d1abaa90f1eec0ccc0f1e66dfaa534d9a5adc06b1cbccfc556",
   "lean/transfer/ReplayElement.lean": "76fe28c7657cc342e6af6b539181715c225489683dbcbb78c228449bb4c02846",
@@ -2326,7 +9600,7 @@
   "lean/transfer/std_angle_preview.py": "6bd366eee9d0bff5eaca3e4ac60c16682982562f82138f2955395fa7689441c2",
   "lean/transfer/stream.py": "015a9392252df2fd582ec429245d37f4635c7f7ef0fa9bbb4c82116cbc3f67c5",
   "lean/transfer/suite.py": "2bcf6d5bf41801a176b691b5ae861f7f02f88dd1bbc145610fc1548630016830",
-  "lean/transfer/test_suite.py": "847c8d8cf5fb5b8720cd35cfb6c53dfaedcee6c766cd1dedded9ade92edff979",
+  "lean/transfer/test_suite.py": "81a7342efef1221e4e0ef17860dc9838adec0600046b8cd903ffd393ea7c1ab2",
   "lean/transfer/translate.py": "33eed7c273d98ce157fc57c5832390cd08f0fc2a0d67abca38fad4042e047a20",
   "lean/transfer/tuple_of_views.py": "a2010a4a9694e5162e017cab27a21873c72d251a55ff3f99618ba961e2096276",
   "lean/transfer/tuple_of_views_evidence.tsv": "f659dd43bf7cd6c61f1dc298eea8260ea448035282f50c2c84fab59a2f7c8072",
@@ -2583,11 +9857,12 @@
   "pilot/test_export_same_bytes.py": "407c79b458eec2aa33c68552c54013b7720489ce1b6584bcfa7fe128d4b163e1",
   "pilot/test_observed_calls_rocq.py": "67b4ecb2daa26c0775eb303cf3b3c77d048df9330ec3d09814cdb92c5a704ef2",
   "pilot/test_report.py": "e721c08ab80844c88e614391d87bbe2e60e5ea0cfa2799331fb986da246a55a5",
-  "port.py": "4943a3614a09e9c4905d82e65b839ba3ecc0b89dbb68ce1687d9868243700d9b",
-  "port_coverage.py": "227f96c9fde8c9cdf1722d46a2e47cfc83528532acea3fb4544f0a9b872a95a9",
-  "test_coverage.py": "d684fc6fc8bbd3fb734325c92de7f8b43af74c548f8a1d266d3be4df6829a171",
-  "test_coverage_links.py": "2da700be9ebf366643b2b6124f7fc4fdbc91c7fdf76720f199fa6e439501870d",
-  "test_port.py": "bcdbee652373ff374f9a8e18a4ddbe47644190de5d83feca8f0715ad23b29fa2",
+  "port.py": "7c5f3598fe0bd13aff4add2b7ea1c1c0738778d357aac64657895073ce4ef3ac",
+  "port_coverage.py": "65ec2f30df7da627d987ab4b810aabdcacd4924e685b14de308e34f9bc36f719",
+  "test_coverage.py": "a6ee89cdbfdf7597c28731c1a7ffc3d869d3cec0a5984d55a3b8ab3f1bb24514",
+  "test_coverage_audits.py": "acd5f51e4797d46f6a90558ea705a2ac4f33590de58e52d5029d690b14f4d1f3",
+  "test_coverage_links.py": "4ced9a4d3c62e5c9202d462be186e2148e78aeee1ae2318c5686a61d68db07d9",
+  "test_port.py": "4ab59714e58a0de89db6039c26f44db591e793f02c4f2fddcc9f407657efb705",
   "theories/Adequacy.v": "f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c",
   "theories/AdequacyAssumptions.v": "c718bdf78ec9af3899ebb14aaea481fc68d66ec25524732c13cb81935ca6d5c4",
   "theories/ArgumentArity.v": "179d715583e515ac8eefb1062184e82aec7dcca55c7008a74ae9841997474b38",
@@ -3039,7 +10314,7 @@
   "theories/ViewReturnAssumptions.v": "d57db0d88f91fedfc768301165cb14154c7657f18cf619f1333d8dde80a9742a",
   "theories/Witness.v": "c6c45f3457b5dbb4937e554599a65a375aeabf6b4ba14e2af768663a8715b999",
   "theories/WitnessAssumptions.v": "6cd65576d74dc79c784564c8c0b03ff16c9ba53cadd64c9f3aa373827a8e6fa5",
-  "verify-conversion.sh": "28dcaaa2d6c9de2dafdc55f399a2b38fea0a253265dfbb3db4831b25ae0dbd55",
+  "verify-conversion.sh": "6a3b9260dd218231a594e0f5cc295ecd54a65ffd19af34a1bfdf0672568aaea7",
   "z3/README.md": "d90c4f2b28ca70cfd822e8daaa3f5a89b5977685412c9d9df2a237ffb5db92e5",
   "z3/bounds.smt2": "2b1decafa44a6398842de8e4f8201b226d180b5271d3b72819c86ae5ec5859f6",
   "z3/byte_is.py": "e095d08c78aa4e3c215bf35d5dbf7ae785d86c4b0522985bf0b1c8ef10be599d",
@@ -3148,6 +10423,36 @@
   "Core1.validOriginScoped",
   "Core1.weakerRefl",
   "Core1.write1Sound",
+  "Core2.ArgumentArity.middleConflict",
+  "Core2.ArgumentArity.middleDisjoint",
+  "Core2.ArgumentArity.nestedMutDisjoint",
+  "Core2.ArgumentArity.operandReservation",
+  "Core2.ArgumentArity.ownedOperandTyped",
+  "Core2.ArgumentArity.plannedLend",
+  "Core2.ArgumentArity.sharedWriterAnyArity",
+  "Core2.ArgumentArity.threeSlotReader",
+  "Core2.ArgumentArity.threeSlotWriter",
+  "Core2.ArgumentLoan.argumentProtected",
+  "Core2.ArgumentLoan.copyResult",
+  "Core2.ArgumentLoan.copyThenWrite",
+  "Core2.ArgumentLoan.disjointMove",
+  "Core2.ArgumentLoan.sharedThenMoveRejected",
+  "Core2.ArgumentLoan.sharedThenRead",
+  "Core2.ArgumentLoan.sharedThenWriteRejected",
+  "Core2.ArgumentLoan.writerInputs",
+  "Core2.ArgumentThird.nestedChangeDisjoint",
+  "Core2.ArgumentThird.secondWriterInputs",
+  "Core2.ArgumentThird.secondWriterTyped",
+  "Core2.ArgumentThird.sequencedResult",
+  "Core2.ArgumentThird.sequencedTyped",
+  "Core2.ArgumentThird.storeThirdTyped",
+  "Core2.ArgumentThird.thirdDisjointResult",
+  "Core2.ArgumentThird.thirdDisjointTyped",
+  "Core2.ArgumentThird.thirdFunctionsTyped",
+  "Core2.ArgumentThird.thirdOuterInputs",
+  "Core2.ArgumentThird.thirdOuterTyped",
+  "Core2.ArgumentThird.thirdPlan",
+  "Core2.ArgumentThird.thirdSameRootRejected",
   "Core2.Examples.copyOwned",
   "Core2.Examples.defsTyped",
   "Core2.Examples.intReadyGet",
@@ -3166,6 +10471,14 @@
   "Core2.Examples.setCopyExecutes",
   "Core2.Examples.setCopyTypable",
   "Core2.Examples.writerTyped",
+  "Core2.NestedTake.differentRootResult",
+  "Core2.NestedTake.differentRootTyped",
+  "Core2.NestedTake.functionsTyped",
+  "Core2.NestedTake.innerInputs",
+  "Core2.NestedTake.outerInputs",
+  "Core2.NestedTake.readSlot",
+  "Core2.NestedTake.readTyped",
+  "Core2.NestedTake.sameRootRejected",
   "Core2.StmtType.refCallSource",
   "Core2.activateSound",
   "Core2.advanceSound",

@@ -57,6 +57,40 @@ for claim in late_rejected stale_rejected; do
   grep 'rfl.*failed' "$tmp/log"
 done
 echo 'All six negative controls rejected.'
+# The four `Fail Definition` checks in theories/Adequacy.v. Each term must
+# check at its own type, then fail at `Goal` with that mismatch as the only
+# output, so a broken import or preamble cannot count as a rejection.
+printf '%s\n' \
+  'import Pilot.BackfillAdequacy' \
+  'open D028.Debit' \
+  'theorem onlyTag : ∀ b w f, tagAgrees b w f (body b w f) := tagOnly' \
+  'theorem restrictedSuccess : restricted := successOnly' \
+  'theorem goalHolds : Goal := direct' > "$tmp/Debit.lean"
+# Arguments: own type, term, term as Lean prints it, inferred type.
+reject_goal() {
+  cp "$tmp/Debit.lean" "$tmp/Claim.lean"
+  printf '%s\n' "theorem claim : $1 := $2" >> "$tmp/Claim.lean"
+  lake env lean "$tmp/Claim.lean"
+  cp "$tmp/Debit.lean" "$tmp/Claim.lean"
+  printf '%s\n' "theorem claim : Goal := $2" >> "$tmp/Claim.lean"
+  if lake env lean "$tmp/Claim.lean" > "$tmp/log" 2>&1; then exit 1; fi
+  printf '%s\n' 'error: type mismatch' "  $3" 'has type' "  $4 : Prop" \
+    'but is expected to have type' '  Goal : Prop' > "$tmp/expected"
+  sed '1s/^.*: error:/error:/' "$tmp/log" | diff "$tmp/expected" -
+}
+# unrelated
+reject_goal '(1 : Nat) = 1' '@Eq.refl Nat 1' 'Eq.refl 1' '1 = 1'
+# swapped
+reject_goal '∀ b w f, 0 < w → weak b (body b w f)' \
+  goodBodyWeakSummary goodBodyWeakSummary \
+  '∀ (b w f : Nat), 0 < w → weak b (body b w f)'
+# changed_observer
+reject_goal '∀ b w f, tagAgrees b w f (body b w f)' \
+  onlyTag onlyTag '∀ (b w f : Nat), tagAgrees b w f (body b w f)'
+# dropped_nsf
+reject_goal '∀ b w f, w + f ≤ b → requirement b w f (body b w f)' \
+  restrictedSuccess restrictedSuccess restricted
+echo 'All four Adequacy.v statement controls rejected.'
 # Keep a safety theorem's name but state less. The weakened module still
 # checks, so only the statement contract can stop check.sh before replay.
 for core in 1 2; do

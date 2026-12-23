@@ -7,7 +7,8 @@ Pins: main `7454445e3151b590c0cdc0de87cd08564b36e027`, pilot
 ## What is checked in
 
 `coverage-baseline.json` holds a SHA-256 for each file under `formal/`,
-the replay root names, the audit members per audit file, the retirement
+the replay root names, the audit members per audit file, every resolved
+audit claim with its identity chain and Lean target list, the retirement
 records and, for each declaration pair, the Lean target name with one
 digest over both declarations and their premises. It leaves itself out.
 The file list is tracked files plus untracked files that the repository's
@@ -17,6 +18,82 @@ commit does not change it.
 The full map is not checked in. `port_coverage.py` builds it from the tree
 on demand. `summary` has the current counts and `modules` has totals by
 source file and status for both languages.
+
+## Audit claims
+
+A file is an audit file when its name ends in `Assumptions.v` or it contains
+`Print Assumptions` outside comments and strings. `audits` has one record per
+member written in a command. `audit_claims` has one record per claim behind
+those members, from `coverage_audits.py`.
+
+A member that names an imported tuple is expanded until each name is a
+statement or an assumption. A claim keeps the names as written, the qualified
+tuples it came through and its own qualified declaration. A declaration
+reached twice gives two occurrences and one unique claim. `summary` counts
+both. A theorem-like declaration counts as a statement only when it writes a
+type, so `Example x := (a, b).` is not one. The build fails when
+
+- a tuple contains itself;
+- an inner name does not resolve, or resolves to more than one declaration;
+- a member or inner member names a declaration that is neither a statement,
+  an assumption nor a plain `Definition name := (a, b).` tuple;
+- a written member that names an imported tuple is given a target;
+- a key in `port.LEAVES` is not a claim inside some imported tuple, or its
+  `:=` body is a name or a tuple of names that includes a project
+  declaration;
+- a target of an imported claim is also claimed for another declaration;
+- a mapped claim is a Rocq `Axiom`, `Parameter` or `Conjecture`, or has no
+  completed proof;
+- a paired declaration has any target list other than its pair, or a target
+  is paired with another declaration or listed as Lean-only;
+- one declaration is mapped to two different target lists.
+
+A mapped claim without a declaration pair has nothing to be compared with.
+A wrong target there is rejected only when it is paired with another
+declaration, listed as Lean-only, or differs from a second mapping of the
+same declaration. `audit_claims_unique_mapped_without_pair` counts these
+claims, and the baseline pins their target lists.
+
+## Imported leaf mappings
+
+`port.LEAVES` gives Lean targets to claims inside imported tuples. A key is the
+qualified declaration, such as `theories/ReviewCalls.borrow_then_read`, and the
+value is a string of targets that `Replay.lean` requires, each a `theorem` or
+`lemma`. One entry serves every occurrence of that declaration, including a
+repeat in a second tuple. A written member name, a tuple and a claim that no
+tuple holds are refused as keys. A written member that names a tuple becomes
+`mapped-audit`, with no target of its own, only when every claim behind it has
+one. An entry whose declaration has left every tuple is stale and fails.
+
+`LEAVES` is empty. The current tree has 83 imported occurrences of 75
+declarations, all `Example`s without a declaration pair, and all stay pending.
+A test maps them to placeholder names to show the format can cover them. That
+test is not proof evidence. The checks cannot tell whether a target states the
+same claim. The alias check reads a `:=` body only. A proof script that just
+applies another declaration, a typed theorem whose body applies one, or a
+definition that stands for another proposition is still a claim of its own.
+
+While `LEAVES` is empty, `port.py` without `--require-all` does not expand
+tuples or run the checks above. With entries it expands them and checks the
+keys and roots. Target kind, declaration pairs and shared targets are checked
+only by the map build. `port.py --require-all` exits 1 while a command is
+pending; after that it builds the map and needs a target for every claim.
+
+## Retirements
+
+A record has exactly `path`, `last_sha`, `removed_in`, `replacement` and
+`reviewer`, none empty. The reviewer may not be `unapproved`. The path is a
+plain relative path under `formal/` and appears once. Both commits are full
+SHAs, `last_sha` is a parent of `removed_in`, `removed_in` is an ancestor of
+`HEAD`, and the path exists at the first and not at the second. Every build
+checks this, so the first baseline is held to the same rules as later ones.
+The reviewer text is not authenticated, and the replacement is not checked.
+
+The checks need the two commits and their trees. Use a full clone, or in CI
+fetch with depth 0. At the head `4d858d67`, a `--depth 53` clone holds
+`41bae15b` and `--depth 52` does not. The number grows with each new commit, so
+it is not a setting to rely on. In a shallow clone, run
+`git fetch --unshallow`. An exported tree cannot build the map.
 
 ## Declaration pairs
 
@@ -91,6 +168,7 @@ Run from the repository root.
 python3 -B formal/port.py --mapped
 python3 -B formal/test_port.py
 python3 -B formal/test_coverage.py
+python3 -B formal/test_coverage_audits.py
 python3 -B formal/test_coverage_links.py
 python3 -B formal/port_coverage.py --check
 python3 -B formal/port_coverage.py --output /tmp/coverage-map.json
@@ -104,13 +182,13 @@ python3 -B formal/port.py --require-all
 `--require-all` exits 1 while an audit member is unmapped.
 
 After a change to `formal/`, `--check` lists what moved. Review that list,
-then run `--write-baseline`. It refuses to add, change or drop a
-retirement record unless the resulting record names a reviewer.
+then run `--write-baseline`. It refuses invalid retirement records and
+refuses to drop a stored one.
 
 ## What the audit statuses mean
 
-`mapped-audit` means that `port.py` names Lean targets for that member and
-`Replay.lean` requires them. Nobody has certified those statements as
+`mapped-audit` means that `port.py` names Lean targets for that member, or
+for every claim of its imported tuple, and `Replay.lean` requires them. Nobody has certified those statements as
 equivalent here. An `unmapped` member has no target of its own, even when
 another member of the same tuple has one.
 
@@ -151,6 +229,12 @@ another member of the same tuple has one.
   and notation commands appear under `gaps`, as do the modules that
   `lean/Port.lean` generates and the `.lean.inc` fragment.
 - Audit member resolution follows `Require` lines and names. It does not
-  model Rocq `Import` shadowing. An ambiguous name stays unmapped.
+  model Rocq `Import` shadowing, declaration order or lookup from inside a
+  `Module`. An ambiguous written member stays unmapped and is not expanded.
+- Tuples built any other way are refused, including pairs through `conj`,
+  lists, notations, a `Definition` with binders and one that names a single
+  proof. A `Definition` that is itself a proof term is refused too.
+- `Axioms`, `Parameters`, `Conjectures` and further names in one `Parameter`
+  sentence are not indexed, so auditing one fails as a ghost member.
 - The [converter confirmed the two historical exclusions](https://github.com/acoliver/andlang/issues/268#issuecomment-7978476499).
   Neither receives proof credit. The export refusal does not prove the old theorem.

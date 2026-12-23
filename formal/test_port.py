@@ -30,6 +30,10 @@ class Inventory(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        # Leaf mappings need the Rocq sources, which are empty here.
+        leaves = patch.dict(port.LEAVES, clear=True)
+        leaves.start()
+        self.addCleanup(leaves.stop)
         manifest = port.FORMAL / "_CoqProject"
         (self.root / manifest.name).write_bytes(manifest.read_bytes())
         for name in manifest.read_text().splitlines() + ["lean/Replay.lean"]:
@@ -163,6 +167,31 @@ class Inventory(unittest.TestCase):
                 (self.root / name).write_text(original + command + "\n")
                 with self.assertRaisesRegex(ValueError, "unrecognized audit"):
                     self.records(name)
+
+    def test_audit_outside_an_audit_file_is_counted(self):
+        name = "theories/Syntax.v"
+        (self.root / name).write_text("(* Print Assumptions ghost. *)\n")
+        self.assertEqual(self.records(name), [])
+        (self.root / name).write_text("Print Assumptions unknown.\n")
+        self.assertEqual([r["member"] for r in self.records(name)], ["unknown"])
+        self.assertIn((name, "unknown"), self.scan())
+        (self.root / name).write_text("Fail Print Assumptions unknown.\n")
+        with self.assertRaisesRegex(ValueError, "unrecognized audit"):
+            self.scan()
+
+    def test_local_tuple_must_be_the_whole_body(self):
+        name = "theories/OriginsAssumptions.v"
+        original = (self.root / name).read_text()
+        for body, message in (
+                ("(origin_safety,invalidation_exact) = 0", "unsupported audit tuple"),
+                ("(origin_safety,id invalidation_exact)", "unsupported audit tuple"),
+                ("(origin_safety,invalidation_exact).\nDefinition audited := (origin_safety)",
+                 "ambiguous audit tuple")):
+            with self.subTest(body=body):
+                (self.root / name).write_text(original.replace(
+                    "(origin_safety,invalidation_exact)", body))
+                with self.assertRaisesRegex(ValueError, message):
+                    self.scan()
 
     def test_missing_manifest_input(self):
         (self.root / "theories/Syntax.v").unlink()

@@ -39,8 +39,8 @@ depend on `Pilot.Safety`, `Pilot.Core`, `Pilot.Memory` and `Pilot.Loans`.
 5. Constructor variables of the typing relations are implicit. In
    `enter`, `++` associates to the left; `enterSound` rewrites it.
 6. Proof scripts are new. The source `core1` hint database is not ported.
-7. Six helpers cover fewer universe instances than the source. See
-   "Universe levels".
+7. Universe instances differ from the source at propositions and in the
+   domain of a tree's `F`. See "Universe levels".
 
 Dependencies from earlier Core0 modules map to existing Lean names:
 `ready_tree` to `Core0.ready`, `place_ready` to `Core0.available`,
@@ -56,41 +56,84 @@ Lean-only declarations: `Core1.NoDup`, `Core1.refCallPremise`,
 
 In the four Core1 sources, `Check` on the named declarations shows seven
 statements that quantify over `Type`, all helpers in `Core1Soundness.v`.
-Lean `Type` below is level 0, the level of small data, like Rocq `Set`.
+Lean `nthShift` already took `A : Type u`. The other six were fixed at level 0
+because `Pilot.Memory` was. They now take any level.
 
-- `nthShift` takes `A : Type u`, as does the Lean stand-in `NoDup` for the
-  library predicate. `refCallPremise`, which is Lean-only, does too.
-- `relatedApp` takes `A B : Type` because `Pilot.Memory.All₂` does.
-- `replaceLocalShift` and `replaceLocalSame` take `A : Type` because
-  `Pilot.Memory.replaceLocal` does.
-- `putGetSameFields`, `putGetSame` and `getFieldsApp` take
-  `F : Type → Type` because `Pilot.Memory.Tree` does.
+| Lemma | Rocq 9.3.1 | Lean before | Lean now |
+|---|---|---|---|
+| `relatedApp` | `A : Type@{u0}`, `B : Type@{u1}` | `A B : Type` | `A : Type u`, `B : Type v` |
+| `replaceLocalShift` | `A : Type@{u0}` | `A : Type` | `A : Type u` |
+| `replaceLocalSame` | `A : Type@{u0}` | `A : Type` | `A : Type u` |
+| `putGetSameFields` | `F : Type@{tree.u0} -> Type@{u0}` | `F : Type → Type` | `F : Type → Type u` |
+| `putGetSame` | `F : Type@{tree.u0} -> Type@{u0}` | `F : Type → Type` | `F : Type → Type u` |
+| `getFieldsApp` | `F : Type@{tree.u0} -> Type@{u0}` | `F : Type → Type` | `F : Type → Type u` |
 
-For the last six, the hypotheses and conclusion are those of the source, but
-the Lean theorem covers only small instances. Rocq also accepts, for example,
-`related_app Set Set eq` and `get_fields_app` at `F := fun _ => Set`. Lean
-rejects `F : Type → Type u` at `Tree F`, so a `universe` annotation on the
-helper cannot widen it. That would take universe-polymorphic declarations in
-`Pilot.Memory`, which this backfill leaves unchanged.
+The universe names in the Rocq column are shortened. `About` reports each of
+the six lemmas as not universe polymorphic: each level is one global variable
+under typical ambiguity. The Lean theorems are polymorphic.
 
-For trees, only the size of the payloads matters. A tree stores only `F Z`
-and `F unit`, and these functions apply `F` to nothing else. Any two small
-payload types can be given by a Lean `F : Type → Type`, so the three tree
-helpers cover every tree whose payloads are small, including the source's
-`bit` and `option` trees. They do not cover a tree with a large payload.
+`Pilot.Memory` changed in these declarations only: `Tree`, `getFields`,
+`setFields`, `replaceLocal`, `get`, `put` and `All₂`. `Tree F` now lives in
+`Type u`, matching `tree : (Type@{tree.u0} -> Type@{tree.u1}) ->
+Type@{max(Set,tree.u1)}`. No definition body or theorem proof changed. The
+hypotheses and conclusions of the six helpers are textually the same.
 
-The source development needs no larger instance than Lean provides. In a
-scratch copy, six of the Rocq lemmas were restated with `A : Set` or
-`F : Type -> Set`, and all 413 files that depend on `Core1Soundness` still
-compiled, including `Core2`, `Effects` and `GraphScoped`. The seventh,
-`related_app`, cannot be restated that way. It is applied to stores, and Rocq
-does not accept `tree option` in `Set`, because `option` is tied to the
-universe of the domain of `F`. Lean has `Tree Option : Type`, so `relatedApp`
-covers that use.
+A one-time comparison of the constants that `import Pilot` adds, before and
+after this change, set every new universe parameter to 0. All 17821 earlier
+constants kept their names, kinds, types, definition bodies and recursor rules
+(theorem proof terms were not compared), and 98 gained parameters. The
+comparison is not a repeatable check in this tree. `Store`, `Ty`, `Value`,
+`Fact` and all their users stay at level 0.
 
-Rocq cumulativity also lets `A` be a proposition, as in
-`nth_error_shift True`. Lean's `List` takes `Type u`, so no Lean list helper
-or `NoDup` has such an instance.
+### What still differs from the source
+
+- Propositions. Rocq cumulativity accepts `related_app True True eq`,
+  `replace_local_shift True`, `replace_local_same True` and the three tree
+  lemmas at `F := fun _ => True`. Lean `Type u` excludes `Prop`, so none of the
+  six Lean helpers has these instances. The list helpers, `nthShift` and `NoDup`
+  cannot take them while they use `List`, which takes `Type u`. A `Tree` over
+  `F : Type → Sort u` was not attempted.
+- The domain of `F`. The source's `tree.u0` may sit above `Set`. Lean keeps
+  `F : Type → _` and rejects `Tree (fun (_ : Type 1) => Nat)`. A tree stores
+  only `F Int` and `F Unit`, and any two types in `Type u` are `F Int` and
+  `F Unit` of some `F : Type → Type u`, so no tree type with `Type u` payloads
+  is lost. A wider domain would need constructors over `ULift Int`, which
+  changes the definition.
+- Other lemmas in `Pilot.Memory`. `relatedNth`, `relatedReplaceLocal` and the
+  other `related*` lemmas, with `treeMap`, `shape`, `mark`, `TreeRel` and
+  `MemRel`, still take level-0 payloads. The Rocq counterparts in `Memory.v`
+  are stated over any `Type`. They are outside the four Core1 sources and remain
+  narrower.
+
+### Checks
+
+`Pilot.BackfillUniverses` restates each of the six helpers with universe
+variables and applies each one with types as the data. Its statements are
+`example`s, so they add no constant and no replay root. Restoring the earlier
+`Pilot.Memory` and `BackfillCore1Soundness` fails `lake build` in that module.
+Narrowing `replaceLocalSame` or `putGetSameFields` alone already fails in
+`putGetSame`, which uses both. Narrowing any of the other four alone fails in
+`BackfillUniverses`.
+
+```sh
+cd formal/lean
+sh check.sh
+```
+
+The Rocq instances above can be repeated after `make -C formal check`. Put
+these lines in a file outside the tree, then run
+`rocq compile -q -Q theories Core0 FILE.v` from `formal/`:
+
+```coq
+From Stdlib Require Import List ZArith.
+From Core0 Require Import Syntax Memory Core1Soundness.
+Check (related_app True True eq).
+Check (replace_local_shift True).
+Check (replace_local_same True).
+Check (put_get_same_fields (fun _ => True)).
+Check (put_get_same (fun _ => True)).
+Check (@get_fields_app (fun _ => True)).
+```
 
 ## Declaration map
 
@@ -323,8 +366,9 @@ and `inputs.sha256` pins the five sources above.
 A name requirement does not stop a theorem from stating less.
 `Pilot.BackfillStatements` restates the proposition of `core1_safety` in an
 `example`, which adds no constant, so `lake build` fails on a same-name
-weakening. `negative.sh` checks that rejection. The other 62 roots have no
-statement contract.
+weakening. `negative.sh` checks that rejection. `Pilot.BackfillUniverses`
+restates the six type-generic helpers in the same way. The other 56 roots have
+no statement contract.
 
 The assumption audit of those roots reports only `propext` and
 `Quot.sound`, or nothing. `Core1.core1_safety` uses `propext` and
