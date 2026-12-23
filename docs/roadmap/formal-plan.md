@@ -1153,6 +1153,59 @@ two of those 20, wrongly by 7.6.2 and 7.6.3: one reads a pattern binding
 after its source is replaced (#35), and one writes a field of `self`
 while a view derived from `self` is in use.
 
+**Measured (2026-12-22, from the emit group to call builder stage 3).**
+Each row is a group of commits. "Callers" are functions that were valid
+with something open and no longer are.
+
+| Group | Predicted valid | Measured | Predicted callers | Measured |
+|---|---:|---:|---:|---:|
+| the emit group (27ab04e7) | 4 | 5 | at most 62 | 64 |
+| `json_borrow` (0a4bf38f) | 1 | 1 | at most 15 | 15 |
+| loops over lines and split pieces (489472a5) | at most 6 | 4 | at most 17 | 16 |
+| casts between raw pointers (12a1805f) | at most 2 | 2 | at most 6 | 5 |
+| scoped results holding part of a parameter (673055eb) | at most 3 | 3 | at most 5 | 2 |
+| map loops, slices of a returned `ref` (1ff83a46, ed0b2d8d) | at most 4 | 2 | at most 31 | 1 |
+| views named again, elements lent (c0e9bba3, 894c626b) | 3 | 3 | at most 27 | 27 |
+| a static text fallback (ee195f80) | 2 | 1 | at most 2 | 0 |
+| a `const` naming a scoped call result (4a1e852a) | 1 | 1 | 2 | 2 |
+
+The emit prediction missed `dump_fn_sites`, which was refused for the
+same rule, and the two callers that waited only on it. The 31 for the
+sixth row assumed four functions. Two of them, `collect` and
+`check_derive`, needed the rules in the seventh row. The fallback row's
+second function, `observed_ensures`, is the one stage 3 decided.
+
+Totals in census rows, from the stored census of each verified commit:
+
+| | Parser group | Emit group | Before stage 3 | After stage 3 |
+|---|---:|---:|---:|---:|
+| closed | 3,708 | 3,784 | 3,847 | 3,859 |
+| valid under foreign premises | 283 | 283 | 318 | 318 |
+| valid with something open | 152 | 88 | 23 | 21 |
+| refused | 33 | 28 | 12 | 11 |
+
+Nothing was lost. Of the 12 rows stage 3 closed, three existed before
+and nine are new helpers.
+
+One rule was unsafe as first written. Text loops (489472a5) made a hole
+in the plan of `var` views reachable: a loop's item stored in an outer
+`var` kept no hold on the text, and the pilot answered true for four
+programs that read it after the text was replaced. An independent review
+found them. f8b44330 refuses such a `var`. The same hole was open before
+text loops for a `var` set in a loop over a `const` array of text. There
+the pilot answered true for programs both checkers reject (E0614). The
+text is static, so nothing dangled. Those are refused now too, and so are
+two legal programs in the kept corpus that were true before.
+
+The sweep after stage 3 covered 4,294 programs with no timeout. The
+pilot answers true on none whose runs differ, and on one that a checker
+rejects, the unit-function tail in #249. Three earlier sweeps of these
+groups had 68 timeouts between them. The last sweep settled all of them.
+
+Stage 3 is not finished. The loan of a name for a scoped result can end
+later than the name does, so three legal programs are pinned as pending.
+Bound views over open argument holds are still refused.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).
