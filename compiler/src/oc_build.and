@@ -72,6 +72,8 @@ pub struct Cx {
     /// descriptor and do not say what they stand for.
     pub foreign: List[bool]
     pub premises: List[(usize, Id[Expr], u32)]
+    /// The functions met so far that use a raw pointer (oc_emit.uses_raw).
+    pub raw: List[usize]
     pub stands: List[Descriptor]
     pub ops: List[Op]
     pub temps: List[Tree[()]]
@@ -475,23 +477,24 @@ pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
     release_to(mut cx, before)
 }
 
+/// A contract failure, a panic or an exit: the path ends.
+fn stop(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Panic(parts) => format_parts(g, src, b, mut cx, parts)?,
+        .Exit(code) => deliver(g, src, b, mut cx, code, Dest.Discard)?,
+        _ => if !(x.ty is .Never) || b.clause_check(e) is None {
+            return Err("oc: a contract failure without its terminal clause".to_string())
+        },
+    }
+    add(mut cx, Op.Stop)
+}
+
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
-    if x.kind is .ContractFail(..) {
-        // Terminal contract failure.
-        if !(x.ty is .Never) || b.clause_check(e) is None {
-            return Err("oc: a contract failure without its terminal clause".to_string())
-        }
-        return add(mut cx, Op.Stop)
-    }
-    if x.kind is .Panic(parts) {
-        format_parts(g, src, b, mut cx, parts)?
-        return add(mut cx, Op.Stop)
-    }
-    if x.kind is .Exit(code) {
-        deliver(g, src, b, mut cx, code, Dest.Discard)?
-        return add(mut cx, Op.Stop)
+    if x.kind is .ContractFail(..) || x.kind is .Panic(_) || x.kind is .Exit(_) {
+        return stop(g, src, b, mut cx, e)
     }
     // A call that never returns gives the name nothing to view: it is
     // built as any other such call, and its path ends below.
@@ -823,10 +826,8 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     builtin(g, src, b, mut cx, "", wrapped, ty)
 }
 
-/// Part `e` (fields and dereferences of a call returning a shared `ref`)
-/// of the view the call returns, reached through the call's loan, which
-/// stays held: the caller ends it. With the part's type.
-pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+/// The expression `e` is a part of, and the fields that lead to the part.
+fn part_path(b: Body, e: Id[Expr]) -> Result[(Id[Expr], List[u32]), String] {
     var fields = List[u32].new()
     var y = e
     var done = false
@@ -849,6 +850,14 @@ pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             },
         }
     }
+    Ok((y, take fields))
+}
+
+/// Part `e` (fields and dereferences of a call returning a shared `ref`)
+/// of the view the call returns, reached through the call's loan, which
+/// stays held: the caller ends it. With the part's type.
+pub fn view_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+    const (y, fields) = part_path(b, e)?
     ref call = b.exprs.get(y)
     if call.kind is .Index(base, i) {
         if sliced_call(b, base) {

@@ -204,3 +204,22 @@ fn foreign_lines_survive_sharding() {
         }
     }
 }
+
+/// A function that reads through a raw pointer or moves one is valid only
+/// under the premise that the access is defined, and so is its caller.
+/// Taking a pointer and testing it for null rests on nothing.
+#[test]
+fn a_use_of_a_raw_pointer_is_a_premise() {
+    let source = "extern \"C\" { @safe fn c_same(x: u8) -> u8 }\nfn first(s: str) -> u8 {\n    const p = s.as_ptr()\n    unsafe { *p }\n}\nfn moved(s: str) -> bool {\n    const p = s.as_ptr()\n    const q = unsafe { p.add(1) }\n    q.is_null()\n}\nfn taken(s: str) -> bool {\n    const p = s.as_ptr()\n    p.is_null()\n}\nfn both(s: str) -> u8 { c_same(first(s)) }\nfn main() {\n    const s = \"ab\"\n    println(\"{first(s)} {moved(s)} {taken(s)} {both(s)}\")\n}\n";
+    let census = text(&run(&["oc-census"], "raw", source));
+    is(&census, "first", ["valid", "foreign", "raw-pointer"]);
+    is(&census, "moved", ["valid", "foreign", "raw-pointer"]);
+    is(&census, "taken", ["valid", "", ""]);
+    is(&census, "both", ["valid", "foreign", "c_same,raw-pointer"]);
+    is(&census, "main", ["valid", "foreign", "c_same,raw-pointer"]);
+    let out = run(&["oc"], "raw", source);
+    assert!(text(&out).contains("main_rows result after = true."));
+    let notes = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(notes.contains("under the premise that every use of a raw pointer is defined"), "{notes}");
+    assert!(notes.contains("under premises about the foreign functions c_same\n"), "{notes}");
+}
