@@ -13,12 +13,12 @@ import self.ir.{Expr, Block, CallArg}
 import self.types.{Ty}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns}
-import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape}
+import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape, text_array}
 import self.og_facts.{clone_ty, clone_path, clone_access}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole}
-import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand}
+import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand, text_slot}
 import self.oc_leaf.{viewing}
 import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant, still_slot}
 import self.oc_elem.{leaf_copy}
@@ -504,6 +504,16 @@ pub fn held_variant(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: Ca
         return Ok(None)
     }
     const sh = fixed_shape(g, src, x.ty)?
+    held_part(g, src, b, mut cx, y, mut earlier)?
+    const t = temp(mut cx, clone_ty(sh))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    ps.push((Passing.ByBorrow, sh))
+    Ok(Some(Pend.Ready(Arg.Lend(owner(t)))))
+}
+
+/// View `y`, a part of an argument, lent as an argument of its own would
+/// be and held from now until the call ends.
+fn held_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut earlier: List[Pend]) -> Result[(), String] {
     var own = List[(Passing, Tree[()])].new()
     const part = lent(g, src, b, mut cx, y, mut own, mut earlier)?
     match part {
@@ -511,10 +521,43 @@ pub fn held_variant(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: Ca
         .Lend(p, .Shared) | .Ready(.Lend(p)) => {
             const _ = hold_operand(mut cx, mut earlier, clone_access(p))?
         },
-        _ => return Err("oc: a variant of other than a shared view lent (not yet)".to_string()),
+        _ => return Err("oc: a part of other than a shared view lent (not yet)".to_string()),
     }
-    const t = temp(mut cx, clone_ty(sh))
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
-    ps.push((Passing.ByBorrow, sh))
+    Ok(())
+}
+
+/// A whole array literal of text given as a slice, `[a.as_str(), t][..]`,
+/// for a shared `[str]` parameter of function `f`. Each element is held
+/// until the call ends (`held_part`), so the callee reads the array as
+/// static text. As for `held_variant`, the result must own all it has.
+pub fn held_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: CallArg, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend?, String] {
+    ref sig = g.sigs[f as usize]
+    ref formal = sig.params[earlier.len()]
+    if !(formal.mode is .Borrow && formal.ty is .Slice(_)) || viewing(g, sig.ret) || scoped_kind(g, src, sig.ret) {
+        return Ok(None)
+    }
+    const e = match a {
+        .Borrow(e) => e,
+        _ => return Ok(None),
+    }
+    ref view = b.exprs.get(e)
+    const base = match view.kind {
+        .Slice(base, None, None, _) => base,
+        _ => return Ok(None),
+    }
+    ref x = b.exprs.get(base)
+    if !text_array(g, x.ty) {
+        return Ok(None)
+    }
+    match x.kind {
+        .Array(es) => {
+            for y in es {
+                held_part(g, src, b, mut cx, y, mut earlier)?
+            }
+        },
+        _ => return Ok(None),
+    }
+    const t = text_slot(mut cx)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
     Ok(Some(Pend.Ready(Arg.Lend(owner(t)))))
 }
