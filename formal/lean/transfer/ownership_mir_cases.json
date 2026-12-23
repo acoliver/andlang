@@ -2860,6 +2860,7 @@
         3,
         23
       ],
+      "second_pc": 32,
       "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (1, []))]) CallGraph.Give);"
     },
     "t_or_moved_once": {

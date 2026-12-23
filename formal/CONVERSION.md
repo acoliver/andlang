@@ -402,12 +402,22 @@ from graphless to emitted graphs:
   includes three additional moving-alternative cases and updates
   the former refusal `pt_or_moved_bad` to a graph rejection. The
   [observations](lean/transfer/interpreter_group_mir_evidence.json)
-  identify the two rejection points (function 3, PCs 35 and 23)
-  and the two accepting graphs. Both accepting fixtures pass real
-  interpreter execution with empty output. The other MIR manifest
-  observations did not change. The four graph verdicts and the
-  two exact rejection locations (and adjacent-point negative
-  controls) still require independent kernel replay.
+  record the first diagnostic in `location`. In function 3,
+  `pt_or_moved_bad` rejects only at PC 35. For `f_or_moved_eaten_twice`
+  the diagnostic names PC 23, but each moving alternative contains
+  the second take. The full `rejection_pcs` set is `[23, 32]`.
+  Both accepting fixtures pass interpreter execution with empty output.
+
+  At `d47f9d77940a9ef38e7051cdea10c299a43aaf47`, `all` failed
+  because `only_at11` expected PC 23 alone. Under the
+  [integration handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8000866581),
+  compiler-3 added `second_pc: 32` without changing any source or
+  graph hash. The focused MIR command below passed on the working
+  tree with that compiler. Rocq and Lean checked four verdicts
+  (two true, two false) and three locations. The two-site check
+  rejects either site alone and either adjacent substitution.
+  `not_replayed` describes the converter's original observation.
+  The focused check does not establish source correspondence.
 
 The [full compiler census](lean/transfer/interpreter_group_compiler_census.json)
 reproduces the previous snapshot hash and the new six-shard scan:
@@ -481,8 +491,8 @@ outside this delta's proofs.
    A sound memory model and evidence for every raw access remain
    needed before unconditional safety can be claimed.
 
-**Pending for this delta:** 96 new/changed pin graphs, four MIR
-graphs (including exact rejection-location controls) and one
+**Pending at the converter's `b2e5b0c4` snapshot:** 96 new/changed
+pin graphs, four MIR graphs (see the integration check above) and one
 foreign graph await kernel replay. The source-correspondence
 obligations remain open, including eleven legal pending pins.
 Lean, Rocq, Z3 and Cargo are unavailable in this environment;
