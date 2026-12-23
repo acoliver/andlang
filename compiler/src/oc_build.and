@@ -728,6 +728,13 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         // Static text, owned by nothing: only a static `str` slot takes it.
         .Str(_) => Ok(Rv.Use(Value.Lit(Tree.Int(0)))),
         .Array(es) => builtin(g, src, b, mut cx, "", taken(es[..]), x.ty),
+        // A scalar read through a raw pointer: the pointer is evaluated, and
+        // what it points to is not followed ([own.excl]).
+        .Deref(y) if b.exprs.get(y).ty is .Ptr(_) && (scalar(x.ty) || x.ty is .Ptr(_)) => {
+            var wrapped = List[CallArg].new()
+            wrapped.push(CallArg.Take(y))
+            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+        },
         .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
         .Is(s, pat, false) if !binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) => scoped_is(g, src, b, mut cx, s, pat),
         .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
