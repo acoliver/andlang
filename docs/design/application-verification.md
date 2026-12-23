@@ -7,7 +7,7 @@ The receipt needs an exact public debit. The loop needs one fact about
 consecutive prefixes. Generate modular obligations over checked Core,
 try automatic search and let the developer supply that fact as a checked
 Andlang lemma on the same goal. Adopt [§19's first profile](../spec/full/19-contracts.md#first-profile)
-as the conformance target, subject to the approvals below.
+as the conformance target, with the decisions below. It stays inactive.
 
 ## Which decisions apply
 
@@ -150,62 +150,86 @@ The [#225 decision](https://github.com/acoliver/andlang/issues/225#issuecomment-
 keeps Rocq through v0.2 and #211. Lean research selects neither the user
 language nor acceptable evidence.
 
-## Approvals before v0.3
+## Decisions
 
-Apply the [decision checklist](decision-checklist.md#formal-semantics-and-user-programs-d023-d028)
-before freezing interfaces. The following choices need approval. None
-changes the [v0.2 gates](../roadmap/v0.2-plan.md), Gate 7 migration or
+The compiler lead ruled on these on 2026-12-23, in a
+[first](https://github.com/acoliver/andlang/pull/269#issuecomment-7987483192)
+and a [second review](https://github.com/acoliver/andlang/pull/269#issuecomment-8008552686)
+of [#269](https://github.com/acoliver/andlang/pull/269). The reviews did not
+rule separately on calls and service or on edits. All of it takes effect
+when #269 merges. None of it activates syntax or changes the
+[v0.2 gates](../roadmap/v0.2-plan.md), Gate 7 migration or
 [standard library obligations](../roadmap/formal-plan.md#standard-library-proofs-before-10).
+The verifier and the application replay are separate work.
 
-- [ ] **Profile.** Approve §19's deterministic slice, direct calls and
-  bounded `while` first. Leave maps and broader sequences on the
-  [0.9 track](../roadmap/formal-plan.md#6-the-v09-specification-subset).
-- [ ] **Syntax.** Review [§2.15](../spec/full/02-grammar.md#215-proposed-extensions-for-170-inactive),
-  especially `effects`, independent requirements, snapshots and the
-  small tactic set. This narrows the [#170 experiment](https://github.com/acoliver/andlang/issues/170).
-  Grammar activation needs separate approval.
-- [ ] **Public writes.** [Formal plan §6, rule 1](../roadmap/formal-plan.md#6-the-v09-specification-subset)
-  relies on ownership so clauses need no frames. Approve a departure for
-  `app1`: require public `effects(...)` even when it lists every `mut`
-  root. A shorter list promises to preserve the omitted roots. Check
-  that promise against the body. The declaration cannot grant access
-  beyond the parameter modes. The [verification design](formal-verification.md#21-clauses-logic-and-effects)
-  allows narrower `reads` and `modifies` clauses but keeps them optional.
-  The compiler lead [accepted #212's summaries for v0.3](https://github.com/acoliver/andlang/issues/212#issuecomment-7703929498)
-  as one effect projection and deferred new language syntax. Approving
-  `effects(...)` for `app1` would be an exception to that deferral. This
-  clause lists writes only. `app1` rejects I/O and allocation, so their public
-  form stays with that projection. [Typed services](https://github.com/acoliver/andlang/blob/b872a3f63bd669316a7b92c881af9e17ff0f144a/docs/design/typed-services.md#L11-L23)
-  proposes `needs` in the same position, after the return type and before
-  contracts. Settle the order of the two clauses before activating either.
-- [ ] **Calls and service.** Approve the [call rules](../spec/full/19-contracts.md#what-a-call-establishes)
-  and the separate `service` goal. A law about normal returns alone stays
-  true for a body that always panics. A discarded result gets no row of
-  its own. The [adequacy rules](contract-adequacy.md) allow ignoring a value
-  only after a proof that nothing required is lost. `app1` instead proves
-  the caller's goals on every alternative of the discarded result.
-- [ ] **Law files.** Approve the `[verify]` manifest table that
-  [lists law modules](../spec/full/19-contracts.md#roots-and-laws). It
-  extends [pkg.manifest] and avoids a directory scan.
-- [ ] **Edits.** Approve the [reuse and approval rules](../spec/full/19-contracts.md#changes-and-approval):
-  what an edit invalidates, what survives a failed run, and which changes
-  to promises need independent review.
-- [ ] **Interfaces.** Freeze cross-package IDs, protected semantic
-  dependencies and separate fulfillment records with D022. Require the
-  [#108](https://github.com/acoliver/andlang/issues/108) failure, repair
-  and resume tests before relying on reuse.
-- [ ] **Proof format.** Approve versioned Core goals, explicit premises,
-  generated Rocq terms and independent reconstruction. Require evidence
-  for the model, generation, erasure and source binding before reporting
-  unconditional source success.
-- [ ] **Reporting.** Approve selection, budgets, exit codes and the
-  [strict policy](../spec/full/19-contracts.md#commands-and-reports).
-  Approve the [negative evidence rules](../spec/full/19-contracts.md#negative-evidence)
-  separately: D028 §2.3 gives no two-result witness for a unique wrong
-  answer or an impossible postcondition. Keep the pilot unchanged.
-  Approve the checked harness that builds witness entries with public
-  constructors. The pilot used only entries reached by real callers.
-  Require independent approval of changed intent and new premises.
+- **Profile.** Approved as the first conformance target: §19's
+  deterministic slice, direct calls and bounded `while`. It leaves out
+  methods, maps and general sequences that real programs use. Those stay on
+  the [0.9 track](../roadmap/formal-plan.md#6-the-v09-specification-subset),
+  and a selected declaration outside the slice is reported.
+- **Syntax.** [§2.15](../spec/full/02-grammar.md#215-proposed-extensions-for-170-inactive)
+  is approved as the inactive grammar, with `apply`, `compute` and `omega`
+  as the only tactics. Some true lemmas will need restating before these
+  can prove them. Activation is a separate decision.
+- **Loop measures.** `decreases` is optional. A missing measure is
+  `uncovered` only where descent is needed, so an author at `--aorte` or
+  `--contracts` need not write one that nothing checks. A measure without
+  an invariant is accepted too, with the invariant taken as `true`.
+- **Public writes.** A required `effects(...)` was declined, because
+  [formal plan §6, rule 1](../roadmap/formal-plan.md#6-the-v09-specification-subset)
+  already bounds a call by ownership. It is approved as an optional
+  narrowing. Without it the bound is every `mut` root, for private
+  functions too. A caller then loses facts about a `mut` argument that a
+  private function never writes, unless that function says so.
+- **Determination.** Require one result only for an operation with an
+  attached requirement and for any operation the policy names. Requiring
+  it everywhere would report `ensures result >= 0` as `weak` with no way to
+  say that the freedom is intended.
+- **Calls and service.** Keep the [call rules](../spec/full/19-contracts.md#what-a-call-establishes)
+  and a separate `service` goal, because a law about normal returns stays
+  true for a body that always panics. A provider failure outside the
+  required domain can block `service` without refuting it.
+- **Discarded results.** Approved without a row of their own. The caller
+  proves its goals on every alternative, including `Err` after a permitted
+  write. That is the proof the [adequacy rules](contract-adequacy.md) ask
+  for. The cost is that no row names the discard, so a report cannot show
+  that it was considered.
+- **Law files.** Approved: list law modules under `[verify]` in the
+  [manifest](../spec/full/09-modules.md). An import would make the provider
+  depend on its client, and D028 rules out scanning directories. The
+  protected baseline catches an entry that is removed.
+- **Edits.** Keep the [reuse and review rules](../spec/full/19-contracts.md#changes-and-approval).
+  Editing a helper used by a requirement needs review even when its summary
+  is unchanged. This adds reviews, but a helper edit could otherwise weaken
+  a requirement unnoticed.
+- **Interfaces.** Approved in direction. Fix the meaning of identities,
+  summaries and fulfillment records now. Freeze their bytes with D022,
+  after the #108 tests and tests with two instances of one package, a
+  replaced provider and stale or forged records.
+- **Proof format.** Approved in direction: generated Rocq goals over
+  checked Core, explicit premises and independent reconstruction. Report no
+  unconditional source result until the model, generation, erasure and
+  source binding have evidence.
+- **Reporting.** The statuses and exit codes are approved. The
+  5 and 30 second budgets are starting defaults, not measurements.
+- **Negative evidence.** The [three additions](../spec/full/19-contracts.md#negative-evidence)
+  are approved and amend [D028](decisions.md#d028-checked-intent-adequacy-protocols-and-protected-claims-11).
+  Two permitted results cannot expose a contract whose only permitted
+  result is wrong. Determination keeps the two-result test, and the pilot
+  keeps its rules.
+- **Witness harness.** Approved: a checked harness may build entries
+  through public operations. Its states may never occur in the application,
+  so it can refute a claim about all admitted entries but shows nothing
+  about which states the application reaches.
+
+These need evidence that does not exist yet:
+
+| Before | Evidence |
+|---|---|
+| Grammar activation | Matching accept, reject and collision cases in both parsers, tree-sitter, the formatter and diagnostics |
+| The D022 freeze in v0.3 | Closed schemas with test vectors, and the identity and provider tests above |
+| Relying on proof reuse | The [#108](https://github.com/acoliver/andlang/issues/108) failure, repair and resume tests, with measured costs |
+| Unconditional source results | Replayed links from source through elaboration and ownership to the checked Core |
 
 The [coverage matrix](../roadmap/formal-plan.md#3-coverage-matrix-for-11)
 tracks delivery. The proposal adds no library implementation or checked

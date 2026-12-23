@@ -117,12 +117,13 @@ also depends on the guarantees of that service.
 
 ## What works and what is planned
 
-**Available today.** The compiler checks contract types and purity. You
-can run preconditions, postconditions and struct invariants. The
-interpreter can replay selected witnesses as above. The [lexer pilot](../formal/pilot/Report.md)
-connects three real functions to hand-written Rocq proofs. Its report
-names the assumptions behind each result. There is no general
-`andlang verify` command yet.
+**Available today.** The compiler checks contract types and restricts effects
+in clauses and in your `pure` functions. It trusts the bodies of `pure`
+functions in the standard library. You can run preconditions, postconditions
+and struct invariants. The interpreter can replay selected witnesses as above.
+The [lexer pilot](../formal/pilot/Report.md) connects three real functions to
+hand-written Rocq proofs. Its report names the assumptions behind each result.
+There is no general `andlang verify` command yet.
 
 **Planned workflow.** Write contracts, requirements and proof-only
 definitions in ordinary `.and` modules. Keep the requirements independently
@@ -173,12 +174,11 @@ ghost requirement debit(b: i64, w: i64, f: i64) for pay.charged {
 ```
 
 Here is `pay/src/lib.and`, adapted from [`exact_fee.and`](../formal/cases/adequacy/exact_fee.and).
-`effects()` allows no writes through the arguments. The implementation
+It has no `mut` parameter, so it may write nothing its caller can see. It
 uses machine subtraction even in the executable clauses.
 
 ```andlang-fragment
 pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
-    effects()
     requires withdrawal > 0 && withdrawal <= balance
     requires fee >= 0 && fee <= balance - withdrawal
     ensures balance > result
@@ -194,7 +194,6 @@ The client in `shop/src/lib.and` needs only the public interface:
 import pay
 
 pub fn receipt() -> i64
-    effects()
     ensures result == 68
 {
     pay.charged(100, 30, 2)
@@ -212,8 +211,10 @@ laws = ["laws"]
 
 Even selecting only
 `--root=shop:lib:receipt` reaches `pay:lib:charged` and therefore
-`shop:laws:debit`. The receipt owes I and A, including determination
-by `result == 68`. The example policy requires R only for `charged`.
+`shop:laws:debit`. That law is why `charged` must determine its result. No
+law names the receipt, so it owes the `determined` row only when a policy
+asks for it. The policy in `/ci/shop.base` does, and `result == 68` meets
+it. The policy requires R only for `charged`.
 
 To check the same law from `pay`, supply `shop` separately. Adding a
 dependency on `shop` to `pay` would create a package cycle.
@@ -249,8 +250,8 @@ uniquely. For the requirement, add `w` and `f` back to **any** result
 allowed by the interface. The range proofs justify that step.
 
 ```sh
-andlang claims --format=json
-andlang verify --total --bundle=debit.av
+andlang claims --baseline=/ci/shop.base --format=json
+andlang verify --total --baseline=/ci/shop.base --bundle=debit.av
 andlang proof replay debit.av --strict --baseline=/ci/shop.base
 ```
 
@@ -265,8 +266,8 @@ Each span is line, column and length in bytes.
 
 ```text
 pay/src/lib.and:1:8/7 A/pay:lib:charged/determined/root conditional evidence=g2:t2 premises=front next=discharge front
-pay/src/lib.and:6:5/44 I/pay:lib:charged/clause-holds/ensures.1 conditional evidence=g1:t1 premises=front next=discharge front
-shop/src/lib.and:5:5/20 I/shop:lib:receipt/clause-holds/ensures.0 conditional evidence=g4:t4 premises=front next=discharge front
+pay/src/lib.and:5:5/44 I/pay:lib:charged/clause-holds/ensures.1 conditional evidence=g1:t1 premises=front next=discharge front
+shop/src/lib.and:4:5/20 I/shop:lib:receipt/clause-holds/ensures.0 conditional evidence=g4:t4 premises=front next=discharge front
 shop/src/laws.and:5:5/51 R/shop:laws:debit/law/ensures.0 conditional evidence=g3:t3 premises=front next=discharge front
 ```
 
@@ -275,7 +276,7 @@ shop/src/laws.and:5:5/51 R/shop:laws:debit/law/ensures.0 conditional evidence=g3
   "id": "I/pay:lib:charged/clause-holds/ensures.1",
   "judgment": "I", "function": "pay:lib:charged",
   "kind": "clause-holds", "identity": "ensures.1",
-  "span": {"file":"pay/src/lib.and","line":6,"column":5,"bytes":44},
+  "span": {"file":"pay/src/lib.and","line":5,"column":5,"bytes":44},
   "status": "conditional", "premises": ["front"],
   "evidence": [{"goal":"g1","theorem":"t1"}], "next":"discharge front"
 }
@@ -287,14 +288,17 @@ close `front`. That takes separate checked evidence that the source
 elaborates to this Core. With that evidence replayed too, the rows become
 `proved` with empty premise lists.
 
+Leave the baseline out of `verify` and the bundle has no proof that the
+receipt determines its result. Strict replay cannot search for one, so it
+reports `A/shop:lib:receipt/determined/root` as `uncovered` and exits 1.
+
 ### Read a report without a bundle
 
-Put `fn idle() {}` alone in `small/src/lib.and` and run
-`andlang verify --root=small:lib:idle --format=json`. The private
-function has no checks or calls. At the default level only its inferred
-empty frame needs proof. This complete development report exits 0.
-The digests are illustrative. `g1` and `t1` refer to the in-memory
-manifest. Add `--bundle=idle.av` to retain the evidence.
+Put `fn idle() {}` alone in `small/src/lib.and` and run `andlang verify
+--root=small:lib:idle --format=json`. The private function has no checks or
+calls. At the default level only its empty frame needs proof. This complete
+development report exits 0. The digests are illustrative. `g1` and `t1` refer
+to the in-memory manifest. Add `--bundle=idle.av` to retain the evidence.
 
 ```json
 {
@@ -337,17 +341,17 @@ The comparison exits 0. Strict verification exits 1 even with a fresh
 proof of the receipt. Here are selected lines with shortened digests:
 
 ```text
-removed A/pay:lib:charged/inclusion/shop:laws:debit old=2f14 new=null readers=[R/shop:laws:debit/law/ensures.0] approval=missing
+removed A/pay:lib:charged/inclusion/shop:laws:debit old=2f14 new=null readers=[R/shop:laws:debit/law/ensures.0,R/shop:laws:debit/service/root] approval=missing
 removed R/shop:laws:debit/law/ensures.0 old=5b17 new=null readers=[] approval=missing
 strict refusal: R/shop:laws:debit/law/ensures.0 uncovered:missing-law next=restore shop/src/laws.and
 ```
 
-The full output also lists the law's `domain` and `service` rows. The law
-has no partial operation, so it has no definedness rows. Restore the law
-and its manifest entry before the next examples.
-Adding a public operation also changes the inventory. Strict CI requires
-approval and coverage of the new operation even if a filter still selects
-only the old receipt.
+The full output also lists the law's `domain` and `service` rows, and the
+`determined` row of `charged` that only this law selected. The law has no
+partial operation, so it has no definedness rows. Restore the law and its
+manifest entry before the next examples. Adding a public operation also
+changes the inventory. Strict CI requires approval and coverage of the new
+operation even if a filter still selects only the old receipt.
 
 ### Three changes with different repairs
 
@@ -372,11 +376,11 @@ The refuted precondition has this row in the JSON report:
 
 ```json
 {
-  "id":"I/shop:lib:receipt/call-permitted/sem.desugar.call@+4%3A5%2F22.requires.1",
+  "id":"I/shop:lib:receipt/call-permitted/sem.desugar.call@+3%3A5%2F22.requires.1",
   "judgment":"I", "function":"shop:lib:receipt",
   "kind":"call-permitted",
-  "identity":"sem.desugar.call@+4%3A5%2F22.requires.1",
-  "span":{"file":"shop/src/lib.and","line":7,"column":5,"bytes":22},
+  "identity":"sem.desugar.call@+3%3A5%2F22.requires.1",
+  "span":{"file":"shop/src/lib.and","line":6,"column":5,"bytes":22},
   "status":"refuted", "reason":"precondition is false",
   "path":["shop:lib:receipt","pay:lib:charged"],
   "premises":[], "evidence":[{"run":"interp:1"}],
@@ -391,7 +395,6 @@ exported under the same name so the client's imports stay fixed:
 
 ```andlang-fragment
 pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
-    effects()
     requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
     requires fee >= 0 && fee <= balance - withdrawal
     ensures result == balance - withdrawal - fee
@@ -423,7 +426,6 @@ clause from [`withdraw.and`](../formal/cases/adequacy/withdraw.and):
 
 ```andlang-fragment
 pub fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
-    effects()
     requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
     requires fee >= 0 && fee <= balance - withdrawal
     ensures result >= 0 && result < balance
@@ -504,7 +506,6 @@ proof fn extend(s: seq, k: usize)
 }
 
 pub fn post(opening: i64, xs: [i64]) -> i64
-    effects()
     requires opening >= 408 && xs.len() <= 4
     requires forall j in 0..xs.len() => xs[j] > 0 && xs[j] <= 100
     ensures ghost math(result) == math(opening) - sum(snapshot(xs), xs.len()) - 2 * math(xs.len())
@@ -541,13 +542,14 @@ The proof covers every admitted list by the following steps:
    Spending at most 102 leaves at least `102 * (4 - (i + 1))`.
    Substitute `sum(s,i+1) = sum(s,i) + math(s[i])` and `s[i] = xs[i]` in
    the new balance equation. The extra amount and 2 cancel the debit.
-4. The index stays within the length. The measure falls by one and
-   stays nonnegative. At exit `i = xs.len()` gives the postcondition.
-   The shared borrow leaves the input unchanged. The required domain
-   implies the preconditions, and `(408, [])` witnesses admission. For
-   length `n`, the total charge is between `3*n` and `102*n <= 408`.
-   The specified result fits and is unique. Rearranging its equation
-   proves `settle` from the summary alone.
+4. The index stays within the length. The measure falls by one and stays
+   nonnegative. At exit `i = xs.len()` gives the postcondition. The shared
+   borrow leaves the input unchanged. The required domain implies the
+   preconditions, and `(408, [])` witnesses admission. The harness builds a
+   slice from an array: for `(408, [30])` it binds `const a: [i64; 1] = [30]`
+   and calls `post(408, a[..])`. For length `n`, the total charge is between
+   `3*n` and `102*n <= 408`. The specified result fits and is unique.
+   Rearranging its equation proves `settle` from the summary alone.
 
 Run `andlang verify --total` from `batch` with the same target and
 `front` premise. The complete version exits 0. Every row is
@@ -568,7 +570,7 @@ R/batch:laws:settle/law/ensures.0
 R/batch:laws:settle/service/root
 ```
 
-The preservation row points to `batch/src/lib.and:20:9`, the third
+The preservation row points to `batch/src/lib.and:19:9`, the third
 invariant on the first loop's fallthrough edge. Both edits below keep
 that locator. The inputs to its proof change.
 

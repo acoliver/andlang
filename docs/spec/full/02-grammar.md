@@ -172,8 +172,8 @@ origin_name     = identifier | "static" | "self" ;
 
 The `contract_clause` above describes executable clauses. The inactive
 proposal in §2.15 shows exactly where to add proof-only clauses and an
-effect declaration. Neither changes the bootstrap grammar. The `loop_spec`
-production in §2.10 also remains outside the bootstrap profile.
+optional effect declaration. Neither changes the bootstrap grammar. The
+`loop_spec` production in §2.10 also remains outside the bootstrap profile.
 
 ## 2.6 Generics [gram.generics]
 
@@ -611,10 +611,12 @@ a following block remains the function or loop body.
 
 ```ebnf
 application_spec = [ effect_clause ] { application_clause } ;
-effect_clause    = "effects" "(" [ identifier { "," identifier } ] ")" ;
+effect_clause    = "effects" "(" [ effect_root { "," effect_root } ] ")" ;
+effect_root      = identifier | "self" ;
 application_clause = contract_clause
                    | ( "requires" | "ensures" ) "ghost" cond_expr ;
-application_loop = loop_inv { loop_inv } "decreases" cond_expr ;
+application_loop = loop_inv { loop_inv } [ "decreases" cond_expr ]
+                 | "decreases" cond_expr ;
 loop_inv         = "invariant" [ "ghost" ] cond_expr ;
 quantified       = ( "forall" | "exists" ) identifier "in"
                    or_expr ".." or_expr "=>" ( quantified | or_expr ) ;
@@ -636,38 +638,47 @@ the same four clauses. In that body reject `;;`, `requires` after
 Ordinary functions still allow either clause kind in any order without
 semicolons (§2.5). Lemmas follow `proof_item`. Steps and statements keep
 `END`. Parse `compute; omega` and the newline variant. Reject
-`compute omega` on one line.
+`compute omega` on one line. Reject `requires (safety)` in `proof_pre` as a
+safety clause outside an `unsafe fn` (§19.4). Write `requires ((safety))`
+for a boolean parameter of that name.
 
 Recognize `effects` only when followed by `(` at the clause position of a
 function signature, including one in a trait or `extern` block. There it
 continues the line like the clause keywords of [lex.semi], so a signature
 without a body may put it on the next line. Elsewhere `effects` stays an
-ordinary identifier. Recognize `requirement` only after item-level
-`ghost`, and a quantifier only with the binder and `in`. Each quantifier
-endpoint is an `or_expr`, which cannot be a closure. Do not apply the
-closure scan of [gram.ambiguity] to it: in `forall i in 0..(n) => p` and
-`forall i in 0..n => p` the arrow belongs to the quantifier. Its body
-extends as far right as possible but cannot be a closure, so a second
-arrow never belongs to it. Parenthesize a quantifier to use it as an
-operand or in a match guard: write `x if (forall i in 0..n => ok) => true`
-and reject the same arm without the parentheses. Reject a quantifier
-binder named `result`, `old` or a proof built-in, including a raw spelling
-such as `r#result`. Resolve `int`, `seq`, `math`, `snapshot`, `sum` and
-`narrow` as proof built-ins in proof contexts only. Parse `narrow`'s first
-argument as a machine type name. Reject a conflicting unqualified binding
-there.
-Use ordinary expression syntax for calls and `old`.
+ordinary identifier. `self` names a `mut self` receiver. Parsing it does not
+admit methods to `app1`.
+
+Recognize `requirement` only after item-level `ghost`, and a quantifier only
+with the binder and `in`. Each quantifier endpoint is an `or_expr`, which
+cannot be a closure. Do not apply the closure scan of [gram.ambiguity] to it:
+in `forall i in 0..(n) => p` and `forall i in 0..n => p` the arrow belongs to
+the quantifier. Its body extends as far right as possible but cannot be a
+closure, so a second arrow never belongs to it. Parenthesize a quantifier to
+use it as an operand or in a match guard: write `x if (forall i in 0..n => ok)
+=> true` and reject the same arm without the parentheses. At the outer
+delimiter depth of a match guard the first `=>` ends the guard. Never read it
+as a closure arrow, even after a name or a parenthesized last operand, as in
+`x if ok && (forall i in 0..n => p) => true`. An arrow inside a delimited
+subexpression keeps its ordinary meaning. Reject a quantifier binder named
+`result`, `old` or a proof built-in, including a raw spelling such as
+`r#result`. Resolve `int`, `seq`, `math`, `snapshot`, `sum` and `narrow` as
+proof built-ins in proof contexts only. Parse `narrow`'s first argument as a
+machine type name. Reject a conflicting unqualified binding there. Use
+ordinary expression syntax for calls and `old`.
 
 Restrict `proof_item` and `requirement_item` to module scope, named
-parameters without modes or `self`, and no variadics. Parse the #170
-step vocabulary above. Require a `lemma_use` after `apply` in `app1`.
-Only `apply`, `compute` and `omega` have verification rules in this profile.
-For the other steps check only syntax and name resolution. Their operand
-types wait for the #170 rules. Selecting one gives `unsupported:tactic`.
-A statement `proof extend(s, i)` adds a fact in a function body;
-`apply extend(s, i)` works backwards inside a proof. Reject `proof fn`
-in statement position and a ghost value used by an executable clause.
-For absent and partial loop annotations see [§19.7](19-contracts.md#197-loop-invariants-and-assertions-contractloop-full).
+parameters without modes or `self`, and no variadics. Parse the #170 step
+vocabulary above. Require a `lemma_use` after `apply` in `app1`. Only
+`apply`, `compute` and `omega` have verification rules in this profile. For
+the other steps check only syntax and name resolution. Their operand types
+wait for the #170 rules. A selected lemma that uses one gets an
+`unsupported:tactic` `coverage` row, wherever the step stands. Its step rows
+follow the order in §19.8. A statement `proof extend(s, i)` adds a fact in a
+function body; `apply extend(s, i)` works backwards inside a proof. Reject
+`proof fn` in statement position and a ghost value used by an executable
+clause. For absent and partial loop annotations see
+[§19.7](19-contracts.md#197-loop-invariants-and-assertions-contractloop-full).
 Other #170 productions remain separate proposals.
 
 At activation add positive, malformed and identifier-collision cases to

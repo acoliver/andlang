@@ -63,6 +63,9 @@ them never changes what the program does.
 - `pure fn` is an ordinary function otherwise and may be called anywhere.
   Many `std` query methods (`len`, `contains`, `is_sorted`, comparisons) are
   `pure`.
+- Both compilers check the signature of a `std` `pure fn` but trust its body,
+  which may use `unsafe` internally. The declaration alone is no evidence for
+  the proposed `helper-function` goal (§19.10).
 
 ## 19.3 Meaning [contract.meaning] [core]
 
@@ -86,7 +89,10 @@ them never changes what the program does.
   expression (for example "the pointer was returned by this allocator").
   Missing both is a warning in user code (W1102) and an error in `std`
   (E1102).
-- `requires(safety)` may only appear on `unsafe fn` (E1103).
+- `requires(safety)` may only appear on `unsafe fn` (E1103). The tokens
+  `(safety)` directly after `requires` always mark a safety clause, even
+  if a parameter is named `safety`. Write `requires ((safety) - x > 0)`
+  for an ordinary condition that starts that way.
 - An `unsafe { }` block that calls an `unsafe fn` is where the caller takes
   responsibility for its safety contract; tools check exactly these call
   sites (tier 2).
@@ -98,6 +104,12 @@ them never changes what the program does.
 | `--contracts=all` | every `requires`, `ensures`, `invariant` and safety clause | debug and test builds |
 | `--contracts=safety` | only `requires(safety)` | release builds |
 | `--contracts=none` | no contract clauses | explicit opt-out |
+
+The current compilers implement a subset. `old` accepts only integers,
+floats and `bool` (E0200). A struct's invariants are checked only by its
+`pub` and `pkg` methods that are not `pure`: on `self` at entry, on
+`mut self` at exit and on a returned value of that struct. Constructing a
+value elsewhere checks nothing.
 
 - `assert`, `assert_eq` and `assert_ne` run in every mode, including
   `--contracts=none`. `debug_assert` runs only in `all` mode. Overflow
@@ -146,46 +158,50 @@ They add no current obligations to [contract.check].
 See the [payment cases](../../verification.md#prove-the-debit-in-another-package-proposal)
 and [review decisions](../../design/application-verification.md).
 
-A public function in the selected graph must declare `effects(...)`
-before its clauses. List zero or more distinct `mut` parameter names.
-Each permits writes anywhere in that borrowed root. `effects()` permits
-none. All parameter roots may be read subject to ownership. Modes
-specify transfers. No ambient service, allocation, escape, callback,
-wait or I/O is permitted. A local assignment is private unless it writes
-through a borrow. The list makes no promise about panic or termination.
+Here public means `pub`. Treat `pkg` and unmarked declarations as private:
+they owe no A rows, cannot be the target of a requirement and are not
+default roots. Calls to them follow the same rules as any other call.
 
-Infer private effects from direct writes and callee allowances mapped
-to actual roots. Iterate to the least fixed point for undeclared bounds.
-At **every** call use the declared allowance if present, otherwise the
-private inferred bound. Use only declared clauses, even locally. Absent
-preconditions admit every well-formed input. Without guarantees, callers
-know only the types, invariants and frame. Predicate helpers need a
-functional summary (§19.8).
+Parameter modes bound what a function may write. Each `mut` parameter
+permits writes anywhere in its borrowed root. Every other borrowed root is
+read-only, and `take` transfers or copies its argument. A function without
+`mut` parameters may write nothing its caller can see. `app1` permits no
+ambient service, allocation, escape, callback, wait or I/O. A local
+assignment is private unless it writes through a borrow. The bound says
+nothing about panic or termination, which have their own goals.
 
-Check each body against its write bound, including explicit private
-allowances. On every reachable path each write, each callee allowance
-mapped to actual roots and each cleanup write must fall inside the bound.
-Loop headers forget the same inferred write set. An observed write outside
-the bound makes `frame` `refuted`, even if a later write restores the old
-value. A callee allowance outside the bound gives
+An optional `effects(...)` before the contract clauses narrows this bound.
+List zero or more distinct `mut` parameters of the function. With `mut a`
+and `mut b`, `effects(a)` permits writes to `a` and promises none to `b`.
+`effects()` permits none. Any other name, or a repeated one, is a source
+error (exit 2), so the clause can never widen the bound. Without it the
+bound is every `mut` root, for public and private functions alike. Its
+absence leaves nothing `uncovered`.
+
+Publish the bound in the interface as part of the function's effect
+summary. Every call uses it, even when the current body writes less. Use
+only declared clauses, even locally. Absent preconditions admit every
+well-formed input. Without guarantees, callers know only the types,
+invariants and frame. Predicate helpers need a functional summary (§19.8).
+
+Check each body against its bound. On every reachable path each write, each
+callee bound mapped to actual roots and each cleanup write must fall inside
+it. An observed write outside the bound makes `frame` `refuted`, even if a
+later write restores the old value. A callee bound outside it gives
 `uncovered:incompatible-effects` when no such write was observed, unless a
 replayed proof shows that no admitted entry reaches the call. For example,
-a function with `effects()` cannot pass its `mut x` to one that declares
-`effects(x)`, even if that body writes nothing. Missing public bounds leave
-the frame `uncovered:missing-effects`. Assume all writable roots at such
-calls.
+a function with `mut x` and `effects()` cannot pass `mut x` to a function
+whose own bound includes that parameter, even if that body writes nothing.
+The bound covers what a caller can see. A loop needs its own, wider write
+set (§19.7).
 
 Include cleanup, trait targets, callbacks and foreign edges even when
 verification will reject them. An unresolved edge contributes all
 effects (`unsupported:unknown-effect`, with call chain).
 
-[Formal plan §6, rule 1](../../roadmap/formal-plan.md#6-the-v09-specification-subset)
-relies on ownership to bound what a call can touch, so clauses need no
-frames. Approve one departure for `app1` beyond the effect summaries
-in [#212](https://github.com/acoliver/andlang/issues/212): require a
-public write declaration even when it repeats the mode bound. It may
-narrow that bound, never widen it. For `mut a` and `mut b`, `effects(a)`
-permits writes to `a` and promises no writes to `b`.
+This follows [formal plan §6, rule 1](../../roadmap/formal-plan.md#6-the-v09-specification-subset),
+where ownership bounds what a call can touch and clauses need no frames.
+The optional clause only narrows that bound.
 
 Keep the [D022 projections](../../design/build-architecture.md#2-andi-a-public-surface-not-an-object-or-an-ast-dump)
 separately hashed. The semantic record carries types, modes, origins,
@@ -208,8 +224,9 @@ Neither private bodies nor derivations are part of the public promise.
 ## 19.7 Loop invariants and assertions [contract.loop] [full]
 
 Loop clauses remain planned. In `app1` an annotated `while` has one or
-more boolean `invariant` clauses followed by one integer `decreases`
-expression. Both see the bindings in scope just before the loop.
+more boolean `invariant` clauses, then optionally one integer `decreases`
+expression. It may also have the measure alone, with the invariant taken as
+`true`. Both see the bindings in scope just before the loop.
 A body local cannot appear there. `invariant ghost` permits proof-only
 values. The measure is proof-only. Ordinary invariants use executable
 expressions. On activation, check them in `all` mode in declaration
@@ -220,9 +237,15 @@ With no clauses, a `while` parses. Inventory one missing annotation at
 the `while` token: `I/OWNER/annotation/loop.N.root`. Even `while false {}`
 under `--aorte --contract-mode=none` gives `uncovered:missing-annotation`
 on verification (exit 1). Keep independent body checks and mark dependent
-goals `uncovered`. Do not invent invariant or measure clauses.
-An invariant without a measure or a measure without an invariant is a
-syntax error (exit 2, no verification rows).
+goals `uncovered`. Do not invent clauses for it. The `annotation` row also
+stands for its missing measure.
+
+When an annotated loop has no measure, report
+`I/OWNER/descent/loop.N.root` as `uncovered:missing-measure` (exit 1)
+wherever descent is required: at `--total`, and at any level that requires
+the function to terminate as a helper used in logic (§19.8). Elsewhere the
+absence owes no row. An invariant taken as `true` owes no `init` or
+`preserve` row.
 
 For each annotated loop generate the following I obligations over the
 checked control-flow graph. Record the loop site and edge for each goal.
@@ -230,12 +253,14 @@ checked control-flow graph. Record the loop site and edge for each goal.
 1. Establish each invariant on entry without assuming it. Check its
    definedness before its truth. Earlier established clauses may guard
    later ones.
-2. Forget the values of all places the loop may write. From the
-   invariants and unchanged facts, prove guard definedness. Check that
-   the measure is defined and nonnegative at the header. On the true
-   edge retain its value and prove every body check.
+2. Forget the values of all places the loop may write. Include locals
+   declared outside it, callee bounds and cleanup, even when the
+   function's own bound is empty. From the invariants and unchanged facts,
+   prove guard definedness. Check that a measure, if present, is defined
+   and nonnegative at the header, and retain its value on the true edge.
+   Prove every body check.
 3. After cleanup on **each** back edge, including `continue`, reprove
-   the invariants and prove the new measure defined, nonnegative and
+   the invariants. Prove a measure, if present, defined, nonnegative and
    strictly smaller than the saved value. Compare in mathematical
    integers after checking machine operations.
 4. Prove the continuation under the invariants and false guard. On
@@ -294,16 +319,15 @@ under executable guards alone. The verified body may use all admitted
 preconditions. Every verified caller must establish even the erased
 ones. Only admitted calls get the normal return guarantees.
 
-For example, a function taking `mut used: usize`, `capacity: usize`
-and `count: usize` may declare the following clauses. As in the
-[append example](../../design/albite.md#how-a-proof-survives-an-edit),
-prove subtraction safe from the first guard. Prove addition safe from
-both. The allowed write covers only `used`. A caller retains unrelated
-state and learns the exact new length. Preserving buffer contents would
-need another guarantee.
+For example, a function taking `mut used: usize`, `capacity: usize` and
+`count: usize` may declare the following clauses. As in the [append
+example](../../design/albite.md#how-a-proof-survives-an-edit), prove
+subtraction safe from the first guard. Prove addition safe from both. Only
+`used` is `mut`, so nothing else may change. A caller retains unrelated
+state and learns the exact new length. Preserving buffer contents would need
+another guarantee.
 
 ```andlang-fragment
-effects(used)
 requires used <= capacity
 requires count <= capacity - used
 ensures used == old(used) + count
@@ -315,17 +339,18 @@ and helper calls. Respect source order, short circuiting and selected
 `match` arms. Check `requires` from every well-formed entry reaching it,
 even one it rejects. A panic retains its own site and cause.
 
-**Helpers in logic.** A `pure` function may panic. Before using a call
-in a predicate or proof, prove its preconditions and require a checked
-total function on the helper's admitted inputs. Its declared clauses
-must be defined and specify exactly one result per input. Check the body
-for termination, absence of panic and effects, and agreement with that
-result. Apply this rule transitively, even to private helpers. Reject
-circular justification. Use the same function at every occurrence.
-The rule covers every proof position: measures, ghost initializers,
-snapshot operands and lemma arguments as well as predicates. These hold
-expressions only. Reject blocks with statements, loops, assignment, `?`,
-`return` and explicit panic there (exit 2), as in
+**Helpers in logic.** A `pure` function may panic. Before using a call in a
+predicate or proof, prove its preconditions and require a checked total
+function on the helper's admitted inputs. Its declared clauses must be
+defined and specify exactly one result per input. Check the body for
+termination, absence of panic and effects, and agreement with that result.
+Apply this rule transitively, even to private helpers. Reject circular
+justification, including a type invariant that calls a helper whose proof
+assumes that invariant. Use the same function at every occurrence. The rule
+covers every proof position: measures, ghost initializers, snapshot operands
+and lemma arguments as well as predicates. These hold expressions only.
+Reject blocks with statements, loops, assignment, `?`, `return`, `break`,
+`continue` and explicit panic there (exit 2), as in
 `decreases { while true {} 0 }`.
 
 For example, `pure fn allowed(x: i64) -> bool { false }` has no `ensures`.
@@ -357,33 +382,38 @@ conversion or truncation is allowed. Literals take the integer type of
 their context and must fit it. `math(a + b)` still owes the machine
 addition check. `math(a) + math(b)` does not.
 
-`ghost const x = e` freezes an immutable logical value at that statement
-for the rest of the lexical scope. Check reads there, even if `x` is
-unused. Use `snapshot(xs)` for a slice, initially `[i64]` only. The
-result is a `seq` of the current elements. Later writes to the slice do
-not change it. Reject a slice or any value containing a loan as the
-initializer without `snapshot` (exit 2): `ghost const s = xs` is an
-error. Length and indices use `usize`. Indexing returns `i64` with the
-usual bound.
-`sum(s,k): int` requires `k <= s.len()`. Define
-`sum(s,0) = 0` and `sum(s,k+1) = sum(s,k) + math(s[k])` for `k < s.len()`.
-These equations require a checked finite fold in the model.
+`ghost const x = e` freezes an immutable logical value at that statement for
+the rest of the lexical scope. Check reads there, even if `x` is unused. Use
+`snapshot(xs)` for a slice, initially `[i64]` only. The result is a `seq` of
+the current elements. Later writes to the slice do not change it. Reject a
+slice or any value containing a loan as the initializer without `snapshot`
+(exit 2): `ghost const s = xs` is an error. A frozen value brings no fact
+about its type invariant. If code has temporarily set `p.n = 0` in a
+`Positive`, `ghost const g = p` does not give `g.n > 0`. Length and indices
+use `usize`. Indexing returns `i64` with the usual bound. `sum(s,k): int`
+requires `k <= s.len()`. Define `sum(s,0) = 0` and
+`sum(s,k+1) = sum(s,k) + math(s[k])` for `k < s.len()`. These equations
+require a checked finite fold in the model.
 
-**Requirements.** A module-level `ghost requirement name(...) for path`
-names one direct public operation. Its immutable input binders must match
-parameter types by position. Interpret them in the same entry and return
-states as the target parameters. Its own `requires` define the required
-domain; its `ensures` define an independent law. Both are proof-only.
-Resolve the target once. No access to its body, private names or assumed
-truth of its clauses is allowed in the law. Neither its `requires` nor its
-`ensures` may reach the target operation, directly or through the bodies
-and clauses of helpers. Reject such a requirement (exit 2): for a `pure`
-target `f`, `result == f(x)` would only compare `f` with itself. Helpers
-that do not reach the target may be shared. Observe the entire return
-(tag and payload included) and each final `mut` root by structural value.
-Require normal service on the domain. For a law spanning calls, name a
-client function with a summary and prove its body using the imported
-summaries. The law remains a separate R goal.
+**Requirements.** A module-level `ghost requirement name(...) for path` names
+one direct public operation. Its immutable input binders must match parameter
+types by position. Interpret them in the same entry and return states as the
+target parameters. Its own `requires` define the required domain; its
+`ensures` define an independent law. Both are proof-only. Resolve the target
+once. No access to its body, private names or assumed truth of its clauses is
+allowed in the law. Neither its `requires` nor its `ensures` may reach the
+target operation, directly or through the bodies and clauses of helpers.
+Reject such a requirement (exit 2): for a `pure` target `f`, `result == f(x)`
+would only compare `f` with itself. Helpers that do not reach the target may
+be shared. Check this on the resolved call graph of bodies and clauses,
+including private calls. If a body it needs is absent, as when a dependency
+supplies only its interface, report `R/OWNER/coverage/root` as
+`uncovered:independence-unchecked` (exit 1) and do not credit the law. Check
+again when a provider is replaced, even if its public promises match. Observe
+the entire return (tag and payload included) and each final `mut` root by
+structural value. Require normal service on the domain. For a law spanning
+calls, name a client function with a summary and prove its body using the
+imported summaries. The law remains a separate R goal.
 
 **Lemmas.** A module-level `proof fn` has immutable logical parameters,
 zero or more preconditions and at least one postcondition. All are
@@ -421,11 +451,15 @@ Check a script in two phases after activation:
    also reject such source (exit 2). Parse recognized #170 steps and
    resolve their names even when the profile has no rule for them.
 2. Only explicit verification runs the selected scripts. Stop at the first
-   failure. A step with no pending goal gives `uncovered:extra-step`.
+   failure. A step with no pending goal gives `uncovered:extra-step`,
+   whatever its tactic.
    With a goal, a deferred tactic gives `unsupported:tactic`, a mismatched
    or multi-conclusion `apply` gives `uncovered:no-match` and a `compute`
    that does not close gives `unknown:compute` (`unknown:omega` likewise).
    At the closing brace any pending goal gives `unknown:remaining`.
+   Steps and applications after the failing step keep their rows as
+   `uncovered:blocked-step`, naming that step. Still check the lemma's
+   clauses for definedness.
    Show the first remaining formula and context when present. Each of
    these failures leaves the lemma unavailable and gives exit 1. Only a
    complete, replayed script with checked side conditions supplies a lemma.
@@ -487,11 +521,13 @@ cleanup with known admitted effects. Proof expressions additionally
 have §19.8 values and operations. Mathematical arithmetic here is
 limited to addition, subtraction, negation and multiplication.
 
-Compound assignment follows its operator. `?` follows its branch and
-early return. Slicing by a range, generic functions and types with a
-`Drop` implementation are `unsupported`. The targets are the three of
-[D023](../../design/decisions.md). Any other gives `unsupported:target`
-and exit 1.
+Compound assignment follows its operator. Admit `?` on `Option`, and on
+`Result` when both error types are the same. It then follows its branch and
+early return. Any other `?` calls a `From` implementation [expr.try] and is
+`unsupported`. Slicing by a range, generic functions and types with a `Drop`
+implementation are `unsupported`. The targets are the three of
+[D023](../../design/decisions.md). For any other, `verify` and `proof replay`
+emit a command diagnostic `unsupported:target`, no rows and exit 1.
 
 For any other resolved operation emit `unsupported` with feature, span,
 target and dependency path. Select declarations before testing for support.
@@ -548,7 +584,7 @@ Use these exit rules on both sides of the call:
 
 | Edge | Required reasoning |
 |---|---|
-| Normal, including `Err`, `None` and early return | Follow ordered cleanup. Import only the summary guarantees instantiated with entry snapshots, return value and final places. Handle, propagate, translate or prove impossible every alternative. A discarded result still has all its alternatives: prove the caller's guarantees, frame and attached laws on each, including `Err` after a permitted write. Those goals have no separate discard row. Values that carry a duty (D028) are `unsupported` in `app1`. |
+| Normal, including `Err`, `None` and early return | Follow ordered cleanup. Import only the summary guarantees instantiated with entry snapshots, return value and final places. Handle, propagate, translate or prove impossible every alternative. A discarded result still has all its alternatives: prove the caller's guarantees, frame and attached laws on each, including `Err` after a permitted write. Those goals have no separate discard row, and W1001 is unchanged [err.result]. Values that carry a duty (D028) are `unsupported` in `app1`. |
 | Panic or contract failure | Distinguish a false clause from a panic evaluating it. No normal guarantee applies. Abort skips remaining cleanup and proves neither rollback nor release. Prove absence separately for `no-panic`. |
 | Cleanup | Check each scheduled action on each edge where it runs. Account for writes, calls and failure. A cleanup panic takes the panic edge. |
 | Divergence or process exit | No return fact. Prove termination separately. Explicit process exit is outside `app1`. An omitted outcome is unconstrained. |
@@ -568,18 +604,29 @@ independently of any evidence supplied. Keep the three judgments of
 [D028](../../roadmap/formal-plan.md#21-three-judgments-never-merged)
 separate. Include each dependency needed to use an imported fact.
 
-**I, implementation.** Under admitted entry conditions, prove absence
-of failure at each check site on every finite prefix. Include index
-bounds, machine range after each arithmetic operation, nonzero divisors
-and exclusion of signed `MIN` with `-1` for both `/` and `%`. Use the
-target quotient and remainder rules. Generate distinct goals for clause
+**I, implementation.** Under admitted entry conditions, prove absence of
+failure at each check site on every finite prefix. Include index bounds,
+machine range after each arithmetic operation, nonzero divisors and
+exclusion of signed `MIN` with `-1` for both `/` and `%`. Use the target
+quotient and remainder rules. Generate distinct goals for clause
 definedness, truth on return, call permission, frames and loop edges.
-Include the broader entry check for precondition definedness in §19.8.
-Check executable clauses and `old` captures under the executable guards
-alone. An entry that only a ghost clause rejects still counts there.
-Generate separate `no-panic` (including intentional panic) and termination
-goals. Neither follows from an implication about normal return. Report
-out-of-model causes such as hardware faults and stack exhaustion.
+Include the broader entry check for precondition definedness in §19.8. Check
+the definedness of executable clauses and `old` captures under the
+executable guards alone, including at an entry that only a ghost clause
+rejects. Every check made while evaluating a clause or capture belongs to
+its definedness, whatever the row's kind. That includes the `call-permitted`
+and argument invariant rows of a helper call. Use only facts available at
+that point, never the clause being evaluated or a later one. For example,
+`requires ghost x != 0` cannot justify the call in a following
+`requires ok(x)` when `ok` itself requires `x != 0`. The remaining I goals,
+such as postcondition truth, body safety and `no-panic`, assume all
+preconditions. A postcondition that is false at an entry a ghost clause
+rejects therefore refutes nothing. Generate separate `no-panic` (including
+intentional panic) and `termination` goals. `termination` means that every
+admitted run reaches a normal return or a panic in finitely many steps. A
+body that always panics satisfies it and fails `no-panic`. Neither follows
+from an implication about normal return. Report out-of-model causes such as
+hardware faults and stack exhaustion.
 
 **A, adequacy.** Check public operations from the public relation alone.
 Fix the checked helper functions of §19.8 before forming admission `P`,
@@ -589,17 +636,25 @@ may choose helper results. Without a checked definition leave dependent
 A and R goals `uncovered`. Check definedness wherever a clause runs,
 including on alternative results. Require inhabited `P`, a witness for
 each required domain `D` and `D => P`.
-For every `P` entry show an `S` outcome exists. For any two such outcomes
-prove structural equality of observations.
+For every `P` entry show an `S` outcome exists.
+
+Prove that any two such outcomes are structurally equal observations only
+where determination is required: for an operation with an attached
+requirement, and for an operation the policy names. Elsewhere a contract
+such as `ensures result >= 0` may leave the result open. It is not `weak`
+for that and owes no `determined` row.
+
 Quantify entries and outcomes over the following universe in A and R,
 in witness replay and when substituting an alternative.
 
 * A well-formed entry has valid tags, initialized parameters, true type
   invariants and loans that [§7](07-ownership.md) permits together.
-* A possible observation at `e` has a well-formed result. Each final
-  `mut` root keeps its entry shape: the same slice or array length and
-  the same places. Its type invariants hold. Every place outside the
-  declared write set equals its entry value.
+* A possible observation at `e` has a well-formed result and well-formed
+  final values for the same borrowed storage. Slice and array lengths stay
+  fixed. Inside a writable root an `Option` or `Result` tag may change, so
+  `None` at entry may be `Some(1)` at return. Check a payload and its type
+  invariants only under the final active tag. All other type invariants
+  hold. Every place outside the write bound equals its entry value.
 * `S(e,o)` holds when `o` is possible at `e` and every `ensures`
   evaluates to true in declaration order. Each clause must be defined
   at every possible observation that satisfies the clauses before it.
@@ -609,19 +664,24 @@ entry, although an empty slice has the right type. Equal final values do
 not prove that no write occurred. The I `frame` goal covers writes on
 the run, including one that later restores the old value.
 
-Defer declared partitions, guard coverage, disjointness and intentional
-choice. Generate no case rows from branches inside expressions. Flag
-unused inputs as advice only.
+Defer declared partitions, guard coverage, disjointness and a way to declare
+intended choice in an operation that owes `determined`. Generate no case rows
+from branches inside expressions. Flag unused inputs as advice only.
 
-**R, requirements.** Prove each law for every `D` entry and **every**
-normal observation allowed by `S`, using coverage and feasibility above.
-Check the independent predicate's definedness too. This `law` goal speaks
-only of normal returns. Replacing the body with a panic leaves it true.
-Give each requirement a separate `service` goal: from every `D` entry the
-selected provider returns normally with an observation `S` allows.
+**R, requirements.** Prove the `law` row of each `ensures.N` for every entry
+in `D` and `P` and **every** normal observation allowed by `S` on which the
+requirement's earlier `ensures` clauses are true. Use coverage and
+feasibility above. The same condition applies to the clause's definedness at
+return and to `weak` evidence against it, so one observation makes only the
+first clause it falsifies `weak`. The condition concerns that observation,
+not the status of the earlier rows. Check `old` captures at entry. A `law`
+goal speaks only of normal returns. Replacing the body with a panic leaves
+it true. Give each requirement a separate `service` goal: from every `D`
+entry the selected provider returns normally with an observation `S` allows.
 Derive it from `inclusion` and the provider's `termination`, `no-panic`,
-`frame` and `clause-holds` goals. It cannot close while one of them is
-open or refuted.
+`frame` and `clause-holds` goals, including type invariants and everything
+those goals depend on. It cannot close while one of them is open or refuted.
+The contract mode changes none of this.
 
 A success law must distinguish the required tag: an always-`Err` contract
 cannot meet a required `Ok`. A summary implication may stand when a
@@ -630,24 +690,27 @@ Never infer a law from a body. See the [coverage and adequacy tests](../../desig
 
 ### From a clause to evidence
 
-Use `judgment/owner/kind/identity`. A module declaration, including a
-lemma or law, has owner `package:module:name`. Use the resolved package
-instance ID, abbreviated to its name when unique. Name a method
-`Type.name`, or `Type.name (impl Trait)` in a trait implementation, as the
-[pilot](../../design/contract-pilot.md#2-identities) does. For a block-local
-function or type append `@B.name` to its enclosing function's owner,
-recursively. Number blocks in lexical preorder within each function,
-starting with its body at zero. Skip nested function bodies and restart
-inside each.
-Thus `p:lib:f@0.helper`, `p:lib:g@0.helper` and `p:lib:f@1.helper` have
-distinct goals. Use the resolved owner for calls and `--root` too.
+Use `judgment/owner/kind/identity`. A module declaration, including a lemma or
+law, has owner `package:module:name`. A type, including an alias, has owner
+`package:module:type@name`, because a type and a function may share a name
+[items.scope]. Evidence, bindings and digests store the resolved package instance
+ID. A report may show the package name when it is unique there, so adding a
+second instance changes the display and never what an ID refers to. Name a
+method `Type.name`, or `Type.name (impl Trait)` in a trait implementation, as
+the [pilot](../../design/contract-pilot.md#2-identities) does. For a
+block-local function append `@B.name` to its enclosing function's owner, and
+for a block-local type `@B.type@name`, recursively. These `@` are separators.
+Number blocks in lexical preorder within each function, starting with its body
+at zero. Skip nested function bodies and restart inside each. Thus
+`p:lib:f@0.helper`, `p:lib:g@0.helper` and `p:lib:f@1.helper` have distinct
+goals. Use the resolved owner for calls and `--root` too.
 
 The separators are `/` between the four parts and `:` within an owner.
 Percent-encode either byte, `%`, `@`, `#` and a space inside a component
-as UTF-8. The Core position `+4:5/22` is written `+4%3A5%2F22`. Write a Core
+as UTF-8. The Core position `+3:5/22` is written `+3%3A5%2F22`. Write a Core
 site as `RULE@POSITION`, then `#K` for a repeat counter above zero, then any
 suffix. Omit `@POSITION` for a site without one. The second precondition of
-a call is thus `sem.desugar.call@+4%3A5%2F22.requires.1`. An owner used as
+a call is thus `sem.desugar.call@+3%3A5%2F22.requires.1`. An owner used as
 an identity, as in `inclusion/shop:laws:debit`, keeps its own colons.
 Use `root` for a whole declaration. Report the name span for a declaration
 and the keyword through the last expression token for a clause. Spans
@@ -662,12 +725,14 @@ loops `loop.N` in preorder, then invariants within each loop. Use
 or `break` under the loop it targets, in lexical order with that loop's
 own. Qualify other inner sites by their own loop, even in nested loops.
 
-Give each invariant one `init` row and one `preserve` row per back edge.
-An `exit` row establishes the facts that the code after the loop may use:
-the invariants and the false guard at `false`, or the path facts after
-cleanup at `break.N`. Checks after the loop keep their own rows and cite
-it. For example, take a loop whose body has one `continue`, one `break`
-and a reachable end, with these clauses:
+Give each invariant one `init` row and one `preserve` row per back edge. An
+`exit` row establishes the facts that the code after the loop may use: the
+invariants and the false guard at `false`, or the path facts after cleanup at
+`break.N`. It is required at every level. At `--aorte` it exports only the
+invariants enabled in the selected mode. Any other invariant it uses needs its
+`init` and `preserve` rows as support. Checks after the loop keep their own
+rows and cite it. For example, take a loop whose body has one `continue`, one
+`break` and a reachable end, with these clauses:
 
 ```andlang-fragment
 invariant i <= xs.len()
@@ -695,42 +760,49 @@ rebuild exactly this list.
 | Judgment | Kind and identity |
 |---|---|
 | I | `site-safe` at each body check and `call-permitted` at each call with preconditions. Use the [Core site](../../design/contract-pilot.md#2-identities) (rule, relative position, repeat counter). Append `.requires.N` for each callee premise. |
-| I | `clause-defined` at each partial operation below. `clause-holds` at each `ensures.N`, including lemma conclusions, and at each type invariant qualified by its boundary: the Core site of the construction or call, or `return.N` for each normal return in lexical order. |
+| I | `clause-defined` at each partial operation below. `clause-holds` at each `ensures.N`, including lemma conclusions, and at each type invariant qualified by its boundary: the Core site of the construction or call, or `return.N` for each normal return in lexical order. Then append the value's place, the declaring type and `invariant.K`. The place is `constructed`, `arg.N`, `result` or, for a final `mut` parameter, `mut.N`. `N` is the zero-based parameter position. Append `.field.NAME` for a record field, `.each` for the elements of an array or slice and `.variant.TAG.payload.P` for a variant's payload at position `P`, repeating as needed. A path with `.each` is one goal over every index in bounds. A variant path applies while that tag is active. A witness gives the actual indices and tags. The invariant's definedness rows use the same prefix. Two arguments of one type therefore have separate rows. |
 | I | `frame`, `termination` and `no-panic` at each executable function's `root`. `coverage` at `root` only for a function, method, type or lemma that uses an unsupported feature. |
 | I | `helper-function` at `root` for each helper used in logic (§19.8). Require the functional summary and its implementation proofs. A missing or demonstrably insufficient summary gives `uncovered:insufficient-summary`. Keep inconclusive searches `unknown`. |
-| I | `annotation` at `loop.N.root` for each unannotated `while`. For annotated loops use `init` and `preserve` at `loop.N.EDGE.invariant.M`, `exit` at `loop.N.EDGE.root` for each continuation, `descent` at `loop.N.EDGE.decreases.0` for the header and each back edge. |
+| I | `annotation` at `loop.N.root` for each unannotated `while`. For annotated loops use `init` and `preserve` at `loop.N.EDGE.invariant.M`, `exit` at `loop.N.EDGE.root` for each continuation, `descent` at `loop.N.EDGE.decreases.0` for the header and each back edge, or at `loop.N.root` for a missing measure where descent is required. |
 | I | `binding` at `ghost.N` for the frozen value equation. `step` at `step.N` for the proof state transition. `application` at `call.N` for each lemma statement or `apply.N` for each backward application. `premise` at that application plus `.requires.M` for each instantiated premise. |
-| A | `inhabited`, `feasible` and `determined` at `root`. `domain` (nonempty required domain) and `inclusion` at the attached law's full owner under the operation. `defined` at each partial operation in the public relation. |
-| R | `defined` at each partial operation in a law, `law` at each `ensures.N` and `service` at the requirement's `root`. `coverage` at that `root` only if the requirement uses an unsupported feature. |
+| A | `inhabited` and `feasible` at `root`. `determined` at `root` only for an operation with an attached requirement or one the policy names. `domain` (nonempty required domain) and `inclusion` at the attached law's full owner under the operation. `defined` at each partial operation in the public relation. |
+| R | `defined` at each partial operation in a law, `law` at each `ensures.N` and `service` at the requirement's `root`. `coverage` at that `root` only if the requirement uses an unsupported feature or its independence check lacks a body. |
 
 Classify the Core check sites as follows. Machine checks and built-in
 assertions owe `site-safe`. When one site makes two checks, as signed
-division does, append `.nonzero` and `.range` for separate rows. A call
-owes `call-permitted` if its callee has preconditions. A failure inside
-the callee belongs to the callee's own rows and to the caller's
-`no-panic`. An explicit panic affects only `no-panic`. A postcondition or
-invariant check is the `clause-holds` row of its clause.
+division does, append `.nonzero` and `.range` for separate rows. A call owes
+`call-permitted` if its callee has preconditions. A failure inside the
+callee belongs to the callee's own rows and to the caller's `no-panic`. An
+explicit panic has no `site-safe` row. `no-panic` covers it. A postcondition
+or invariant check is the `clause-holds` row of its clause.
 
 A lemma's `clause-holds` row has no body run. It quantifies over all typed
 arguments that satisfy the lemma's premises. Only a requirement's
 `ensures` gives an R `law` row.
 
 For definedness start with the clause, ghost binding, step or lemma call ID
-suffix. Qualify loop expressions by loop and evaluation edge. For each
-partial expression append `.expr.N.RULE.K`, numbering expression nodes in
-preorder from the outer expression. For calls visit a receiver and then the
-arguments in order. Count literals and names. Do not count parentheses, the
-callee's name, a binder or nodes the compiler inserts. Count repeated checks
-of the same rule there with `K`. Thus one signed division at node 3 needs
-both `expr.3.nonzero.0` and `expr.3.range.0`. Use `bounds` for indexing,
-`range` for overflow and narrowing, `prefix` for sum length and `capture`
-for copying. Record the linked Core sites where present. For helper calls
-use `call-permitted` in I and a `requires.M` check per premise in A and R.
-For erased calls use the expression locator in place of the Core site. Link
-each `apply` to its step. For example, after `compute`, the first `apply` is
-`step.1` and creates `apply.0.requires.0` for its first premise. A later
-step records which goal it consumes. Attach leftovers to the open conclusion
-or premise. Never merge checks because they share a span or a proof term.
+suffix. Qualify loop expressions by loop and evaluation edge. For each partial
+expression append `.expr.N.RULE.K`, numbering expression nodes in preorder
+from the outer expression. For calls visit a receiver and then the arguments
+in order. Count literals and names. Do not count parentheses, the callee's
+name, a binder or nodes the compiler inserts. Count repeated checks of the
+same rule there with `K`. Thus one signed division at node 3 needs both
+`expr.3.nonzero.0` and `expr.3.range.0`. Use `bounds` for indexing, `range`
+for overflow and narrowing, `prefix` for sum length and `capture` for copying.
+Record the linked Core sites where present. An erased call has no Core site:
+use the clause's prefix with `.expr.N.call.0`, and `.expr.N.construct.0` for
+an erased construction. Append `.requires.M` to the call's site for each I
+`call-permitted` row, and the boundary path to either site for a type
+invariant. In A and R the `defined` row for premise `M` of a helper call is
+`.expr.N.requires.M`, with no `K`. Thus in `ensures ghost ok(result)` the I
+row for the first premise of `ok` ends in
+`ensures.0.expr.0.call.0.requires.0`, and the A row in
+`ensures.0.expr.0.requires.0`. In `proof` and `apply` the lemma call is node
+zero and its arguments follow in order. Link each `apply` to its step. For
+example, after `compute`, the first `apply` is `step.1` and creates
+`apply.0.requires.0` for its first premise. A later step records which goal it
+consumes. Attach leftovers to the open conclusion or premise. Never merge
+checks because they share a span or a proof term.
 
 For example, lower the second `ensures` of `pay.charged` once to a Core
 boolean function `Q1(entry,r)` with two checked subtractions. Link the
@@ -748,8 +820,9 @@ logical arithmetic.
 In general an I goal for an executable clause assumes only the earlier
 executable clauses of its kind, since a check stops at the first false one.
 Count them even when the mode disables them. A ghost clause may assume every
-earlier clause. The relation `S` reads all clauses in declaration order. Take
-a body that returns 0 with these guarantees:
+earlier clause. Earlier postconditions guard only the evaluation at return,
+never an `old` capture at entry. The relation `S` reads all clauses in
+declaration order. Take a body that returns 0 with these guarantees:
 
 ```andlang-fragment
 ensures result != 0
@@ -757,8 +830,11 @@ ensures 1 / result == 1
 ```
 
 Here `ensures.0` is `refuted` and the second clause is never evaluated. Mark
-the first clause `ghost` and the division runs at 0: the second clause's
-`clause-defined` row is `refuted` and its `clause-holds` row `uncovered`.
+the first clause `ghost` and the division runs at 0. Then
+`clause-defined/ensures.1.expr.1.nonzero.0` is `refuted` and the second
+clause's `clause-holds` row is `uncovered`. The separate
+`clause-defined/ensures.1.expr.1.range.0` still closes, because the
+numerator 1 is not the signed minimum.
 
 Generate path conditions between loop headers and exits. Try bounded
 computation, case splits, range propagation and linear arithmetic, then
@@ -800,9 +876,15 @@ Never store policy or approvals in the bundle. For a digest, encode the
 schema version and then each field in schema order, each preceded by its
 byte length as an unsigned 64-bit little-endian integer. Sort sets by their
 encoded bytes first. A premise has `id`, `kind`, `proposition` and `scope`.
-Its `kind` is `external` (elaboration, export, model or tool
-correspondence) or `provider` (an exact goal in another selected package).
-An approval names the premise digest, the claim and the approving policy.
+Its `kind` is `external` (elaboration, export, model or tool correspondence)
+or `provider` (an exact goal of another selected function, in the same
+package or a different one). An approval names the premise digest, the claim
+and the approving policy.
+
+This section fixes what the manifest means. Its bytes freeze with D022,
+together with a closed schema that gives field order and nested encodings,
+test vectors and malformed examples. Claim no exchange between independent
+producers and checkers before then.
 
 Independent replay must reconstruct the inventory and goals from the
 selected sources under pinned tools. Check proof terms at those exact
@@ -815,13 +897,14 @@ correspondence as a premise. This claim ends at checked Core. Transfer
 to an artifact needs the [§20 evidence](20-semantics.md).
 
 Reconstruct **every** row, including its status, span, dependency path,
-premises and next action. Never accept a stored report as evidence.
-Recheck open scripts, coverage and policy. Rerun submitted witnesses,
-including candidates, without searching for new ones. Bind a run to the
-entry, typed arguments, harness, mode, program and ordered trace through
-calls, branches, cleanup and the claimed site. Compare values and outcomes,
-including all alternative clause evaluations. Classify the result by what
-was submitted and what replay did:
+premises and next action. Never accept a stored report as evidence. Recheck
+coverage and policy. For an unfinished script check the recorded steps and
+rebuild its pending goals, but run no tactic to supply a missing step. Only
+`verify` searches. Rerun submitted witnesses, including candidates, without
+searching for new ones. Bind a run to the entry, typed arguments, harness,
+mode, program and ordered trace through calls, branches, cleanup and the
+claimed site. Compare values and outcomes, including all alternative clause
+evaluations. Classify the result by what was submitted and what replay did:
 
 | Submitted | Replay | Result |
 |---|---|---|
@@ -834,8 +917,11 @@ was submitted and what replay did:
 | Unfinished proof attempt only | None | `unknown` |
 | Nothing | None | `uncovered` |
 
-An altered run record is also a `tool-error`. Retain both records of any
-contradiction. A `candidate` exits 1 and a `tool-error` exits 3.
+A run record that does not match its digest is also a `tool-error`. Replay
+cannot tell an edited record with a recomputed digest from a wrong proposal,
+so it treats that record as submitted. Retain both records of any
+contradiction. A row with status `candidate` gives exit 1 and a `tool-error`
+exit 3. A candidate kept only as a secondary record changes neither.
 
 ### Negative evidence
 
@@ -864,19 +950,17 @@ The proof of determination still quantifies over all allowed observations.
 |---|---|
 | I | `refuted` for a reproduced failure on a path in the goal's domain, including a false ghost invariant on the corresponding visit. A finite timeout cannot refute termination. |
 | A `inhabited` or `domain` | `vacuous` only after Rocq proves no well-formed entry satisfies `P` or the named `D`, respectively. An unsuccessful search proves neither. |
-| A or R `defined` | `refuted` for a reproduced trap or undefined operation at the precise site under the preceding guards, even on an abstract result. |
+| A or R `defined` | `refuted` for a reproduced trap or undefined operation at the precise site under the guards that apply where it is evaluated, even on an abstract result. Only entry guards apply to an `old` capture. |
 | A `inclusion` | `uncovered:narrowed-domain` for one well-formed entry with `D` true and `P` defined and false, as in the [adequacy model](../../../formal/cases/adequacy/README.md#what-a-diagnostic-must-distinguish). Show the entry and the rejecting clause. |
-| A `feasible` | `refuted` only for a checked admitted entry and a replayed proof of `∀ o, ¬S(e,o)` over all typed observations. One rejected result cannot exclude all others. |
+| A `feasible` | `refuted` only for a checked admitted entry and a replayed proof that every possible observation makes some `ensures` evaluate to false. A clause that is undefined there belongs to `defined` and does not count as false. One rejected result cannot exclude all others. |
 | A `determined` | `weak` for two distinct observations confirmed as above at one admitted entry. |
-| R `law` | `weak` for one checked `D` and `P` entry and one `S` observation violating the law. Even the unique allowed result can be wrong. No second result or body failure is required. |
-| R `service` | `refuted` for a reproduced run of the provider from a `D` entry that fails before returning, or that returns an observation outside `S`. Evaluate ghost clauses on that observation in Rocq. A timeout cannot refute it. Without such a run, an open or refuted provider goal leaves it `uncovered`. |
+| R `law` | `weak` for one checked `D` and `P` entry and one `S` observation that satisfies the law's earlier `ensures` and falsifies this one. Even the unique allowed result can be wrong. No second result or body failure is required. |
+| R `service` | `refuted` for a reproduced run of the provider from an entry satisfying `D` and `P` that fails before returning, or that returns an observation outside `S`. Evaluate ghost clauses on that observation in Rocq. A timeout cannot refute it. Without such a run, an open or refuted provider goal leaves it `uncovered`. A `D` entry that `P` rejects is a gap in `inclusion`, whether or not runtime checks stop the call. |
 
-These are proposals for [D028 §2.3](../../roadmap/formal-plan.md#23-what-counts-as-evidence).
-Retain the two-result test for executable ambiguity. Approve separately
-single-observation `weak` for R and abstract clause runs for `refuted`
-without a body failure. Infeasibility also extends `refuted` to a checked
-nonexistence proof at a witnessed entry. Do not infer any I failure from
-these A or R results.
+These rules follow [D028 §2.3](../../roadmap/formal-plan.md#23-what-counts-as-evidence)
+as amended for #267. Do not infer any I failure from an A or R result. A
+confirmed run is evidence about the checked Core that ran. While a premise
+such as source elaboration is open, it says nothing further about the source.
 
 An empty or inconsistent domain makes implications true without showing
 anything useful. Credit a goal only when each prerequisite below is `proved`
@@ -897,9 +981,17 @@ implication as a secondary record. With `ensures false`, for example,
 `determined` and every `law` have such proofs, yet both stay `uncovered`.
 Confirmed negative evidence about the goal itself still counts.
 
-Take a witness entry from a run that a real caller reached, or build it
-with public constructors in the checked harness. If neither can produce
-the entry, as with some private callees, keep a `candidate`.
+Take a witness entry from a run that a real caller reached, or build it in the
+checked harness. A harness is an ordinary caller. It uses public constructors
+and operations under the normal visibility, ownership and invariant rules,
+with the selected target, mode and provider. Replay the whole construction.
+The harness is setup outside the selected graph, so it may also borrow a whole
+initialized array as a slice with `a[..]`. Check and replay that borrow like
+the rest. This does not admit slicing in a selected declaration. Never
+fabricate a state or assume what a constructor returns. Label the entry as
+built by a harness: it refutes a claim about every admitted entry, and does
+not show that the application reaches that state. If neither source can
+produce the entry, as with some private callees, keep a `candidate`.
 
 ### Commands and reports
 
@@ -934,16 +1026,27 @@ Reject conflicting levels, extra operands and unknown options (exit 2).
 | `--bundle=FILE` | - | save even incomplete results | - |
 | `--strict` | - | requires baseline | requires baseline |
 
+The baseline file holds the protected `claims` inventory and the policy. The
+policy may name operations that owe `determined` without a requirement.
+Given that baseline, `claims` lists those rows for the operations it
+selects. `verify` and `proof replay` require them from `--contracts` up, in
+development too. At `--aorte` they are `not-requested` in development and
+`uncovered` under `--strict` (exit 1), even if the policy's minimum level is
+`--aorte`. Without a baseline only attached requirements select them.
+
 Replay inherits the recorded root selection (default or filtered), law
 package directories, target, contract mode and level, never approvals.
 Resolve them again on current sources.
 
-Budgets count wall milliseconds per goal per phase. Use nonnegative
-decimal integers. Charge candidate generation to search, reruns and
-proof checking to replay. Zero skips a needed phase. Exhaustion gives
-`unknown:timeout` (exit 1), even during replay. `claims` runs neither phase.
-Reusing a goal completed in the same session charges nothing, so it can
-pass with a zero budget. `proof replay` and `--strict` never reuse one.
+Budgets count wall milliseconds per goal per phase. Use nonnegative decimal
+integers. Charge candidate generation to search, reruns and proof checking to
+replay. Zero on a needed phase counts as exhaustion. Record an exhausted proof
+phase as an unfinished attempt, even with no steps, and report
+`unknown:timeout` (exit 1), even during replay. If a proposed witness was left
+unchecked and nothing else decides the row, it is `candidate` and records the
+timeout. `claims` runs neither phase. Reusing a goal completed in the same
+session charges nothing, so it can pass with a zero budget. `proof replay` and
+`--strict` never reuse one.
 
 #### Roots and laws
 
@@ -963,7 +1066,8 @@ current package for the same target. Follow manifest dependencies only
 paths, invalid manifests and package cycles [mod.cycles] with exit 2.
 Merge identical instances.
 
-A package names its law modules in a proposed manifest table:
+A package names its law modules in the inactive `[verify]` table of
+[pkg.manifest]:
 
 ```toml
 [verify]
@@ -983,10 +1087,14 @@ source but attaches nothing, so adding a dependency cannot add a law. To
 apply it, name that package with `--law-package`. Ordinary builds ignore
 the table.
 
-A dependency may supply only its interface. Its clauses are then usable,
-and each provider goal stays an open `provider` premise until that package
-is verified or its bundle is replayed. `std` follows the same rule and is
-never an implicit law package.
+`verify` reads provider sources from the resolved dependency graph and puts
+their evidence in the application's bundle. Replay rechecks that evidence
+against the same providers. A dependency may supply only its interface. Its
+clauses are then usable, rows that rely on them are `conditional`, and each
+required provider goal is `uncovered:missing-provider` (exit 1). Verifying
+or replaying that package in another command does not change this result.
+Importing a separate provider bundle is deferred. `std` follows the same
+rules and is never an implicit law package.
 
 Resolve names within each module under [mod.import]. Index each law by
 its exact resolved operation, including package instance. A namesake in
@@ -995,13 +1103,24 @@ ordinary build roots nor the default verification seeds.
 
 Default roots are the current package's public functions and methods,
 executable `main` if present and all its requirements. `--root` replaces those
-seeds with named functions or requirements in the index. Unknown or
-ambiguous command-line names give exit 2. Close the selection in both
-cases: add call, helper, lemma and provider dependencies, each law's
-target and **every** law attached to each reached operation, across
-packages. Repeat until unchanged. Do not pull unrelated dependency
-exports into the selection. List the actual attachments, including an
-empty list for a public function without a law.
+seeds with named functions or requirements in the index. Under `--strict` it
+can only add to the default and protected selection. Unknown or ambiguous
+command-line names give exit 2. Close the selection in both cases. Follow the
+calls in executable bodies, including their providers, and those helper and
+lemma references whose clause or proof the [level](#levels) selects. From each
+selected declaration also follow the types in its signature, bindings,
+constructions and selected expressions, through aliases, fields, elements and
+payloads. Include the invariants of each type reached and the helpers they
+call. Give an unsupported type the `coverage` row of the declaration that
+spells it, not of one that only names that declaration. For `pub copy struct
+Sample { pub v: f32 }` and `pub fn consume(s: Sample) {}`, `Sample` gets the
+row, and the goals of `consume` that need it are `uncovered` with the path to
+it. Add each law's target and **every** law attached to each reached
+operation, across packages. Repeat until unchanged. A declaration reached only
+through a reference that the level defers owes no rows yet, not even
+`coverage`. A baseline comparison follows the references of every level. Do
+not pull unrelated dependency exports into the selection. List the actual
+attachments, including an empty list for a public function without a law.
 
 Record normalized package paths relative to the current package, resolved
 instances, file sets and attachments in the inventory and bundle. Replay
@@ -1010,7 +1129,8 @@ the bundle stale (`uncovered`, exit 1). Compare the full default inventory
 against the baseline even under filters. Protect the law package set and
 bindings as well as the laws. Apply approved changes before checking gaps.
 A still-required law missing from the index or attached elsewhere leaves
-its required rows `uncovered:missing-law` (exit 1 for verification).
+its required rows, and a `determined` row that only it selected,
+`uncovered:missing-law` (exit 1 for verification).
 A protected operation that no longer exists gives `uncovered:missing-root`
 (exit 1). If a listed law still names that operation, the law fails to
 resolve and the command exits 2.
@@ -1021,11 +1141,19 @@ detect an omitted law package from executable imports alone.
 #### Levels
 
 Select these cumulative obligations throughout the closure. The selected
-sources, target, contract mode and level fix the **required** rows before
-any search. `claims` lists these rows, and the baseline compares them.
-For each helper used in a selected clause require `helper-function`, its
-body proofs and call permissions, even at `--aorte`. Check all
-preconditions at selected calls, even when their runtime checks are off.
+sources, target, contract mode and level fix the **required** rows before any
+search. `claims` lists these rows, and the baseline compares them. A clause is
+selected from the level that requires its definedness rows. From that level,
+for each helper it calls, require `helper-function`, the helper's body proofs
+and the call's permission rows, even if the call is erased. The helper must be
+total, so at that same level also require its postconditions, `frame`,
+`no-panic`, `termination`, `descent` and measure definedness, and the same for
+every helper those proofs use. Otherwise a helper called only in a ghost
+postcondition is first required at `--contracts`, and one called only in a
+measure at `--total`. For example, if `requires ok(b)` calls a helper whose
+loop has `decreases rank()`, both `ok` and `rank` are required at `--aorte`.
+Check all preconditions at selected calls, even when their runtime checks are
+off.
 
 A derivation may also cite a claim outside that set, such as a lemma or
 a disabled postcondition at `--aorte`. Report each cited claim and its
@@ -1039,22 +1167,23 @@ lemma or invariant without its proof.
 
 | Level | Obligations added |
 |---|---|
-| `--aorte` | I `annotation` for every unannotated `while` in any mode, `site-safe` for machine checks and enabled assertions, `frame`, body `call-permitted` including ghost premises, and `clause-defined` for all function preconditions and enabled checks. In every mode include `clause-defined` and `clause-holds` for type invariants at every boundary. Include `clause-holds` for enabled executable postconditions, `init` and `preserve` for enabled loop invariants, and `exit` for the selected continuation checks. |
-| `--contracts` | Remaining I `clause-defined`, `clause-holds`, `init`, `preserve` and `exit` for disabled and ghost clauses, plus `binding`, `application`, `premise`, `step` and all lemma checks. Add all A goals and R `defined` and `law`. Leave measure definedness to `--total`. |
+| `--aorte` | Every I and R `coverage` row in the selection. I `annotation` for every unannotated `while` in any mode, `site-safe` for machine checks and enabled assertions, `frame`, body `call-permitted` including ghost premises, and `clause-defined` for all function preconditions and enabled checks. In every mode include `clause-defined` and `clause-holds` for type invariants at every boundary. Include `clause-holds` for enabled executable postconditions, `init` and `preserve` for enabled loop invariants, and one `exit` for each reachable `false` or `break.N` continuation of each annotated loop, even if no check follows. |
+| `--contracts` | Remaining I `clause-defined`, `clause-holds`, `init` and `preserve` for disabled and ghost clauses, plus `binding`, `application`, `premise`, `step` and all lemma checks. Add all A goals and R `defined` and `law`. Leave measure definedness to `--total` unless a helper's totality needs it earlier. |
 | `--total` | I `descent` and measure definedness, `termination` and `no-panic` (including explicit intentional panic). Add R `service`. |
 
-Enabled means [contract.check] in the selected mode. A false enabled
-check or a panic evaluating it matters even at `--aorte`. An explicit
-panic statement alone fails `no-panic` and any `service` goal that depends
-on it. Rows marked `not-requested` are informational.
-Only required rows, support rows and policy failures affect the exit code.
-Under `--strict` every selected or protected law also requires its `law`
-and `service` rows, and a policy cannot set a minimum level that waives
-them:
+Enabled means [contract.check] in the selected mode. A false enabled check
+or a panic evaluating it matters even at `--aorte`. A reproduced panic on an
+admitted run refutes `no-panic`. It refutes `service` only at an entry in
+that requirement's `D` and `P`. A panic elsewhere leaves `service`
+`uncovered`, and an unreachable one refutes neither. Rows marked
+`not-requested` are informational. Only required rows, support rows and
+policy failures affect the exit code. Under `--strict` every selected or
+protected law also requires its `law` and `service` rows, and a policy
+cannot set a minimum level that waives them:
 
 | Level | Development | `--strict` without a law | `--strict` with a law |
 |---|---|---|---|
-| `--aorte` | Close the level's rows. List `law` and `service` as `not-requested`. | Close the level's rows. Exit 1 if the policy requires a higher level. | `law` and `service` are `uncovered`. Exit 1. |
+| `--aorte` | Close the level's rows. List `law` and `service` as `not-requested`. | Close the level's rows. Exit 1 if the policy requires a higher level or names a selected operation for `determined`. | `law` and `service` are `uncovered`. Exit 1. |
 | `--contracts` | Close the level's rows. List `service` as `not-requested`. | As above. | `service` is `uncovered`. Exit 1. |
 | `--total` | Close every row. | Close every row. | Close every row. |
 
@@ -1082,15 +1211,17 @@ empty rows. `claims` rows carry ID, span, meaning digest, dependencies
 and required scope instead of verdicts. Report changes with old and new
 digests (null for absence), affected readers and policy disposition.
 
-Verification rows use the [debit fields](../../verification.md#prove-the-debit-in-another-package-proposal).
-Use one-based line and byte column and byte length. Add `reason` and
-owner `path` for failures, `witness` for concrete counterexamples and
-`remaining` for open formulas. A row that uses a summary has `provider`:
-the provider's goal ID and its status in this report. Text shows the same
-ID, span, status, evidence, premises and next action. Resolve `goal`,
-`theorem`, `run` and premise references in the manifest. Without `--bundle`
-check the same in-memory manifest and print run-local references. Retain no
-replayable file. The report alone cannot serve as a bundle.
+Verification rows use the [debit
+fields](../../verification.md#prove-the-debit-in-another-package-proposal).
+Use one-based line and byte column and byte length. Add `reason` and owner
+`path` for failures, `witness` for concrete counterexamples and `remaining`
+for open formulas. A row that uses summaries has `providers`: a list with
+each provider goal's ID and its status in this report, for calls within a
+package too. Text shows the same ID, span, status, evidence, premises and
+next action. Resolve `goal`, `theorem`, `run` and premise references in the
+manifest. Without `--bundle` check the same in-memory manifest and print
+run-local references. Retain no replayable file. The report alone cannot
+serve as a bundle.
 
 Use the [§2.7 statuses](../../roadmap/formal-plan.md#27-one-report-vocabulary).
 Apply the [prerequisites](#negative-evidence) first: a blocked goal cannot
@@ -1120,7 +1251,7 @@ summary proofs.
 | `candidate` | Proposed witness only, including interpreter refusal or failure to confirm a conjecture. Show the refusal or mismatch. |
 | `unknown` | Exhausted budget, inconclusive theory or incomplete proof. Report the limit or missing step. |
 | `unsupported` | Feature outside the profile. Identify the first use. |
-| `tool-error` | Corruption, crash, invalid proof, altered run or substituted goal under claimed current inputs. Preserve both sides of a contradiction between checked evidence and a run under identical premises. |
+| `tool-error` | Corruption, crash, invalid proof, a run record that fails its digest or a substituted goal under claimed current inputs. Preserve both sides of a contradiction between checked evidence and a run under identical premises. |
 | `not-requested` | Outside selection only. Never use for missing required evidence. |
 
 Exit 2 for invalid source, usage errors or an unreadable or invalid
@@ -1138,6 +1269,10 @@ Follow the [required edit loop](../../design/formal-verification.md#63-increment
 After failure retain each completed independent node. On retry resume
 pending goals and redo only invalidated work. Matching completed goals
 must incur zero repeat search or replay in the same development session.
+A session is the life of one driver process with an unchanged checker. It
+may serve many `verify` commands. A new process starts a new session and
+replays any stored proof before using it. Within a session, a goal whose
+sites moved but passed the remapping check below counts as unchanged.
 Explicit replay always rechecks. Verify identities and premises before
 reusing proof objects across worktrees. Never accept a cached verdict
 in CI.
@@ -1173,23 +1308,24 @@ their source files are unchanged. For a concrete [maintenance control](../../eva
 change an index guard to accept the length. A replayed access at that
 index refutes safety even if the next word is allocated.
 
-For `--strict` the driver enforces [protected intent](../../design/protocols.md#5-protect-intent-across-agent-edits)
-on the resolved merge result. Require an externally authenticated
-merge-base `claims` inventory and policy. Pin target, contract mode,
-minimum level, required roots, law packages and attachments, provider
-policy and exact premise approvals. Compare in two passes:
+For `--strict` the driver enforces [protected
+intent](../../design/protocols.md#5-protect-intent-across-agent-edits) on the
+resolved merge result. Require an externally authenticated merge-base `claims`
+inventory and policy. Pin target, contract mode, minimum level, required
+roots, operations that owe `determined`, law packages and attachments,
+provider policy and exact premise approvals. Compare in two passes:
 
-1. Protect public promises, required laws and their resolved meanings.
-   Require independent approval of the exact difference for additions
-   (including new public roots and external laws), deletions, replacements,
-   weaker or re-scoped promises, new premises and uncertain changes.
-   For a provider's contract, policy may allow a replayed strengthening:
-   old admission implies new admission and every new behavior there meets
-   the old guarantees, including effects and service. It cannot add a
-   premise. A changed requirement always needs review. Renaming or moving
-   a public operation or requirement counts as a deletion and an
-   addition. An approved deletion retires just the
-   named requirement. An approved replacement requires its successor.
+1. Protect public promises, required laws and their resolved meanings. Require
+   independent approval of the exact difference for additions (including new
+   public roots and external laws), deletions, replacements, weaker or
+   re-scoped promises, new premises and uncertain changes. For a provider's
+   contract, policy may allow a replayed strengthening: old admission implies
+   new admission and every new behavior there meets the old guarantees,
+   including effects and service. It cannot add a premise. A changed
+   requirement always needs review. Renaming or moving a public operation or
+   requirement counts as a deletion and an addition. An approved deletion
+   retires just the named requirement and a `determined` row that only it
+   selected. An approved replacement requires its successor.
 2. Regenerate obligations for the entire candidate default selection
    plus surviving protected roots and replacements. Require coverage at
    the policy level or higher even with filters. A removed body check
