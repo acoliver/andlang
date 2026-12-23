@@ -22,6 +22,6 @@ permissions:
 
 jobs:
   toolchain:
-    uses: acoliver/andlang-build/.github/workflows/release.yml@cef914640110222564118302b2c5f424adeadfce
+    uses: acoliver/andlang-build/.github/workflows/release.yml@a559df144fbf05b47ca4c23f4d40ae132ac3e7d1
     with:
-      tools_commit: cef914640110222564118302b2c5f424adeadfce
+      tools_commit: a559df144fbf05b47ca4c23f4d40ae132ac3e7d1
