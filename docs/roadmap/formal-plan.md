@@ -10,6 +10,13 @@ adopts, with the amendments in section 2, the designs merged from #36:
 [protocols and refinement](../design/protocols.md) and their
 [research corpus](../design/contract-research.md).
 
+**Current v0.2 status.** [Run contracts on your own code](../verification.md)
+and check whether a particular call admits an unintended result.
+The [ownership model](../../formal/README.md) passed gate 1. The
+[replacement checker](../design/ownership-migration.md) is still being
+integrated under gate 3. The [lexer pilot](../../formal/pilot/Report.md)
+met gate 4 for three functions under its published assumptions.
+General static verification of application code remains planned.
 
 **Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
 The [Albite comparison and milestone deltas](../design/albite.md) keep
@@ -292,9 +299,10 @@ v0.2's definition and gate list stand. Four things change inside them:
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (see the current counts
    above), and the interpreter is usable as the witness checker of 2.3.
-4. **Gate 1's remaining model work is tracked as its own item:** index
-   paths, early exits, `defer`, closures, drop order and panics. The
-   checker still waits for it.
+4. **Gate 1 closed on 2026-12-13.** `validated10_certified` proves that
+   validation implies certification for the supplied graph. Gate 3
+   still requires the compiler to lower source faithfully and enforce
+   the rules on real programs. See the [gate definitions](v0.2-plan.md).
 
 Not added to v0.2: `verify`, protocols, duties, the claim set. They
 depend on formats v0.3 freezes.
@@ -306,8 +314,8 @@ depend on formats v0.3 freezes.
 | Work | Owner |
 |---|---|
 | Interpreter: host bindings for the runtime primitives, then declared models; remaining refusals | compiler lead |
-| Lexer contracts and the pilot of gate 4 | compiler lead |
-| Rocq model: link destruction facts across calls; resume a borrowed parent after last use; justify source lowering and validate checker evidence | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
+| Maintain the gate 4 lexer contracts and replay the pilot when Core changes | compiler lead |
+| Extend source correspondence and validate the evidence emitted by the checker | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
 | Outcome, identity and claim-set records for the v0.3 `.andi` design | compiler lead, reviewed with the build agent |
 | Verification as separate driver actions; the claim-set diff and its policy | build agent, in andlang-build ([#37](https://github.com/acoliver/andlang/issues/37)) |
 

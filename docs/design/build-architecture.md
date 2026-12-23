@@ -8,7 +8,7 @@ Build Andlang like C at the object boundary and like Go at the package boundary:
 ## Decision (D022)
 
 - **Package interfaces, module objects, function checks.** Preserve D009 and use `.andi` digests for semantic, code-generation, proof, and ABI dependencies rather than one blanket invalidation hash.
-- **One normal backend.** Emit native objects with pinned, prebuilt LLVM through its C API. Keep a subprocess LLVM fallback and diagnostic IR dumps. Supersede D018's bespoke backend commitment, not its C bootstrap or D019's Clight route.
+- **One normal backend.** Emit native objects with pinned, prebuilt LLVM through its C API. Keep a subprocess LLVM fallback and diagnostic IR dumps. D022 retains C for bootstrap. D023 supersedes D019's Clight route.
 - **Share development generics by layout and witness ABI.** Optimize concrete instances in release where useful; build each instance once for matching inputs, independent of who asks for it.
 - **Driver-owned builds.** Resolve a package DAG, schedule deterministic compiler actions, share a bounded content-addressed store, and invoke existing linkers. Use D013 tier-1 shared libraries in dev/CI and link Andlang dependencies statically by default in release.
 - **Sequence and enforce.** Finish v0.1, keep v0.2 exclusivity and `fmt`, then deliver the build model in v0.3 and LLVM dev/release in v0.4. Reopen decisions with end-to-end evidence, not standalone codegen timings.
@@ -402,14 +402,11 @@ expected-abort tests in subprocesses. A successful port is not a condition of sh
 Retain C11 for stage0/bootstrap (including a distributed C snapshot of the self-hosted compiler)
 and an explicit unusual-target route; during v0.3 it serves as the transitional backend and
 comparison baseline. Do not spend on C parity for LLVM-only features like unwind unless a
-supported fallback requires it. D019 is a **separate** checked core → verified Clight → CompCert
-path, not certification of arbitrary generated C11; do not require CompCert or a commercial
-license for ordinary builds. Preserve D017's core/interpreter and start assurance design and
-self-verification early under [#11]/[#14], including a freely licensed route and explicit 1.0
-trust claims. A proof ending at LLVM IR does not prove an executable: runtime, LLVM, linker,
-foreign code and platform assumptions must be stated. D019's existing 0.9 commitment is not
-silently rescheduled here; bring any change to Andrew with assurance evidence. Existing C-based
-BMC experiments may run separately in verification, never on the normal native build path.
+supported fallback requires it. [D023](formal-verification.md) sets the 1.0 proof boundary
+at the exact pre-optimization LLVM IR submitted to a pinned LLVM. It replaces the earlier
+CompCert plan. List the assumptions about LLVM, linking, loading, runtime, foreign code
+and the platform for each claim. Bounded model checking on generated C is a separate
+experiment with its own bounds and target. Ordinary builds run no solver or proof replay.
 
 ## 9. Measurements and evidence that would change the decision
 
