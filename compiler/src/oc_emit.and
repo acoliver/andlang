@@ -6,6 +6,9 @@
 // open hold. Nothing renumbers the graph afterwards.
 
 import self.body.{Body}
+import self.ir.{CallArg, Place, copy_place}
+import self.core_mem.{place_type}
+import self.emit_walk.{preorder}
 import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
 import self.og_types.{shape, described}
@@ -22,7 +25,7 @@ import self.oc_live.{flow_ok, ends_edge}
 
 /// The graph of the program through the MIR; PC 0 calls main. With
 /// `dump`, also each function's MIR as text; `premises` gets the C symbols
-/// the program calls under foreign premises.
+/// the program calls under foreign premises, and `RAW_POINTER`.
 pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String]) -> Result[Lowered, String] {
     library_closed(g, src)?
     const trusted = trusted_fns(g, src, bodies)
@@ -74,6 +77,9 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     for p in cx.premises {
         add_symbol(mut premises, symbol(g, src, p.2))
     }
+    if !cx.raw.is_empty() {
+        add_symbol(mut premises, RAW_POINTER.to_string())
+    }
     stand_ins(mut cx, mut functions, mut code)
     var receive = receive_table(code.len(), take recv)
     const result = shape(g, src, g.sigs[main as usize].ret)?
@@ -85,9 +91,78 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 /// `foreign` (og_trust).
 pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
     Cx {
-        i: 0, index, trusted, foreign, premises: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
+        i: 0, index, trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
         temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
     }
+}
+
+/// The premise of a function that uses a raw pointer, named beside the C
+/// symbols. No C symbol has a `-` in it.
+pub const RAW_POINTER: str = "raw-pointer"
+
+/// The built-ins that are defined only for some raw pointers.
+fn raw_builtin(name: str) -> bool {
+    match name {
+        "PtrAdd" | "PtrOffset" | "PtrRead" | "PtrWrite" | "PtrCopy" | "PtrCopyNonoverlapping" => true,
+        "MemRealloc" | "MemFree" => true,
+        _ => false,
+    }
+}
+
+/// Whether `b` reaches a place through a raw pointer, moves one or frees
+/// one. The graph does not follow what a pointer reaches, so that the
+/// access is defined ([ub.deref], [ub.bounds], [ub.free]) is a premise.
+fn uses_raw(g: Globals, b: Body) -> bool {
+    for e in preorder(b) {
+        ref x = b.exprs.get(e)
+        const raw = match x.kind {
+            .Deref(y) => b.exprs.get(y).ty is .Ptr(_),
+            .Intrinsic(name, args) => raw_builtin(name) || raw_args(g, b, args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) => raw_args(g, b, args[..]),
+            .Take(p) | .Move(p) | .AddrOf(p, _) | .ForEach(_, _, _, .Elems(p, _, _), _) => raw_place(g, b, p),
+            _ => false,
+        }
+        if raw {
+            return true
+        }
+    }
+    for (_, blk) in b.blocks {
+        for s in blk.stmts {
+            const raw = match s {
+                .LetRef(_, p) | .Assign(p, _) | .CompoundAssign(p, _, _, _) => raw_place(g, b, p),
+                _ => false,
+            }
+            if raw {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn raw_args(g: Globals, b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        const raw = match a {
+            .Mut(p, _) | .MutView(_, p, _) => raw_place(g, b, p),
+            _ => false,
+        }
+        if raw {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether place `p` is reached through a raw pointer.
+fn raw_place(g: Globals, b: Body, p: Place) -> bool {
+    var t = place_type(g, b, Place { root: copy_place(p).root, path: List.new() })
+    for pr in p.path {
+        if pr is .Deref && t is .Ptr(_) {
+            return true
+        }
+        t = g.proj_ty(t, pr)
+    }
+    false
 }
 
 /// The C symbol of foreign function `f`.
@@ -251,6 +326,9 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
 pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+    if uses_raw(g, b) {
+        cx.raw.push(cx.i)
+    }
     // The preflight reads only state set for this function: what a
     // previous function left would make its verdict depend on order.
     reset(g, src, b, mut cx)?

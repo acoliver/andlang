@@ -6,6 +6,160 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `64fafeb841b24253921552b57ca0f31c03547455`
+on 2026-12-23, twelve commits since `b872a3f6`. The interpreter
+group changes moving alternatives, non-returning match arms, elements
+of returned slices, scoped `strip_prefix` results, nested temporary
+view rejection and raw-pointer premise accounting. A fresh native
+compiler built by the preceding native compiler passes its source
+self-check. The upstream compiler, tests, Rocq sources, solver sources
+and release gates are preserved; no new upstream theorem source
+or audit file was introduced.
+
+### New and changed compiler-emitted cases
+
+The [delta runner](lean/transfer/interpreter_group_delta.py) compares
+the preceding and freshly built native compilers, preserving unchanged
+graph identities and prior replay provenance. Its
+[pin report](lean/transfer/interpreter_group_pin_delta.json) records
+121 new pins (90 OK, 31 pending) and five prior pins that changed
+from graphless to emitted graphs:
+
+- 50 legal true graphs, one legal-pending false graph and ten
+  legal-pending graphless cases; 40 illegal false graphs (eleven
+  source-admitted) and 20 illegal graphless cases (nine
+  source-admitted). Four older source-admitted illegal slice-result
+  pins now emit false graphs; one older legal-pending file-reading
+  pin emits a true graph conditional on raw-pointer definedness.
+- Real interpreter execution of 60 new legal finite fixtures
+  matches independently specified output on both compiler binaries,
+  including pending graph forms. The deliberately dangling pointer
+  fixture is excluded from execution despite its upstream Legal
+  classification. The older file-reading pin is not executed
+  (its new graph carries a raw-pointer premise). No illegal fixture
+  is executed. The outputs are tests, not universal proofs.
+- The full ledger covers 1,799 pins: 1,344 OK, 26 improved,
+  429 pending and zero mismatches; 1,176 named census observations.
+  All 510 previously carried kernel observations retain their
+  exact identity. Ninety-one new pin graphs and five changed pin
+  graphs require kernel replay; 30 new pins have no graph.
+- The [MIR manifest](lean/transfer/ownership_mir_cases.json) now
+  includes three additional moving-alternative cases and updates
+  the former refusal `pt_or_moved_bad` to a graph rejection. The
+  [observations](lean/transfer/interpreter_group_mir_evidence.json)
+  identify the two rejection points (function 3, PCs 35 and 23)
+  and the two accepting graphs. Both accepting fixtures pass real
+  interpreter execution with empty output. The other MIR manifest
+  observations did not change. The four graph verdicts and the
+  two exact rejection locations (and adjacent-point negative
+  controls) still require independent kernel replay.
+
+The [full compiler census](lean/transfer/interpreter_group_compiler_census.json)
+reproduces the previous snapshot hash and the new six-shard scan:
+4,209 to 4,221 functions, 4,198 to 4,216 valid, 3,859 to 3,878
+closed, 318 to 334 foreign-conditional, 21 to 4 open, and 11 to 5
+refused. No previously closed row is lost. Eighteen rows carry
+the new raw-pointer premise. These counts are compiler observations,
+not kernel coverage or proof of source correspondence.
+
+### Raw-pointer premise boundary
+
+The [foreign premise controls](lean/transfer/interpreter_group_foreign_evidence.json)
+cover all twelve new upstream foreign fixtures. The caller graph
+of the mixed C/raw-pointer case emits true and names both premises;
+null-testing a pointer without using it stays closed. The eleven
+other cases refuse but their premise sidecars include `raw-pointer`
+on both the relevant function and its caller. No fixture was linked
+or executed. Independent fixed-point reconstruction of premise sets
+and closure from one-, two- and three-shard edges agrees with the
+serial compiler census on all twelve fixtures. The prior foreign
+fixture ledger reproduces byte-for-byte. The one additional foreign
+graph still requires conditional kernel replay; its premises remain
+undischarged regardless of the result.
+
+The raw-pointer premise means that accesses, arithmetic and frees
+are defined; it is not evidence they are defined. Scalar graph
+stand-ins do not model allocation identity, lifetime, aliasing,
+alignment, bounds, initialized bytes, arithmetic or frees.
+In particular an accepting graph for a dangling pointer is not an
+unconditional memory-safety result. Upstream's eleven refused
+raw-place/builtin cases are still graphless, and the destructor
+premise closure limitation is unresolved upstream. The separate
+pre-existing malformed Display signature problem also remains
+outside this delta's proofs.
+
+### Source correspondence obligations introduced by this delta
+
+1. Moving alternatives: show each discriminant test/guard uses
+   non-consuming accesses; only the selected alternative commits
+   the corresponding field moves, leaves exactly the intended
+   residual ownership and destroys it exactly once. A moved
+   scrutinee cannot subsequently be borrowed or moved again,
+   and a reinitialized one restores precisely its live state.
+   Verify that never-returning arms evaluate arguments and effects
+   before Stop, do not create names or successor paths, and do not
+   prematurely end holds on any surviving branch. The legal
+   mutation-through-nonreturning-arm case is still graph-rejected.
+2. Returned slice elements: establish that the call is evaluated
+   once, the hold opens before index evaluation, index evaluation
+   cannot invalidate the origin, and element/field reads use the
+   same held leaf. Copying scalar parts must not retain a loan;
+   passing an element or its field must retain the loan for the
+   whole call and release only after its last use. Ownership,
+   scalar bounds and index correctness remain distinct obligations.
+3. Scoped `strip_prefix`: the view must depend on the receiver,
+   not merely the Option/discriminant or prefix; evaluate the
+   receiver and argument in their actual order, bind only the
+   selected successful view, and preserve correct hold scope on
+   failure, loops and return. Follow nested identity/call views
+   back to temporary owners; a temporary cannot be made live
+   beyond its cleanup by passage through another call. The
+   deliberately refused nested temporary legal forms remain
+   unconverted, not proven unsafe.
+4. Premise accounting: source-place/deref/builtin traversal must
+   cover all effects, even for refused graphs, and direct and
+   transitive named premises must accompany exactly the applicable
+   graph and function identities. Independently prove the
+   correspondence of the premise sidecar and graph (including
+   destructor/callback reachability); graph validation alone
+   cannot discharge raw-pointer or foreign-provider premises.
+   A sound memory model and evidence for every raw access remain
+   needed before unconditional safety can be claimed.
+
+**Pending for this delta:** 96 new/changed pin graphs, four MIR
+graphs (including exact rejection-location controls) and one
+foreign graph await kernel replay. The source-correspondence
+obligations remain open, including eleven legal pending pins.
+Lean, Rocq, Z3 and Cargo are unavailable in this environment;
+pin, MIR and foreign replay were attempted and blocked by missing kernels.
+The formal input manifest matches, the four port tests pass and
+the delta inventory adds no Rocq sources. No new proof credit,
+solver proof credit, holes, axioms or Rust test-suite pass are
+claimed. Prior unresolved deltas remain pending. Historical
+backfill through `7454445e` is assigned to compiler-3 via #268,
+not this work. Preserve these new observations and reconcile
+historical provenance by exact source/graph identity during
+integration.
+
+Reproduce with the preceding and newly built native compilers and
+their full sharded census outputs:
+
+```sh
+git show db92072f:formal/lean/transfer/pin_evidence.tsv >/tmp/interpreter-prior-pins.tsv
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/interpreter_group_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/interpreter-prior-pins.tsv --ledger /tmp/interpreter-pins.tsv --evidence /tmp/interpreter-pins.json
+python3 -B formal/lean/transfer/interpreter_group_delta.py --census-before /tmp/prior-census.tsv --census-after /tmp/merged-census.tsv --evidence /tmp/interpreter-census.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/interpreter_group_delta.py --before /absolute/path/to/prior/andc --foreign --evidence /tmp/interpreter-foreign.json
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/interpreter_group_delta.py --replay /tmp/interpreter-pins.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/ownership_mir.py --case pt_or_moved_bad --case f_or_moved_eaten_twice --case t_or_moved_once --case t_or_moved_reset
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/interpreter_group_delta.py --before /absolute/path/to/prior/andc --foreign --replay-foreign --evidence /tmp/interpreter-foreign-replay.json
+```
+
+Kernel replay checks graph verdicts rather than proving the source
+correspondence or discharging any foreign or raw-pointer premise.
+
+## Previous evidence (through b872a3f6)
+
 Upstream synchronized through `b872a3f63bd669316a7b92c881af9e17ff0f144a`
 on 2026-12-22. Nine commits since `7454445e` cover the Gate 3
 named scoped-call result stage, more positive and negative ownership

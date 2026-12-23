@@ -663,3 +663,28 @@ fn const_names_of_scoped_call_results_ended_late() {
         ("of_f_later_format_part", "struct Lo { l: List[String], m: List[String] }\nfn one(s: str) -> List[String] {\n    var l = List[String].new()\n    l.push(s.to_string())\n    l\n}\nfn mk() -> Lo { Lo { l: one(\"first value long enough\"), m: one(\"other value long enough\") } }\nfn wipe(mut l: List[String]) -> usize {\n    l.clear()\n    l.push(\"zz\".to_string())\n    1\n}\nfn wipe_all(mut o: Lo) -> usize { wipe(mut o.l) }\nfn eat(take l: List[String]) -> usize { l.len() }\nfn size(s: str, n: usize) -> usize { s.len() + n }\nfn show(s: str, n: usize) -> String { \"{s}{n}\" }\nfn main() {\n    var o = mk()\n    const got = o.l.first()\n    if got is Some(s) { println(\"{s} {wipe(mut o.l)}\") }\n}\n", IllegalHole, "main"),
     ]);
 }
+
+/// A scoped call may be lent a view a nested call returned. If that call
+/// was lent a temporary, so is this one, and the temporary ends with the
+/// condition or the statement. Both checkers accept the conditions. A
+/// `match` keeps its scrutinee's temporaries, which is not built yet.
+#[test]
+fn nested_views_of_a_temporary() {
+    pins(&[
+        ("nt_c_if_user", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    if some(id(mk().as_str())) is Some(t) { println(t) }\n}\n", IllegalUnbuiltHole, "main"),
+        ("nt_c_if_user_twice", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    if some(id(id(mk().as_str()))) is Some(t) { println(t) }\n}\n", IllegalUnbuiltHole, "main"),
+        ("nt_c_if_user_doc", "struct Doc { name: String }\nfn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn mkdoc() -> Doc { Doc { name: mk() } }\nfn name_of(d: Doc) -> str { d.name.as_str() }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    if some(name_of(mkdoc())) is Some(t) { println(t) }\n}\n", IllegalUnbuiltHole, "main"),
+        ("nt_c_if_user_direct", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    if some(mk().as_str()) is Some(t) { println(t) }\n}\n", IllegalUnbuiltHole, "main"),
+        ("nt_c_else_user", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    const Some(t) = some(id(mk().as_str())) else { return }\n    println(t)\n}\n", IllegalUnbuiltHole, "main"),
+        ("nt_c_if_strip", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn main() {\n    if id(mk().as_str()).strip_prefix(\"a\") is Some(t) { println(t) }\n}\n", IllegalUnbuiltHole, "main"),
+        ("nt_f_strip_nested", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn show(r: Option[str]) {\n    if r is Some(t) { println(t) } else { println(\"none\") }\n}\nfn main() {\n    const r = id(mk().as_str()).strip_prefix(\"a\")\n    show(r)\n}\n", IllegalUnbuilt, "main"),
+        ("nt_f_strip_nested_doc", "struct Doc { name: String }\nfn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn mkdoc() -> Doc { Doc { name: mk() } }\nfn name_of(d: Doc) -> str { d.name.as_str() }\nfn show(r: Option[str]) {\n    if r is Some(t) { println(t) } else { println(\"none\") }\n}\nfn main() {\n    const r = name_of(mkdoc()).strip_prefix(\"a\")\n    show(r)\n}\n", IllegalUnbuilt, "main"),
+        ("nt_f_strip_nested_twice", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn show(r: Option[str]) {\n    if r is Some(t) { println(t) } else { println(\"none\") }\n}\nfn main() {\n    const r = id(id(mk().as_str())).strip_prefix(\"a\")\n    show(r)\n}\n", IllegalUnbuilt, "main"),
+        ("nt_f_user_option_nested", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn some(s: str) -> Option[str] { Some(s) }\nfn show(r: Option[str]) {\n    if r is Some(t) { println(t) } else { println(\"none\") }\n}\nfn main() {\n    const r = some(id(mk().as_str()))\n    show(r)\n}\n", IllegalUnbuilt, "main"),
+        ("nt_c_match_user", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    match some(id(mk().as_str())) {\n        Some(t) => println(t),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "main"),
+        ("nt_c_match_strip", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn main() {\n    match id(mk().as_str()).strip_prefix(\"a\") {\n        Some(t) => println(t),\n        None => println(\"none\"),\n    }\n}\n", LegalPending, "main"),
+        ("nt_c_if_user_owner", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn some(s: str) -> Option[str] { Some(s) }\nfn main() {\n    const a = mk()\n    if some(id(a.as_str())) is Some(t) { println(t) }\n}\n", Legal, "main"),
+        ("nt_c_if_strip_owner", "fn mk() -> String { \"abc long enough to be on the heap\".to_string() }\nfn id(s: str) -> str { s }\nfn main() {\n    const a = mk()\n    if id(a.as_str()).strip_prefix(\"a\") is Some(t) { println(t) }\n}\n", Legal, "main"),
+        ("nt_c_if_strip_lit", "fn id(s: str) -> str { s }\nfn main() {\n    if id(\"abc\").strip_prefix(\"a\") is Some(t) { println(t) }\n}\n", Legal, "main"),
+    ]);
+}

@@ -2607,5 +2607,185 @@
       "CallGraph.EndChild": 2,
       "CallGraph.Continue": 1
     }
+  },
+  "calls_ih_t2_condition_then_write": {
+    "interpreter_stdout": "0 new\n"
+  },
+  "calls_ih_t2_field_of_owner": {
+    "interpreter_stdout": "two:2 t\n"
+  },
+  "calls_ih_t2_in_loop": {
+    "interpreter_stdout": "3\n"
+  },
+  "calls_ih_t2_in_loop_push": {
+    "interpreter_stdout": "2 two:2\n"
+  },
+  "calls_ih_t2_index_by_element": {
+    "interpreter_stdout": "two:2\n"
+  },
+  "calls_ih_t2_name_lent": {
+    "interpreter_stdout": "two\n"
+  },
+  "calls_ih_t2_other_list_wiped": {
+    "interpreter_stdout": "two0 1\n"
+  },
+  "calls_ih_t2_text_len": {
+    "interpreter_stdout": "3\n"
+  },
+  "calls_ih_t_elem_copy_then_move": {
+    "interpreter_stdout": "2\n"
+  },
+  "calls_ih_t_elem_field_clone": {
+    "interpreter_stdout": "one\n"
+  },
+  "calls_ih_t_elem_field_copy": {
+    "interpreter_stdout": "2\n"
+  },
+  "calls_ih_t_elem_index_reads_list": {
+    "interpreter_stdout": "two:2\n"
+  },
+  "calls_ih_t_elem_lent": {
+    "interpreter_stdout": "two:2\n"
+  },
+  "calls_ih_t_elem_scalar": {
+    "interpreter_stdout": "5\n"
+  },
+  "calls_ih_t_elem_then_wipe": {
+    "interpreter_stdout": "one:1 0 1\n"
+  },
+  "calls_ih_t_elem_two_args": {
+    "interpreter_stdout": "3\n"
+  },
+  "calls_rp_t_add_in_loop": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_rp_t_free": {
+    "interpreter_stdout": "1\n"
+  },
+  "calls_rp_t_null_tested": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_rp_t_offset": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_rp_t_param": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_rp_t_pointer_to_pointer": {
+    "interpreter_stdout": "7\n"
+  },
+  "calls_rp_t_pushed": {
+    "interpreter_stdout": "3\n"
+  },
+  "calls_rp_t_read_then_move": {
+    "interpreter_stdout": "9\n"
+  },
+  "calls_rp_t_twice": {
+    "interpreter_stdout": "14\n"
+  },
+  "calls_rp_u_write": {
+    "interpreter_stdout": "1 3\n"
+  },
+  "calls_strip_t_field": {
+    "interpreter_stdout": "bcdef\n"
+  },
+  "calls_strip_t_if_is": {
+    "interpreter_stdout": "cdef\n"
+  },
+  "calls_strip_t_in_loop": {
+    "interpreter_stdout": "bcdef\n"
+  },
+  "calls_strip_t_is_some": {
+    "interpreter_stdout": "10 true\n"
+  },
+  "calls_strip_t_len": {
+    "interpreter_stdout": "2\n"
+  },
+  "calls_strip_t_literal_prefix": {
+    "interpreter_stdout": "c\n"
+  },
+  "calls_strip_t_literal_receiver": {
+    "interpreter_stdout": "bc\n"
+  },
+  "calls_strip_t_named_option": {
+    "interpreter_stdout": "cdef\n"
+  },
+  "calls_strip_t_named_view": {
+    "interpreter_stdout": "\n"
+  },
+  "calls_strip_t_none_wipes": {
+    "interpreter_stdout": "10\n"
+  },
+  "calls_strip_t_owned_receiver": {
+    "interpreter_stdout": "cdef\n"
+  },
+  "calls_strip_t_param_text": {
+    "interpreter_stdout": "bc\n"
+  },
+  "calls_strip_t_rest_named": {
+    "interpreter_stdout": "cdef\n"
+  },
+  "calls_strip_t_temporary_receiver": {
+    "interpreter_stdout": "cdef\n"
+  },
+  "calls_strip_t_wiped_after": {
+    "interpreter_stdout": "cdef 10\n"
+  },
+  "patterns_ig_t_or_guard_reads": {
+    "interpreter_stdout": "4\n103\n0\n"
+  },
+  "patterns_ig_t_or_moves": {
+    "interpreter_stdout": "4\n3\n0\n"
+  },
+  "patterns_ig_t_or_moves_both": {
+    "interpreter_stdout": "52\n"
+  },
+  "patterns_ig_t_or_moves_guard": {
+    "interpreter_stdout": "7\n"
+  },
+  "patterns_ig_t_or_moves_inbody": {
+    "interpreter_stdout": "2\n"
+  },
+  "patterns_ig_t_or_moves_noreturn": {
+    "interpreter_stdout": "2\n"
+  },
+  "patterns_ig_t_or_moves_second": {
+    "interpreter_stdout": "6\n3\n0\n"
+  },
+  "patterns_ig_t_or_unused_binding": {
+    "interpreter_stdout": "4\n3\n0\n"
+  },
+  "patterns_ig_t_never_arm": {
+    "interpreter_stdout": "10\n"
+  },
+  "patterns_ig_t_never_first_arm": {
+    "interpreter_stdout": "10\n"
+  },
+  "patterns_ig_t_never_named": {
+    "interpreter_stdout": "1\n"
+  },
+  "patterns_ig_t_never_named_arm": {
+    "interpreter_stdout": "3\n"
+  },
+  "patterns_ig_t_never_arg_moved": {
+    "interpreter_stdout": "3\n"
+  },
+  "patterns_ig_t_never_mut_param_viewed": {
+    "interpreter_stdout": "abcdefghijklmnopqrstuvwxyz\n34\n"
+  },
+  "scoped_nt_c_match_user": {
+    "interpreter_stdout": "abc long enough to be on the heap\n"
+  },
+  "scoped_nt_c_match_strip": {
+    "interpreter_stdout": "bc long enough to be on the heap\n"
+  },
+  "scoped_nt_c_if_user_owner": {
+    "interpreter_stdout": "abc long enough to be on the heap\n"
+  },
+  "scoped_nt_c_if_strip_owner": {
+    "interpreter_stdout": "bc long enough to be on the heap\n"
+  },
+  "scoped_nt_c_if_strip_lit": {
+    "interpreter_stdout": "bc\n"
   }
 }

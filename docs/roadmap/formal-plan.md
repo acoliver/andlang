@@ -1215,6 +1215,95 @@ Stage 3 is not finished. The loan of a name for a scoped result can end
 later than the name does, so three legal programs are pinned as pending.
 Bound views over open argument holds are still refused.
 
+**Measured (2026-12-23, the interpreter group).** Before any code the
+prediction was five functions newly valid, at most 22 callers no longer
+open and none lost. Measured: six functions, 17 callers, none lost. The
+sixth is the library's `fs.read`, refused for the same rule as
+`interp_host.read_bytes`. Later parts had predictions of their own.
+
+| Part | Predicted valid | Measured | Predicted callers | Measured |
+|---|---:|---:|---:|---:|
+| alternatives that move, arms that never return (068b789c) | none recorded | 2 | none recorded | 2 |
+| elements of a slice a call returns (c7649410) | at most 1 | 1 | close to 0 | 0 |
+| scalar reads through a raw pointer (db48f41b) | at most 2 | 2 | at most 4 | 2 |
+| `strip_prefix` bound by a test or a name (914d9d91) | at most 1 | 1 | at most 18 | 14 |
+
+The parts add up to 18 callers because `interp.destroy_parts` counts
+twice: it became valid in the first part and stopped being open in the
+last.
+
+| Census rows | Before | After |
+|---|---:|---:|
+| closed | 3,859 | 3,878 |
+| valid under foreign premises | 318 | 334 |
+| valid with something open | 21 | 4 |
+| refused | 11 | 5 |
+
+Of the 19 rows that joined the closed total, seven existed before and
+twelve are new helpers. Of the six functions, three are closed and three
+are valid under foreign premises.
+
+The five still refused are `main`, `driver.fnv1a`,
+`driver.build_executable`, `driver.build_units` and `Lower.lifted`. The
+four rows still open wait on them.
+
+**Raw pointers are a named premise (421ad2b0).** The pilot admits a
+scalar read through a raw pointer, `add`, `offset` and `std.mem.free`. It
+does not follow what the pointer reaches. A function that uses one is
+valid under the premise `raw-pointer`: every such access is defined
+([ub.deref], [ub.bounds], [ub.free]). `oc` prints the premise, and
+`oc-census` lists it with the C symbols and leaves the function and its
+callers out of the closed total. In the compiler 18 rows carry it. The
+pilot answers true, under that premise, for programs that read freed
+memory, read through null or read past an allocation. Both checkers
+accept those programs too. Reads of other types and writes through a raw
+pointer are refused.
+
+**Found by review (152 programs, fixed in cf225aae and 0f5e5aaa).** The
+pilot answered true for a program that reads freed text:
+`if some(id(mk().as_str())) is Some(t)`, where `mk` returns a `String` and
+`id` and `some` pass a view on. The rule against borrowing a temporary
+looked only at arguments lent directly, and here the argument is the view
+a nested call returned. The hole was on main before this group, and
+binding `strip_prefix` results opened a second way to it. Both checkers
+accept the program above ([#217](https://github.com/acoliver/andlang/issues/217#issuecomment-7980720753)).
+The rule now follows such an argument to what the nested call was lent. It
+also declines two legal `match` forms, which are pinned as pending.
+
+The review also found that a function whose only use of a raw pointer is a
+place, such as a write to `*p`, was listed without the premise. Every such
+function is refused, so no verdict was wrong. The census now lists it.
+
+A second review, of the group with those fixes, ran 159 programs. It
+found no program that the group newly certifies and that uses freed, moved
+or overwritten storage, outside the raw-pointer premise. About 14 of the
+programs had errors of their own and tested nothing. None of its
+`strip_prefix` programs was certified, so that part rests on the pinned
+rows. It found three other things:
+
+- `std.ptr.read`, `std.ptr.write`, the two copies and `std.mem.realloc`
+  were listed without the premise. The pilot refuses all of them. Fixed in
+  f459e6f9.
+- The pilot answers false for a legal program in which a call that never
+  returns takes a `mut` parameter while a view of it is live on the other
+  path. The statement form was already false. It is pinned as pending.
+- The premise of a destructor does not reach the functions that run it. In
+  the programs tried, those functions were refused or open. This is not
+  fixed.
+
+It also found a `Display` implementation with the wrong signature that both
+checkers and the pilot accept and that traps when run. The cause is in the
+type checker and was there before
+([#219](https://github.com/acoliver/andlang/issues/219#issuecomment-7983585354)).
+
+**Final checks at f459e6f9.** The full verify passed with no function lost
+and no unsafe oracle. A sweep of 5,039 programs against the build the
+second review read changed no verdict and had no timeouts. The pilot
+certifies eight programs whose compiled run differs from the interpreter.
+Five rest on the raw-pointer premise and three have the wrong `Display`
+signature. The last commit was not reviewed separately. It adds names to
+the premise listing and two sets of test rows.
+
 ## Trust is temporary
 
 Tracked in [#211](https://github.com/acoliver/andlang/issues/211).

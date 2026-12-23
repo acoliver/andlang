@@ -279,6 +279,15 @@ pub fn named_grant(g: Globals, b: Body, mut cx: Cx, u: usize, h: usize) -> Resul
 pub fn lent_origins(g: Globals, b: Body, e: Id[Expr], ns: [usize], rv: Rv) -> Result[List[Access], String] {
     ref x = b.exprs.get(e)
     var from = List[Access].new()
+    if x.kind is .Intrinsic(_, _) && rv is .Call(_, out) {
+        // A built-in's stand-in has a parameter per lent argument only.
+        for k in ns {
+            match out[k] {
+                .Lend(l) => from.push(clone_access(l)),
+                _ => return Err("oc: a scoped call result of a held argument (not yet)".to_string()),
+            }
+        }
+    }
     if x.kind is .Call(f, args) && rv is .Call(_, out) {
         for k in ns {
             if k < g.sigs[f as usize].params.len() && plain(g, g.sigs[f as usize].params[k].ty) {

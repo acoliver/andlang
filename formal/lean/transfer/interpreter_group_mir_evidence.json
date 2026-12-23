@@ -1,0 +1,52 @@
+{
+  "pt_or_moved_bad": {
+    "new": true,
+    "source_sha256": "60f9be05c0f4a4488a9cf2e372cebc05ff54b2a1cff988bed05856bf066683a5",
+    "graph_sha256": "23f0ac3e34a2a8a7273af13c4a16bf7c885fe2b4b97022f1a56fe43d01f9acb0",
+    "verdict": "false",
+    "diagnostic": "ownership: rejected at PC 35 (function 3)\n",
+    "check": false,
+    "evidence": "not_replayed",
+    "location": [
+      3,
+      35
+    ],
+    "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 36);"
+  },
+  "f_or_moved_eaten_twice": {
+    "new": true,
+    "source_sha256": "499501b0800c1e7cc45067d1b6b5839c079ee62f162b8add7ef7898626c97fc5",
+    "graph_sha256": "636df8114bcf93c9e414c3981ecb956713ee2e19d59e5174454789b244f79008",
+    "verdict": "false",
+    "diagnostic": "ownership: rejected at PC 23 (function 3)\n",
+    "check": false,
+    "evidence": "not_replayed",
+    "location": [
+      3,
+      23
+    ],
+    "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (1, []))]) CallGraph.Give);"
+  },
+  "t_or_moved_once": {
+    "new": true,
+    "source_sha256": "ff0d2c2eaa9e262cb0576e319fc62d473d8be4560f3dbb866babe2dec8ac4549",
+    "graph_sha256": "63ba5ab4ae2f7d91ff61bae2995f0a91930a4b185ed29e1fc18aa8bcfd95a8f7",
+    "verdict": "true",
+    "diagnostic": "",
+    "check": true,
+    "evidence": "not_replayed",
+    "location": null,
+    "operation": null
+  },
+  "t_or_moved_reset": {
+    "new": true,
+    "source_sha256": "3d67c3cf8cbe0b199a130ebd916cf8e50379e9983e2f4af172202361d7c12731",
+    "graph_sha256": "ab64623ff35933bd0217895a376540ba2628a8d32889917e550bb7688e8fd709",
+    "verdict": "true",
+    "diagnostic": "",
+    "check": true,
+    "evidence": "not_replayed",
+    "location": null,
+    "operation": null
+  }
+}
