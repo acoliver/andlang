@@ -23,7 +23,7 @@ import self.ir.{Expr, ExprKind, Pat, Place, Arm}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns}
+import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Origins}
 import self.og_values.{default_value}
 import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path, field_path, index_path}
 import self.og_views_ok.{origin_indices, valid_originb}
@@ -31,6 +31,7 @@ import self.og_facts.{clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
 import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, open_scope, close_scope}
 import self.oc_call.{call_of}
+import self.oc_args.{arguments, Consumer}
 import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto, copy_slot}
@@ -40,11 +41,13 @@ import self.oc_hand.{returns_scoped, handing}
 import self.oc_named.{lent_origins, named_hold, named_scrutinee}
 
 /// Whether `s` is a call of a function of the graph, or of a trusted
-/// library function, that returns a scoped value.
+/// library function, that returns a scoped value, or is the built-in
+/// `strip_prefix`.
 pub fn scoped_scrutinee(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr]) -> bool {
     ref x = b.exprs.get(s)
     match x.kind {
         .Call(f, _) => (cx.index[f as usize] is Some(_) || cx.trusted[f as usize]) && scoped_kind(g, src, x.ty) && returns_scoped(g, src, f as usize),
+        .Intrinsic(name, _) => name == "StripPrefix",
         _ => false,
     }
 }
@@ -88,6 +91,15 @@ pub fn scoped_call(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -
     ref x = b.exprs.get(s)
     const (callee, rv) = match x.kind {
         .Call(f, args) => (f, call_of(g, src, b, mut cx, s, f, args)?),
+        // Its stand-in keeps every text it is lent borrowed, as the source
+        // checker does; static text is not lent and needs no loan.
+        .Intrinsic("StripPrefix", args) => {
+            const (out, ps) = arguments(g, src, b, mut cx, args, false, Consumer.Builtin)?
+            const d = Descriptor { params: ps, returns: Returns.Scoped(scoped_shape(g, src, x.ty)?, Origins.Default(false)), locals: List.new() }
+            const (origin, from) = result_origins(d)?
+            const k = stand(mut cx, take d)
+            return Ok((Rv.Call(Callee.Stand(k), out), origin, from))
+        },
         _ => return Err("oc: a scoped value from this kind of expression (not yet)".to_string()),
     }
     const (origin, from) = match rv {
