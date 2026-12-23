@@ -1,13 +1,16 @@
 # `<>` for generics: prototype result (#6)
 
-Status: **approved as D026** on 2026-12-06; the language on main has not
-changed yet (spec text first, the corpus rewrite after v0.2 gate 7). Andrew agreed on
-[#6](https://github.com/acoliver/andlang/issues/6) to move generic
-arguments from `[]` (D005) to `<>`, without a turbofish and without
-type-dependent ambiguity, provided a parser prototype, a corpus run and an
-evaluation show no material problem. This file records the prototype and
-its corpus result, and then the LLM A/B. The prototype is on the
-`proto/angle-brackets` branch (30b5e6ea), not on main.
+**Approved as D026** on 2026-12-06 in [#6](https://github.com/acoliver/andlang/issues/6).
+The self-hosted compiler accepts `--language-version=v0.2` for `<>` generics.
+It defaults to v0.1 square brackets while stage0 still reads the compiler.
+Use [`fmt --to-angle`](angle-package-preview.md) to preview conversion.
+The [rehearsal](angle-migration-rehearsal.md) covers the compiler and its
+loaded standard library sources. The corpus rewrite waits for
+[v0.2 gate 7](../roadmap/v0.2-plan.md).
+
+The original prototype at `30b5e6ea` on `proto/angle-brackets` tested
+parsing without a turbofish or type-dependent ambiguity. The following
+sections record that experiment, the corpus run and the LLM comparison.
 
 ## The rule
 

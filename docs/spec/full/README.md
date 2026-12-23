@@ -8,6 +8,13 @@ The subset implemented for v0.1 (self-hosting) is the **core profile**,
 specified in [`../core/README.md`](../core/README.md). Every core-profile rule
 is also a rule of the full language; the core profile only removes features.
 
+A formal definition is required for every shipped feature. The
+[proof coverage plan](../../roadmap/formal-plan.md) separately tracks
+which properties a verifier can establish. Start with
+[Verifying your programs](../../verification.md) for a working example.
+Chapter 19 describes the guarantees programmers can express. Chapter 20
+connects those guarantees to the meaning and compilation of the program.
+
 ## Chapters
 
 | # | Chapter | Labels |
@@ -30,7 +37,7 @@ is also a rule of the full language; the core profile only removes features.
 | 16 | [Standard library surface](16-stdlib.md) | `std.*` |
 | 17 | [SIMD](17-simd.md) | `simd.*` |
 | 18 | [GPU and hardware access](18-gpu-hardware.md) | `hw.*` |
-| 19 | [Contracts](19-contracts.md) | `contract.*` |
+| 19 | [Contracts and program verification](19-contracts.md) | `contract.*` |
 | 20 | [Semantics and verification of the language](20-semantics.md) | `sem.*` |
 | A | [Undefined behavior](A-undefined-behavior.md) | `ub.*` |
 

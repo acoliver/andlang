@@ -10,6 +10,15 @@ adopts, with the amendments in section 2, the designs merged from #36:
 [protocols and refinement](../design/protocols.md) and their
 [research corpus](../design/contract-research.md).
 
+**Current v0.2 status.** [Run contracts on your own code](../verification.md)
+and check whether a particular call admits an unintended result.
+The [ownership model](../../formal/README.md) passed gate 1. The
+[replacement checker](../design/ownership-migration.md) is still being
+integrated under gate 3. The [lexer pilot](../../formal/pilot/Report.md)
+met gate 4 for three functions under its published assumptions.
+General static verification of application code remains planned.
+The [standard library proof requirement](#standard-library-proofs-before-10)
+covers all of `std` and must be met before 1.0.
 
 **Proposal [#170](https://github.com/acoliver/andlang/issues/170).**
 The [Albite comparison and milestone deltas](../design/albite.md) keep
@@ -242,9 +251,12 @@ What this does to the release gates:
 
 - **0.9** ships `verify` with rows 1 to 6, 9, 13 and 14 stable in the
   sequential profile, and publishes this matrix with a status per row.
-- **1.0** keeps D023's composed `E+S+V+L` gate and adds: `A` and `R`
-  reported for the reference artifact, and every row of this matrix
-  either stable or listed as open with its reason.
+- **Before 1.0**, complete the [proofs of all of `std`](#standard-library-proofs-before-10)
+  and prove or validate the compiler phases in the [trust table](#trust-is-temporary).
+- **1.0** requires D023's composed `E+S+V+L` argument, reports `A` and `R`
+  for the reference artifact, and publishes the status of every row in
+  this matrix. A general verification capability can remain open with a
+  reason. An open obligation for a shipped library operation blocks 1.0.
 - **Not credible for 1.0 as a composed claim, and said so now:**
   logical race freedom, linearizability, liveness under fairness, and
   probabilistic or relational security statements (parts of rows 7, 8
@@ -292,9 +304,10 @@ v0.2's definition and gate list stand. Four things change inside them:
    a fixture that calls a foreign function is either run through the
    runtime or refused for a named missing model (see the current counts
    above), and the interpreter is usable as the witness checker of 2.3.
-4. **Gate 1's remaining model work is tracked as its own item:** index
-   paths, early exits, `defer`, closures, drop order and panics. The
-   checker still waits for it.
+4. **Gate 1 closed on 2026-12-13.** `validated10_certified` proves that
+   validation implies certification for the supplied graph. Gate 3
+   still requires the compiler to lower source faithfully and enforce
+   the rules on real programs. See the [gate definitions](v0.2-plan.md).
 
 Not added to v0.2: `verify`, protocols, duties, the claim set. They
 depend on formats v0.3 freezes.
@@ -306,8 +319,8 @@ depend on formats v0.3 freezes.
 | Work | Owner |
 |---|---|
 | Interpreter: host bindings for the runtime primitives, then declared models; remaining refusals | compiler lead |
-| Lexer contracts and the pilot of gate 4 | compiler lead |
-| Rocq model: link destruction facts across calls; resume a borrowed parent after last use; justify source lowering and validate checker evidence | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
+| Maintain the gate 4 lexer contracts and replay the pilot when Core changes | compiler lead |
+| Extend source correspondence and validate the evidence emitted by the checker | formal track ([#38](https://github.com/acoliver/andlang/issues/38)) |
 | Outcome, identity and claim-set records for the v0.3 `.andi` design | compiler lead, reviewed with the build agent |
 | Verification as separate driver actions; the claim-set diff and its policy | build agent, in andlang-build ([#37](https://github.com/acoliver/andlang/issues/37)) |
 
@@ -364,15 +377,81 @@ not parse; `ghost` and `proof` are reserved without a design. The order
 is loop clauses first, since they close the source gap the pilot reports
 for `bytes_at`, then bounded `forall`, then a design for `ghost`.
 
-A verified standard library
-([#103](https://github.com/acoliver/andlang/issues/103)) starts with one
-measured unit, the slice and byte operations the lexer pilot calls. A
-verifier performance gate
-([#104](https://github.com/acoliver/andlang/issues/104)) is set when the
-first search-based discharge exists; until then replay time is published
-per release. The comparison with Dafny and SPARK artifacts
+The [standard library plan](#standard-library-proofs-before-10) starts
+with the slice and byte operations the lexer pilot calls. Set the
+[verifier performance gate](https://github.com/acoliver/andlang/issues/104)
+once proof search can discharge a goal. Until then, publish replay
+time per release. The comparison with Dafny and SPARK artifacts
 ([#105](https://github.com/acoliver/andlang/issues/105)) begins as ten
 hand-translated fixtures with a row per obligation.
+
+## Standard library proofs before 1.0
+
+**Andlang cannot release 1.0 until the entire shipped standard library
+has machine-checked proofs.** Application authors must be able to rely
+on a library contract without taking its implementation on trust.
+This is a separate requirement from D023's source-to-LLVM proof for
+the approved program profile.
+
+### Delivery and evidence
+
+| Deadline | Required evidence |
+|---|---|
+| First unit | Prove the slice and byte operations the lexer uses. Measure proof production, review and replay as described in [#103](https://github.com/acoliver/andlang/issues/103). |
+| Before 0.9 | Check ownership for every `std` body. Replace temporary stand-ins with summaries backed by validated evidence for the actual definitions. |
+| By 0.9 | Prove the contracts of the library modules used by the reference programs, including their transitive dependencies. Run `--check-ub` and bounded model checking across all `std` packages. Publish the remaining coverage gaps. |
+| Before 1.0 | Independently replay the proofs for every shipped module and implementation. Leave no unresolved library obligation. |
+
+Rocq is the proof system for [#211](https://github.com/acoliver/andlang/issues/211).
+The [Lean pilot](https://github.com/acoliver/andlang/pull/231#issuecomment-7721475260)
+is a research comparison. A solver can suggest evidence. The Rocq kernel
+must check the proof against the actual goal.
+
+### What must be proved
+
+Use the three judgments in section 2.1. State the required behavior
+independently of the code. Show that each public contract admits the
+required inputs, rules out forbidden outcomes and, together with other
+contracts, implies the relevant requirements. Prove the actual bodies
+meet those contracts, including their safety obligations.
+
+For example, a successful `List.push` must preserve every earlier element
+in order and append the supplied value exactly once. A length increase
+alone would also allow the implementation to overwrite the first element.
+The proof must cover growth and reuse of capacity, ownership of the
+elements, and the specified behavior if allocation fails.
+
+Include private helpers, generated implementations, generic code,
+target-specific paths and `unsafe` internals. A proof for a helper may
+be part of its caller's proof. A generic proof may cover many instances
+if its hypotheses hold for each one. Account for all permitted exits,
+including errors, panics, cleanup and any promised progress. Prove that
+safe interfaces preserve their representation and ownership invariants.
+This includes proving that `unsafe` types are safely encapsulated as the
+Rocq model expands to origins, closures and threads.
+
+When a library operation calls a host service, state the service contract
+explicitly. Prove that the wrapper meets its obligations for every
+response the contract permits, including failures. List the real
+provider's remaining assumptions separately under section 2.5. A model
+of the operating system cannot discharge a missing proof of library code.
+
+### Release check
+
+1. Enumerate the shipped library from the release sources and supported
+   configurations. Match every implementation to its requirements,
+   contracts, dependencies and proof evidence. Include code the reference
+   programs never call.
+2. Compare the claims and premises with the protected baseline in section
+   2.6. Review any weakening, removed requirement or new assumption.
+3. Replay from clean inputs against that exact revision. Publish coverage
+   and outstanding assumptions by module. Check that omitting a body,
+   changing a dependency or substituting a stale proof fails the check.
+
+Any missing, admitted, stale or unresolved library proof blocks 1.0.
+A conditional result relying on an unproved `std` function is still open,
+even if an application would allow that premise in its own CI. Tests,
+runtime checks and solver verdicts alone provide no proof credit.
 
 ## Gate 3: scoped values after the stop rule (2026-12-19)
 
@@ -1088,7 +1167,7 @@ premises. No report presents an unretired row as proved.
 | Views returned by trusted `std` functions, shared (`Arena.get`, `List.get`) or `mut` (`Arena.get_mut`), lie in the arguments their signatures name and a `mut` one aliases nothing else live (`oc_elem.library_view`, `oc_leaf.forwarded`). This includes the items of the prelude iterators (`ArenaIter`, `MapIter`, `Keys`, `Values`). Under the first row and the scoped-results row, those items lie in the shared source of their `iter`, `keys` or `values`. `oc_proto` therefore reads them as views of that source without emitting the iterator, and only when both functions are `og_trust` stand-ins. | The same: the candidate decides the `std` body, whose own table then shows where its view comes from | before 0.9 |
 | Consuming iteration over a trusted prelude collection (`for x in take xs`, `ListIntoIter`; d697a4a8, `oc_each.owned_elements`). The source moves into a hidden holder, so it counts as moved and any live borrow of it conflicts. Each turn a stand-in hands out a fresh owned item of the binding's shape, which aliases nothing live, and the holder's remaining elements are dropped by the trusted destructor at scope end. This extends the prelude-iterator premise of the row above from shared to consuming iteration. | The same: the candidate decides the `std` `into_iter`/`next` bodies and their destructor | before 0.9 |
 | Scoped results (`GraphHandoff`): a scoped value's views come from the callee's declared origins, and the caller reads them only through the binding's grant | Per-function translation validation of the ownership lowering (row below) shows both on the emitted graphs | before 1.0 |
-| `std` contracts beyond ownership signatures | Verified `std` ([#103](https://github.com/acoliver/andlang/issues/103)): the slice and byte unit, then the modules the 0.9 corpus calls (section 6), then all of `std` | corpus at 0.9, all before 1.0 |
+| `std` contracts beyond ownership signatures | [Standard library proofs](#standard-library-proofs-before-10) covering implementation, adequacy and requirements | Reference modules by 0.9, all of `std` before 1.0 |
 | The ownership lowering (source to `CallGraph`) | Per-function translation validation or a proved lowering from the typed IR, so ownership is "checker proved", not "checker tested" | before 1.0 |
 | The rest of the compiler: elaboration, move and initialisation checks, code generation | Proved or translation-validated against the Core semantics, phase by phase | before 1.0 |
 | Runtime host bindings (`and_rt_*`) | The trusted base of 2.5, with declared models where results depend on them | named premise at 0.9, minimised before 1.0 |

@@ -17,13 +17,20 @@ they are designed as carefully as the language.
 | `andlang ir FILE` | Print the typed IR the checker produces, before ownership analysis (for comparing checkers) | v0.1 |
 | `andlang types FILE` | Print the struct and enum tables as the checker resolves them, before impls and signatures (the first slice of the checker comparison) | v0.1 |
 | `andlang decls FILE` | Print the IR of the declarations only: type tables and function signatures, without bodies (the second slice of the checker comparison) | v0.1 |
-| `andlang fmt [--check] FILE...` | Canonical formatter, no options; `--check` lists the files that would change (status 1). In the self-hosted compiler only | v0.2 |
+| `andlang fmt [--check] FILE...` | Apply the canonical style or report which files would change | v0.2 |
+| `andlang fmt --to-angle` | Preview [v0.2 generics](angle-package-preview.md) on files or package sources | v0.2 |
+| `andlang interp FILE` | Execute Core, run contracts and [observe calls](observed-calls.md) | v0.2 |
+| `andlang test --interp FILE` | Run tests with the interpreter | v0.2 |
+| `andlang facts FILE` | Report [declarations and types](#checked-program-facts) | v0.2 |
+| `andlang verify` | [Planned static verification](../roadmap/formal-plan.md) of user programs | v0.5 safety preview, v0.7 stable subset |
 | `andlang emit-c --units FILE -o DIR` | Write the C as `build` compiles it, and how it compiles and links it, for another build driver. `DIR` holds `version` (`1`), `common.h`, the units listed in link order in `units`, `cflags` (the C compiler arguments for this profile and contract level, before `-c UNIT -o OBJECT`), `ldflags` (the arguments after the objects: `-l` for each `@link` library, then `-lm`) and `libraries`, one entry per line. A program built as one unit has an empty `common.h` and one unit, which is the C `emit-c` prints. `DIR` must not exist or must be empty; it is written as a new directory and renamed into place. With `--test` the units are the program `andlang test` builds, which lists its `@test` functions when run without arguments and runs one when given its name. In the self-hosted compiler only ([#29](https://github.com/acoliver/andlang/issues/29)) | v0.2 |
 | `andlang doc` | Generate docs from `///` comments | after v0.1 |
-| `andlang explain E0412` | Long-form explanation of an error code | v0.09 |
+| `andlang explain E0412` | Long-form explanation of an error code in stage0 | v0.09 |
 | `andlang explain --costs FILE` | Show allocations, refcount operations, copies and dynamic dispatch per function | after v0.1 |
-| `andlang lsp` | Language server | after v0.1 |
-| `andlang mcp` | MCP server: check, build, test, explain, docs lookup | after v0.1 |
+| `andlang mcp` | Proposed MCP server for compiler commands and documentation | after the v0.2 gates |
+
+The compiler supplies [editor data](#editor-support). An LSP server
+can consume it separately.
 
 ## Diagnostics
 
@@ -291,10 +298,10 @@ are unchanged.
 
 ## The formatter (`andlang fmt`)
 
-`andlang fmt` rewrites files into the canonical style. There are no options:
-one style keeps diffs small and gives models one form to learn. The design
-follows `gofmt` rather than `rustfmt`: it keeps the author's line breaks and
-fixes everything else.
+`andlang fmt` uses one fixed style and preserves the author's line breaks.
+`--check` reports needed edits. `--language-version=v0.2` selects angle
+generics. The [conversion preview](angle-package-preview.md) writes to
+stdout and leaves source files unchanged.
 
 **Why keep line breaks.** In Andlang a line break can end a statement
 ([lex.semi]), so line breaks are syntax, not layout. A formatter that

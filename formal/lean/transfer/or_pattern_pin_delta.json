@@ -1,0 +1,14 @@
+{
+  "upstream": "7454445e3151b590c0cdc0de87cd08564b36e027",
+  "previous": "f8b443303f5dbf1224b9d630d92b7d602f1391a7",
+  "count": 1628,
+  "pin_counts": {
+    "ok": 1230,
+    "pending": 380,
+    "improved": 18
+  },
+  "new_count": 0,
+  "changed_count": 0,
+  "named_count": 1005,
+  "evidence": []
+}

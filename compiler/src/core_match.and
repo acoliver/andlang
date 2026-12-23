@@ -17,7 +17,7 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.core_place.{place_in, Located}
-import self.value.{Wide}
+import self.value.{Wide, wide}
 import self.ir_types.{variant_field}
 
 impl Lower {
@@ -38,7 +38,10 @@ impl Lower {
         for a in arms {
             const fail = self.fb.new_block()
             const depth = self.push_scope()
+            self.chosen = List.new()
             self.pat(g, src, b, s.v, st, a.pat, s.place, fail, span)?
+            // Before the guard, which may match patterns of its own.
+            const chosen = std.mem.replace(mut self.chosen, List.new())
             if a.guard is Some(c) {
                 const ok = self.fb.new_block()
                 if self.condition(g, src, b, c)? is Some(x) {
@@ -46,8 +49,9 @@ impl Lower {
                 }
                 self.fb.start(ok)
             }
-            const binds = if owns { self.owned_binds(g, b, a.pat) } else { List.new() }
-            self.bound(g, b, binds[..], clone_owner(s.owner), span)
+            if owns {
+                self.bound(g, b, a.pat, chosen[..], clone_owner(s.owner), span)
+            }
             if self.arm_body(g, src, b, a.body, result, depth, end, span)? {
                 reaches = true
             }
@@ -102,8 +106,12 @@ impl Lower {
         const binds = if moves || place_in(b, scrut) is None { self.owned_binds(g, b, p) } else { List.new() }
         const result = self.fb.slot()
         const (fail, end) = (self.fb.new_block(), self.fb.new_block())
+        self.chosen = List.new()
         self.pat(g, src, b, s.v, b.exprs.get(scrut).ty, p, s.place, fail, span)?
-        self.bound(g, b, binds[..], clone_owner(s.owner), span)
+        const chosen = std.mem.replace(mut self.chosen, List.new())
+        if !binds.is_empty() {
+            self.bound(g, b, p, chosen[..], clone_owner(s.owner), span)
+        }
         self.store(result, self.lit(Lit.Bool(true), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(fail)
@@ -207,9 +215,16 @@ impl Lower {
             },
             .Or(alts) => {
                 const ok = self.fb.new_block()
+                const which = if self.owned_binds(g, b, p).is_empty() { None } else { Some(self.fb.slot()) }
+                if which is Some(slot) {
+                    self.chosen.push(slot)
+                }
                 for (k, q) in alts.enumerate() {
                     const next = if k + 1 == alts.len() { fail } else { self.fb.new_block() }
                     self.pat(g, src, b, v, t, q, at, next, span)?
+                    if which is Some(slot) {
+                        self.store(slot, self.lit(Lit.Int(wide(false, k as! u64), IntTy.Usize), span), span, Rule.Pattern)
+                    }
                     self.end(CoreTerm.Goto(ok), span, Rule.Pattern)
                     if k + 1 < alts.len() {
                         self.fb.start(next)
@@ -240,7 +255,11 @@ impl Lower {
         const x = self.compute(Prim.Raw("PtrRead"), [here0][..], span, Rule.Pattern)
         var steps = List[Step].new()
         steps.push(Step.Deref)
-        self.pat(g, src, b, x, t, p, Some((held, take steps)), fail, span)
+        // Bindings past a reference borrow, so `bound` does not look here.
+        const depth = self.chosen.len()
+        self.pat(g, src, b, x, t, p, Some((held, take steps)), fail, span)?
+        self.chosen.truncate(depth)
+        Ok(())
     }
 
     /// Tests that `v` is of variant `vi`, then its fields against their

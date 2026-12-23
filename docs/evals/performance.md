@@ -113,7 +113,8 @@ Targeted tests for costs specific to Andlang's design decisions:
 |---|---|---|
 | v0.03–v0.09 | stage0 C output | recorded only |
 | v0.1 | self-hosted, C output at `-O2` | ≤ 1.5×, no benchmark > 3× |
-| v0.3 | LLVM | ≤ 1.25×, no benchmark > 2× |
+| v0.3 | C output per module | Track the [build model](../design/build-architecture.md#10-milestones-and-unresolved-risks) against the C baseline |
+| v0.4 | Direct LLVM | ≤ 1.25×, no benchmark > 2× |
 | v0.5 | LLVM + SIMD | group E ≤ 1.1× Rust |
 | 0.9 (first public release) | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× (groups A–F) |
 

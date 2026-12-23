@@ -108,8 +108,7 @@ impl<'a> FnEmitter<'a> {
         match &place {
             Some(p) => self.moved_parts(p, &binds),
             None => {
-                let paths = binds.iter().map(|(_, p)| p.clone()).collect();
-                self.register_temp(TempDrop { val, ty, except: Except::Static(paths) });
+                self.register_temp(TempDrop { val, ty, except: Except::Static(except_rules(&binds)) });
             }
         }
         Val::Unit
@@ -216,6 +215,7 @@ impl<'a> FnEmitter<'a> {
             },
             alias_binds: false,
             aliases: HashMap::new(),
+            origins: HashMap::new(),
         };
         child.closure_prelude(params, body, locals);
         let depth = child.push_scope();

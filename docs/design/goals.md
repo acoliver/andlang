@@ -6,14 +6,43 @@ questions in [`decision-checklist.md`](decision-checklist.md).
 
 ## The one-sentence pitch
 
-Rust-class runtime performance and memory safety, with C/Go-class build
-times, no garbage collector, and syntax that humans and LLMs read and write
-reliably, usable from inside existing ecosystems on day one.
+Andlang aims to let developers write and formally verify systems software
+with Rust-class performance and memory safety, C/Go-class build times,
+no garbage collector and syntax that humans and coding agents can read
+and write reliably.
+
+## Formal semantics and program verification
+
+Formal verification is a core design goal across the language, compiler
+and tools. It applies to the programs developers write. It also shapes
+how we build Andlang itself.
+
+- **Define every shipped feature.** Give it a versioned formal meaning
+  independent of the compiler implementation. Publish which properties
+  have machine-checked proofs, for which programs and under which assumptions.
+- **Let developers prove application behavior.** Check an implementation
+  against its contract, check the contract for missed cases and unwanted
+  outcomes, and check the combined contracts against independently stated
+  requirements. Keep the requirements reviewable when a person or an
+  agent changes the implementation.
+- **Use the same rules ourselves.** Apply the same semantics and evidence
+  standards to the self-hosted compiler, verifier and standard library.
+  Check how source guarantees carry through compilation. Require
+  [machine-checked proofs for the entire standard library](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+  before 1.0.
+- **Keep verification practical.** Make proof work incremental and
+  separately requested. A project can require proofs for release while
+  keeping ordinary builds independent of solvers.
+
+See [an application example](../verification.md), the
+[decisions](decisions.md) D023 and D028 and the
+[coverage plan](../roadmap/formal-plan.md).
 
 ## Primary goals
 
-Goals are listed in priority order. When two goals conflict, the higher one
-wins unless the decision record says otherwise.
+The numbered goals below are in priority order. When two conflict, the
+higher one wins unless the decision record says otherwise. The formal
+semantics and evidence requirements above apply across these goals.
 
 ### G1. Memory safety without a garbage collector
 
@@ -31,7 +60,8 @@ wins unless the decision record says otherwise.
   packing).
 - No hidden costs: no implicit allocation, no implicit reference counting,
   no implicit copies of non-`copy` types, no hidden dynamic dispatch.
-- No stack unwinding. Panics abort. Errors are values.
+- Errors are values. Panics abort by default. Keep [host containment](../spec/full/10-errors.md#104-panics-in-libraries-errlib-full)
+  opt-in at explicit boundaries.
 - Release builds specialize where measurements justify the cost (D022).
   Track actual cross-module body imports.
 - Target for the first public release (0.9): geometric mean within 5% of idiomatic Rust on the
@@ -55,8 +85,8 @@ wins unless the decision record says otherwise.
 
 - Syntax borrows from Rust, Swift, Go and TypeScript, so models trained on
   those languages carry their habits over.
-- Generics use `[T]`. There is no turbofish (`::<>`), no lifetime tick
-  syntax, and no context-dependent parsing.
+- Generics use `[T]` in v0.1. The [v0.2 migration](angle-package-preview.md)
+  adopts `<T>` (D026) without a turbofish or lifetime tick syntax.
 - Everything a function needs to be understood is in its signature: no
   global type inference, no overloading, no implicit conversions.
 - One canonical formatter. One obvious way to do common things.
@@ -81,18 +111,20 @@ wins unless the decision record says otherwise.
 
 ### G5b. Correctness you can check
 
-- Contracts are part of the language; every `unsafe fn` states its safety
-  condition (D017).
-- The meaning of programs is defined by an executable reference
-  interpreter, and the ownership rules are proved sound in Rocq before they
-  are enforced.
-- Users can check contracts at run time, by model checking and by fuzzing;
-  static proofs are optional.
+- Give callers the preconditions, outcomes, effects and resource duties
+  they need at package boundaries, including the assumptions made about
+  foreign code. Mark safety obligations on unsafe interfaces.
+- Distinguish a verified guarantee from a test, an assumption or an open
+  obligation. Keep runtime contract settings independent of proof policy.
+- Use the [reference interpreter](executable-core.md) to reproduce
+  counterexamples and check compiled behavior against the language rules.
 
 ### G6. Self-hosting
 
-- The Andlang compiler is written in Andlang. That is the v0.1 milestone and
-  the first serious test of the language.
+- The [v0.1 compiler](../evals/results/v0.1.md) builds itself. The
+  [lexer pilot](../../formal/pilot/Report.md) exercises verification on
+  compiler code. Self-hosting tests reproducibility. Proofs establish
+  specific properties under stated assumptions.
 
 ## Non-goals
 
@@ -100,7 +132,7 @@ These are deliberately out of scope. Proposals that need them are rejected
 unless the goals above change.
 
 - **A tracing garbage collector**, optional or otherwise.
-- **Exceptions and stack unwinding.**
+- **General exception handling or implicit unwinding.**
 - **Function overloading and implicit conversions.**
 - **Token-level macros or user-compiled procedural macros.** Compile-time
   evaluation (`comptime`) covers the use cases.
@@ -108,7 +140,7 @@ unless the goals above change.
 - **Global (whole-program) type inference.**
 - **A stable ABI by default.** The default ABI stays free to change. Stable
   ABIs are explicit opt-ins (`extern "C"`, and `@stable` from v0.8).
-  Same-compiler shared libraries exist from v0.4 (D013).
+  Same-compiler shared libraries are planned for v0.3 (D013, D022).
 - **C++ import before demand is proven.** C shims cover C++ until then.
 - **Its own package registry before an ecosystem exists.** Git URL plus
   content hash is enough at first.
@@ -117,8 +149,9 @@ unless the goals above change.
 
 1. **Explicit beats implicit.** Writing code costs an LLM nothing; reading
    hidden behavior costs everyone.
-2. **Interfaces are stable, bodies are free.** Nothing about a function body
-   leaks into its callers' compilation.
+2. **Track interface dependencies.** A private body edit leaves callers
+   alone unless they used the body or a fact that changed. Track code
+   and proof dependencies separately.
 3. **Local reasoning.** A function can be type-checked, borrow-checked and
    understood from its own body plus the signatures it uses.
 4. **Pay only for what you use, and see what you pay.**

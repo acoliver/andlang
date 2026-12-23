@@ -26,7 +26,9 @@ feature. A failed prototype does not delay ownership soundness.
 | v0.7 | Review restricted predicates with #170 and outcome-sensitive facts with D028. Keep proof search optional. |
 | v0.8–0.9 | Validate cross-package claims, foreign reentry, non-exhaustive enums, same-layout generic sharing and private edit cost before promotion. |
 
-## v0.2: safety complete and tooling basics
+<a id="v02-safety-complete-and-tooling-basics"></a>
+
+## v0.2: ownership enforcement and tooling
 
 The detailed plan, with acceptance evidence and the decisions that come
 first, is [`v0.2-plan.md`](v0.2-plan.md) (approved 2026-12-06).
@@ -37,28 +39,26 @@ The [Albite comparison and milestone deltas](../design/albite.md) keep
 approved gates and ordering intact. Earlier constant evaluation and
 const parameters are experiments pending cost measurements.
 
-The formal work of every milestone below, and what each owes to the
-requirements of [#11](https://github.com/acoliver/andlang/issues/11), is
-in [`formal-plan.md`](formal-plan.md) (D028). Where the two disagree on a
-formal deliverable, that plan and D023's ledger are current.
+The [application verification plan](formal-plan.md) and
+[theorem ledger](../design/formal-verification.md) define the evidence
+required at each milestone. [Run an example](../verification.md) to see
+what application developers can do today.
 
-- Law of exclusivity checker ([own.excl]); fix violations in the compiler
-  and std.
-- `andlang fmt` (canonical, no options).
-- LSP basics: diagnostics, go to definition, hover types; tree-sitter
-  grammar.
-- `llms.txt`, curated example corpus, MCP server (check, build, test,
-  explain).
-- Retire stage0 from the default build (kept for bootstrapping from source).
-- **Formal core** (D017 tiers 0 and 4a):
-  - core-language chapter and desugaring rules ([sem.core]);
-  - reference interpreter `andlang interp`, used for `comptime`, as the
-    semantics oracle and with `--check-ub` ([sem.interp]);
-  - differential testing: every run test compiled and interpreted, results
-    must match ([sem.diff]);
-  - Rocq model of the ownership core in `formal/` with a mechanized
-    type-safety proof ([sem.model]). **The exclusivity checker is
-    implemented only after the model's rules are stated and proved.**
+- **Ownership.** The Rocq model gate is closed ([sem.model]). Integrate
+  the replacement checker, reject the required conflicts and check the
+  compiler and standard library under the same rules ([own.excl]).
+- **Execution.** Use Core ([sem.core]) and `andlang interp` ([sem.interp])
+  to compare native and interpreted behavior ([sem.diff]). Run external
+  operations through bindings or declared models, or refuse them by name.
+- **Proof pilot.** The [lexer report](../../formal/pilot/Report.md) records
+  conditional proofs on exported Core and the remaining assumptions.
+  The interpreter can exhibit a weak postcondition on a real call.
+- **Tools and bootstrap.** The self-hosted compiler provides
+  [JSON diagnostics, definition spans and type queries](../design/tooling.md).
+  Finish the agreed language changes and formatter migration, check
+  grammar coverage and make the C seed the default bootstrap.
+  Keep Rust as an alternate path.
+  An LSP server, MCP server and example corpus are outside these gates.
 
 **Proposed array work.** Review the sibling grant representation under the
 [v0.2 plan](v0.2-plan.md). Preserve whole-collection conflicts for
@@ -73,6 +73,9 @@ Decision D022, [`../design/build-architecture.md`](../design/build-architecture.
 - Package interfaces (`.andi`) with separately hashed semantic, ABI,
   body and contract projections; per-function checking and recorded
   dependencies, so a private body edit rebuilds no downstream package.
+- Record proof dependencies, compare protected claims with their approved
+  baseline and demonstrate that a caller can reuse a proof when a replacement
+  provider satisfies the same contract. Keep search and replay separate.
 - Per-module objects (still through C), per-layout generic compilation in
   dev builds, and generic instances built once per matching inputs.
 - A build driver with a bounded, content-addressed store shared by all
@@ -104,8 +107,9 @@ replay and lowering checks. Test stale child rejection and parent reuse.
 - LLVM IR generated directly through the LLVM C API (D022), emitting
   native objects: cheap code generation for dev and CI builds, the
   optimizing pipeline for `--release`. C output is no longer on the
-  normal build path; it stays for bootstrap, unusual targets and the
-  certified pipeline.
+  normal build path. Retain C for bootstrap and unusual targets.
+- Check source elaboration and the lowering of a small set of integer,
+  branch, trap and call operations to the pinned LLVM IR.
 - DWARF/CodeView debug info, frame pointers, lldb/gdb pretty-printers;
   opt-in panic containment lowered through LLVM's exception handling.
 - Target: geomean ≤ 1.25× Rust on performance groups A+B.
@@ -131,6 +135,10 @@ A missing optimization must preserve semantics.
 - **SIMD** ([`../spec/full/17-simd.md`](../spec/full/17-simd.md)): `Simd`,
   `Mask`, `@target_feature`, `@multiversion`, `std.arch`, aligned
   allocation; SIMD benchmark group.
+- Preview `verify --aorte` for the absence of runtime errors in the
+  supported subset. Check direct calls and annotated loops, including
+  array bounds and arithmetic. Measure incremental verification after
+  an edit. Report bounded checks and fuzzing separately.
 - **Contract checking tools** (D017 tier 2): `andlang verify --bmc` (CBMC
   on the generated C, checking contracts and undefined behavior up to loop
   bounds) and `andlang fuzz` (inputs generated from `requires`, checked
@@ -155,8 +163,10 @@ rebinding. Retain checks on paths lacking evidence. Fuzz bad shapes too.
   runtime package and reference bindings for wgpu-native, Vulkan and
   Metal; hot reload through tier-1 shared libraries.
 - Graphics benchmark group and a demo renderer.
-- Rocq model extended to the full core language (drops, enums, `match`, raw
-  pointers, explicit checks) ([sem.certified]).
+- Prove functional postconditions, invariants and termination measures
+  in the supported sequential subset. Check erasure of proof-only code.
+  Extend the ownership argument to the agreed Core constructs. Thread
+  support alone provides no proof of concurrent protocols.
 
 **Proposed array work.** Experiment with scoped parallel map, ordered output,
 OR reduction and inclusive scan under [conc.array_ops]. Compare with
@@ -167,6 +177,10 @@ writes and missing Send or Sync. Report concurrency claims separately.
 
 > **Proposed for 0.9** · [Sparquic #151](sparquic-tls.md). Exercise checked authentication policy across an Andlang TLS stack and its clients.
 
+- Stabilize `andlang verify` for supported programs. Exercise a compiler
+  traversal and a buffer API with a client. Report implementation,
+  contract adequacy and independent requirements separately. Exercise
+  a single-threaded protocol across two packages.
 - Python extension modules (build backend, abi3 wheels).
 - JS/TS: Node-API addons, WASM + JS glue + `.d.ts`, `bun:ffi` libraries.
 - WASM Component Model.
@@ -182,33 +196,44 @@ out-of-bounds strides and host lifetime. Record foreign premises.
 > **Proposed for 0.9** · [Sparquic #146](sparquic-udp.md). Stage verified datagrams before async and require observable equivalence for batched I/O.
 
 - **`@stable` tier-2 ABI** ([abi.stable]) with `andlang abi-check`.
-- Rust crate bridge (cached single staticlib).
+- Extend [Rust interoperability](../design/interop.md) to the D025
+  provider and API projection model. Preserve the existing Cargo dependency,
+  crate export and managed development workflows.
 - Build integrations: Cargo helper crate, CMake, Bazel, npm.
 - Git dependencies with content hashes.
 - Structured async and an I/O runtime library.
 - Windows support (COFF and CodeView through LLVM).
-- Verified core-to-Clight translation and its proof in Rocq; verified core
-  checker ([sem.certified]).
+- Check package composition and foreign premises for selected providers.
+  Connect source evidence to lowering for supported aggregates, drops
+  and generic instances ([sem.certified]).
 
 **Proposed array work.** For supported Rust adapters test a borrowed slice
 round trip, early return and refusal of an escaping child. Tie the
 lifetime to its owner and pin layout and panic assumptions. Keep
 adapter costs separate from the pure Andlang measurements.
 
+## Before 0.9
+
+- Validate ownership evidence for every `std` implementation. Retire
+  the temporary assumptions for library bodies, borrowed results and
+  consuming iterators in the [trust table](formal-plan.md#trust-is-temporary).
+
 ## 0.9: first public release
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.
-- **Certified build mode** `--certified` as D019 described it is replaced
-  by D023 ([`../design/formal-verification.md`](../design/formal-verification.md)):
-  checked verification before 0.9 and, for 1.0, a proved lowering to the
-  LLVM IR handed to a pinned LLVM. What follows is D019's list, to be
-  rewritten against D023's milestones: end-to-end theorem proved,
-  `andlang-certify` released, the compiler's own test suite and maturity
-  programs pass in certified mode on x86_64 and aarch64.
-- Formal status published: the Rocq model covers every ownership rule in
-  the core profile; `std` packages pass `--check-ub` and BMC runs; release
-  notes list the state of each D017 tier ([sem.tcb]).
+- Ship the [documented verification subset](formal-plan.md#6-the-v09-specification-subset).
+  Publish the status of every requirement in the coverage matrix and
+  distinguish proved, conditional, tested and open properties ([sem.tcb]).
+- The Rocq model covers every ownership rule in the core profile, and
+  `std` packages pass `--check-ub` and bounded model checking runs.
+- Replay a combined proof of source elaboration, ownership safety,
+  program properties and LLVM lowering on a closed reference example.
+  General static contract verification for the supported subset comes
+  before this milestone.
+- Prove the contracts for every library module used by the reference
+  programs and their dependencies. Publish the outstanding proofs by
+  module against the [full library plan](formal-plan.md#standard-library-proofs-before-10).
 - Spec complete for everything shipped; every `[core]` and shipped `[full]`
   label has conformance tests.
 - Stable diagnostic codes and JSON schema.
@@ -228,15 +253,24 @@ and floating-point algebra from sequential proof claims.
 
 ## After 0.9, toward 1.0
 
-- Collect public feedback; make remaining breaking changes.
-- Formal methods, further tiers (D017):
-  - optional static proofs of contracts (tier 3; `ghost`, `proof`);
-  - Rocq model extended to origins, closures, threads; RustBelt-style
-    proofs that `std`'s `unsafe` types are safely encapsulated (tier 4b);
-  - translation validation of drop elaboration and borrow-related
-    lowering in the non-certified pipeline (tier 4c);
-  - verifying the front end (parser through desugaring) remains a research
-    goal.
+- **Block 1.0 until every shipped standard library implementation has
+  machine-checked proofs.** Independently replay the evidence for the
+  release revision, including private, generic and unsafe code. Follow
+  the [library release check](formal-plan.md#standard-library-proofs-before-10).
+- Prove or validate the compiler's ownership lowering, elaboration,
+  move and initialization checks and code generation against their
+  specifications ([#211](https://github.com/acoliver/andlang/issues/211)).
+- Collect public feedback and make remaining breaking changes.
+- Require the [D023 compilation argument](../spec/full/20-semantics.md)
+  for every accepted artifact in the approved profile. It ends at
+  the exact IR supplied to LLVM before optimization. Name the remaining
+  trust assumptions for each target.
+- Report adequacy and requirements for the reference artifact. Publish
+  open items with reasons, including any unsupported concurrency,
+  progress or relational claims. An open research question cannot
+  excuse a missing proof of a shipped library operation.
+- Extend the Rocq model to origins, closures and threads, and prove that
+  `std`'s `unsafe` types are safely encapsulated (D017, tier 4b).
 - Objective-C header import; Andlang compute kernels (SPIR-V/MSL/PTX,
   [hw.kernels]); shader binding generator.
 - C++ import if demand is proven.

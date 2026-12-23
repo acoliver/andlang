@@ -6,6 +6,122 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `7454445e3151b590c0cdc0de87cd08564b36e027`
+on 2026-12-22. Seven commits since `f8b44330` fix
+selected-alternative ownership/destruction in Core and both C
+emitters, and strengthen verification documentation and release
+requirements. The merged native compiler was built by the prior
+native compiler and passes `check compiler`. All upstream compiler,
+test, documentation, Rocq, solver and release gate files are retained
+unchanged by this branch's delta work.
+
+### Or-pattern cleanup and verification observations
+
+The [focused runner](lean/transfer/or_pattern_drop_delta.py) records
+the [actual outputs](lean/transfer/or_pattern_drop_evidence.json)
+for the four new upstream drop fixtures plus a three-alternative
+control in which two alternatives bind the same field and the
+third binds another field. All five are legal; the merged source
+checker, real interpreter and native C execution pass, with both
+runtime outputs exactly matching their specified drop order and
+return values. All five preceding-compiler interpreter outcomes
+differ: four miss drops, one encounters the interpreter's
+undefined-behavior diagnostic. The preceding native C backend
+was not executed on those cases because the fix includes incorrect
+variant destruction. Core and emitted C hashes are recorded as
+diagnostic observations. These are regression tests, not universal
+destruction proofs.
+
+All five new destructor-bearing fixtures are explicitly refused
+by the ownership graph emitter (status 3, no graph); no new graph
+or independent kernel evidence is claimed. The
+[full pin rescan](lean/transfer/or_pattern_pin_delta.json) covered
+1,628 existing pins: 1,230 OK, 18 improved, 380 pending, zero
+mismatches. Every source/check/graph/census observation and the
+ledger bytes are unchanged, including the 510 earlier carried
+kernel observations; no new ownership table pins were added.
+
+The [compiler census delta](lean/transfer/or_pattern_compiler_census.json)
+compares the full prior census (hash and summary checked against the
+preceding record) to the merged compiler's six-shard census.
+Functions: 4,193 to 4,200; valid: 4,181 to 4,188; closed:
+3,840 to 3,847. The seven new named helpers are all closed by the
+compiler's checker. No previously closed named row was lost; all
+other named rows and counts are unchanged, including 12 refusals,
+23 open and 318 foreign-premise valid. These are census observations,
+not independent proofs of those helper bodies or cleanup behavior.
+The ownership graph emitter does not provide a per-census-row kernel
+handoff, and the new fixture graphs are refused.
+
+The new user verification documentation points to the existing
+adequacy demonstration. Its real interpreter replay, including
+observed calls, succeeds: at balance 100, withdrawal 30 and fee 2,
+the actual result 68 and alternative 70 both satisfy the weak
+clause; the exact clause rejects alternative 70. The exact case
+at balance 102 accepts 70, and the omitted-fee body fails the
+strong postcondition only when checks are enabled. This demonstrates
+those specified witnesses, not general contract adequacy. No new
+solver query or solver proof credit is introduced.
+
+### Proof obligations and new scope
+
+- Selected owned alternatives: show that successful matching
+  initializes the selection slots before use, that their traversal
+  order matches Core's moved-part traversal even for nested and
+  sibling alternatives, that failed matches/guards do not commit
+  moves, and that reference subpatterns do not mark owned storage.
+- C origins: prove the binding-origin indices identify exactly the
+  matched field, that the conjunction of exceptions for duplicate
+  field paths suppresses destruction iff that field moved, and that
+  scoped cleanup, early returns, temporaries and deferred bodies
+  initialize/reset and respect those origins. Relate the Core
+  empty-part representation and the native drop flags to source
+  semantics, including exactly-once destruction and no access to
+  moved or wrong-variant storage.
+- The seven new closed helpers and changed bodies need source-to-
+  graph/Core correspondence and independent verification; graph
+  refusal on destructors remains an explicit gap. Nothing here
+  models destructor effects or certifies the new lowering.
+- D031 and the user-verification documentation now require
+  machine-checked proofs for all shipped std functionality by 1.0,
+  including internal helpers, generic instances and supported
+  targets, safe encapsulation of unsafe internals, independent
+  requirements, contract adequacy, explicit host premises and
+  coverage/staleness/clean-replay gates. Preserve the earlier
+  requirements for reference module proofs and ownership, UB and
+  bounded checks in the pre-1.0 roadmap. Rocq remains the release
+  kernel; Lean is the research comparison, not a replacement
+  release gate. Solver verdicts alone never count as proof.
+  These are expanded release obligations, not newly implemented
+  standard-library proof coverage on this branch.
+
+**Pending for this upstream delta:** the destructor semantics,
+source correspondence, new helper proof obligations and expanded
+stdlib/adequacy coverage above have not been ported to the
+independent proof model. Lean, Rocq, Z3 and Cargo are not installed
+in this environment, so no new kernel replay, solver proof or Rust
+stage0 suite pass is claimed. The Lean input manifest matches and
+the port inventory remains 470 sources, 92 audit files, 35 mapped
+commands and 75 pending. No holes or axioms were introduced, and
+the existing conversion backlog remains untouched.
+
+Reproduce the observations against the exact preceding and merged
+native compilers, using their full sharded census outputs:
+
+```sh
+python3 -B formal/lean/transfer/or_pattern_drop_delta.py --before /absolute/path/to/prior/andc --after /absolute/path/to/merged/andc --evidence /tmp/or-pattern-focused.json
+git show 6f6adb6f:formal/lean/transfer/pin_evidence.tsv >/tmp/or-pattern-prior-pins.tsv
+python3 -B formal/lean/transfer/or_pattern_drop_delta.py --before /absolute/path/to/prior/andc --after /absolute/path/to/merged/andc --prior-ledger /tmp/or-pattern-prior-pins.tsv --ledger /tmp/or-pattern-pins.tsv --evidence /tmp/or-pattern-pin-delta.json
+python3 -B formal/lean/transfer/or_pattern_drop_delta.py --census-before /tmp/prior-census.tsv --census-after /tmp/merged-census.tsv --evidence /tmp/or-pattern-census.json
+```
+
+The focused runner reproduces the refusal boundary of this exact
+revision; a later emitted destructor graph must be independently
+replayed and evaluated for correspondence, not credited by this
+historical runner.
+
+## Previous evidence (through f8b44330)
+
 Upstream synchronized through `f8b443303f5dbf1224b9d630d92b7d602f1391a7`
 on 2026-12-22. The thirteen commits since `27ab04e7` cover
 fixed-view arrays, text/protocol iteration, raw-pointer casts,

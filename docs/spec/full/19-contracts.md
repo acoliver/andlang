@@ -1,10 +1,13 @@
 # 19. Contracts [contract]
 
-Decision D017, tier 1. Contracts state what a function requires and
-guarantees, and what a type always satisfies. They are part of the language
-(not attributes or comments), are type-checked like ordinary code, are part
-of a package's interface, and can be checked at run time, by model checking
-or, later, by proof.
+A contract states what callers must supply, what a function guarantees
+and what properties a type maintains. Andlang checks contract expressions
+as part of the program. Developers can run these checks today. See
+[Verifying your programs](../../verification.md) for an example.
+
+D023 and D028 use these same clauses as specifications for static proofs
+of user programs. The verification design below describes the intended
+semantics. General proof search and replay for user functions are planned.
 
 ## 19.1 Syntax [contract.syntax] [core]
 
@@ -94,8 +97,11 @@ them never changes what the program does.
 |---|---|---|
 | `--contracts=all` | every `requires`, `ensures`, `invariant` and safety clause | debug and test builds |
 | `--contracts=safety` | only `requires(safety)` | release builds |
-| `--contracts=none` | nothing | explicit opt-out |
+| `--contracts=none` | no contract clauses | explicit opt-out |
 
+- `assert`, `assert_eq` and `assert_ne` run in every mode, including
+  `--contracts=none`. `debug_assert` runs only in `all` mode. Overflow
+  and bounds checks are independent of the contract mode.
 - The mode is chosen when the **final program** is built, so contracts in
   dependencies (including `std`) follow the program's setting; libraries
   are not compiled with a fixed choice.
@@ -120,6 +126,9 @@ them never changes what the program does.
 
 ## 19.6 Contracts in interfaces [contract.interface] [core]
 
+The following are interface requirements. The separately hashed `.andi`
+format and proof projections belong to the [v0.3 build model](../../design/build-architecture.md).
+
 - Contracts are part of a function's signature in the package interface
   (`.andi`). Changing a contract changes the interface hash.
 - Trait methods may declare contracts. An `impl` may weaken `requires` and
@@ -131,6 +140,9 @@ them never changes what the program does.
 
 ## 19.7 Loop invariants and assertions [contract.loop] [full]
 
+The example shows the planned loop syntax. The current compiler rejects
+loop contracts. Struct invariants and executable assertions are available.
+
 ```andlang
 var i: usize = 0
 while i < xs.len()
@@ -141,9 +153,9 @@ while i < xs.len()
 }
 ```
 
-`invariant` and `decreases` on loops, and `assert(expr)` (always checked
-unless `--contracts=none`) and `debug_assert(expr)` statements, support
-model checking and proofs.
+A loop `invariant` states what must hold at the loop header. A `decreases`
+measure must decrease on each back edge to establish termination.
+Assertions follow the checking modes in [contract.check].
 
 ## 19.8 Ghost code and proofs [contract.ghost] [reserved]
 
@@ -152,10 +164,11 @@ rules](../../design/albite.md) are under review for #170. Until activation,
 keep `proof` and `ghost` reserved. A proof step can never stand in for
 an executable safety check in an ordinary build.
 
-`ghost` (code and state that exist only for verification and are erased
-from the compiled program) and `proof` (proof blocks for a static verifier)
-are reserved keywords now so that tier 3 can be added without breaking
-code. Their design is not specified.
+The intended role of `ghost` is to describe proof-only values, such as a
+mathematical snapshot of a sequence. A `proof` can supply a lemma or
+witness when automation runs out. Such code must erase without changing
+runtime control flow, ownership, effects or results. The surface syntax
+remains open.
 
 ## 19.9 Array operation checks (proposed) [contract.array_ops] [full]
 
@@ -171,3 +184,34 @@ A normal postcondition cannot establish callback count from a return
 flag alone. Account for visitor arguments, order, effects, exits and
 outstanding duties separately. [The comparison example](../../design/array-pipelines.md)
 separates implementation, adequacy and client requirements.
+
+## 19.10 Static verification of programs [contract.verify] [full]
+
+The [formal plan](../../roadmap/formal-plan.md) defines three separate
+judgments. A successful result in one cannot discharge the others.
+
+| Judgment | Obligation |
+|---|---|
+| Implementation | Under the declared preconditions, show that the body respects its guarantees on all covered paths. Prove the safety of evaluating the clauses themselves. |
+| Adequacy | Check the specification independently of the body. Check input coverage, feasibility of outcomes and, where required, uniqueness of observable results. |
+| Requirements | Show that the guarantees available to callers, composed across operations and packages, imply an independently stated requirement. |
+
+An `ensures` clause applies to a normal return, including `Err`. It does
+not establish termination, exclude a panic or settle a resource after a
+failure. Each such guarantee requires its own evidence. For example, an
+always-failing operation cannot discharge a requirement to succeed when
+funds are sufficient. [Protocols](../../design/protocols.md) describe the
+planned extension to histories of operations and outstanding duties.
+
+The planned [0.9 subset](../../roadmap/formal-plan.md#6-the-v09-specification-subset)
+includes fixed-width integers, mathematical integers, sequences, maps
+and bounded quantification. It excludes floating-point proofs.
+Arithmetic in an executable clause retains its target width and
+overflow behavior.
+
+Specifications and proofs belong in ordinary `.and` modules. The intended
+interface exposes the contract and its dependencies separately from the
+proof. A project can protect its requirements against silent weakening
+while allowing a different implementation or proof. See
+[compiler assurance](20-semantics.md) for the evidence needed to transfer
+a source-level result to a particular build.

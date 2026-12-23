@@ -1,0 +1,68 @@
+{
+  "upstream": "7454445e3151b590c0cdc0de87cd08564b36e027",
+  "previous": "f8b443303f5dbf1224b9d630d92b7d602f1391a7",
+  "before": {
+    "sha256": "3b4968ca164e28e9efcd205a9d329224eaeee308d0925e522b8be0eaa02f73d0",
+    "summary": "oc-census: 4193 functions: valid 4181 (3840 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 12, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 318"
+  },
+  "after": {
+    "sha256": "c13c25695b9883734c961414cdb5a0a9cc7b64ceb8e9b0acb1fc7ab4823586da",
+    "summary": "oc-census: 4200 functions: valid 4188 (3847 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 12, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 318"
+  },
+  "prior_hash_matches": true,
+  "prior_summary_matches": true,
+  "removed": [],
+  "added": [
+    {
+      "key": "u0:core_drop:Lower.alternative",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_drop:Lower.moved_parts",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_frames:clone_rules",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_declare_origin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:Globals.em_record_origin",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:both_hold",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:emit_pat:except_rules",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [],
+  "evidence": "compiler_census_observation"
+}

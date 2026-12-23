@@ -9,7 +9,7 @@ impl<'a> FnEmitter<'a> {
         val: &str,
         ty: Ty,
         pat: &Pat,
-        binds: &[(LocalId, Path)],
+        binds: &[PartBind],
         place: Option<&Place>,
         moves: bool,
     ) -> String {

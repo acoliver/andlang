@@ -1,8 +1,9 @@
 # Design documents: which one answers which question
 
-The formal work is spread over several documents because they answer different
-questions and change at different times. This page is the map. It adds no new
-claims; it says where to look.
+Start with [Verifying your programs](../verification.md) to run a
+contract check and see how it differs from proving a requirement. The
+[architecture](architecture.md) connects that workflow to the compiler.
+This index points to the detailed designs and their evidence.
 
 For the proposed library extension in #128 see
 [Scoped slice partitions and array pipelines](array-pipelines.md).
@@ -11,12 +12,11 @@ Its proof obligations are proposals, separate from the adopted ledger.
 ## Reading order
 
 1. [`goals.md`](goals.md): what Andlang is trying to be, and what it is not.
-2. [`decisions.md`](decisions.md): the decision log, D001 onward. Every
-   adopted policy (D017 formal methods from the start, D019 a verified
-   compiler path, D022 separate compilation, D023 formal verification,
-   D028 checked intent, D030 the gate 4 pilot) is recorded here with its
-   date and who adopted it. When two documents disagree
-   about a formal deliverable, this log and the plan it points to are current.
+2. The [decision log](decisions.md) records who adopted each policy and
+   when. See D017 for formal methods, D022 for separate compilation,
+   D023 for formal verification, D028 for checked intent, D030 for
+   the gate 4 pilot and D031 for the standard library. When documents disagree about a deliverable,
+   follow the decision log and the plan it references.
 3. [`formal-verification.md`](formal-verification.md): the theorem ledger and
    the verification architecture. §1.3 is the ledger of what is claimed;
    §6.2 is the milestone table (what each version must prove); §6.3 is
@@ -36,6 +36,7 @@ Its proof obligations are proposals, separate from the adopted ledger.
 |---|---|
 | What are we trying to prove? | Theorem ledger, `formal-verification.md` §1.3; coverage matrix, `formal-plan.md` §3 |
 | What can be proved, and when? | The First evidence / Stable columns of the coverage matrix; the claims ruled out for 1.0 in `formal-plan.md` §3 |
+| What must be proved about `std` before 1.0? | [Library coverage, proof obligations and release check](../roadmap/formal-plan.md#standard-library-proofs-before-10) |
 | What is proved today? | `formal/README.md` (per theory, with exact theorems); `formal/pilot/Report.md` (the lexer pilot's rows) |
 | How could the compiler represent ownership tables? | [Andlang evidence prototype](ownership-evidence.md) |
 | What is the evidence rule? | D028 §2.3 in `formal-plan.md`: proved only by independent replay; refuted/weak only by a run witness |

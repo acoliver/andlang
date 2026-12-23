@@ -22,11 +22,12 @@ pub enum Val {
 
 /// The parts of a temporary not destroyed with it: those moved into
 /// pattern bindings, fixed or (`Dynamic`) chosen by the arm that matched,
-/// whose index is in the named C variable (-1 if none did).
+/// whose index is in the named C variable (-1 if none did). A part with a
+/// C condition is destroyed if the condition holds.
 pub enum Except {
     None,
-    Static(List[List[u32]]),
-    Dynamic(String, List[List[List[u32]]]),
+    Static(List[(List[u32], String?)]),
+    Dynamic(String, List[List[(List[u32], String?)]]),
 }
 
 pub struct TempDrop {
@@ -88,6 +89,9 @@ pub struct Emit {
     pub alias_binds: bool
     /// Bindings held as pointers to the part they borrow.
     pub aliases: List[(u32, String)]
+    /// Bindings with a `w<id>` variable (emit_pat.and `PartBind`), and how
+    /// many of their alternatives have been emitted.
+    pub origins: List[(u32, usize)]
     /// The types that need drop functions, numbered in order of first use.
     pub glue: List[Ty]
     pub unicode: bool
@@ -119,6 +123,7 @@ pub struct FnState {
     pub ret_borrows: bool
     pub alias_binds: bool
     pub aliases: List[(u32, String)]
+    pub origins: List[(u32, usize)]
 }
 
 /// A fresh function state, for a body with `loops` loops.
@@ -126,7 +131,7 @@ pub fn new_fn_state(loops: u32, ret_borrows: bool) -> FnState {
     var s = FnState {
         out: String.new(), top: String.new(), indent: 1, tmp: 0, loop_result: List.new(),
         loop_label: List.new(), frames: List.new(), path_flags: List.new(), captures: List.new(),
-        ret_borrows, alias_binds: false, aliases: List.new(),
+        ret_borrows, alias_binds: false, aliases: List.new(), origins: List.new(),
     }
     for _ in 0..loops {
         s.loop_result.push(None)
@@ -140,7 +145,7 @@ pub fn new_emit() -> Emit {
         fn_index: 0, std_fn: false, out: String.new(), top: String.new(), indent: 1, tmp: 0,
         loop_result: List.new(), loop_label: List.new(), frames: List.new(), path_flags: List.new(),
         captures: List.new(), ret_borrows: false, alias_binds: false, aliases: List.new(),
-        glue: List.new(), unicode: false, lifted_protos: String.new(), lifted_defs: String.new(),
+        origins: List.new(), glue: List.new(), unicode: false, lifted_protos: String.new(), lifted_defs: String.new(),
         lifted_count: 0, thunks: List.new(), strings: Strings { list: List.new(), index: Map.new() },
         split: false, line_starts: List.new(),
     }
@@ -161,6 +166,7 @@ impl Globals {
         std.mem.swap(mut self.em.ret_borrows, mut s.ret_borrows)
         std.mem.swap(mut self.em.alias_binds, mut s.alias_binds)
         std.mem.swap(mut self.em.aliases, mut s.aliases)
+        std.mem.swap(mut self.em.origins, mut s.origins)
     }
 
     pub fn em_line(mut self, s: str) {

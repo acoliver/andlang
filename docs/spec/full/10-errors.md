@@ -2,7 +2,8 @@
 
 Andlang has two failure mechanisms: **recoverable errors** are values
 (`Result`, `Option`), and **bugs** are panics, which abort the process.
-There are no exceptions and no stack unwinding (decision D010).
+The default panic mode terminates without unwinding (D010). Section 10.4
+describes the separate requirement for hosted code.
 
 ## 10.1 Result [err.result] [core]
 
@@ -55,7 +56,8 @@ On panic the runtime:
    the hook cannot resume execution;
 4. terminates the process with exit status **101**.
 
-Destructors and `defer` blocks do **not** run. Panics cannot be caught.
+In the default abort mode, destructors and `defer` blocks do **not** run
+on panic. The caller cannot catch the panic.
 
 A stack overflow prints `panic: stack overflow` with no location (the
 faulting frame is not reliably known) and exits with 101.
@@ -105,8 +107,14 @@ side effects or a `return` in its expression run on success.
 
 ## 10.4 Panics in libraries [err.lib] [full]
 
-Because panics abort, a library loaded into another runtime (Python, Node)
-takes the host process down on panic. Exported entry points of host
-integrations ([`../../design/interop.md`](../../design/interop.md)) are
-expected to validate inputs and return errors. Tests run panicking cases in
-subprocesses ([items.test]).
+With the default policy, a panic in a loaded library terminates its
+host. Exported functions should validate inputs and return errors.
+Tests run panicking cases in subprocesses ([items.test]).
+
+[Host containment](https://github.com/acoliver/andlang/issues/10) is a
+planned opt-in facility for trusted code at explicit boundaries. It
+must let the host continue after an ordinary language panic when cleanup
+and the host's invariants permit it. No unwind may cross a foreign ABI.
+The [containment design](../../design/build-architecture.md#8-debug-info-containment-and-retained-c-paths)
+must be settled before v0.4 fixes the ABI. The initial compilation proof
+covers abort mode. A recovery claim needs separate evidence.

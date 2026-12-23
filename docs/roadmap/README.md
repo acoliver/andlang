@@ -1,26 +1,48 @@
 # Roadmap
 
-```
-v0.01  Hello world               stage0 (Rust) lexes, parses, emits C, runs it
-v0.02  Integers and control      const/var, arithmetic, if/else, exit codes
-v0.03  Loops and functions       while/loop/for-range, calls, recursion, moves
-v0.04  Structs                   structs, methods, tuples, consts, statics
-v0.05  Enums and matching        enums, match, is, Option/Result, ?
-v0.06  Memory and text           arrays, slices, str/String, Box, Drop, refs, defer
-v0.07  Generics                  generics, traits, derives, List/Map/Set, closures
-v0.08  Programs                  modules, packages, extern "C", fs/env/process
-v0.09  Ready to self-host        diagnostics, JSON output, tests, Andlang lexer in Andlang
-v0.1   MVP: self-hosting          the compiler is written in Andlang (fixed point)
-v0.2   Safety complete           Rocq ownership model + proof, interpreter, exclusivity checker, fmt, LSP
-v0.3   Build model               interfaces, invalidation, shared cache (20 worktrees), tier-1 dylibs (D022)
-v0.4   LLVM backend              LLVM IR directly for dev and release, debug info, unwinding (D022)
-v0.5   C interop and SIMD        import c, C export, toolchain, Simd/std.arch, CBMC + fuzz
-v0.6   Full language, graphics   closures, dyn, Rc/Arc, comptime, threads, GPU/Metal/hardware
-v0.7   Beachheads                Python, JS/TS (Node-API, WASM, bun:ffi)
-v0.8   Ecosystem, stable ABI     @stable, Rust bridge, build integrations, async, Windows
-0.9    FIRST PUBLIC RELEASE      targets met; certified (verified) build mode (D016, D019)
-1.0    Stable                    language frozen after public feedback
-```
+**Current milestone · v0.2.** The [v0.1 compiler](../evals/results/v0.1.md)
+reproduces its own C output. The [v0.2 plan](v0.2-plan.md) records the
+ownership model proof and the conditional lexer proofs. Integrating the
+replacement ownership checker remains open. Developers can already
+[run contracts and check individual calls](../verification.md).
+
+## Language and verification milestones
+
+Formal definition of every shipped feature and verification of user
+programs are project goals throughout. The table gives targets from
+v0.2 onward. A language feature can be available before the verifier can
+prove a particular property of programs that use it.
+
+| Version | Language and tools | Verification |
+|---|---|---|
+| v0.01–v0.09 | [Bootstrap compiler and core language](ladder.md) | Executable contracts and conformance fixtures |
+| v0.1 | Self-hosting compiler | [Fixed point and conformance results](../evals/results/v0.1.md) |
+| v0.2 | Enforce the new ownership rules, complete the bootstrap transition and supply tooling data | Prove the ownership model, compare Core execution with native runs and replay the lexer pilot |
+| v0.3 | Package interfaces, shared build store and development libraries | Track contract dependencies and protected requirements. Reuse caller proofs across compatible private edits. |
+| v0.4 | Direct LLVM backend | Check source and LLVM correspondence for selected operations |
+| v0.5 | C interop and SIMD | Preview static checks for absence of runtime errors on a restricted subset |
+| v0.6 | Threads, full-profile features and graphics | Prove functional contracts, invariants and termination measures in the supported sequential subset |
+| v0.7 | Python, JS and WebAssembly integration | Stabilize `andlang verify` for the supported subset. Check contract adequacy and independent requirements. |
+| v0.8 | Stable ABI, Rust integration and async runtime | Check composition across packages and explicit foreign assumptions. Exercise protocols. |
+| Before 0.9 | Standard library ownership | Validate ownership evidence for every `std` body, including those temporarily trusted in v0.2 |
+| 0.9 | First public release under D016 | Prove the contracts of the library modules used by the reference programs. Publish coverage and replay the combined proof for a reference program. |
+| Before 1.0 | Entire standard library and compiler phases | Replay machine-checked proofs for all of `std`. Prove or validate each compiler phase against Core. |
+| 1.0 | Language freeze after feedback | Require the composed source-to-LLVM proof for accepted artifacts in the approved profile |
+
+**Any missing standard library proof blocks 1.0.** The
+[library release check](formal-plan.md#standard-library-proofs-before-10)
+covers every shipped implementation, including code outside the example
+programs. The [trust table](formal-plan.md#trust-is-temporary) lists the
+temporary assumptions that must be discharged.
+
+The [theorem ledger](../design/formal-verification.md#13-theorem-ledger)
+defines the technical claims. The [coverage matrix](formal-plan.md#3-coverage-matrix-for-11)
+maps each application requirement to its first evidence and planned
+stable support. The [1.0 boundary](../spec/full/20-semantics.md)
+ends at the exact pre-optimization LLVM IR. D023 superseded the former
+CompCert plan.
+
+## Detailed plans
 
 | Document | Contents |
 |---|---|
@@ -51,8 +73,9 @@ scope. Keep the approved v0.2 gates and D023 assurance boundary intact.
 
 1. A milestone is done only when its exit criteria pass in CI on macOS
    (arm64) and Linux (x86_64).
-2. Every feature lands with conformance tests labeled with the spec rules
-   they check ([`../evals/conformance.md`](../evals/conformance.md)).
+2. Give every shipped feature a formal definition and
+   [conformance tests](../evals/conformance.md) labeled with the rules
+   they check. Report proof coverage and remaining assumptions separately.
 3. Tests from earlier milestones never regress.
 4. Spec changes made while implementing are recorded in
    [`../design/decisions.md`](../design/decisions.md) and applied to the spec

@@ -1,0 +1,386 @@
+{
+  "upstream": "7454445e3151b590c0cdc0de87cd08564b36e027",
+  "previous": "f8b443303f5dbf1224b9d630d92b7d602f1391a7",
+  "cases": [
+    {
+      "case": "or_guard",
+      "source_sha256": "458e92d78839cfe50f92b50228b818f760b51955de2ad85f2f81d683d39aaa52",
+      "expected_stdout": "drop 11\ndrop 12\ntrue 11\ndrop 13\ndrop 14\nfalse 113\ndrop 8\ndrop 9\ndrop 1\ndrop 2\n",
+      "before": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 11\ntrue 11\ndrop 13\nfalse 113\ndrop 8\ndrop 9\ndrop 1\ndrop 2\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "bd4b48fad3ccf61a1eb5eb6a6614478a06d61f64740e8d76306a207b586ddf94",
+          "bytes": 10233,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "b8f555123bdd025e46e47d8de0f81c5caa23fbb082bb39fe83e2232db642f04c",
+          "bytes": 119645,
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 11\ndrop 12\ntrue 11\ndrop 13\ndrop 14\nfalse 113\ndrop 8\ndrop 9\ndrop 1\ndrop 2\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "run": {
+          "exit": 0,
+          "stdout": "drop 11\ndrop 12\ntrue 11\ndrop 13\ndrop 14\nfalse 113\ndrop 8\ndrop 9\ndrop 1\ndrop 2\n",
+          "stderr": ""
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "9724e9ee51eb4a64bbd13f0709fad0e306f1d73da1a2a2d6e7712d3358a7d284",
+          "bytes": 11634,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "4dd3ec802c21e1dcefbc0669dfdcd6b1ac1d84ef9efea633286bda2234f5c5c5",
+          "bytes": 120153,
+          "stderr": ""
+        }
+      },
+      "proof": "no_graph"
+    },
+    {
+      "case": "or_nested_under_ref",
+      "source_sha256": "f271d3256de0fe417a8d06b409c577a794fed8ae16ed9f7d5a187a1d836de336",
+      "expected_stdout": "drop 6\ndrop 5\n16\ndrop 7\ndrop 8\n47\ndrop 3\ndrop 4\ndrop 1\ndrop 2\n",
+      "before": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 6\n16\ndrop 7\n47\ndrop 3\ndrop 4\ndrop 1\ndrop 2\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "11f4fa3fddf776c4f72087c37fbf1c1f45d77cf25f1275e4e67476d2ce60638c",
+          "bytes": 7579,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "3bd443f2d6ed6fcddc6d7facd4b798985f48ee9620b906bd8c4a39ceb8dc0f67",
+          "bytes": 125102,
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 6\ndrop 5\n16\ndrop 7\ndrop 8\n47\ndrop 3\ndrop 4\ndrop 1\ndrop 2\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "run": {
+          "exit": 0,
+          "stdout": "drop 6\ndrop 5\n16\ndrop 7\ndrop 8\n47\ndrop 3\ndrop 4\ndrop 1\ndrop 2\n",
+          "stderr": ""
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "1b2831656f7c6247fd3616915cc42d63a31f6d1fa1cf2dfc4da3ebadc41c5f53",
+          "bytes": 8282,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "1f81656573b4465bd6f3e7b1fe520bcdc7f7fcaf717a9475e1f9cd0e9cc09d1b",
+          "bytes": 125406,
+          "stderr": ""
+        }
+      },
+      "proof": "no_graph"
+    },
+    {
+      "case": "or_part_kept",
+      "source_sha256": "288c2ec2fe36d0d7bddef2ba0cb3269bad2ffb9293cdd5b81ddbec7f4fed504d",
+      "expected_stdout": "drop 2\ndrop 3\n1 4\ndrop 4\ndrop 1\n",
+      "before": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "1 4\ndrop 4\ndrop 1\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "5c3dac8a56b0d0525ea184c468c1338005d8a6ff99bcbe6dc4448fbd75519e8c",
+          "bytes": 4231,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "41bf9be7cc1c592dcc78963b83e1762cfd598e33af2d684b41fe95aec42fcf31",
+          "bytes": 118172,
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 2\ndrop 3\n1 4\ndrop 4\ndrop 1\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "run": {
+          "exit": 0,
+          "stdout": "drop 2\ndrop 3\n1 4\ndrop 4\ndrop 1\n",
+          "stderr": ""
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "b0b733128ff9f86d35af9d9150af7c1eff6c6935c9c80432dc6c3500160161b7",
+          "bytes": 4704,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "8390dce2c6c7ba369051a73fdacecf61a96ec8ef969b8a7ac617ab151d4b44e1",
+          "bytes": 118442,
+          "stderr": ""
+        }
+      },
+      "proof": "no_graph"
+    },
+    {
+      "case": "or_same_variant",
+      "source_sha256": "d3d1ae42bedd6312ef20514669cc653baeb40188b47c0501ffcc9c93a0bb1793",
+      "expected_stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n13\ndrop 14\n14\ndrop 20\ndrop 21\n20\ndrop 22\ndrop 23\n23\ndrop 24\ndrop 25\n1024\ndrop 30\ndrop 31\n30\ndrop 31\ndrop 30\n31\ndrop 41\ndrop 40\n40\ndrop 40\ndrop 41\n41\ndrop 40\ndrop 41\n-1\ndrop 50\ndrop 51\n50\ndrop 60\ndrop 61\ndeferred 60\n1\ndrop 52\ndrop 53\n53\ndrop 61\ndrop 60\ndeferred 61\n2\ndrop 70\ndrop 71\n70\ndrop 73\ndrop 72\n73\ndrop 74\n74\ndrop 80\ndrop 81\n80\ndrop 83\ndrop 82\n83\ndrop 84\ndrop 85\n1084\n",
+      "before": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 101,
+          "stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n13\ndrop 14\n14\ndrop 20\ndrop 21\n20\ndrop 22\ndrop 23\n23\ndrop 24\ndrop 25\n1024\ndrop 30\n30\ndrop 31\n31\ndrop 40\n40\ndrop 41\n41\ndrop 40\ndrop 41\n-1\ndrop 50\ndrop 51\n50\ndrop 60\ndeferred 60\n1\ndrop 52\ndrop 53\n53\ndrop 61\ndeferred 61\n2\ndrop 70\n70\ndrop 73\n73\n",
+          "stderr": "panic: the interpreter met undefined behavior: an access to a part of a value that is no longer there\n  at src/interp_mem.and:98:5\n"
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "c75af4180c6003447082f05a5b9b9994d1528e7abc5f2ae38963c650fc36dd3c",
+          "bytes": 34935,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "4147877e872a09030f2bc290e30610a227bf36e219611559a34e52ec2a4785a1",
+          "bytes": 137946,
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n13\ndrop 14\n14\ndrop 20\ndrop 21\n20\ndrop 22\ndrop 23\n23\ndrop 24\ndrop 25\n1024\ndrop 30\ndrop 31\n30\ndrop 31\ndrop 30\n31\ndrop 41\ndrop 40\n40\ndrop 40\ndrop 41\n41\ndrop 40\ndrop 41\n-1\ndrop 50\ndrop 51\n50\ndrop 60\ndrop 61\ndeferred 60\n1\ndrop 52\ndrop 53\n53\ndrop 61\ndrop 60\ndeferred 61\n2\ndrop 70\ndrop 71\n70\ndrop 73\ndrop 72\n73\ndrop 74\n74\ndrop 80\ndrop 81\n80\ndrop 83\ndrop 82\n83\ndrop 84\ndrop 85\n1084\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "run": {
+          "exit": 0,
+          "stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n13\ndrop 14\n14\ndrop 20\ndrop 21\n20\ndrop 22\ndrop 23\n23\ndrop 24\ndrop 25\n1024\ndrop 30\ndrop 31\n30\ndrop 31\ndrop 30\n31\ndrop 41\ndrop 40\n40\ndrop 40\ndrop 41\n41\ndrop 40\ndrop 41\n-1\ndrop 50\ndrop 51\n50\ndrop 60\ndrop 61\ndeferred 60\n1\ndrop 52\ndrop 53\n53\ndrop 61\ndrop 60\ndeferred 61\n2\ndrop 70\ndrop 71\n70\ndrop 73\ndrop 72\n73\ndrop 74\n74\ndrop 80\ndrop 81\n80\ndrop 83\ndrop 82\n83\ndrop 84\ndrop 85\n1084\n",
+          "stderr": ""
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "11b3fd36b286c11e42dbcf56d69cca39d354a44000b6f5f0b3f3170617ddd5e2",
+          "bytes": 40410,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "c757a26016dc04a7be6b59c15fc75e5cf4900488a7240c5ba67be5d2da005459",
+          "bytes": 140631,
+          "stderr": ""
+        }
+      },
+      "proof": "no_graph"
+    },
+    {
+      "case": "or_repeated_origin",
+      "source_sha256": "7ae3b4da02805cef80bda69072a7b541ad5b1c3996e54cebd9b24f281d8bc5ca",
+      "expected_stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n12\ndrop 15\ndrop 14\n15\n",
+      "before": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 10\n10\ndrop 12\n12\ndrop 15\n15\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "d2d9c94cadf75feb10cae753016f0c51151c68fc18d588c097199764cca16e1f",
+          "bytes": 5787,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "b87baad8f37cb918bf323a9761f03ae02e645db4271f51d81ded6c9c8ca7dfe7",
+          "bytes": 119308,
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "exit": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "interp": {
+          "exit": 0,
+          "stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n12\ndrop 15\ndrop 14\n15\n",
+          "stderr": ""
+        },
+        "oc": {
+          "exit": 3,
+          "stdout": "",
+          "stderr": "not yet ported: a value of `T`, which has a destructor (in function 0)\n"
+        },
+        "run": {
+          "exit": 0,
+          "stdout": "drop 10\ndrop 11\n10\ndrop 12\ndrop 13\n12\ndrop 15\ndrop 14\n15\n",
+          "stderr": ""
+        },
+        "core": {
+          "exit": 0,
+          "stdout_sha256": "4ba5428384476a5e1ec1053f2222d4e8dd414f5b50354ecca22f14d43b5e532e",
+          "bytes": 6595,
+          "stderr": ""
+        },
+        "emit-c": {
+          "exit": 0,
+          "stdout_sha256": "de5edb4d8311335493cbfdcc3cb19eff817752097d6a0e4e6c69494e29c544dc",
+          "bytes": 119633,
+          "stderr": ""
+        }
+      },
+      "proof": "no_graph"
+    }
+  ],
+  "adequacy_interpreter": {
+    "engine": "interp",
+    "exact_clause_failure": "panic: postcondition failed: result == balance - withdrawal - fee",
+    "faulty_body_without_checks": 70,
+    "inputs": [
+      100,
+      30,
+      2
+    ],
+    "observed_call": {
+      "alternative": 70,
+      "args": [
+        100,
+        30,
+        2
+      ],
+      "ensures": [
+        {
+          "actual": true,
+          "alternative": true,
+          "index": 0
+        }
+      ],
+      "requires_passed": true,
+      "result": 68,
+      "weak": true
+    },
+    "required": 68,
+    "weak_clause_accepted": [
+      68,
+      70
+    ]
+  },
+  "kernel_replay": "blocked: destructor graphs not emitted",
+  "solver_credit": "none"
+}

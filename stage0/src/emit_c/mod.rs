@@ -424,19 +424,33 @@ mod expr;
 mod frames;
 mod pat;
 mod program;
+use pat::except_rules;
 pub use program::emit;
 
 type Path = Vec<u32>;
+
+/// A part not destroyed with its value: always, or unless the C condition
+/// holds.
+type Rule = (Path, Option<String>);
+
+/// A pattern binding that owns the part at `path`. If alternatives of an
+/// or-pattern bind it to different parts, `alt` numbers this one among them,
+/// and the C variable `w<id>` holds the number of the one that matched.
+struct PartBind {
+    id: LocalId,
+    path: Path,
+    alt: Option<usize>,
+}
 
 /// Parts of a temporary that are not destroyed with it: they were moved
 /// into pattern bindings.
 #[derive(Clone)]
 enum Except {
     None,
-    Static(Vec<Path>),
+    Static(Vec<Rule>),
     /// Selected at run time by the arm that matched (`sel` holds its
     /// index, or -1 if none did).
-    Dynamic(String, Vec<Vec<Path>>),
+    Dynamic(String, Vec<Vec<Rule>>),
 }
 
 #[derive(Clone)]
@@ -517,6 +531,9 @@ struct FnEmitter<'a> {
     /// matched place is, not that of a copy that ends with the function
     /// ([own.ref.return]).
     aliases: HashMap<LocalId, String>,
+    /// Bindings with a `w<id>` variable, and how many of their alternatives
+    /// have been emitted.
+    origins: HashMap<LocalId, usize>,
 }
 
 /// C functions lifted out of the program's functions ([abi.closure]).

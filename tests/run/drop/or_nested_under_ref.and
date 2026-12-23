@@ -1,0 +1,24 @@
+// spec: own.drop, pat.bind
+// since: v0.09
+// stdout-file: or_nested_under_ref.out
+// An or-pattern under a reference beside one that moves its binding.
+struct T { n: i64 }
+impl Drop for T {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+fn t(n: i64) -> T { T { n } }
+enum I { P(T, T), Q(T, T) }
+enum W { One(I), Two(I) }
+enum E { A(T, T), B(T, T) }
+fn g(r: ref W, take e: E) -> i64 {
+    match (r, e) {
+        (.One(.P(x, _) | .Q(_, x)), .A(y, _) | .B(_, y)) => x.n * 10 + y.n,
+        (.Two(_), _) => 0,
+    }
+}
+fn main() {
+    const p = W.One(I.P(t(1), t(2)))
+    const q = W.One(I.Q(t(3), t(4)))
+    println("{g(p, E.B(t(5), t(6)))}")
+    println("{g(q, E.A(t(7), t(8)))}")
+}
