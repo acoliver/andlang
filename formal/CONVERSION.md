@@ -206,16 +206,30 @@ from the candidate results above.
 All 83 imported occurrences (75 `Example` declarations in four
 tuple members) remain unmapped. No proof was added for them. The
 inventory reads text and does not compare statements. A mapped
-target without a declaration pair has not been compared with
-anything.
+target without a declaration pair lacks that cross-check.
 
-The checks ran in a new full clone of `4d858d67` with the
-follow-up changes copied over it, so this is not a tested commit.
-They used Rocq 9.3.1, Lean 4.10.0 and the compiler built at
-`dbb60420` (SHA-256
-`0be8396da0aa3d50290d090ffaacac6a088271fd5e40de1339f94b11a4198fed`).
-`compiler/`, `bootstrap/`, `stage0/` and the Rocq theories are
-unchanged since that build.
+The first run used a copy of the changes over `4d858d67` and the
+compiler built at `dbb60420`. A fresh full clone detached at
+`458f8a6f02a289d914ee76b7a1bda4150f0b4b85` reproduced the results
+below. The tree was clean before and after. Follow the build commands
+above at this commit with Rocq 9.3.1, Lean 4.10.0 and Z3 4.14.0
+(CLI and Python). The rebuilt compiler passed `check compiler`.
+Its SHA-256 for this run was
+`581aaa1d5175d2c647fa5acdd377e2b808183181219912a30127a4622fc6b7b4`.
+Rebuilds on macOS produced different binary hashes despite identical
+generated `main.c`. The hash identifies the tested binary only.
+
+`sh formal/verify-conversion.sh all` exited 0 for the implemented
+scope. Run `angle` and `port.py --require-all` separately. Both
+still exit 1. The [Rocq CI run](https://github.com/acoliver/andlang/actions/runs/51300410084)
+does not run the local Lean or solver checks.
+
+The conversion base still includes main through `b872a3f6`.
+`python3 -B formal/port.py --since b872a3f6 --through 64fafeb8 --pending`
+and `git diff -M --name-status b872a3f6 64fafeb8` showed compiler,
+test and roadmap changes, no `formal/` edits. The converter owns
+that interval through `64fafeb841b24253921552b57ca0f31c03547455`.
+The results below do not cover that compiler.
 
 | Check | Result on 2026-12-23 |
 | --- | --- |
