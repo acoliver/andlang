@@ -1,0 +1,143 @@
+[
+  {
+    "case": "scoped_oe_t_two_names",
+    "old": "t.insert(1, \"first value long enough\"",
+    "new": "t.insert(2, \"first value long enough\"",
+    "expected_stdout": "1\n",
+    "before": {
+      "name": "scoped_oe_t_two_names",
+      "source_sha256": "f768de77e7487b50fe813e92cd64aaaf484c76d8081f40b17a91aa89e599240f",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "scoped_oe_t_two_names",
+      "source_sha256": "f768de77e7487b50fe813e92cd64aaaf484c76d8081f40b17a91aa89e599240f",
+      "graph_sha256": "783c8f0f0e4441f6db8ae259d526e59cca3a8cf5f76777c8381b38efbc221037",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 2)\n",
+      "named_census": {
+        "key": "u0:OgPin_scoped_oe_t_two_names_path:f",
+        "fate": "refused",
+        "detail": "oc: a scoped call result (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgPin_scoped_oe_t_two_names_path:f",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_oe_t_shared_self_loop",
+    "old": "ks.push(1)",
+    "new": "ks.push(6)",
+    "expected_stdout": "none\n",
+    "before": {
+      "name": "scoped_oe_t_shared_self_loop",
+      "source_sha256": "c6239fe4ae210c285ffe1ec34d2bff533d33801d97fdcbada19f928255436ab7",
+      "graph_sha256": "-",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "mismatch"
+    },
+    "after": {
+      "name": "scoped_oe_t_shared_self_loop",
+      "source_sha256": "c6239fe4ae210c285ffe1ec34d2bff533d33801d97fdcbada19f928255436ab7",
+      "graph_sha256": "153682eb5469f3d7c2fc3c45259283cd42c2fc9573e67f0891baa603e9df07f4",
+      "pin": "Legal",
+      "source_check": "true",
+      "oc": "true",
+      "census": "valid",
+      "upstream": "ok"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 33)\n",
+      "named_census": {
+        "key": "u0:OgPin_scoped_oe_t_shared_self_loop_path:Lo.all",
+        "fate": "refused",
+        "detail": "oc: a scoped call result (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "",
+      "named_census": {
+        "key": "u0:OgPin_scoped_oe_t_shared_self_loop_path:Lo.all",
+        "fate": "valid",
+        "detail": "",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  },
+  {
+    "case": "scoped_of_t_wipe_and_leave",
+    "old": "m: one(\"other value long enough\")",
+    "new": "m: List[String].new()",
+    "expected_stdout": "",
+    "before": {
+      "name": "scoped_of_t_wipe_and_leave",
+      "source_sha256": "e7f8bb7378a595f0948c66b9690f74313d4be319f3d39d804dde9056a4beec73",
+      "graph_sha256": "-",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "refused",
+      "census": "refused",
+      "upstream": "pending"
+    },
+    "after": {
+      "name": "scoped_of_t_wipe_and_leave",
+      "source_sha256": "e7f8bb7378a595f0948c66b9690f74313d4be319f3d39d804dde9056a4beec73",
+      "graph_sha256": "5951c6c0d69a642262cdd819d6557deba5205726664b0a84ce8ee2e95bb4f991",
+      "pin": "LegalPending",
+      "source_check": "true",
+      "oc": "false",
+      "census": "rejected",
+      "upstream": "pending"
+    },
+    "before_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "not yet ported: oc: a scoped call result (not yet) (in function 7)\n",
+      "named_census": {
+        "key": "u0:OgPin_scoped_of_t_wipe_and_leave_path:main",
+        "fate": "refused",
+        "detail": "oc: a scoped call result (not yet)",
+        "kind": "normal"
+      }
+    },
+    "after_details": {
+      "source_diagnostic": "",
+      "graph_diagnostic": "ownership: rejected at PC 48 (function 7)\n",
+      "named_census": {
+        "key": "u0:OgPin_scoped_of_t_wipe_and_leave_path:main",
+        "fate": "rejected",
+        "detail": "+14",
+        "kind": "normal"
+      }
+    },
+    "evidence": "not_replayed"
+  }
+]

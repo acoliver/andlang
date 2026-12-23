@@ -1,0 +1,182 @@
+[
+  {
+    "name": "scoped_oe_t_local_wiped_after_use",
+    "function": "f",
+    "source_sha256": "799aa537e020a26c09829d3b4ea922202a35b39a29824b678852e23df30b0f75",
+    "graph_sha256": "935ecd03baedac80c86a07f4eaad249215525a6a405bc53681e6990d76093778",
+    "mir_sha256": "1087d34aafd072e9821e400e637876872a200f56c884b93d3791da3a189fda7d",
+    "ordered_markers": [
+      "bind #0 s5 = stand 3(lend s1.1, lend p0)",
+      "branch s5.0",
+      "use n3",
+      "release #0",
+      "_ = stand 5(lend s1.1)"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_oe_t_copy_part_kept",
+    "function": "f",
+    "source_sha256": "b2f64429cce1b88c7b0ae86664ffb2713246881f004666883fb70e48689160c2",
+    "graph_sha256": "352364a8c614bf00761fe92f74d8a33442542b57c2ac34d0c24b70d886e164a4",
+    "mir_sha256": "8c62e06d1a0e6edb24caca0325214812043c05a946a5d1331d2d28d37c320b54",
+    "ordered_markers": [
+      "bind #0",
+      "branch s5.0",
+      "exit #0",
+      "return = move s6",
+      "use n2",
+      "held #0",
+      "release #0",
+      "_ = stand 4(lend s0.0)"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_oe_t_tail_match",
+    "function": "f",
+    "source_sha256": "a9e5a73772f106cdf6ae32516fc0653e8a9f3fbf81e8ece523d79cba4eda6e81",
+    "graph_sha256": "6a7f216440182444473f063d59e6eb3230b1ca9c3b942dc978adc00075770cfa",
+    "mir_sha256": "beeeff02e461f541f9be8fe25fe1e0df2f1a35189422c5923bb247168d1198d4",
+    "ordered_markers": [
+      "bind #0",
+      "branch s4.0",
+      "use n2",
+      "exit #0",
+      "return = move s5",
+      "release #0"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_oe_t_two_names",
+    "function": "f",
+    "source_sha256": "8b726e087a044f4a3e9b548a4828481251b6b4988c8860ed3c74ce77fe40125a",
+    "graph_sha256": "99bda200f5a98c2a2061714ee50f93fab1801a7084f456f12e08d7edaf871bcc",
+    "mir_sha256": "20b7c3ecc72e09a2d94fe9d729844eb5446d3bb98c87ee8a423e578b9495c957",
+    "ordered_markers": [
+      "bind #0",
+      "bind #1",
+      "exit #1",
+      "exit #0",
+      "return = move s8",
+      "exit #1",
+      "exit #0",
+      "return = move s9",
+      "use n3",
+      "use n4",
+      "exit #1",
+      "exit #0",
+      "return = move s10"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_oe_t_two_names_crossed",
+    "function": "f",
+    "source_sha256": "2aae00958177534f107df4a73f4286c086c61018be9ae592bf056205da278891",
+    "graph_sha256": "9afa8f5973afcbde9bf7554674f567aa650ed2b6e2b53a000491d49765ce267a",
+    "mir_sha256": "bb79d7a3c25afe1130096a7b4b838e0772e0990b59d38589de499eb06735de01",
+    "ordered_markers": [
+      "bind #0 s7 = stand 6(lend s0.1.1.0)",
+      "bind #1 s9 = stand 7(lend s0.1.0, lend s8)",
+      "use n3",
+      "release #1",
+      "use n5",
+      "release #0",
+      "_ = stand 5(lend s0.1.1.0)",
+      "_ = stand 4(lend s0.1.0)"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_oe_t_in_loop_break",
+    "function": "f",
+    "source_sha256": "eebcbe7ca93ad593f937df37b47c13129602b195a6b69f57d9513f7bef4c7650",
+    "graph_sha256": "a3f6c579b59ffec0c7a74b2ba455b3a330035ef3a1818822f2a934f3b72b9587",
+    "mir_sha256": "ae80d083e3533f7cbdb2b656d2d3ccecd65176366d131fc85327b05f264b5b60",
+    "ordered_markers": [
+      "bind #0",
+      "exit #0",
+      "again L3",
+      "exit #0",
+      "break L0",
+      "use n4",
+      "release #0",
+      "again L3"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_oe_t_unused",
+    "function": "f",
+    "source_sha256": "e07f2a2824eae20c48bc7137c56814bf91f0bb68505b8861fa479917d5c07ed6",
+    "graph_sha256": "b8b8fdd150b93e2014f14ddbe574f3bf2ea468ae791b7fb600ad206698de965d",
+    "mir_sha256": "2adc6191d5302e79f6792d65e2b1ae241acc2f0484e57a1a9551d9a0bebd51d9",
+    "ordered_markers": [
+      "bind #0 s2 = stand 6(lend s0.1.1.0)",
+      "release #0",
+      "_ = stand 5(lend s0.1.1.0)"
+    ],
+    "graph": "true",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_of_t_crossed",
+    "function": "main",
+    "source_sha256": "9974d281e25cdb9f12bae9089b47161df432fb04f6b324227baf1d76a210f5b9",
+    "graph_sha256": "2438909e5838a901771d5c3e1470d1d9b0f6512870866a51bcbfe88f1bf06c67",
+    "mir_sha256": "3ade42db5f8c23cd643e262aa9d19706b53f7719bbec933340e876f270ecf389",
+    "ordered_markers": [
+      "bind #0",
+      "bind #1",
+      "use n3",
+      "_ = stand 3(lend s0.0)",
+      "use n4",
+      "exit #1",
+      "exit #0"
+    ],
+    "graph": "false",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_of_t_wipe_and_leave",
+    "function": "main",
+    "source_sha256": "cbb037113a635095b86a451b324476e7caa57cd9c5f8d5a9c34dd4fa487d9300",
+    "graph_sha256": "2ecbac96d0b7f538baf9f90d60e2b7eab5bc23ae04d6d90bbacb8948a5e1ad9d",
+    "mir_sha256": "b10c06b0f11f464824566700e427bdb92236cdd638cca9a4df20ed0f15466926",
+    "ordered_markers": [
+      "bind #0",
+      "_ = stand 3(lend s0.0)",
+      "exit #0",
+      "return = lit",
+      "use n2",
+      "exit #0",
+      "return = move s6"
+    ],
+    "graph": "false",
+    "evidence": "not_replayed"
+  },
+  {
+    "name": "scoped_of_t_loop_break",
+    "function": "main",
+    "source_sha256": "c5d4a2c4e90fc0622652c8d908a5442ba0839be052e5a5db1507ebe68fc31935",
+    "graph_sha256": "444b8a46bba578db10054e1fa0b8746a6956a2a772d588d04c3e0a41fa153e07",
+    "mir_sha256": "1bde3722080f8f8cad72d50e387dad2b93391ba1dddd2bbc31191ac69c5fbebe",
+    "ordered_markers": [
+      "bind #0",
+      "use n2",
+      "_ = stand 3(lend s0.0)",
+      "break L0",
+      "exit #0"
+    ],
+    "graph": "false",
+    "evidence": "not_replayed"
+  }
+]

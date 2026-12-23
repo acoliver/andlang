@@ -6,6 +6,170 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+Upstream synchronized through `b872a3f63bd669316a7b92c881af9e17ff0f144a`
+on 2026-12-22. Nine commits since `7454445e` cover the Gate 3
+named scoped-call result stage, more positive and negative ownership
+pins, measured census reporting, and the still-inactive typed
+services and lexer check-elision proposals. A fresh native compiler
+built by the preceding native compiler passes its source self-check.
+Upstream compiler, tests, docs, Rocq and solver sources and release
+gate files are unchanged by conversion-specific work.
+
+### Named scoped-call result observations
+
+The [delta runner](lean/transfer/named_scoped_delta.py) records
+[all new and changed pins](lean/transfer/named_scoped_pin_delta.json)
+on the actual previous and merged native compilers.
+
+- All 50 new upstream pins reproduce their specified classification:
+  28 OK, 22 pending, no mismatch. The 16 Legal pins emit true
+  graphs and valid named census rows; the three LegalPending
+  pins (crossed last use, early branch exit, loop break) emit false
+  graphs despite source acceptance. Of 31 illegal pins, 27 emit
+  false graphs and four refuse. Eighteen source-admitted illegal
+  pins emit false and one source-admitted illegal pin refuses. No
+  illegal fixture was executed; refusal is not proof of unsafety.
+- Seven prior pins improve from refusal to an emitted graph:
+  three legal static-fallback named-result cases now emit true
+  and have valid named census rows; four illegal cases emit false
+  and have rejected named rows. All other prior observations are
+  unchanged, including the 510 carried kernel observations.
+- All 22 legal new/changed source fixtures match independently
+  specified interpreter output on both real compilers. Three
+  [input-only path controls](lean/transfer/named_scoped_path_evidence.json)
+  also agree with specified outputs on both: second named result
+  absent (early return 1), shared-receiver loop exits on missing
+  key (none), and a branch clears its origin before returning
+  (no stdout). The last remains a legal false graph. These are
+  finite observations, not proof of all paths.
+- Ten [ordered MIR controls](lean/transfer/named_scoped_mir_evidence.json)
+  cover bind/use/exit/release sequences for distinct origins,
+  copying a part, early loop exits, tail return and the three late
+  release boundaries. Every graph hash matches the full pin scan.
+  Named scoped holds are not silently omitted, and the crossed
+  last-use failure retains the hold at the conflicting write.
+  These markers are diagnostic, not a correspondence proof.
+
+The full ledger now covers 1,678 pins: 1,254 OK, 25 improved,
+399 pending, zero mismatches, and 1,055 named census observations.
+There are 46 newly emitted graphs among the 50 new pins, seven
+newly emitted graphs among prior pins, and three emitted path
+variant graphs. These 56 graph obligations remain independently
+unreplayed (including the four legal false graphs across pins and
+variants). Four new pins have no graph. No new graph/kernel
+coverage metric is inferred from a compiler verdict.
+
+The [full compiler census](lean/transfer/named_scoped_compiler_census.json)
+compares the preceding full output (verified hash and summary)
+to the merged six-shard scan. Functions: 4,200 to 4,209; valid:
+4,188 to 4,198; closed: 3,847 to 3,859; open: 23 to 21; refused:
+12 to 11; valid under foreign premises: unchanged at 318.
+No previous closed named row is lost. `Lower.observed_ensures`
+changes from refused to closed, `Lower.body` and
+`Lower.function` from open to closed; nine new helpers are closed.
+All remaining rows are unchanged. This independently reproduces
+upstream's documented stage-3 census, not new kernel proofs.
+
+### Remaining proof boundary for this delta
+
+The lowering uses existing BindScoped, scoped tests/commits and
+release/exit operations. Its source-correspondence obligations
+include:
+
+1. Named immutable enum values with scoped views and copy parts
+   have no independent storage slot. Prove that a recognized
+   initialization binds exactly the returned storage/origins, the
+   synthetic unit shape is never accessed as a real value, and
+   `named_local` selects the live binding of the correct
+   alternative without observing stale entries or a released hold.
+   Unsupported initialization, ordinary place use or transfer
+   must refuse, not erase source behavior.
+2. The name and derived views/aliases must keep every origin
+   alive and prevent conflicting writes or moves. Prove enum
+   liveness tracking, pattern tests and commits, nested scopes
+   and correct origin attribution for shared-parameter or
+   foreign-summary returns. The source name is not a copy of
+   the storage; a copied scalar part must not retain a view.
+3. `end_views`, scope depth, the top-of-stack hold check and
+   `viewed_later` must justify release after the last use of
+   the source name and all derived names. Prove correct
+   initialization/rebinding across repeated alternative arms
+   and loop iterations; prove all return, break and continue
+   edges carry the live holds until no use remains. In the
+   conservative LIFO and early-exit cases the loan may end too
+   late, and those legal false graphs remain unconverted.
+4. `tail_to`/existing `bound_ret` must evaluate the return
+   value into the outer temporary exactly once before leaving
+   the holds and preserve cleanup and result provenance, not
+   release on a reachable edge before it has finished.
+   `granted_scrutinee` retains the old tested-place behavior;
+   relaying through `arm_test` and `arm_commit` must preserve
+   non-scoped pattern semantics as well. Compiler-census
+   closure of the new helpers does not prove these obligations.
+
+The new [lexer check-elision proposal](../docs/design/lexer-checks.md)
+does not implement check removal. The merged compiler's fresh
+`Lexer.bytes_at` Core reflection matches `BytesAtCore.v` byte
+for byte and the 11 exporter rejection controls pass. The
+future site proof must preserve the initial checked addition and
+panic behavior, derive the guarded inner index/addition/step
+bounds for the exact descriptor and target width, separately
+account for every generated IR occurrence, and validate artifact
+and premise identity before authorizing an optional transformation.
+A theorem with the existing reflected 64-bit premises alone
+cannot authorize unchecked lowering. No optimized artifact or
+new proof was produced for this proposal.
+
+The [typed service proposal](../docs/design/typed-services.md)
+requires transitive effect summaries that do not exist yet.
+Service identity requirements are not effects: discharging a
+requirement with a provider does not discharge its host reads,
+writes or panic/blocking effects. Preserve the proposed
+obligations for selected-provider contracts, scoped restoration
+and ownership/escape, transitive effects including cleanup and
+unknown calls, ABI and dependency invalidation, and closed-root
+test reuse. The syntax remains inactive. Neither proposal alters
+D023 or the Rocq release gates.
+
+**Pending for this new delta:** 53 emitted pin graphs plus three
+path variants require independent kernel replay, four new pins
+are graphless, three upstream legal pins remain graph-rejected
+(including one tested early-exit variant), and the source
+correspondence obligations above remain open. Lean, Rocq, Z3 and
+Cargo are unavailable; the delta replay was attempted and
+refused because kernels are not installed. No new axioms or
+holes, solver results, kernel proof credit or Rust test-suite
+pass are claimed. The formal input manifest matches and the
+port inventory remains 470 sources, 92 audits, 35 mapped and
+75 pending commands. Historical backfill through `7454445e`
+is assigned to compiler-3 via #268; this delta is separate.
+Keep the new graph rows and reconcile historical replay
+provenance by exact source and graph identity at integration.
+
+Reproduce from this snapshot and the preceding native compiler
+and corresponding full sharded census outputs:
+
+```sh
+git show 61a9b104:formal/lean/transfer/pin_evidence.tsv >/tmp/named-prior-pins.tsv
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/named_scoped_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/named-prior-pins.tsv --ledger /tmp/named-pin-evidence.tsv --evidence /tmp/named-pin-delta.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/named_scoped_delta.py --marker-evidence /tmp/named-markers.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/named_scoped_delta.py --before /absolute/path/to/prior/andc --path-evidence /tmp/named-paths.json
+python3 -B formal/lean/transfer/named_scoped_delta.py --census-before /tmp/prior-census.tsv --census-after /tmp/merged-census.tsv --evidence /tmp/named-census.json
+python3 -B formal/pilot/export_bytes_at.py /absolute/path/to/merged/andc --check formal/pilot/BytesAtCore.v
+/absolute/path/to/merged/andc core --error-format=short compiler >/tmp/named-compiler.core
+python3 -B formal/pilot/test_export_bytes_at.py /tmp/named-compiler.core
+make -C formal -j4 dev
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/named_scoped_delta.py --replay /tmp/named-pin-delta.json
+ANDC=/absolute/path/to/merged/andc python3 -B formal/lean/transfer/named_scoped_delta.py --replay-paths
+```
+
+The replay commands require both kernels and preserve the
+failure/pending status of unresolved source expectations.
+Successful replay of a false graph is not proof that its
+source program is unsafe.
+
+## Previous evidence (through 7454445e)
+
 Upstream synchronized through `7454445e3151b590c0cdc0de87cd08564b36e027`
 on 2026-12-22. Seven commits since `f8b44330` fix
 selected-alternative ownership/destruction in Core and both C

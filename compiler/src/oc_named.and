@@ -22,13 +22,13 @@ import self.ir.{Expr, Pat}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Descriptor, Field}
-import self.og_types.{signature, shape, scoped_kind, index_path}
+import self.og_types.{signature, shape, scoped_kind, index_path, named_kind}
 import self.og_views_ok.{origin_indices}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Rv, Op, Dest, Value, held_of}
 import self.oc_build.{Cx, add, release_to, temp, owner, copied}
-import self.oc_bind.{scoped_call, open_binding, unbind}
-import self.oc_match.{extend}
+import self.oc_bind.{scoped_call, open_binding, unbind, scoped_scrutinee, bind_scrutinee, bound, own_hold}
+import self.oc_match.{Source, extend}
 import self.oc_lent.{ended_view, may_hold}
 import self.oc_view.{Origin, is_name, note, check_depth, shared_grant}
 
@@ -300,4 +300,63 @@ pub fn lent_origins(g: Globals, b: Body, e: Id[Expr], ns: [usize], rv: Rv) -> Re
 /// array, box, pointer, function or view at any depth.
 fn plain(g: Globals, t: Ty) -> bool {
     !may_hold(g, t, Ty.Str, 0) && !g.can_lend(t)
+}
+
+/// Whether `const u = e` names the value of scoped call `e`.
+pub fn names_call(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, e: Id[Expr]) -> bool {
+    named_kind(g, src, b, u as usize) && scoped_scrutinee(g, src, b, cx, e)
+}
+
+/// `const u = e` of scoped call `e`: the call is bound as a scrutinee is
+/// (oc_bind), and `u` names the binding. Its loan ends as a returned
+/// view's does, after the last statement that mentions `u` or a name
+/// made through it (oc_view.end_views).
+pub fn name_scoped(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, e: Id[Expr]) -> Result[(), String] {
+    const (_, _, loan) = bind_scrutinee(g, src, b, mut cx, e)?
+    const h = match loan {
+        Some(h) => h,
+        None => return Err("oc: a scoped call with no binding".to_string()),
+    }
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.named.push((u, h))
+    cx.views.push((h, u))
+    Ok(())
+}
+
+/// The binding local `u` names, if it names one. An arm built once per
+/// alternative names it again, and the last entry counts.
+pub fn named_local(cx: Cx, u: u32) -> usize? {
+    var out: usize? = None
+    for x in cx.named {
+        if x.0 == u {
+            out = Some(x.1)
+        }
+    }
+    out
+}
+
+/// Scrutinee `s` read as scoped binding `h`, which it names: no loan is
+/// returned, as the name ends it.
+pub fn named_scrutinee(cx: Cx, h: usize) -> Result[(Access, Source, usize?), String] {
+    const (slot, _) = bound(cx, h)?
+    Ok((owner(slot), Source.Scoped(h), None))
+}
+
+/// The binding expression `s` names, if it is such a name.
+pub fn named_hold(b: Body, cx: Cx, s: Id[Expr]) -> usize? {
+    ref x = b.exprs.get(s)
+    match x.kind {
+        .Local(u) => named_local(cx, u),
+        _ => None,
+    }
+}
+
+/// Whether a binding a local names is open.
+pub fn name_open(cx: Cx) -> bool {
+    for x in cx.named {
+        if own_hold(cx, x.1) {
+            return true
+        }
+    }
+    false
 }

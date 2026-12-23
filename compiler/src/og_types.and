@@ -488,7 +488,19 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
         }
         return fixed_shape(g, src, l.ty)
     }
+    if mir && named_kind(g, src, b, k) {
+        return Ok(Tree.Unit(()))
+    }
     shape(g, src, l.ty)
+}
+
+/// Whether local `k` is a `const` of an enum type holding views whose
+/// other parts are copies: a name for the value of a scoped call
+/// (oc_named.name_scoped), with no slot of its own, where it is not a
+/// fixed `const`.
+pub fn named_kind(g: Globals, src: Sources, b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    !l.hidden && !l.pattern && l.kind is .Const && l.ty is .Enum(_) && scoped_kind(g, src, l.ty) && copy_parts(g, src, l.ty)
 }
 
 /// Whether local `k` is a `const` of an enum type holding views, such as

@@ -25,6 +25,7 @@ import self.oc_view.{end_views, close_views, release_dead}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
 import self.oc_bind.{owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
+import self.oc_named.{name_open}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
@@ -275,10 +276,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
         match bl.tail {
             Some(t) => {
                 cx.at.push((blk, bl.stmts.len() + 1, Some(t)))
-                const r = match still_dest(cx, dest) {
-                    Some(slot) => still_into(g, src, b, mut cx, t, slot),
-                    None => deliver(g, src, b, mut cx, t, take dest),
-                }
+                const r = tail_to(g, src, b, mut cx, t, take dest)
                 const _ = cx.at.pop()
                 r?
             },
@@ -289,6 +287,18 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
     }
     close_views(mut cx)
     Ok(())
+}
+
+/// Tail value `t` of a block, put at `dest`. A name for a scoped call
+/// result ends before the function's value is given, as at a `return`.
+fn tail_to(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest: Dest) -> Result[(), String] {
+    if dest is .Return && name_open(cx) && !(b.exprs.get(t).ty is .Never) {
+        return bound_ret(g, src, b, mut cx, Some(t))
+    }
+    match still_dest(cx, dest) {
+        Some(slot) => still_into(g, src, b, mut cx, t, slot),
+        None => deliver(g, src, b, mut cx, t, take dest),
+    }
 }
 
 /// The value of a block with defers: computed into a temporary, then the

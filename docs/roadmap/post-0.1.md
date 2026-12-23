@@ -70,6 +70,10 @@ ordinary indices. No new parser or checker feature in this milestone.
 
 Decision D022, [`../design/build-architecture.md`](../design/build-architecture.md).
 
+**Proposed in #212.** Review [typed service dependencies](../design/typed-services.md)
+and the test execution record before freezing interfaces. Prototype scoped
+binding in 0.4 and review syntax in 0.5 after measuring specialization.
+
 - Package interfaces (`.andi`) with separately hashed semantic, ABI,
   body and contract projections; per-function checking and recorded
   dependencies, so a private body edit rebuilds no downstream package.
@@ -101,6 +105,10 @@ Target with_split_mut and with_chunks_mut only after [own.partition]
 replay and lowering checks. Test stale child rejection and parent reuse.
 
 ## v0.4: LLVM backend for development and release
+
+**Proposed in #213.** Measure [bounds and overflow checks in the lexer](../design/lexer-checks.md)
+at the LLVM handoff. Keep entry traps and demonstrate loop check removal
+only with adequate evidence. Report optimized machine code separately.
 
 > **Proposed for 0.9** · [Sparquic #144](sparquic-runtime.md). Use the first LLVM target to demonstrate an Andlang-only application dependency graph.
 

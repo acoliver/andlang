@@ -1,0 +1,125 @@
+{
+  "upstream": "b872a3f63bd669316a7b92c881af9e17ff0f144a",
+  "previous": "7454445e3151b590c0cdc0de87cd08564b36e027",
+  "before": {
+    "sha256": "c13c25695b9883734c961414cdb5a0a9cc7b64ceb8e9b0acb1fc7ab4823586da",
+    "summary": "oc-census: 4200 functions: valid 4188 (3847 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 12, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 318"
+  },
+  "after": {
+    "sha256": "da3fa2d5f199626a1e1b661b3a4b5c7d6ce925f9ae326ae9aa82299798ea2d63",
+    "summary": "oc-census: 4209 functions: valid 4198 (3859 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 11, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 318"
+  },
+  "prior_hash_matches": true,
+  "prior_summary_matches": true,
+  "removed": [
+    {
+      "key": "u0:core_contract:Lower.observed_ensures",
+      "kind": "normal",
+      "fate": "refused",
+      "detail": "oc: a scoped call result (not yet)",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:Lower.body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:Lower.function",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "open",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "u0:core_contract:Lower.observed_ensures",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:Lower.body",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:core_lower:Lower.function",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_flow:tail_to",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_match:granted_scrutinee",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:name_open",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:name_scoped",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:named_hold",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:named_local",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:named_scrutinee",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:oc_named:names_call",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:og_types:named_kind",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [],
+  "evidence": "compiler_census_observation"
+}
