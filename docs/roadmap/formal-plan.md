@@ -399,7 +399,7 @@ the approved program profile.
 |---|---|
 | First unit | Prove the slice and byte operations the lexer uses. Measure proof production, review and replay as described in [#103](https://github.com/acoliver/andlang/issues/103). |
 | Before 0.9 | Check ownership for every `std` body. Replace temporary stand-ins with summaries backed by validated evidence for the actual definitions. |
-| By 0.9 | Prove the contracts of the library modules used by the reference programs, including their transitive dependencies. Publish the remaining coverage gaps. |
+| By 0.9 | Prove the contracts of the library modules used by the reference programs, including their transitive dependencies. Run `--check-ub` and bounded model checking across all `std` packages. Publish the remaining coverage gaps. |
 | Before 1.0 | Independently replay the proofs for every shipped module and implementation. Leave no unresolved library obligation. |
 
 Rocq is the proof system for [#211](https://github.com/acoliver/andlang/issues/211).
@@ -427,6 +427,8 @@ be part of its caller's proof. A generic proof may cover many instances
 if its hypotheses hold for each one. Account for all permitted exits,
 including errors, panics, cleanup and any promised progress. Prove that
 safe interfaces preserve their representation and ownership invariants.
+This includes proving that `unsafe` types are safely encapsulated as the
+Rocq model expands to origins, closures and threads.
 
 When a library operation calls a host service, state the service contract
 explicitly. Prove that the wrapper meets its obligations for every

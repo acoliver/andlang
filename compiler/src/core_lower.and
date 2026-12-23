@@ -91,6 +91,9 @@ pub struct Lower {
     /// The `mut ref` bindings of the function and the places they name,
     /// their indices evaluated where they were bound.
     pub aliases: List[(u32, Located)]
+    /// Of the pattern lowered last: for each or-pattern that binds owned
+    /// parts, outermost first, the slot holding which alternative matched.
+    pub chosen: List[u32]
     /// The clauses the contract checks lowered so far refer to.
     pub clauses: List[CoreClause]
     /// Candidate checks indexed by exact condition in the current parent.
@@ -104,7 +107,7 @@ pub struct Lower {
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32, observing: bool, libc_abs: usize?) -> CoreProgram {
-    var cx = Lower { observing, libc_abs, pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
+    var cx = Lower { observing, libc_abs, pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), chosen: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
     cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0

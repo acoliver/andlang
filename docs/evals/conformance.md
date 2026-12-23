@@ -92,10 +92,13 @@ error codes tested.
 - At v0.4, the [LLVM plan](../roadmap/post-0.1.md#v04-llvm-backend-for-development-and-release)
   calls for nightly comparisons of generated programs across C, LLVM
   and the interpreter.
-- Further checks include running unsafe and library tests with the planned
-  `--check-ub` mode and comparing the interpreter with the executable Rocq
-  model on common inputs ([sem.model]). These are outside the current
+- Compare the interpreter with the executable Rocq model on common
+  inputs ([sem.model]). Run unsafe and library tests with the planned
+  `--check-ub` mode. These checks extend beyond the current
   [v0.2 interpreter gate](../roadmap/v0.2-plan.md).
+- By [0.9](../roadmap/post-0.1.md#09-first-public-release), the Rocq
+  model must cover every core ownership rule. All `std` packages must
+  pass `--check-ub` and bounded model checking. Report the bounds used.
 
 Conformance tests exercise specific examples. The [library release check](../roadmap/formal-plan.md#standard-library-proofs-before-10)
 also requires independent proof replay for every shipped implementation

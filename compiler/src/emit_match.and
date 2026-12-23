@@ -7,7 +7,7 @@ import self.types.{Ty}
 import self.ir.{Expr, Arm, copy_place}
 import self.globals.{Globals, Sources}
 import self.emit_fn.{Val, TempDrop, Except}
-import self.emit_pat.{Scrut}
+import self.emit_pat.{Scrut, PartBind, except_rules}
 import self.token.{clone_opt}
 
 impl Globals {
@@ -17,7 +17,7 @@ impl Globals {
             None => return Val.Never,
         }
         const owned = s.place is None || moves
-        var binds = List[List[(u32, List[u32])]].new()
+        var binds = List[List[PartBind]].new()
         for a in arms {
             binds.push(if owned { self.em_owned_binds(a.pat) } else { List.new() })
         }
@@ -73,16 +73,12 @@ impl Globals {
 
     /// For a temporary scrutinee that needs dropping: a variable recording
     /// which arm matched, so that the drop skips what that arm moved out.
-    fn em_drop_selector(mut self, s: Scrut, binds: [List[(u32, List[u32])]]) -> String {
+    fn em_drop_selector(mut self, s: Scrut, binds: [List[PartBind]]) -> String {
         const x = self.em_temp()
         self.em_line("int {x} = -1;".as_str())
-        var arms = List[List[List[u32]]].new()
+        var arms = List[List[(List[u32], String?)]].new()
         for b in binds {
-            var paths = List[List[u32]].new()
-            for p in b {
-                paths.push(p.1.clone())
-            }
-            arms.push(take paths)
+            arms.push(except_rules(b[..]))
         }
         self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(x.clone(), arms) })
         x

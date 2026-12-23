@@ -1,0 +1,19 @@
+// spec: own.drop, pat.bind
+// since: v0.09
+// stdout-file: or_part_kept.out
+// A part bound by an or-pattern and moved on; the other part is destroyed.
+struct T { n: i64 }
+impl Drop for T {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+fn t(n: i64) -> T { T { n } }
+enum E { A(T, T), B(T, T) }
+fn keep(take x: T) -> T { x }
+fn g(take e: E) -> T {
+    match take e { .A(x, _) | .B(_, x) => keep(take x) }
+}
+fn main() {
+    const a = g(E.A(t(1), t(2)))
+    const b = g(E.B(t(3), t(4)))
+    println("{a.n} {b.n}")
+}

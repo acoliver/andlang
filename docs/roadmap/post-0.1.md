@@ -225,6 +225,8 @@ adapter costs separate from the pure Andlang measurements.
 - Ship the [documented verification subset](formal-plan.md#6-the-v09-specification-subset).
   Publish the status of every requirement in the coverage matrix and
   distinguish proved, conditional, tested and open properties ([sem.tcb]).
+- The Rocq model covers every ownership rule in the core profile, and
+  `std` packages pass `--check-ub` and bounded model checking runs.
 - Replay a combined proof of source elaboration, ownership safety,
   program properties and LLVM lowering on a closed reference example.
   General static contract verification for the supported subset comes
@@ -267,6 +269,8 @@ and floating-point algebra from sequential proof claims.
   open items with reasons, including any unsupported concurrency,
   progress or relational claims. An open research question cannot
   excuse a missing proof of a shipped library operation.
+- Extend the Rocq model to origins, closures and threads, and prove that
+  `std`'s `unsafe` types are safely encapsulated (D017, tier 4b).
 - Objective-C header import; Andlang compute kernels (SPIR-V/MSL/PTX,
   [hw.kernels]); shader binding generator.
 - C++ import if demand is proven.
