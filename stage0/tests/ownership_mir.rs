@@ -634,7 +634,6 @@ fn defer_pairs() {
         ("defer_end_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    grow(mut s)\n}\n"),
         ("defer_jump_break_good", "fn main() {\n    var n: i64\n    var k = 0\n    loop {\n        defer { n = 1 }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(\"{n}\")\n}\n"),
         ("defer_jump_cont_good", "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        if i == 0 {\n            continue\n        }\n    }\n}\n"),
-        ("defer_jump_guard_bad", "fn eat(take s: String) { println(\"ate {s}\") }\nfn main() {\n    var s = \"original long enough string for heap storage\".to_string()\n    var k = 0\n    loop {\n        defer {\n            s = \"replacement long enough string for heap storage\".to_string()\n            match 1 {\n                1 if { eat(take s); false } => { s = \"guard true\".to_string() },\n                _ => {},\n            }\n        }\n        eat(take s)\n        if k == 0 { break }\n        k += 1\n    }\n    println(s)\n}\n"),
         ("defer_jump_move_break_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    loop {\n        s = \"b\".to_string()\n        defer { eat(take s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n"),
         ("defer_jump_move_cont_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        {\n            defer { eat(take s) }\n            if i == 0 {\n                continue\n            }\n        }\n        s = \"b\".to_string()\n    }\n}\n"),
         ("defer_jump_outer_good", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    defer { eat(take s) }\n    loop {\n        defer { println(s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n"),
@@ -664,11 +663,13 @@ fn defer_pairs() {
 /// not reached, a defer that does not finish, one registered where no
 /// path reaches, code after a call that never returns, a closure body
 /// that never finishes, a `&&` or `||` whose right side never finishes,
+/// a deferred `match` whose guard moves a value ([own.move]),
 /// and an expression of type `Never` whose lowering finishes (an empty
 /// `match`). Each program is rejected by `check`.
 #[test]
 fn defer_unbuilt_checks_are_refused() {
     for (name, source) in [
+        ("defer_jump_guard_bad", "fn eat(take s: String) { println(\"ate {s}\") }\nfn main() {\n    var s = \"original long enough string for heap storage\".to_string()\n    var k = 0\n    loop {\n        defer {\n            s = \"replacement long enough string for heap storage\".to_string()\n            match 1 {\n                1 if { eat(take s); false } => { s = \"guard true\".to_string() },\n                _ => {},\n            }\n        }\n        eat(take s)\n        if k == 0 { break }\n        k += 1\n    }\n    println(s)\n}\n"),
         ("defer_ref_and_return", "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    if c && { return } {} else { return };\n}\nfn main() { test(false) }\n"),
         ("defer_ref_clo_loop", "fn main() {\n    var s = \"a\".to_string()\n    defer { println(s) }\n    const f: fn() = () => loop {}\n    if true { const y = s; f(); }\n}\n"),
         ("defer_ref_clo_never", "fn stop() -> Never { loop {} }\nfn main() {\n    var n: i64\n    defer { println(\"{n}\") }\n    const f: fn() = () => stop()\n    if true { f(); return; } else { n = 1 }\n}\n"),
@@ -838,20 +839,23 @@ fn binding_condition_pairs() {
 }
 
 /// A guard that moves the scrutinee and fails, then an arm that moves it
-/// again, which would free the value twice (#217). Both reject it.
+/// again, which would free the value twice (#262). The source rejects
+/// the guard's move, and the MIR refuses to build it.
 #[test]
 fn failing_guard_move_is_rejected() {
     let out = oc("ic_guard_move_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match it {\n        _ if { eat(take it); false } => {},\n        _ => eat(take it),\n    }\n}\n");
-    assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    let refusal = String::from_utf8_lossy(&out.stderr);
+    assert!(refusal.contains("a move, in a `match` guard, of a value declared outside it"), "{refusal}");
     let checked = check("ic_guard_move_bad");
     let text = String::from_utf8_lossy(&checked.stderr);
-    assert!(!checked.status.success() && text.contains("error[E0505]"), "check: {text}");
+    assert!(!checked.status.success() && text.contains("error[E0530]"), "check: {text}");
 }
 
-/// The source starts an arm from the scrutinee's state joined with what
-/// each earlier guard left, so a guard's assignment repairs nothing there,
-/// and checks a body after its guard's outcomes join.
-/// The MIR reaches each arm from both states too. These programs, each
+/// The source starts each arm from the state before the earlier guards, so
+/// a guard's assignment repairs nothing there, and checks a body after its
+/// guard's outcomes join. The MIR reaches an arm from the state before a
+/// guard and from the one after it fails. These programs, each
 /// rejected by `check`, never validate.
 #[test]
 fn guard_flow_never_validates() {

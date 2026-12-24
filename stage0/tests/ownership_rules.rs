@@ -550,8 +550,8 @@ fn batch_fifteen_rules() {
         ("b15_r_or_mixed", "scoped enum E { A(ref(static) str), B(str) }\nfn f(e: E) -> usize { match e { .A(s) | .B(s) => s.len() } }\nfn main() {}\n", LegalPending),
         ("b15_r_ref_option", "enum K { Named(ref(static) str, i32), Other }\nfn f(o: Option[ref K]) -> usize { match o { Some(.Named(name, _)) => name.len(), _ => 0 } }\nfn main() {}\n", LegalPending),
         ("b15_r_param_field", "struct M { name: ref(static) str, n: i32 }\nfn f(s: str) -> M { M { name: s, n: 1 } }\nfn main() {}\n", IllegalUnbuilt),
-        ("b15_f_guard_move", "struct M { name: ref(static) str, s: String }\nfn eat(take m: M) -> bool { false }\nfn f(take m: M) -> usize { match m { M { name: _, s: _ } if eat(take m) => 0, M { name, s: _ } => name.len() } }\nfn main() {}\n", IllegalHole),
-        ("b15_f_guard_move_nested", "struct M { name: ref(static) str }\nstruct O { m: M, n: i32 }\nfn eat(take o: O) -> bool { false }\nfn f(take o: O) -> usize { match o { O { m: _, n: _ } if eat(take o) => 0, O { m: M { name }, n: _ } => name.len() } }\nfn main() {}\n", IllegalHole),
+        ("b15_f_guard_move", "struct M { name: ref(static) str, s: String }\nfn eat(take m: M) -> bool { false }\nfn f(take m: M) -> usize { match m { M { name: _, s: _ } if eat(take m) => 0, M { name, s: _ } => name.len() } }\nfn main() {}\n", IllegalUnbuilt),
+        ("b15_f_guard_move_nested", "struct M { name: ref(static) str }\nstruct O { m: M, n: i32 }\nfn eat(take o: O) -> bool { false }\nfn f(take o: O) -> usize { match o { O { m: _, n: _ } if eat(take o) => 0, O { m: M { name }, n: _ } => name.len() } }\nfn main() {}\n", IllegalUnbuilt),
         ("b15_t_struct_static", "struct M { name: ref(static) str, s: String }\nfn f(m: M) -> usize { match m { M { name, s: _ } => name.len() } }\nfn main() {}\n", Legal),
     ] {
         pin(name, source, expected);

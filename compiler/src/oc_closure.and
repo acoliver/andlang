@@ -175,15 +175,18 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     for w in writers {
         add(mut cx, Op.EndMut(w.0))?
     }
-    // No jump in the body leaves it.
+    // No jump in the body leaves it, and it moves only its own locals
+    // (`frozen`), which a guard that calls it does not restrict.
     const loops = std.mem.replace(mut cx.loops, List.new())
     const defers = std.mem.replace(mut cx.defers, List.new())
+    const guarded = std.mem.replace(mut cx.guarded, List.new())
     cx.bodies += 1
     const body = cx.closures[k].body
     const r = deliver(g, src, b, mut cx, body, Dest.Init(owner(result)))
     cx.bodies -= 1
     cx.loops = loops
     cx.defers = defers
+    cx.guarded = guarded
     r?
     // The source continues after a call by its type, which a body that
     // never finishes would not show here.

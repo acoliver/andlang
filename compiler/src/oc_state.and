@@ -43,6 +43,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.names = b.locals.len()
     cx.bodies = 0
     cx.frozen = frozen(b)
+    cx.guarded = List.new()
     cx.defers = List.new()
     cx.dynamic = List.new()
     cx.lit = None

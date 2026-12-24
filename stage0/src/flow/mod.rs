@@ -103,6 +103,7 @@ pub fn check(p: &mut Program, src: &SourceMap) -> Diagnostics {
                 loop_defers: vec![0; f.loops],
                 captured: Vec::new(),
                 frozen: vec![None; f.locals.len()],
+                guard: None,
             };
             let mut st = vec![St::Uninit; f.locals.len()];
             for &p in &f.params {
@@ -148,6 +149,9 @@ struct Analyzer<'a> {
     /// Locals captured by a closure bound to a local: the closure's name and
     /// where it was bound. They cannot be moved while it may be called.
     frozen: Vec<Option<(String, Span)>>,
+    /// The innermost `match` guard being analyzed. It moves only what it
+    /// declares ([own.move]).
+    guard: Option<Span>,
 }
 
 /// The bindings of a pattern with their paths relative to the matched
@@ -466,8 +470,24 @@ impl Analyzer<'_> {
             };
             return Some(Diagnostic::error("E0530", span, msg).with_help(help));
         }
-        // Moving a part out of a value whose type has a destructor would
-        // leave `drop` a partial value ([own.move]).
+        self.guard_move_error(place, id, span).or_else(|| self.partial_move_error(place, id, path, span))
+    }
+
+    /// A `match` guard moves only what it declares ([own.move]).
+    fn guard_move_error(&self, place: &Place, id: LocalId, span: Span) -> Option<Diagnostic> {
+        let decl = self.f.locals[id].decl;
+        if !self.guard.is_some_and(|g| decl.start < g.start || decl.end > g.end) {
+            return None;
+        }
+        let msg = format!("cannot move `{}` in a `match` guard", self.show_place(place));
+        let d = Diagnostic::error("E0530", span, msg)
+            .with_help("a guard moves only what it declares: borrow the value for the test, `.clone()` it, or move it in the arm's body");
+        Some(d)
+    }
+
+    /// Moving a part out of a value whose type has a destructor would
+    /// leave `drop` a partial value ([own.move]).
+    fn partial_move_error(&self, place: &Place, id: LocalId, path: &[u32], span: Span) -> Option<Diagnostic> {
         let mut t = self.f.locals[id].ty;
         for &i in path {
             if self.p.has_drop_impl(t) {
