@@ -1,0 +1,50 @@
+{
+  "upstream": "0adee6dbccc926467edcfb0850b57ed7faa79843",
+  "previous": "4d3cb9c10f4a3f791905e1031fca86b1c50c5efb",
+  "source_sha256": "8aab00c0c42eb9bd653de2a485734a029aa3dfbd5592101fa99a1f5a682209c1",
+  "expected": "Name(\"first value long enough to be on the heap\") 1\n",
+  "before": {
+    "check": {
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "oc_status": 0,
+    "graph_sha256": "122bf16a773dfdc60cad1f83fccec2e343fcc17fe05c690ba3d57a037d01e79d",
+    "verdict": "false",
+    "diagnostic": "ownership: rejected at PC 27 (function 2)\n",
+    "interpreter": {
+      "status": 0,
+      "stdout": "Name(\"first value long enough to be on the heap\") 1\n",
+      "stderr": ""
+    },
+    "census": {
+      "status": 0,
+      "stdout": "CENSUS\tvalid\t0\t\tu0:OgOc_map_enum_key_format:wipe\tnormal\nCENSUS\tvalid\t1\t\tu0:OgOc_map_enum_key_format:mk\tnormal\nCENSUS\trejected\t2\t+15\tu0:OgOc_map_enum_key_format:f\tnormal\nCENSUS\tvalid\t3\topen\tu0:OgOc_map_enum_key_format:main\tnormal\nCENSUS\tvalid\t35\t\tu0:OgOc_map_enum_key_format:Pt.hash (impl Hash)\tnormal\nCENSUS\tvalid\t36\t\tu0:OgOc_map_enum_key_format:Pt.eq (impl PartialEq)\tnormal\nCENSUS\tvalid\t37\t\tu0:OgOc_map_enum_key_format:Pt.fmt (impl Debug)\tnormal\nCENSUS\tvalid\t390\t\tstd:std:Map.insert\tstd instance\nCENSUS\tvalid\t407\t\tstd:std:map_hash\tstd instance\nCENSUS\tvalid\t408\t\tstd:std:Map.find\tstd instance\noc-census: 10 functions: valid 9 (8 with everything they reach valid), rejected 1, budget 0, escapes 0, refused 0, unknown 0; generic definitions 0; library functions 3\n",
+      "stderr": ""
+    }
+  },
+  "after": {
+    "check": {
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    "oc_status": 0,
+    "graph_sha256": "a92fb35127847951c781275fdafc7ed1287737818638b965ecbf4de439a4e03d",
+    "verdict": "true",
+    "diagnostic": "",
+    "interpreter": {
+      "status": 0,
+      "stdout": "Name(\"first value long enough to be on the heap\") 1\n",
+      "stderr": ""
+    },
+    "census": {
+      "status": 0,
+      "stdout": "CENSUS\tvalid\t0\t\tu0:OgOc_map_enum_key_format:wipe\tnormal\nCENSUS\tvalid\t1\t\tu0:OgOc_map_enum_key_format:mk\tnormal\nCENSUS\tvalid\t2\t\tu0:OgOc_map_enum_key_format:f\tnormal\nCENSUS\tvalid\t3\t\tu0:OgOc_map_enum_key_format:main\tnormal\nCENSUS\tvalid\t35\t\tu0:OgOc_map_enum_key_format:Pt.hash (impl Hash)\tnormal\nCENSUS\tvalid\t36\t\tu0:OgOc_map_enum_key_format:Pt.eq (impl PartialEq)\tnormal\nCENSUS\tvalid\t37\t\tu0:OgOc_map_enum_key_format:Pt.fmt (impl Debug)\tnormal\nCENSUS\tvalid\t390\t\tstd:std:Map.insert\tstd instance\nCENSUS\tvalid\t407\t\tstd:std:map_hash\tstd instance\nCENSUS\tvalid\t408\t\tstd:std:Map.find\tstd instance\noc-census: 10 functions: valid 10 (10 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 0; library functions 3\n",
+      "stderr": ""
+    }
+  },
+  "passed": true,
+  "evidence": "compiler graph observation and legal interpreter only; kernel replay pending"
+}

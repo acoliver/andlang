@@ -6,6 +6,96 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Collapsed iterator key formatting (2026-12-24)
+
+Upstream `0adee6dbccc926467edcfb0850b57ed7faa79843`, from
+`4d3cb9c10f4a3f791905e1031fca86b1c50c5efb` (one commit, two
+changed files). Preserve both upstream paths unchanged; no Rocq
+proof, audit, solver or release-gate changes. Fresh C-seed bootstrap
+fixed point passes (stage2.c and stage3.c SHA-256
+`ac938c527647906e0d236dfc5f5f319ff82bc96826418c14b5afa01e396fe27e`).
+Compiler self-check, 470-source/92-audit inventory, four port tests
+and pinned Lean input hashes pass. Cargo is unavailable here.
+
+The compiler's `oc_format.user_part` now recognizes `leafy(cx,a)`
+as a collapsed leaf, even when the access denotes a view returned
+from an iterator rather than an indexed place. The existing adapted
+call lowering uses a leaf-shaped stand-in for a whole-shaped
+formatting parameter. [Observed new upstream pins](lean/transfer/map_key_pin_evidence.json)
+and [runner](lean/transfer/map_key_delta.py):
+
+| Pin | Before | After | Source admission / named census after |
+| --- | --- | --- | --- |
+| `loops_t_format_key_then_wipe` | false, PC 27/function 2 | true | admitted / valid, closed |
+| `loops_f_format_key_later_part_wipes` | false, PC 27/function 2 | false, PC 28/function 2 | admitted / rejected (IllegalHole; #217 remains open) |
+| `loops_f_format_key_after_wipe` | false, PC 25/function 2 | false, PC 25/function 2 | E0601 / rejected |
+
+All three have actual emitted graph bytes and pinned identity.
+The legal struct key emits
+`Pt { name: "first value long enough to be on the heap", y: 2 } 1\n`
+in the actual Core interpreter before and after. Neither illegal
+case was executed. The observed diagnostic positions and expected
+legal output are retained in [the focused pin controls](lean/transfer/lowering_pin_cases.json).
+They pin compiler diagnostics, not independent exact-site proof.
+
+The new [enum key control](lean/transfer/map_key_enum_evidence.json),
+`map_enum_key_format` in the MIR manifest, is a direct specialization
+of the same legal upstream test with `enum Pt { Name(String), Num(i64), Origin }`.
+It changes from false at PC 27/function 2 to true, emits graph SHA-256
+`a92fb35127847951c781275fdafc7ed1287737818638b965ecbf4de439a4e03d`,
+and its actual interpreter output is
+`Name("first value long enough to be on the heap") 1\n` on both
+compilers. Its named census progresses from 9/10 valid (8 closed)
+to 10/10 valid and closed.
+
+Full pin scan: 2,053 rows (1,509 ok, 507 pending, 37 improved),
+three new pins, no existing pin changes or mismatches; one new legal
+interpreter replay passed. All 2,050 preceding pin rows are byte-identical.
+All 380 prior explicit MIR controls have unchanged emitted graph
+identities and validator observations ([comparison](lean/transfer/map_key_mir_evidence.json)).
+
+The full compiler census remains byte-identical to the preceding
+compiler: 4,287/4,287 valid, 3,939 transitively closed, 348 valid
+under foreign premises, no losses or new failures
+([comparison](lean/transfer/map_key_census_evidence.json)).
+
+**New source correspondence obligations, not discharged.** Resolve
+a library-returned key view to a live collapsed leaf via its held
+grant; the access must still protect the originating map, not an
+independent copied key. The leaf-shaped stand-in must correctly
+abstract the actual whole receiver's shared formatting call and
+fresh exclusive formatter; the real method and its effects are
+not proved by the stand-in's validator verdict. Preserve the
+original grant through the evaluation of all later formatting
+parts and until the completed text owns its bytes. A later clear
+within the same formatting expression or while the iteration
+still borrows the key cannot be allowed. A clear after the
+iteration has exited and its holds have ended is legal. This
+requires the iterator, adaptation and hold/release correspondence,
+not just the emitted call descriptor. The separate source checker
+hole #217 remains open. No additional axioms, proof holes, new
+Z3 witness obligations or solver proof credit.
+
+Reproduce using the preceding and new upstream compiler binaries,
+root `std/` and `runtime/`, and absolute `ANDC` and `OLD`:
+
+```sh
+git show 5eebe0fc44e93b3bee2932253e42004de8c37cf7:formal/lean/transfer/pin_evidence.tsv > /tmp/prior-pins.tsv
+python3 -B formal/lean/transfer/map_key_delta.py --before "$OLD" --prior-ledger /tmp/prior-pins.tsv --ledger /tmp/map-key-pins.tsv --evidence /tmp/map-key-pins.json
+python3 -B formal/lean/transfer/map_key_delta.py --mir-delta --before "$OLD" --evidence /tmp/map-key-mir.json
+python3 -B formal/lean/transfer/map_key_delta.py --enum-control --before "$OLD" --evidence /tmp/map-key-enum.json
+python3 -B tools/oc_census_sharded.py "$ANDC" compiler /tmp/map-key-census.tsv 3
+python3 -B formal/lean/transfer/map_key_delta.py --census-before /tmp/previous-census.tsv --census-after /tmp/map-key-census.tsv --evidence /tmp/map-key-census.json
+python3 -B formal/lean/transfer/map_key_delta.py --replay /tmp/map-key-pins.json
+python3 -B formal/lean/transfer/ownership_mir.py --case map_enum_key_format
+```
+
+The previous census must be from its own preceding compiler checkout.
+The Lean gate, focused pin and enum graph kernel replays were
+attempted, but Lean/Rocq/Z3 are unavailable locally. No new proof
+credit. Preserve earlier pending obligations and all release gates.
+The new map-key cases are the converter's upstream delta only.
+
 ### Supertrait closure and implementation admission (#275, 2026-12-24)
 
 Synchronized upstream `4d3cb9c10f4a3f791905e1031fca86b1c50c5efb`

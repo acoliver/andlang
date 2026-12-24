@@ -1,0 +1,12 @@
+{
+  "upstream": "0adee6dbccc926467edcfb0850b57ed7faa79843",
+  "previous": "4d3cb9c10f4a3f791905e1031fca86b1c50c5efb",
+  "manifest_sha256": "8ef73e1525f6459c4bdee35f4ce605349d0ae174f92a32de4334e8af2fd2c97f",
+  "compiler_pair": {
+    "before": "be028490441eab27947058cbb562c0b890e9de35d0a4b528edcb18b084fc42bb",
+    "after": "12599c384013ad7e5db0453c5bfbbb3df4c235fc161a4b814da012208fc93ce5"
+  },
+  "count": 380,
+  "changed": [],
+  "evidence": "compiler observation only; not kernel replay"
+}

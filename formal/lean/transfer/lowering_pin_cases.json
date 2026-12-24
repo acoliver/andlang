@@ -2787,5 +2787,15 @@
   },
   "scoped_nt_c_if_strip_lit": {
     "interpreter_stdout": "bc\n"
+  },
+  "loops_t_format_key_then_wipe": {
+    "interpreter_stdout": "Pt { name: \"first value long enough to be on the heap\", y: 2 } 1\n"
+  },
+  "loops_f_format_key_later_part_wipes": {
+    "rejection_diagnostic": "ownership: rejected at PC 28 (function 2)"
+  },
+  "loops_f_format_key_after_wipe": {
+    "source_error": "error[E0601]",
+    "rejection_diagnostic": "ownership: rejected at PC 25 (function 2)"
   }
 }
