@@ -249,8 +249,8 @@ fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Sou
         const n = label(mut cx)
         // A guarded arm that matches any value is tested by its guard;
         // the next arm is still reached as the source checks it, from
-        // the state before any guard (flow_branch: every arm starts from
-        // the scrutinee's state).
+        // the state before the guard as well as the one after it
+        // (flow_branch joins the two for the later arms).
         if guard is Some(_) && !refutable(pat) {
             either(mut cx, yes, n)?
         } else {

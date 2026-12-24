@@ -843,14 +843,16 @@ fn binding_condition_pairs() {
 fn failing_guard_move_is_rejected() {
     let out = oc("ic_guard_move_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match it {\n        _ if { eat(take it); false } => {},\n        _ => eat(take it),\n    }\n}\n");
     assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(!check("ic_guard_move_bad").status.success(), "check accepts it");
+    let checked = check("ic_guard_move_bad");
+    let text = String::from_utf8_lossy(&checked.stderr);
+    assert!(!checked.status.success() && text.contains("error[E0505]"), "check: {text}");
 }
 
 /// The source starts an arm from the scrutinee's state joined with what
 /// each earlier guard left, so a guard's assignment repairs nothing there,
 /// and checks a body after its guard's outcomes join.
-/// The MIR reaches each arm from both states and refuses a guard that
-/// binds; these programs, each rejected by `check`, never validate.
+/// The MIR reaches each arm from both states too. These programs, each
+/// rejected by `check`, never validate.
 #[test]
 fn guard_flow_never_validates() {
     for (name, source) in [
