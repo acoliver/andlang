@@ -208,6 +208,9 @@ fn a_module_alias_does_not_fall_back_to_an_intrinsic_path() {
 // module-qualification diagnostic), so the exact codes and messages
 // are stage0 behaviour. A statement marked legal must be accepted or
 // refused in exactly this way; the refusal is reported as pending (#247).
+// The rules are [expr.construct], [types.fn] and, for `id[i32]`, the v0.1
+// form in [gen.explicit]. `foreign` is `@safe` so that its row does not
+// depend on how an unsafe function may be used as a value.
 fn module_aliases_are_not_values_and_only_qualify_andlang_functions() {
     let f = app();
     f.write("app/src/helpers.and", "pkg fn id[T](take x: T) -> T { x }\n");
@@ -222,7 +225,7 @@ fn module_aliases_are_not_values_and_only_qualify_andlang_functions() {
     ] {
         f.write(
             "app/src/main.and",
-            format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nextern \"C\" {{ fn foreign() }}\nfn main() {{ {statement}; }}\n"),
+            format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nextern \"C\" {{ @safe fn foreign() }}\nfn main() {{ {statement}; }}\n"),
         );
         let output = cli_command_rust(&f, "check");
         let stderr = String::from_utf8(output.stderr).unwrap();
