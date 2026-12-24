@@ -548,7 +548,7 @@ fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut
 /// Checks the program and keeps every finished body, before move
 /// checking annotates them; `fns` receives what `check_bodies` adds.
 /// Returns `main`, or the exit status after reporting why not.
-fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: String) -> Result[u32, i32] {
+pub fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: String) -> Result[u32, i32] {
     g = check_types(src)
     if g.stopped || g.has_code("X0001") {
         return Err(report(g, src))

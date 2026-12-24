@@ -9,10 +9,12 @@ first comparison while the graph is still behind `og`.
 ./andlang test --error-format=short tools/ownership_diff.and
 ./andlang build --error-format=short tools/ownership_diff.and -o /tmp/ownership_diff
 /tmp/ownership_diff ./andlang ./andlang og
+/tmp/ownership_diff ./andlang ./andlang oc-check
+/tmp/ownership_diff ./andlang ./andlang oc-check compiler tests/run/own/*.and
 /tmp/ownership_diff ./old ./candidate check
 ```
 
-The tool invokes only `check` and `og`. It scans both directories under
+The tool invokes only `check`, `og` and `oc-check`. It scans both directories under
 [the ownership cases](../formal/cases/ownership/README.md), matching
 good and bad filenames. Each result gives the path, comparison, old
 decision and candidate decision. The two summaries count inputs needing
@@ -27,10 +29,26 @@ detect deletion of both sides of a pair.
   never counts as a graph decision. Budget exhaustion, unsupported forms,
   invalid output, unexplained validation failures and child failures
   remain visible separately. Use an outer timeout for a hung compiler.
+- In `oc-check` mode, the candidate decides the whole program through the
+  ownership MIR, the call of `main` included. Its last line of output is
+  the verdict. Status 0 accepts, 1 rejects and 3 is undecided: a refusal,
+  a budget exhausted or damaged evidence. An acceptance lists its
+  premises first, and the tool counts them. The tool rejects a verdict
+  whose status does not match. The candidate never asks `check`.
 - In `check` mode, a negative needs a single ownership error on its
   marked line. Inspect changed diagnostics, lost rejections and shared
   misses. A new rejection of a marked negative is progress. Rejecting
   its legal neighbor still fails.
+
+Paths after `oc-check` are compared without an expected result. Each line
+says where the two checkers agree or differ: `lost-rejection` and
+`new-rejection` need review, and `refused` and `budget` are counted
+separately because they admit nothing. `same-before-graph` means the type
+checker rejected the program for both.
+
+`andlang oc-controls FILE` takes a program `oc-check` accepts, damages its
+evidence one row or table at a time, tries every smaller budget, and
+exits 1 if any of those is accepted.
 
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.

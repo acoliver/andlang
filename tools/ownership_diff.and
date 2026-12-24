@@ -1,4 +1,4 @@
-// Compare only check/og. Never execute a fixture, even after acceptance.
+// Compare only check/og/oc-check. Never execute a fixture, even after acceptance.
 // See tools/ownership_diff.md for the distinction between the graph and
 // the source checker, and for the status of incomplete cases.
 import std.env
@@ -7,8 +7,8 @@ import std.process
 import std.process.{Command}
 
 const ROOT: str = "formal/cases/ownership"
-const YES: str = "Example verdict :\n  GraphApply.validate10 g ifc own ph evidence 0 start main_rows result after = true.\nProof. vm_compute. reflexivity. Qed.\n"
-const NO: str = "Example verdict :\n  GraphApply.validate10 g ifc own ph evidence 0 start main_rows result after = false.\nProof. vm_compute. reflexivity. Qed.\n"
+const YES: str = "Example verdict :\n  GraphHandoff.validate11 g ifc own ph evidence 0 start main_rows result after = true.\nProof. vm_compute. reflexivity. Qed.\n"
+const NO: str = "Example verdict :\n  GraphHandoff.validate11 g ifc own ph evidence 0 start main_rows result after = false.\nProof. vm_compute. reflexivity. Qed.\n"
 
 fn digits(s: str) -> bool {
     if s.is_empty() { return false }
@@ -51,7 +51,42 @@ fn graph(out: str, err: str) -> String {
     "validation-failed {err}"
 }
 
-fn classify(code: i32, out: str, err: str, file: str, line: usize, og: bool) -> String {
+// `s` as one field of a result line.
+fn one_line(s: str) -> String {
+    var out = String.new()
+    for c in s.chars() {
+        out.push(if c == '\n' || c == '\t' { ' ' } else { c })
+    }
+    out
+}
+
+// The verdict line of `oc-check`, which must be its last, with the exit
+// status that goes with it. Anything else is not a decision.
+fn decision(code: i32, out: str) -> String {
+    const text = out.trim()
+    var last = ""
+    var verdicts: usize = 0
+    var premises: usize = 0
+    for s in text.lines() {
+        last = s
+        if s.starts_with("GATE3\t") { verdicts += 1 }
+        if s.starts_with("PREMISE\t") { premises += 1 }
+    }
+    if verdicts != 1 { return "invalid candidate output".to_string() }
+    if code == 0 && last.starts_with("GATE3\taccept\t") {
+        return if premises == 0 { "accept".to_string() } else { "accept under {premises} premises" }
+    }
+    if code == 1 && last.starts_with("GATE3\treject\tPC ") { return "graph-reject {last}" }
+    if code == 3 && last.starts_with("GATE3\trefused\t") { return "unsupported {last}" }
+    if code == 3 && last.starts_with("GATE3\tbudget\t") { return "budget {last}" }
+    if code == 3 && last.starts_with("GATE3\tdamaged\t") { return "validation-failed {last}" }
+    "invalid candidate output".to_string()
+}
+
+fn classify(code: i32, out: str, err: str, file: str, line: usize, mode: str) -> String {
+    const og = mode != "check"
+    if mode == "oc-check" && !out.is_empty() { return one_line(decision(code, out).as_str()) }
+    if mode == "oc-check" && code == 0 { return "invalid candidate output".to_string() }
     if code == 3 && err.starts_with("not yet ported:") { return "unsupported {err}" }
     if code == 0 && og { return graph(out, err) }
     if code == 0 && err.is_empty() && out.is_empty() { return "accept".to_string() }
@@ -61,15 +96,14 @@ fn classify(code: i32, out: str, err: str, file: str, line: usize, og: bool) -> 
     "unexpected status {code} {err}"
 }
 
-fn probe(bin: str, file: str, line: usize, og: bool) -> String {
-    const mode = if og { "og" } else { "check" }
+fn probe(bin: str, file: str, line: usize, mode: str) -> String {
     const cmd = Command.new(bin).arg(mode).arg("--error-format=short").arg(file)
     const result = match cmd.output() {
         Ok(o) => o,
         Err(e) => return "spawn failed {e}",
     }
     const Some(code) = result.status.code() else { return "terminated by {result.status}" }
-    classify(code, result.stdout.as_str(), result.stderr.as_str().trim(), file, line, og)
+    classify(code, result.stdout.as_str(), result.stderr.as_str().trim(), file, line, mode)
 }
 
 fn comparison(old: str, new: str, bad: bool) -> str {
@@ -77,11 +111,12 @@ fn comparison(old: str, new: str, bad: bool) -> str {
     const now = new.starts_with("reject ")
     const pc = new.starts_with("graph-reject ")
     if !was && old != "accept" { return "baseline-error" }
-    if !now && !pc && new != "accept" { return "incomplete" }
+    const passed = new == "accept" || new.starts_with("accept under ")
+    if !now && !pc && !passed { return "incomplete" }
     if !bad {
         return if now || pc { "legal-rejected" } else { "legal" }
     }
-    if new == "accept" {
+    if passed {
         return if was { "lost-rejection" } else { "shared-miss" }
     }
     if pc {
@@ -106,7 +141,7 @@ fn marker(file: str) -> usize {
     found
 }
 
-fn scan(dir: str, old: str, candidate: str, og: bool) -> usize {
+fn scan(dir: str, old: str, candidate: str, mode: str) -> usize {
     const files = fs.read_dir(dir).expect("cannot list ownership cases")
     var pairs: usize = 0
     var issues: usize = 0
@@ -128,8 +163,8 @@ fn scan(dir: str, old: str, candidate: str, og: bool) -> usize {
         for side in ["good", "bad"] {
             const file = "{dir}/{stem}.{side}.and"
             const line = if side == "bad" { at } else { 0 }
-            const a = probe(old, file.as_str(), line, false)
-            const b = probe(candidate, file.as_str(), line, og)
+            const a = probe(old, file.as_str(), line, "check")
+            const b = probe(candidate, file.as_str(), line, mode)
             const delta = comparison(a.as_str(), b.as_str(), side == "bad")
             println("{file}\t{delta}\t{a}\t{b}")
             if delta != "legal" && delta != "same-rejection" && delta != "new-rejection" {
@@ -142,15 +177,80 @@ fn scan(dir: str, old: str, candidate: str, og: bool) -> usize {
     issues
 }
 
+// The first error code in `err`, for a program with no expected result.
+fn code_of(err: str) -> str {
+    const Some(at) = err.find("error[") else { return "no code" }
+    const rest = err[at + 6..err.len()]
+    const Some(end) = rest.find("]") else { return "no code" }
+    rest[0..end]
+}
+
+// One compiler's answer on a program with no expected result. An error
+// before the candidate's graph is not a graph decision.
+fn answer(bin: str, file: str, mode: str) -> String {
+    const cmd = Command.new(bin).arg(mode).arg("--error-format=short").arg(file)
+    const result = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => return "spawn failed {e}",
+    }
+    const Some(code) = result.status.code() else { return "terminated by {result.status}" }
+    const err = result.stderr.as_str().trim()
+    if mode == "oc-check" && !result.stdout.is_empty() {
+        return one_line(decision(code, result.stdout.as_str()).as_str())
+    }
+    if code == 0 && mode == "check" { return "accept".to_string() }
+    if code == 1 && err.contains("error[") {
+        return if mode == "check" { "reject {code_of(err)}" } else { "before-graph {code_of(err)}" }
+    }
+    if code == 3 { return one_line("unsupported {err}".as_str()) }
+    one_line("unexpected status {code} {err}".as_str())
+}
+
+fn sweep_delta(old: str, new: str) -> str {
+    const was = old.starts_with("reject ")
+    if !was && old != "accept" { return "baseline-error" }
+    if new.starts_with("unsupported ") { return "refused" }
+    if new.starts_with("budget ") { return "budget" }
+    if new.starts_with("before-graph ") {
+        return if was { "same-before-graph" } else { "new-before-graph" }
+    }
+    if new.starts_with("graph-reject ") {
+        return if was { "same-reject" } else { "new-rejection" }
+    }
+    if new == "accept" || new.starts_with("accept under ") {
+        return if was { "lost-rejection" } else { "same-accept" }
+    }
+    "incomplete"
+}
+
+// Files or packages with no expected result: where the two disagree.
+fn sweep(paths: [String], old: str, candidate: str) -> usize {
+    var issues: usize = 0
+    for p in paths {
+        const a = answer(old, p.as_str(), "check")
+        const b = answer(candidate, p.as_str(), "oc-check")
+        const delta = sweep_delta(a.as_str(), b.as_str())
+        println("{p}\t{delta}\t{a}\t{b}")
+        if !delta.starts_with("same-") && delta != "refused" && delta != "budget" { issues += 1 }
+    }
+    println("{paths.len()} inputs, {issues} need review")
+    issues
+}
+
 fn main() {
     const args = env.args()
-    if args.len() != 4 || (args[3].as_str() != "og" && args[3].as_str() != "check") {
-        eprintln("usage: ownership_diff OLD CANDIDATE og|check")
+    const known = args.len() >= 4 && ["check", "og", "oc-check"].contains(args[3].as_str())
+    if !known || (args.len() > 4 && args[3].as_str() != "oc-check") {
+        eprintln("usage: ownership_diff OLD CANDIDATE og|oc-check|check, or OLD CANDIDATE oc-check PATH...")
         process.exit(2)
     }
-    const og = args[3].as_str() == "og"
-    const base = scan(ROOT, args[1].as_str(), args[2].as_str(), og)
-    const extra = scan("{ROOT}/challenges", args[1].as_str(), args[2].as_str(), og)
+    const (old, candidate, mode) = (args[1].as_str(), args[2].as_str(), args[3].as_str())
+    if args.len() > 4 {
+        if sweep(args[4..args.len()], old, candidate) > 0 { process.exit(1) }
+        return
+    }
+    const base = scan(ROOT, old, candidate, mode)
+    const extra = scan("{ROOT}/challenges", old, candidate, mode)
     if base + extra > 0 { process.exit(1) }
 }
 
@@ -163,8 +263,8 @@ fn require_the_conflict_site() {
     assert(!conflict(msg, "other.and", 4))
     assert(!conflict("{msg}\n{msg}", "case.and", 4))
     assert(!conflict("case.and:4:8: error[E0505]: unrelated", "case.and", 4))
-    assert(classify(1, "", msg, "case.and", 4, true).as_str().starts_with("before-graph "))
-    assert(classify(1, "", msg, "case.and", 4, false).as_str().starts_with("reject "))
+    assert(classify(1, "", msg, "case.and", 4, "og").as_str().starts_with("before-graph "))
+    assert(classify(1, "", msg, "case.and", 4, "check").as_str().starts_with("reject "))
 }
 
 @test
@@ -176,8 +276,8 @@ fn exporter_success_is_not_a_verdict() {
     assert(graph(NO, "ownership: the table outgrew its budget (main)").as_str().starts_with("budget "))
     assert(graph(YES, pc).as_str() != "accept")
     assert(graph("true.", "").as_str() != "accept")
-    assert(classify(3, "", "not yet ported: X", "x", 1, true).as_str().starts_with("unsupported "))
-    assert(classify(2, YES, "", "x", 1, true).as_str() != "accept")
+    assert(classify(3, "", "not yet ported: X", "x", 1, "og").as_str().starts_with("unsupported "))
+    assert(classify(2, YES, "", "x", 1, "og").as_str() != "accept")
 }
 
 @test
@@ -191,4 +291,32 @@ fn flag_shared_misses_and_regressions() {
     assert(comparison("accept", "graph-reject x", false) == "legal-rejected")
     assert(comparison("reject x", "unsupported x", true) == "incomplete")
     assert(comparison("accept", "terminated by signal", false) == "incomplete")
+}
+
+@test
+fn only_a_matching_verdict_line_is_a_decision() {
+    const yes = "GATE3\taccept\t3 functions and the call of main\n"
+    assert(decision(0, yes).as_str() == "accept")
+    assert(decision(0, "PREMISE\tforeign\tatof\n{yes}").as_str() == "accept under 1 premises")
+    assert(decision(3, yes).as_str().starts_with("invalid"))
+    assert(decision(0, "{yes}{yes}").as_str().starts_with("invalid"))
+    assert(decision(0, "{yes}trailing\n").as_str().starts_with("invalid"))
+    assert(decision(1, "GATE3\treject\tPC 8 in u0:x:main\n").as_str().starts_with("graph-reject "))
+    assert(decision(0, "GATE3\treject\tPC 8 in u0:x:main\n").as_str().starts_with("invalid"))
+    assert(decision(3, "GATE3\trefused\toc: x\n").as_str().starts_with("unsupported "))
+    assert(decision(3, "GATE3\tbudget\tx\n").as_str().starts_with("budget "))
+    assert(decision(3, "GATE3\tdamaged\tx\n").as_str().starts_with("validation-failed "))
+    assert(classify(0, "", "", "x", 1, "oc-check").as_str().starts_with("invalid"))
+}
+
+@test
+fn a_sweep_reports_each_disagreement() {
+    assert(sweep_delta("accept", "accept under 2 premises") == "same-accept")
+    assert(sweep_delta("reject E0601", "graph-reject x") == "same-reject")
+    assert(sweep_delta("reject E0301", "before-graph E0301") == "same-before-graph")
+    assert(sweep_delta("reject E0601", "accept") == "lost-rejection")
+    assert(sweep_delta("accept", "graph-reject x") == "new-rejection")
+    assert(sweep_delta("accept", "unsupported x") == "refused")
+    assert(sweep_delta("accept", "invalid candidate output") == "incomplete")
+    assert(sweep_delta("unsupported x", "accept") == "baseline-error")
 }

@@ -1,0 +1,310 @@
+// `andlang oc-check FILE`: the Gate 3 candidate's decision on a whole
+// program, for comparison with `check` (docs/design/ownership-migration.md).
+// The checked bodies go through the ownership MIR to the graph
+// (`oc_program`), its evidence is built (`evidence_each`), and only
+// `validate11` on the finished tables, the call of `main` included,
+// accepts. Everything else blocks: a refusal, a table that is missing,
+// damaged or over its budget, or a rejected node. No path here asks the
+// source checkers, and no production command asks this one.
+//
+// `andlang oc-controls FILE` damages the evidence of an accepted program
+// in each way listed at `controls` and fails unless every one is blocked.
+
+import self.body.{Body}
+import self.check_main.{elaborated, program_sources, warned_unported}
+import self.driver.{Options}
+import self.globals.{Globals, Sources, new_globals}
+import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
+import self.og_evidence.{Built, evidence_each, validate11}
+import self.og_facts.{clone_ty, fact_shape, mark, ready_treeb}
+import self.og_graph.{Evidence, Program, Request, Row, no_callbacks}
+import self.og_lower.{Lowered}
+import self.og_rows.{clone_row}
+import self.og_trust.{trusted_fns}
+
+/// The most rows a frame's table may have, as for `og` and `oc`.
+const BUDGET: usize = 5000
+
+/// The candidate's answer on a graph. Only `Accept` admits.
+enum Decision {
+    Accept,
+    /// A node of this frame (its place among the tables) was rejected.
+    Reject(usize, usize),
+    /// This frame's table outgrew the budget.
+    Budget(usize),
+    /// The tables do not establish the verdict their builder reported.
+    Damaged(String),
+}
+
+/// Decides `p` from the evidence and how each table was built. The
+/// builder's report can only block: acceptance is `validate11`'s.
+fn decide(p: Program, req: Request, ev: Evidence, built: [(String, Built)]) -> Decision {
+    if built.len() != p.functions.len() + 1 {
+        return Decision.Damaged("{built.len()} table reports for {p.functions.len() + 1} frames")
+    }
+    for i in 0..built.len() {
+        if built[i].1 is .Rejected(pc) {
+            return Decision.Reject(i, pc)
+        }
+    }
+    for i in 0..built.len() {
+        if built[i].1 is .Budget {
+            return Decision.Budget(i)
+        }
+    }
+    if !validate11(p, ev, req) {
+        return Decision.Damaged("validate11 does not accept the tables".to_string())
+    }
+    Decision.Accept
+}
+
+/// The program's graph, the names of its own functions in table order,
+/// and its premises.
+struct Candidate {
+    lowered: Lowered
+    names: List[String]
+    premises: List[String]
+}
+
+/// The candidate for the program `o` names, or the exit status after
+/// saying why there is none: 1 for the checker's errors, 3 for a refusal.
+fn candidate(o: Options) -> Result[Candidate, i32] {
+    const src = program_sources(o)?
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    var fns = String.new()
+    const main = elaborated(mut g, src, mut bodies, mut fns)?
+    if warned_unported(g, src) {
+        return Err(3)
+    }
+    var dump = String.new()
+    var premises = List[String].new()
+    var made = oc_program(g, src, bodies, main, mut dump, mut premises)
+    match take made {
+        Ok(lowered) => Ok(Candidate { lowered: take lowered, names: frame_names(g, src, bodies), premises: take premises }),
+        Err(why) => {
+            println("GATE3\trefused\t{why}")
+            Err(3)
+        },
+    }
+}
+
+/// The functions `oc_program` gives tables, in its order.
+fn frame_names(g: Globals, src: Sources, bodies: List[Body?]) -> List[String] {
+    const trusted = trusted_fns(g, src, bodies)
+    var names = List[String].new()
+    for i in 0..g.fns.len() {
+        if !generic_definition(g, bodies, i) && oc_included(g, src, bodies, trusted[..], i) {
+            names.push(g.clause_owner(src, i))
+        }
+    }
+    names
+}
+
+/// The top-level request `og` makes: PC 0 calls `main`, with nothing
+/// ready before or after.
+fn request(c: Candidate) -> Request {
+    Request { pc: 0, start: List.new(), result: clone_ty(c.lowered.result), after: List.new() }
+}
+
+fn frame(c: Candidate, i: usize) -> String {
+    if i < c.names.len() {
+        return c.names[i].clone()
+    }
+    if i == c.lowered.program.functions.len() { "the call of main".to_string() } else { "stand-in {i}" }
+}
+
+/// Runs `andlang oc-check FILE`. The last line of output is the verdict,
+/// `GATE3`, the decision and its reason; an accepted program's premises
+/// come before it. Status 0 accepts, 1 rejects, 3 leaves it undecided. A
+/// program the checker rejects first has status 1 and no verdict.
+pub fn oc_check_command(o: Options) -> i32 {
+    const c = match candidate(o) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    ref p = c.lowered.program
+    const req = request(c)
+    const (ev, built) = evidence_each(p, req, BUDGET)
+    match decide(p, req, ev, built[..]) {
+        .Accept => {
+            premise_lines(c)
+            println("GATE3\taccept\t{c.names.len()} functions and the call of main")
+            0
+        },
+        .Reject(i, pc) => {
+            println("GATE3\treject\tPC {pc} in {frame(c, i)}")
+            1
+        },
+        .Budget(i) => {
+            println("GATE3\tbudget\tmore than {BUDGET} rows in {frame(c, i)}")
+            3
+        },
+        .Damaged(why) => {
+            println("GATE3\tdamaged\t{why}")
+            3
+        },
+    }
+}
+
+/// What an acceptance rests on that the graph does not check: raw
+/// pointers, foreign functions, and how many library functions and
+/// built-in operations are assumed to do what their signatures say.
+fn premise_lines(c: Candidate) {
+    for s in c.premises {
+        if s.as_str() == RAW_POINTER {
+            println("PREMISE\traw-pointer")
+        } else {
+            println("PREMISE\tforeign\t{s}")
+        }
+    }
+    const stands = c.lowered.program.functions.len() - c.names.len()
+    if stands > 0 {
+        println("PREMISE\tstand-ins\t{stands}")
+    }
+}
+
+/// One change to the row `at` of a table.
+copy enum Change {
+    Drop,
+    Pc,
+    Fact,
+}
+
+/// A copy of `rows`, with the row `at` changed.
+fn changed(rows: [Row], at: usize, change: Change) -> List[Row] {
+    var out = List[Row].new()
+    for i in 0..rows.len() {
+        var row = clone_row(rows[i])
+        if i == at {
+            match change {
+                .Drop => continue,
+                .Pc => {
+                    row.pc += 1
+                },
+                .Fact => {
+                    row.facts[0] = mark(!ready_treeb(rows[i].facts[0]), fact_shape(rows[i].facts[0]))
+                },
+            }
+        }
+        out.push(take row)
+    }
+    out
+}
+
+fn table(ev: Evidence, i: usize) -> [Row] {
+    if i < ev.functions.len() { ev.functions[i][..] } else { ev.main_rows[..] }
+}
+
+/// A copy of `ev`, with the row `at` of table `frame` changed. The last
+/// table is that of the call of `main`; a `frame` past it changes nothing.
+fn damaged(ev: Evidence, frame: usize, at: usize, change: Change) -> Evidence {
+    var functions = List[List[Row]].new()
+    const none = ev.main_rows.len() + 1
+    for i in 0..ev.functions.len() {
+        const n = if i == frame { at } else { ev.functions[i].len() + 1 }
+        functions.push(changed(ev.functions[i][..], n, change))
+    }
+    const n = if frame == ev.functions.len() { at } else { none }
+    Evidence { functions, main_rows: changed(ev.main_rows[..], n, change), callbacks: no_callbacks() }
+}
+
+/// How many times a control was tried and how many of those it blocked.
+struct Tally {
+    failed: bool
+}
+
+impl Tally {
+    fn note(mut self, name: str, tried: usize, blocked: usize) {
+        println("CONTROL\t{name}\t{blocked} of {tried} blocked")
+        if blocked != tried {
+            self.failed = true
+        }
+    }
+}
+
+/// Every row of every table, changed one at a time.
+fn row_control(p: Program, req: Request, ev: Evidence, built: [(String, Built)], name: str, change: Change, mut t: Tally) {
+    var tried: usize = 0
+    var blocked: usize = 0
+    for i in 0..ev.functions.len() + 1 {
+        const rows = table(ev, i)
+        for k in 0..rows.len() {
+            if change is .Fact && rows[k].facts.is_empty() {
+                continue
+            }
+            tried += 1
+            if decide(p, req, damaged(ev, i, k, change), built) is .Damaged(_) {
+                blocked += 1
+            }
+        }
+    }
+    t.note(name, tried, blocked)
+}
+
+/// One set of tables that must not be accepted.
+fn table_control(p: Program, req: Request, ev: Evidence, built: [(String, Built)], name: str, mut t: Tally) {
+    t.note(name, 1, if decide(p, req, ev, built) is .Damaged(_) { 1 } else { 0 })
+}
+
+/// Whole tables and reports missing or added, and callback evidence, which
+/// the ported validator does not read.
+fn table_controls(p: Program, req: Request, ev: Evidence, built: [(String, Built)], mut t: Tally) {
+    const past = ev.functions.len() + 1
+    var missing = damaged(ev, past, 0, Change.Drop)
+    const _ = missing.functions.pop()
+    table_control(p, req, missing, built, "function table missing", mut t)
+    var added = damaged(ev, past, 0, Change.Drop)
+    added.functions.push(List[Row].new())
+    table_control(p, req, added, built, "function table added", mut t)
+    var empty = damaged(ev, past, 0, Change.Drop)
+    empty.main_rows = List[Row].new()
+    table_control(p, req, empty, built, "table of main empty", mut t)
+    var callbacks = damaged(ev, past, 0, Change.Drop)
+    callbacks.callbacks.own.push((0, 0, 0))
+    table_control(p, req, callbacks, built, "callback evidence", mut t)
+    table_control(p, req, ev, built[0..built.len() - 1], "table report missing", mut t)
+}
+
+/// Every budget below the longest table's length.
+fn budget_controls(p: Program, req: Request, ev: Evidence, mut t: Tally) {
+    var longest: usize = 0
+    for i in 0..ev.functions.len() + 1 {
+        const n = table(ev, i).len()
+        if n > longest {
+            longest = n
+        }
+    }
+    var blocked: usize = 0
+    for budget in 0..longest {
+        const (rows, built) = evidence_each(p, req, budget)
+        if decide(p, req, rows, built[..]) is .Budget(_) {
+            blocked += 1
+        }
+    }
+    t.note("budget too small", longest, blocked)
+}
+
+/// Runs `andlang oc-controls FILE`: status 0 if the program is accepted
+/// and no control is, 1 if a control is accepted, 3 if the program is not.
+pub fn oc_controls_command(o: Options) -> i32 {
+    const c = match candidate(o) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    ref p = c.lowered.program
+    const req = request(c)
+    const (ev, built) = evidence_each(p, req, BUDGET)
+    const copied = damaged(ev, ev.functions.len() + 1, 0, Change.Drop)
+    if !(decide(p, req, copied, built[..]) is .Accept) {
+        eprintln("oc-controls needs a program that oc-check accepts")
+        return 3
+    }
+    var t = Tally { failed: false }
+    row_control(p, req, ev, built[..], "row missing", Change.Drop, mut t)
+    row_control(p, req, ev, built[..], "row at another PC", Change.Pc, mut t)
+    row_control(p, req, ev, built[..], "row with another fact", Change.Fact, mut t)
+    table_controls(p, req, ev, built[..], mut t)
+    budget_controls(p, req, ev, mut t)
+    if t.failed { 1 } else { 0 }
+}
