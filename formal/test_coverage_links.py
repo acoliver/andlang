@@ -641,6 +641,7 @@ class RealTables(unittest.TestCase):
             "Core1.nthShift", "Core1.relatedApp", "Core1.replaceLocalShift", "Core1.replaceLocalSame",
             "Core0.GraphCheck.inCombineLeft", "Core0.GraphCall.somes", "Core0.GraphCall.somesMap",
             "Core0.GraphCall.somesNth", "Core0.GraphForward.somesIndex", "Core0.GraphForward.somesIn",
+            "Core0.GraphRegion.listEqb", "Core0.GraphRegion.listEqbSpec",
             "Core0.GraphNested.inSomes", "Pilot.Memory.replaceLocal", "Pilot.Memory.relatedNth",
             "Pilot.Memory.relatedReplaceLocal")
         tree_helpers = (

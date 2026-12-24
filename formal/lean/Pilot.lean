@@ -79,4 +79,6 @@ import Pilot.BackfillGraphCallStatements
 
 import Pilot.BackfillGraphForwardStatements
 import Pilot.BackfillGraphNestedStatements
+import Pilot.BackfillGraphScopeStatements
 import Pilot.BackfillNestedLoansStatements
+import Pilot.BackfillGraphRegionStatements

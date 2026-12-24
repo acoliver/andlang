@@ -199,6 +199,27 @@ reject_goal '∀ b w f, tagAgrees b w f (body b w f)' \
 reject_goal '∀ b w f, w + f ≤ b → requirement b w f (body b w f)' \
   restrictedSuccess restrictedSuccess restricted
 echo 'All four Adequacy.v statement controls rejected.'
+# Equal fields must be accepted by the unchanged region equality contracts.
+# The mutated definition builds; only the statements module should reject it.
+equality="$tmp/weak-region-field-equality"
+mkdir -p "$equality/lean"
+cp -R . "$equality/lean/"
+(
+  cd "$equality/lean"
+  python3 -B - <<'PYTHON'
+from pathlib import Path
+p = Path('Pilot/BackfillGraphRegion.lean')
+s = p.read_text()
+branch = '| .Fst, .Fst | .Snd, .Snd => true'
+assert s.count(branch) == 1
+p.write_text(s.replace(branch, '| .Fst, .Fst => false\n  | .Snd, .Snd => true'))
+PYTHON
+  lake build Pilot.BackfillGraphRegionMain
+  if lake build Pilot.BackfillGraphRegionStatements > "$tmp/log" 2>&1; then exit 1; fi
+  grep 'BackfillGraphRegionStatements.lean:' "$tmp/log"
+  grep -F 'fieldEqb' "$tmp/log"
+)
+echo 'False equal-Fst mutation compiles and is rejected by the unchanged region contracts.'
 # Keep a safety theorem's name but state less. The weakened module still
 # checks, so only the statement contract can stop check.sh before replay.
 for core in 0 1 2; do

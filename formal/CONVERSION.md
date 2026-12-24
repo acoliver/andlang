@@ -499,6 +499,22 @@ all 1,868 pairs on both sides. Of 6,171 declarations, 4,303 lack pairs.
 members. The scanner records ambient context, not every effective premise.
 Rocq globs omit dependencies chosen by automation. Equivalence remains open.
 
+### Scoped loans and region validation (#268, compiler-3, partial)
+
+On `71c27a9b5ff18f0db47d7d0cf92dcb939c5cdbd2`, the [scope](lean/BackfillGraphScope.md)
+and [region](lean/BackfillGraphRegion.md) ports add 134 pairs, including
+seven local abbreviations, 60 source proofs and 20 audit members. Two
+additional replay roots check the evaluator equations. The validator checks
+the full stack of levels. Successful validation implies certification through
+`Modular.link`. Hiding a child and popping a level have different outcomes.
+
+The Lean gate replayed 13,127 declarations including 5,071 theorem constants.
+Changing just the equal `Fst` branch to return false still built the validator
+but failed the unchanged equality contracts. The generic list comparator and
+its soundness proof require a `Type u` element type. The Rocq instance at
+`True` remains outside the comparison. Of 6,171 source declarations, 4,169
+still lack pairs. The inventory leaves 48 commands and 465 members unmapped.
+
 ### Compiler-3 integration boundary for #270
 
 Historical proof commit `23dcb9014ebeeeebf1e3beff3a6c9219e98a1431` follows
