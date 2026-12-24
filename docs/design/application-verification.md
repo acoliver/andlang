@@ -234,3 +234,279 @@ These need evidence that does not exist yet:
 The [coverage matrix](../roadmap/formal-plan.md#3-coverage-matrix-for-11)
 tracks delivery. The proposal adds no library implementation or checked
 application theorem. The guide supplies expected results for review.
+
+## Proposed rules awaiting a decision
+
+These four proposals answer items 1, 2, 3 and 6 of the
+[review of the merged text](https://github.com/acoliver/andlang/pull/269#issuecomment-8019869861).
+The compiler lead has not ruled on them. This section changes no rule in
+§19 and activates nothing. If a proposal is adopted, its wording goes into
+the section named with it.
+
+No verifier exists, so the verification outcomes below were worked out by
+hand from the rules. Each table assumes a development run with contracts
+`all`, search and replay that close every true goal, and the one open
+premise `front`, as in [the guide](../verification.md#prove-the-debit-in-another-package-proposal).
+A closed row is therefore `conditional`. At `aecd5a10`, `andlang check`
+in both compilers accepts the example programs once the inactive loop
+clauses are removed. For that check the library examples were given a
+`main`. It covers acceptance only.
+
+### Process startup
+
+Nothing in the source calls `main`, so no row asks whether its
+preconditions hold:
+
+```andlang
+fn main()
+    requires false
+{
+    assert(false)
+}
+```
+
+Every goal about this body assumes `false`. The function is private and
+owes no `inhabited` row. Making it `pub` adds one, which is `vacuous`, but
+only from `--contracts` up.
+
+**Proposal** (§19.10, call permission). When the selection includes the
+executable's `main`, treat process startup as a call to it with no
+arguments and no assumed facts. Give each precondition the row
+`I/OWNER/call-permitted/startup.requires.N` at the clause's span. Require
+it from `--aorte` in every contract mode, ghost preconditions included. A
+library function named `main` gets no such row.
+
+The alternative is to forbid preconditions on `main`. Take a second program
+whose `main` has `requires limit() > 0`, where `limit` is a total `pure fn`
+with `ensures result == 8`. At `--aorte` the choices give:
+
+| Rule | `requires false` | `requires limit() > 0` |
+|---|---|---|
+| Current text | No row for the precondition. Exit 0. | No row for the precondition. Exit 0. |
+| Startup row (proposed) | `startup.requires.0` is `refuted`. Exit 1. | `startup.requires.0` is `conditional`. Exit 0. |
+| No preconditions on `main` | Source error. Exit 2. | Source error. Exit 2. |
+
+The proposed row for the first program is
+`I/app:main:main/call-permitted/startup.requires.0`, with span 2:5/14.
+The `site-safe` row of its assertion still closes, because that goal
+assumes the precondition. The alternative needs no new identity, but it
+rejects programs that both compilers accept today.
+
+### Providers supplied only as an interface
+
+The text makes each required goal of such a provider
+`uncovered:missing-provider`. It does not say which goals to list, and
+rows such as `site-safe` cannot be known without the body.
+
+**Proposal** (§19.10, roots and laws). For a selected function supplied
+only by its interface, list the rows its declaration determines and mark
+each of these `uncovered:missing-provider`:
+
+- `frame`, at every level
+- `clause-holds` and `clause-defined` for each postcondition, at the level
+  that selects it
+- `clause-holds` for each type invariant on the result and final `mut`
+  parameters, at every level, with `return.all` in place of `return.N`
+- `termination` and `no-panic`, at `--total`
+- for a helper used in logic, `helper-function` and its totality rows, at
+  the level that uses it
+
+List no body sites, loops or private calls. Definedness of the provider's
+preconditions and its A rows need only the interface, so check them as
+usual. An A `defined` row can therefore close while the I `clause-defined`
+row for the same expression stays `uncovered`, because the I row speaks of
+the body's own returns.
+
+The alternative is one `coverage` row for the function. Suppose `shop`
+gets only the interface of `pay` from the guide. With the proposal,
+`andlang verify --total --root=shop:lib:receipt` lists these rows for the
+missing body:
+
+```text
+I/pay:lib:charged/clause-defined/ensures.1.expr.1.range.0
+I/pay:lib:charged/clause-defined/ensures.1.expr.2.range.0
+I/pay:lib:charged/clause-holds/ensures.0
+I/pay:lib:charged/clause-holds/ensures.1
+I/pay:lib:charged/frame/root
+I/pay:lib:charged/no-panic/root
+I/pay:lib:charged/termination/root
+```
+
+Both choices exit 1. They differ in what the report can say:
+
+| Question | Rows from the declaration (proposed) | One `coverage` row |
+|---|---|---|
+| Which goal does the receipt's `ensures.0` row name under `providers`? | `I/pay:lib:charged/clause-holds/ensures.1`, listed as `uncovered` | The same goal, which has no row in the report |
+| What is open at `--aorte --contract-mode=none`? | `frame` alone | `coverage` |
+| What does a baseline comparison show when the source of `pay` arrives? | The seven rows keep their IDs. Body rows are added. | `coverage` is removed. All seven rows and the body rows are added. |
+
+§19.6 makes a client's derivation `conditional` on the exact provider goal,
+which is why the proposal lists them. One identity does change when the
+source arrives. For a function returning a type with an invariant,
+`return.all` becomes one row per normal return, and a baseline comparison
+reports that as a removal.
+
+### A false type invariant inside a clause
+
+A clause can build a value whose type invariant is false. The I rows cover
+that. The A and R rows name only partial operations and helper premises.
+In a library package `p`:
+
+```andlang
+pub copy struct Positive {
+    pub n: i64,
+}
+    invariant n > 0
+
+pub pure fn ok(p: Positive) -> bool
+    ensures result == (p.n > 0)
+{
+    p.n > 0
+}
+
+pub fn choose() -> i64
+    ensures result == 1 || !ok(Positive { n: result })
+{
+    1
+}
+```
+
+The body returns 1, so its own check never reaches the construction. A
+quantifies over other results. At 0 the clause builds an invalid
+`Positive`.
+
+**Proposal** (§19.10, identities and negative evidence). In A and R, give
+each type invariant at a construction or helper argument inside a clause a
+`defined` row. Its identity is the clause's `.expr.N`, then the boundary
+path used in I. A replayed false invariant refutes that row. Stop the
+evaluation there. Do not call the helper, and do not count the clause as
+false. The two rows here are:
+
+```text
+A/p:lib:choose/defined/ensures.0.expr.5.arg.0.p:lib:type@Positive.invariant.0
+A/p:lib:choose/defined/ensures.0.expr.6.constructed.p:lib:type@Positive.invariant.0
+```
+
+Assume a policy asks for `determined` on `choose`. At `--contracts` the
+possible readings of result 0 give:
+
+| Reading of the false invariant | `defined` at `expr.6` | `determined` | Exit |
+|---|---|---|---|
+| Definedness failure (proposed) | `refuted` at 0 | `uncovered`, since a clause it reads is undefined | 1 |
+| The clause is false | no row | `conditional`: only 1 is left | 0 |
+| Ignore the invariant and call `ok` | no row | `weak`: 1 and 0 both pass | 1 |
+
+Under the proposal the `expr.5` row closes, because evaluation reaches the
+call only with a valid `Positive`. The second reading passes a contract
+whose run-time check would accept 0: today's compilers do not check the
+invariant at this construction, so `ok` returns false there and the clause
+is true. The third uses the summary of `ok` for an argument that its proof
+excluded.
+
+An author who means to exclude such results can say so. With
+`ensures result > 0 && (result == 1 || !ok(Positive { n: result }))` every
+construction is valid, only 1 is permitted, and the run exits 0 under the
+proposal.
+
+[D028](decisions.md#d028-checked-intent-adequacy-protocols-and-protected-claims-11)
+and [formal plan §2.3](../roadmap/formal-plan.md#23-what-counts-as-evidence)
+refute a clause as undefined only by a replayed trap. Adoption needs a
+sentence in both that adds a replayed false type invariant.
+
+### Loop guards that write
+
+§19.7 says that guards must not write, and gives no row, status or exit
+code for one that does. The ban matters because the code after the loop may
+assume the invariants and the false guard. Both compilers accept a guard
+that writes:
+
+```andlang-fragment
+fn clear(mut b: bool) -> bool
+    ensures !b && !result
+{
+    b = false
+    false
+}
+
+fn main() {
+    var b = true
+    while clear(mut b)
+        invariant b
+    {}
+    assert(b)
+}
+```
+
+The invariant holds on entry and no back edge runs. Obligation 4 then
+offers `b` to the assertion, although the guard has just set `b` to false.
+
+**Proposal** (§19.7 and the I identities in §19.10). A `while` guard may
+not write storage that is live at the loop header. That includes locals,
+and writes made by a callee or by cleanup. Where the checked Core has a
+store or a callee bound in the guard that covers such storage, require
+`I/OWNER/guard/loop.N.root` from `--aorte` in every mode. An observed write
+makes it `refuted`. Otherwise it is `uncovered:incompatible-effects`,
+unless a replayed proof shows that no admitted entry reaches the write. A
+guard that cannot write owes no row, so the guide's batch example is
+unchanged.
+
+There are two alternatives. One reports every such guard as
+`unsupported:writing-guard`. The other permits the write and proves the
+exit from the state after the guard. Compare them on the program above, on
+the same program with the guard `false && clear(mut b)`, and on a correct
+countdown:
+
+```andlang-fragment
+fn take_one(mut n: i64) -> bool
+    ensures result == (old(n) > 0)
+    ensures !result || n == old(n) - 1
+    ensures result || n == old(n)
+{
+    if n > 0 {
+        n -= 1
+        return true
+    }
+    false
+}
+
+fn main() {
+    var n: i64 = 3
+    while take_one(mut n)
+        invariant n >= 0
+    {}
+    assert(n == 0)
+}
+```
+
+| Rule, at `--aorte` | `clear(mut b)` | `false && clear(mut b)` | `take_one(mut n)` |
+|---|---|---|---|
+| `guard` row (proposed) | `guard` is `refuted`. Exit 1. | `guard` is `conditional`. Exit 0. | `guard` is `refuted`. Exit 1. |
+| `unsupported:writing-guard` | Exit 1 | Exit 1 | Exit 1 |
+| Permit the write | The assertion is `refuted`. Exit 1. | Exit 0 | The assertion follows from the summary and `n >= 0`. Exit 0. |
+
+The last column is the cost of the ban: a correct program fails until the
+call moves into the body. At `--aorte` this version exits 0 under all three
+rules:
+
+```andlang-fragment
+while true
+    invariant n >= 0
+{
+    if !take_one(mut n) { break }
+}
+```
+
+Permitting the write changes obligations 2 to 4 of §19.7, including the
+state in which a measure is saved. The proposal keeps the ban for `app1`.
+The question returns when lists enter the profile: `compiler/src` has eight
+loops of the form `while xs.pop() is Some(x)`. They are `unsupported` today
+because `app1` excludes methods and heap collections.
+
+### Questions for the lead
+
+1. Startup: add the row, or forbid preconditions on `main`?
+2. Interface-only providers: list rows from the declaration, or one
+   `coverage` row?
+3. Is a false type invariant inside a clause a definedness failure? If so,
+   D028 and formal plan §2.3 each need the sentence above.
+4. Writing guards: keep the ban and add the `guard` row, or define them now?
