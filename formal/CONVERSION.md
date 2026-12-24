@@ -4,6 +4,632 @@ Only `research/lean-z3-conversion` receives this work. Upstream flows from
 `main` into this branch. Keep the 0.2 compiler, release checks and Rocq
 reference working unchanged. Do not publish these changes to main.
 
+## Historical backfill: partial result (compiler-3, #268)
+
+Status on 2026-12-23: **partial**. #268 stays open. The backfill is
+not complete through any SHA. This section covers historical work
+through `7454445e`. The converter's synchronization record and
+earlier history follow it unchanged.
+
+| Reference | SHA |
+| --- | --- |
+| Agreed start, `main` | `7454445e3151b590c0cdc0de87cd08564b36e027` |
+| Agreed start, pilot | `6f3bc120d03b4c33edf78c297dc752d9d32fafc3` |
+| Agreed start, conversion | `61a9b10470dc3842175d9856a4e27f0c0ae70f35` |
+| Reconciled upstream `main` | `b872a3f63bd669316a7b92c881af9e17ff0f144a` |
+| Reconciled conversion merge | `db92072f827ad5c97a99c6a5a519ba1e98d77113` |
+| Tested proof candidate | `2b3ff4c3dcb71638ab031e79e4c6fe055c143d27` |
+
+The candidate is on `compiler-3/268-backfill`, three commits above
+`db92072f`: `605ae223` (pin Lean for temporary graph replays),
+`38bdb9cb` (Core1 and Core2 backfill) and `2b3ff4c3` (inventory
+checks). It leaves the converter's pin ledger and new-delta
+evidence files as they were at `db92072f`. The next commit,
+`dbb60420`, corrects the inventory tooling. The candidate results
+below do not include that correction or the later
+[follow-up](#follow-up-on-4d858d67).
+
+### What the candidate adds
+
+- A [first batch](lean/Backfill.md) that gives separate names to
+  54 theorems Lean had already proved in grouped form, from
+  Adequacy and Determination. It adds no new mathematical claim
+  and has no declaration map.
+- [Core1](lean/BackfillCore1.md): Lean counterparts for 161 named
+  declarations, with 63 theorem replay roots.
+- [Core2](lean/BackfillCore2.md): counterparts for 130 named
+  declarations, with 50 theorem replay roots.
+- [Declaration and input checks](coverage-baseline.md), and two
+  approved exclusions, `theories/OgRefUnreachedBad.v` and
+  `oracle/og_ref_unreached_bad.and`. The approval is technical
+  scope concurrence. Neither file counts as ported or proved.
+
+The Core1 and Core2 correspondence was checked by reading both
+sources. No tool proves that the statements mean the same, and the
+proofs say nothing about the compiler, interpreter or `.and`
+source.
+
+### Candidate results at `2b3ff4c3`
+
+These ran in a clean checkout with a compiler built from that
+commit. The checkout had no tracked or untracked changes afterward.
+
+| Check | Result |
+| --- | --- |
+| Stage0 build, self-hosted build, `check compiler` | exit 0 |
+| `make -C formal check` | exit 0; 110 reports of `Closed under the global context`; independent Rocq kernel replay passed |
+| `verify-conversion.sh all` | exit 0 for its implemented scope |
+| `verify-conversion.sh angle` | **exit 1**; 12 cases, 10 kernel replayed, 2 without graphs |
+| `port.py --require-all` | **exit 1** |
+
+Within `all`:
+
+- All 67 entries in `lean/inputs.sha256` matched. Compiler exports
+  and observed calls matched the checked-in copies.
+- Lean replay covered 9,234 declarations and 3,272 theorem
+  constants, including generated lemmas. The coverage map lists
+  331 required replay names. Transitive assumptions were
+  `propext`, `Quot.sound` and `Classical.choice`.
+- Six negative controls and the same-name weakenings of
+  `core1_safety` and `core2_safety` were rejected.
+- Lean and Rocq agreed on 248 graphs, 9,632 rows and 48,605 slot
+  readiness checks. `validate11` matched 248 Rocq verdicts
+  (113 accepted, 135 refused) and both join controls. There were
+  39 rejection locations across 38 graphs.
+- Eleven MIR groups replayed 313 verdicts (147 accepted, 166
+  refused). The same groups reported 61 unsupported exports with
+  no graph.
+- The foreign-call check had 36 cases and 27 graphs, with none
+  pending kernel replay. Provider obligations remain
+  undischarged.
+- The example transfer reported 365 equalities in 298 of 489
+  example statements from 59 modules.
+- Z3 results are bounded diagnostics and receive no proof credit.
+
+Inventory counts measured on this candidate:
+
+| Measure | Count |
+| --- | --- |
+| Manifest sources; audit files | 470; 92 |
+| `Print Assumptions` commands, mapped; pending | 37; 73 (of 110) |
+| Audit members, mapped; unmapped | 72; 684 (of 756) |
+| Rocq declaration rows, explicitly paired | 291 (of 6,171) |
+| Replay names without any mapping | 160 (of 331) |
+
+An unpaired row may still have a Lean counterpart, as in the first
+batch, but the map does not yet record it. A mapping is a name
+correspondence and does not measure proof parity. The older counts
+of 35 mapped and 75 pending, including those under
+[Work remaining](#work-remaining), describe the tree before this
+backfill.
+
+### Reproduce the candidate
+
+Use Lean 4.10.0 (`c375e19f6b65`) with Lake, Rocq 9.3.1 (OCaml
+5.5.2), Z3 CLI and Python bindings 4.14.0, Python 3.15.0, the
+repository's Rust 1.100.1 pin, a C compiler and GNU Make. The
+recorded host was Darwin arm64 with Apple clang 17.0.0. Run from
+the root of a clean checkout of the candidate:
+
+```sh
+unset RUSTUP_TOOLCHAIN CARGO_TARGET_DIR
+export ELAN_TOOLCHAIN=leanprover/lean4:v4.10.0 PYTHONDONTWRITEBYTECODE=1
+export ANDLANG_STD_DIR="$PWD/stage0/std" ANDLANG_RUNTIME_DIR="$PWD/stage0/runtime"
+work=$(mktemp -d)
+export ANDC="$work/andlang" ANDLANG_CACHE_DIR="$work/cache"
+cargo build --release --locked
+target/release/andlang build --release compiler -o "$ANDC"
+"$ANDC" check --error-format=short compiler
+make -C formal check
+sh formal/verify-conversion.sh all
+sh formal/verify-conversion.sh angle --evidence "$work/angle.tsv"  # exits 1
+python3 -B formal/port.py --require-all                           # exits 1
+python3 -B formal/coverage_refs.py "$work/lean-refs.json"
+python3 -B formal/port_coverage.py --rocq-globs formal \
+  --lean-refs "$work/lean-refs.json" --output "$work/coverage-map.json"
+```
+
+Set both `ANDLANG_*_DIR` variables. An earlier `all` run at this
+commit exited 1 without them because a check that runs from a
+temporary directory could not read `stage0/std/prelude.and`.
+
+After the inventory corrections, a clean build at
+`dbb604203baa079b36683de29e783a6de8cc451f` reproduced these results.
+The 97 inventory tests passed, the baseline matched after the build,
+and the map had references from both systems for all 291 pairs.
+The separate `angle` and `--require-all` checks still exited 1.
+The hashes below refer to the earlier candidate `2b3ff4c3`.
+
+SHA-256 of inputs and the built compiler at the candidate:
+
+| File | SHA-256 |
+| --- | --- |
+| `formal/lean/inputs.sha256` | `f476e8467dbaff0ae8583799ce501ec5ada13e3110230a7a1812734e4848b088` |
+| `formal/coverage-baseline.json` | `d5e78973a86f5ac3c81ce121c25666fc167d98d5b2469509673982fb54a31a4c` |
+| `formal/lean/lake-manifest.json` | `0c84f7a486feaac6ff2528b827355a01bd5500330c1554f9d1104592327c9eaf` |
+| `formal/lean/lean-toolchain` | `f3ea78fdd417d39483583b721709727c225eeea0c0e9d29283de43f577411095` |
+| `formal/_CoqProject` | `b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8` |
+| `bootstrap/andlang.c` | `942150c1493f095da0855598f121d10840953265ae79914e8d640953cd425810` |
+| built compiler | `af22415703823386f5559dc7159867d778bbb4bc17024cfe4fcd13fe2cdd9b9b` |
+
+The logs are retained outside the repository. Their SHA-256
+values are:
+
+| Log | SHA-256 |
+| --- | --- |
+| `run2-make-check.log` | `950d3ba70affb64997987f312d4c9dd85f8989206b7d920aa8a04ecb433c6a83` |
+| `run2-verify-all.log` | `9d43b91dc1e19a2c29e8d5864f955811326918f670cdf0dab4241776b7aa65b5` |
+| `angle.log` | `0bf9fd69db8d8f5a3af3351e164709c2357b8c238be8a4acb0d376b8ce1eae01` |
+| `require-all.log` | `cc10378d7e5b7d973889bdbe4010382fca07babeda0f745e45ab00ddffb4a3a2` |
+
+The candidate run did not include the `pins`, `angle-package`,
+`std-angle`, `host` or `blockers` modes, or `cargo test`.
+
+### Follow-up on `4d858d67`
+
+These changes sit on top of `4d858d67`. They are separate evidence
+from the candidate results above.
+
+- [Argument loans](lean/BackfillArguments.md): counterparts for all
+  69 named declarations in `ArgumentLoan.v`, `ArgumentArity.v`,
+  `NestedTake.v` and `ArgumentThird.v`, with 38 theorem replay
+  roots, 37 more mapped audit members in four commands, and
+  statement contracts for six roots.
+- [Universe levels](lean/BackfillCore1.md#universe-levels): the six
+  Core1 helpers that were fixed at level 0 now take any `Type`
+  level. `Pilot.BackfillUniverses` fails the build if that is
+  undone. `Prop` instances and a larger domain for `F` are still
+  missing.
+- [Core0 wrappers](lean/Backfill.md): `carrier`, `erased` and `bit`
+  now take `Sort u`, so they accept a larger universe or a
+  proposition as the Rocq definitions do. `Core0.carrier True` is a
+  `Prop`, while Rocq rejects `(carrier True : Prop)`. This does not
+  widen tree payloads or the domain of `F`.
+- [Adequacy rejections](lean/Backfill.md#rejected-statements):
+  `negative.sh` now carries the four `Fail Definition` checks. Each
+  rejects one term at one type.
+- [Audit claims](coverage-baseline.md#audit-claims): the inventory
+  reads audits outside `*Assumptions.v` files, expands imported
+  tuples into qualified claims and pins each claim and its targets
+  in the baseline. A declaration pair and an audit target must
+  agree.
+- [Imported leaf mappings](coverage-baseline.md#imported-leaf-mappings):
+  `port.LEAVES` can give a target to a claim inside an imported
+  tuple, so `--require-all` can pass once every claim has one. A
+  tuple, or a declaration whose `:=` body only names another,
+  cannot take a target. The table is empty.
+- [Retirement records](coverage-baseline.md#retirements) are checked
+  against Git history. Use a full clone (CI fetch depth 0).
+- The temporary replay test in `transfer/test_suite.py` now checks
+  the pinned Lean version and the exact false verdict diagnostic.
+
+All 83 imported occurrences (75 `Example` declarations in four
+tuple members) remain unmapped. No proof was added for them. The
+inventory reads text and does not compare statements. A mapped
+target without a declaration pair lacks that cross-check.
+
+The first run used a copy of the changes over `4d858d67` and the
+compiler built at `dbb60420`. A fresh full clone detached at
+`458f8a6f02a289d914ee76b7a1bda4150f0b4b85` reproduced the results
+below. The tree was clean before and after. Follow the build commands
+above at this commit with Rocq 9.3.1, Lean 4.10.0 and Z3 4.14.0
+(CLI and Python). The rebuilt compiler passed `check compiler`.
+Its SHA-256 for this run was
+`581aaa1d5175d2c647fa5acdd377e2b808183181219912a30127a4622fc6b7b4`.
+Rebuilds on macOS produced different binary hashes despite identical
+generated `main.c`. The hash identifies the tested binary only.
+
+`sh formal/verify-conversion.sh all` exited 0 for the implemented
+scope. Run `angle` and `port.py --require-all` separately. Both
+still exit 1. The [Rocq CI run](https://github.com/acoliver/andlang/actions/runs/51300410084)
+does not run the local Lean or solver checks.
+
+The base for the `458f8a6f` run included main through `b872a3f6`.
+`python3 -B formal/port.py --since b872a3f6 --through 64fafeb8 --pending`
+and `git diff -M --name-status b872a3f6 64fafeb8` showed compiler,
+test and roadmap changes, no `formal/` edits. The converter owns
+that interval through `64fafeb841b24253921552b57ca0f31c03547455`.
+The results below do not cover that compiler.
+
+| Check | Result on 2026-12-23 |
+| --- | --- |
+| `make -C formal check` | exit 0; 110 reports of `Closed under the global context`; independent Rocq kernel replay passed |
+| `verify-conversion.sh inventory` | exit 0; 136 tests and the reviewed baseline |
+| `verify-conversion.sh lean` | exit 0; 9,325 declarations and 3,318 theorem constants replayed; `propext`, `Quot.sound`, `Classical.choice`; all negative controls rejected |
+| `verify-conversion.sh solver` | exit 0; bounded diagnostics, no proof credit |
+| `verify-conversion.sh compare` | exit 0; see below |
+| `verify-conversion.sh angle` | **exit 1**; 12 cases, 10 kernel replayed, 2 without graphs |
+| Linked map with fresh Rocq and Lean references | exit 0; references from both systems for all 360 pairs |
+| `port.py --require-all` | **exit 1** |
+
+The `compare` mode agreed on 248 graphs, 9,632 rows and 48,605 slot
+readiness checks, matched `validate11` on 248 Rocq verdicts (113
+accepted, 135 refused) and both join controls, replayed 313 MIR
+verdicts (147 accepted, 166 refused, 61 unsupported exports), ran
+36 foreign-call cases with 27 graphs, and reported 365 equalities
+in 298 of 489 example statements from 59 modules.
+
+| Inventory measure | Candidate | Follow-up |
+| --- | --- | --- |
+| `Print Assumptions` commands, mapped; pending | 37; 73 | 41; 69 |
+| Audit members, mapped; unmapped | 72; 684 | 109; 647 |
+| Claim occurrences, mapped (of 835) | not measured | 109 |
+| Unique claims, mapped (of 809) | not measured | 101 |
+| Unique mapped claims without a declaration pair | not measured | 62 |
+| Rocq declaration rows, explicitly paired (of 6,171) | 291 | 360 |
+| Rocq declaration rows without a pair | 5,880 | 5,811 |
+| Required replay names | 331 | 369 |
+| Replay names without any mapping | 160 | 160 |
+
+The follow-up did not run the `pins`, `angle-package`, `std-angle`,
+`host` or `blockers` modes, `cargo test` or the historical tail
+replay.
+
+### Historical tail graph replay, a separate run
+
+This run is not part of the candidate results. It used the
+conversion sources at `61a9b104` with the Lean pin later committed
+in `605ae223`, and replayed the 86 new or changed graphs of the
+`f8b44330` delta recorded below as pending at that time.
+
+All 86 replayed with the pinned Lean: 49 true and 37 false
+verdicts. The run completed 84 of 86 pin expectations and **exited
+1**. These two `IllegalHole` rows have rejecting graphs while the
+source checker accepts the program:
+
+- `scoped_jb_f_guard_wipes_beside` (source
+  `be2f09746c9d1fa833919f6aad9029c2c3b29c52bdf0b4e736d6f8543b578ae6`)
+- `scoped_tl_f_map_skip_insert_in_body` (source
+  `16860bb0f1fde0764815a510feef62d3aebf67f3507dac9d2c57e963afcdc1eb`)
+
+To reproduce, build a native compiler from `f8b44330` from its C
+bootstrap. Then, in a disposable clean checkout of `61a9b104`:
+
+```sh
+git checkout 605ae223 -- formal/lean/transfer/suite.py
+make -C formal -j4 dev
+export ANDLANG_STD_DIR=/absolute/path/to/f8b44330/stage0/std
+export ANDLANG_RUNTIME_DIR=/absolute/path/to/f8b44330/stage0/runtime
+ANDC=/absolute/path/to/f8b44330/andc python3 -B \
+  formal/lean/transfer/gate3_tail_delta.py --jobs 4 \
+  --replay formal/lean/transfer/gate3_tail_pin_delta.json
+```
+
+`rocq` and `lean` must be on `PATH`. Check all 86 verdicts and both
+names above. Exit 1 alone can also mean that the compiler failed to
+find the prelude. The retained compiler and a fresh C-bootstrap build
+of `f8b44330` both reproduced 84 verified pins and the two disagreements
+at PCs 40 and 31, respectively. The fresh binary's SHA-256 was
+`5bd4be2561f8c03e0cf0f3dc8dc90670c5d710527886c343351102f96b3420c9`.
+The original log, `16c-tail-replay-f8.log`, has SHA-256
+`5f0d6a0d2f4c1841829c4b246bcf2278815445db206da7b64367cfbfdf97de03`.
+It does not record the compiler's hash; the `f8b44330` build used
+for the pin delta was
+`a652080c4f3adbf3525a05872058a9cecd1af4431d4bc65a18441ce317ba80e8`.
+The delta JSON is
+`7ff4235a960b4bdb4131c3a8e3d6e274832cf4f08d746aa19ffd24de77f2bb32`.
+Without the Lean pin, temporary replays picked a newer default
+toolchain and failed at `rfl`.
+
+The 86 source digests and pin expectations still match the
+candidate tree. Their graphs were not emitted again with the
+candidate compiler, so this replay is historical evidence only.
+
+### Reconciliation with the interpreter group
+
+The [converter](https://github.com/acoliver/andlang/issues/268#issuecomment-7988113636)
+merged main `64fafeb841b24253921552b57ca0f31c03547455` into
+`b2e5b0c4c17d58e9032e16edf27f03a2a4aa0c7f`. Compiler-3 merged that
+conversion tip into the topic after testing `eb186c8898d38caf0a4147db1eb9f68a6caf000e`.
+The pre-merge results above do not cover the interpreter group.
+
+Comparing the historical tail's `after` rows by name against
+`lean/transfer/pin_evidence.tsv` at `db92072f` and `b2e5b0c4` gives
+174 matching source hashes and 86 matching source and graph hash
+pairs at each tip. Of the other 88, seven gained graphs in the
+named scoped-call work and 81 still lack graphs. The hash comparison
+does not replay any graph or change the two `IllegalHole` results.
+The converter retains the new delta and its replay ledger. Keep
+the dangling pointer fixture check-only.
+
+The [#267 examples](https://github.com/acoliver/andlang/issues/267#issuecomment-7974611139)
+cover payment adequacy and generated input staleness.
+
+### Open items and owners
+
+| Gap | Last checked | Blocker or decision | Owner; next step |
+| --- | --- | --- | --- |
+| 69 audit commands, 647 members and most declaration pairs | follow-up | Ports and proofs not done or not recorded | compiler-3; work from `port.py --pending` in dependency order |
+| 83 imported tuple occurrences, 75 declarations | follow-up | No Lean target; a mapping path exists but proves nothing | compiler-3; port and replay each claim, then add it to `port.LEAVES` |
+| Validation implies certification for the graph validator | `2b3ff4c3` | Lean proof still open | compiler-3; port the Rocq statement, then prove it |
+| Six Core1 helpers lack Rocq's `Prop` instances; tree `F` has domain `Type`; `related*` lemmas in `Pilot.Memory` stay at level 0 | follow-up | Lean `List` and `Type u` exclude `Prop`; the rest is not attempted | compiler-3; see [universe levels](lean/BackfillCore1.md#universe-levels) |
+| `NestedLoans.v` and `OriginOrder.v` | historical progress below | OriginOrder now has a Lean counterpart; NestedLoans and its complete graph/origin dependencies remain incomplete | compiler-3; continue the loan work from [loan obligations](lean/BackfillArguments.md#remaining-loan-obligations) |
+| Index, Effects, Panics and Live declarations | historical progress below | Name maps and Lean proofs do not establish cross-assistant equivalence | compiler-3; review statement contracts and source correspondence |
+| Statement contracts cover only both safety theorems, six Core1 helpers and six argument loan roots among the backfill proofs for Core1, Core2 and loans | follow-up | Other same-name changes depend on baseline review | compiler-3; review and extend contracts |
+| Two `IllegalHole` rows above | historical run | Source checker accepts them; checker is outside this research change | compiler lead decision; rerun the tail recipe after a fix |
+| `angle_id_call` and `angle_index_generic` | `eb186c88` | Graph emitter does not support these generic definitions | emitter owner to be agreed; rerun `angle` |
+| Five or-pattern destructor cases | recorded at `7454445e` | Graph emitter refuses them; destructor correspondence unproved | owner to be agreed; see the evidence below |
+| 56 new-delta graphs (53 pins, three path variants) | `db92072f` | Independent replay still pending in the converter's record | **converter**; run the new-delta replay commands below, with the Lean pin |
+
+The issue's full-baseline, map, replay and failure-control
+acceptance criteria remain open until these gaps and the
+declaration-level review are closed. Compiler-3 owns the historical
+Rocq-to-Lean ports and their source maps. The converter owns the
+upstream synchronization, new-delta pin ledger and independent graph
+replays. Next, compiler-3 will finish remaining historical ports and
+review statements against their Rocq sources. At integration, fetch
+the conversion tip again, preserve both histories, and carry replay
+credit only where source and graph hashes both match. This entry
+does not change the Rocq release gates or claim equivalence between
+the two proof systems.
+
+### Historical backfill progress on this checkout
+
+This is a partial historical batch, not a completed conversion through
+a new SHA. It adds the Lean sources and maps listed below to the earlier
+pilot, Core0, Core1 and Core2 work. The maps check names, kinds, source
+pins and listed constructors or fields. They do not establish that Rocq
+and Lean statements or proofs are equivalent.
+
+- [Core0 wrappers and examples](lean/Backfill.md) generalize `carrier`,
+  `erased` and `bit` to `Sort u`, and add the Adequacy and Determination
+  theorem-name batch. `Core0.carrier True` inhabits `Prop`; this does not
+  generalize tree payloads or the domain of `F`.
+- [Effects](lean/BackfillEffects.md) maps all 23 declarations. Nine proof
+  roots are replayed, and statement contracts check those signatures.
+  Its continuation index accepts `Sort u`, including the stated `Prop`
+  checks. Other Core0/Core1/Core2 carriers remain as previously defined.
+- [Index](lean/BackfillIndex.md) maps 18 declarations in `Index.v` and 29
+  in `IndexSoundness.v`; [Index examples](lean/BackfillIndexExamples.md)
+  maps 33 declarations in `IndexExamples.v`. The soundness port includes
+  `index_guarantees`, and the example fixtures are shared with Panics.
+- [OriginOrder](lean/BackfillOriginOrder.md) maps all 21 declarations.
+  Five audit members have Lean targets; its statement module checks five
+  audited propositions and two unsafe-transfer examples.
+- [Panics](lean/BackfillPanics.md) maps all 30 declarations, including
+  seven lemmas or theorems and eight examples. Its two assumptions-audit
+  members map to `abortSafety` and `panicExact`.
+- [Live](lean/BackfillLive.md) maps all 13 declarations and has three
+  required theorem roots: `maskExact`, `projection` and `erasedLast`.
+
+The actual coverage map for this checkout reports 470 manifest sources,
+92 audit files, 110 audit commands (44 mapped, 66 pending), and 756 audit
+members (123 mapped, 633 unmapped). It reports 6,171 Rocq declarations,
+1,004 explicit pairs and 5,167 declarations without a pair. Its 595
+required replay roots include 65 with no mapping. Counts are inventory
+facts, not proof parity. The audit members, declaration pairs and replay
+roots overlap; do not add their counts together.
+
+The baseline review found 959 changes: 226 replay roots added, 644
+correspondence records added, 35 audit-claim records changed, 27 files
+added and 27 file digests changed. These changes correspond to the new
+backfill modules, maps, replay roots, audited mappings, and the baseline
+and inventory tooling work already present in this checkout. No pin or
+retirement record changed. The baseline was regenerated after reviewing
+these categories and confirming the counts against the generated map.
+
+On this checkout, run the verification commands from the repository root:
+
+```sh
+sh formal/verify-conversion.sh inventory
+sh formal/verify-conversion.sh lean
+```
+
+| Command | Result on 2026-12-23 |
+| --- | --- |
+| `sh formal/verify-conversion.sh inventory` | exit 0; baseline matches; 144 inventory tests passed |
+| `sh formal/verify-conversion.sh lean` | exit 1 before compilation; pinned `lean` executable is unavailable in this environment |
+
+Neither command proves cross-assistant statement correspondence. The
+removed EOF blank lines affect neither source pins nor entries in
+`formal/lean/inputs.sha256`; the coverage baseline records their current
+file digests. No deliberately pinned Lean input hash needed refreshing.
+
+### Origins and Witness backfill (#268, 2026-12-23)
+
+Applied the tested origins patch at base `c8fb00e9`. The [Origins map](lean/BackfillOrigins.md) pairs 71 `Origins.v` and 18 `Witness.v` declarations, including 46 proof declarations. `inputs.sha256` verifies the source pins for both Rocq files and their audit files. Fresh Rocq and Lean references were generated after the pinned Lean replay.
+
+The reviewed coverage baseline now reports 1,093 explicit declaration pairs, 637 required replay roots, 470 manifest sources, 92 audit files, 110 audit commands and 756 audit members. Compared with the prior baseline, the totals add 89 pairs and 42 replay roots; previous record entries and converter evidence remain unchanged. The baseline check passes. All 145 formal inventory tests pass. `PATH="$HOME/.elan/bin:$PATH" sh formal/lean/check.sh` passes on Lean 4.10.0, including kernel replay. This change does not integrate upstream.
+
+### Historical cleanup, calls and bounds (#268, compiler-3, partial)
+
+Starting from `651f78937756ae98d1a56e7e1a6d632ed6378909`, the historical
+map adds 459 declaration pairs, 199 required replay roots and 68 audit
+member mappings. The [cleanup runs](lean/BackfillCleanupRuns.md) use the
+[call decoder](lean/BackfillCallGraph.md) to exclude certification for
+wrong executions. [Loops](lean/BackfillLoops.md) and [Modules](lean/BackfillModules.md)
+use local segment bounds without bounding recursion or iteration. The
+[selection proofs](lean/BackfillSelection.md) cover both directions of the
+bounds test on that same decoder. A raw negative index produces `Wrong`;
+the converted 64-bit maximum aborts with `BadIndex` and the moved store.
+The reduced selection model receives no credit.
+
+The pinned Lean run replayed 11,648 declarations over Std, including 4,362
+theorem constants. It reported `propext`, `Quot.sound` and `Classical.choice`.
+Replay separately checked the IR bodies and exact records of 264 unsafe
+compiler auxiliaries. The negative probes rejected forged names, changed
+owners and binders, missing records and weakened capture statements.
+All 166 inventory tests passed in the built tree. Strict linked verification
+found both reference sets for all 1,552 pairs. The map still leaves 4,619
+of 6,171 declarations unpaired and 64 replay roots unclassified. `port.py
+--require-all` exited 1 with 56 pending commands and 565 unmapped members.
+
+For the current tree, use `std/` and `runtime/` at the checkout root. With
+fresh Rocq globs from `make -C formal check`, the pinned toolchain on `PATH`
+and an absolute evidence directory `F` outside `formal/`, run:
+
+```sh
+export ANDLANG_STD_DIR="$PWD/std" ANDLANG_RUNTIME_DIR="$PWD/runtime"
+sh formal/verify-conversion.sh all
+python3 -B formal/coverage_refs.py "$F/lean-refs.json"
+python3 -B formal/port_coverage.py --verify-linked --rocq-globs formal \
+    --lean-refs "$F/lean-refs.json" --output "$F/coverage-map.json"
+sh formal/verify-conversion.sh inventory
+```
+
+The linked check compares fresh Lean references and assumptions, not
+cross-language semantics. The [exit](lean/BackfillExit.md) and
+[generator](lean/BackfillGenerate.md) maps record the narrower Lean universe
+for proposition instances. NestedLoans still needs the GraphCheck, GraphCall,
+GraphForward and GraphNested contracts. Rocq remains the release gate.
+
+### Historical validators through nested calls (#268, compiler-3, partial)
+
+Starting at `110b57f2760f278610dd6b93ab4e5e05b228bb92`, this batch adds
+316 declaration pairs and 146 required proof roots. The [prefix and entry
+checks](lean/BackfillGraphCheck.md), [calls](lean/BackfillGraphCall.md),
+[forwarding](lean/BackfillGraphForward.md) and [nested validator](lean/BackfillGraphNested.md)
+use the inherited decoder. [NestedLoans](lean/BackfillNestedLoans.md) covers
+arbitrary wrapper depth, same-root rejection for all evidence, disjoint
+operands and the concrete execution. Later validators remain separate.
+
+The working-tree Lean gate replayed 12,618 declarations including 4,840
+theorem constants over Std. The only assumptions were `propext`, `Quot.sound`
+and `Classical.choice`. The unit-equality mutation built but failed the
+unchanged contract. The 284 compiler auxiliaries have exact records and IR
+bodies. The generic list helpers still cannot use `True` as an element type.
+
+Run the linked check above with `ROCQ` set to the pinned Rocq executable.
+It rebuilds the manifest in isolation and rereads Lean kernel terms. For
+`validated_certified` we separately removed the Rocq `Modular.link` edge,
+the Lean `validate` statement edge, the Lean `Modular.link` proof edge and
+the `Quot.sound` assumption. Each run exited 1. Restoring the records linked
+all 1,868 pairs on both sides. Of 6,171 declarations, 4,303 lack pairs.
+`--require-all` still exits 1 with 50 pending commands and 485 unmapped
+members. The scanner records ambient context, not every effective premise.
+Rocq globs omit dependencies chosen by automation. Equivalence remains open.
+
+### Scoped loans and region validation (#268, compiler-3, partial)
+
+On `71c27a9b5ff18f0db47d7d0cf92dcb939c5cdbd2`, the [scope](lean/BackfillGraphScope.md)
+and [region](lean/BackfillGraphRegion.md) ports add 134 pairs, including
+seven local abbreviations, 60 source proofs and 20 audit members. Two
+additional replay roots check the evaluator equations. The validator checks
+the full stack of levels. Successful validation implies certification through
+`Modular.link`. Hiding a child and popping a level have different outcomes.
+
+The Lean gate replayed 13,127 declarations including 5,071 theorem constants.
+Changing just the equal `Fst` branch to return false still built the validator
+but failed the unchanged equality contracts. The generic list comparator and
+its soundness proof require a `Type u` element type. The Rocq instance at
+`True` remains outside the comparison. Of 6,171 source declarations, 4,169
+still lack pairs. The inventory leaves 48 commands and 465 members unmapped.
+
+### View selection and pending jobs (#268, compiler-3, partial)
+
+The [view](lean/BackfillGraphView.md) and [job](lean/BackfillGraphJobs.md)
+ports follow `1e8f763de6e7faac02646c1a67286c14ac99aef1`. The 93 new pairs
+include 11 local view abbreviations. The Lean gate requires all 35 source
+proofs. GraphView derives certification from successful validation. GraphJobs
+ends at the node checker. A mutation that drops surviving levels before a
+break writes its result builds but fails the child-protection contract.
+
+Rocq omits the section from abbreviation records. The scanner uses the
+original UTF-8 offsets and section lifetime to distinguish `Frame6` from
+`Stable6`. The latter supplies `FR#2`, `I#2` and `C#2` to `call_reserve` and
+`frame6_stable`. The suffixes belong to the inventory, not the glob. Tests
+reject swapped targets, missing annotations and conflicting records. Separate
+statement and proof spans retain references through the closing proof command.
+
+Strict verification linked 2,095 of 6,171 declarations on both sides. Lean
+replayed 13,517 declarations including 5,229 theorem constants. The inventory
+leaves 46 commands and 441 audit members unmapped. These checks do not prove
+cross-language equivalence.
+
+The detached run at `1e8f763d` failed the two new [defer location checks](https://github.com/acoliver/andlang/issues/268#issuecomment-8038992274).
+Rocq found PCs 83 and 16 for `defer_jump_guard_bad` and 30 and 25 for
+`defer_jump_move_cont_bad`, all in function 1. The four historical MIR cases
+passed separately. The [converter](https://github.com/acoliver/andlang/issues/268#issuecomment-8039962235)
+retains the new compiler and graph checks. Neither failure earns replay credit.
+
+### Compiler-3 integration boundary for #270
+
+Historical proof commit `23dcb9014ebeeeebf1e3beff3a6c9219e98a1431` follows
+`651f78937756ae98d1a56e7e1a6d632ed6378909`. For each interval below,
+`python3 -B formal/port.py --since OLD --through NEW --pending` and
+`git diff -M --name-status OLD NEW` agreed on the paths, including inputs
+outside `formal/`.
+
+| History | OLD | NEW | Paths |
+|---|---|---|---:|
+| main | `d2b34be82f793e0b2931e639c1f4edadfb627fd3` | `37b5758e7f4843505c7aeb4b249e70936711b751` | 53 |
+| conversion | `3ff87f09fbb6befbdbb75cc3b4c711a8ce469e43` | `6787520a416dd58aa60e1df1a7d81716c9dc3922` | 62 |
+| main | `37b5758e7f4843505c7aeb4b249e70936711b751` | `4d3cb9c10f4a3f791905e1031fca86b1c50c5efb` | 26 |
+| conversion | `6787520a416dd58aa60e1df1a7d81716c9dc3922` | `5eebe0fc44e93b3bee2932253e42004de8c37cf7` | 33 |
+| main | `4d3cb9c10f4a3f791905e1031fca86b1c50c5efb` | `0adee6dbccc926467edcfb0850b57ed7faa79843` | 2 |
+| conversion | `5eebe0fc44e93b3bee2932253e42004de8c37cf7` | `6e4a5b296708aba71b83941e6652872fc13c8a34` | 11 |
+| main | `0adee6dbccc926467edcfb0850b57ed7faa79843` | `548d53f1af81359353168e6f94bf81409e660055` | 17 |
+| conversion | `6e4a5b296708aba71b83941e6652872fc13c8a34` | `8dc65aa8c13576d6323319418c742a9a9b787fe7` | 23 |
+| main | `548d53f1af81359353168e6f94bf81409e660055` | `962e60f2de906ba0fadb176be4003af67ba5e5f6` | 35 |
+| conversion | `8dc65aa8c13576d6323319418c742a9a9b787fe7` | `4bcd22245d643b6bae6d6809869e742b353dd208` | 45 |
+| main | `962e60f2de906ba0fadb176be4003af67ba5e5f6` | `74317548383b8ec4665108b712a057a504160c43` | 11 |
+| main | `74317548383b8ec4665108b712a057a504160c43` | `aecd5a104b50e7de6fa2bf25705c49de8778e647` | 6 |
+| conversion | `4bcd22245d643b6bae6d6809869e742b353dd208` | `c13a8a5325c481ce0b158fe90569789c7cb74f91` | 19 |
+
+The [guard scope handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8040414592)
+follows `613b8522a2a37f48561a5deb4823bc64ef835664`. The converter preserves
+the old guard graph separately. The current compiler reports E0530 at 9:28
+for `defer_jump_guard_bad` and refuses export. `defer_jump_move_cont_bad`
+retains its graph and now checks the move calls at both PCs 30 and 25 in
+function 1. The topic retains the historical repeated take at PCs 23 and 32
+in function 3. The 398 converter observations include two destructor refusals
+outside the 396 active MIR cases.
+
+The detached run at `f87fa6c26a8a669de538a7e7587de16a2dcc8d47` passed
+the combined checks, both focused defer cases, the four historical MIR
+cases and strict reference verification. The guard refusal has no graph.
+Standalone `angle` and `port.py --require-all` both exited 1: two generic
+exports were missing, and 46 audit commands and 441 members remained open.
+
+The [verification policy handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8041864008)
+follows that run. The merge keeps the 16 distinct upstream paths unchanged.
+The stage0 baseline permits named pending cases to close. The self-hosted
+ownership gate still requires all 22 pairs to pass. The three conditional
+`abs` exports remain with the converter.
+
+The historical [services runner](lean/transfer/services_delta.py) pins
+`stage0/tests/formal_cases.rs` at SHA-256
+`3ee13b903e7ed5994ab50239d974739be00c9194719ec1d79e7d1523015efa6d`.
+The ownership assertions changed at `74317548`, giving the harness SHA-256
+`c40b9bd71c6b5d0ff55ea9a6e11c6cdf53db5a46b9392581de910fc3477a4796`.
+All three services inputs under `formal/cases/services` still match. The
+historical runner rejects the new harness before execution. To reproduce
+the services checks with the old harness and root `std/` and `runtime/`,
+use a separate detached checkout of `4bcd22245d643b6bae6d6809869e742b353dd208`,
+build its matching compiler and run the services commands below there.
+Keep that evidence separate from verification of the new gate.
+
+The [map-key handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8024138722)
+follows the nested validator work at `c98eea9b48cc1d7f64e276f7c673b8a7a66b1dc8` on
+this topic. The merge retains all 2,050 earlier pin rows, three new rows and
+`map_enum_key_format`. The converter compared 380 previous MIR cases. That
+observation does not cover the combined 381-case manifest. The later-part
+wipe remains open under #217.
+
+The [detached run at `4ee0adcf`](https://github.com/acoliver/andlang/pull/270#issuecomment-8033637304)
+predates the [defer and guard handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8028910244).
+The topic incorporates that interval through conversion only. The manifest
+now has 392 cases: 377 unchanged, four changed and eleven additions. The
+converter owns the new source correspondence and replay obligations. The
+combined tree preserves the guard and defer evidence and the historical
+repeated-take correction below.
+
+The first converter merge was `d04d8ebfc2e5609b0ef71bd20d3ca4135cee9beb`.
+All 174 historical tail source hashes match. Only 85 of the 86 previously
+replayed graphs retain their digest. For `views_na_t_role_of_param`,
+`fe97af3f80f4661ee0e77907af285c772ec87e3c235cdb831ac4e09a14a1db01`
+changed to `657dce56e2e457e728b50e1a5de5981eb8126b7dd94bb1349a7377d4bd9a94b8`.
+The old replay does not apply to that graph. `views_na_f_branch_then_wipe`
+and `views_na_t_renamed_in_branch` gained graphs. Matching hashes alone
+supply no new replay. Both historical IllegalHole disagreements remain open.
+
+The combined MIR manifest retains the compiler's first diagnostic at PC 23
+and the separate rejection at PC 32 for `f_or_moved_eaten_twice`. The
+[trait/view](https://github.com/acoliver/andlang/issues/268#issuecomment-8021141941)
+and [supertrait](https://github.com/acoliver/andlang/issues/268#issuecomment-8022696471)
+deltas and their outstanding replay and correspondence work remain with
+the converter. These observations do not add historical proof credit.
+
 ## Current evidence
 
 ### Verification specification and non-regression gates (2026-12-24)
@@ -918,12 +1544,22 @@ from graphless to emitted graphs:
   includes three additional moving-alternative cases and updates
   the former refusal `pt_or_moved_bad` to a graph rejection. The
   [observations](lean/transfer/interpreter_group_mir_evidence.json)
-  identify the two rejection points (function 3, PCs 35 and 23)
-  and the two accepting graphs. Both accepting fixtures pass real
-  interpreter execution with empty output. The other MIR manifest
-  observations did not change. The four graph verdicts and the
-  two exact rejection locations (and adjacent-point negative
-  controls) still require independent kernel replay.
+  record the first diagnostic in `location`. In function 3,
+  `pt_or_moved_bad` rejects only at PC 35. For `f_or_moved_eaten_twice`
+  the diagnostic names PC 23, but each moving alternative contains
+  the second take. The full `rejection_pcs` set is `[23, 32]`.
+  Both accepting fixtures pass interpreter execution with empty output.
+
+  At `d47f9d77940a9ef38e7051cdea10c299a43aaf47`, `all` failed
+  because `only_at11` expected PC 23 alone. Under the
+  [integration handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8000866581),
+  compiler-3 added `second_pc: 32` without changing any source or
+  graph hash. The focused MIR command below passed on the working
+  tree with that compiler. Rocq and Lean checked four verdicts
+  (two true, two false) and three locations. The two-site check
+  rejects either site alone and either adjacent substitution.
+  `not_replayed` describes the converter's original observation.
+  The focused check does not establish source correspondence.
 
 The [full compiler census](lean/transfer/interpreter_group_compiler_census.json)
 reproduces the previous snapshot hash and the new six-shard scan:
@@ -997,8 +1633,8 @@ outside this delta's proofs.
    A sound memory model and evidence for every raw access remain
    needed before unconditional safety can be claimed.
 
-**Pending for this delta:** 96 new/changed pin graphs, four MIR
-graphs (including exact rejection-location controls) and one
+**Pending at the converter's `b2e5b0c4` snapshot:** 96 new/changed
+pin graphs, four MIR graphs (see the integration check above) and one
 foreign graph await kernel replay. The source-correspondence
 obligations remain open, including eleven legal pending pins.
 Lean, Rocq, Z3 and Cargo are unavailable in this environment;

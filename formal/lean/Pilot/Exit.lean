@@ -3,20 +3,22 @@ import Pilot.Safety
 namespace Core0.Exit
 open Pilot.Memory Pilot.Ownership
 
+universe u
+
 inductive Jump where
   | fall (pc : Nat) | brk (v : Value) | next | ret (v : Value)
 inductive Target where
   | go (pc : Nat) | leaveLoop (pc : Nat) (v : Value) | leaveFn (v : Value)
 inductive Boundary where
   | block | iter (header after : Nat)
-structure Region (A : Type) where
+structure Region (A : Type u) where
   kind : Boundary
   held : loans
   actions : List A
 
-abbrev Stack (A : Type) := List (Region A)
-abbrev Jobs (A : Type) := List (loans × A)
-variable {A : Type}
+abbrev Stack (A : Type u) := List (Region A)
+abbrev Jobs (A : Type u) := List (loans × A)
+variable {A : Type u}
 
 def liveLoans : Stack A → loans
   | [] => []

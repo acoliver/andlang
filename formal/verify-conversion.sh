@@ -3,6 +3,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 case "${1:-all}" in
+  inventory)
+    # Needs a full clone: the file list comes from git ls-files, and the
+    # retirement checks read history.
+    python3 -B formal/port.py
+    python3 -B formal/test_port.py
+    python3 -B formal/test_coverage.py
+    python3 -B formal/test_coverage_audits.py
+    python3 -B formal/test_coverage_links.py
+    python3 -B formal/port_coverage.py --check
+    ;;
   lean)
     sh formal/lean/check.sh
     sh formal/lean/negative.sh
@@ -62,6 +72,7 @@ case "${1:-all}" in
       lean --run Port.lean)
     make -C formal -j"${JOBS:-4}" dev
     sh formal/lean/cross.sh
+    python3 -B formal/lean/transfer/test_suite.py
     python3 -B formal/lean/transfer/examples.py
     python3 -B formal/lean/transfer/check.py --jobs "${JOBS:-4}" --batch-size "${REPLAY_BATCH_SIZE:-12}"
     if [ -n "${ANDC:-}" ]; then
@@ -73,12 +84,11 @@ case "${1:-all}" in
     ;;
   all)
     : "${ANDC:?use the absolute path to the compiler built from the merged checkout}"
-    python3 -B formal/port.py
-    python3 -B formal/test_port.py
+    sh formal/verify-conversion.sh inventory
     sh formal/verify-conversion.sh lean
     sh formal/verify-conversion.sh solver
     sh formal/verify-conversion.sh compare
     echo 'Conversion checks passed for the implemented scope. See port.py --pending.'
     ;;
-  *) echo 'usage: sh formal/verify-conversion.sh [all|lean|solver|compare|pins|angle|angle-package|std-angle|foreign|blockers|host]' >&2; exit 2;;
+  *) echo 'usage: sh formal/verify-conversion.sh [all|inventory|lean|solver|compare|pins|angle|angle-package|std-angle|foreign|blockers|host]' >&2; exit 2;;
 esac

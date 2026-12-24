@@ -2,12 +2,18 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from itertools import chain
+import os
 from pathlib import Path
 import re
 import sys
 
 from stream import stream
 from translate import decl, expr, ident, ty, reset
+
+# Replays run in temporary directories, where elan would pick the user's default
+# toolchain. Newer Lean makes `termination_by` definitions such as r_eval5
+# irreducible, so the `rfl` verdict proofs cannot unfold validate11.
+os.environ["ELAN_TOOLCHAIN"] = (Path(__file__).resolve().parents[1] / "lean-toolchain").read_text().strip()
 
 HEADER = """-- Generated from the Rocq extraction by formal/lean/transfer.
 import Std
