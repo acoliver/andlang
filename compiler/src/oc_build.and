@@ -38,7 +38,8 @@ import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan, bind_arm}
-import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
+import self.oc_view.{Origin, is_name, bind, granted, returned}
+import self.oc_give.{give_view}
 import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
@@ -47,7 +48,7 @@ import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_pl
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
-import self.oc_mutref.{mut_place}
+import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
 import self.oc_texts.{TextVar, declare_texts, bind_element, text_element, text_len}
 import self.oc_store.{whole_ready, stepwise}
@@ -428,29 +429,6 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
         }
     }
     stored_access(g, cx.i, b, p, cx.trusted[..])
-}
-
-/// Place `p` of a `ref` local whose loan is hold `h`: a part of the `t`
-/// the loan lends.
-fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty, leaf: bool) -> Result[(Access, Ty), String] {
-    var ty = t
-    var path = List[Field].new()
-    for k in 0..p.path.len() {
-        ref pr = p.path[k]
-        match pr {
-            .Deref => if k != 0 {
-                return Err("oc: a dereference inside a `ref` local's place (not yet)".to_string())
-            },
-            .Field(f) => {
-                ty = project(g, ty, f, mut path)?
-            },
-            _ => return Err("oc: an indexed part of a `ref` local (not yet)".to_string()),
-        }
-    }
-    if leaf {
-        path.clear()
-    }
-    Ok((held(h, take path), ty))
 }
 
 /// A statement's expression, its value unused.

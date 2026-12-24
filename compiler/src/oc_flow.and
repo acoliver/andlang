@@ -29,7 +29,7 @@ import self.oc_named.{name_open}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
-import self.oc_leaf.{leafy, field_of_view}
+import self.oc_leaf.{leafy, field_of_view, viewing}
 import self.oc_args.{through_call}
 import self.oc_still.{still_dest, still_into}
 
@@ -182,8 +182,9 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
     match v {
         Some(r) => {
             ref x = b.exprs.get(r)
-            if x.ty is .Str || x.ty is .Ref(_) {
-                return Err("oc: a view returned past a `defer` (not yet)".to_string())
+            // A view has no temporary: its return runs the defers (oc_give).
+            if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) {
+                return deliver(g, src, b, mut cx, r, Dest.Return)
             }
             const t = temp(mut cx, shape(g, src, x.ty)?)
             deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
@@ -314,6 +315,12 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?,
     }
     if dest is .Return && tail is Some(t) && handing(g, cx, b.exprs.get(t).ty) {
         return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
+    }
+    if dest is .Return && tail is Some(t) && viewing(g, b.exprs.get(t).ty) {
+        // Each path of the tail returns its view and runs the defers.
+        deliver(g, src, b, mut cx, t, take dest)?
+        cx.defers.truncate(mark)
+        return Ok(())
     }
     match tail {
         Some(t) => {
