@@ -12,8 +12,8 @@ import self.og_graph.{Node, Sink, Job}
 /// After the call `e` of type `Never`: its path ends as a panic's does.
 /// The callee's own signature must return `Never`, so that `lower_fn`
 /// has checked no path through it returns (or it is a library function
-/// declared so, a premise); a trait method's call takes its type from
-/// the trait (#219), so an implementation that returns is refused.
+/// declared so, a premise). An implementation returns `Never` exactly
+/// where its trait's method does (E0716).
 pub fn never_call(g: Globals, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
     ref x = b.exprs.get(e)
     match x.kind {

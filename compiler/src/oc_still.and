@@ -47,7 +47,7 @@ pub fn still_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     match x.kind {
         .Call(callee, args) => {
             // The resolved implementation must return the declared view
-            // before we replace its result by the referent (#219).
+            // before we replace its result by the referent.
             if g.sigs[callee as usize].ret != x.ty {
                 return Err("oc: a view call with a different resolved result".to_string())
             }

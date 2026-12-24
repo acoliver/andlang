@@ -974,10 +974,10 @@ These choices fix the shape of the candidate.
   function that never returns (type `Never`): the call is checked, then
   the path raises. The callee's own signature must return `Never`, and
   the graph itself shows such a function never returns: its descriptor
-  returns a unit, but a path through it that returns is refused. A
-  trait method's call takes its type from the trait, whose
-  implementation may return (#219), so it is refused, as is a stored
-  value of type `Never` (a parameter, a local, a temporary). A
+  returns a unit, but a path through it that returns is refused. An
+  implementation returns `Never` exactly where its trait's method does
+  (E0716), so a trait method's call is lowered the same way. A stored
+  value of type `Never` (a parameter, a local, a temporary) is refused. A
   `Never`-typed call nested in an owned argument, a condition or a
   built value is lowered as returning a unit and does not end its path,
   so what follows it is still checked. `std.process.exit(code)`

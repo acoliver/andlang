@@ -548,8 +548,8 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
 /// the source, which checks nothing after it. That is the call's meaning
 /// only where the function called is itself declared to return `Never`,
 /// so that it is built with no path that returns (`build_fn`) or is the
-/// library's. A trait method's call takes its type from the trait while
-/// the implementation called may return (#219), and is refused.
+/// library's. An implementation returns `Never` exactly where its trait's
+/// method does (E0716).
 fn never(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     const declared = match x.kind {

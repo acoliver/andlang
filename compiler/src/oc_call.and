@@ -53,10 +53,9 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
 
 pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
     ref sig = g.sigs[callee as usize]
-    // The graph lends by the callee's parameter modes. A trait's method
-    // may be implemented with another mode than it declares (#219), and
-    // the source checks the call by the trait's: `s.poke()` declared
-    // `mut self` and implemented `self` would be checked here as shared.
+    // The graph lends by the callee's parameter modes, and the source
+    // checks the call by the declared ones. An implementation has its
+    // trait's modes (E0716), so the two agree.
     if matched(g, callee, args[..]) is Err(_) {
         return Err("oc: a call whose arguments do not match its function's parameters".to_string())
     }
