@@ -51,7 +51,10 @@ impl Globals {
                     var st = clone_state(s)
                     self.flow_bind(src, arm.pat, from, moves, mut st)
                     if arm.guard is Some(g) {
+                        // A guard that is false has run, so the later arms
+                        // see what it moved.
                         self.flow_expr(src, g, mut st, false)
+                        s = join(s, st)
                     }
                     // An arm's value is the match's value.
                     self.flow_expr(src, arm.body, mut st, true)
@@ -70,7 +73,7 @@ impl Globals {
                 if v is Some(x) {
                     self.flow_expr(src, x, mut s, true)
                 }
-                self.flow_run_defers(src, 0, s)
+                const _ = self.flow_run_defers(src, 0, s)
             },
             .Break(id, v) => {
                 if v is Some(x) {
@@ -78,15 +81,15 @@ impl Globals {
                 }
                 const l = id as usize
                 const from = self.flow.loop_defers[l]
-                self.flow_run_defers(src, from, s)
-                const breaks = join(self.flow.loops[l].breaks, s)
+                const out = self.flow_run_defers(src, from, s)
+                const breaks = join(self.flow.loops[l].breaks, out)
                 self.flow.loops[l].breaks = breaks
             },
             .Continue(id) => {
                 const l = id as usize
                 const from = self.flow.loop_defers[l]
-                self.flow_run_defers(src, from, s)
-                const continues = join(self.flow.loops[l].continues, s)
+                const out = self.flow_run_defers(src, from, s)
+                const continues = join(self.flow.loops[l].continues, out)
                 self.flow.loops[l].continues = continues
             },
             _ => return,

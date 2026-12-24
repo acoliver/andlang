@@ -1,0 +1,387 @@
+{
+  "upstream": "548d53f1af81359353168e6f94bf81409e660055",
+  "previous": "0adee6dbccc926467edcfb0850b57ed7faa79843",
+  "prior_manifest_sha256": "2924747c179da3ad4a3f88c4e33bd60691f225d2a97c49fbd9574d9b300e40b7",
+  "new_fixture_sha256": "3c0f205047ed089dc414af5a67a7cb280da06270bed78450c7689573798bd659",
+  "prior_count": 381,
+  "compared": 392,
+  "changed": {
+    "defer_ref_jump_break": {
+      "source_sha256": "67f545ac73356cf3bea65a10bc8316321d2248e454bb219d048b826c3d27d212",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_k0h4z2zp/OgOc_defer_ref_jump_break.and:7:15: error[E0510]: `n` is used before it is definitely assigned",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 0)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "1\n",
+          "stderr": ""
+        }
+      }
+    },
+    "defer_ref_jump_cont": {
+      "source_sha256": "f6de9b67ec769aede3024cdb64f24e9a886d67aa819943508a040f774c17f66c",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_2ci084oi/OgOc_defer_ref_jump_cont.and:5:19: error[E0505]: use of moved value `s`",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 0)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    },
+    "defer_ref_loop_break_bad": {
+      "source_sha256": "16ae7b30442e8df67351de2a5a7daa73fcea726413b2d8a16892cd0dcb0d5559",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_4ha_l9en/OgOc_defer_ref_loop_break_bad.and:8:21: error[E0505]: use of moved value `s`",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 3)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_4ha_l9en/OgOc_defer_ref_loop_break_bad.and:8:21: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "151a09338a7b8f0d7e781023a811aa520b8497ac15a2d76b7bb1777b4645b0bf",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 32 (function 3)",
+        "location": [
+          3,
+          32
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 33));"
+      }
+    },
+    "ic_guard_move_bad": {
+      "source_sha256": "c93e24a89123912f2aaf68642d89d794f7c5c02e7cb57b5d8c24aab97c6ca0fc",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "2247bde8a61163b5f2e2243e5081afff06121fcb960e55e726082808cda81081",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 37 (function 3)",
+        "location": [
+          3,
+          37
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_icubiclj/OgOc_ic_guard_move_bad.and:9:18: error[E0505]: use of moved value `it`",
+        "oc_status": 0,
+        "graph_sha256": "2247bde8a61163b5f2e2243e5081afff06121fcb960e55e726082808cda81081",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 37 (function 3)",
+        "location": [
+          3,
+          37
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+      }
+    },
+    "defer_jump_break_good": {
+      "source_sha256": "bc0e8fa181986980ff64ef7cc4efb8cd7eadfb3c9847dbb929acf1da124c28b7",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_dyrllq3w/OgOc_defer_jump_break_good.and:11:15: error[E0510]: `n` is used before it is definitely assigned",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "93a75e079bc297d0fb166ac9d2b7c135d15b1ea68f6679e43cc3f8107b4ab4a7",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "1\n",
+          "stderr": ""
+        }
+      }
+    },
+    "defer_jump_cont_good": {
+      "source_sha256": "94ef84611cca5aca0dae6934e49cbf85918fc45bb30a7acef606c47c7d28c528",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_z7pe2kh7/OgOc_defer_jump_cont_good.and:5:19: error[E0505]: use of moved value `s`",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "a273c1db35de00c4b26c78107ee1fd9d8e08b60c1a3229e56b577d29d6bc2421",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      }
+    },
+    "defer_jump_guard_bad": {
+      "source_sha256": "f30b0032553055969496ff12e2930ca897fc1b7463b3361caefb6293c9a3d7b4",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_gomgnpli/OgOc_defer_jump_guard_bad.and:17:13: error[E0505]: use of moved value `s`",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 1)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_gomgnpli/OgOc_defer_jump_guard_bad.and:13:13: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "bf2262dde6141e8c029767cbc1fd4bcc0deb9d7fa1453cf3d0fffa06e5e0cf62",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 83 (function 1)",
+        "location": [
+          1,
+          83
+        ],
+        "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 84);"
+      }
+    },
+    "defer_jump_move_break_bad": {
+      "source_sha256": "c75d787d5157fbd1679ed675613784c88427d29fe644c493403651a564d41eb3",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 1)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_s3yh5gc2/OgOc_defer_jump_move_break_bad.and:13:13: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "29ec468e64adedc6e4270f0aa355e38fb2a7a6971091312222e90e057a52f807",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 32 (function 1)",
+        "location": [
+          1,
+          32
+        ],
+        "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 33);"
+      }
+    },
+    "defer_jump_move_cont_bad": {
+      "source_sha256": "de5502a335c90dc8e6cbe54904cf06a99690d3dcdcfdc6215562ed2456ae588c",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 1)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_lyh3gm8z/OgOc_defer_jump_move_cont_bad.and:6:25: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "b7556d17b4a84c7a9775dd5d0895aee9e892f635bcfe1edfd3b5166700017f5e",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 30 (function 1)",
+        "location": [
+          1,
+          30
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));"
+      }
+    },
+    "defer_jump_outer_good": {
+      "source_sha256": "ea9a11f1fe1af3702c282e27df264533cba6c0015f696faf41bb97f9f4c0eca1",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 1)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "a\na\na\n",
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "168198b8db0eb82377352a5954a2a151843d624ad14840132cb71043df306d06",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "a\na\na\n",
+          "stderr": ""
+        }
+      }
+    },
+    "defer_jump_read_moved_bad": {
+      "source_sha256": "16ae7b30442e8df67351de2a5a7daa73fcea726413b2d8a16892cd0dcb0d5559",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_akpu_z6c/OgOc_defer_jump_read_moved_bad.and:8:21: error[E0505]: use of moved value `s`",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 3)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_akpu_z6c/OgOc_defer_jump_read_moved_bad.and:8:21: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "151a09338a7b8f0d7e781023a811aa520b8497ac15a2d76b7bb1777b4645b0bf",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 32 (function 3)",
+        "location": [
+          3,
+          32
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 33));"
+      }
+    },
+    "up_defer_assigns_before_jump": {
+      "source_sha256": "43f4196f157819510d651b0bdb4ba62e3ec826a0c6bbc2c521c6ddf61684a80c",
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_ldfp29xf/OgOc_up_defer_assigns_before_jump.and:12:13: error[E0505]: use of moved value `s`\n/tmp/guard_defer_ldfp29xf/OgOc_up_defer_assigns_before_jump.and:21:15: error[E0510]: `n` is used before it is definitely assigned",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 1)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 1)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "ate a\nate b\nb\n1\n",
+          "stderr": ""
+        }
+      }
+    },
+    "up_match_guard_assigns": {
+      "source_sha256": "1a45a3b801ffc8f92e3a0c850a32d16ea0561ed6a6e65ee901728f341ce1b94b",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "a03724e0068f0269b62f14603e079320d409b474a7269c1bc5575ec104ddc7e2",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "ate a\nlater\nate b\nno\nskipped\n",
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "a03724e0068f0269b62f14603e079320d409b474a7269c1bc5575ec104ddc7e2",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "ate a\nlater\nate b\nno\nskipped\n",
+          "stderr": ""
+        }
+      }
+    },
+    "up_defer_move_before_jump": {
+      "source_sha256": "533bfc91c65a30db18d8c2e9431276bd9cfbc7c066fef2cba3ee2f3899575003",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 1)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_g74_pkt4/OgOc_up_defer_move_before_jump.and:15:15: error[E0505]: use of moved value `s`",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 1)"
+      }
+    },
+    "up_match_guard_move": {
+      "source_sha256": "a9dc9920c2717f847b81174c84cde807f8bb9ac0c1e04425c70554b1575bc80e",
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "d16f7645d184141253d97a894382907445c1d97aed377da3682e4d950042ccd4",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 25 (function 1)",
+        "location": [
+          1,
+          25
+        ],
+        "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (1, [])) 26);"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_defer_uwffmou2/OgOc_up_match_guard_move.and:14:24: error[E0505]: use of moved value `s`\n/tmp/guard_defer_uwffmou2/OgOc_up_match_guard_move.and:24:15: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "d16f7645d184141253d97a894382907445c1d97aed377da3682e4d950042ccd4",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 25 (function 1)",
+        "location": [
+          1,
+          25
+        ],
+        "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (1, [])) 26);"
+      }
+    }
+  },
+  "blockers": [],
+  "evidence": "compiler diagnostics and graph identities only; independent exact-site replay pending"
+}

@@ -1,0 +1,29 @@
+// spec: own.move, expr.match
+// since: v0.09
+// stdout-file: match_guard_assigns.out
+// A later arm may assign what a false guard moved. A guard's right operand
+// moves its value only when it runs, and the value is destroyed once either
+// way ([own.move]).
+fn eat(take s: String) -> bool {
+    println("ate {s}")
+    false
+}
+
+fn pick(skip: bool) {
+    const t = "b".to_string()
+    match 1 {
+        1 if skip || eat(take t) => println("skipped"),
+        _ => println("no"),
+    }
+}
+
+fn main() {
+    var s = "a".to_string()
+    match 1 {
+        1 if eat(take s) => { s = "guard".to_string() },
+        _ => { s = "later".to_string() },
+    }
+    println(s)
+    pick(false)
+    pick(true)
+}

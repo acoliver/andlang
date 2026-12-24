@@ -1,0 +1,30 @@
+// spec: own.move, expr.match
+// since: v0.09
+// expect-error: E0505 at 14:24
+// expect-error: E0505 at 24:15
+// no-other-diagnostics
+// A guard that is false has run, so what it moved is moved in the later
+// arms and after the match ([own.move]).
+fn eat(take s: String) -> bool { s.len() == 0 }
+
+fn later_arm(n: i64) {
+    const s = "a".to_string()
+    match n {
+        1 if eat(take s) => {},
+        _ => println("{s}"),
+    }
+}
+
+fn after(n: i64) {
+    const s = "a".to_string()
+    match n {
+        1 if eat(take s) => return,
+        _ => {},
+    }
+    println("{s}")
+}
+
+fn main() {
+    later_arm(1)
+    after(1)
+}
