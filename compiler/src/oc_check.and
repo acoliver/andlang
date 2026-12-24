@@ -224,55 +224,56 @@ impl Tally {
 }
 
 /// Every row of every table, changed one at a time.
-fn row_controls(p: Program, req: Request, ev: Evidence, built: [(String, Built)], mut t: Tally) {
-    for (name, change) in [("row missing", Change.Drop), ("row at another PC", Change.Pc), ("row with another fact", Change.Fact)] {
-        var tried: usize = 0
-        var blocked: usize = 0
-        for i in 0..ev.functions.len() + 1 {
-            const rows = table(ev, i)
-            for k in 0..rows.len() {
-                if change is .Fact && rows[k].facts.is_empty() {
-                    continue
-                }
-                tried += 1
-                if decide(p, req, damaged(ev, i, k, change), built) is .Damaged(_) {
-                    blocked += 1
-                }
+fn row_control(p: Program, req: Request, ev: Evidence, built: [(String, Built)], name: str, change: Change, mut t: Tally) {
+    var tried: usize = 0
+    var blocked: usize = 0
+    for i in 0..ev.functions.len() + 1 {
+        const rows = table(ev, i)
+        for k in 0..rows.len() {
+            if change is .Fact && rows[k].facts.is_empty() {
+                continue
+            }
+            tried += 1
+            if decide(p, req, damaged(ev, i, k, change), built) is .Damaged(_) {
+                blocked += 1
             }
         }
-        t.note(name, tried, blocked)
     }
+    t.note(name, tried, blocked)
+}
+
+/// One set of tables that must not be accepted.
+fn table_control(p: Program, req: Request, ev: Evidence, built: [(String, Built)], name: str, mut t: Tally) {
+    t.note(name, 1, if decide(p, req, ev, built) is .Damaged(_) { 1 } else { 0 })
 }
 
 /// Whole tables and reports missing or added, and callback evidence, which
 /// the ported validator does not read.
 fn table_controls(p: Program, req: Request, ev: Evidence, built: [(String, Built)], mut t: Tally) {
     const past = ev.functions.len() + 1
-    var cases = List[(str, Evidence)].new()
-    var e = damaged(ev, past, 0, Change.Drop)
-    const _ = e.functions.pop()
-    cases.push(("function table missing", take e))
-    e = damaged(ev, past, 0, Change.Drop)
-    e.functions.push(List[Row].new())
-    cases.push(("function table added", take e))
-    e = damaged(ev, past, 0, Change.Drop)
-    e.main_rows = List[Row].new()
-    cases.push(("table of main empty", take e))
-    e = damaged(ev, past, 0, Change.Drop)
-    e.callbacks.own.push((0, 0, 0))
-    cases.push(("callback evidence", take e))
-    for c in cases {
-        t.note(c.0, 1, if decide(p, req, c.1, built) is .Damaged(_) { 1 } else { 0 })
-    }
-    const short = decide(p, req, ev, built[0..built.len() - 1])
-    t.note("table report missing", 1, if short is .Damaged(_) { 1 } else { 0 })
+    var missing = damaged(ev, past, 0, Change.Drop)
+    const _ = missing.functions.pop()
+    table_control(p, req, missing, built, "function table missing", mut t)
+    var added = damaged(ev, past, 0, Change.Drop)
+    added.functions.push(List[Row].new())
+    table_control(p, req, added, built, "function table added", mut t)
+    var empty = damaged(ev, past, 0, Change.Drop)
+    empty.main_rows = List[Row].new()
+    table_control(p, req, empty, built, "table of main empty", mut t)
+    var callbacks = damaged(ev, past, 0, Change.Drop)
+    callbacks.callbacks.own.push((0, 0, 0))
+    table_control(p, req, callbacks, built, "callback evidence", mut t)
+    table_control(p, req, ev, built[0..built.len() - 1], "table report missing", mut t)
 }
 
 /// Every budget below the longest table's length.
 fn budget_controls(p: Program, req: Request, ev: Evidence, mut t: Tally) {
     var longest: usize = 0
     for i in 0..ev.functions.len() + 1 {
-        longest = longest.max(table(ev, i).len())
+        const n = table(ev, i).len()
+        if n > longest {
+            longest = n
+        }
     }
     var blocked: usize = 0
     for budget in 0..longest {
@@ -300,7 +301,9 @@ pub fn oc_controls_command(o: Options) -> i32 {
         return 3
     }
     var t = Tally { failed: false }
-    row_controls(p, req, ev, built[..], mut t)
+    row_control(p, req, ev, built[..], "row missing", Change.Drop, mut t)
+    row_control(p, req, ev, built[..], "row at another PC", Change.Pc, mut t)
+    row_control(p, req, ev, built[..], "row with another fact", Change.Fact, mut t)
     table_controls(p, req, ev, built[..], mut t)
     budget_controls(p, req, ev, mut t)
     if t.failed { 1 } else { 0 }
