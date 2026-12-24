@@ -1,0 +1,24 @@
+{
+  "upstream": "962e60f2de906ba0fadb176be4003af67ba5e5f6",
+  "previous": "548d53f1af81359353168e6f94bf81409e660055",
+  "before": {
+    "sha256": "53220c1bbbe1623e1c5ab08d8d0e44b56198d4945b12d79f34d258f7c4ef1f69",
+    "summary": "oc-census: 4287 functions: valid 4287 (3939 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 348"
+  },
+  "after": {
+    "sha256": "0b0e875d59d146963a2791f277be263802b233f0ff2afe7e12a8f9e3c3b1baf9",
+    "summary": "oc-census: 4288 functions: valid 4288 (3940 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 348"
+  },
+  "removed": [],
+  "added": [
+    {
+      "key": "u0:oc_guard:guard_test",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "closed_row_losses": [],
+  "evidence": "compiler census observation, not proof"
+}

@@ -119,6 +119,9 @@ pub struct Cx {
     /// Also, past the locals, for each slot a still view stands for
     /// (oc_still).
     pub frozen: List[bool]
+    /// For each local, whether the `match` guard being built may not move
+    /// it (oc_guard.guard_test); empty outside a guard.
+    pub guarded: List[bool]
     /// For each local, whether it is a `ref` standing still (oc_still):
     /// an alias of a slot holding what it views.
     pub stills: List[bool]
@@ -129,8 +132,9 @@ pub struct Cx {
     /// (oc_named): an alias of that part, read through the `ref`.
     pub derefs: List[bool]
     /// The defers registered in the blocks being built, innermost last,
-    /// with how many loops enclose each (oc_defer).
-    pub defers: List[(Id[Block], usize)]
+    /// with how many loops enclose each and what `guarded` was there
+    /// (oc_defer).
+    pub defers: List[(Id[Block], usize, List[bool])]
     /// For each local, whether it is a name whose binding is known only
     /// when the code runs: a `var` view, or a name for one (oc_view).
     pub dynamic: List[bool]
@@ -205,6 +209,9 @@ pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
     }
     if moves_frozen(cx.frozen[..], op) {
         return Err("oc: a move of a local a closure captures or borrows, or out of what a `ref` views (not yet)".to_string())
+    }
+    if moves_frozen(cx.guarded[..], op) {
+        return Err("oc: a move, in a `match` guard, of a value declared outside it".to_string())
     }
     jumps(mut cx, op)
     cx.ops.push(take op)

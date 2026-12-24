@@ -3,7 +3,7 @@
 // control.rs `is_code`; block.rs `destructure`).
 
 import self.types.{Ty}
-import self.ir.{Expr, ExprKind, Pat, Arm, Place, Proj, LocalKind, copy_place}
+import self.ir.{Expr, ExprKind, Pat, Arm, Place, Proj, LocalKind, copy_place, local_place}
 import self.globals.{Globals, Sources}
 import self.emit_names.{c_pat_literal}
 import self.emit_fn.{Val, TempDrop, Except}
@@ -283,7 +283,7 @@ impl Globals {
     /// After a pattern matched an owned value: the bindings own their parts.
     pub fn em_bound(mut self, binds: [PartBind]) {
         for b in binds {
-            self.em_line("{self.em_flag(b.id)} = true;".as_str())
+            self.em_init_place(local_place(b.id))
             self.em_scope_add(b.id)
         }
     }

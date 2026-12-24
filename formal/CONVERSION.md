@@ -6,6 +6,128 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Match-guard move scope and failed-guard destruction (2026-12-24)
+
+Upstream `962e60f2de906ba0fadb176be4003af67ba5e5f6` from
+`548d53f1af81359353168e6f94bf81409e660055` (one commit, 35 paths).
+Preserve the compiler, specifications, upstream Rust tests and release
+checks unchanged. The guard-move rule in the preceding entry is now
+historical: each arm starts from the state before earlier guards;
+E0530 forbids moving values declared outside the **innermost** match
+guard, including the arm's pattern bindings. A failed guard may execute
+assignments but does not initialize an earlier unavailable place for
+later arms. A defer is checked at its lexical registration site, and
+MIR restores that guard mask when it executes, not the mask of a jump
+that triggers it. Closures have independent move/frozen-local rules.
+Core lowering now cleans up successful `is` bindings on guard failure;
+both C emitters drop the failed guard's live owned bindings and initialize
+full pattern parts with the normal drop-flag mechanism.
+
+**New correspondence obligations, not discharged:** declaration-span
+containment must correspond to the active lexical guard, including
+nested guards, arm bindings, field moves and implicit receiver moves.
+Prove that a failed guard cannot consume a pre-existing value, that
+restore of the outer mask occurs at every continuing boundary, and that
+the source join is sound for the true/false and diverging guard paths
+without counting assignments as definite initialization in later arms.
+For defers, establish that the registration mask is preserved through
+LIFO unwind, including nested returns and continues; for closure calls,
+show that captured owners remain frozen despite the independent guard
+context. Establish Core and C cleanup correspondence for guard-local
+`is` bindings, including partial/nested pattern initialization,
+short-circuit failure and destructor exactly once, without unearned
+drop flags. A graph verdict alone cannot establish these source and
+emitter obligations. No new axioms, holes, or Z3 solver proof credit.
+
+Fresh stage2/stage3 bootstrap fixed point: both emit C SHA-256
+`b7d28528321dddad3f186edd8179f1a1b88dc8aead77403a073cc4f3cb8d12d0`.
+Final stage3 binary SHA-256
+`7f754e3b81718547d84a61ce0d0726cf2c2bea119f8230d576b4f00748cc264e`.
+Self-check, pinned input hashes, inventory (470 sources, 92 audit files)
+and four port tests pass. All three changed/new runtime fixtures
+(`match_guard_assigns`, `match_guard_is_dropped`, `pattern_binding_parts`)
+reproduce the exact upstream outputs both in the real Core interpreter
+and in native execution via the new compiler. `match_guard_move`
+rejects with exactly six E0530 diagnostics (17:18, 25:18, 35:30, 46:29,
+54:54, 62:38). Cargo is unavailable; the upstream Rust test suite has not
+been run locally.
+
+[Full pin observation](lean/transfer/guard_scope_pin_evidence.json):
+2,066 rows = 1,526 ok, 503 pending, 37 improved, zero mismatches.
+2,047 prior rows retain identical entries; six prior classifications
+change to IllegalUnbuilt with source E0530 and no graph. Thirteen new
+pins: five graphs accept and the legal interpreter controls match
+exactly; six illegal moves reject at E0530 and refuse graph export.
+Two explicit upstream holes remain:
+`patterns_gm_f_clears_scrutinee` is source-admitted with a false graph
+(PC 24/function 1), and `patterns_gm_f_closure_changes_view` is
+source-admitted and graphless. Neither illegal fixture was executed.
+Six new graphs (five true and one false) require independent kernel
+replay; the twelve new/reclassified graphless rejected pins receive
+no graph proof credit.
+
+[MIR observation](lean/transfer/guard_scope_mir_evidence.json):
+392 prior cases plus six affected/new template and runtime fixtures,
+398 compared. Eleven new/changed or corrected entries; 387 prior
+observations unchanged. The active manifest has 396 entries (158 true,
+172 false, 66 graphless). Three former false graphs
+(`ic_guard_move_bad`, `defer_jump_guard_bad`, `up_match_guard_move`)
+are now E0530 graphless; former graph identity and diagnostic retained
+in the evidence. Three template-built guard moves now reject at E0530
+and refuse export; `pat_guard_clone` exports true (its upstream main
+is empty, not a substantive execution of the guard).
+`up_match_guard_assigns` has a changed true graph and verified actual
+output. The two destructor runtime fixtures refuse export with
+`not yet ported: a value of D, which has a destructor` (function 0,
+exact quoted diagnostic in JSON); keep this independent of the
+OC-specific refusal manifest, no graph proof credit. The unchanged
+`owned_field_index` ordinary OG test still refuses computed index
+export; source now E0530 instead of E0505 and the previous false OC
+graph refuses to build. The old OC observation is retained.
+
+**Exact-site reconciliation with compiler-3:** the
+[independent replay report](https://github.com/acoliver/andlang/issues/268#issuecomment-8038992274)
+on the prior main/conversion combination found two failing sites in
+each of `defer_jump_guard_bad` (function 1, PCs 83 and 16) and
+`defer_jump_move_cont_bad` (function 1, PCs 30 and 25). Old graph
+bytes and both operations are preserved in the evidence. The former
+is now a source refusal, not a one-site graph rejection. The latter
+has byte-identical graph SHA-256
+`b7556d17b4a84c7a9775dd5d0895aee9e892f635bcfe1edfd3b5166700017f5e`;
+the replay manifest now pins both PCs and exact move-call operations,
+maintaining the existing independent two-site and negative controls.
+This is an explicit candidate correction based on compiler-3's report
+and observed graph bytes, pending local kernel replay, not a new
+exhaustiveness proof. Historical backfill remains with compiler-3.
+
+The previous full census (prior defer/guard delta) completed at 4,287
+valid, 3,939 transitively closed, 348 valid under foreign premises.
+The new [full census](lean/transfer/guard_scope_census_evidence.json)
+contains 4,288 valid / 3,940 transitively closed / 348 valid under
+foreign premises, no rejected/refused/unknown/budget/escape rows.
+Keyed comparison shows no removed or changed rows and one new closed
+function: `u0:oc_guard:guard_test`. This is compiler observation, not
+a kernel proof of the new guard policy.
+
+Reproduce from the root using absolute `OLD` (previous stage3) and
+`ANDC` (current stage3), with root std/runtime available:
+
+```sh
+git show 8dc65aa8c13576d6323319418c742a9a9b787fe7:formal/lean/transfer/pin_evidence.tsv > /tmp/prior-pins.tsv
+python3 -B formal/lean/transfer/guard_scope_delta.py --before "$OLD" --prior-ledger /tmp/prior-pins.tsv --ledger /tmp/guard-scope-pins.tsv --evidence /tmp/guard-scope-pins.json
+python3 -B formal/lean/transfer/guard_scope_mir.py --before "$OLD" --candidate /tmp/guard-scope-mir.json --evidence /tmp/guard-scope-mir-evidence.json
+python3 -B tools/oc_census_sharded.py "$ANDC" compiler /tmp/guard-scope-census.tsv 3
+python3 -B formal/lean/transfer/ownership_mir.py --case defer_jump_move_cont_bad --case up_match_guard_assigns --case pat_guard_clone
+python3 -B formal/lean/transfer/ownership_pins.py --case patterns_gm_t_own_local --case patterns_gm_t_body_moves --case patterns_gm_t_defer_own_local --case patterns_gm_t_defer_outside --case patterns_gm_t_closure_own_local --case patterns_gm_f_clears_scrutinee
+```
+
+Lean check stopped because the pinned executable is unavailable; MIR
+replay stopped because Rocq is unavailable. The six new pin graphs,
+changed guard-assignment graph, new clone graph and corrected exact-site
+case still require actual independent kernel replays. No new solver
+witnesses were introduced by this delta. Unresolved obligations and
+graphless/unsupported work remain open, not converted.
+
 ### Defer jump flow and failed match-guard state (2026-12-24)
 
 Upstream `548d53f1af81359353168e6f94bf81409e660055`, from

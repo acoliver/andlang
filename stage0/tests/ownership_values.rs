@@ -461,12 +461,12 @@ fn owned_pattern_slots() {
     }
 }
 
-/// A guard may fail after using a binding. Do not transfer its payload
-/// before that outcome is known, or retry a different alternative.
+/// A guard may fail after using a binding, so it may not move one
+/// ([own.move]), and a failure does not retry a different alternative.
 #[test]
 fn tentative_bindings() {
     for (name, arm, expected) in [
-        ("pat_guard_move", "Some(x) if consume(take x) => ()", LegalPending),
+        ("pat_guard_move", "Some(x) if consume(take x) => ()", IllegalUnbuilt),
         ("pat_guard_alt", "Some(x) | Some(x) if !x.is_empty() => ()", LegalPending),
     ] {
         let source = format!(
@@ -478,20 +478,22 @@ fn tentative_bindings() {
     }
 }
 
-/// The guard consumes s once, whichever alternative matched. Failure
-/// reaches the next arm with s gone, even though `check` restarts it.
+/// The guard runs once, whichever alternative matched, and may not move
+/// `s`, whether or not the next arm uses it. It may move a copy it makes.
 #[test]
 fn guard_failure_skips_remaining_alternatives() {
-    for (name, fallback, expected) in
-        [("pat_guard_once", "()", Legal), ("pat_guard_again", "eat(take s)", IllegalHole)]
-    {
+    for (name, given, fallback, expected) in [
+        ("pat_guard_once", "take s", "()", IllegalUnbuilt),
+        ("pat_guard_again", "take s", "eat(take s)", IllegalUnbuilt),
+        ("pat_guard_clone", "s.clone()", "eat(take s)", Legal),
+    ] {
         let source = format!(
             r#"enum E {{ A(i64), B(i64) }}
 fn eat(take s: String) {{}}
 fn f(e: E) {{
     const s = "v".to_string()
     match e {{
-        .A(n) | .B(n) if {{ eat(take s); n > 0 }} => (),
+        .A(n) | .B(n) if {{ eat({given}); n > 0 }} => (),
         _ => {fallback},
     }}
 }}

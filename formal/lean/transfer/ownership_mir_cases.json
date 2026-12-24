@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "3c0f205047ed089dc414af5a67a7cb280da06270bed78450c7689573798bd659",
+  "fixture_sha256": "8656230e32936060aea3fda9be2784fa305605c4a3b6b4cfce51cc2481a28445",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -2163,13 +2163,16 @@
     },
     "ic_guard_move_bad": {
       "source": "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match it {\n        _ if { eat(take it); false } => {},\n        _ => eat(take it),\n    }\n}\n",
-      "want": "false",
-      "location": [
-        3,
-        37
-      ],
-      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);",
-      "check": false
+      "want": "3",
+      "check": false,
+      "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 3)",
+      "source_diagnostics": [
+        [
+          "8",
+          "20",
+          "E0530"
+        ]
+      ]
     },
     "or_pattern": {
       "source": "fn main() {\n    const n = 1\n    match n {\n        1 | 2 => {},\n        _ => {},\n    }\n}\n",
@@ -2922,12 +2925,15 @@
     "defer_jump_guard_bad": {
       "source": "fn eat(take s: String) { println(\"ate {s}\") }\nfn main() {\n    var s = \"original long enough string for heap storage\".to_string()\n    var k = 0\n    loop {\n        defer {\n            s = \"replacement long enough string for heap storage\".to_string()\n            match 1 {\n                1 if { eat(take s); false } => { s = \"guard true\".to_string() },\n                _ => {},\n            }\n        }\n        eat(take s)\n        if k == 0 { break }\n        k += 1\n    }\n    println(s)\n}\n",
       "check": false,
-      "want": "false",
-      "location": [
-        1,
-        83
-      ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 84);"
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)",
+      "source_diagnostics": [
+        [
+          "9",
+          "28",
+          "E0530"
+        ]
+      ]
     },
     "defer_jump_move_break_bad": {
       "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    loop {\n        s = \"b\".to_string()\n        defer { eat(take s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n",
@@ -2947,7 +2953,9 @@
         1,
         30
       ],
-      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));"
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));",
+      "second_pc": 25,
+      "second_operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 26));"
     },
     "defer_jump_outer_good": {
       "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    defer { eat(take s) }\n    loop {\n        defer { println(s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n",
@@ -2974,7 +2982,7 @@
     "up_match_guard_assigns": {
       "path": "tests/run/own/match_guard_assigns.and",
       "check": true,
-      "interpreter_stdout": "ate a\nlater\nate b\nno\nskipped\n",
+      "interpreter_stdout": "ate guard\nguard\nate b\nno b\nb\nskipped\nb\n",
       "want": "true"
     },
     "up_defer_move_before_jump": {
@@ -2986,15 +2994,89 @@
     "up_match_guard_move": {
       "path": "tests/compile_fail/own/match_guard_move.and",
       "check": false,
-      "want": "false",
-      "location": [
-        1,
-        25
-      ],
-      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (1, [])) 26);"
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)",
+      "source_diagnostics": [
+        [
+          "17",
+          "18",
+          "E0530"
+        ],
+        [
+          "25",
+          "18",
+          "E0530"
+        ],
+        [
+          "35",
+          "30",
+          "E0530"
+        ],
+        [
+          "46",
+          "29",
+          "E0530"
+        ],
+        [
+          "54",
+          "54",
+          "E0530"
+        ],
+        [
+          "62",
+          "38",
+          "E0530"
+        ]
+      ]
+    },
+    "pat_guard_move": {
+      "source": "fn consume(take x: String) -> bool { false }\nfn f(mut xs: List[String]) { match xs.pop() { Some(x) if consume(take x) => (), _ => (), } }\nfn main() {}\n",
+      "check": false,
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a pattern or `ref` alias, or a text array, used as its own storage (in function 1)",
+      "source_diagnostics": [
+        [
+          "2",
+          "66",
+          "E0530"
+        ]
+      ]
+    },
+    "pat_guard_once": {
+      "source": "enum E { A(i64), B(i64) }\nfn eat(take s: String) {}\nfn f(e: E) {\n    const s = \"v\".to_string()\n    match e {\n        .A(n) | .B(n) if { eat(take s); n > 0 } => (),\n        _ => (),\n    }\n}\nfn main() {}\n",
+      "check": false,
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)",
+      "source_diagnostics": [
+        [
+          "6",
+          "32",
+          "E0530"
+        ]
+      ]
+    },
+    "pat_guard_again": {
+      "source": "enum E { A(i64), B(i64) }\nfn eat(take s: String) {}\nfn f(e: E) {\n    const s = \"v\".to_string()\n    match e {\n        .A(n) | .B(n) if { eat(take s); n > 0 } => (),\n        _ => eat(take s),\n    }\n}\nfn main() {}\n",
+      "check": false,
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)",
+      "source_diagnostics": [
+        [
+          "6",
+          "32",
+          "E0530"
+        ]
+      ]
+    },
+    "pat_guard_clone": {
+      "source": "enum E { A(i64), B(i64) }\nfn eat(take s: String) {}\nfn f(e: E) {\n    const s = \"v\".to_string()\n    match e {\n        .A(n) | .B(n) if { eat(s.clone()); n > 0 } => (),\n        _ => eat(take s),\n    }\n}\nfn main() {}\n",
+      "check": true,
+      "want": "true",
+      "interpreter_stdout": ""
     }
   },
   "additional_fixtures": {
-    "stage0/tests/ownership_elements.rs": "e63ce887a73083ed006272c0c7de63d88d46959480e74a26ccf1b413d2776791"
+    "stage0/tests/ownership_elements.rs": "e63ce887a73083ed006272c0c7de63d88d46959480e74a26ccf1b413d2776791",
+    "stage0/tests/ownership_values.rs": "277ca4402b819eb083f8ef125b9eb186f423cff314cfc78e65a47d0e8c5182eb"
   }
 }

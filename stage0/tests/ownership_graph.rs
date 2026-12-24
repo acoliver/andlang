@@ -658,8 +658,8 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a place indexed by a computed value",
         ),
         (
-            // The index reads an owned local that a failed guard moved to a
-            // `take self` receiver; the move checker does not see it.
+            // The index reads an owned local that a guard moves to a
+            // `take self` receiver (E0530, [own.move]).
             "owned_field_index",
             "struct Key { at: usize, name: String }\n\nimpl Key {\n    fn done(take self) -> bool {\n        false\n    }\n}\n\nfn pick(xs: [i64], k: i64) -> i64 {\n    const key = Key { at: 0, name: \"a\".to_string() }\n    match k {\n        1 if key.done() => 1,\n        _ => xs[key.at],\n    }\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(7)\n    println(\"{pick(xs[..], 1)}\")\n}\n",
             "a place indexed by a computed value",

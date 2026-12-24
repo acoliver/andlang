@@ -36,7 +36,7 @@ impl Globals {
             const outer = std.mem.replace(mut self.em.alias_binds, !owned)
             var may_fail = self.em_pat_code(src, arm.pat, s.val.as_str(), s.ty, fail.as_str())
             self.em.alias_binds = outer
-            const guard = self.em_guard(src, arm.guard, fail.as_str())
+            const guard = self.em_guard(src, arm.guard, depth, fail.as_str())
             may_fail = may_fail || guard == Some(true)
             if guard is Some(_) {
                 if sel is Some(x) {
@@ -84,9 +84,10 @@ impl Globals {
         x
     }
 
-    /// An arm's guard, jumping to `fail` when it is false: whether it can
-    /// fail, or None if evaluating it diverges.
-    fn em_guard(mut self, src: Sources, guard: Id[Expr]?, fail: str) -> bool? {
+    /// An arm's guard, jumping to `fail` when it is false, after dropping
+    /// what its `is` tests bound in the arm's scope at `depth`: whether it
+    /// can fail, or None if evaluating it diverges.
+    fn em_guard(mut self, src: Sources, guard: Id[Expr]?, depth: usize, fail: str) -> bool? {
         const g = match guard {
             Some(g) => g,
             None => return Some(false),
@@ -95,7 +96,17 @@ impl Globals {
         match self.em_expr(src, g) {
             .C(c) => {
                 self.em_close(src, td)
-                self.em_line("if (!{c}) goto {fail};".as_str())
+                const steps = self.em_steps(depth)
+                if steps.is_empty() {
+                    self.em_line("if (!{c}) goto {fail};".as_str())
+                    return Some(true)
+                }
+                self.em_line("if (!{c}) {{".as_str())
+                self.em.indent += 1
+                self.em_run_steps(src, take steps)
+                self.em_line("goto {fail};".as_str())
+                self.em.indent -= 1
+                self.em_line("}}")
                 Some(true)
             },
             _ => None,

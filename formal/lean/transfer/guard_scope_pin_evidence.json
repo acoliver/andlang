@@ -1,0 +1,884 @@
+{
+  "upstream": "962e60f2de906ba0fadb176be4003af67ba5e5f6",
+  "previous": "548d53f1af81359353168e6f94bf81409e660055",
+  "before_sha256": "2f4122a9987a98b0fe909615f76aeb9e1d1944eff49b4469a0936e85e9f954bd",
+  "after_sha256": "7f754e3b81718547d84a61ce0d0726cf2c2bea119f8230d576b4f00748cc264e",
+  "compared": 2066,
+  "counts": {
+    "ok": 1526,
+    "pending": 503,
+    "improved": 37
+  },
+  "new": 13,
+  "changed": 6,
+  "blockers": [],
+  "runtime_mismatches": [],
+  "evidence": [
+    {
+      "name": "ownership_rules_b15_f_guard_move",
+      "before": {
+        "name": "ownership_rules_b15_f_guard_move",
+        "source_sha256": "9e151318fd9545ad36228b7d803ca9cf5a1f45b9faf1331b6d6a892cf4b5a625",
+        "graph_sha256": "7a3bab6d3990a2c222c715644426eb17c449f849da66be49fa217cc028e09e3f",
+        "pin": "IllegalHole",
+        "source_check": "false",
+        "oc": "false",
+        "census": "-",
+        "upstream": "improved"
+      },
+      "after": {
+        "name": "ownership_rules_b15_f_guard_move",
+        "source_sha256": "9e151318fd9545ad36228b7d803ca9cf5a1f45b9faf1331b6d6a892cf4b5a625",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "-",
+        "upstream": "ok",
+        "scope": "changed_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_i6bxf1wc/OgPin_ownership_rules_b15_f_guard_move.and:3:83: error[E0505]: use of moved value `m.name`\n",
+        "graph_diagnostic": "ownership: rejected at PC 15 (function 1)\n",
+        "named_census": null
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_i6bxf1wc/OgPin_ownership_rules_b15_f_guard_move.and:3:65: error[E0530]: cannot move `m` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": null
+      }
+    },
+    {
+      "name": "ownership_rules_b15_f_guard_move_nested",
+      "before": {
+        "name": "ownership_rules_b15_f_guard_move_nested",
+        "source_sha256": "8b049e3bbaf2d600056298fac22acff9815f30d1de28d47e446321a820f57bae",
+        "graph_sha256": "7a3bab6d3990a2c222c715644426eb17c449f849da66be49fa217cc028e09e3f",
+        "pin": "IllegalHole",
+        "source_check": "false",
+        "oc": "false",
+        "census": "-",
+        "upstream": "improved"
+      },
+      "after": {
+        "name": "ownership_rules_b15_f_guard_move_nested",
+        "source_sha256": "8b049e3bbaf2d600056298fac22acff9815f30d1de28d47e446321a820f57bae",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "-",
+        "upstream": "ok",
+        "scope": "changed_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_brtdvk28/OgPin_ownership_rules_b15_f_guard_move_nested.and:4:87: error[E0505]: use of moved value `o.m.name`\n",
+        "graph_diagnostic": "ownership: rejected at PC 15 (function 1)\n",
+        "named_census": null
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_brtdvk28/OgPin_ownership_rules_b15_f_guard_move_nested.and:4:62: error[E0530]: cannot move `o` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": null
+      }
+    },
+    {
+      "name": "patterns_sl_guard_takes_local",
+      "before": {
+        "name": "patterns_sl_guard_takes_local",
+        "source_sha256": "8d8a74c4563257148e50dd29d7b38d4aab64518dfc045462041256edda7ab6cc",
+        "graph_sha256": "6002eb89ee0ca2b9122f5ff04da124698f1b2e4caca82787fffe02b5a4381032",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_sl_guard_takes_local",
+        "source_sha256": "8d8a74c4563257148e50dd29d7b38d4aab64518dfc045462041256edda7ab6cc",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "changed_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 30 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_sl_guard_takes_local:main",
+          "fate": "rejected",
+          "detail": "+25",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_etgpxczv/OgPin_patterns_sl_guard_takes_local.and:8:22: error[E0530]: cannot move `xs` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_sl_guard_takes_local:main",
+          "fate": "refused",
+          "detail": "oc: a move, in a `match` guard, of a value declared outside it",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_ig_f_or_guard_moves",
+      "before": {
+        "name": "patterns_ig_f_or_guard_moves",
+        "source_sha256": "a780c06f3299a8d9156b72109972a1a37787c6a39de5d73ed4ade93dfadb4ebb",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_ig_f_or_guard_moves",
+        "source_sha256": "a780c06f3299a8d9156b72109972a1a37787c6a39de5d73ed4ade93dfadb4ebb",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "changed_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: alternative patterns moving their bindings (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_ig_f_or_guard_moves:f",
+          "fate": "refused",
+          "detail": "oc: alternative patterns moving their bindings (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_lhoh7rbk/OgPin_patterns_ig_f_or_guard_moves.and:17:33: error[E0530]: cannot move `x` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: alternative patterns moving their bindings (not yet) (in function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_ig_f_or_guard_moves:f",
+          "fate": "refused",
+          "detail": "oc: alternative patterns moving their bindings (not yet)",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_ig_f_or_moves_guard",
+      "before": {
+        "name": "patterns_ig_f_or_moves_guard",
+        "source_sha256": "49654aad447271cf10d8817bdb2b52d2e2223d112580351fdee9c2f175614d9b",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_ig_f_or_moves_guard",
+        "source_sha256": "49654aad447271cf10d8817bdb2b52d2e2223d112580351fdee9c2f175614d9b",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "changed_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: alternative patterns moving their bindings (not yet) (in function 7)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_ig_f_or_moves_guard:g",
+          "fate": "refused",
+          "detail": "oc: alternative patterns moving their bindings (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_1nvelcf2/OgPin_patterns_ig_f_or_moves_guard.and:31:50: error[E0530]: cannot move `xs` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: alternative patterns moving their bindings (not yet) (in function 7)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_ig_f_or_moves_guard:g",
+          "fate": "refused",
+          "detail": "oc: alternative patterns moving their bindings (not yet)",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_pg_g_moves",
+      "before": {
+        "name": "patterns_pg_g_moves",
+        "source_sha256": "bb6bf6cf62f3ef833545151c8410987ef6247fc00dd1342833894db328ec18ee",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_pg_g_moves",
+        "source_sha256": "bb6bf6cf62f3ef833545151c8410987ef6247fc00dd1342833894db328ec18ee",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "changed_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a `const` option of a view that may change (not yet) (in function 4)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_pg_g_moves:main",
+          "fate": "refused",
+          "detail": "oc: a `const` option of a view that may change (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_ip4y8g2g/OgPin_patterns_pg_g_moves.and:16:61: error[E0530]: cannot move `o.command` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a `const` option of a view that may change (not yet) (in function 4)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_pg_g_moves:main",
+          "fate": "refused",
+          "detail": "oc: a `const` option of a view that may change (not yet)",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_t_own_local",
+      "before": {
+        "name": "patterns_gm_t_own_local",
+        "source_sha256": "4da7037fb8419049f1568e7748e9ef88a0b333e92318b120bb203b0e12861baa",
+        "graph_sha256": "6c756312863a577077c8bf515372ed3d67960d10b8b7ac6c4ffe2fbf099f75c3",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "patterns_gm_t_own_local",
+        "source_sha256": "4da7037fb8419049f1568e7748e9ef88a0b333e92318b120bb203b0e12861baa",
+        "graph_sha256": "6c756312863a577077c8bf515372ed3d67960d10b8b7ac6c4ffe2fbf099f75c3",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_own_local:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_own_local:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter": {
+        "expected": "",
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "patterns_gm_t_body_moves",
+      "before": {
+        "name": "patterns_gm_t_body_moves",
+        "source_sha256": "0582fe230b0fc7d28c6bb1543c2c931a0e2771375803aa40172fa2f3ab7b43c4",
+        "graph_sha256": "3c777f2550428fad469113ffccb2083738aa39a7ef1521ba7c8b155c23d2f7fe",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "patterns_gm_t_body_moves",
+        "source_sha256": "0582fe230b0fc7d28c6bb1543c2c931a0e2771375803aa40172fa2f3ab7b43c4",
+        "graph_sha256": "3c777f2550428fad469113ffccb2083738aa39a7ef1521ba7c8b155c23d2f7fe",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_body_moves:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_body_moves:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter": {
+        "expected": "",
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "patterns_gm_f_later_arm",
+      "before": {
+        "name": "patterns_gm_f_later_arm",
+        "source_sha256": "8c8575bb9f7740ab2fc1e6d05ac8d118654bca6b15fe5f88b1c56e5b5541fdff",
+        "graph_sha256": "98d00ee944b58fa7167f6e288d9d028db3daaababcd5e5def3f3c4f060e0c44b",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "improved"
+      },
+      "after": {
+        "name": "patterns_gm_f_later_arm",
+        "source_sha256": "8c8575bb9f7740ab2fc1e6d05ac8d118654bca6b15fe5f88b1c56e5b5541fdff",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_5galmzgr/OgPin_patterns_gm_f_later_arm.and:6:22: error[E0505]: use of moved value `s`\n",
+        "graph_diagnostic": "ownership: rejected at PC 24 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_later_arm:main",
+          "fate": "rejected",
+          "detail": "+19",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_5galmzgr/OgPin_patterns_gm_f_later_arm.and:5:18: error[E0530]: cannot move `s` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_later_arm:main",
+          "fate": "refused",
+          "detail": "oc: a move, in a `match` guard, of a value declared outside it",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_f_other_pattern",
+      "before": {
+        "name": "patterns_gm_f_other_pattern",
+        "source_sha256": "01648440c9471f1a335f25250cb438c7dfe955caba944eb55b2872e53bde8e95",
+        "graph_sha256": "44953724ee917e39466a885c660acad5f882347fd2b98570f7036bc2fc21c3a5",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "improved"
+      },
+      "after": {
+        "name": "patterns_gm_f_other_pattern",
+        "source_sha256": "01648440c9471f1a335f25250cb438c7dfe955caba944eb55b2872e53bde8e95",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_ljdlsyyw/OgPin_patterns_gm_f_other_pattern.and:6:22: error[E0505]: use of moved value `s`\n",
+        "graph_diagnostic": "ownership: rejected at PC 26 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_other_pattern:f",
+          "fate": "rejected",
+          "detail": "+21",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_ljdlsyyw/OgPin_patterns_gm_f_other_pattern.and:5:18: error[E0530]: cannot move `s` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_other_pattern:f",
+          "fate": "refused",
+          "detail": "oc: a move, in a `match` guard, of a value declared outside it",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_f_nested_guard",
+      "before": {
+        "name": "patterns_gm_f_nested_guard",
+        "source_sha256": "8cc2dabb52f7c290610f7afc44d3584b869ce691bde790a52ef4e016fa6b801c",
+        "graph_sha256": "661a1b56716f91c742286099101a58e93c55b38e7ac21898544e8307dd7be581",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "improved"
+      },
+      "after": {
+        "name": "patterns_gm_f_nested_guard",
+        "source_sha256": "8cc2dabb52f7c290610f7afc44d3584b869ce691bde790a52ef4e016fa6b801c",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_slrr1wyk/OgPin_patterns_gm_f_nested_guard.and:6:22: error[E0505]: use of moved value `s`\n",
+        "graph_diagnostic": "ownership: rejected at PC 41 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_nested_guard:main",
+          "fate": "rejected",
+          "detail": "+36",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_slrr1wyk/OgPin_patterns_gm_f_nested_guard.and:5:33: error[E0530]: cannot move `s` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_nested_guard:main",
+          "fate": "refused",
+          "detail": "oc: a move, in a `match` guard, of a value declared outside it",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_f_arm_binding",
+      "before": {
+        "name": "patterns_gm_f_arm_binding",
+        "source_sha256": "5ad8a0139511bf6e31fe402a9828bb5beed2d6c3e4253983fa4c8efef84b20b0",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_gm_f_arm_binding",
+        "source_sha256": "5ad8a0139511bf6e31fe402a9828bb5beed2d6c3e4253983fa4c8efef84b20b0",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: oc: a pattern or `ref` alias, or a text array, used as its own storage (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_arm_binding:f",
+          "fate": "refused",
+          "detail": "oc: a pattern or `ref` alias, or a text array, used as its own storage",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_foimz5tm/OgPin_patterns_gm_f_arm_binding.and:5:25: error[E0530]: cannot move `xs` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a pattern or `ref` alias, or a text array, used as its own storage (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_arm_binding:f",
+          "fate": "refused",
+          "detail": "oc: a pattern or `ref` alias, or a text array, used as its own storage",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_t_defer_own_local",
+      "before": {
+        "name": "patterns_gm_t_defer_own_local",
+        "source_sha256": "90c5292fd5e068d86876bd9fe07faa3aaafe8d7ee36a5c54bc4621eb22cfac5f",
+        "graph_sha256": "5eb64136d503723a5483743548cf704d2f2f03d1e1567ab646e9210de60ce107",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "patterns_gm_t_defer_own_local",
+        "source_sha256": "90c5292fd5e068d86876bd9fe07faa3aaafe8d7ee36a5c54bc4621eb22cfac5f",
+        "graph_sha256": "5eb64136d503723a5483743548cf704d2f2f03d1e1567ab646e9210de60ce107",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_defer_own_local:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_defer_own_local:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter": {
+        "expected": "eat old string long enough to require a heap allocation\nold string long enough to require a heap allocation\n",
+        "status": 0,
+        "stdout": "eat old string long enough to require a heap allocation\nold string long enough to require a heap allocation\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "patterns_gm_t_defer_outside",
+      "before": {
+        "name": "patterns_gm_t_defer_outside",
+        "source_sha256": "286dc73ef714832e3120e02561eb7847c1d788376fd6d82b1a0e386e322720d2",
+        "graph_sha256": "9d0d745896b2e8d9431455abb16293417e6de48b8ae933240e4df31fe9d7d165",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "patterns_gm_t_defer_outside",
+        "source_sha256": "286dc73ef714832e3120e02561eb7847c1d788376fd6d82b1a0e386e322720d2",
+        "graph_sha256": "9d0d745896b2e8d9431455abb16293417e6de48b8ae933240e4df31fe9d7d165",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_defer_outside:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_defer_outside:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter": {
+        "expected": "eat old string long enough to require a heap allocation\n",
+        "status": 0,
+        "stdout": "eat old string long enough to require a heap allocation\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "patterns_gm_t_closure_own_local",
+      "before": {
+        "name": "patterns_gm_t_closure_own_local",
+        "source_sha256": "528a62afe8d78f43d6ca6724fd99ef57862f8d57690a815f2b711a5da13d0e94",
+        "graph_sha256": "851efeb8fc873ec038bcbcc6ad1295e70a5b083cd2bed21f6484300d618db840",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "patterns_gm_t_closure_own_local",
+        "source_sha256": "528a62afe8d78f43d6ca6724fd99ef57862f8d57690a815f2b711a5da13d0e94",
+        "graph_sha256": "851efeb8fc873ec038bcbcc6ad1295e70a5b083cd2bed21f6484300d618db840",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_closure_own_local:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_t_closure_own_local:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter": {
+        "expected": "local to check\nnext\n",
+        "status": 0,
+        "stdout": "local to check\nnext\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "patterns_gm_f_defer_moves",
+      "before": {
+        "name": "patterns_gm_f_defer_moves",
+        "source_sha256": "4f50fb27716f69be0231eefd0088b94c5d655ca51e53c18874b1cd28aa9dc677",
+        "graph_sha256": "22f910597a31700f29a7d3c0521466a36307b9434a452603c0d889671bbf46fa",
+        "pin": "IllegalUnbuilt",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "patterns_gm_f_defer_moves",
+        "source_sha256": "4f50fb27716f69be0231eefd0088b94c5d655ca51e53c18874b1cd28aa9dc677",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_defer_moves:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_ym5sm9v9/OgPin_patterns_gm_f_defer_moves.and:5:38: error[E0530]: cannot move `x` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_defer_moves:main",
+          "fate": "refused",
+          "detail": "oc: a move, in a `match` guard, of a value declared outside it",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_f_defer_run_by_return",
+      "before": {
+        "name": "patterns_gm_f_defer_run_by_return",
+        "source_sha256": "bf750f3230fd3b66a5cd4867207b6eb93028145bc07baf1588a197da5318f7db",
+        "graph_sha256": "ac09289bedaf4d862ebe66f432eda6cf74d1dfca1609fbb876307621be349144",
+        "pin": "IllegalUnbuilt",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "patterns_gm_f_defer_run_by_return",
+        "source_sha256": "bf750f3230fd3b66a5cd4867207b6eb93028145bc07baf1588a197da5318f7db",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuilt",
+        "source_check": "false",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_defer_run_by_return:main",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/guard_scope_pin_7g3fcqhm/OgPin_patterns_gm_f_defer_run_by_return.and:5:38: error[E0530]: cannot move `x` in a `match` guard\n",
+        "graph_diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_defer_run_by_return:main",
+          "fate": "refused",
+          "detail": "oc: a move, in a `match` guard, of a value declared outside it",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_f_clears_scrutinee",
+      "before": {
+        "name": "patterns_gm_f_clears_scrutinee",
+        "source_sha256": "6a93b7fff7c4e3cb48a1788356a57e76a383421adb1255c8a8b0024b9d462a2e",
+        "graph_sha256": "f8839c6f2573c604d6fb45696ece4ee389998443af5d9b3b65a9301c6c6c5fee",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_gm_f_clears_scrutinee",
+        "source_sha256": "6a93b7fff7c4e3cb48a1788356a57e76a383421adb1255c8a8b0024b9d462a2e",
+        "graph_sha256": "f8839c6f2573c604d6fb45696ece4ee389998443af5d9b3b65a9301c6c6c5fee",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 24 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_clears_scrutinee:main",
+          "fate": "rejected",
+          "detail": "+18",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 24 (function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_clears_scrutinee:main",
+          "fate": "rejected",
+          "detail": "+18",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "patterns_gm_f_closure_changes_view",
+      "before": {
+        "name": "patterns_gm_f_closure_changes_view",
+        "source_sha256": "bd7d733915bec25295581ab1376c16ecb32b2dc3d2c7510139abd9c608346fe2",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "patterns_gm_f_closure_changes_view",
+        "source_sha256": "bd7d733915bec25295581ab1376c16ecb32b2dc3d2c7510139abd9c608346fe2",
+        "graph_sha256": "-",
+        "pin": "IllegalUnbuiltHole",
+        "source_check": "true",
+        "oc": "refused",
+        "census": "refused",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "no_graph"
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of type `fn() -> bool` (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_closure_changes_view:main",
+          "fate": "refused",
+          "detail": "oc: a `const` option of a view that may change (not yet)",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "not yet ported: a value of type `fn() -> bool` (in function 1)\n",
+        "named_census": {
+          "key": "u0:OgPin_patterns_gm_f_closure_changes_view:main",
+          "fate": "refused",
+          "detail": "oc: a `const` option of a view that may change (not yet)",
+          "kind": "normal"
+        }
+      }
+    }
+  ],
+  "note": "compiler observation only; new/changed graph replay pending"
+}

@@ -59,7 +59,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0510 | Use of a possibly uninitialized binding | [own.init] |
 | E0511 | Missing field in struct literal | [own.init] |
 | E0520 | `const ... else` block does not diverge | [stmt.bind] |
-| E0530 | Move out of a borrowed place or index | [own.move], [expr.index] |
+| E0530 | Move out of a borrowed place or index, or in a `match` guard of a value declared outside it | [own.move], [expr.index] |
 | E0531 | `var` binding of a non-copy value from a borrowed place | [pat.bind] |
 | E0532 | Partial move out of a type that implements `Drop` | [own.move] |
 | E0601 | Exclusive borrow while other borrows are live | [own.excl] |

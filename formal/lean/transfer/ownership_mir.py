@@ -96,6 +96,9 @@ Definition only_at2_11 g own ph (evidence : list (list GraphIndex.row8)) fn pc1 
         if "check" in entry:
             admission = compiler_run(compiler, "check", source)
             require((admission.returncode == 0) == entry["check"], case, admission.stderr)
+            if "source_diagnostics" in entry:
+                observed = re.findall(r":(\d+):(\d+): error\[(E\d+)\]", admission.stderr.decode())
+                require([list(x) for x in observed] == entry["source_diagnostics"], case, admission.stderr)
         if "interpreter_stdout" in entry:
             require(entry["want"] == "true", case, "interpreter control must be accepting")
             run = compiler_run(compiler, "interp", source)
@@ -130,6 +133,9 @@ Proof. exact {mod}.verdict. Qed.
             args = f"{mod}.g {mod}.own {mod}.ph {mod}.evidence {fn}"
             if "second_pc" in entry:
                 other = entry["second_pc"]
+                if "second_operation" in entry:
+                    other_node = graph.split("List.nth_error [")[1].splitlines()[other + 1].strip()
+                    require(other_node == entry["second_operation"], case, other_node)
                 locations[name] = (case, fn, pc, other)
                 trial.append(f"""Example location_{case} : only_at2_11 {args} {pc} {other} = true.
 Proof. vm_compute. reflexivity. Qed.
