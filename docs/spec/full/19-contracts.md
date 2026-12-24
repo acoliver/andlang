@@ -144,9 +144,9 @@ format and proof projections belong to the [v0.3 build model](../../design/build
 - Contracts are part of a function's signature in the package interface
   (`.andi`). Changing a contract changes the interface hash.
 - Trait methods may declare contracts. An `impl` may weaken `requires` and
-  strengthen `ensures`, never the reverse (E1104 when the compiler can see
-  the clauses differ syntactically; otherwise checked dynamically by
-  checking both).
+  strengthen `ensures`, never the reverse. An `impl` `requires` clause whose
+  source text is not among the trait method's preconditions is E1104. An
+  `impl` may add `ensures` clauses. The trait's clauses are checked as well.
 - Under the `@stable` ABI, contracts are part of the ABI contract
   ([abi.stable]).
 
@@ -692,9 +692,9 @@ Never infer a law from a body. See the [coverage and adequacy tests](../../desig
 
 Use `judgment/owner/kind/identity`. A module declaration, including a lemma or
 law, has owner `package:module:name`. A type, including an alias, has owner
-`package:module:type@name`, because a type and a function may share a name
-[items.scope]. Evidence, bindings and digests store the resolved package instance
-ID. A report may show the package name when it is unique there, so adding a
+`package:module:type@name`, so an owner shows whether it names a type.
+Evidence, bindings and digests store the resolved package instance ID. A
+report may show the package name when it is unique there, so adding a
 second instance changes the display and never what an ID refers to. Name a
 method `Type.name`, or `Type.name (impl Trait)` in a trait implementation, as
 the [pilot](../../design/contract-pilot.md#2-identities) does. For a
@@ -707,14 +707,26 @@ goals. Use the resolved owner for calls and `--root` too.
 
 The separators are `/` between the four parts and `:` within an owner.
 Percent-encode either byte, `%`, `@`, `#` and a space inside a component
-as UTF-8. The Core position `+3:5/23` is written `+3%3A5%2F23`. Write a Core
+as UTF-8. The Core position `+3:5/22` is written `+3%3A5%2F22`. Write a Core
 site as `RULE@POSITION`, then `#K` for a repeat counter above zero, then any
 suffix. Omit `@POSITION` for a site without one. The second precondition of
-a call is thus `sem.desugar.call@+3%3A5%2F23.requires.1`. An owner used as
+a call is thus `sem.desugar.call@+3%3A5%2F22.requires.1`. An owner used as
 an identity, as in `inclusion/shop:laws:debit`, keeps its own colons.
-Use `root` for a whole declaration. Report the name span for a declaration
-and the keyword through the last expression token for a clause. Spans
-locate source. Neither spans nor IDs establish unchanged meaning.
+Use `root` for a whole declaration. Spans locate source. Neither spans nor
+IDs establish unchanged meaning. Report these spans:
+
+| Row | Span |
+|---|---|
+| Declaration `root` | The declared name. |
+| `domain` and `inclusion` | The operation's declared name. |
+| Clause, including `init`, `preserve` and `descent` at a clause | The clause keyword, or `ghost` before it, through the last expression token. |
+| Partial operation in logic | That operation's expression. |
+| Core site, with any premise or argument invariant there | The site's expression, such as the whole call. |
+| Invariant at `return.N` | The `return` statement or the tail expression, or the function's name if the body has neither. |
+| `binding` and `step` | The whole statement. |
+| `application` and its `premise` rows | The lemma call, without `proof` or `apply`. |
+| `loop.N.root` and `exit` at `false` | The loop keyword. |
+| `exit` at `break.N` | The `break` statement. |
 
 Count from zero in lexical order within the owner, excluding nested
 owners, separately per kind, before erasure or optimization. Count ghost
@@ -798,10 +810,11 @@ invariant. In A and R the `defined` row for premise `M` of a helper call is
 row for the first premise of `ok` ends in
 `ensures.0.expr.0.call.0.requires.0`, and the A row in
 `ensures.0.expr.0.requires.0`. In `proof` and `apply` the lemma call is node
-zero and its arguments follow in order. Link each `apply` to its step. For
-example, after `compute`, the first `apply` is `step.1` and creates
-`apply.0.requires.0` for its first premise. A later step records which goal it
-consumes. Attach leftovers to the open conclusion or premise. Never merge
+zero and its arguments follow in order. A check in an argument of `apply`
+takes its prefix from the application, never from the step. Link each `apply`
+to its step. For example, after `compute`, the first `apply` is `step.1` and
+creates `apply.0.requires.0` for its first premise. A later step records which
+goal it consumes. Attach leftovers to the open conclusion or premise. Never merge
 checks because they share a span or a proof term.
 
 For example, lower the second `ensures` of `pay.charged` once to a Core
@@ -1184,7 +1197,7 @@ cannot set a minimum level that waives them:
 | Level | Development | `--strict` without a law | `--strict` with a law |
 |---|---|---|---|
 | `--aorte` | Close the level's rows. List `law` and `service` as `not-requested`. | Close the level's rows. Exit 1 if the policy requires a higher level or names a selected operation for `determined`. | `law` and `service` are `uncovered`. Exit 1. |
-| `--contracts` | Close the level's rows. List `service` as `not-requested`. | As above. | `service` is `uncovered`. Exit 1. |
+| `--contracts` | Close the level's rows. List `service` as `not-requested`. | Close the level's rows, including any `determined` row the policy names. Exit 1 if the policy requires `--total`. | `service` is `uncovered`. Exit 1. |
 | `--total` | Close every row. | Close every row. | Close every row. |
 
 A development run at `--contracts` can therefore exit 0 having established
@@ -1280,7 +1293,7 @@ in CI.
 | Change | What must run again |
 |---|---|
 | Private body fix, identical promises | Recheck changed body, rebuild affected object and relink as needed. Renew provider proof and composition. Reuse caller search, even after the provider failed. |
-| Tactic only | Check changed derivation and refresh bindings. Rebuild no executable object. |
+| Tactic only | Check changed derivation and refresh bindings. Rebuild no executable object, unless the edit also moves an observable position. The span row then applies as well. |
 | Helper body, same summary | Prove the helper again. Rerun witnesses that execute it and proofs that unfold its definition. Reuse proofs that read only its summary. The protected digest of each claim that resolves to it changes and needs review. |
 | Clause, helper summary, effect, witness or ABI | Invalidate actual readers transitively. Report the call that loses admission. Rebuild executable readers only for changed executable inputs. |
 | Span or local rename | Refresh locations. Rebuild the object if an observable position moved, such as a panic site. Reuse unchanged identities and terms. Check a consistent remapping of slots, successors and arguments before replay against regenerated Core. Reject unmatched bindings. |

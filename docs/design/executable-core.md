@@ -170,7 +170,7 @@ function the compiled program calls, with the same stream buffers, and
 output written through it and through `print` stays in order. What
 crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
-the program's memory before the call and written back after it. All 24
+the program's memory before the call and written back after it. All 26
 runtime functions are bound. For `and_rt_arena_generation` each guest
 starts with a fresh counter at zero. Issue the next positive u64 or
 return zero permanently on exhaustion, as the native runtime does.
