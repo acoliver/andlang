@@ -11,10 +11,13 @@
 // in each way listed at `controls` and fails unless every one is blocked.
 
 import self.body.{Body}
-import self.check_main.{elaborated, program_sources, warned_unported}
+import self.check_main.{derived_at, elaborated, program_sources, warned_unported}
+import self.diag.{line_col}
 import self.driver.{Options}
 import self.globals.{Globals, Sources, new_globals}
 import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
+import self.oc_mir.{Site}
+import self.oc_site.{site_at}
 import self.og_evidence.{Built, evidence_each, validate11}
 import self.og_facts.{clone_ty, fact_shape, mark, ready_treeb}
 import self.og_graph.{Evidence, Program, Request, Row, no_callbacks}
@@ -58,18 +61,21 @@ fn decide(p: Program, req: Request, ev: Evidence, built: [(String, Built)]) -> D
     Decision.Accept
 }
 
-/// The program's graph, the names of its own functions in table order,
-/// and its premises.
+/// The program and its graph, the names of its own functions in table
+/// order, its premises, and where its nodes come from (oc_site).
 struct Candidate {
+    src: Sources
+    g: Globals
     lowered: Lowered
     names: List[String]
     premises: List[String]
+    sites: List[(usize, Site?)]
 }
 
 /// The candidate for the program `o` names, or the exit status after
 /// saying why there is none: 1 for the checker's errors, 3 for a refusal.
 fn candidate(o: Options) -> Result[Candidate, i32] {
-    const src = program_sources(o)?
+    var src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
     var fns = String.new()
@@ -79,9 +85,13 @@ fn candidate(o: Options) -> Result[Candidate, i32] {
     }
     var dump = String.new()
     var premises = List[String].new()
-    var made = oc_program(g, src, bodies, main, mut dump, mut premises)
+    var sites = List[(usize, Site?)].new()
+    var made = oc_program(g, src, bodies, main, mut dump, mut premises, mut sites)
     match take made {
-        Ok(lowered) => Ok(Candidate { lowered: take lowered, names: frame_names(g, src, bodies), premises: take premises }),
+        Ok(lowered) => {
+            const names = frame_names(g, src, bodies)
+            Ok(Candidate { src: take src, g: take g, lowered: take lowered, names, premises: take premises, sites: take sites })
+        },
         Err(why) => {
             println("GATE3\trefused\t{why}")
             Err(3)
@@ -114,6 +124,20 @@ fn frame(c: Candidate, i: usize) -> String {
     if i == c.lowered.program.functions.len() { "the call of main".to_string() } else { "stand-in {i}" }
 }
 
+/// Where the node at `pc` comes from, as a diagnostic would show it: code
+/// a `@derive` wrote is shown at the attribute.
+fn shown_site(c: Candidate, pc: usize) -> String {
+    const Some(s) = site_at(c.sites[..], pc) else { return "no source".to_string() }
+    var file = s.file as usize
+    var start = s.span.start
+    if derived_at(c.g, c.src, s.file, s.span) is Some(k) {
+        file = 0
+        start = c.src.derived[k].attr.start
+    }
+    const (line, col) = line_col(c.src.texts[file].as_str(), start)
+    "{c.src.paths[file]}:{line}:{col}"
+}
+
 /// Runs `andlang oc-check FILE`. The last line of output is the verdict,
 /// `GATE3`, the decision and its reason; an accepted program's premises
 /// come before it. Status 0 accepts, 1 rejects, 3 leaves it undecided. A
@@ -133,7 +157,7 @@ pub fn oc_check_command(o: Options) -> i32 {
             0
         },
         .Reject(i, pc) => {
-            println("GATE3\treject\tPC {pc} in {frame(c, i)}")
+            println("GATE3\treject\tPC {pc} in {frame(c, i)}\t{shown_site(c, pc)}")
             1
         },
         .Budget(i) => {

@@ -1,0 +1,94 @@
+// Where in the source each node of the candidate's graph comes from. The
+// builder (oc_build) notes the expression it is lowering, and writes a
+// marker (`Op.At`) before the first operation of each. A marker emits no
+// node and is not control flow, so operations inserted later (a scope's
+// declarations, the ends oc_live places) need no renumbering. The graph
+// and the validator never see a site: it only says where to report.
+
+import self.ir.{Expr, Stmt}
+import self.body.{Body}
+import self.oc_build.{Cx}
+import self.oc_mir.{Op, Site}
+
+/// The expression being lowered, the last one marked, and what the code
+/// emitted so far comes from: from each PC on, up to the next entry's,
+/// this site, or none (a function's own block, a stand-in).
+pub struct Sites {
+    pub now: Site?
+    pub marked: Site?
+    pub placed: List[(usize, Site?)]
+}
+
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new() } }
+
+/// Expression `e` is lowered from here on. The site it replaces, for
+/// `leave`. A clause's expression is in the file the clause is written
+/// in, which need not be the body's.
+pub fn enter(b: Body, mut cx: Cx, e: Id[Expr]) -> Site? {
+    const was = cx.sites.now
+    const file = match b.expr_clause(e) {
+        Some(c) => c.file,
+        None => b.file,
+    }
+    cx.sites.now = Some(Site { file, span: b.exprs.get(e).span })
+    was
+}
+
+/// Statement `st` is lowered from here on. What it does itself, such as
+/// binding a view, is its value's, or its declaration's if it has none.
+pub fn enter_stmt(b: Body, mut cx: Cx, st: Stmt) {
+    match st {
+        .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) | .Expr(e) => {
+            const _ = enter(b, mut cx, e)
+        },
+        .Let(u, None) | .LetRef(u, _) => {
+            cx.sites.now = Some(Site { file: b.file, span: b.locals[u as usize].decl })
+        },
+        .Defer(_) => {},
+    }
+}
+
+/// Lowering goes on with what surrounds the expression entered last.
+pub fn leave(mut cx: Cx, was: Site?) {
+    cx.sites.now = was
+}
+
+/// Marks the site of operation `next` if it is not the last one marked.
+/// Consecutive `Leave`s stay adjacent: they are one group to oc_live and
+/// oc_emit.
+pub fn mark(mut cx: Cx, next: Op) {
+    const n = cx.ops.len()
+    if next is .Leave(_) && n > 0 && cx.ops[n - 1] is .Leave(_) {
+        return
+    }
+    if cx.sites.now is Some(s) {
+        if cx.sites.marked is Some(m) && same(m, s) {
+            return
+        }
+        cx.sites.marked = Some(s)
+        cx.ops.push(Op.At(s))
+    }
+}
+
+/// Notes, if `op` is a marker, that the nodes from `pc` on are its site's.
+pub fn place(mut placed: List[(usize, Site?)], op: Op, pc: usize) {
+    if op is .At(s) {
+        placed.push((pc, Some(s)))
+    }
+}
+
+/// The site of the node at `pc`, if it has one.
+pub fn site_at(placed: [(usize, Site?)], pc: usize) -> Site? {
+    var found: Site? = None
+    for (from, s) in placed {
+        if from > pc {
+            break
+        }
+        found = s
+    }
+    found
+}
+
+fn same(a: Site, b: Site) -> bool {
+    a.file == b.file && a.span.start == b.span.start && a.span.end == b.span.end
+}

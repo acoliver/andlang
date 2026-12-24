@@ -30,6 +30,7 @@ import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
 import self.oc_leaf.{leafy, field_of_view, viewing}
+import self.oc_site.{enter, enter_stmt, leave}
 import self.oc_args.{through_call}
 import self.oc_still.{still_dest, still_into}
 
@@ -242,7 +243,9 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
 pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], start: usize, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     const mark = cx.defers.len()
+    const site = cx.sites.now
     for k in start..bl.stmts.len() {
+        enter_stmt(b, mut cx, bl.stmts[k])
         if bl.stmts[k] is .Defer(d) {
             if !cx.open.is_empty() {
                 return Err("oc: a defer registered under a held loan (not yet)".to_string())
@@ -255,6 +258,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
             if cx.views.is_empty() && cx.defers.len() == mark {
                 if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((t, els)) {
                     if scoped_let_else(g, src, b, mut cx, t, els, blk, k + 1, clone_dest(dest))? {
+                        leave(mut cx, site)
                         close_views(mut cx)
                         return Ok(())
                     }
@@ -274,6 +278,10 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
         }
         end_views(b, mut cx, blk, k + 1)
     }
+    leave(mut cx, site)
+    if bl.tail is Some(t) {
+        const _ = enter(b, mut cx, t)
+    }
     if cx.defers.len() == mark {
         match bl.tail {
             Some(t) => {
@@ -287,6 +295,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
     } else {
         deferred_tail(g, src, b, mut cx, bl.tail, take dest, mark)?
     }
+    leave(mut cx, site)
     close_views(mut cx)
     Ok(())
 }
