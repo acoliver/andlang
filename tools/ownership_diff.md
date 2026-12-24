@@ -52,6 +52,14 @@ checker rejected the program for both.
 evidence one row or table at a time, tries every smaller budget, and
 exits 1 if any of those is accepted.
 
+`andlang oc-moves FILE` takes a program `oc-check` accepts and compares
+the moves of source locals in its validated graph with the ones move
+checking marks for the backends, by function, place and source. Each
+difference is a `MOVE` line. `CONTROL` counts the moves whose removal from
+one side would show as a difference. Exit 0 means both sides agree and
+every removal shows, 1 that they do not, and 3 that the program was not
+accepted. The comparison says nothing about where values are dropped.
+
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.
 Usage and malformed inventory errors exit 2. Require both summaries.

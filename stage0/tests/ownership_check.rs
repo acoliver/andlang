@@ -124,9 +124,13 @@ fn damaged_evidence_and_small_budgets_are_blocked() {
 }
 
 fn check(name: &str, source: &str) -> (Option<i32>, String) {
+    decide("oc-check", name, source)
+}
+
+fn decide(command: &str, name: &str, source: &str) -> (Option<i32>, String) {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_{name}.and"));
     std::fs::write(&file, source).unwrap();
-    let out = run(compiler(), &["oc-check", file.to_str().unwrap()]);
+    let out = run(compiler(), &[command, file.to_str().unwrap()]);
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -147,4 +151,49 @@ fn the_status_and_the_verdict_line_agree() {
     assert!(text.starts_with("GATE3\treject\tPC "), "{text}");
 
     assert_eq!(check("untyped", "fn main() { const x: i64 = \"a\" }\n"), (Some(1), String::new()));
+}
+
+/// Moves of a field on one path, of two fields, of a returned parameter,
+/// of a variable assigned again, and of a matched value and its payload.
+const MOVES: &str = r#"struct Pair { a: String, b: String }
+fn eat(take s: String) -> usize { s.len() }
+fn part(c: bool) -> usize {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    if c {
+        return eat(take p.a)
+    }
+    p.b.len()
+}
+fn both() -> usize {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    eat(take p.a) + eat(take p.b)
+}
+fn hand(take s: String) -> String { s }
+fn again() -> usize {
+    var s = "a".to_string()
+    const n = eat(take s)
+    s = "b".to_string()
+    n + eat(take s)
+}
+fn opened(take o: String?) -> usize {
+    match take o {
+        Some(s) => eat(take s),
+        None => 0,
+    }
+}
+fn main() {
+    const h = hand("h".to_string())
+    const o = opened(Some("o".to_string()))
+    println("{part(true)} {both()} {h} {again()} {o}")
+}
+"#;
+
+/// The accepted graph moves what move checking marks for the backends, and
+/// a move missing from either side would show.
+#[test]
+fn the_graph_moves_what_move_checking_marks() {
+    let (code, text) = decide("oc-moves", "moves", MOVES);
+    assert_eq!(code, Some(0), "{text}");
+    let want = "CONTROL\tmove removed\t16 of 16 noticed\nMOVES\t8 same\t0 flow-only\t0 graph-only\n";
+    assert_eq!(text, want);
 }

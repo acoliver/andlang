@@ -26,12 +26,16 @@ pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new()
 /// in, which need not be the body's.
 pub fn enter(b: Body, mut cx: Cx, e: Id[Expr]) -> Site? {
     const was = cx.sites.now
+    cx.sites.now = Some(site_of(b, e))
+    was
+}
+
+pub fn site_of(b: Body, e: Id[Expr]) -> Site {
     const file = match b.expr_clause(e) {
         Some(c) => c.file,
         None => b.file,
     }
-    cx.sites.now = Some(Site { file, span: b.exprs.get(e).span })
-    was
+    Site { file, span: b.exprs.get(e).span }
 }
 
 /// Statement `st` is lowered from here on. What it does itself, such as
@@ -79,14 +83,18 @@ pub fn place(mut placed: List[(usize, Site?)], op: Op, pc: usize) {
 
 /// The site of the node at `pc`, if it has one.
 pub fn site_at(placed: [(usize, Site?)], pc: usize) -> Site? {
-    var found: Site? = None
-    for (from, s) in placed {
-        if from > pc {
-            break
+    // `placed` is in order of PC: `lo` is how many entries start by `pc`.
+    var lo: usize = 0
+    var hi = placed.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if placed[mid].0 <= pc {
+            lo = mid + 1
+        } else {
+            hi = mid
         }
-        found = s
     }
-    found
+    if lo == 0 { None } else { placed[lo - 1].1 }
 }
 
 fn same(a: Site, b: Site) -> bool {
