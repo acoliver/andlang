@@ -85,3 +85,26 @@ pub fn mut_place(g: Globals, b: Body, cx: Cx, u: u32, p: Place) -> Result[(Acces
     }
     Ok((held(k, take path), ty))
 }
+
+/// Place `p` of a `ref` local whose loan is hold `h`: a part of the `t`
+/// the loan lends.
+pub fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty, leaf: bool) -> Result[(Access, Ty), String] {
+    var ty = t
+    var path = List[Field].new()
+    for k in 0..p.path.len() {
+        ref pr = p.path[k]
+        match pr {
+            .Deref => if k != 0 {
+                return Err("oc: a dereference inside a `ref` local's place (not yet)".to_string())
+            },
+            .Field(f) => {
+                ty = project(g, ty, f, mut path)?
+            },
+            _ => return Err("oc: an indexed part of a `ref` local (not yet)".to_string()),
+        }
+    }
+    if leaf {
+        path.clear()
+    }
+    Ok((held(h, take path), ty))
+}

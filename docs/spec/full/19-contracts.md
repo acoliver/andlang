@@ -707,10 +707,10 @@ goals. Use the resolved owner for calls and `--root` too.
 
 The separators are `/` between the four parts and `:` within an owner.
 Percent-encode either byte, `%`, `@`, `#` and a space inside a component
-as UTF-8. The Core position `+3:5/22` is written `+3%3A5%2F22`. Write a Core
+as UTF-8. The Core position `+3:5/23` is written `+3%3A5%2F23`. Write a Core
 site as `RULE@POSITION`, then `#K` for a repeat counter above zero, then any
 suffix. Omit `@POSITION` for a site without one. The second precondition of
-a call is thus `sem.desugar.call@+3%3A5%2F22.requires.1`. An owner used as
+a call is thus `sem.desugar.call@+3%3A5%2F23.requires.1`. An owner used as
 an identity, as in `inclusion/shop:laws:debit`, keeps its own colons.
 Use `root` for a whole declaration. Report the name span for a declaration
 and the keyword through the last expression token for a clause. Spans

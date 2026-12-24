@@ -1,0 +1,52 @@
+// spec: own.ref.return, expr.match, pat.bind
+// since: v0.09
+// stdout: 16\n5\n7\n
+// A name bound by destructuring a `match` or `if` value borrows what the
+// value's parts borrow. Those parts name patterns bound inside the value,
+// so their origins have to be known before the outer names take them.
+enum Kind { Many(List[u32], u32), One(u32) }
+struct Node { k: Kind }
+
+fn total(l: [u32]) -> u32 {
+    var n: u32 = 0
+    for x in l { n += x }
+    n
+}
+
+fn items(t: Node) -> [u32] {
+    const (l, _) = match t.k {
+        .Many(l, n) => (l[..], n),
+        .One(_) => panic("one"),
+    }
+    l
+}
+
+fn nested(t: Node) -> [u32] {
+    const (a, _) = match t.k {
+        .Many(l, n) => {
+            const (inner, m) = match t.k {
+                .Many(p, q) => (p[1..], q),
+                .One(_) => (l[..], n),
+            }
+            (inner, m)
+        },
+        .One(_) => panic("one"),
+    }
+    a
+}
+
+fn each(t: Node) -> u32 {
+    var n: u32 = 0
+    for x in items(t) { n = x }
+    n + 2
+}
+
+fn main() {
+    var l = List[u32].new()
+    l.push(11)
+    l.push(5)
+    const t = Node { k: Kind.Many(l, 3) }
+    println("{total(items(t))}")
+    println("{total(nested(t))}")
+    println("{each(t)}")
+}

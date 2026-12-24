@@ -98,8 +98,11 @@ impl Globals {
         }
         const clauses = self.contract_clauses(src, i)
         const plan = self.invariant_plan(src, i)
-        if f.c_abi || (f.extern_c && f.body is None) {
+        if f.c_abi || (f.extern_c && f.body is None && f.contracts.is_empty()) {
             self.check_ffi_sig(src, f, i)
+        }
+        if f.body is None {
+            self.check_no_body(f)
         }
         if f.pure_ && f.body is Some(_) {
             self.check_pure_sig(src, f)
@@ -124,6 +127,16 @@ impl Globals {
             return false
         }
         self.finish_fn(src, body)
+    }
+
+    /// Only a foreign function may leave out its body, and then it may not
+    /// have contracts yet.
+    fn check_no_body(mut self, f: FnDecl) {
+        if !f.contracts.is_empty() {
+            self.error("E0200", self.body.file, f.contracts[0].span, "contracts on functions without a body (trait methods, foreign functions) are not yet supported by stage0".to_string())
+        } else if !f.extern_c {
+            self.error("E0203", self.body.file, f.sig_span, "expected a function body".to_string())
+        }
     }
 
     pub fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str, ret_decl: Id[TypeExpr]?) -> Id[Block] {

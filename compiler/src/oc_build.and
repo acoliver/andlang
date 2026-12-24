@@ -37,8 +37,9 @@ import self.og_values.{literal_bits, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
-import self.oc_var.{plan}
-import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
+import self.oc_var.{plan, bind_arm}
+import self.oc_view.{Origin, is_name, bind, granted, returned}
+import self.oc_give.{give_view}
 import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
@@ -47,8 +48,9 @@ import self.oc_index.{is_indexed, indexed, element_read, element_assign, into_pl
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
-import self.oc_mutref.{mut_place}
+import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
+import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
@@ -139,6 +141,8 @@ pub struct Cx {
     /// For each dynamic name, its shadow names and the place each
     /// watches (oc_var).
     pub shadows: List[List[(usize, Access)]]
+    /// The `var` text arrays declared so far (oc_texts).
+    pub arrays: List[TextVar]
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
     /// every part read through one is that leaf.
     pub leafy: List[usize]
@@ -293,7 +297,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             cx.depths[u as usize] = cx.scopes.len()
             const t = b.locals[u as usize].ty
             if text_array(g, t) {
-                return name_texts(g, src, b, mut cx, u, init)
+                return if b.locals[u as usize].kind is .Var { declare_texts(g, src, b, mut cx, u, init) } else { name_texts(g, src, b, mut cx, u, init) }
             } else if t is .Str || t is .Slice(_) {
                 if !is_name(b, u) {
                     return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
@@ -321,6 +325,9 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
                     Some(e) => define(g, src, b, mut cx, u, e),
                     None => Err("oc: a closure local without a value".to_string()),
                 }
+            }
+            if new_texts(g, b, cx, u, init) {
+                return declare_list(b, mut cx, u)
             }
             if init is Some(e) && names_call(g, src, b, cx, u, e) {
                 return name_scoped(g, src, b, mut cx, u, e)
@@ -427,29 +434,6 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
     stored_access(g, cx.i, b, p, cx.trusted[..])
 }
 
-/// Place `p` of a `ref` local whose loan is hold `h`: a part of the `t`
-/// the loan lends.
-fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty, leaf: bool) -> Result[(Access, Ty), String] {
-    var ty = t
-    var path = List[Field].new()
-    for k in 0..p.path.len() {
-        ref pr = p.path[k]
-        match pr {
-            .Deref => if k != 0 {
-                return Err("oc: a dereference inside a `ref` local's place (not yet)".to_string())
-            },
-            .Field(f) => {
-                ty = project(g, ty, f, mut path)?
-            },
-            _ => return Err("oc: an indexed part of a `ref` local (not yet)".to_string()),
-        }
-    }
-    if leaf {
-        path.clear()
-    }
-    Ok((held(h, take path), ty))
-}
-
 /// A statement's expression, its value unused.
 fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
@@ -502,7 +486,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     // A call that never returns gives the name nothing to view: it is
     // built as any other such call, and its path ends below.
     if dest is .Name(u) && !(x.ty is .Never && x.kind is .Call(_, _)) {
-        return bind(g, src, b, mut cx, u, e)
+        return if u < b.locals.len() { bind_arm(g, src, b, mut cx, u, e) } else { bind_element(g, src, b, mut cx, u, e) }
     }
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
@@ -548,8 +532,8 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
 /// the source, which checks nothing after it. That is the call's meaning
 /// only where the function called is itself declared to return `Never`,
 /// so that it is built with no path that returns (`build_fn`) or is the
-/// library's. A trait method's call takes its type from the trait while
-/// the implementation called may return (#219), and is refused.
+/// library's. An implementation returns `Never` exactly where its trait's
+/// method does (E0716).
 fn never(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     const declared = match x.kind {
@@ -786,6 +770,9 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
 
 fn str_op(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: [Id[Expr]], ty: Ty) -> Result[Rv, String] {
     const len = name == "Len" && args.len() == 1 && ty is .Int(.Usize)
+    if len && text_element(b, cx, args[0]) is Some((k, x)) {
+        return text_len(g, src, b, mut cx, k, x)
+    }
     const byte = name == "ByteAt" && args.len() == 2 && ty is .Int(.U8) && b.exprs.get(args[1]).ty is .Int(.Usize)
     const consumer = if len || byte { Consumer.TextRead } else { Consumer.Builtin }
     var wrapped = List[CallArg].new()

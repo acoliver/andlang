@@ -1,0 +1,349 @@
+{
+  "upstream": "37b5758e7f4843505c7aeb4b249e70936711b751",
+  "previous": "d2b34be82f793e0b2931e639c1f4edadfb627fd3",
+  "cases": [
+    {
+      "path": "tests/compile_fail/fn/missing_body.and",
+      "sha256": "1a05e2ff93e5270fffb573995c82ffb51737ee67054e3578903123a73015a807",
+      "expected": [
+        [
+          "E0203",
+          "13:1"
+        ],
+        [
+          "E0200",
+          "16:5"
+        ],
+        [
+          "E0203",
+          "21:5"
+        ],
+        [
+          "E0200",
+          "26:9"
+        ]
+      ],
+      "actual": [
+        [
+          "13:1",
+          "E0203"
+        ],
+        [
+          "16:5",
+          "E0200"
+        ],
+        [
+          "26:9",
+          "E0200"
+        ],
+        [
+          "21:5",
+          "E0203"
+        ]
+      ],
+      "before": {
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "after": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/fn/missing_body.and:13:1: error[E0203]: expected a function body\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/fn/missing_body.and:16:5: error[E0200]: contracts on functions without a body (trait methods, foreign functions) are not yet supported by stage0\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/fn/missing_body.and:26:9: error[E0200]: contracts on functions without a body (trait methods, foreign functions) are not yet supported by stage0\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/fn/missing_body.and:21:5: error[E0203]: expected a function body\n"
+      },
+      "passed": true
+    },
+    {
+      "path": "tests/compile_fail/ref/return_matched_tuple_local.and",
+      "sha256": "a03cd95791801ae3df6643a263df44c544efd3725974af8aea4e7a36c1f00aa0",
+      "expected": [
+        [
+          "E0613",
+          "16:5"
+        ],
+        [
+          "E0613",
+          "25:5"
+        ]
+      ],
+      "actual": [
+        [
+          "16:5",
+          "E0613"
+        ],
+        [
+          "25:5",
+          "E0613"
+        ]
+      ],
+      "before": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/ref/return_matched_tuple_local.and:16:5: error[E0613]: this returns a borrow of the local `t`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/ref/return_matched_tuple_local.and:25:5: error[E0613]: this returns a borrow of the local `own`\n"
+      },
+      "after": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/ref/return_matched_tuple_local.and:16:5: error[E0613]: this returns a borrow of the local `t`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/ref/return_matched_tuple_local.and:25:5: error[E0613]: this returns a borrow of the local `own`\n"
+      },
+      "passed": true
+    },
+    {
+      "path": "tests/compile_fail/trait/impl_signature.and",
+      "sha256": "b777aa69a6a360e75fbbb9f029c69d5036cfdab799130b3c6a71f65591f82a31",
+      "expected": [
+        [
+          "E0716",
+          "30:8"
+        ],
+        [
+          "E0716",
+          "31:22"
+        ],
+        [
+          "E0716",
+          "32:19"
+        ],
+        [
+          "E0716",
+          "33:8"
+        ],
+        [
+          "E0716",
+          "34:19"
+        ],
+        [
+          "E0716",
+          "35:8"
+        ],
+        [
+          "E0716",
+          "36:8"
+        ],
+        [
+          "E0716",
+          "37:8"
+        ],
+        [
+          "E0716",
+          "45:14"
+        ],
+        [
+          "E0716",
+          "53:8"
+        ]
+      ],
+      "actual": [
+        [
+          "30:8",
+          "E0716"
+        ],
+        [
+          "31:22",
+          "E0716"
+        ],
+        [
+          "32:19",
+          "E0716"
+        ],
+        [
+          "33:8",
+          "E0716"
+        ],
+        [
+          "34:19",
+          "E0716"
+        ],
+        [
+          "35:8",
+          "E0716"
+        ],
+        [
+          "36:8",
+          "E0716"
+        ],
+        [
+          "37:8",
+          "E0716"
+        ],
+        [
+          "45:14",
+          "E0716"
+        ],
+        [
+          "53:8",
+          "E0716"
+        ]
+      ],
+      "before": {
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "after": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:30:8: error[E0716]: the method `stop` returns `()`, but the trait `Shape[str]` declares `Never`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:31:22: error[E0716]: the parameter `x` of `put` has type `i64`, but the trait `Shape[str]` declares `str`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:32:19: error[E0716]: the parameter `s` of `give` is a borrow, but the trait `Shape[str]` declares it as `take`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:33:8: error[E0716]: the method `make` takes `self`, but the trait `Shape[str]` declares it without `self`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:34:19: error[E0716]: the parameter `other` of `same` has type `i64`, but the trait `Shape[str]` declares `P`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:35:8: error[E0716]: the method `count` has 0 parameter(s), but the trait `Shape[str]` declares 1\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:36:8: error[E0716]: the method `pick` requires `Display` of `A`, but the trait `Shape[str]` does not\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:37:8: error[E0716]: the method `plain` has 0 generic parameter(s), but the trait `Shape[str]` declares 1\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:45:14: error[E0716]: the parameter `self` of `reset` is a borrow, but the trait `Reset` declares it as `mut`\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/trait/impl_signature.and:53:8: error[E0716]: the method `first` returns `Option[i64]`, but the trait `First` declares `Option[A.Item]`\n"
+      },
+      "passed": true
+    },
+    {
+      "path": "tests/run/ref/return_view_through_matched_tuple.and",
+      "sha256": "03ffba74327118410a69a1ab2b741f0eb78d2cd8fc43cdb430f55b5f57a9b4b5",
+      "expected": "16\n5\n7\n",
+      "admission": {
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "interpreter": {
+        "status": 0,
+        "stdout": "16\n5\n7\n",
+        "stderr": ""
+      },
+      "native": {
+        "status": 0,
+        "stdout": "16\n5\n7\n",
+        "stderr": ""
+      },
+      "build_status": 0,
+      "build_stderr": "",
+      "passed": true
+    },
+    {
+      "path": "tests/run/trait/impl_signature.and",
+      "sha256": "b06594306f963f9d49f4ad8bb903aa4e7ddaf457cfaad2982ef4707ae6edee33",
+      "expected": "7\n12\ntrue\n4\n7\n3\n",
+      "admission": {
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "interpreter": {
+        "status": 0,
+        "stdout": "7\n12\ntrue\n4\n7\n3\n",
+        "stderr": ""
+      },
+      "native": {
+        "status": 0,
+        "stdout": "7\n12\ntrue\n4\n7\n3\n",
+        "stderr": ""
+      },
+      "build_status": 0,
+      "build_stderr": "",
+      "passed": true
+    },
+    {
+      "path": "call_view_receiver_mode",
+      "source_sha256": "1c65452132a11795eccc7e27edcc129bea97d0ea5f4047a132ba57e7a39808ae",
+      "expected": "E0716 source rejection, no graph",
+      "observed": {
+        "check": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_o6qc4o1b/OgSignature_call_view_receiver_mode.and:14:17: error[E0716]: the parameter `self` of `head` is `mut`, but the trait `Head` declares it as a borrow\n"
+        },
+        "oc": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_o6qc4o1b/OgSignature_call_view_receiver_mode.and:14:17: error[E0716]: the parameter `self` of `head` is `mut`, but the trait `Head` declares it as a borrow\n"
+        },
+        "og": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_o6qc4o1b/OgSignature_call_view_receiver_mode.and:14:17: error[E0716]: the parameter `self` of `head` is `mut`, but the trait `Head` declares it as a borrow\n"
+        },
+        "oc-census": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_o6qc4o1b/OgSignature_call_view_receiver_mode.and:14:17: error[E0716]: the parameter `self` of `head` is `mut`, but the trait `Head` declares it as a borrow\n"
+        }
+      },
+      "passed": true
+    },
+    {
+      "path": "never_trait_mismatch",
+      "source_sha256": "e741b256ffcc972e2da9f05d8a0a24e1de01945141c56ab756fbe3333bc99688",
+      "expected": "E0716 source rejection, no graph",
+      "observed": {
+        "check": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_2ej16_gj/OgSignature_never_trait_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        },
+        "oc": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_2ej16_gj/OgSignature_never_trait_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        },
+        "og": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_2ej16_gj/OgSignature_never_trait_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        },
+        "oc-census": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_2ej16_gj/OgSignature_never_trait_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        }
+      },
+      "passed": true
+    },
+    {
+      "path": "never_wrapped_mismatch",
+      "source_sha256": "05e6a52507f96c06a814965a150f3aab75c235d767a18b0568c0d22b28d3454f",
+      "expected": "E0716 source rejection, no graph",
+      "observed": {
+        "check": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_pgeqd1j2/OgSignature_never_wrapped_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        },
+        "oc": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_pgeqd1j2/OgSignature_never_wrapped_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        },
+        "og": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_pgeqd1j2/OgSignature_never_wrapped_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        },
+        "oc-census": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_pgeqd1j2/OgSignature_never_wrapped_mismatch.and:8:8: error[E0716]: the method `halt` returns `()`, but the trait `Stop` declares `Never`\n"
+        }
+      },
+      "passed": true
+    },
+    {
+      "path": "trait_receiver_mode",
+      "source_sha256": "ebc27f4ccaff1552795b7486fafda945e1d0abad74849003c3244e7cdce9a75e",
+      "expected": "E0716 source rejection, no graph",
+      "observed": {
+        "check": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_guvnk6oh/OgSignature_trait_receiver_mode.and:8:13: error[E0716]: the parameter `self` of `bump` is a borrow, but the trait `Change` declares it as `mut`\n"
+        },
+        "oc": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_guvnk6oh/OgSignature_trait_receiver_mode.and:8:13: error[E0716]: the parameter `self` of `bump` is a borrow, but the trait `Change` declares it as `mut`\n"
+        },
+        "og": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_guvnk6oh/OgSignature_trait_receiver_mode.and:8:13: error[E0716]: the parameter `self` of `bump` is a borrow, but the trait `Change` declares it as `mut`\n"
+        },
+        "oc-census": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_gate_guvnk6oh/OgSignature_trait_receiver_mode.and:8:13: error[E0716]: the parameter `self` of `bump` is a borrow, but the trait `Change` declares it as `mut`\n"
+        }
+      },
+      "passed": true
+    }
+  ]
+}

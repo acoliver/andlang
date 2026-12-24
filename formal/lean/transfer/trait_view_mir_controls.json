@@ -1,0 +1,114 @@
+{
+  "upstream": "37b5758e7f4843505c7aeb4b249e70936711b751",
+  "previous": "d2b34be82f793e0b2931e639c1f4edadfb627fd3",
+  "cases": [
+    {
+      "name": "pt_or_view_bad",
+      "source_sha256": "0fa77cfb565f70767c6e6df923d79c253aadf586782d66bd067aaa2f6cad2939",
+      "before": {
+        "check": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_mir_940a3hj4/OgOc_pt_or_view_bad.and:15:36: error[E0601]: `s` is passed as `mut` while `v` still borrows it\n"
+        },
+        "graph_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a view of a watched place on some paths only (not yet) (in function 3)"
+      },
+      "after": {
+        "check": {
+          "status": 1,
+          "stdout": "",
+          "stderr": "/tmp/trait_view_mir_940a3hj4/OgOc_pt_or_view_bad.and:15:36: error[E0601]: `s` is passed as `mut` while `v` still borrows it\n"
+        },
+        "graph_status": 0,
+        "graph_sha256": "6710108af00cab8acc744d51288faf3b9ae657f136b24f440aaf0f772e00912e",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 42 (function 3)"
+      },
+      "expected_verdict": "false",
+      "expected_output": null,
+      "passed": true
+    },
+    {
+      "name": "pt_or_view_good",
+      "source_sha256": "e77e4d5749de5ac436fe41c5087aac72e39ca07f19257ca0306304d29158463b",
+      "before": {
+        "check": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "graph_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a view of a watched place on some paths only (not yet) (in function 3)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "b\n",
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "graph_status": 0,
+        "graph_sha256": "792e32734be9b5441d6542c28a684f6640d1f9d85b36701f7dd4c87a0d647754",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "b\n",
+          "stderr": ""
+        }
+      },
+      "expected_verdict": "true",
+      "expected_output": "b\n",
+      "passed": true
+    },
+    {
+      "name": "diag_width",
+      "source_sha256": "4ff34b94a2912e214e1a4c4e8ffd1304d3e40635de3dc2002802ce9f0d4e9195",
+      "before": {
+        "check": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "graph_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a built-in (SaturatingSub) (not yet) (in function 0)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "4 1 1 1 2\n",
+          "stderr": ""
+        }
+      },
+      "after": {
+        "check": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        },
+        "graph_status": 0,
+        "graph_sha256": "728a68612c763d449b5c95dd5ebdfa1f9bd85d53d0a93dc0924fb84311a2a645",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "4 1 1 1 2\n",
+          "stderr": ""
+        }
+      },
+      "expected_verdict": "true",
+      "expected_output": "4 1 1 1 2\n",
+      "passed": true
+    }
+  ],
+  "evidence": "compiler observation and real legal interpreter; independent replay pending"
+}

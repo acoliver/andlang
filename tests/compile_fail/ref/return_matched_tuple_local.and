@@ -1,0 +1,31 @@
+// spec: own.ref.return, expr.match, pat.bind
+// since: v0.09
+// expect-error: E0613 at 16:5
+// expect-error: E0613 at 25:5
+// no-other-diagnostics
+// Destructuring a `match` value does not hide that its parts borrow a local.
+enum Kind { Many(List[u32], u32), One(u32) }
+struct Node { k: Kind }
+
+fn from_local() -> [u32] {
+    const t = Node { k: Kind.Many(List[u32].new(), 3) }
+    const (l, _) = match t.k {
+        .Many(l, n) => (l[..], n),
+        .One(_) => panic("one"),
+    }
+    l
+}
+
+fn one_arm(t: Node) -> [u32] {
+    const own = List[u32].new()
+    const (l, _) = match t.k {
+        .Many(l, n) => (l[..], n),
+        .One(n) => (own[..], n),
+    }
+    l
+}
+
+fn main() {
+    println("{from_local().len()}")
+    println("{one_arm(Node { k: Kind.One(1) }).len()}")
+}

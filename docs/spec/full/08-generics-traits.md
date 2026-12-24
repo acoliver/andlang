@@ -122,6 +122,11 @@ impl[T: Display] Display for List[T] { ... }
 
 - Every method without a default must be implemented (E0711); extra items
   are errors (E0712).
+- An implemented method must have the trait method's signature after
+  substituting the impl's type and trait arguments. Its generic parameters,
+  receiver, parameter modes and types, and result type must match. Bounds on
+  its own generic parameters may be weaker than the trait's bounds, but may
+  not add requirements (E0716).
 - **Coherence (orphan rule)**: an `impl Trait for Type` must be in the
   package that defines `Trait` or the package that defines `Type` (E0713).
 - **No overlap**: two impls that could apply to the same type are an error
