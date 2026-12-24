@@ -232,7 +232,7 @@ fn named_again(g: Globals, b: Body, mut cx: Cx, u: usize, w: usize) -> Result[()
     if cx.dynamic[w] {
         return Err("oc: a fixed name for a `var` view (not yet)".to_string())
     }
-    const watched = all_places(cx, w)?
+    const watched = watches(cx, w)
     var k = 0
     while k < cx.origins[w].len() {
         const o = copy_origin(cx.origins[w][k])
@@ -897,20 +897,16 @@ fn same(a: Origin, b: Origin) -> bool {
     }
 }
 
-/// Whether every view name `u` may have is of a watched place (`true`)
-/// or none is (`false`). A name that may view either is refused: on a
-/// path where it watches nothing a touch would fail.
-fn all_places(cx: Cx, u: usize) -> Result[bool, String] {
-    var places = 0
+/// Whether name `u` views a watched place on some path. On a path where
+/// it views none it watches the literal slot (oc_var.bind_arm), so that a
+/// touch reads something on every path.
+fn watches(cx: Cx, u: usize) -> bool {
     for o in cx.origins[u] {
         if o is .Place(_) {
-            places += 1
+            return true
         }
     }
-    if places != 0 && places != cx.origins[u].len() {
-        return Err("oc: a view of a watched place on some paths only (not yet)".to_string())
-    }
-    Ok(places != 0)
+    false
 }
 
 /// Name `u` used where its text is read now (printed).
@@ -937,7 +933,7 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
         args.push(Arg.Held(h))
         return add(mut cx, Op.Assign(Dest.Discard, Rv.Call(Callee.Stand(k), args)))
     }
-    if all_places(cx, u as usize)? {
+    if watches(cx, u as usize) {
         add(mut cx, Op.Touch(u as usize))?
     }
     Ok(())

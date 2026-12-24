@@ -37,7 +37,7 @@ import self.og_values.{literal_bits, default_value, put}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
-import self.oc_var.{plan}
+import self.oc_var.{plan, bind_arm}
 import self.oc_view.{Origin, is_name, bind, give_view, granted, returned}
 import self.oc_static.{field_into}
 import self.oc_format.{format_parts, formatted, text, compare_text}
@@ -505,7 +505,7 @@ pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
     // A call that never returns gives the name nothing to view: it is
     // built as any other such call, and its path ends below.
     if dest is .Name(u) && !(x.ty is .Never && x.kind is .Call(_, _)) {
-        return if u < b.locals.len() { bind(g, src, b, mut cx, u, e) } else { bind_element(g, src, b, mut cx, u, e) }
+        return if u < b.locals.len() { bind_arm(g, src, b, mut cx, u, e) } else { bind_element(g, src, b, mut cx, u, e) }
     }
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
