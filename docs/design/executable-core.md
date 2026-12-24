@@ -2,12 +2,13 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 561 of the 567 applicable run fixtures** give the
+in slices. **Progress: 577 of the 583 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled by default;
 6 are refused and none differs. One more matches under the explicit
-`libc.abs.i32` premise. `stage0/tests/interpreter.rs` and its `models`
-module pin the default and conditional counts separately. The count includes the six `andlang test`
-fixtures, compared with `test --interp`. Implemented so far:
+`libc.abs.i32` premise. `stage0/tests/interpreter.rs` names the refused
+fixtures, and its `models` module checks the premise. The count includes
+the six `andlang test` fixtures, compared with `test --interp`.
+Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `char`, `str`, `String`, and tuples, arrays, views and structs of them

@@ -7,8 +7,13 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-GAPS = set("argument argument_closure argument_take break_value capture_view closure_gap copy_payload "
-           "index join match_arm pattern reassign returned saved stored".split())
+# Illegal programs stage0 may still accept under --baseline, with the open
+# issue that tracks each. #99 is closed, so #247 tracks what stage0 keeps of it.
+GAPS = {"argument": "#247", "argument_closure": "#247", "argument_take": "#247",
+        "break_value": "#16", "capture_view": "#16", "closure_gap": "#15",
+        "copy_payload": "#35", "index": "#247", "join": "#16", "match_arm": "#35",
+        "pattern": "#35", "reassign": "#16", "returned": "#16", "saved": "#16",
+        "stored": "#16"}
 
 
 def invoke(binary, command, path):
@@ -35,7 +40,10 @@ def check(args, directory, name, spec):
     result = invoke(args.compiler, "check", bad)
     output = result.stdout + result.stderr
     if result.returncode == 0 and "error[" not in output:
-        return "GAP" if args.baseline and name in GAPS else "FAIL invalid program accepted"
+        if args.baseline and name in GAPS:
+            return (f"PENDING {GAPS[name]} required: {'/'.join(spec['codes'])} at line {lines[0]}; "
+                    "actual: accepted")
+        return "FAIL invalid program accepted"
     errors = re.findall(r"^(.*):(\d+):\d+: error\[(E\d+)\]", output, re.M)
     if (result.returncode != 1 or len(errors) != 1 or output.count("error[") != 1
             or Path(errors[0][0]).resolve() != bad or int(errors[0][1]) != lines[0]
@@ -58,7 +66,7 @@ def main():
     directory = HERE / "challenges" if args.challenges else HERE
     cases = json.loads((directory / "cases.json").read_text())
     expected = {f"{name}.{side}.and" for name in cases for side in ("good", "bad")}
-    if not args.challenges and not GAPS <= cases.keys():
+    if not args.challenges and not GAPS.keys() <= cases.keys():
         parser.error("historical gap missing from case manifest")
     if not cases or expected != {p.name for p in directory.glob("*.and")}:
         parser.error("case manifest and fixture inventory disagree")
@@ -67,7 +75,7 @@ def main():
         status = check(args, directory, name, spec)
         print(name, status)
         results.append(status.split()[0])
-    gaps = "" if args.challenges else f"{results.count('GAP')} known gaps, "
+    gaps = "" if args.challenges else f"{results.count('PENDING')} pending, "
     print(f"{len(results)} pairs, {gaps}{results.count('FAIL')} failures")
     return int("FAIL" in results)
 

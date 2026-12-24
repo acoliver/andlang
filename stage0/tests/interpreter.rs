@@ -44,8 +44,8 @@ fn par_map<R: Send>(programs: &[PathBuf], f: impl Fn(&Path) -> Option<R> + Sync)
 enum Interpreted {
     /// Same output and status as the compiled program and the fixture.
     Same,
-    /// Refused as not yet ported (`refused`).
-    Pending(PathBuf),
+    /// Refused as not yet ported (`refused`), with the refusal.
+    Pending(PathBuf, String),
     /// Still running at `INTERP_LIMIT` and stopped: no result to compare.
     TimedOut(String),
     Differs(String),
@@ -94,7 +94,9 @@ fn interpret_with_model(p: &Path, cache: &Path, model: Option<&str>) -> Option<I
         Err(e) => return Some(Interpreted::Differs(format!("{}: {e}", fixtures::rel(p)))),
     };
     if refused(&interp) {
-        return Some(Interpreted::Pending(p.to_path_buf()));
+        let stderr = String::from_utf8_lossy(&interp.stderr);
+        let why = stderr.lines().last().unwrap_or_default().to_string();
+        return Some(Interpreted::Pending(p.to_path_buf(), why));
     }
     let rel = fixtures::rel(p);
     if let Err(e) = fixtures::check_output(&interp, &h) {
@@ -126,11 +128,21 @@ fn interpret_with_model(p: &Path, cache: &Path, model: Option<&str>) -> Option<I
 /// 50000 of a map's 100000 entries.
 const TOO_SLOW: [&str; 0] = [];
 
+/// The run fixtures the interpreter may refuse, because they call a C
+/// function that has no model. Any other refusal is lost coverage and
+/// fails. One that runs passes without a change here (#247).
+const UNMODELED: [&str; 6] = [
+    "tests/run/cfg/cfg_items.and",
+    "tests/run/ffi/c_strings.and",
+    "tests/run/unsafe/c_fn_pointers.and",
+    "tests/run/unsafe/link_libm.and",
+    "tests/run/unsafe/pointers.and",
+    "tests/run/unsafe/repr_c_structs.and",
+];
+
 /// The executable core, so far (`docs/design/executable-core.md`, v0.2
-/// gate 2): every run fixture the interpreter does not refuse as not yet
-/// ported, and finishes, gives exactly the compiled program's output and
-/// status. The count only grows as the lowering and interpreter cover
-/// more forms.
+/// gate 2): every run fixture outside `UNMODELED` gives exactly the
+/// compiled program's output and status.
 #[test]
 fn interpreter_matches_compiled_run_fixtures() {
     let root = fixtures::root();
@@ -140,7 +152,16 @@ fn interpreter_matches_compiled_run_fixtures() {
     let mut results = par_map(&programs, |p| interpret_fixture(p, &cache));
     let rerun = watchdog::rerun_alone(&mut results, &cache);
     let same = results.iter().filter(|r| matches!(r, Interpreted::Same)).count();
-    let pending = results.iter().filter(|r| matches!(r, Interpreted::Pending(_))).count();
+    let pending: Vec<(String, &str)> = results
+        .iter()
+        .filter_map(|r| {
+            if let Interpreted::Pending(p, why) = r {
+                Some((fixtures::rel(p), why.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect();
     let differ: Vec<&String> =
         results.iter().filter_map(|r| if let Interpreted::Differs(d) = r { Some(d) } else { None }).collect();
     let mut slow: Vec<&str> = results
@@ -149,14 +170,21 @@ fn interpreter_matches_compiled_run_fixtures() {
         .collect();
     slow.sort_unstable();
     eprintln!(
-        "interp: {same} run fixtures identical, {pending} not yet interpreted, {} stopped as too slow, {} different",
+        "interp: {same} run fixtures identical, {} not yet interpreted, {} stopped as too slow, {} different",
+        pending.len(),
         slow.len(),
         differ.len()
     );
+    for (name, why) in &pending {
+        eprintln!("pending #247 {name}: required: the compiled program's output; actual: {why}");
+        assert!(
+            UNMODELED.contains(&name.as_str()) && why.contains(", which has no model"),
+            "{name}: refused: {why}"
+        );
+    }
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
-    assert_eq!(same + pending + slow.len(), 583, "applicable run fixtures");
-    assert_eq!(same, 577, "run fixtures identical when interpreted");
+    assert_eq!(same + pending.len() + slow.len(), 583, "applicable run fixtures");
     models::compare_refusals(&results, &cache);
 }
 
@@ -396,12 +424,12 @@ fn main() {
 }
 
 /// The text of a `str` or a `String` is a value in the interpreter, not
-/// bytes at an address, so a pointer to it is refused by name (here in
-/// `main`, so before anything runs), where the compiled program prints
-/// `false false false 104 104`. Without the refusal the interpreter would
-/// follow the pointer into a value that has no parts.
+/// bytes at an address. The program is legal and must print what it does
+/// when compiled. Until the interpreter can, it must refuse the pointer by
+/// name (here in `main`, so before anything runs) and not follow it into a
+/// value that has no parts. The refusal is reported as pending (#247).
 #[test]
-fn a_pointer_to_text_is_refused() {
+fn a_pointer_to_text_is_read_or_refused() {
     const PROGRAM: &str = r#"fn main() {
     const s = "hi"
     const p = s.as_ptr()
@@ -422,9 +450,18 @@ fn a_pointer_to_text_is_refused() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(3), "{stderr}");
-    assert!(out.stdout.is_empty(), "{}", fixtures::show(&out.stdout));
-    assert!(stderr.starts_with("not yet ported: interpreting a pointer to the bytes of text"), "{stderr}");
+    let printed = String::from_utf8_lossy(&out.stdout);
+    const REQUIRED: &str = "false false false 104 104\n";
+    if refused(&out) {
+        assert!(printed.is_empty(), "{printed}");
+        assert!(
+            stderr.starts_with("not yet ported: interpreting a pointer to the bytes of text"),
+            "{stderr}"
+        );
+        eprintln!("pending #247 text_pointer: required: {REQUIRED:?}; actual: {}", stderr.trim_end());
+    } else {
+        assert_eq!((out.status.code(), &*printed, &*stderr), (Some(0), REQUIRED, ""));
+    }
 }
 
 /// A function of the runtime that `std` declares is run by calling it
@@ -527,65 +564,63 @@ fn main() {
     );
 }
 
-const REFUSAL_REACHED: &str = r#"fn one() -> i32 { 1 }
-
-fn first_byte(s: str) -> u8 {
-    const p = s.as_ptr()
-    unsafe { *p }
+const REFUSAL_REACHED: &str = r#"extern "C" {
+    fn abs(x: i32) -> i32
 }
+
+fn one() -> i32 { 1 }
+
+fn magnitude(n: i32) -> i32 { unsafe { abs(n) } }
 
 fn main() {
     println("before {one()}")
-    const text = "hi"
-    println("{first_byte(text)}")
+    println("{magnitude(-3)}")
     println("after")
 }
 "#;
 
 const REFUSAL_NOT_REACHED: &str = r#"import std.env
 
-fn first_byte(s: str) -> u8 {
-    const p = s.as_ptr()
-    unsafe { *p }
+extern "C" {
+    fn abs(x: i32) -> i32
 }
 
+fn magnitude(n: i32) -> i32 { unsafe { abs(n) } }
+
 fn main() {
-    const text = "hi"
     const scale = 3
-    const pick = (n: usize) => {
-        const p = text.as_ptr()
-        (unsafe { *p }) as usize * scale + n
-    }
+    const pick = (n: i32) => unsafe { abs(n) } * scale
     if env.args().len() > 1 {
-        println("{first_byte(text)} {pick(1)}")
+        println("{magnitude(-3)} {pick(-1)}")
     }
     println("done {env.args().len()}")
 }
 "#;
 
-const REFUSAL_IN_CLOSURE: &str = r#"fn one() -> usize { 1 }
+const REFUSAL_IN_CLOSURE: &str = r#"extern "C" {
+    fn abs(x: i32) -> i32
+}
+
+fn one() -> i32 { 1 }
 
 fn main() {
-    const text = "hi"
     const scale = 3
-    const pick = (n: usize) => {
-        const p = text.as_ptr()
-        (unsafe { *p }) as usize * scale + n
-    }
+    const pick = (n: i32) => unsafe { abs(n) } * scale
     println("made {one()}")
-    println("{pick(1)}")
+    println("{pick(-1)}")
     println("after")
 }
 "#;
 
-/// A function with a form the interpreter does not run yet stops the run
-/// when it is called, and not before: what the program did until then
-/// has happened, and a run that never calls the function is not refused.
-/// A closure is refused the same way. In the core such a function has its
-/// parameters and one block, which refuses.
+/// A function the interpreter refuses, here for a C function without a
+/// model, stops the run when it is called, and not before: what the
+/// program did until then has happened, and a run that never calls the
+/// function is not refused. A closure is refused the same way. In the core
+/// such a function has its parameters and one block, which refuses.
 #[test]
 fn a_refusal_is_at_the_function_reached() {
-    const WHAT: &str = "not yet ported: interpreting a pointer to the bytes of text (in function 1)\n";
+    const WHAT: &str =
+        "not yet ported: interpreting the foreign function `abs`, which has no model (in function 2)\n";
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-interp-refusal");
     std::fs::create_dir_all(&dir).unwrap();
     let observe = |command: &str, name: &str, text: &str, args: &[&str]| {
@@ -610,7 +645,7 @@ fn a_refusal_is_at_the_function_reached() {
             REFUSAL_NOT_REACHED,
             &["x"][..],
             "",
-            &WHAT.replace("function 1", "function 0"),
+            &WHAT.replace("function 2", "function 1"),
         ),
     ] {
         let out = observe("interp", name, text, args);
@@ -629,8 +664,8 @@ fn a_refusal_is_at_the_function_reached() {
     let core = observe("core", "refusal_in_closure", REFUSAL_IN_CLOSURE, none);
     let dump = String::from_utf8_lossy(&core.stdout);
     let stub =
-        "  fn 1 main.closure source=1 params=[s0 s1] env slots=2 values=0 entry=0\n    block 0\n      \
-                refuse(\"a pointer to the bytes of text\")\n";
+        "  fn 1 main.closure source=2 params=[s0 s1] env slots=2 values=0 entry=0\n    block 0\n      \
+                refuse(\"the foreign function `abs`, which has no model\")\n";
     assert!(core.status.success() && dump.contains(stub), "{dump}");
 }
 

@@ -278,8 +278,9 @@ fn a_dependencys_test_code_is_not_compiled_when_its_dependent_is_tested() {
     let util = package(group, "util", "", &[("lib.and", twin)]);
     let (status, stdout, _) = both("test", &util);
     assert!(status == Some(0) && stdout.starts_with("running 0 tests\n"), "{stdout}");
-    // Inside the package under test, a `@test` outside the root module is
-    // still refused: that one is a missing feature, in the author's file.
+    // Inside the package under test, a `@test` outside the root module must
+    // run ([items.test]). A compiler that does not run it yet must refuse
+    // it in the author's file; that is reported as pending (#247).
     let files = [
         ("main.and", "import self.helper\n\nfn main() {\n    println(\"{helper.one()}\")\n}\n"),
         (
@@ -290,7 +291,22 @@ fn a_dependencys_test_code_is_not_compiled_when_its_dependent_is_tested() {
     let one = package(group, "one", "", &files);
     let refused =
         "src/helper.and:4:4: error[E0200]: stage0 runs only the `@test` functions of the entry module\n";
-    assert_eq!(both("test", &one), (Some(1), String::new(), refused.to_string()));
+    for (name, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
+        let out = run(compiler, &["test"], &one);
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        if out.status.success() {
+            assert!(
+                stdout.contains("helper_test ... ok\n") && stdout.contains(" 1 passed; 0 failed"),
+                "{stdout}"
+            );
+            continue;
+        }
+        assert_eq!((out.status.code(), &*stdout, &*stderr), (Some(1), "", refused), "{name}");
+        eprintln!(
+            "pending #247 {name}, `@test` in a module: required: 1 passed; actual: {}",
+            stderr.trim_end()
+        );
+    }
 }
 
 /// `emit-c --test` (self-hosted compiler only) writes a library's test

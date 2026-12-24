@@ -11,11 +11,13 @@ python3 formal/cases/ownership/check.py ./andlang --positive run
 ```
 
 Omit `--positive` for checking alone. Omit `--baseline` for the target
-gate. The default fails every accepted negative. Baseline mode tolerates
-only the named gaps, reports newly fixed cases as CLOSED and still fails
-on regressions. Remove a gap when both compilers close it. A crash, an
-unsupported diagnostic, or rejection at the wrong line never counts as
-a successful rejection. The conflict marker names the disputed operation.
+gate. The default fails every accepted negative. Baseline mode reports
+an accepted negative as PENDING, with its issue, if it is a named gap, and
+fails on any other. A named gap that is rejected correctly is reported as
+CLOSED and passes. Remove its name then, so that accepting it again
+fails. A crash, an unsupported diagnostic, or rejection at the wrong line
+never counts as a successful rejection. The conflict marker names the
+disputed operation.
 The allowed E0601–E0603 family follows [ownership](../../../docs/spec/full/07-ownership.md).
 Adjust the location expectation explicitly if a future diagnostic anchors
 the conflict at its related use.
