@@ -82,7 +82,8 @@ name and constructor exists with the expected kind, but it does not compare
 semantics or proof terms. Proof assumptions are not independently established
 by the map. In `CallCasesAssumptions.v`, the audited `Effects.reachable_safe`,
 `Effects.all_prefixes` and `Effects.abort_source` members map to their paired
-Lean roots; six other audited members in that file remain unmapped. That audit
+Lean roots. [CallGraph](BackfillCallGraph.md) and [CallCases](BackfillCallCases.md)
+cover the other six members. That audit
 source is context, not a declaration-map input: blob
 `7244172c5ee716a31efb8c6ae70655b68f9d3766`, SHA-256
 `7a0941b4e790c939cc99e3e154e12a13c69f89020325f489529c09a8d28c1279`.

@@ -431,6 +431,48 @@ Applied the tested origins patch at base `c8fb00e9`. The [Origins map](lean/Back
 
 The reviewed coverage baseline now reports 1,093 explicit declaration pairs, 637 required replay roots, 470 manifest sources, 92 audit files, 110 audit commands and 756 audit members. Compared with the prior baseline, the totals add 89 pairs and 42 replay roots; previous record entries and converter evidence remain unchanged. The baseline check passes. All 145 formal inventory tests pass. `PATH="$HOME/.elan/bin:$PATH" sh formal/lean/check.sh` passes on Lean 4.10.0, including kernel replay. This change does not integrate upstream.
 
+### Historical cleanup, calls and bounds (#268, compiler-3, partial)
+
+Starting from `651f78937756ae98d1a56e7e1a6d632ed6378909`, the historical
+map adds 459 declaration pairs, 199 required replay roots and 68 audit
+member mappings. The [cleanup runs](lean/BackfillCleanupRuns.md) use the
+[call decoder](lean/BackfillCallGraph.md) to exclude certification for
+wrong executions. [Loops](lean/BackfillLoops.md) and [Modules](lean/BackfillModules.md)
+use local segment bounds without bounding recursion or iteration. The
+[selection proofs](lean/BackfillSelection.md) cover both directions of the
+bounds test on that same decoder. A raw negative index produces `Wrong`;
+the converted 64-bit maximum aborts with `BadIndex` and the moved store.
+The reduced selection model receives no credit.
+
+The pinned Lean run replayed 11,648 declarations over Std, including 4,362
+theorem constants. It reported `propext`, `Quot.sound` and `Classical.choice`.
+Replay separately checked the IR bodies and exact records of 264 unsafe
+compiler auxiliaries. The negative probes rejected forged names, changed
+owners and binders, missing records and weakened capture statements.
+All 166 inventory tests passed in the built tree. Strict linked verification
+found both reference sets for all 1,552 pairs. The map still leaves 4,619
+of 6,171 declarations unpaired and 64 replay roots unclassified. `port.py
+--require-all` exited 1 with 56 pending commands and 565 unmapped members.
+
+For the current tree, use `std/` and `runtime/` at the checkout root. With
+fresh Rocq globs from `make -C formal check`, the pinned toolchain on `PATH`
+and an absolute evidence directory `F` outside `formal/`, run:
+
+```sh
+export ANDLANG_STD_DIR="$PWD/std" ANDLANG_RUNTIME_DIR="$PWD/runtime"
+sh formal/verify-conversion.sh all
+python3 -B formal/coverage_refs.py "$F/lean-refs.json"
+python3 -B formal/port_coverage.py --verify-linked --rocq-globs formal \
+    --lean-refs "$F/lean-refs.json" --output "$F/coverage-map.json"
+sh formal/verify-conversion.sh inventory
+```
+
+The linked check compares fresh Lean references and assumptions, not
+cross-language semantics. The [exit](lean/BackfillExit.md) and
+[generator](lean/BackfillGenerate.md) maps record the narrower Lean universe
+for proposition instances. NestedLoans still needs the GraphCheck, GraphCall,
+GraphForward and GraphNested contracts. Rocq remains the release gate.
+
 ## Current evidence
 
 ### C-seed bootstrap, diagnostic rendering and application-verification specification (2026-12-23)

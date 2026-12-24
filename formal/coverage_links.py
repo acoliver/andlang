@@ -34,10 +34,27 @@ _TARGET_KINDS = {
     "Record": ("structure",), "Structure": ("structure",), "Class": ("class",),
 }
 _GLOB_KINDS = frozenset(
-    "abbrev class constr def defax ex ind inst meth prfax proj rec scheme thm".split())
+    "abbrev class constr def defax ex ind inst lib meth prf prfax proj rec scheme thm var".split())
+_GLOB_DECLARATION_KINDS = frozenset(
+    "abbrev class def defax ex ind inst prf rec scheme thm".split())
+_GLOB_REFERENCE_KINDS = _GLOB_KINDS - frozenset("lib mod not var".split())
 TRANSFER = "manual translation, paired by name in a porting table"
 # The list lean/Replay.lean enforces.
 APPROVED_AXIOMS = frozenset(("propext", "Classical.choice", "Quot.sound"))
+
+
+def _domain_limit(name):
+    if name.startswith("Core0.Exit."):
+        return (
+            "narrower domain: Rocq accepts @region True, but Lean's Type u argument "
+            "cannot be True; full equivalence is blocked until the Lean interface "
+            "represents this Rocq domain")
+    if name in ("Generate.words", "Generate.inWords"):
+        return (
+            "narrower domain: Rocq accepts @words True, but Lean's Type u argument "
+            "cannot be True; full equivalence is blocked until the Lean interface "
+            "represents this Rocq domain")
+    return None
 
 
 def _sha256(path):
@@ -217,6 +234,9 @@ class _Linker:
         name = pair["lean"]
         if name == "Core0.present":
             limits.append("Lean payloads range over Type u, not Prop, unlike the Rocq Type domain")
+        domain_limit = _domain_limit(name)
+        if domain_limit:
+            limits.append(domain_limit)
         if name.startswith("D028.DebitControls."):
             limits.append("the debit examples use mathematical naturals and explicit models")
         if name.startswith("D028.Lease.Driver"):
@@ -326,20 +346,30 @@ def add_imports(records, imports):
 
 
 def _glob_references(path, data, dirs):
-    """(byte offset, project name) pairs, only if the .glob matches ``data``."""
+    """Return declaration and reference records if the .glob matches ``data``."""
     lines = path.read_text().splitlines()
     if not lines or lines[0] != f"DIGEST {hashlib.md5(data).hexdigest()}":
         raise ValueError(f"stale Rocq glob: {path}")
-    found = []
+    found, current_module = [], None
     for line in lines:
+        if line.startswith("F"):
+            current_module = line[1:]
+            continue
+        declaration = re.fullmatch(r"(\w+) (\d+):(\d+) (\S+) (\S+)", line)
+        if declaration and current_module:
+            kind, offset, _, section, name = declaration.groups()
+            full = ".".join(p for p in (current_module, section, name) if p != "<>")
+            if _rocq_id(full, dirs):
+                found.append((int(offset), _rocq_id(full, dirs), full, kind, False))
         fields = line.split()
         if not line.startswith("R") or len(fields) != 5 or fields[4] not in _GLOB_KINDS:
             continue
         offset, module, section, name, _ = fields
         # Members of a mutual block refer to each other as "name:N".
+        kind = fields[4]
+        name = name.split(":")[0]
         full = ".".join(p for p in (module, section, name.split(":")[0]) if p != "<>")
-        if _rocq_id(full, dirs):
-            found.append((int(offset[1:].split(":")[0]), _rocq_id(full, dirs)))
+        found.append((int(offset[1:].split(":")[0]), _rocq_id(full, dirs), full, kind, True))
     return found
 
 
@@ -358,6 +388,13 @@ def add_rocq_references(root, globs, records, rows):
             found[rel] = _glob_references(path, (root / rel).read_bytes(), dirs)
     if records and not found:
         raise ValueError(f"no .glob for any paired source under {globs}")
+    for rel, references in found.items():
+        source = port.scrub(texts[rel], "rocq")[1]
+        if re.search(r"\bRequire\s+(?:Import\s+|Export\s+)?", source) and not any(
+                is_reference and kind in _GLOB_REFERENCE_KINDS
+                for _, _, _, kind, is_reference in references):
+            raise ValueError(
+                f"incomplete Rocq glob: {rel} has no meaningful reference records")
     for record in records:
         rel = record["source"]["source_path"]
         if rel not in found:
@@ -365,9 +402,15 @@ def add_rocq_references(root, globs, records, rows):
         row = by_name[record["rocq"]]
         first, last = (len(texts[rel][:row[k]].encode())
                        for k in ("start_offset", "end_offset"))
+        if not any(first <= at < last and project_name == record["rocq"]
+                   and kind in _GLOB_DECLARATION_KINDS and not is_reference
+                   for at, project_name, _, kind, is_reference in found[rel]):
+            raise ValueError(
+                f"incomplete Rocq glob: {rel} lacks declaration record {record['rocq']}")
         record["dependencies"]["rocq"].update(
-            references=sorted({n for at, n in found[rel]
-                               if first <= at < last and n != record["rocq"]}),
+            references=sorted({n for at, n, _, kind, is_reference in found[rel]
+                               if is_reference and kind != "var" and n is not None
+                               and first <= at < last and n != record["rocq"]}),
             reference_evidence="rocq .glob: names written in source; automation not covered")
 
 

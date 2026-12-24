@@ -181,6 +181,34 @@ source was hashed before generation was removed. Without reference evidence,
 a fresh checkout with those generated files absent remains inventoryable.
 Building is not an independent replay.
 
+The normal map-building mode is diagnostic: it preserves available evidence
+and marks references as `unknown` when either evidence source is absent. For
+final linked verification, `--verify-linked` requires both evidence inputs and
+requires non-unknown Rocq and Lean reference evidence for every declaration
+pair. A Rocq glob must retain meaningful declaration-reference records for
+each paired source module that imports dependencies, not only library-import
+rows, a matching digest, and declaration records. Each paired declaration must
+also retain its own declaration record. Local binders are not listed as
+declaration dependencies. This detects stripped module-level reference
+evidence, but cannot prove that each individual edge was retained when a glob
+has not been freshly generated.
+It fails if either side is incomplete; partial evidence remains useful in the
+ordinary diagnostic map and is not discarded. Sources with no imports and no
+reference records remain reference-free rather than receiving invented
+dependencies.
+
+Strict verification also reads the current Lean kernel terms again. It compares
+statement references, body references and transitive assumptions for each
+pair against the supplied bundle. A matching source hash alone cannot detect
+stripped references. Run this check with the pinned Lake on `PATH`.
+
+`Replay.lean` checks the unsafe compiler auxiliaries separately. Each needs an
+IR function body and an exact record in `lean/ReplayAxioms.jsonl`, including
+its declaring module, name, safety flag, universe parameters and structural
+type. Changes require review of the generated records. These auxiliaries are
+excluded from the safe proof replay. The allowed transitive assumptions for
+that replay remain `propext`, `Quot.sound` and `Classical.choice`.
+
 ## Commands
 
 Run from the repository root.
@@ -195,6 +223,8 @@ python3 -B formal/port_coverage.py --check
 python3 -B formal/port_coverage.py --output /tmp/coverage-map.json
 python3 -B formal/coverage_refs.py /tmp/lean-refs.json
 python3 -B formal/port_coverage.py --rocq-globs BUILT/formal \
+    --lean-refs /tmp/lean-refs.json --output /tmp/coverage-map.json
+python3 -B formal/port_coverage.py --verify-linked --rocq-globs BUILT/formal \
     --lean-refs /tmp/lean-refs.json --output /tmp/coverage-map.json
 python3 -B formal/port.py --since PREVIOUS_MAIN --through NEXT_MAIN
 python3 -B formal/port.py --require-all

@@ -5,6 +5,7 @@ The .glob and Lean reference files are written by hand in the formats the
 real tools emit. No prover runs here.
 """
 from contextlib import redirect_stderr
+from copy import deepcopy
 import hashlib
 import io
 from pathlib import Path
@@ -83,16 +84,23 @@ class Paired(unittest.TestCase):
         return {r["rocq"].split(".")[-1]: r
                 for r in self.build(**evidence)["correspondence"]}
 
-    def glob(self, digest=None):
-        at = ROCQ.index("pick = Leaf")
+    def glob(self, digest=None, source=ROCQ):
+        at = source.index("pick = Leaf")
         path = self.globs / "theories/Tree.glob"
         path.parent.mkdir(parents=True, exist_ok=True)
+        declarations = (
+            (source.index("Inductive tree"), "tree", "ind"),
+            (source.index("Definition pick"), "pick", "def"),
+            (source.index("Lemma picked"), "picked", "thm"),
+        )
         path.write_text(
-            f"DIGEST {digest or hashlib.md5(ROCQ.encode()).hexdigest()}\n"
+            f"DIGEST {digest or hashlib.md5(source.encode()).hexdigest()}\n"
             "FCore0.Tree\n"
-            f"R{at}:{at + 3} Core0.Tree <> pick def\n"
-            f"R{at + 7}:{at + 10} Core0.Tree <> Leaf constr\n"
-            f"R{at}:{at + 3} Corelib.Init.Logic <> eq ind\n")
+            + "".join(f"{kind} {offset}:{offset + len(name)} <> {name}\n"
+                     for offset, name, kind in declarations)
+            + f"R{at}:{at + 3} Core0.Tree <> pick def\n"
+            + f"R{at + 7}:{at + 10} Core0.Tree <> Leaf constr\n"
+            + f"R{at}:{at + 3} Corelib.Init.Logic <> eq ind\n")
         return self.globs
 
     def lean_refs(self, axioms=()):
@@ -393,6 +401,49 @@ class Paired(unittest.TestCase):
         self.assert_rejected("stale Rocq glob", rocq_globs=self.glob("0" * 32))
         self.assert_rejected("no .glob for any paired source",
                              rocq_globs=self.globs / "absent")
+    def test_truncated_glob_is_rejected(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        path.write_text("\n".join(line for line in path.read_text().splitlines()
+                                   if not line.endswith(" picked")) + "\n")
+        self.assert_rejected("incomplete Rocq glob:.*theories/Tree.picked", rocq_globs=globs)
+
+    def test_reference_free_source_needs_no_invented_edges(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        path.write_text("\n".join(line for line in path.read_text().splitlines()
+                                   if not line.startswith("R")) + "\n")
+        self.assertEqual(self.records(rocq_globs=globs)["picked"]["dependencies"]["rocq"][
+            "references"], [])
+
+    def test_local_binders_are_not_dependencies(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        path.write_text(path.read_text() +
+                        "R" + str(ROCQ.index("picked")) + ":" +
+                        str(ROCQ.index("picked") + 2) + " Core0.Tree <> local var\n")
+        picked = self.records(rocq_globs=globs)["picked"]["dependencies"]["rocq"]["references"]
+        self.assertNotIn("theories/Tree.local", picked)
+
+    def test_digest_only_glob_is_rejected(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        path.write_text(path.read_text().splitlines()[0] + "\n")
+        self.assert_rejected(
+            "incomplete Rocq glob:.*(?:lacks declaration record|no meaningful reference records)",
+            rocq_globs=globs)
+
+    def test_wrong_module_glob_declaration_is_rejected(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        path.write_text(path.read_text().replace(
+            "<> picked", "Other picked"))
+        self.assert_rejected("incomplete Rocq glob:.*theories/Tree.picked", rocq_globs=globs)
+
+    def test_complete_real_format_glob_recovers_after_rejection(self):
+        globs = self.glob()
+        self.assertEqual(self.records(rocq_globs=globs)["picked"]["dependencies"]["rocq"][
+            "reference_evidence"].split(":")[0], "rocq .glob")
 
     def test_lean_references(self):
         records = self.records(lean_refs=self.lean_refs())
@@ -400,6 +451,62 @@ class Paired(unittest.TestCase):
         self.assertEqual(lean["statement_references"], ["Tree.Tree", "Tree.pick"])
         self.assertEqual(lean["body_references"], ["Tree.helper"])
         self.assertEqual(lean["axioms"], [])
+
+    def test_import_only_glob_requires_references_and_recovers(self):
+        source = "Require Import Logic.\n" + ROCQ
+        self.tree.write("theories/Tree.v", source)
+        self.tree.write(TABLE, table(source))
+        globs = self.glob(source=source)
+        records = self.records(rocq_globs=globs)
+        self.assertEqual(records["picked"]["dependencies"]["rocq"]["reference_evidence"].split(":")[0],
+                         "rocq .glob")
+
+        path = globs / "theories/Tree.glob"
+        original = path.read_text()
+        path.write_text("\n".join(line for line in original.splitlines()
+                                   if not line.startswith("R")) + "\n")
+        self.assert_rejected("no meaningful reference records", rocq_globs=globs)
+
+        path.write_text(original)
+        self.assertEqual(self.records(rocq_globs=globs)["picked"]["dependencies"]["rocq"][
+            "reference_evidence"].split(":")[0], "rocq .glob")
+
+    def test_missing_glob_removal_and_recovery(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        original = path.read_text()
+        path.unlink()
+        self.assert_rejected(r"no \.glob for any paired source", rocq_globs=globs)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(original)
+        self.assertEqual(self.records(rocq_globs=globs)["picked"]["dependencies"]["rocq"][
+            "reference_evidence"].split(":")[0], "rocq .glob")
+
+    def test_linked_verification_requires_a_glob_for_every_pair(self):
+        with self.assertRaisesRegex(ValueError, r"no \.glob for any paired source"):
+            self.build(rocq_globs=self.globs, lean_refs=self.lean_refs(), require_linked=True)
+
+    def test_linked_verification_requires_lean_references_for_every_pair(self):
+        evidence = self.lean_refs()
+        evidence["constants"] = [c for c in evidence["constants"] if c["name"] != "Tree.picked"]
+        with self.assertRaisesRegex(ValueError, "Lean references lack target Tree.picked"):
+            self.build(rocq_globs=self.glob(), lean_refs=evidence, require_linked=True)
+
+    def test_linked_verification_succeeds_after_both_references_are_present(self):
+        with patch.object(port_coverage, "_verify_fresh_lean_references"):
+            coverage = self.build(rocq_globs=self.glob(), lean_refs=self.lean_refs(), require_linked=True)
+        self.assertEqual(coverage["summary"]["paired_declarations"], 3)
+        self.assertTrue(all(
+            pair["dependencies"][language]["reference_evidence"] != "unknown"
+            for pair in coverage["correspondence"]
+            for language in ("rocq", "lean")))
+
+    def test_diagnostic_mode_keeps_partial_evidence(self):
+        records = self.records(rocq_globs=self.glob())
+        self.assertEqual(records["picked"]["dependencies"]["rocq"]["reference_evidence"].split(":")[0],
+                         "rocq .glob")
+        self.assertIsNone(records["picked"]["dependencies"]["lean"]["statement_references"])
+        self.assertEqual(records["picked"]["dependencies"]["lean"]["reference_evidence"], "unknown")
 
     def test_missing_transitive_lean_dependency_hash(self):
         self.tree.edit("lean/Pilot/Tree.lean", "namespace Tree", "import Pilot.Origins\nnamespace Tree")
@@ -490,6 +597,76 @@ class RealTables(unittest.TestCase):
                 self.assertNotIn(pair["target"]["name"], owners)
             if pair["category"] == "translated-statement":
                 self.assertEqual(pair["status"], "paired-replay-listed", name)
+
+    def test_region_and_word_domain_limits_are_explicit(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        pairs = {pair["target"]["name"]: pair for pair in coverage["correspondence"]}
+        for name, marker in (
+                ("Core0.Exit.Region", "@region True"),
+                ("Generate.words", "@words True"),
+                ("Generate.inWords", "@words True")):
+            with self.subTest(name=name):
+                pair = pairs[name]
+                limit, = [text for text in pair["limitations"] if "narrower domain" in text]
+                self.assertIn(marker, limit)
+                self.assertIn("narrower domain", limit)
+                self.assertIn("cannot be True", limit)
+                self.assertIn("full equivalence is blocked", limit)
+        self.assertIsNone(coverage_links._domain_limit("Core0.Generate.bound"))
+    @unittest.skipUnless((port.FORMAL / "theories/Generate.glob").is_file(),
+                         "requires post-build Rocq .glob artifacts")
+    def test_real_globs_require_declaration_references_despite_library_imports(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        for module, target in (("Generate", "Core0.Generate.words"),
+                               ("Origins", "Core0.Origins.origin")):
+            with self.subTest(module=module), tempfile.TemporaryDirectory() as tmp:
+                globs = Path(tmp)
+                source = f"theories/{module}.v"
+                path = globs / f"theories/{module}.glob"
+                path.parent.mkdir(parents=True)
+                original = (port.FORMAL / f"theories/{module}.glob").read_text()
+                path.write_text(original)
+                records = deepcopy([pair for pair in coverage["correspondence"]
+                                    if pair["source"]["source_path"] == source])
+                rows = coverage["rows"]
+                coverage_links.add_rocq_references(port.FORMAL, globs, records, rows)
+                self.assertTrue(records)
+                declarations = [line for line in original.splitlines()
+                                if line.split()[:1] and line.split()[0] in
+                                coverage_links._GLOB_DECLARATION_KINDS
+                                and line.endswith(" " + target.rsplit(".", 1)[-1])]
+                self.assertEqual(len(declarations), 1)
+                stripped = "\n".join(line for line in original.splitlines()
+                                      if line != declarations[0]) + "\n"
+                path.write_text(stripped)
+                with self.assertRaisesRegex(
+                        ValueError, f"lacks declaration record theories/{module}.{target.rsplit('.', 1)[-1]}"):
+                    coverage_links.add_rocq_references(
+                        port.FORMAL, globs, deepcopy(records), rows)
+                path.write_text(original)
+                recovered = deepcopy(records)
+                coverage_links.add_rocq_references(port.FORMAL, globs, recovered, rows)
+                self.assertTrue(all(pair["dependencies"]["rocq"]["reference_evidence"] != "unknown"
+                                    for pair in recovered))
+
+    @unittest.skipUnless((port.FORMAL / "theories/Generate.glob").is_file(),
+                         "requires post-build Rocq .glob artifacts")
+    def test_real_glob_library_rows_do_not_satisfy_import_reference_check(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        source = "theories/Generate.v"
+        with tempfile.TemporaryDirectory() as tmp:
+            globs = Path(tmp)
+            path = globs / "theories/Generate.glob"
+            path.parent.mkdir(parents=True)
+            original = (port.FORMAL / "theories/Generate.glob").read_text()
+            path.write_text("\n".join(line for line in original.splitlines()
+                                      if line.startswith("DIGEST ") or line.startswith("F")
+                                      or (line.startswith("R") and line.endswith(" lib"))) + "\n")
+            records = deepcopy([pair for pair in coverage["correspondence"]
+                                if pair["source"]["source_path"] == source])
+            with self.assertRaisesRegex(ValueError, "no meaningful reference records"):
+                coverage_links.add_rocq_references(port.FORMAL, globs, records, coverage["rows"])
+
 
     def test_first_batch_covers_whole_claims(self):
         coverage = port_coverage.build_coverage(port.FORMAL)

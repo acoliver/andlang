@@ -19,6 +19,7 @@ The file list is tracked plus untracked files that the repository's
 .gitignore files do not ignore. User and clone exclude settings are not read.
 """
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -648,7 +649,27 @@ def _summary(coverage, manifests):
     }
 
 
-def build_coverage(root, rocq_globs=None, lean_refs=None):
+def _verify_fresh_lean_references(root, records, lean):
+    """Compare supplied Lean edges with an independent read of the current kernel terms."""
+    import coverage_refs
+
+    fresh = coverage_refs.generate(root)
+    expected = copy.deepcopy(records)
+    coverage_links.add_lean_references(root, fresh, expected, lean)
+    fields = ("statement_references", "body_references", "axioms")
+    by_name = {record["rocq"]: record for record in expected}
+    for record in records:
+        name = record["rocq"]
+        supplied = record["dependencies"]["lean"]
+        actual = by_name[name]["dependencies"]["lean"]
+        for field in fields:
+            if supplied[field] != actual[field]:
+                raise ValueError(
+                    f"Lean {field.replace('_', ' ')} differ from fresh extraction for {name}: "
+                    f"supplied {supplied[field]!r}, current {actual[field]!r}")
+
+
+def build_coverage(root, rocq_globs=None, lean_refs=None, require_linked=False):
     """Build the full map for a formal directory, or raise on an omission.
 
     ``rocq_globs`` is a directory of .glob files laid out like ``root``.
@@ -696,6 +717,17 @@ def build_coverage(root, rocq_globs=None, lean_refs=None):
         coverage_links.add_rocq_references(root, Path(rocq_globs), records, rows)
     if lean_refs is not None:
         coverage_links.add_lean_references(root, lean_refs, records, lean)
+    if require_linked:
+        if rocq_globs is None or lean_refs is None:
+            raise ValueError("linked verification requires both --rocq-globs and --lean-refs")
+        for record in records:
+            source = record["source"]["source_path"]
+            if record["dependencies"]["rocq"]["reference_evidence"] == "unknown":
+                raise ValueError(
+                    f"missing Rocq glob references for paired declaration {record['rocq']} ({source})")
+            if record["dependencies"]["lean"]["reference_evidence"] == "unknown":
+                raise ValueError(f"missing Lean references for paired declaration {record['rocq']}")
+        _verify_fresh_lean_references(root, records, lean)
     coverage_links.add_known_limits(records)
     coverage["summary"] = _summary(coverage, manifests)
     return coverage
@@ -811,9 +843,13 @@ def main(argv=None):
                         help="add Rocq references from .glob files under DIR")
     parser.add_argument("--lean-refs", type=Path, metavar="FILE",
                         help="add Lean references written by coverage_refs.py")
+    parser.add_argument("--verify-linked", action="store_true",
+                        help="require Rocq glob and Lean references for every paired declaration")
     args = parser.parse_args(argv)
-    if (args.check or args.write_baseline) and (args.rocq_globs or args.lean_refs):
+    if (args.check or args.write_baseline) and (args.rocq_globs or args.lean_refs or args.verify_linked):
         parser.error("reference evidence applies only to the printed map")
+    if args.verify_linked and (args.rocq_globs is None or args.lean_refs is None):
+        parser.error("--verify-linked requires both --rocq-globs and --lean-refs")
     if args.output and args.output.resolve().is_relative_to(args.root.resolve()):
         raise SystemExit("--output must be outside the inventoried tree")
     try:
@@ -824,7 +860,7 @@ def main(argv=None):
             print("coverage baseline matches")
         else:
             refs = json.loads(args.lean_refs.read_text()) if args.lean_refs else None
-            coverage = build_coverage(args.root, args.rocq_globs, refs)
+            coverage = build_coverage(args.root, args.rocq_globs, refs, args.verify_linked)
             text = json.dumps(coverage, indent=1, sort_keys=True) + "\n"
             if args.output:
                 args.output.write_text(text)

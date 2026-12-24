@@ -14,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import port
 import port_coverage
+import coverage_refs
 from test_port import commit, git
 
 
@@ -313,6 +314,50 @@ class Synthetic:
         text = (self.root / name).read_text()
         assert old in text, old
         self.write(name, text.replace(old, new, 1))
+
+
+class FreshLeanEvidence(unittest.TestCase):
+    def setUp(self):
+        self.record = {
+            "rocq": "theories/A.target",
+            "dependencies": {"lean": {
+                "statement_references": ["A.statement"],
+                "body_references": ["A.helper"],
+                "axioms": ["propext"],
+            }},
+        }
+        self.fresh = {
+            "theories/A.target": {
+                "statement_references": ["A.statement"],
+                "body_references": ["A.helper"],
+                "axioms": ["propext"],
+            }
+        }
+
+    def verify(self):
+        def apply_fresh(_root, evidence, records, _lean):
+            for record in records:
+                record["dependencies"]["lean"].update(
+                    evidence[record["rocq"]], reference_evidence="fresh")
+
+        with patch.object(coverage_refs, "generate", return_value=self.fresh):
+            with patch.object(port_coverage.coverage_links, "add_lean_references",
+                              side_effect=apply_fresh):
+                port_coverage._verify_fresh_lean_references(Path("."), [self.record], [])
+
+    def test_stripped_dependency_is_rejected_and_recovers(self):
+        self.record["dependencies"]["lean"]["body_references"] = []
+        with self.assertRaisesRegex(ValueError, "body references differ from fresh extraction"):
+            self.verify()
+        self.record["dependencies"]["lean"]["body_references"] = ["A.helper"]
+        self.verify()
+
+    def test_stripped_axiom_is_rejected_and_recovers(self):
+        self.record["dependencies"]["lean"]["axioms"] = []
+        with self.assertRaisesRegex(ValueError, "axioms differ from fresh extraction"):
+            self.verify()
+        self.record["dependencies"]["lean"]["axioms"] = ["propext"]
+        self.verify()
 
 
 class Imports(unittest.TestCase):

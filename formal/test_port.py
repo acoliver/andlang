@@ -4,6 +4,7 @@ from io import StringIO
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -272,37 +273,49 @@ class Inventory(unittest.TestCase):
         self.assertEqual(status["origin_safety"],
                          ("mapped-audit", ["Origins.originSafety"]))
 
+    def test_require_all_reports_actual_source_gaps(self):
+        result = subprocess.run(
+            [sys.executable, str(Path(port.__file__).resolve()), "--require-all"],
+            cwd=Path(port.__file__).resolve().parent.parent,
+            capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pending", result.stdout)
+        self.assertIn("unmapped", result.stdout)
+        self.assertNotIn("unused mapping", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_ghost_mapping(self):
         with patch.dict(port.MAP, {"nobody_audits_this": "Core0.core0_safety"}):
             with self.assertRaisesRegex(ValueError, "unused mapping"):
                 self.scan()
 
 
-    def test_partial_case_groups_map_only_exact_replay_roots(self):
-        cases = {
-            "theories/LastCasesAssumptions.v": {
-                "Live.erased_last": ["Live.erasedLast"],
-                "Live.mask_exact": ["Live.maskExact"],
-            },
-            "theories/DropCasesAssumptions.v": {
-                "Effects.clear_sound": ["Core0.Effects.clearSound"],
-            },
-        }
+    def test_case_groups_map_exact_replay_roots_and_single_leaf_removal_is_pending(self):
         pending = self.scan()
-        for source, expected in cases.items():
-            records = {r["member"]: r for r in self.records(source)}
-            self.assertTrue(set(expected) <= set(records))
-            self.assertTrue(all(
-                records[member]["status"] == "mapped-audit"
-                and records[member]["lean_targets"] == targets
-                for member, targets in expected.items()))
-            unmapped = set(records) - set(expected)
-            self.assertGreater(len(unmapped), 0)
-            self.assertTrue(all(
-                records[member]["status"] == "unmapped"
-                and records[member]["lean_targets"] == []
-                for member in unmapped))
-            self.assertIn((source, "audited"), pending)
+        for module, count in [("LastCases", 15), ("DropCases", 12)]:
+            source = f"theories/{module}Assumptions.v"
+            records = self.records(source)
+            self.assertEqual(len(records), count)
+            self.assertNotIn((source, "audited"), pending)
+            for record in records:
+                owner, _, name = record["member"].rpartition(".")
+                namespace = "Live" if owner == "Live" else f"Core0.{owner or module}"
+                first, *rest = name.split("_")
+                target = first + "".join(word.capitalize() for word in rest)
+                self.assertEqual(record["status"], "mapped-audit")
+                self.assertEqual(record["lean_targets"], [f"{namespace}.{target}"])
+
+        groups = {name: dict(group) for name, group in port.GROUPS.items()}
+        drop = "theories/DropCasesAssumptions.v"
+        groups[drop] = {kind: dict(members) for kind, members in groups[drop].items()}
+        groups[drop]["audited"]["Lifetime.plan_exact"] = None
+        with patch.dict(port.__dict__, {"GROUPS": groups}):
+            pending = self.scan()
+            self.assertIn((drop, "audited"), pending)
+            record = next(r for r in self.records(drop)
+                          if r["member"] == "Lifetime.plan_exact")
+            self.assertEqual(record["status"], "unmapped")
+            self.assertEqual(record["lean_targets"], [])
 
 
 class Since(unittest.TestCase):

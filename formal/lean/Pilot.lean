@@ -14,6 +14,7 @@ import Pilot.Join
 import Pilot.Equations
 import Pilot.Destruction
 import Pilot.Captures
+import Pilot.BackfillCapturesStatements
 import Pilot.Witness
 
 import Pilot.CleanupRuns
@@ -38,6 +39,8 @@ import Pilot.BackfillIndexStatements
 import Pilot.BackfillLive
 import Pilot.OriginOrder
 import Pilot.OriginOrderStatements
+import Pilot.GenerateStatements
+import Pilot.CanonicalStatements
 import Pilot.BackfillOriginsStatements
 import Pilot.BackfillStatements
 import Pilot.BackfillUniverses
@@ -50,9 +53,23 @@ import Pilot.BackfillPanicsStatements
 import Pilot.BackfillEffects
 import Pilot.BackfillEffectsProofs
 import Pilot.BackfillEffectsStatements
+import Pilot.BackfillLastCasesStatements
+import Pilot.BackfillSelectionStatements
+import Pilot.BackfillLifetimeStatements
+import Pilot.BackfillDropCasesStatements
+import Pilot.BackfillCallGraphStatements
 import Pilot.BackfillByteIs
 import Pilot.BackfillFragment
 import Pilot.BackfillSameBytes
 import Pilot.BackfillBytesAt
 import Pilot.BackfillObserved
 import Pilot.BackfillReport
+import Pilot.BackfillDeferredStatements
+import Pilot.BackfillDestructionStatements
+import Pilot.BackfillExitStatements
+import Pilot.BackfillCallCasesStatements
+import Pilot.BackfillCleanupRunsStatements
+import Pilot.BackfillModules
+import Pilot.BackfillModulesStatements
+import Pilot.BackfillLoops
+import Pilot.BackfillLoopsStatements

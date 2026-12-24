@@ -3,10 +3,69 @@ import Lean.Replay
 open Lean
 open Lean.Elab.Command
 
-def isCompilerAuxiliary (name : Name) : Bool :=
-  let text := name.toString
-  name.isInternal &&
-    ((text.splitOn "._elambda_").length > 1 || (text.splitOn "._spec_").length > 1)
+-- Lean 4.10.0 emits unsafe axioms for some compiler functions. IR identifies
+-- a body, but erases its Lean type. Pin the complete records too. Neither
+-- pretty printing nor Expr's BEq preserves all binder information.
+namespace LocalAxioms
+
+private def nameParts : Name → Array Json
+  | .anonymous => #[]
+  | .str p s => (nameParts p).push s
+  | .num p i => (nameParts p).push i
+
+private def encodeName (n : Name) : Json := .arr (nameParts n)
+
+private def encodeLevel : Level → Option Json
+  | .zero => some "zero"
+  | .succ u => do return .arr #["succ", ← encodeLevel u]
+  | .max u v => do return .arr #["max", ← encodeLevel u, ← encodeLevel v]
+  | .imax u v => do return .arr #["imax", ← encodeLevel u, ← encodeLevel v]
+  | .param n => some (.arr #["param", encodeName n])
+  | .mvar _ => none
+
+-- Only encode forms present in the reviewed types. Reject new forms rather
+-- than stripping metadata, binder annotations or other fields.
+private def encodeType : Expr → Option Json
+  | .const n us => do return .arr #["const", encodeName n, toJson (← us.mapM encodeLevel)]
+  | .bvar i => some (.arr #["bvar", i])
+  | .sort u => do return .arr #["sort", ← encodeLevel u]
+  | .app f x => do return .arr #["app", ← encodeType f, ← encodeType x]
+  | .forallE n t b .default => do return .arr #["forall", encodeName n, ← encodeType t, ← encodeType b]
+  | .lam n t b .default => do return .arr #["lam", encodeName n, ← encodeType t, ← encodeType b]
+  | .letE n t v b nd => do return .arr #["let", encodeName n, ← encodeType t, ← encodeType v, ← encodeType b, nd]
+  | .lit (.natVal i) => some (.arr #["nat", i])
+  | .proj n i e => do return .arr #["proj", encodeName n, i, ← encodeType e]
+  | _ => none
+
+-- One sorted JSON line per axiom: declaring module, name, safety flag,
+-- universe parameters and structural type. Compare both ways, including count.
+def inventory (env base : Environment) : IO (Array String) := do
+  let mut records := #[]
+  for (n, ci) in env.constants.toList do
+    if base.contains n then continue
+    let .axiomInfo ax := ci | continue
+    let err := IO.userError s!"local axiom inventory differs: unverified axiom {n}"
+    unless ax.isUnsafe do throw err
+    let some idx := env.getModuleIdxFor? n | throw err
+    let some owner := env.header.moduleNames[idx.toNat]? | throw err
+    let some (.fdecl ..) := IR.findEnvDecl env n | throw err
+    let some ty := encodeType ax.type | throw err
+    let row := Json.arr #[encodeName owner, encodeName n, ax.isUnsafe,
+      toJson (ax.levelParams.map encodeName), ty]
+    records := records.push row.compress
+  return records.qsort (· < ·)
+
+def check (env base : Environment) : IO Unit := do
+  let actual ← inventory env base
+  let manifest ← IO.FS.readFile "ReplayAxioms.jsonl"
+  let expected := (manifest.splitOn "\n").toArray
+  -- Keep the final empty line so truncation or trailing data also fails.
+  let rows := actual.push ""
+  for i in [:max rows.size expected.size] do
+    unless rows[i]? == expected[i]? do
+      throw (IO.userError s!"local axiom inventory differs at record {i+1} of ReplayAxioms.jsonl")
+
+end LocalAxioms
 
 -- No pilot module is imported into this checker at elaboration time.
 def main : IO Unit := do
@@ -18,9 +77,6 @@ def main : IO Unit := do
   let mut assumptions : CollectAxioms.State := {}
   for (n,ci) in candidate.constants.toList do
     if base.contains n then continue
-    if let .axiomInfo _ := ci then
-      unless ci.isUnsafe && isCompilerAuxiliary n do
-        throw (IO.userError s!"local axiom {n}")
     assumptions := ((CollectAxioms.collect n).run candidate).run assumptions |>.2
     if assumptions.axioms.contains `sorryAx then
       throw (IO.userError s!"unexpected assumption sorryAx (reachable from {n})")
@@ -29,6 +85,7 @@ def main : IO Unit := do
     if let .thmInfo _ := ci then goals := goals.push n
   let eqs := goals.filter fun n => n.toString.startsWith "Machine.test_"
   if eqs.size != 365 then throw (IO.userError s!"changed equation count {eqs.size}")
+  LocalAxioms.check candidate base
   let checked ← Lean.Environment.replay delta base
   let mut state : CollectAxioms.State := {}
   for n in delta.toList.map Prod.fst do
@@ -56,9 +113,34 @@ def main : IO Unit := do
       `Machine.test_CleanupRuns_read_first_0, `Machine.test_CleanupRuns_write_first_0,
       `Machine.test_CleanupRuns_Loop_printed_0, `CleanupRuns.printed, `CleanupRuns.entered, `CleanupRuns.rejected,
       `Machine.test_GraphApply_Controls_callback_accepted_0, `Machine.test_GraphApply_Controls_callback_runs_0,
+      `Core0.Exit.splitExact, `Core0.Exit.partition, `Core0.Exit.drainedOnce,
+      `Core0.Exit.liveAppend, `Core0.Exit.retains, `Core0.Exit.routing, `Core0.Exit.annotated,
+      `Core0.Exit.Examples.returned, `Core0.Exit.Examples.broken, `Core0.Exit.Examples.continued,
+      `Core0.Exit.Examples.normal, `Core0.Exit.Examples.stray, `Core0.Exit.fallIteration,
+      `Core0.Deferred.lifo, `Core0.Deferred.actionSound, `Core0.Deferred.executeSound,
+      `Core0.Deferred.Examples.reverseOnBreak, `Core0.Deferred.Examples.currentStore,
+      `Core0.Deferred.Examples.protectsReturn, `Core0.Deferred.Examples.noDerivation,
+      `Core0.Deferred.Examples.checkedWrite, `Core0.Deferred.Examples.readBeforeMove,
+      `Core0.Deferred.Examples.moveBeforeRead, `Core0.Deferred.Examples.ownLoan,
+      `Core0.Deferred.Examples.outerLoan, `Core0.Deferred.Examples.noLoan,
+      `Core0.Destruction.tickExact, `Core0.Destruction.runExact, `Core0.Destruction.buildOrder,
+      `Core0.Destruction.scopeOrder, `Core0.Destruction.assignOrder,
+      `Core0.Destruction.afterDefers, `Core0.Destruction.fullTrace,
+      `Core0.Destruction.Examples.reverseBindingsForwardFields,
+      `Core0.Destruction.Examples.movedByRhs, `Core0.Destruction.Examples.overwrite,
+      `Core0.Destruction.Examples.incompleteReceiver, `Core0.Destruction.Examples.failedRhs,
+      `Core0.Destruction.Examples.deferredMove, `Core0.Destruction.Examples.noDeferredMove,
       `Core0.Exit.exitSafety, `Core0.Exit.exitsExact, `Core0.Exit.noIteration,
       `Core0.Exit.routeExact, `Core0.Deferred.deferSafety, `Core0.Destruction.destructionOrder,
-      `Core0.Destruction.legalTrace, `Core0.Captures.captureSafety, `Core0.Captures.footprint,
+      `Core0.Destruction.legalTrace,
+      `Core0.Captures.wrapTyped, `Core0.Captures.lowerTyped, `Core0.Captures.noEscape,
+      `Core0.Captures.captureSafety, `Core0.Captures.footprint,
+      `Core0.Captures.Examples.writer, `Core0.Captures.Examples.repeatedCall,
+      `Core0.Captures.Examples.sharedCannotWrite, `Core0.Captures.Examples.callerCannotWrite,
+      `Core0.Captures.Examples.cannotCaptureAmbientByNumber,
+      `Core0.Captures.Examples.cannotSave, `Core0.Captures.Examples.releasedAfterLastCall,
+      `Core0.Captures.Examples.unusedIllTyped, `Core0.Captures.Examples.namesAmbient,
+      `Core0.Captures.Examples.ambientWouldType,
       `Origins.originSafety, `Origins.invalidationExact, `Origins.exactCheck,
       `Origins.witnessSafety, `Origins.validateExact, `Origins.validatedSafety,
       `Origins.inserted, `Origins.Historical.lookupInsert, `Origins.absent, `Origins.lookupForget,
@@ -277,6 +359,21 @@ def main : IO Unit := do
       `Core2.IndexSoundness.checkedRun, `Core2.IndexSoundness.storeFrame,
       `Core2.IndexSoundness.indexGuarantees,
       `Live.clearShared, `Live.maskExact, `Live.projection, `Live.erasedLast,
+      `Generate.nextExact, `Generate.fresh, `Generate.saturated, `Generate.forward,
+      `Generate.least, `Generate.generated, `Generate.rejection, `Generate.forgotten,
+      `Generate.distinctForget, `Generate.boundedForget, `Generate.boundedBind,
+      `Generate.lookupMember, `Generate.boundedTransfer, `Generate.inWords,
+      `Generate.within, `Generate.stays, `Generate.enough, `Generate.terminates,
+      `Generate.complete,
+      `Generate.Tests.discoversJoinAndLoop, `Generate.Tests.budgetIsUnknown,
+      `Generate.Tests.closedSelfLoop, `Generate.Tests.unreachableUnknown,
+      `Generate.Tests.reachableUnknown, `Generate.Tests.missingNode,
+      `Generate.Tests.failedExit, `Generate.Tests.oneBadArm, `Generate.Tests.noInvariant,
+      `Canonical.lookupOfMember, `Canonical.lookupPerm,
+      `Canonical.forgetPerm, `Canonical.bindPerm, `Canonical.allPerm, `Canonical.transferPerm,
+      `Canonical.insertOrdered, `Canonical.forgetOrdered, `Canonical.transferOrdered,
+      `Canonical.canonical, `Canonical.sharedRows, `Canonical.generatedOrdered,
+      `Canonical.duplicateNamesAreObservable,
       `OriginOrder.forgetBelow, `OriginOrder.insertBelow, `OriginOrder.bindBelow,
       `OriginOrder.lookupBelow, `OriginOrder.writeBelow, `OriginOrder.Cases.scalarIntoLoan,
       `OriginOrder.Cases.reverseFails, `OriginOrder.Cases.protectsRoot,
@@ -305,7 +402,56 @@ def main : IO Unit := do
       `Core0.Panics.panicExact,
       `Core0.Effects.clearSound, `Core0.Effects.prefixMatch, `Core0.Effects.effectSound,
       `Core0.Effects.progressPreservation, `Core0.Effects.allPrefixes, `Core0.Effects.widen,
-      `Core0.Effects.finiteClosed, `Core0.Effects.reachableSafe, `Core0.Effects.abortSource] do
+      `Core0.Effects.finiteClosed, `Core0.Effects.reachableSafe, `Core0.Effects.abortSource,
+      `Core0.LastCases.lastUseChecks, `Core0.LastCases.cleanupChangesSlot,
+      `Core0.LastCases.forgedLast, `Core0.LastCases.stillLive,
+      `Core0.LastCases.reassignmentBad, `Core0.LastCases.overwrittenSlot,
+      `Core0.LastCases.oneArmBad, `Core0.LastCases.savedFallBad,
+      `Core0.LastCases.savedBreakBad, `Core0.LastCases.cannotDelegateWriter,
+      `Core0.LastCases.pairBad, `Core0.LastCases.discriminant,
+      `Core0.LastCases.indexedSibling, `Core0.LastCases.fieldSibling,
+      `Core0.LastCases.pendingWrite, `Core0.LastCases.writeProjects,
+      `Core0.LastCases.moveProjects, `Core0.LastCases.readProjects,
+      `Core0.LastCases.ownedExitChecks,
+      `Core0.Selection.elementInt, `Core0.Selection.selectionFor, `Core0.Selection.selectionExact,
+      `Core0.Selection.firstChecks, `Core0.Selection.indexedBad, `Core0.Selection.selectsSecond,
+      `Core0.Selection.atLength, `Core0.Selection.malformedSigned, `Core0.Selection.convertedMax,
+      `Core0.Usize.boundsIff,
+      `Core0.Lifetime.planExact, `Core0.Lifetime.drainExact, `Core0.Lifetime.orderedStep,
+      `Core0.Lifetime.progressPreservation, `Core0.Lifetime.allPrefixes,
+      `Core0.Lifetime.plainTree, `Core0.Lifetime.plainSlots,
+      `Core0.Lifetime.plainLift, `Core0.Lifetime.finiteClosed,
+      `Core0.DropCases.blockOrder, `Core0.DropCases.blockChecks, `Core0.DropCases.blockSafe,
+      `Core0.DropCases.afterRhs, `Core0.DropCases.replacementOrder,
+      `Core0.DropCases.failedHookNoInstall, `Core0.DropCases.skipMoved,
+      `Core0.DropCases.hookedPartialForbidden, `Core0.DropCases.popAfterDefer,
+      `Core0.DropCases.calleeAbortSkipsBoth,
+      `Core0.CallGraph.graphSafety, `Core0.CallGraph.boundbExact, `Core0.CallGraph.usesOfExact,
+      `Core0.CallCases.noInputs, `Core0.CallCases.finiteEntry,
+      `Core0.CallCases.nestedChecks, `Core0.CallCases.calleeFirst,
+      `Core0.CallCases.noUnwinding, `Core0.CallCases.viewInputs,
+      `Core0.CallCases.returnedViewChecks, `Core0.CallCases.viewAfterCleanup,
+      `Core0.CallCases.savedOriginProtected, `Core0.CallCases.matchesInitial,
+      `Core0.CallCases.noCertificate, `Core0.CallCases.cannotWriteReturnedOrigin,
+      `Core0.CallCases.nestedRead, `Core0.CallCases.nestedWriter,
+      `Core0.CallCases.receiverInputs, `Core0.CallCases.readerInputs,
+      `Core0.CallCases.nestedReadChecks, `Core0.CallCases.loopTrace,
+      `Core0.Modular.changePost, `Core0.Modular.linkClosed, `Core0.Modular.link,
+      `Core0.Modular.grow, `Core0.Modular.segments,
+      `Core0.Modules.inputs, `Core0.Modules.entryShape, `Core0.Modules.prefixFacts,
+      `Core0.Modules.intForm, `Core0.Modules.slotOk, `Core0.Modules.oneBody,
+      `Core0.Modules.twoSitesAndRecursion, `Core0.Modules.recursiveReturns,
+      `Core0.Modules.pick, `Core0.Modules.viewBody, `Core0.Modules.onlyPath, `Core0.Modules.linkView,
+      `Core0.Loops.inductionAtCut, `Core0.Loops.body, `Core0.Loops.loopCertificate,
+      `Core0.Loops.receivesAtLoopExit, `Core0.Loops.terminatingTrace,
+      `Core0.CleanupRuns.wrongExcludesCertificate,
+      `Core0.CleanupRuns.readFirst, `Core0.CleanupRuns.writeFirst,
+      `Core0.CleanupRuns.writeFirstUncertified,
+      `Core0.CleanupRuns.Loop.printed, `Core0.CleanupRuns.Loop.entered,
+      `Core0.CleanupRuns.Loop.enteredUncertified, `Core0.CleanupRuns.Loop.rejected,
+      `Core0.CleanupRuns.Encode.readInteger, `Core0.CleanupRuns.Encode.readGraph,
+      `Core0.CleanupRuns.Encode.writeGraph, `Core0.CleanupRuns.Encode.printedGraph,
+      `Core0.CleanupRuns.Encode.patchedGraph, `Core0.OgClosureLoopBad.validatorInputs] do
     unless goals.contains root do throw (IO.userError s!"missing {root}")
   IO.println s!"Kernel replay over Std: {delta.size} declarations, {goals.size} theorem constants (including generated lemmas)"
   IO.println s!"Transitive assumptions: {state.axioms}"

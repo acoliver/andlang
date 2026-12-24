@@ -867,7 +867,9 @@
     [
      "theories/CallGraph.graph_safety"
     ],
-    []
+    [
+     "Core0.CallGraph.graphSafety"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited Effects.abort_source": [
@@ -905,7 +907,9 @@
     [
      "theories/CallCases.cannot_write_returned_origin"
     ],
-    []
+    [
+     "Core0.CallCases.cannotWriteReturnedOrigin"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited nested_checks": [
@@ -913,7 +917,9 @@
     [
      "theories/CallCases.nested_checks"
     ],
-    []
+    [
+     "Core0.CallCases.nestedChecks"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited nested_read_checks": [
@@ -921,7 +927,9 @@
     [
      "theories/CallCases.nested_read_checks"
     ],
-    []
+    [
+     "Core0.CallCases.nestedReadChecks"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited nested_writer": [
@@ -929,7 +937,9 @@
     [
      "theories/CallCases.nested_writer"
     ],
-    []
+    [
+     "Core0.CallCases.nestedWriter"
+    ]
    ]
   ],
   "theories/CallCasesAssumptions.v audited returned_view_checks": [
@@ -937,7 +947,9 @@
     [
      "theories/CallCases.returned_view_checks"
     ],
-    []
+    [
+     "Core0.CallCases.returnedViewChecks"
+    ]
    ]
   ],
   "theories/CallEntryAssumptions.v audited Cases.exact_index": [
@@ -1457,7 +1469,9 @@
     [
      "theories/Canonical.canonical"
     ],
-    []
+    [
+     "Canonical.canonical"
+    ]
    ]
   ],
   "theories/CanonicalAssumptions.v audited generated_ordered": [
@@ -1465,7 +1479,9 @@
     [
      "theories/Canonical.generated_ordered"
     ],
-    []
+    [
+     "Canonical.generatedOrdered"
+    ]
    ]
   ],
   "theories/CanonicalAssumptions.v audited transfer_ordered": [
@@ -1473,7 +1489,9 @@
     [
      "theories/Canonical.transfer_ordered"
     ],
-    []
+    [
+     "Canonical.transferOrdered"
+    ]
    ]
   ],
   "theories/CanonicalAssumptions.v audited transfer_perm": [
@@ -1481,7 +1499,9 @@
     [
      "theories/Canonical.transfer_perm"
     ],
-    []
+    [
+     "Canonical.transferPerm"
+    ]
    ]
   ],
   "theories/CaptureGrantsAssumptions.v audited Controls.first_exclusive": [
@@ -2173,7 +2193,9 @@
     [
      "theories/CleanupRuns.Loop.entered"
     ],
-    []
+    [
+     "Core0.CleanupRuns.Loop.entered"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited Loop.entered_uncertified": [
@@ -2181,7 +2203,9 @@
     [
      "theories/CleanupRuns.Loop.entered_uncertified"
     ],
-    []
+    [
+     "Core0.CleanupRuns.Loop.enteredUncertified"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited Loop.printed": [
@@ -2189,7 +2213,9 @@
     [
      "theories/CleanupRuns.Loop.printed"
     ],
-    []
+    [
+     "Core0.CleanupRuns.Loop.printed"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited Loop.rejected": [
@@ -2197,7 +2223,9 @@
     [
      "theories/CleanupRuns.Loop.rejected"
     ],
-    []
+    [
+     "Core0.CleanupRuns.Loop.rejected"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited read_first": [
@@ -2205,7 +2233,9 @@
     [
      "theories/CleanupRuns.read_first"
     ],
-    []
+    [
+     "Core0.CleanupRuns.readFirst"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited write_first": [
@@ -2213,7 +2243,9 @@
     [
      "theories/CleanupRuns.write_first"
     ],
-    []
+    [
+     "Core0.CleanupRuns.writeFirst"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited write_first_uncertified": [
@@ -2221,7 +2253,9 @@
     [
      "theories/CleanupRuns.write_first_uncertified"
     ],
-    []
+    [
+     "Core0.CleanupRuns.writeFirstUncertified"
+    ]
    ]
   ],
   "theories/CleanupRunsAssumptions.v audited wrong_excludes_certificate": [
@@ -2229,7 +2263,9 @@
     [
      "theories/CleanupRuns.wrong_excludes_certificate"
     ],
-    []
+    [
+     "Core0.CleanupRuns.wrongExcludesCertificate"
+    ]
    ]
   ],
   "theories/ClosureCasesAssumptions.v audited ambient_fallthrough": [
@@ -2681,7 +2717,9 @@
     [
      "theories/Lifetime.all_prefixes"
     ],
-    []
+    [
+     "Core0.Lifetime.allPrefixes"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited Lifetime.drain_exact": [
@@ -2689,7 +2727,9 @@
     [
      "theories/Lifetime.drain_exact"
     ],
-    []
+    [
+     "Core0.Lifetime.drainExact"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited Lifetime.finite_closed": [
@@ -2697,7 +2737,9 @@
     [
      "theories/Lifetime.finite_closed"
     ],
-    []
+    [
+     "Core0.Lifetime.finiteClosed"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited Lifetime.ordered_step": [
@@ -2705,7 +2747,9 @@
     [
      "theories/Lifetime.ordered_step"
     ],
-    []
+    [
+     "Core0.Lifetime.orderedStep"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited Lifetime.plain_lift": [
@@ -2713,7 +2757,9 @@
     [
      "theories/Lifetime.plain_lift"
     ],
-    []
+    [
+     "Core0.Lifetime.plainLift"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited Lifetime.plan_exact": [
@@ -2721,7 +2767,9 @@
     [
      "theories/Lifetime.plan_exact"
     ],
-    []
+    [
+     "Core0.Lifetime.planExact"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited block_safe": [
@@ -2729,7 +2777,9 @@
     [
      "theories/DropCases.block_safe"
     ],
-    []
+    [
+     "Core0.DropCases.blockSafe"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited failed_hook_no_install": [
@@ -2737,7 +2787,9 @@
     [
      "theories/DropCases.failed_hook_no_install"
     ],
-    []
+    [
+     "Core0.DropCases.failedHookNoInstall"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited pop_after_defer": [
@@ -2745,7 +2797,9 @@
     [
      "theories/DropCases.pop_after_defer"
     ],
-    []
+    [
+     "Core0.DropCases.popAfterDefer"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited replacement_order": [
@@ -2753,7 +2807,9 @@
     [
      "theories/DropCases.replacement_order"
     ],
-    []
+    [
+     "Core0.DropCases.replacementOrder"
+    ]
    ]
   ],
   "theories/DropCasesAssumptions.v audited skip_moved": [
@@ -2761,7 +2817,9 @@
     [
      "theories/DropCases.skip_moved"
     ],
-    []
+    [
+     "Core0.DropCases.skipMoved"
+    ]
    ]
   ],
   "theories/ExclusiveLastAssumptions.v audited competing": [
@@ -3073,7 +3131,9 @@
     [
      "theories/Generate.complete"
     ],
-    []
+    [
+     "Generate.complete"
+    ]
    ]
   ],
   "theories/GenerateAssumptions.v audited generated": [
@@ -3081,7 +3141,9 @@
     [
      "theories/Generate.generated"
     ],
-    []
+    [
+     "Generate.generated"
+    ]
    ]
   ],
   "theories/GenerateAssumptions.v audited rejection": [
@@ -3089,7 +3151,9 @@
     [
      "theories/Generate.rejection"
     ],
-    []
+    [
+     "Generate.rejection"
+    ]
    ]
   ],
   "theories/GenerateAssumptions.v audited terminates": [
@@ -3097,7 +3161,9 @@
     [
      "theories/Generate.terminates"
     ],
-    []
+    [
+     "Generate.terminates"
+    ]
    ]
   ],
   "theories/GraphApplyAssumptions.v audited Controls.callback_accepted": [
@@ -5316,7 +5382,9 @@
     [
      "theories/LastCases.cannot_delegate_writer"
     ],
-    []
+    [
+     "Core0.LastCases.cannotDelegateWriter"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited discriminant": [
@@ -5324,7 +5392,9 @@
     [
      "theories/LastCases.discriminant"
     ],
-    []
+    [
+     "Core0.LastCases.discriminant"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited forged_last": [
@@ -5332,7 +5402,9 @@
     [
      "theories/LastCases.forged_last"
     ],
-    []
+    [
+     "Core0.LastCases.forgedLast"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited indexed_sibling": [
@@ -5340,7 +5412,9 @@
     [
      "theories/LastCases.indexed_sibling"
     ],
-    []
+    [
+     "Core0.LastCases.indexedSibling"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited last_use_checks": [
@@ -5348,7 +5422,9 @@
     [
      "theories/LastCases.last_use_checks"
     ],
-    []
+    [
+     "Core0.LastCases.lastUseChecks"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited move_projects": [
@@ -5356,7 +5432,9 @@
     [
      "theories/LastCases.move_projects"
     ],
-    []
+    [
+     "Core0.LastCases.moveProjects"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited one_arm_bad": [
@@ -5364,7 +5442,9 @@
     [
      "theories/LastCases.one_arm_bad"
     ],
-    []
+    [
+     "Core0.LastCases.oneArmBad"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited owned_exit_checks": [
@@ -5372,7 +5452,9 @@
     [
      "theories/LastCases.owned_exit_checks"
     ],
-    []
+    [
+     "Core0.LastCases.ownedExitChecks"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited read_projects": [
@@ -5380,7 +5462,9 @@
     [
      "theories/LastCases.read_projects"
     ],
-    []
+    [
+     "Core0.LastCases.readProjects"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited reassignment_bad": [
@@ -5388,7 +5472,9 @@
     [
      "theories/LastCases.reassignment_bad"
     ],
-    []
+    [
+     "Core0.LastCases.reassignmentBad"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited saved_break_bad": [
@@ -5396,7 +5482,9 @@
     [
      "theories/LastCases.saved_break_bad"
     ],
-    []
+    [
+     "Core0.LastCases.savedBreakBad"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited saved_fall_bad": [
@@ -5404,7 +5492,9 @@
     [
      "theories/LastCases.saved_fall_bad"
     ],
-    []
+    [
+     "Core0.LastCases.savedFallBad"
+    ]
    ]
   ],
   "theories/LastCasesAssumptions.v audited write_projects": [
@@ -5412,7 +5502,9 @@
     [
      "theories/LastCases.write_projects"
     ],
-    []
+    [
+     "Core0.LastCases.writeProjects"
+    ]
    ]
   ],
   "theories/LoopsAssumptions.v audited body": [
@@ -5420,7 +5512,9 @@
     [
      "theories/Loops.body"
     ],
-    []
+    [
+     "Core0.Loops.body"
+    ]
    ]
   ],
   "theories/LoopsAssumptions.v audited induction_at_cut": [
@@ -5428,7 +5522,9 @@
     [
      "theories/Loops.induction_at_cut"
     ],
-    []
+    [
+     "Core0.Loops.inductionAtCut"
+    ]
    ]
   ],
   "theories/LoopsAssumptions.v audited loop_certificate": [
@@ -5436,7 +5532,9 @@
     [
      "theories/Loops.loop_certificate"
     ],
-    []
+    [
+     "Core0.Loops.loopCertificate"
+    ]
    ]
   ],
   "theories/MissingBodyAssumptions.v audited caller_still_proved": [
@@ -5484,7 +5582,9 @@
     [
      "theories/Modular.link"
     ],
-    []
+    [
+     "Core0.Modular.link"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited Modular.link_closed": [
@@ -5492,7 +5592,9 @@
     [
      "theories/Modular.link_closed"
     ],
-    []
+    [
+     "Core0.Modular.linkClosed"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited Modular.segments": [
@@ -5500,7 +5602,9 @@
     [
      "theories/Modular.segments"
     ],
-    []
+    [
+     "Core0.Modular.segments"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited link_view": [
@@ -5508,7 +5612,9 @@
     [
      "theories/Modules.link_view"
     ],
-    []
+    [
+     "Core0.Modules.linkView"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited one_body": [
@@ -5516,7 +5622,9 @@
     [
      "theories/Modules.one_body"
     ],
-    []
+    [
+     "Core0.Modules.oneBody"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited recursive_returns": [
@@ -5524,7 +5632,9 @@
     [
      "theories/Modules.recursive_returns"
     ],
-    []
+    [
+     "Core0.Modules.recursiveReturns"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited two_sites_and_recursion": [
@@ -5532,7 +5642,9 @@
     [
      "theories/Modules.two_sites_and_recursion"
     ],
-    []
+    [
+     "Core0.Modules.twoSitesAndRecursion"
+    ]
    ]
   ],
   "theories/ModulesAssumptions.v audited view_body": [
@@ -5540,7 +5652,9 @@
     [
      "theories/Modules.view_body"
     ],
-    []
+    [
+     "Core0.Modules.viewBody"
+    ]
    ]
   ],
   "theories/NeighborsAssumptions.v audited ClosureCases.gap_obligations > closure_gap": [
@@ -6833,7 +6947,9 @@
     [
      "theories/Selection.at_length"
     ],
-    []
+    [
+     "Core0.Selection.atLength"
+    ]
    ]
   ],
   "theories/SelectionAssumptions.v audited converted_max": [
@@ -6841,7 +6957,9 @@
     [
      "theories/Selection.converted_max"
     ],
-    []
+    [
+     "Core0.Selection.convertedMax"
+    ]
    ]
   ],
   "theories/SelectionAssumptions.v audited first_checks": [
@@ -6849,7 +6967,9 @@
     [
      "theories/Selection.first_checks"
     ],
-    []
+    [
+     "Core0.Selection.firstChecks"
+    ]
    ]
   ],
   "theories/SelectionAssumptions.v audited indexed_bad": [
@@ -6857,7 +6977,9 @@
     [
      "theories/Selection.indexed_bad"
     ],
-    []
+    [
+     "Core0.Selection.indexedBad"
+    ]
    ]
   ],
   "theories/SelectionAssumptions.v audited malformed_signed": [
@@ -6865,7 +6987,9 @@
     [
      "theories/Selection.malformed_signed"
     ],
-    []
+    [
+     "Core0.Selection.malformedSigned"
+    ]
    ]
   ],
   "theories/SelectionAssumptions.v audited selection_exact": [
@@ -6873,7 +6997,9 @@
     [
      "theories/Selection.selection_exact"
     ],
-    []
+    [
+     "Core0.Selection.selectionExact"
+    ]
    ]
   ],
   "theories/SelectionAssumptions.v audited selects_second": [
@@ -6881,7 +7007,9 @@
     [
      "theories/Selection.selects_second"
     ],
-    []
+    [
+     "Core0.Selection.selectsSecond"
+    ]
    ]
   ],
   "theories/UsizeAssumptions.v audited Selection.converted_max": [
@@ -6889,7 +7017,9 @@
     [
      "theories/Selection.converted_max"
     ],
-    []
+    [
+     "Core0.Selection.convertedMax"
+    ]
    ]
   ],
   "theories/UsizeAssumptions.v audited Selection.malformed_signed": [
@@ -6897,7 +7027,9 @@
     [
      "theories/Selection.malformed_signed"
     ],
-    []
+    [
+     "Core0.Selection.malformedSigned"
+    ]
    ]
   ],
   "theories/UsizeAssumptions.v audited Selection.selection_exact": [
@@ -6905,7 +7037,9 @@
     [
      "theories/Selection.selection_exact"
     ],
-    []
+    [
+     "Core0.Selection.selectionExact"
+    ]
    ]
   ],
   "theories/UsizeAssumptions.v audited bounds_iff": [
@@ -6913,7 +7047,9 @@
     [
      "theories/Usize.bounds_iff"
     ],
-    []
+    [
+     "Core0.Usize.boundsIff"
+    ]
    ]
   ],
   "theories/ValidatorAssumptions.v audited validate_exact": [
@@ -9398,6 +9534,634 @@
    "Core2.ArgumentThird.thirdWriter",
    "10a0dcb50894947b7c8fc7330708f4f1fe18ddf12fa969008c3dae523209b8b2"
   ],
+  "theories/CallCases.argument_reader": [
+   "Core0.CallCases.argumentReader",
+   "3a28d273dbdc561afe6bc628a6bc26656302b97a1237a17c5faede3a20cf9d3c"
+  ],
+  "theories/CallCases.callee_first": [
+   "Core0.CallCases.calleeFirst",
+   "de7f10d80aa6075452b57cb2527fa77c8cf7e8a1b35980114dd2a1bc407b88c5"
+  ],
+  "theories/CallCases.cannot_write_returned_origin": [
+   "Core0.CallCases.cannotWriteReturnedOrigin",
+   "3f94c7e9eed51d6d91e18c319efcbe5f8f612f0bbc8af198c7d844b3923d2b2d"
+  ],
+  "theories/CallCases.descriptor": [
+   "Core0.CallCases.descriptor",
+   "ec5003d2aba67f5ecd347d2ad156f8276da60f0635022598b6ea4a6bfd0f5e50"
+  ],
+  "theories/CallCases.finite_entry": [
+   "Core0.CallCases.finiteEntry",
+   "899680c8142646d35c85d488a01826d295fc5ca9188a2055111b19bc2cc0cd96"
+  ],
+  "theories/CallCases.full": [
+   "Core0.CallCases.full",
+   "ad100e0cbcd923bfd70d46f4b955899c317110b326d54b032a3e6e35caa92647"
+  ],
+  "theories/CallCases.gs": [
+   "Core0.CallCases.gs",
+   "968281abdfeb3c5b13359e0323322341113ba43b87fbe11f8b574b28272d35e4"
+  ],
+  "theories/CallCases.initial": [
+   "Core0.CallCases.initial",
+   "991825bcf3c5d45dc41af2705140adc1141a8cce2a2ae68c9e3ef23a63061400"
+  ],
+  "theories/CallCases.int_result": [
+   "Core0.CallCases.intResult",
+   "c33ead3cbfdfc55691820ea49765ef6f6db52d6f9c32e13ed48703dcf3e8cdef"
+  ],
+  "theories/CallCases.lend": [
+   "Core0.CallCases.lend",
+   "0e533e3fceba435a0e2b9afce8e9e13caeb62a7693bf561f363972f01e75a0b8"
+  ],
+  "theories/CallCases.loop_trace": [
+   "Core0.CallCases.loopTrace",
+   "3dfd84f1fa5a7e7a0ca6d6f88b9681e899027923a030ad2b24360bf633443891"
+  ],
+  "theories/CallCases.loops": [
+   "Core0.CallCases.loops",
+   "29554c7e6308d236c0a715c2ae4cf04b66859b0b02dbf8ef30747eed574c325a"
+  ],
+  "theories/CallCases.matches_initial": [
+   "Core0.CallCases.matchesInitial",
+   "67c4902ed876ab7059bfe99fa248e6f13d50237676c3272df4417fec4d76f30b"
+  ],
+  "theories/CallCases.nested": [
+   "Core0.CallCases.nested",
+   "8c89f6eaa3a9adde4b9d0ae015554c88b1186e09b2b192b57b1c23842933e938"
+  ],
+  "theories/CallCases.nested_checks": [
+   "Core0.CallCases.nestedChecks",
+   "010cebe503a02f790c1552e125ed587c9e5e8c24759d87d3e7459b8fd4df6afb"
+  ],
+  "theories/CallCases.nested_read": [
+   "Core0.CallCases.nestedRead",
+   "8767e11be1f055b656667226731ff12c895bbd4c2d37b28f1948342826feef8f"
+  ],
+  "theories/CallCases.nested_read_checks": [
+   "Core0.CallCases.nestedReadChecks",
+   "cff4e555d0b486a643a131a884492a7e02d94aff1945a57f792be06970d0a4d3"
+  ],
+  "theories/CallCases.nested_writer": [
+   "Core0.CallCases.nestedWriter",
+   "3789354a181dc4bbc6ebd1f2d11cd75b10771ef278c1d0199985e47a1b25f9d9"
+  ],
+  "theories/CallCases.never": [
+   "Core0.CallCases.never",
+   "56046e986835eb11a86be8181df8ee963ab57f09d88f4b178d188aaa67531e5f"
+  ],
+  "theories/CallCases.no_certificate": [
+   "Core0.CallCases.noCertificate",
+   "9e5bc225d10d7950efb6f281654790d58b87c650a336189c9cc66ba183423f80"
+  ],
+  "theories/CallCases.no_inputs": [
+   "Core0.CallCases.noInputs",
+   "da60f731dec755a08ec042b234ea5f44681f6edb102a86440ec64c81c269a6d8"
+  ],
+  "theories/CallCases.no_unwinding": [
+   "Core0.CallCases.noUnwinding",
+   "f88ef7550d8f1b3a39e2fdfa0fe4383b58f4cadc478b149a73309e362e93534b"
+  ],
+  "theories/CallCases.overwrite": [
+   "Core0.CallCases.overwrite",
+   "f2e983101e7e4cfb50a25a3b5709116a28d5892123988435611b884d1b7ffd46"
+  ],
+  "theories/CallCases.plain": [
+   "Core0.CallCases.plain",
+   "0bdecf5d67323711c35898af5eda59522e553a9cdeda05310b57d341527d091b"
+  ],
+  "theories/CallCases.reader_inputs": [
+   "Core0.CallCases.readerInputs",
+   "3d6935c53ea7af5ea483e32142db869ea32efbd7b13bad64b3e8c25ce893b07b"
+  ],
+  "theories/CallCases.receiver": [
+   "Core0.CallCases.receiver",
+   "cee4449a1affb9945dcac14dea38da4ad863dd595961f1cead64248fc3a37ebc"
+  ],
+  "theories/CallCases.receiver_inputs": [
+   "Core0.CallCases.receiverInputs",
+   "af2168a4e54ef7843e0264275cd40081ede31b9587637b72edb0f681d3659435"
+  ],
+  "theories/CallCases.returned_view_checks": [
+   "Core0.CallCases.returnedViewChecks",
+   "e9a25c35afb751246a5e20de396741f9c5843f46f34f7edae1ee19847b3a99c6"
+  ],
+  "theories/CallCases.returning": [
+   "Core0.CallCases.returning",
+   "6469330211db65686fb1a9d0fd2171e759555645e498fded3a1d4c9863b18580"
+  ],
+  "theories/CallCases.run": [
+   "Core0.CallCases.run",
+   "6745cbdf256bba54e7afb876973de0db6cf8c487c31f8f18bd51278842f93d3e"
+  ],
+  "theories/CallCases.saved_origin_protected": [
+   "Core0.CallCases.savedOriginProtected",
+   "afe99a9c9b1f0624fdac3582563c87d2ea6c84f1ff012519d4b8c4d5e650f475"
+  ],
+  "theories/CallCases.seven": [
+   "Core0.CallCases.seven",
+   "6ad0d76c806780e7ed45c7972f7125b38cc9a35f9438c1466932eaa49b9851a4"
+  ],
+  "theories/CallCases.two_phase": [
+   "Core0.CallCases.twoPhase",
+   "fa922da465c108f2a7e913ea19236c86a95cd372b278b40c6b881b3b31fff313"
+  ],
+  "theories/CallCases.unit": [
+   "Core0.CallCases.unit",
+   "6c7aaa65e839256a950704a56d65cf05605f6e2c3da23e59c665fb7f85268172"
+  ],
+  "theories/CallCases.via": [
+   "Core0.CallCases.via",
+   "b9762abfb222fc82694dfb3e0db4cf3a892bfa64112e4115dbbb3e93314469dc"
+  ],
+  "theories/CallCases.view": [
+   "Core0.CallCases.view",
+   "8db47febaef5787bf7c6ad6a4de87fef9a6233d4fef81c19efde6497a6c0070e"
+  ],
+  "theories/CallCases.view_after_cleanup": [
+   "Core0.CallCases.viewAfterCleanup",
+   "35081da5e0fb434542e5fcb90e92cfc77585aef29cc0a80d83b6cc1778954dda"
+  ],
+  "theories/CallCases.view_inputs": [
+   "Core0.CallCases.viewInputs",
+   "6d9aa419b09861ec507bd7257061793e30ebc1bd3bc0f8f40734db2cedc81328"
+  ],
+  "theories/CallCases.x": [
+   "Core0.CallCases.x",
+   "d10cdee602b3efbe69b549b0e7731ba86cc84bcaaf2ea32703f0689ae3336f71"
+  ],
+  "theories/CallGraph.accesses": [
+   "Core0.CallGraph.accesses",
+   "406ea316189eaadb6abd00a53eaabf282c8462120f5bafd532273e0a20e17007"
+  ],
+  "theories/CallGraph.activation": [
+   "Core0.CallGraph.Activation",
+   "8f1ab9291cc3d02d60da2da2427caa73303505d16767b879b5e1be4dec5b6a8b"
+  ],
+  "theories/CallGraph.bind_block": [
+   "Core0.CallGraph.bindBlock",
+   "a7eef624e99ac57b61aea2f3aa1ae04f21b8b35e2a2d3ead94c3987546ea80d2"
+  ],
+  "theories/CallGraph.boundb": [
+   "Core0.CallGraph.boundb",
+   "c652123d22917eecee186e0863ba636338125a8d91934eb28a12b13cac714544"
+  ],
+  "theories/CallGraph.callback_arg": [
+   "Core0.CallGraph.callbackArg",
+   "1642af94e7a4e95f5e249ce0fdd51b357821221701091326076adf0ff745aed1"
+  ],
+  "theories/CallGraph.callback_sink": [
+   "Core0.CallGraph.callbackSink",
+   "763a1edc20287bc2141e10d3399a2349fb8424c77c250d8bcea047fe259655bd"
+  ],
+  "theories/CallGraph.capture_prefix": [
+   "Core0.CallGraph.capturePrefix",
+   "1b07c4c1bdd0103cda3b3407a2eaa9a5363ca9e4163a1cba89101034c0b6c68a"
+  ],
+  "theories/CallGraph.certified": [
+   "Core0.CallGraph.certified",
+   "d4b7d84d4f6f0a99329db69f1c961bb5e74d994e07a7aa8cc865d762035d91a0"
+  ],
+  "theories/CallGraph.closure_step": [
+   "Core0.CallGraph.closureStep",
+   "3e93610cf243a39dbfc70a9b78b628d34cbf567c3f78f10d9afd33311337fa1f"
+  ],
+  "theories/CallGraph.compute_step": [
+   "Core0.CallGraph.computeStep",
+   "516fe9ccc98c888e41538a99afe209a588ee0def1c7ba0fa97c6b494231d7d3d"
+  ],
+  "theories/CallGraph.control": [
+   "Core0.CallGraph.Control",
+   "fbeb3dbe115d9855d1bc96d80cc18ab9b27c74c8d07b01bcfaf54c90779ca7b5"
+  ],
+  "theories/CallGraph.declare": [
+   "Core0.CallGraph.declare",
+   "c9cc20d9a89a4376538070a915bf2e0d5c17a4b6f8f1b7e15ffdf89f4fa86024"
+  ],
+  "theories/CallGraph.decode": [
+   "Core0.CallGraph.decode",
+   "e05a332af1156c8e85b28c89aab34d9d6792e9b87c79bbfbc2fc9f7563c55d6b"
+  ],
+  "theories/CallGraph.deliver_step": [
+   "Core0.CallGraph.deliverStep",
+   "7500fb86e9b50a289ddb5d854c9378431c4a495e8d60ee156d93772eda5d6f3f"
+  ],
+  "theories/CallGraph.dispatch_node": [
+   "Core0.CallGraph.dispatchNode",
+   "35e06500f0117ddff6d44173ba7ac28ef3604eef2312497f5c8df87c37fd8341"
+  ],
+  "theories/CallGraph.effective": [
+   "Core0.CallGraph.effective",
+   "4d93468c35619d2b2a038f4833d98af7cea415ffb6de40ce611f21b83253a771"
+  ],
+  "theories/CallGraph.elements": [
+   "Core0.CallGraph.elements",
+   "dd61f52124aefdb6c32546e49e17889543ec62b3317ef0e5dbc9e80ce2314934"
+  ],
+  "theories/CallGraph.end_block": [
+   "Core0.CallGraph.endBlock",
+   "08fd1dd79cd6f471fd2ceb1e8cdcd5be251d8da34ea2f484cc15250de499e99a"
+  ],
+  "theories/CallGraph.end_child": [
+   "Core0.CallGraph.endChild",
+   "6f103e8e77314c1555c439c5eb11e8fe2a73acc471849d83c0db53bf07a6d1ea"
+  ],
+  "theories/CallGraph.exit": [
+   "Core0.CallGraph.Exit",
+   "23ae91c54becec50330c53c1dbe1e00abaae73a24479aa3a6133a49cd7a6daf5"
+  ],
+  "theories/CallGraph.forward": [
+   "Core0.CallGraph.forward",
+   "2933b9ddc490078c06c841c5fd5fb67d07376b9a9055fda949dacebd1cfe96ae"
+  ],
+  "theories/CallGraph.gather_step": [
+   "Core0.CallGraph.gatherStep",
+   "baf2e638879a30c8e90a9f0e25ceafc7a71f3c6a7ab9cf9ee9bb07b3f4885db4"
+  ],
+  "theories/CallGraph.graph_safety": [
+   "Core0.CallGraph.graphSafety",
+   "57aabb71d39b22959d9625c53d60dfa75fc0034f88f71d403a67b4154405534b"
+  ],
+  "theories/CallGraph.guarded": [
+   "Core0.CallGraph.guarded",
+   "7e4e2850fc65e48611f5fa9cdbc681c419d6749ef25924d5f453c13e9f05f3ab"
+  ],
+  "theories/CallGraph.guarding": [
+   "Core0.CallGraph.guarding",
+   "31556c9ee5b281d0019e4944c499f5e742d1f42c458cd8092d145ea282287653"
+  ],
+  "theories/CallGraph.hand_step": [
+   "Core0.CallGraph.handStep",
+   "0fe261ec492ac49abc96d9598e8a03fb3b097c2862bbf9a36435c152a230b8f0"
+  ],
+  "theories/CallGraph.hide_child": [
+   "Core0.CallGraph.hideChild",
+   "54ac34b706b13410d6ddb45e9070037a36edb0c2679348060b76204529f739fb"
+  ],
+  "theories/CallGraph.incoming": [
+   "Core0.CallGraph.incoming",
+   "c203cd710fbb1daa3aced7140280cc9f2bd81ffa39a5328118b26fcf8f8a050f"
+  ],
+  "theories/CallGraph.invoke": [
+   "Core0.CallGraph.invoke",
+   "a59f01402003a1bbf70022850b4ccea5b3bea8461119f390f73b12ac9b95ee01"
+  ],
+  "theories/CallGraph.job": [
+   "Core0.CallGraph.Job",
+   "2464831bfbd4a17910b793e19a6a5d6937f2fc7e04657dec57c2161768101cd9"
+  ],
+  "theories/CallGraph.listed": [
+   "Core0.CallGraph.listed",
+   "619277a53e5e8991934d77cc757b1ee787c15d5fc59305115d36fd1010988ada"
+  ],
+  "theories/CallGraph.named": [
+   "Core0.CallGraph.named",
+   "afc3b6a769c4d08dd08bc64e058d47ea497be4d647bafeb4e9ce7e19e48956b4"
+  ],
+  "theories/CallGraph.node": [
+   "Core0.CallGraph.Node",
+   "161cb307c2ab6da919713725d30eae2d637237e848dbe354e0a93d910bc8c975"
+  ],
+  "theories/CallGraph.node_step": [
+   "Core0.CallGraph.nodeStep",
+   "7f34c4f5e339ebfc9125efdbfaad6931b6b1aae90f553c73a3f3966337a070f4"
+  ],
+  "theories/CallGraph.open_region": [
+   "Core0.CallGraph.openRegion",
+   "b841ca57d5e044d8b62a964677532e74bb3c733273347f0b2148b62a33185faf"
+  ],
+  "theories/CallGraph.ordinary": [
+   "Core0.CallGraph.ordinary",
+   "4592f1a5e0bafc15c08a0eb795ae56a0c85f20f12068c7f125c55453fcfef002"
+  ],
+  "theories/CallGraph.owned_signature": [
+   "Core0.CallGraph.ownedSignature",
+   "abdf5ef586fc637025b67abb135f7f04c62c1a03ad3f8b0c1be4fab84fa852f2"
+  ],
+  "theories/CallGraph.phase": [
+   "Core0.CallGraph.Phase",
+   "d8c4cb175cebafa123a0bef557840e0f4aa9c1485f6b545c1635eb7f4a1251aa"
+  ],
+  "theories/CallGraph.private_access": [
+   "Core0.CallGraph.privateAccess",
+   "3c987841f72ef5595e53968f9f2ce82e349c69209c31d86ac2ee549fb6eaa0e5"
+  ],
+  "theories/CallGraph.program": [
+   "Core0.CallGraph.Program",
+   "f4eb914adafc5e76d147e4b8ac6e2ee24e766350c5c15c244bab1ffa8d295d7d"
+  ],
+  "theories/CallGraph.public_sink": [
+   "Core0.CallGraph.publicSink",
+   "bae3e842006a25e626659e97a1c719799faba489f7e1ed148cc1de956d78d7ab"
+  ],
+  "theories/CallGraph.receiver_node": [
+   "Core0.CallGraph.receiverNode",
+   "f79017e96b212408939fca196afce10a0d07f2eb568b845f0c85de4f61060511"
+  ],
+  "theories/CallGraph.receiver_ok": [
+   "Core0.CallGraph.receiverOk",
+   "d5d2ca9360488a48ef93bad47a746e26d9fd40c718eb179c2e24c901e84541e1"
+  ],
+  "theories/CallGraph.region": [
+   "Core0.CallGraph.Region",
+   "7d52bfdee7015d6d6a00623e8b1cbf17336f9fed74812c3e8dffc405fe545fc3"
+  ],
+  "theories/CallGraph.rename": [
+   "Core0.CallGraph.rename",
+   "110edbb2a526fcbab58995e97d083d0d9a0639aa961d5c27025c64961b6c57b0"
+  ],
+  "theories/CallGraph.rescope": [
+   "Core0.CallGraph.rescope",
+   "e4dd3ec51daf8d0df73bac9d864508feb825ae4e28b1f8d5acf4be92cc6c59c6"
+  ],
+  "theories/CallGraph.return_step": [
+   "Core0.CallGraph.returnStep",
+   "107f695ac3f4bab77c8eb47eff8d6211c495495f0cc2baac90b6a6cd8f349d28"
+  ],
+  "theories/CallGraph.saved": [
+   "Core0.CallGraph.Saved",
+   "0927a7a4fc18fa33c599d5a62d88a9d74c3b581da12ede7f24bc9843b6f72e09"
+  ],
+  "theories/CallGraph.seal": [
+   "Core0.CallGraph.sealScope",
+   "746ca5d62bb122512b865783b5ddc1237521226e64f162406ebc592adac7e748"
+  ],
+  "theories/CallGraph.seal_last": [
+   "Core0.CallGraph.sealLast",
+   "91b964f345473eedbf82be71ba95602c73fec97aff68b99a096d6d599ff200ea"
+  ],
+  "theories/CallGraph.select": [
+   "Core0.CallGraph.select",
+   "0b78537d0644391702cbba371c0a7fe96a73e4442028741f7fae8311f5045471"
+  ],
+  "theories/CallGraph.select_with": [
+   "Core0.CallGraph.selectWith",
+   "ab88785310e62c50255adaec7ca907c5dc56cff4c2d9f0c84da7801b61a2da6e"
+  ],
+  "theories/CallGraph.sink": [
+   "Core0.CallGraph.Sink",
+   "1d6a6abef4de0857fd846c2f5e9cfb2c4380d34eca020d2cef8ff5443d04982e"
+  ],
+  "theories/CallGraph.start": [
+   "Core0.CallGraph.start",
+   "c5c25f14623fbde7e30e735c10192bb1de2f4e567d23fdeabe3e91741c38f0eb"
+  ],
+  "theories/CallGraph.unwind_step": [
+   "Core0.CallGraph.unwindStep",
+   "40577a0547e476729c5e4236c0758e077f62dabdd3110296d1316cb28e1efa89"
+  ],
+  "theories/CallGraph.uses_of": [
+   "Core0.CallGraph.usesOf",
+   "380877c8a9b161bb0264749107f91b3629ca04643928eee25bb9bee13982be57"
+  ],
+  "theories/CallGraph.writer_locks": [
+   "Core0.CallGraph.writerLocks",
+   "7c3056108e33c8835b123f8ea78fd93f00a7a0dce34ae52b3fbfd4a4a743f7a1"
+  ],
+  "theories/Canonical.all_perm": [
+   "Canonical.allPerm",
+   "aa3159f7232dc1d9eda05a5bc705495508a73d15692035c40cfeb812ace48fe3"
+  ],
+  "theories/Canonical.bind_perm": [
+   "Canonical.bindPerm",
+   "3a7a301cb420d1ed84cbea425fa284ecde6d16285066fc29505f9d527dfae191"
+  ],
+  "theories/Canonical.canonical": [
+   "Canonical.canonical",
+   "966f4499c60b082743b1ae92ec2827fc3b8434b232263ba70349a5e931016029"
+  ],
+  "theories/Canonical.count": [
+   "Canonical.count",
+   "9d4332266fced45383f51378d4f81aa4972b6bbc02c1af07bb09f883480d5e79"
+  ],
+  "theories/Canonical.diamonds": [
+   "Canonical.diamonds",
+   "b3e5cbf2956331f8c47e1024880e4ee76e90847b0fc5ded7a13ff8521cb4c260"
+  ],
+  "theories/Canonical.duplicate_names_are_observable": [
+   "Canonical.duplicateNamesAreObservable",
+   "082ba3d483e519cc9f3abdfb6bdcad953d8a1f38ce0e3d41abd2adac420431ee"
+  ],
+  "theories/Canonical.earlier": [
+   "Canonical.earlier",
+   "56783679ba19725fd88266eea6eb067c15e854c1a0768aa0ae7e7216c1d3022c"
+  ],
+  "theories/Canonical.forget_ordered": [
+   "Canonical.forgetOrdered",
+   "b18b39132e3250fd655ee26830aa1d226546ae7e66ab461c4471689cc11d7fc3"
+  ],
+  "theories/Canonical.forget_perm": [
+   "Canonical.forgetPerm",
+   "c6ffa3c8a4bf9f04f3fcddc6249ea82b7072095b1878e5251256d0868e7322a0"
+  ],
+  "theories/Canonical.generated_ordered": [
+   "Canonical.generatedOrdered",
+   "efae2982e8f52eb3c6d44e808d8f4c544bf156fbde0a1ffaea1185f64523051b"
+  ],
+  "theories/Canonical.insert_ordered": [
+   "Canonical.insertOrdered",
+   "bec91ab6dd0e03d43c45d0b722ac8494123d0b2c07fa36cca81b281613b9caa3"
+  ],
+  "theories/Canonical.lookup_of_member": [
+   "Canonical.lookupOfMember",
+   "9b80405c30048ce015df5e516d81c233a5cc1c150f1b88574b08777b32d61439"
+  ],
+  "theories/Canonical.lookup_perm": [
+   "Canonical.lookupPerm",
+   "540843ea9913cceb391da3a1656e7bcc1f4fb9f35e000ede4c03a474f958545c"
+  ],
+  "theories/Canonical.ordered": [
+   "Canonical.ordered",
+   "158fce04f80a1383c92d898a1a6b0adafc6e17a1da070ea431cca6e5ef54f221"
+  ],
+  "theories/Canonical.same": [
+   "Canonical.same",
+   "5de32cdaf2e27d2dd3544927382c2f512df27c22f22a7fb015f79446ede3d4a6"
+  ],
+  "theories/Canonical.shared_rows": [
+   "Canonical.sharedRows",
+   "a29ef168a715cd25d81df4e25c3edb7f1f747b85243467c9933a1728b0605972"
+  ],
+  "theories/Canonical.transfer_ordered": [
+   "Canonical.transferOrdered",
+   "46e6ebc4256f2d91fac2f2f72ff0d790da8f177a1811e0634abddcf68e78093a"
+  ],
+  "theories/Canonical.transfer_perm": [
+   "Canonical.transferPerm",
+   "bfd70ee9976ea042350ba1f11a8df5f93270aa813b28cf5c4cfc02203792ffbf"
+  ],
+  "theories/Canonical.unique": [
+   "Canonical.unique",
+   "c70f5f5d4cebc95f4ad62f35b4905ece2d4270ef74e323731ba3ff49469d85b7"
+  ],
+  "theories/Captures.Examples.F": [
+   "Core0.Captures.Examples.F",
+   "2cb9aaca90a0a5c0a577ab3628d7f8274e33b95a65a3115e8abe10de52d09a50"
+  ],
+  "theories/Captures.Examples.ambient_would_type": [
+   "Core0.Captures.Examples.ambientWouldType",
+   "f70ca3723d1bd628c6f919241611525cdd08edf15d24878b97a12ad2c5ce5eb6"
+  ],
+  "theories/Captures.Examples.caller_cannot_write": [
+   "Core0.Captures.Examples.callerCannotWrite",
+   "1adfd5844a1ebb780ae48a7b093dfde0d17b16ebcbfb7fa75d5202f4dc6a5946"
+  ],
+  "theories/Captures.Examples.cannot_capture_ambient_by_number": [
+   "Core0.Captures.Examples.cannotCaptureAmbientByNumber",
+   "7f8c00633467ac29b8852f39aa9cfdf1dfb3cd19cadec54d74a52be9336cf282"
+  ],
+  "theories/Captures.Examples.cannot_save": [
+   "Core0.Captures.Examples.cannotSave",
+   "1269c7b2f717317a73c4e59fe89ccbba463bc21c4618a982a740d333500ad895"
+  ],
+  "theories/Captures.Examples.cap": [
+   "Core0.Captures.Examples.cap",
+   "79caa2a988a73a66f069679a7f43b39cac30665b0f3ab9803c7c9756ae9893d4"
+  ],
+  "theories/Captures.Examples.names_ambient": [
+   "Core0.Captures.Examples.namesAmbient",
+   "9079f89429ec6e26cc176f443653722fc3331766c15658b452e8bbc0183cf662"
+  ],
+  "theories/Captures.Examples.p": [
+   "Core0.Captures.Examples.p",
+   "2f893a40e48440120dcd4f026f3d05b2a836f15bfb0e8cc82f2a529cf46ea130"
+  ],
+  "theories/Captures.Examples.released_after_last_call": [
+   "Core0.Captures.Examples.releasedAfterLastCall",
+   "58de7ca23b0d61c4382c45f10907091422c85c499d37f0e436f3fb362a98a32f"
+  ],
+  "theories/Captures.Examples.repeated_call": [
+   "Core0.Captures.Examples.repeatedCall",
+   "5a9edad76d33d904036b041c3bc408a51db11b91ec5628b459e3b29dfe9b2fef"
+  ],
+  "theories/Captures.Examples.set": [
+   "Core0.Captures.Examples.set",
+   "ef798a3e1a70aad9e584aca63f90a0fe8feb70111f09abb3de9514c5c521d486"
+  ],
+  "theories/Captures.Examples.shared_cannot_write": [
+   "Core0.Captures.Examples.sharedCannotWrite",
+   "ff6e53e46f4b488d3b95f4e520ca56c245c42bf56bdffe249e59964620ac1461"
+  ],
+  "theories/Captures.Examples.unused_ill_typed": [
+   "Core0.Captures.Examples.unusedIllTyped",
+   "08b94f1fd339e2fa718e0f58e9b00967d070059bf75c8d01a377e33149728d3f"
+  ],
+  "theories/Captures.Examples.writer": [
+   "Core0.Captures.Examples.writer",
+   "5f7359c95c299dc2cbbb136f1e87461099347903a742126d439d179726b93ddc"
+  ],
+  "theories/Captures.body": [
+   "Core0.Captures.Body",
+   "259a63f7b0b8ca4dbfd1cf0123c7f8b9563e2147859921b3f17657ea8b844702"
+  ],
+  "theories/Captures.bound": [
+   "Core0.Captures.bound",
+   "e64216b05e906de7392eb70d7e8967f32e2441082cb82f0171445ac61d45c884"
+  ],
+  "theories/Captures.capture_safety": [
+   "Core0.Captures.captureSafety",
+   "4be440989ab1e53042829ed87d99caac76359ba8453da3bf98677b4f365cd1bb"
+  ],
+  "theories/Captures.closure_type": [
+   "Core0.Captures.closureType",
+   "cb4363ec83b284bba2f3833f5173387e5304706616f6a144974b7aec471314e9"
+  ],
+  "theories/Captures.confined": [
+   "Core0.Captures.Confined",
+   "0a9bf8b3606aec9c77613aa85fd1d5093c94103c9c9e005e0f4da296bb5df5fd"
+  ],
+  "theories/Captures.footprint": [
+   "Core0.Captures.footprint",
+   "d0e5d57e06e8642524a55cbddc2ca20aba84e253485e37dbe451d58e303d3a33"
+  ],
+  "theories/Captures.installs": [
+   "Core0.Captures.Installs",
+   "ee5dd9b2a00db892e8a6039d0640837b28233977a8a43aee02ef3acafbbd7205"
+  ],
+  "theories/Captures.invoke": [
+   "Core0.Captures.invoke",
+   "649de8c83b4647e012540d8277bc83a1fbcdcfc139c311f14c366d6ff34d7f4f"
+  ],
+  "theories/Captures.lower": [
+   "Core0.Captures.lower",
+   "f8f19505596901e28f11a3e6333134fc74b84d2814e504d557ef5b567ef5d7f1"
+  ],
+  "theories/Captures.lower_typed": [
+   "Core0.Captures.lowerTyped",
+   "a065621d68a8a5fe2cb9385600dc5d424fc54d9c6eb3fdb80807b11436fbaa77"
+  ],
+  "theories/Captures.lower_use": [
+   "Core0.Captures.lowerUse",
+   "c6621bea881d0d115e1f9dfcf397f204383a7eac999f9baba0a6b8c0cedea22d"
+  ],
+  "theories/Captures.no_escape": [
+   "Core0.Captures.noEscape",
+   "200fc17b35bbe851e2d58a4c0890502db742486180533a8c4dc7f1966543fc67"
+  ],
+  "theories/Captures.use": [
+   "Core0.Captures.Use",
+   "8f36e1d5587b5dee7ee3704ad335d0cff3029dae12dab4a7940a909d84a1734c"
+  ],
+  "theories/Captures.uses_type": [
+   "Core0.Captures.UsesType",
+   "01a318eae0ccbb29325c26db9729c98fbd45fc4eca47c53aaf2e90d27df08f1b"
+  ],
+  "theories/Captures.wrap": [
+   "Core0.Captures.wrap",
+   "e419231fdfd0044e4acc50b8672a4fd5e15ae8e449e3090313dd30ad11c3f280"
+  ],
+  "theories/Captures.wrap_typed": [
+   "Core0.Captures.wrapTyped",
+   "fe7340d12d53f1cbb886c2a83d10172bd4ec6e52fb91a2954e9372d3f04e4ed9"
+  ],
+  "theories/CleanupRuns.Loop.comparison_entry": [
+   "Core0.CleanupRuns.Loop.comparisonEntry",
+   "e760d10eb96437e4b3331552f2f316824dee5528ed39d3b92e9b01742b945178"
+  ],
+  "theories/CleanupRuns.Loop.entered": [
+   "Core0.CleanupRuns.Loop.entered",
+   "706a3c4dfab1d92309659c033c5fd297d2adc5353bde97f223688b1ac1a024d4"
+  ],
+  "theories/CleanupRuns.Loop.entered_uncertified": [
+   "Core0.CleanupRuns.Loop.enteredUncertified",
+   "42536591cdf8179930c66a8b2f23604041c0fd0981d0b66b86a275237e19b54c"
+  ],
+  "theories/CleanupRuns.Loop.literal": [
+   "Core0.CleanupRuns.Loop.literal",
+   "076ef499b40779f1cff6b27af8f473cd6aa56e5af23a699f1f2b1a79ebf517f5"
+  ],
+  "theories/CleanupRuns.Loop.printed": [
+   "Core0.CleanupRuns.Loop.printed",
+   "03b9f3f3d790e644f1917641e1ea4a990bf79fe4a13e40b39b1990effa818469"
+  ],
+  "theories/CleanupRuns.Loop.rejected": [
+   "Core0.CleanupRuns.Loop.rejected",
+   "b2b1c4ef42e6e96cb85b6b762c1a5fe6e0bc7633df2d66f34b10c2ab14313f57"
+  ],
+  "theories/CleanupRuns.Loop.with_result": [
+   "Core0.CleanupRuns.Loop.withResult",
+   "a3ad8d27d633de9f888d474e312e9ac0a543ed9bd5620ecebbc3d6e1fe6ca1bd"
+  ],
+  "theories/CleanupRuns.read_first": [
+   "Core0.CleanupRuns.readFirst",
+   "2124708ab747453112c2de2ed01e6d9a45c09554e6995963ffad4e79d455557a"
+  ],
+  "theories/CleanupRuns.run": [
+   "Core0.CleanupRuns.run",
+   "707a112cc4bbb81c29eb18c472c5382098222084edd6775e2fbe8e02fc8e29e7"
+  ],
+  "theories/CleanupRuns.write_first": [
+   "Core0.CleanupRuns.writeFirst",
+   "dca5a05cadae3fc75ac5e7c8c72347fb4c07551d034825a73dd8d4e15ea2d2de"
+  ],
+  "theories/CleanupRuns.write_first_uncertified": [
+   "Core0.CleanupRuns.writeFirstUncertified",
+   "4dc7ceee9a8f37af2d8a032bf178be3dccfb0bb6cbc153b8bc30a5c6ddd52606"
+  ],
+  "theories/CleanupRuns.wrong_excludes_certificate": [
+   "Core0.CleanupRuns.wrongExcludesCertificate",
+   "8e2a72a3c17f6d054763a43bbf6d0acb8eeb7d40b2c33db1e0dd9a16978eba48"
+  ],
   "theories/Core1.advance": [
    "Core1.advance",
    "916cb5ce06fe2b32e843384dd01c09ae6c110c0db2765ba68fac9746217aaa95"
@@ -10562,6 +11326,262 @@
    "Core2.writeType",
    "ede85aaa132255e8817efb8eb6b0cdde25acf9a84fb21a3a3f4c2fd505259df8"
   ],
+  "theories/Deferred.Examples.M": [
+   "Core0.Deferred.Examples.M",
+   "2b5ac8a87e9e44e37ffb532184c2c22abef0e01105d1ea72396fa6a5482b234d"
+  ],
+  "theories/Deferred.Examples.checked_write": [
+   "Core0.Deferred.Examples.checkedWrite",
+   "233cd27fb11d29e86d31a5f03d1a2e0fac5e7ae056ea9036d7c7f3e09e033589"
+  ],
+  "theories/Deferred.Examples.current_store": [
+   "Core0.Deferred.Examples.currentStore",
+   "89b574d293ed9ff82cad19177614225d09b7a7040c1d7b6a970539d2f6b2b875"
+  ],
+  "theories/Deferred.Examples.move_before_read": [
+   "Core0.Deferred.Examples.moveBeforeRead",
+   "5a6849819beaf2fc083c88e8dc3575dd2f9d621dfdf26dd4d4cfdc26dc251efe"
+  ],
+  "theories/Deferred.Examples.no_derivation": [
+   "Core0.Deferred.Examples.noDerivation",
+   "8fb26b29b302946e735f81bec1006d385e1322a1dff146b0eac5b367bda8d563"
+  ],
+  "theories/Deferred.Examples.no_loan": [
+   "Core0.Deferred.Examples.noLoan",
+   "bff11ebd5a75a3097672b5592999ef6965f93b0445fc209df8d167b11373b201"
+  ],
+  "theories/Deferred.Examples.outer_loan": [
+   "Core0.Deferred.Examples.outerLoan",
+   "e921a66a773ec0565e9126f8926f409d842b668ec989b1e072af3d8b6415494d"
+  ],
+  "theories/Deferred.Examples.own_loan": [
+   "Core0.Deferred.Examples.ownLoan",
+   "c9aeb96d38a4ef3cf0b5ed954f7174828a4f02ce32c2fdac9db9d3d2019a1fe6"
+  ],
+  "theories/Deferred.Examples.p": [
+   "Core0.Deferred.Examples.p",
+   "2f893a40e48440120dcd4f026f3d05b2a836f15bfb0e8cc82f2a529cf46ea130"
+  ],
+  "theories/Deferred.Examples.protects_return": [
+   "Core0.Deferred.Examples.protectsReturn",
+   "10e62a7cb8fb53941ebb19318c92406f7575afaea914293fb3bbb8dc6996c684"
+  ],
+  "theories/Deferred.Examples.r": [
+   "Core0.Deferred.Examples.r",
+   "d7b1ca445ab8f1af8a38cb905bdceda869c3fad3988f823417edd68e612b1e95"
+  ],
+  "theories/Deferred.Examples.read_before_move": [
+   "Core0.Deferred.Examples.readBeforeMove",
+   "f1597e3c41eaa25cde45bb79389e1bebf1efde53cff629b9be7233bc52b95b99"
+  ],
+  "theories/Deferred.Examples.reverse_on_break": [
+   "Core0.Deferred.Examples.reverseOnBreak",
+   "668345b5189d9e594a54d42ca5d254d18c59d854665ce642b330d256d2eba7db"
+  ],
+  "theories/Deferred.Examples.writes": [
+   "Core0.Deferred.Examples.writes",
+   "568d9973fd793ae93f08c07c7f4c14fef9c3eb793e42c8b33be8f5fa1891b641"
+  ],
+  "theories/Deferred.action": [
+   "Core0.Deferred.Action",
+   "42cc209f8de55411b80a40261389ec48b896c8901569e74bf2fae2f864189e23"
+  ],
+  "theories/Deferred.action_sound": [
+   "Core0.Deferred.actionSound",
+   "b2b4e5f9aaf44b2754ecf10a926e3392919785559925655ce537cb954a53d802"
+  ],
+  "theories/Deferred.build": [
+   "Core0.Deferred.build",
+   "7ec2d11d09f46ce8790cd3e88eaed7df230e52509b742969a491a1d5baaef980"
+  ],
+  "theories/Deferred.checked": [
+   "Core0.Deferred.Checked",
+   "a1aa83f0eb20719ad1439b3c33e87bfc3676b7344483a1fe8ea8fc305da46841"
+  ],
+  "theories/Deferred.defer_safety": [
+   "Core0.Deferred.deferSafety",
+   "1c2e9138101c26c15af9bc59b9c9b76dfd75b6a80b6b249e848938adeeb11dbe"
+  ],
+  "theories/Deferred.enabled": [
+   "Core0.Deferred.Enabled",
+   "8c8cd38a2e12395a9284eb2af185a303536bcfd1a9c3265b2b7d27c3d74b7ca8"
+  ],
+  "theories/Deferred.execute": [
+   "Core0.Deferred.execute",
+   "45cfb2f6b146a43d50e2ebb55450d59287888952e88d6b783ee412062340e3cd"
+  ],
+  "theories/Deferred.execute_sound": [
+   "Core0.Deferred.executeSound",
+   "a89ef92b0810ebef28419f663ac10810ee1508075f66f423c3f851d7127d0461"
+  ],
+  "theories/Deferred.leave": [
+   "Core0.Deferred.leave",
+   "41d639effe3ae9f6fada027966cd8cb41e9700196267525866f708fc3fac66b2"
+  ],
+  "theories/Deferred.lifo": [
+   "Core0.Deferred.lifo",
+   "a0d8d16e9b92e1b952a389be40cdd8b669774f4483946b95f41b7e4bfccdeb67"
+  ],
+  "theories/Deferred.perform": [
+   "Core0.Deferred.perform",
+   "59d56afc9bcae3e68de5afbc99e8bcac7b1f1a85835e34362e0ef929296524ad"
+  ],
+  "theories/Deferred.register": [
+   "Core0.Deferred.register",
+   "06af057026f76fe3c08cd86bb4fdf286affd3ee1660570776bd86cd3f10a05c5"
+  ],
+  "theories/Destruction.Examples.deferred_move": [
+   "Core0.Destruction.Examples.deferredMove",
+   "de841cbf69395dce1ef4a3e56cc6e126f413d94119a6835dba7e83be3f39d49f"
+  ],
+  "theories/Destruction.Examples.failed_rhs": [
+   "Core0.Destruction.Examples.failedRhs",
+   "860c30afdc03b7871d6bac288b9401e5d9a030c945a237c2a840161761e72950"
+  ],
+  "theories/Destruction.Examples.incomplete_receiver": [
+   "Core0.Destruction.Examples.incompleteReceiver",
+   "e4911153645d09bd28c74a8e3faf9528c0a54e4f31fd1096c7812eafa17188e8"
+  ],
+  "theories/Destruction.Examples.moved_by_rhs": [
+   "Core0.Destruction.Examples.movedByRhs",
+   "e3775edfcafdc4d6aebd587de44d83a0e2c60c1a07b373755352dec81ccc9cca"
+  ],
+  "theories/Destruction.Examples.no_deferred_move": [
+   "Core0.Destruction.Examples.noDeferredMove",
+   "90ddeb9b512d14fa593219080d4b7ee0da46a62e30aaba6fedb405858057c6db"
+  ],
+  "theories/Destruction.Examples.observe": [
+   "Core0.Destruction.Examples.observe",
+   "890c56daf42cccff63e196bafb64204047a8dc6516b6402c79f8b3806b904e87"
+  ],
+  "theories/Destruction.Examples.overwrite": [
+   "Core0.Destruction.Examples.overwrite",
+   "3e0c16118103bd84eac16d767e5fbc13e97a3430d063f91fad454e2924977642"
+  ],
+  "theories/Destruction.Examples.reverse_bindings_forward_fields": [
+   "Core0.Destruction.Examples.reverseBindingsForwardFields",
+   "5724f6f92f7e7458a8e586f5e91aa299894631448b55cf8fa41664913bf7a539"
+  ],
+  "theories/Destruction.Examples.slots": [
+   "Core0.Destruction.Examples.slots",
+   "f993957692fdcb9ff766840082ea3c6a3b0aa245269d9d50bb2dc25d9f15991a"
+  ],
+  "theories/Destruction.after_defers": [
+   "Core0.Destruction.afterDefers",
+   "340091ce2107ad43b6b8a934936ac2a06190a90821295be0ff459cdf4926abca"
+  ],
+  "theories/Destruction.assign": [
+   "Core0.Destruction.assign",
+   "5c8192b35a48e39dd3f8bb21b23b7a017c342f308f7a1289c9b4587e90d2676c"
+  ],
+  "theories/Destruction.assign_order": [
+   "Core0.Destruction.assignOrder",
+   "b9904eefeae94d9c570c95b1de7d57d9308cd9f26c8cb7a1ec603e35908e5f7f"
+  ],
+  "theories/Destruction.binding": [
+   "Core0.Destruction.Binding",
+   "d00de0ea215fe8c38b5f0902bd73d419e788f1d10d8ec81727dd7ac6bfac4e2e"
+  ],
+  "theories/Destruction.binding_order": [
+   "Core0.Destruction.bindingOrder",
+   "60f1d5a42ad65f0d53db109b3fcea93cdc91767a833abc4311f18c9f9434df42"
+  ],
+  "theories/Destruction.build_order": [
+   "Core0.Destruction.buildOrder",
+   "89a2a2806f58925d6d7270ed82b50aca9612a58401e33173955b190c986c24ee"
+  ],
+  "theories/Destruction.cell": [
+   "Core0.Destruction.Cell",
+   "0a30e881115dc00786f5c5ac116081d9f1417268f4a430b7e8652585c06895ae"
+  ],
+  "theories/Destruction.close_region": [
+   "Core0.Destruction.closeRegion",
+   "40d64e4565e04f2d48159c0c4a904fcafe8d3d52e6d74966570347e2dcde2488"
+  ],
+  "theories/Destruction.cost": [
+   "Core0.Destruction.cost",
+   "26e51b18ef831741aba46b0c951ba6fb7a968fe441d0e0b752003b6db69284ba"
+  ],
+  "theories/Destruction.destruction_order": [
+   "Core0.Destruction.destructionOrder",
+   "927f098933438919ca10a7fce818b74e04c342a4cd8d2265456f2a96d0e6f569"
+  ],
+  "theories/Destruction.event": [
+   "Core0.Destruction.Event",
+   "91081452d96434ed3bc0844f50793c3c1c561bf640f64b12484ccf508aacfffe"
+  ],
+  "theories/Destruction.execute": [
+   "Core0.Destruction.execute",
+   "e4e3c32e887f837c64d35ffb9772d63853ba29aef3b10b1b8b4986395a74c190"
+  ],
+  "theories/Destruction.expected": [
+   "Core0.Destruction.expected",
+   "02457e8445499df90f76cbdcf9d32895f9f18ba60f68528daba36c5c6edd1428"
+  ],
+  "theories/Destruction.full": [
+   "Core0.Destruction.full",
+   "6cadd3c503c1a5ff1df240363f3febb2346cc0a5ec407ec6e908c623983fcfc5"
+  ],
+  "theories/Destruction.full_trace": [
+   "Core0.Destruction.fullTrace",
+   "f30d6c79110dd02545ab3607c315975d9ffc106d3e945adbb0fc85648326cfa5"
+  ],
+  "theories/Destruction.hook_events": [
+   "Core0.Destruction.hookEvents",
+   "09ff07bc08cc2e59fffd3a5b6f7e9386acc7c533b974de6203ec63b645c08bef"
+  ],
+  "theories/Destruction.justified": [
+   "Core0.Destruction.Justified",
+   "b65a9d45df1b71db46c8f2527f888e9653d60d51343cf39381606bd3d105b8f6"
+  ],
+  "theories/Destruction.legal": [
+   "Core0.Destruction.legal",
+   "2f3f2d56a256b389d94468b04a7137caeb451825d2bc9fc7d261cb1d4bae3e9a"
+  ],
+  "theories/Destruction.legal_trace": [
+   "Core0.Destruction.legalTrace",
+   "146b3ebb8e5abf05a0c57ae7924e7a392fb4529d2d36730eb2da7d8dd1a158aa"
+  ],
+  "theories/Destruction.meaning": [
+   "Core0.Destruction.meaning",
+   "08770fa3e90f3103cbfa34d6928efb2dca08485dbe929fdc0f11ca330171efb9"
+  ],
+  "theories/Destruction.nodes": [
+   "Core0.Destruction.nodes",
+   "b9742e8a2e707a5de65d9a43c6d3d73db94e370b3b8f949c130801d4a3d7fb7e"
+  ],
+  "theories/Destruction.order": [
+   "Core0.Destruction.order",
+   "c1fb8d367cfbad6224022d97765a1f75840704e52e4f3ba8de60486a5b5f8798"
+  ],
+  "theories/Destruction.push_binding": [
+   "Core0.Destruction.push",
+   "4f331e0b5c2bd94ed6ac409fde0b242d14c0556a8c128e6a5bf505c9a34230a1"
+  ],
+  "theories/Destruction.run_exact": [
+   "Core0.Destruction.runExact",
+   "cdb1a9ffac18530529b72d6c41b0c80125e966a6916ce7821fe543b4fd1a9f6e"
+  ],
+  "theories/Destruction.schedule": [
+   "Core0.Destruction.schedule",
+   "2d907430f82f3fee3c65c29ad2aa0b3c09d5bc94e0a8c39e0b473f1635688aa4"
+  ],
+  "theories/Destruction.scope_order": [
+   "Core0.Destruction.scopeOrder",
+   "a9a2a16b3c4108392c6cb3f30c3465773e7fa68f7b8389267339a29faf95469e"
+  ],
+  "theories/Destruction.task": [
+   "Core0.Destruction.Task",
+   "d77d06e278e8d7ffff19ff9d3a8b360b68533f71fea9b3981ac41f141c9593a4"
+  ],
+  "theories/Destruction.tick": [
+   "Core0.Destruction.tick",
+   "a825b3e183eae7d4aff3d595d89cb384e37ff53a6358621e615e552bd671be2d"
+  ],
+  "theories/Destruction.tick_exact": [
+   "Core0.Destruction.tickExact",
+   "c1fe69ccdcdf2f8ab1e68bbc614a3f1622c685c0ae46af9c8c43569b7d6f84c8"
+  ],
   "theories/Determination.Bounded.accept": [
    "D028.Bounded.accept",
    "3e8d84be4171456cece368eaf09acaa3a5d33893c3abfd179ede6d92354ec1fa"
@@ -10733,6 +11753,90 @@
   "theories/Determination.DebitControls.wrong": [
    "D028.DebitControls.wrong",
    "a25c5d642b3a1e6e71ae4177d1f48874890e17b719d764299cb14651325659f2"
+  ],
+  "theories/DropCases.after_rhs": [
+   "Core0.DropCases.afterRhs",
+   "e68b23bc22534f093bad7180d7c6eeec6efcd47e7b42a260514c1e3ae18a2ae0"
+  ],
+  "theories/DropCases.block": [
+   "Core0.DropCases.block",
+   "334e0e8fd5f121e18b99fa7989e8e39d1970b8ce472269cb93ca6359ebc79896"
+  ],
+  "theories/DropCases.block_checks": [
+   "Core0.DropCases.blockChecks",
+   "ce55b0f73e705480bef5fa0923abce42cabc4f3d3b3234a534059144623703ac"
+  ],
+  "theories/DropCases.block_order": [
+   "Core0.DropCases.blockOrder",
+   "1deb44957c0bc5ee0e3f1f968f76cfef79200da9761d9203208ed46d59c072c5"
+  ],
+  "theories/DropCases.block_safe": [
+   "Core0.DropCases.blockSafe",
+   "05e5b9939d4620b1042a9071219ea0fe6b2c0cdd58aee805b6a98dbe6e946ae3"
+  ],
+  "theories/DropCases.callee_abort_skips_both": [
+   "Core0.DropCases.calleeAbortSkipsBoth",
+   "229835e86db3a63cb406e9dbc3669ddf4189d55c4e9ccfebdc50641184050747"
+  ],
+  "theories/DropCases.empty_pair": [
+   "Core0.DropCases.emptyPair",
+   "74874b33edc159fd4960cafb2062c80789712414c6330c6c97917cede3f5511e"
+  ],
+  "theories/DropCases.failed_hook_no_install": [
+   "Core0.DropCases.failedHookNoInstall",
+   "53e0088e834e454b3f6696529250ee0c4e24ec2861ee8a78d3eba3121591d898"
+  ],
+  "theories/DropCases.hooked": [
+   "Core0.DropCases.hooked",
+   "f9a3ba5f580d9f5e6e827c38362caf73f2fce5b2b2538497a1c070e147a46a51"
+  ],
+  "theories/DropCases.hooked_partial_forbidden": [
+   "Core0.DropCases.hookedPartialForbidden",
+   "70b9b70a0f7870d65b0af5e8b7fdc56d06793d502936c4ca07a6c0029509aa40"
+  ],
+  "theories/DropCases.ids": [
+   "Core0.DropCases.ids",
+   "f2597b205bae87cc141941fa163c07940ff723272b0bcf18001a5f9aaa686ff0"
+  ],
+  "theories/DropCases.local_call": [
+   "Core0.DropCases.localCall",
+   "d3d4d8b0a1f3dc7d2567fe89b3b27969f212feba5d9dec2fb53f65e80ca4e08d"
+  ],
+  "theories/DropCases.ordinary_layout": [
+   "Core0.DropCases.ordinaryLayout",
+   "0dc6b782a90b42e894a02dc0882c673ddef0d246066b59a0b0725b6a6151fe29"
+  ],
+  "theories/DropCases.partial": [
+   "Core0.DropCases.partialMove",
+   "0774702144dc5490e4c0430ac22417b1a7550cc3cb3c18d5af945606eff8f915"
+  ],
+  "theories/DropCases.pop_after_defer": [
+   "Core0.DropCases.popAfterDefer",
+   "4ffccf22fc024832de71f6ca7d978e09b346fca6e47bbb1533f94f796a54214a"
+  ],
+  "theories/DropCases.replacement": [
+   "Core0.DropCases.replacement",
+   "52b251bf92505181431e264f4c529f160726c9023bf31d3d00c6ee97f1d7b9a6"
+  ],
+  "theories/DropCases.replacement_order": [
+   "Core0.DropCases.replacementOrder",
+   "11522c3f65a457eef57a920b4b48b43d100fe08cc516689a4bf915818b706c1f"
+  ],
+  "theories/DropCases.run": [
+   "Core0.DropCases.run",
+   "12956b041ecd936effe8288728d7c7a82006b2e17992644b5d44d919315e610d"
+  ],
+  "theories/DropCases.self_move": [
+   "Core0.DropCases.selfMove",
+   "05391d3dc88872d6e1e77a4ff8252c8e10ed869ebb7112ac9ade326dca388228"
+  ],
+  "theories/DropCases.skip_moved": [
+   "Core0.DropCases.skipMoved",
+   "d9843dab99a2051a6f609cc6a6b9c148a25f06e01b6ce1a7c296ac0bd00fa542"
+  ],
+  "theories/DropCases.two": [
+   "Core0.DropCases.two",
+   "587987f26cc3d828102cdcae48d957ea74d27a60eb0c2c731b91fbd09a1bd6a3"
   ],
   "theories/Effects.abort_source": [
    "Core0.Effects.abortSource",
@@ -10961,6 +12065,338 @@
   "theories/Examples.write_through_disjoint_exclusive_loans": [
    "Core0.Examples.exclusive",
    "212484d3600b88dec7876d55df7cea74a94ad55556f493aa89921446c0991338"
+  ],
+  "theories/Exit.Examples.broken": [
+   "Core0.Exit.Examples.broken",
+   "5731d6e481ff3c7c937b52e201da24b508d55704383ab769c4c554d526cb2d14"
+  ],
+  "theories/Exit.Examples.continued": [
+   "Core0.Exit.Examples.continued",
+   "5e050847771ee76c0495561527a53d96f4555d9b377858f48c60f5a2e0406ca0"
+  ],
+  "theories/Exit.Examples.frames": [
+   "Core0.Exit.Examples.frames",
+   "5d0eb263b8dc2d8a39ca6374eff718d079f17a3a8619ff652b7a5d65fd0a09af"
+  ],
+  "theories/Exit.Examples.loan": [
+   "Core0.Exit.Examples.loan",
+   "2c714da47df0bdb92585ded98357d80e2191a809dfc5b3142d792d3323f5d22a"
+  ],
+  "theories/Exit.Examples.normal": [
+   "Core0.Exit.Examples.normal",
+   "03711a487198b55972c7f21e0ea55f17d9ac553eea0091a88c6f7d5de8c95af6"
+  ],
+  "theories/Exit.Examples.returned": [
+   "Core0.Exit.Examples.returned",
+   "cc9f6982de648503f3463ff157e94ddbee9ea01c158c223858d42d2c8179279c"
+  ],
+  "theories/Exit.Examples.stray": [
+   "Core0.Exit.Examples.stray",
+   "cc18072a259633bfdb952c6c2738914645e26da3c3a1dd241cf73a5740150682"
+  ],
+  "theories/Exit.annotate": [
+   "Core0.Exit.annotate",
+   "86d6e0c234aa88aaa2effadd9d26c6dd20786de1f753439cf57cf631d90aee29"
+  ],
+  "theories/Exit.annotated": [
+   "Core0.Exit.annotated",
+   "9133d673f26e5e48d73e684fc73997dcf2a3abfc63385aec11429703509517d1"
+  ],
+  "theories/Exit.boundary": [
+   "Core0.Exit.Boundary",
+   "e976e834402c7051bd7bbcc74f5238b710119c60faebf3035598e0aeb16b3e8f"
+  ],
+  "theories/Exit.catches": [
+   "Core0.Exit.catches",
+   "652449094835a5b0d46dd58909368d5dccbdd52a19b4a4a47f03c2a314bef84b"
+  ],
+  "theories/Exit.destination": [
+   "Core0.Exit.destination",
+   "228368542bc84b13a4b392098cfbc2f3bd35bbf0ddcdaecc720e4e29b4bc4d9a"
+  ],
+  "theories/Exit.drain": [
+   "Core0.Exit.drain",
+   "9530683a4cbe21b11651b0e313b144f19a98b357338fee0edb7edd1a415e67e3"
+  ],
+  "theories/Exit.drained_once": [
+   "Core0.Exit.drainedOnce",
+   "1c6bd5af1699b0ae14fc81ebb44c9c95faadf6bc445bbb25cc2f869f2f2f9e26"
+  ],
+  "theories/Exit.exit_safety": [
+   "Core0.Exit.exitSafety",
+   "9b4eb4ff979e4ec5e80afd9d1d69b98720d021e3921db2c59773c0f38fdeff9c"
+  ],
+  "theories/Exit.exits": [
+   "Core0.Exit.Exits",
+   "0cbea56659e39f65052bfb9f3b5b9741821d10b862507ae081746941264e71fd"
+  ],
+  "theories/Exit.exits_exact": [
+   "Core0.Exit.exitsExact",
+   "f7053efa3383f65ca81679eb31af316ea35b1b4747f17915c60fd91a9ab4514c"
+  ],
+  "theories/Exit.fall_iteration": [
+   "Core0.Exit.fallIteration",
+   "3ba0d2f787e210609648ca92df8350ede781998e3f0341d7368892e7dfa5c7d5"
+  ],
+  "theories/Exit.jobs": [
+   "Core0.Exit.Jobs",
+   "d4782d3567bb8faa18d91ae52f328477cfbeff3d59486114b91b54d52d71a8b4"
+  ],
+  "theories/Exit.jump": [
+   "Core0.Exit.Jump",
+   "8795d5c99e394819f64c480da6d36030c8da1805aa768c2f4e09ca31ec062743"
+  ],
+  "theories/Exit.live": [
+   "Core0.Exit.liveLoans",
+   "27165744a90243d228ab4da27d2b57637b2f459d6c72c069b311f3eb942db6c7"
+  ],
+  "theories/Exit.live_append": [
+   "Core0.Exit.liveAppend",
+   "e6323777944bd4341ef41d3bc56ed662631a7e14d64e8880cb0962786f264736"
+  ],
+  "theories/Exit.nearest": [
+   "Core0.Exit.nearest",
+   "23d0043599cc9837f630386835eb6abe1675e8e3764de9158d3d633e62b390af"
+  ],
+  "theories/Exit.no_iteration": [
+   "Core0.Exit.noIteration",
+   "74fe2ee2981d39672c247aad5ebe88a704259124cb0e7320902706feb0b1fcfa"
+  ],
+  "theories/Exit.partition": [
+   "Core0.Exit.partition",
+   "93fd019cb8522eaa0cf24f08a3d42e237cfa7762b8bb82a2ef244277aceef4ec"
+  ],
+  "theories/Exit.region": [
+   "Core0.Exit.Region",
+   "33b67d5a23f71112396d8d7a100d86bb3522a7b586f540e011bc6ffd33d862a5"
+  ],
+  "theories/Exit.retains": [
+   "Core0.Exit.retains",
+   "c7c9ca56e9dbe8cfd74806c6ee97b083d9510a9be52b5da92e238aa4b58a1526"
+  ],
+  "theories/Exit.route": [
+   "Core0.Exit.route",
+   "abd217b2fd5e4e25b50c919e91e1c0621e72414cac688c63626a664d791597eb"
+  ],
+  "theories/Exit.route_exact": [
+   "Core0.Exit.routeExact",
+   "9acb7ebdf62bcd6e20e2ca3fe270c31a578888b5797d3be4247408076cc40700"
+  ],
+  "theories/Exit.routing": [
+   "Core0.Exit.routing",
+   "cf1cb9efd5c66555aadf44e788fd56544537b151d620b6dff64f38e7734ec6c8"
+  ],
+  "theories/Exit.split_exact": [
+   "Core0.Exit.splitExact",
+   "9936face2eb310df9ca8b36369c10dc0c39d318dd40b39889c5da92a3de4cb78"
+  ],
+  "theories/Exit.split_exit": [
+   "Core0.Exit.splitExit",
+   "9ff652a8f009c03ce1960dbda7532965c2c10e877706d0f13f9d3755fa51abe6"
+  ],
+  "theories/Exit.stack": [
+   "Core0.Exit.Stack",
+   "e2fcfd7023ebb6a6714ec42674290c06f3b842fc2423a859347a3215b9f1f7aa"
+  ],
+  "theories/Exit.target": [
+   "Core0.Exit.Target",
+   "d31163eeb89d1d2876bf17917752871d1ed31b63ccaba2f10fe6f162ab4867af"
+  ],
+  "theories/Generate.Tests.bad_join": [
+   "Generate.Tests.badJoin",
+   "7f15e9cb54d72f12091091b21d2d6396d18a32c3b661b7c531adc75f02be6fbd"
+  ],
+  "theories/Generate.Tests.budget_is_unknown": [
+   "Generate.Tests.budgetIsUnknown",
+   "c4397e699e575fb490bc45156e5c680e82980efe1f7c1a8cca52b7595877874a"
+  ],
+  "theories/Generate.Tests.closed_self_loop": [
+   "Generate.Tests.closedSelfLoop",
+   "5990718f4a7fa4a9552921f69ac30d4b822270f3d9a2783c0ae4ad0326ab69c6"
+  ],
+  "theories/Generate.Tests.discovers_join_and_loop": [
+   "Generate.Tests.discoversJoinAndLoop",
+   "5acd7f8cc780ee49f54b2ba5fef7cb9586de2ec71cfb18b19fa126bd55aa851a"
+  ],
+  "theories/Generate.Tests.failed_exit": [
+   "Generate.Tests.failedExit",
+   "b104be35219a171efe70ed1b060b531f1a97a657b06752a5a35551c1cb68c0f5"
+  ],
+  "theories/Generate.Tests.missing_node": [
+   "Generate.Tests.missingNode",
+   "5d6c6e15d2a8fcdd6ef975c40f744aa2e98a02cc520c54bb832a0b2725bd7c86"
+  ],
+  "theories/Generate.Tests.no_invariant": [
+   "Generate.Tests.noInvariant",
+   "05794c3e40f6d5375a88f8806912c9cfd5953f111577cf1865f87109025d57b1"
+  ],
+  "theories/Generate.Tests.one_bad_arm": [
+   "Generate.Tests.oneBadArm",
+   "531f7b6de6dacb368161ad1e4655c2872b23e3b19dc08fbc876aa7754dc4acd1"
+  ],
+  "theories/Generate.Tests.reachable_unknown": [
+   "Generate.Tests.reachableUnknown",
+   "55ba90b82e487d3d8ac69998d294a62ace76eb6af3dbd156c9d67f0d980b65f4"
+  ],
+  "theories/Generate.Tests.unreachable_unknown": [
+   "Generate.Tests.unreachableUnknown",
+   "be2a6c3dad719e676bea45d261b20269734130bc4daf320e761bdd7281cedfd8"
+  ],
+  "theories/Generate.answer": [
+   "Generate.Answer",
+   "5e02817055286f3dd0a8d2ca295fe718018992c58e4c3bbdff16f7c43fa3d78d"
+  ],
+  "theories/Generate.bound": [
+   "Generate.bound",
+   "096e2492b3fde13eb1e058c91e70d49d3f21b78df80af6d8bc1a0e594b19c0e2"
+  ],
+  "theories/Generate.bounded": [
+   "Generate.bounded",
+   "b3a09c56f14acc423de7a4638afdf04c2176b8bbe3555c1968c564f0c174f8df"
+  ],
+  "theories/Generate.bounded_bind": [
+   "Generate.boundedBind",
+   "cf3c8ad1f525104f19920c4f6625b5f8962a9e60efcc97d4adb67bddd55187e2"
+  ],
+  "theories/Generate.bounded_forget": [
+   "Generate.boundedForget",
+   "30530be2e89433c065cc3f6ecfe3a62a0e2d9eb390d36e6131c30a4258f2a867"
+  ],
+  "theories/Generate.bounded_row": [
+   "Generate.boundedRow",
+   "082aea613a8778536095909e16933cdc3ebc5057453d9447b078d356bba73d6d"
+  ],
+  "theories/Generate.bounded_transfer": [
+   "Generate.boundedTransfer",
+   "f3760bae0ed8515b5fbfff202ddc9dfd672c8c0200e1a50fc3c920afe8b4e50d"
+  ],
+  "theories/Generate.complete": [
+   "Generate.complete",
+   "a04fb66d2b3c06260c122e96dc4ee2274122fd36f3cdae5262cf7b5b0452d370"
+  ],
+  "theories/Generate.distinct_forget": [
+   "Generate.distinctForget",
+   "9d51a376e72dceb15aff4d0b8f048debad15cd25878eb404cb9c2752c1308bd5"
+  ],
+  "theories/Generate.dst": [
+   "Generate.dst",
+   "f122884c0713aaea1432d854ffaf211673f3a0481b3a8daa51a5b44967e2b934"
+  ],
+  "theories/Generate.edge_step": [
+   "Generate.edgeStep",
+   "786d1cb253e7fc44b46175bc6935c58b32dbb5fd17abaebf4ca1a09891966bb9"
+  ],
+  "theories/Generate.edges": [
+   "Generate.edges",
+   "782357eba61cfbceac18cb948680b9998920f72e311220e7e1de3f4563e4abd4"
+  ],
+  "theories/Generate.enough": [
+   "Generate.enough",
+   "4389969940fe33c19ce6b30776ce8f61397a5e19c76f5971a18d75adc90551a4"
+  ],
+  "theories/Generate.explore": [
+   "Generate.explore",
+   "c7f48785f8406aa8cab3016796a4d762b8f8eb840dde5682e1d56eb5bf26d690"
+  ],
+  "theories/Generate.forgotten": [
+   "Generate.forgotten",
+   "6eae8757e1c1d2293cd6fe253f2c0e954ef8283d8a344fb5a0246acb16e6b12c"
+  ],
+  "theories/Generate.forward": [
+   "Generate.forward",
+   "4d662628ed091752c8d7ca78b99bfd0a7ecd296b5ebb113ad1ccfe3faee32d1c"
+  ],
+  "theories/Generate.fresh": [
+   "Generate.fresh",
+   "b851641af26cbef298adcce2cc85d92e902f692e68278ecc8b4cbfef5332edca"
+  ],
+  "theories/Generate.frontier": [
+   "Generate.frontier",
+   "3eee1227283a48174cdf44ee2ab831f95cd36e1752c39bc2f7b6a18f206ec9e2"
+  ],
+  "theories/Generate.generate": [
+   "Generate.generate",
+   "178d98821f2ae9e7a8a42399fc998e108dc8425ed2fe181b1d822c51fc9c3b62"
+  ],
+  "theories/Generate.generated": [
+   "Generate.generated",
+   "72cd26601de4ac47a330f98cde69d357fdb1019fb7547bcdceb6623f18fa55ed"
+  ],
+  "theories/Generate.in_words": [
+   "Generate.inWords",
+   "1b219db4964faecb81975de0feb3207db40d9201b18e6a2f45331c1f72909de7"
+  ],
+  "theories/Generate.inside": [
+   "Generate.inside",
+   "212e1196d47bef854c03d25896d3f9e048992041afe516fb801258d902feda7f"
+  ],
+  "theories/Generate.least": [
+   "Generate.least",
+   "d682d49ff12303db87076e8e9e25e41eec2679c3d2c9c9e7dd06d1c532a03a7e"
+  ],
+  "theories/Generate.literal": [
+   "Generate.literal",
+   "98f9f6c96353950821d44a50b0749759df34c3c7b5f1a9807ff4ea4c31596dd2"
+  ],
+  "theories/Generate.lookup_member": [
+   "Generate.lookupMember",
+   "591fb24ff5b5ea896e7924c7565b4a3babb97a3bc8bd1cd3a9153114bfbe683e"
+  ],
+  "theories/Generate.models": [
+   "Generate.models",
+   "f441edafc5cb27a6a3ae3460d2608e5d24e44bf0bdd69e69083308e815f7b5e0"
+  ],
+  "theories/Generate.names": [
+   "Generate.names",
+   "72639afefd0677dd76aa5620bb1060fea0a9992ab64495594c638a6473345a72"
+  ],
+  "theories/Generate.next_exact": [
+   "Generate.nextExact",
+   "257057f8fdd21d15e20b23eb8984f5c039aac57d6db7320727eab1658be3786a"
+  ],
+  "theories/Generate.next_row": [
+   "Generate.nextRow",
+   "e2f92adaead303086540f0b61c73250d421aaa188760a89f8402b657f093442c"
+  ],
+  "theories/Generate.origins": [
+   "Generate.origins",
+   "2913078b6eb698801e859d84a9d653ede3e88b14aef0bdcb24f445f6c558df60"
+  ],
+  "theories/Generate.rejection": [
+   "Generate.rejection",
+   "95a06f9c36e36e4c8fe6157a736ff7913ec7e76097449fead6b3d3c2a8409c49"
+  ],
+  "theories/Generate.saturated": [
+   "Generate.saturated",
+   "d447af6443c378a77ff218d6cb8f92b324b09ce78215221e43f83deff50de17c"
+  ],
+  "theories/Generate.stays": [
+   "Generate.stays",
+   "ac55e461136f1583a9b9e1b07e533ac0ad3c38d9c8b54589cb2237fff1f7747f"
+  ],
+  "theories/Generate.successors": [
+   "Generate.successors",
+   "b3a7d0f9cb8c1064a5e63bec0d8fc4e1860000963958a00282cf14e110dcbbee"
+  ],
+  "theories/Generate.terminates": [
+   "Generate.terminates",
+   "0e8102b0b8167ef48804f4a8caa671692e5ff350fc7740e4a150522b3ccbba85"
+  ],
+  "theories/Generate.universe": [
+   "Generate.rowUniverse",
+   "5603481c18c27d3f8d928a3c9dc3bebaf26933b7d18e8fa7f87be12d48e61f3d"
+  ],
+  "theories/Generate.within": [
+   "Generate.within",
+   "534e7a6c670f7bc234f0d0b81e524d47456f6bea90e7958eac447955d0278b6e"
+  ],
+  "theories/Generate.words": [
+   "Generate.words",
+   "e557c2e10cb5403893ec49bac8407e5865241f2556d0b513a76efa325df8bfb7"
+  ],
+  "theories/GenerateAssumptions.audited": [
+   "Generate.auditClaims",
+   "898c52807df585be05dcd6eed310e1239e56e1f24dbe29a63e6aae15828065a8"
   ],
   "theories/Index.address": [
    "Core2.Index.Address",
@@ -11282,6 +12718,286 @@
    "Core2.IndexSoundness.valid",
    "6629ad1054f7e88c19e1090315bfc50c25162ac2ee5c91422d106675f5742b7f"
   ],
+  "theories/LastCases.cannot_delegate_writer": [
+   "Core0.LastCases.cannotDelegateWriter",
+   "3eef851bc69b8746f3497215990bbae218fd10c7a4301c539b4ad983304f6188"
+  ],
+  "theories/LastCases.chain": [
+   "Core0.LastCases.chain",
+   "cef358031163d2fc4c3e63391527e6d99ab5599f9f44e36aa0fe3c9cfce5fc93"
+  ],
+  "theories/LastCases.change_other": [
+   "Core0.LastCases.changeOther",
+   "15040d5bd71c1695623c12c076446130a7efb7f2e74477e5de924b911eda924b"
+  ],
+  "theories/LastCases.cleanup_changes_slot": [
+   "Core0.LastCases.cleanupChangesSlot",
+   "587b0c3cfbbd9adbdb4a0d1047ba13495a178a321d57bb3c3ce71916a6d5e934"
+  ],
+  "theories/LastCases.clear": [
+   "Core0.LastCases.clear",
+   "d60b94116a84531565cd91a925615e795b756ef3f081cf77e34ec10bc37d3239"
+  ],
+  "theories/LastCases.cross_call": [
+   "Core0.LastCases.crossCall",
+   "1a4ed83b4951f262c7d1a9b21aa78563d473ce09028f5b447441d523b229fa40"
+  ],
+  "theories/LastCases.discriminant": [
+   "Core0.LastCases.discriminant",
+   "3459de92f4041a780840838e4fdd8bbca0e04e7c063168943f5cd041a34c5e37"
+  ],
+  "theories/LastCases.field": [
+   "Core0.LastCases.fieldPlace",
+   "30994bff579fea20d2d3667130510b0f46400f7aa6d7b0c50c4c52afd4140d60"
+  ],
+  "theories/LastCases.field_sibling": [
+   "Core0.LastCases.fieldSibling",
+   "69d5d25607bafbadf52a62616392c728f96c18ccc75c3697bf55db9aa96549af"
+  ],
+  "theories/LastCases.forged_last": [
+   "Core0.LastCases.forgedLast",
+   "061d37250a7811ef615955ed0fadc1c16722ca7a3a82afad76f0ff4a0920f348"
+  ],
+  "theories/LastCases.graph": [
+   "Core0.LastCases.graph",
+   "e9b06d1933ba3d636829fb31fe6a9720f67541e4af8f38cc185109c4b3ae5cb0"
+  ],
+  "theories/LastCases.indexed_sibling": [
+   "Core0.LastCases.indexedSibling",
+   "298a71a5cc90bfe0dc8a36ce2e48f353704f255a302615696f06b04d0b276fd1"
+  ],
+  "theories/LastCases.join": [
+   "Core0.LastCases.join",
+   "39e9631e103427fcb0884cc139d51fc879d147a03975e93caa82697ab3333075"
+  ],
+  "theories/LastCases.last_use": [
+   "Core0.LastCases.lastUse",
+   "4c4590e7296c077c8a32957f17ac2709609769e8af21ac4bda80b573128d717d"
+  ],
+  "theories/LastCases.last_use_checks": [
+   "Core0.LastCases.lastUseChecks",
+   "9ab92075fce02373f561c8c600d4f7e1bed1bcc045e58b033e0e071d46edf255"
+  ],
+  "theories/LastCases.lies": [
+   "Core0.LastCases.lies",
+   "0ac3f543ea248ea0c805b804a9d7605b71cd7b6f023d417f28571209a3907d91"
+  ],
+  "theories/LastCases.move_projects": [
+   "Core0.LastCases.moveProjects",
+   "24058107d7d2c45cae805192b7aaf593021867e26fb47108aaf2cca97131e201"
+  ],
+  "theories/LastCases.no_end": [
+   "Core0.LastCases.noEnd",
+   "157debffee4ef760f8c485475d40fe94ef072cb8876a7e01ce9e4c41f8c9f691"
+  ],
+  "theories/LastCases.one_arm_bad": [
+   "Core0.LastCases.oneArmBad",
+   "ed3eb21bda6da6c4f0f4efce5db36e19e8f4a50064eb1b9cf51cb9e4e1b4044b"
+  ],
+  "theories/LastCases.overwritten_slot": [
+   "Core0.LastCases.overwrittenSlot",
+   "8278566392a4542ac0882022afd54933c1ea3558977487e9e30537e6c16b62c1"
+  ],
+  "theories/LastCases.owned_exit": [
+   "Core0.LastCases.ownedExit",
+   "ffb694bb0aee212244162f587f35bc13567a094df3a984309316156f8c2314dd"
+  ],
+  "theories/LastCases.owned_exit_checks": [
+   "Core0.LastCases.ownedExitChecks",
+   "2909860a515dc8755a21b3a250424bdb25d7873e062f8f487bc81c25547c5226"
+  ],
+  "theories/LastCases.pair": [
+   "Core0.LastCases.pair",
+   "d79f9de84a1299e19341c99b0b3da7ad8e2ee361fd8b2a7e7982673b9741a3c4"
+  ],
+  "theories/LastCases.pair_bad": [
+   "Core0.LastCases.pairBad",
+   "6bbda5a25c1e59f2f5fe3769ead11c7568d489e2841a328480fa84f93d153fef"
+  ],
+  "theories/LastCases.pair_facts": [
+   "Core0.LastCases.pairFacts",
+   "9b18d77750da138e05f652c8e9dd4afe3b5309a202c6f951200b0516de93537c"
+  ],
+  "theories/LastCases.pair_store": [
+   "Core0.LastCases.pairStore",
+   "5e607d816fe247ebbf1e8b307f3ce627859f4921d3c355c5e25ac12ce537dfbb"
+  ],
+  "theories/LastCases.pair_value": [
+   "Core0.LastCases.pairValue",
+   "3bd6c31d3997dd24083fc4df3ffe4811c16688b7ea6dc626bb9418f8d75ea3c2"
+  ],
+  "theories/LastCases.pending_write": [
+   "Core0.LastCases.pendingWrite",
+   "4dabc4cc0f7050a6a508df3873e28991a82b0ed8ca9d48612590eb89b7cd3990"
+  ],
+  "theories/LastCases.read_projects": [
+   "Core0.LastCases.readProjects",
+   "e8e9e927e2e3ff3265d2f650111c02077995a01595b19680f277c3bc27c8d3c2"
+  ],
+  "theories/LastCases.reassigned": [
+   "Core0.LastCases.reassigned",
+   "854e538cd830c92468f2056a2a3afb8d88aa890edd9ce86f479e3edfa34d373b"
+  ],
+  "theories/LastCases.reassignment_bad": [
+   "Core0.LastCases.reassignmentBad",
+   "50ecc09299985fda0a967c58fb2c0dcd01c29927fdc84aa79fdee5a065a44c60"
+  ],
+  "theories/LastCases.replace_pair": [
+   "Core0.LastCases.replacePair",
+   "91dd400936df4332b541861294d5e1132fd1ebe364873b88625dab8c42feb86e"
+  ],
+  "theories/LastCases.restored": [
+   "Core0.LastCases.restored",
+   "1c27dc4f77f008a7e4f909acb038dfdb7ba65a8d6e83827ea0f0fe0e20b9cbf1"
+  ],
+  "theories/LastCases.ret": [
+   "Core0.LastCases.ret",
+   "cd961ff22921fc4eb20313cd4860bd1b5065907c43161c66b76be5b0502e29db"
+  ],
+  "theories/LastCases.saved": [
+   "Core0.LastCases.saved",
+   "aec6d965e681a766fd12341f8d5af755e39d5a746ff3a7a055f9b6a91be6eb2a"
+  ],
+  "theories/LastCases.saved_break_bad": [
+   "Core0.LastCases.savedBreakBad",
+   "2914d711565ed87b119d5cfe3cef7c70964a9acb08086e537edc9ff33b8e7a23"
+  ],
+  "theories/LastCases.saved_fall_bad": [
+   "Core0.LastCases.savedFallBad",
+   "20087da1ef749e4695827035100453ec485044c21bc8d9beb413482958160a0a"
+  ],
+  "theories/LastCases.still_live": [
+   "Core0.LastCases.stillLive",
+   "0b51da633d0447b7f7266a02d67f1f147dd8ca722f503fa624feca0041f86b1f"
+  ],
+  "theories/LastCases.watch": [
+   "Core0.LastCases.watch",
+   "c3edef1722bfb8dac1c28bc4b82a520fad9e4c2a81be31b3290f9a3267195ce7"
+  ],
+  "theories/LastCases.write_projects": [
+   "Core0.LastCases.writeProjects",
+   "a5793f7f70920bbdd6370fba6bac973bafcd0378027eb3ce13ddb28b5987f645"
+  ],
+  "theories/Lifetime.advance": [
+   "Core0.Lifetime.advance",
+   "b9e75d922888dc52e9ac559dd69d5823a384ce6a3d9c3e1e6eaa2d77f597287d"
+  ],
+  "theories/Lifetime.all_prefixes": [
+   "Core0.Lifetime.allPrefixes",
+   "d5139801c15010b19e7584b00a728c060218787000d377f22fc1899aadd810e0"
+  ],
+  "theories/Lifetime.bindings": [
+   "Core0.Lifetime.bindings",
+   "a8e2364665dee814a9bb4936ad7363ae0b8d88a02e62f9df98a0870a253e1bfc"
+  ],
+  "theories/Lifetime.child": [
+   "Core0.Lifetime.child",
+   "938483d807cdbec45e4f1c4b55399be386203dd3390f28711109c77eff9ac808"
+  ],
+  "theories/Lifetime.closed": [
+   "Core0.Lifetime.closed",
+   "76a61c8a4ae957708d8dfb39490dcf571ba0953efeac099c1897776db55f0816"
+  ],
+  "theories/Lifetime.departing": [
+   "Core0.Lifetime.departing",
+   "a2b40ab617127f5af7627856bcce67a3b740419bfc946cce3db411ce33ff3d3b"
+  ],
+  "theories/Lifetime.drain": [
+   "Core0.Lifetime.drain",
+   "0f0da647696dd94431ebd1aa7ca82f01581446e054b8791ea186b034f546f6fd"
+  ],
+  "theories/Lifetime.drain_exact": [
+   "Core0.Lifetime.drainExact",
+   "03a459c86f6684981214774620bd60a2922ea9d80675f1136563e024e242bc17"
+  ],
+  "theories/Lifetime.expected": [
+   "Core0.Lifetime.expected",
+   "c260cc3d413444d730984ae8707aa8674ced785220ecf1c2e83ac16988200fae"
+  ],
+  "theories/Lifetime.failing": [
+   "Core0.Lifetime.failing",
+   "4898727d84d8fec5b9dcc3380805e230f188b97386cdbfd4ccd3345ddedcfc51"
+  ],
+  "theories/Lifetime.finite": [
+   "Core0.Lifetime.finite",
+   "c9d123f6bbcb3c741f49ac92dad3f57858a89d2acf8476133311907da0c7d343"
+  ],
+  "theories/Lifetime.finite_closed": [
+   "Core0.Lifetime.finiteClosed",
+   "ee7267c734c019fb73d316ed810a88aded863ebc7eb048a92567b0378fe11b97"
+  ],
+  "theories/Lifetime.layout": [
+   "Core0.Lifetime.Layout",
+   "7f65c9d9e4b776f198522ca2d48f90f0fb42693cf5108319cd90f19138d52a97"
+  ],
+  "theories/Lifetime.movable": [
+   "Core0.Lifetime.movable",
+   "d3070fb2f5e1af474cf9de1487f8c572f9d63153005617a832bf6bcaa6369722"
+  ],
+  "theories/Lifetime.observe": [
+   "Core0.Lifetime.observe",
+   "b48da0f7a50b6458e7df4d713b67842a853505fe2a58102a5666f194ee004a89"
+  ],
+  "theories/Lifetime.old": [
+   "Core0.Lifetime.old",
+   "365488ccc9151fb4d6d1f7d527604ba8caec9bfd1225bfdaa1eec53cc1de08d0"
+  ],
+  "theories/Lifetime.ordered_step": [
+   "Core0.Lifetime.orderedStep",
+   "e9b417818e86d7daebabf7acfb121640f99e39cfba1fc7cdf57b336319ce3eca"
+  ],
+  "theories/Lifetime.pair": [
+   "Core0.Lifetime.pair",
+   "9761250e1d7519791264b847242c11d55052d2613896178d89f1afd8a54650f5"
+  ],
+  "theories/Lifetime.permitted": [
+   "Core0.Lifetime.permitted",
+   "dfdf2bd9dcd5f88ed7455fa810e4daccacd4fd7a5d81b112b9f0bc65d668fdbb"
+  ],
+  "theories/Lifetime.plain": [
+   "Core0.Lifetime.plain",
+   "d07ae61ca0d323fd6f47f039a40dd2694e98811f3b72de326a16fea2eb10357d"
+  ],
+  "theories/Lifetime.plain_lift": [
+   "Core0.Lifetime.plainLift",
+   "263d15166a50a85b407b0ba5fa2bce4eb173a7a30e6b7f2c5362887e6a647df7"
+  ],
+  "theories/Lifetime.plain_slots": [
+   "Core0.Lifetime.plainSlots",
+   "87c09d716d1c0b0b8cb501bb77edfe785f2fc07d372e0118b335822bf802729f"
+  ],
+  "theories/Lifetime.plain_tree": [
+   "Core0.Lifetime.plainTree",
+   "45b3d1f2796387b45e6e8c5c80fdf42689b1ba272a3925dff57bdd53a26d7995"
+  ],
+  "theories/Lifetime.plan": [
+   "Core0.Lifetime.plan",
+   "9d83c5b38efc9cdfc6e66ab16c9fd37c50a88c85f8c0da621c2f6a49741182b0"
+  ],
+  "theories/Lifetime.plan_exact": [
+   "Core0.Lifetime.planExact",
+   "68952936bd9c0b378a053cd885aaa847c1e9ef0bc356ee42162ae75d9645fc4f"
+  ],
+  "theories/Lifetime.pre": [
+   "Core0.Lifetime.pre",
+   "ff07a01cb718888fda8f098947a24c80bba4f2e11b8a64dffe2ac7ec00df382b"
+  ],
+  "theories/Lifetime.progress_preservation": [
+   "Core0.Lifetime.progressPreservation",
+   "47238fae7b03a6902cc56b4749a5e24818db7bc49791c509d92d3172019bd273"
+  ],
+  "theories/Lifetime.project": [
+   "Core0.Lifetime.project",
+   "e02e86cf2e32f390c4cc53fc0e2d0bc5238052584c32f72dcc3b1efaf7f9fb72"
+  ],
+  "theories/Lifetime.request": [
+   "Core0.Lifetime.Request",
+   "9a14973193de9c91a56414da521db0e9b33e96e8aa56bdb37af7e391b051b567"
+  ],
+  "theories/Lifetime.request_of": [
+   "Core0.Lifetime.requestOf",
+   "c71c0ef0dfc9515ca97b1015b5fd340e8533dd54b96f77c0af3543ee7f4b7b5b"
+  ],
   "theories/Live.bind": [
    "Live.bind",
    "f3ef727bd782035ef633f7b8d7a42660b9eea78afcc9e1c610187fbe742cb326"
@@ -11333,6 +13049,38 @@
   "theories/Live.writer": [
    "Live.Writer",
    "435f5037ed6f70bb8ecd7f408fd78535d27fb5ad0f31131920bdad1dcd5327e0"
+  ],
+  "theories/Loops.body": [
+   "Core0.Loops.body",
+   "d156f98bdc5a39ed2a15b855b1ac998aa55b8bc9b5bcba0680f82aedc3bd2001"
+  ],
+  "theories/Loops.d": [
+   "Core0.Loops.d",
+   "a61a9b1b8543d4e0333fd502d2db4a45d772e9f05b039dfc722533a52f9dbd8e"
+  ],
+  "theories/Loops.empty_call": [
+   "Core0.Loops.emptyCall",
+   "83198be21d25989ef763af03ad5762758508fa1078cd97c8f6ca194db2c72534"
+  ],
+  "theories/Loops.header": [
+   "Core0.Loops.header",
+   "f497c8afd373274fd126fb19bc5efd1d3b7e5210a1437346a35f850720a9cbff"
+  ],
+  "theories/Loops.induction_at_cut": [
+   "Core0.Loops.inductionAtCut",
+   "41f0b72bf34b1e193babfb798fee64aae674ae82e5c04f42deb6af8bc5df9b4b"
+  ],
+  "theories/Loops.invariant": [
+   "Core0.Loops.invariant",
+   "dfbe64743632395d9280f16ca9075b9a05957685d1e01b0d5d04ac8117916bda"
+  ],
+  "theories/Loops.leg": [
+   "Core0.Loops.leg",
+   "01ab122da86cabc9681fc0b3afc1a7088d4c1885c1cbd20f51d4573c9d565246"
+  ],
+  "theories/Loops.loop_certificate": [
+   "Core0.Loops.loopCertificate",
+   "12c40b534c250fc014d11b4f2a7ef6fa832a22a085e7a144ef899228c23ff1e1"
   ],
   "theories/Memory.empty_cells": [
    "Pilot.Memory.emptyCells",
@@ -11417,6 +13165,170 @@
   "theories/Memory.tree_rel": [
    "Pilot.Memory.TreeRel",
    "16e08136b525bf3a342cc50895126b7985d655c11863d41b6dcb9398d04316e3"
+  ],
+  "theories/Modular.any": [
+   "Core0.Modular.any",
+   "7dbcc2f2108fcde878e5fba63bbe7090fa33901a63afc30066d574450a671987"
+  ],
+  "theories/Modular.change_post": [
+   "Core0.Modular.changePost",
+   "001245d115b17e23f6c29bbccd16ed928f90e588a30bb745a87d1c4e173cf454"
+  ],
+  "theories/Modular.compatible": [
+   "Core0.Modular.compatible",
+   "10e6119c2ee8841fcc53ffb330bb4a51ed2d57fbf113bffa01d165897978dabf"
+  ],
+  "theories/Modular.domain": [
+   "Core0.Modular.Domain",
+   "f860dbd706b095512ce202968b7d92047670cd32f7992b528ec0108a5823b2c8"
+  ],
+  "theories/Modular.entry": [
+   "Core0.Modular.entry",
+   "f3e80f6281f4a6671ac71c8f6363e505f2134dfbce81a6f21e41feae96eaa0e8"
+  ],
+  "theories/Modular.function_ok": [
+   "Core0.Modular.functionOk",
+   "60079c8637fe4787563c5bf7de5f703293469bafdd0472fc241cc526230a6d8c"
+  ],
+  "theories/Modular.grow": [
+   "Core0.Modular.grow",
+   "773f4c972047a73a97558e6585b5265a520b33a934f9407bdea01973a8014152"
+  ],
+  "theories/Modular.impossible": [
+   "Core0.Modular.impossible",
+   "35d3a4a23b333b537a928199559582ab373a8cd66bdd339cdfd04d5ddb18fda8"
+  ],
+  "theories/Modular.library": [
+   "Core0.Modular.library",
+   "e221c4fd1d0d95af626d29c431b8dfa29d29a228a26dcd88b662b514fe17a2ab"
+  ],
+  "theories/Modular.link": [
+   "Core0.Modular.link",
+   "001dc9ba59ec848b7a456964903284f33189c42700e4e8525e2d58e362b8a542"
+  ],
+  "theories/Modular.link_closed": [
+   "Core0.Modular.linkClosed",
+   "3b5844a0ac391fb2c1c60039748d4cff1e48c40e3e8f741b37785936fedfec28"
+  ],
+  "theories/Modular.linked": [
+   "Core0.Modular.Linked",
+   "7c1b522af0e33e68b90889273b5d1195e95f911d04f956855abf882b667effdf"
+  ],
+  "theories/Modular.obligation": [
+   "Core0.Modular.obligation",
+   "31641176080b4f33b4c07d937122082d8892306008ee13ccb8482335fbf28064"
+  ],
+  "theories/Modular.pred": [
+   "Core0.Modular.Pred",
+   "6b271706cc27e97d8dbd89d12e43082873a1f23ca8e0ba7d2982e26fbb2e4687"
+  ],
+  "theories/Modular.proves": [
+   "Core0.Modular.proves",
+   "c9cf3d024da159b5e256bc0f168f42c17c6fd0f9fbeffaafc4342921f5fdf198"
+  ],
+  "theories/Modular.result_at": [
+   "Core0.Modular.ResultAt",
+   "b9eb3869689667d578e148708471233d343a3cdcd3bb756586be45e9213d46a7"
+  ],
+  "theories/Modular.root": [
+   "Core0.Modular.root",
+   "989efe5adc4d5cb741b3539b053a41590cce363f24c416dd9425fdc6a1f066c3"
+  ],
+  "theories/Modular.route": [
+   "Core0.Modular.route",
+   "b940cb71ade5e4bb97474394fdb4b19af392a96fb843a4a30a4490efa09876a6"
+  ],
+  "theories/Modular.segment": [
+   "Core0.Modular.segment",
+   "09fd54f396cbfd545b4169ef9b9fcd99a5a3dba2958a9b91ae5537f39ee89654"
+  ],
+  "theories/Modular.segments": [
+   "Core0.Modular.segments",
+   "a59e05c6847e7b0ffce51f3a93e83477a13da8e55c21f8e307b19fd483cd699a"
+  ],
+  "theories/Modular.spec": [
+   "Core0.Modular.Spec",
+   "310cad8f769bd29945c62d33c902f3c741554e533c14e70e1841e83a7fd08b7b"
+  ],
+  "theories/Modular.stable": [
+   "Core0.Modular.stable",
+   "0f3050342706aee217d69da789aadd3ab9bc523a46606a9d4521df9ca5f74634"
+  ],
+  "theories/Modular.sub": [
+   "Core0.Modular.sub",
+   "cb266c09cbcb218b7eb4bcfeb00b51cbdd1c494c9ac575a3984ecf8914c9be58"
+  ],
+  "theories/Modules.entry_shape": [
+   "Core0.Modules.entryShape",
+   "00945cbdc5f8180115e43007f8ead669daeff50c3443379d211d23063e4fe3ea"
+  ],
+  "theories/Modules.inputs": [
+   "Core0.Modules.inputs",
+   "09fdf5eb4ae98f32a16e4ab8fe7160f0d4c335f36f78e68ece03b8fcc4686c64"
+  ],
+  "theories/Modules.int_form": [
+   "Core0.Modules.intForm",
+   "fd208f74ebacc2e8bf605ba7d587401c71293c51048bd61320773cd7aa6a3f48"
+  ],
+  "theories/Modules.invoke": [
+   "Core0.Modules.invoke",
+   "c9e296bfd6f29b74877af9bf40ef89e9c812f35a364970259b381f7a609988e3"
+  ],
+  "theories/Modules.link_view": [
+   "Core0.Modules.linkView",
+   "ca883dd66b9fec521f0b89f28b34b998d6f35b1a9f4814667d754c2ff630efd1"
+  ],
+  "theories/Modules.one_body": [
+   "Core0.Modules.oneBody",
+   "77347237d1d35a8d2f50ccac928413ef37f61a5f78b0624b576624f7cd1860e2"
+  ],
+  "theories/Modules.only_path": [
+   "Core0.Modules.onlyPath",
+   "6d4d8ee786bd0485584f1dacc4d19d488eae0532d48084ff897f58c86e16edb4"
+  ],
+  "theories/Modules.output": [
+   "Core0.Modules.output",
+   "4d229f34e82cf59017a434516a1ef1248f51e5c8c0a382d647922dad9e032ef8"
+  ],
+  "theories/Modules.pick": [
+   "Core0.Modules.pick",
+   "a9a30882b94aad6271f2ffa9fe1606f68284e1138c4bc0ed0e6f2bf11853ccb5"
+  ],
+  "theories/Modules.prefix": [
+   "Core0.Modules.prefixFacts",
+   "c0839dc19d5fbfc34a4dc494b4743683f5abf0c69ff9d635374c6bb6fe872df1"
+  ],
+  "theories/Modules.recursive": [
+   "Core0.Modules.recursive",
+   "c1755d5ea1aa980030234628f0e6c300782cd56b39cd405edbeca45e60b5d2ae"
+  ],
+  "theories/Modules.recursive_returns": [
+   "Core0.Modules.recursiveReturns",
+   "65868bb01803f164a1fd29f43c7e617b773b89b4a100959176391e75152e5d38"
+  ],
+  "theories/Modules.simple": [
+   "Core0.Modules.simple",
+   "5eec7cd5fea6b24876eafc717e9233f4dc7a3a643433e507e43d3a5c1ffdcdcd"
+  ],
+  "theories/Modules.slot_ok": [
+   "Core0.Modules.slotOk",
+   "89756edaf8a1343594880399d9ae657de49920f00c541664cc603f36ea00c396"
+  ],
+  "theories/Modules.two_sites_and_recursion": [
+   "Core0.Modules.twoSitesAndRecursion",
+   "3c7ca8d31797ab7bf969a35fc94cbaadbd8ef50452872a9cecf5cc65e6c582fe"
+  ],
+  "theories/Modules.unary": [
+   "Core0.Modules.unary",
+   "b7199e2fdee12fa5c2a3efc35daead1c777bbfb6a9e19d6de5e60c6f9ae18fe2"
+  ],
+  "theories/Modules.view_body": [
+   "Core0.Modules.viewBody",
+   "0fe1f00495815e889b8e388dec1a8f3a6b3ee8e4d5a993932a23f6cc8c1549a4"
+  ],
+  "theories/Modules.view_domain": [
+   "Core0.Modules.viewDomain",
+   "5145f50272b31732b7480876826c4303311281180c4aac2a241ad7d2dc90c40c"
   ],
   "theories/NestedTake.after_move": [
    "Core2.NestedTake.afterMove",
@@ -11974,6 +13886,62 @@
    "Core0.Panics.Typed",
    "b7bc93ab8f52801074241dd4a5d385f3b8deda5e8ded1b30d2b0273ba22bdaa4"
   ],
+  "theories/Selection.at_length": [
+   "Core0.Selection.atLength",
+   "1c5c2e42a8e8a8182be45e355cbd3455a17371dcd9f25db96277d68664559e46"
+  ],
+  "theories/Selection.conflict": [
+   "Core0.Selection.conflict",
+   "a5731bd9f711b07a6cc4be67cd21abe77d86ea026a06967bfe2f410631137aae"
+  ],
+  "theories/Selection.converted_max": [
+   "Core0.Selection.convertedMax",
+   "76adea136409aa6b87bdefe2aa7740f72ce281dae3cdd674039f7b8d267a20bc"
+  ],
+  "theories/Selection.dynamic": [
+   "Core0.Selection.dynamic",
+   "a0acb1717f71ca1d5437272b759de4dfb20f1f7172a069b4028fd38ce5f8b65e"
+  ],
+  "theories/Selection.element_int": [
+   "Core0.Selection.elementInt",
+   "b1ce0a2edc43df5d1f0a08f1a11f73d5f40b5a7b5fc6ef20021e54222429327e"
+  ],
+  "theories/Selection.first": [
+   "Core0.Selection.first",
+   "0a146b390c7c4cb71215e97643613f722e0d9b0c505aa31efcff3f7982e80624"
+  ],
+  "theories/Selection.first_checks": [
+   "Core0.Selection.firstChecks",
+   "c1e03db55895616dc3de8d3a04ff4cfa9defa24a9f1d3b2832be1e784a78ccb5"
+  ],
+  "theories/Selection.indexed_bad": [
+   "Core0.Selection.indexedBad",
+   "58f8978eb68f224885a186567fdfcf61dcd2b375f10e340f21436beb4730e093"
+  ],
+  "theories/Selection.input": [
+   "Core0.Selection.input",
+   "07d146be10764bf243ae6ddd98258326df243f1bce3025ab447bbd55e4f943cb"
+  ],
+  "theories/Selection.malformed_signed": [
+   "Core0.Selection.malformedSigned",
+   "3d98e09eebec0caf6d272c926c597298fa977ac55c0dd86131d16cc82e19afdc"
+  ],
+  "theories/Selection.moved": [
+   "Core0.Selection.moved",
+   "eedceb8f8dbc1f07384c6797531ff26a0ea549d22bcd6eb265cb8e282e55ec09"
+  ],
+  "theories/Selection.selection_exact": [
+   "Core0.Selection.selectionExact",
+   "3dade54c5a62ff3d5905c6192a7974fe9a910cc261b7ef091a08391084aad50f"
+  ],
+  "theories/Selection.selection_for": [
+   "Core0.Selection.selectionFor",
+   "f283b3e2ea459a16ab2ad63f1f47764bd69678c7821d5989b78f477297daf000"
+  ],
+  "theories/Selection.selects_second": [
+   "Core0.Selection.selectsSecond",
+   "80c955b8fc851c1afc122afac6d85093eaf0834d7204f7ebaa8eda06dce66fc9"
+  ],
   "theories/Semantics.advance": [
    "Core0.advance",
    "3f04f06fdb9ec3efe0f398351cf6a9d6c5618068c98646639d0095b76a47145b"
@@ -12254,6 +14222,10 @@
    "Core0.wellTyped",
    "ff1f81b57544948138f5f05df56fd15fc929e075d1b491714107870e59b03912"
   ],
+  "theories/Usize.bounds_iff": [
+   "Core0.Usize.boundsIff",
+   "252bb3d722d0269b34d46eced4cf36744af427ac5464efaff33bb38ff8b89135"
+  ],
   "theories/Witness.Tests.accepts_join": [
    "Origins.Tests.acceptsJoin",
    "6c2e1115721ab98e63d5a40da7b27c37c0b8a517d3f51645adf9f58b27535804"
@@ -12329,7 +14301,7 @@
  },
  "files": {
   ".gitignore": "c5a06c7cda72bdde975c417280738d2d778dcb8ffd1aa2a2163185ac793a69ee",
-  "CONVERSION.md": "85c828caebe5a5302e584b6c66bd57cf307b343e435fb897f3209d1d93a5c11a",
+  "CONVERSION.md": "887608845b80f776ce942a02e2bdf9747a2bddc5473b037d9d79be676bfad16f",
   "Makefile": "bbdb696601491555278836d6f98cb49e7467767d3ca9b95c81da6a99ca0e4093",
   "README.md": "88a82341cbb1c0e18cb637885409ac961626f1d9635b28cb40a1167c00fb0b39",
   "_CoqProject": "b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8",
@@ -12410,9 +14382,9 @@
   "cases/services/README.md": "50b9c098b643d0942131d4ef922358f53097c79a00f7bd08356dfb48326aebec",
   "cases/services/providers.and": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
   "cases/services/window.and": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
-  "coverage-baseline.md": "a778ff5a839febd16745f33e4aafdc3377e84d0578954d079390b52ff2fbcafa",
+  "coverage-baseline.md": "f672ed7034340e6ed36e5832d685851423eabb3a7e0930d876b8763bc016b844",
   "coverage_audits.py": "05eb1ae2bede4374f6eb01e5f7a9f0313ffa92ab80ed8c62c531f4b09e110dbf",
-  "coverage_links.py": "51d63027ce22f1d877f75f0012ce7e3ea9e437cd855ca76a7e531433f066dd76",
+  "coverage_links.py": "2d3e6f476609309534556b92b015bad3f5e3e619960084773a35a14d898f0adb",
   "coverage_members.py": "5dc63ec09cb060458b246ea6ecbcdf6d5b442cc5d2b16923af65afab91410f8e",
   "coverage_refs.lean": "bdbc283bac5c873b1929520dc15efdebbdafae43e1f47c31e042e8fce3af87aa",
   "coverage_refs.py": "369fc7e5047ed66e3e1852337a6fb8c2eac36bcd5219e4ba0809b2ba0266f0ff",
@@ -12421,18 +14393,32 @@
   "lean/.gitignore": "2a3046b0899b696b4efc125d53e303007dccd1fc46d829379c70de25128c9644",
   "lean/Backfill.md": "7a3725668caa82de20bebc255498105c1ffff985788d8ef314a944bb8a603bb1",
   "lean/BackfillArguments.md": "37311f1d85cf315a3aa523e60da9c843f8647b9c32340468be828691841ff951",
+  "lean/BackfillCallCases.md": "65e9d3841b1b80d6e0e516389cf56140e27cd42abcde0ebdea15caed992e17b4",
+  "lean/BackfillCallGraph.md": "7d5fc2dfed9ff07b50cb1cc7dc9ead4143c2d2028fceb0eb72f733b446c000b0",
+  "lean/BackfillCanonical.md": "8051f4803b4bcc834c57611f07193bfcec982a0eed8ea276d4f626be16119b54",
+  "lean/BackfillCaptures.md": "69e95c82dbe8b3467e6a1e7c81179d0c32ef468ca1696d15f0e284d3aa7a6374",
+  "lean/BackfillCleanupRuns.md": "22779e4e7f04869807b7f8b51844bdb807bb921d31ebd34a7e71000b44bd0b81",
   "lean/BackfillCore1.md": "a98ded5a0deeac80f1d2a3792738492ffd0c11e8cd50827e5a6491375026b034",
   "lean/BackfillCore2.md": "1d0ede7b108cf597b20d6a4b8938d81a1a052ff905ba8e1f3b81fe97a435e8e1",
-  "lean/BackfillEffects.md": "f49f8c6c98edfffc798c60ef06d1d718c7023158670f4983f4c9df8a18de69af",
+  "lean/BackfillDeferred.md": "4ad4114a43eaa9d1aa77358887cacc282d570f6d99f391528e411b5cb4d1fdca",
+  "lean/BackfillDestruction.md": "654588d46afb5b1995654f0e623a7cf2d6dce8e352c91ff18ea10c900bc9b6ef",
+  "lean/BackfillDropCases.md": "8b1094c1a00dfde59f98291aa03e021a2059d5ab5ce333a846390af6c0b0888d",
+  "lean/BackfillEffects.md": "847cc7fa08aebbb2f92f4e6dc99ac42f1f0fe8b23b027cbda2e902c175218711",
+  "lean/BackfillExit.md": "f66efc89f1bf7fbe59d6c1c5be138e6d4f67ac26da403418cd6e10569eae366b",
+  "lean/BackfillGenerate.md": "7b47b979609202e2f7b6a432e582edfde9c9b793979ea658b4d9247cc9381738",
   "lean/BackfillIndex.md": "1aa054b6db66a9db9d1209e653074c82c2f6b5a099bd07b4a70cc9b987ddf9c5",
   "lean/BackfillIndexExamples.md": "4e63df85325d1ade176b9a6b9dd4b7f79d45e0343bae8c332ceb4408420fb820",
+  "lean/BackfillLastCases.md": "ea6ae28ce2c73016844682503b2cb7ed73c48c01d2a065cfe616c337748abbe7",
   "lean/BackfillLive.md": "25e64ef982c81e974ad9a3be8d91cd0dfc3ceb44a9e12a84a511fb952c17aae7",
+  "lean/BackfillLoops.md": "3da14cd48d3e63b540c084daed4b1b774259092917699df0433762f167f7d8ce",
+  "lean/BackfillModules.md": "89f573901315c8f99fd9513d6233cfa2a3c3ce0b7322dbbc26237c3a1f81c322",
   "lean/BackfillOriginOrder.md": "40921c917223314316dbf1c29dd955f5b362e758ce539cd9f144935ba989b510",
   "lean/BackfillOrigins.md": "59bd697dd59f6ba1ec7af25f9c54e971685b48df18add16e36bea3101a8ce28a",
   "lean/BackfillPanics.md": "f9b2f490bd724cbcf3a4c5b25d7d9bcc8c08905b8529dc399987608a7b48cf71",
   "lean/BackfillPilot.md": "286f7c6bb4bca446914a27a01a6bd423a6ee09bb6a57aab565679d20be17acb5",
+  "lean/BackfillSelection.md": "593c41ab9a3e47742950a10934045ba2f8da2f99d133129daafc809a98decca6",
   "lean/Cross.lean": "be7f78d872bb47e946e4213d872734be5be71dc600685b6d2af6997540fef718",
-  "lean/Pilot.lean": "bd9995529838ca7784b1c04c3dd9d3e6310f0420af08fa9597da26f8ca2851f8",
+  "lean/Pilot.lean": "5597cce8b221965881f1319359ffe6fddfe819b97adeab430fe317087dce58cc",
   "lean/Pilot/Adequacy.lean": "a7fcef8ebaf4ddc961d2c9ae4a2b116924cfc91aff03e18478a4b730232e2222",
   "lean/Pilot/BackfillAdequacy.lean": "505f2a192ff03f64495bdf4a0f70e5c280039783e21f4ca3c6ba9a719bef9de4",
   "lean/Pilot/BackfillArgumentArity.lean": "a03ab8ccb5b458abd59c56e781361b5963b2247a22a86508890780bcef3b85cb",
@@ -12440,6 +14426,19 @@
   "lean/Pilot/BackfillArgumentThird.lean": "ab68c303ae3d4553ebf6d2824151e37acba1d3442a6c7f0f276ff5adf4838444",
   "lean/Pilot/BackfillByteIs.lean": "5b20f04b614518c6b3965a651011f5cb81a6398375367ac2d8d936a4c99f3162",
   "lean/Pilot/BackfillBytesAt.lean": "6a8cc44594970ac73ac5736aecc919c738321a337a4a612a3e3b70b76a94ab93",
+  "lean/Pilot/BackfillCallCases.lean": "8174e012b7a1517008a923a101327b7282a7217f052efd1c965ecbe207571ac3",
+  "lean/Pilot/BackfillCallCasesProofs.lean": "79f803caaa93c2256aa3f3b3c29ac970e3ed43b5a4f7a25f184ed85493f67a3c",
+  "lean/Pilot/BackfillCallCasesStatements.lean": "58a3f203639052dacc53a0c1252ac2e1df1fb68a1146eea195c446b7ef95067a",
+  "lean/Pilot/BackfillCallGraph.lean": "3ee1884bf8f038cdc8d6b3c2f68f90d7abd39c8d3b9a59b7448319b22318f869",
+  "lean/Pilot/BackfillCallGraphDecoder.lean": "fc8ee2b8edcde25491879953e3b76eaacd139df74393405d024a631526a34a6d",
+  "lean/Pilot/BackfillCallGraphProofs.lean": "99a465b76d35c8a5fba8bdbd45283caaae617346ae74830316e5315678732c7b",
+  "lean/Pilot/BackfillCallGraphStatements.lean": "a50d27b9b2f287cafc5fe897333d0774af17838b1e71a4461e30b71529cd06ca",
+  "lean/Pilot/BackfillCapturesStatements.lean": "55a79a2b209d22947a08496c108330e406ef0a08aa6c40508d832ab3a13b276c",
+  "lean/Pilot/BackfillCleanupRuns.lean": "34efd94d096b4526b98dba34d45ed170f0f960069f6149cc59606581d238b9bf",
+  "lean/Pilot/BackfillCleanupRunsEncode.lean": "3ff3e3a360415f622de44fc16ce5780638eefd11f462d34b707f380622b056c9",
+  "lean/Pilot/BackfillCleanupRunsProofs.lean": "d1b067dd2a0b35040826f6dacd50cdea08ae45c19e49e6699ebe32f3f2a07a1e",
+  "lean/Pilot/BackfillCleanupRunsStatements.lean": "60217fc23204c4ad3f63ba3f7796f83a2e6b9c496d91bc16d46d09b3a63975ff",
+  "lean/Pilot/BackfillCleanupRunsValidation.lean": "ad5523524a2f48eb60e25abc3c8ba3f0fd5c4c83f19976d7b14dd9dc1a6a202b",
   "lean/Pilot/BackfillCore0.lean": "3889d4d963610a03a8c4983849f1e5185ac9ff273b98ba8168f33404a2fc8421",
   "lean/Pilot/BackfillCore1.lean": "cd49d2f920448ccfde27fd2b130fb0824d5ba02b7ad123f400ac5e64e0ca786f",
   "lean/Pilot/BackfillCore1Examples.lean": "febbbc6759e3152b0441075ed1d6439f98b0e52cb4188b9806d3e21ec5d57d40",
@@ -12449,16 +14448,36 @@
   "lean/Pilot/BackfillCore2Examples.lean": "6336c0d2de39888c191ce4e2cb368f6a7ec296f97b0b40ddb8f1384359c0ce9e",
   "lean/Pilot/BackfillCore2Soundness.lean": "d54682ec5653d0eaa8f24dd1465c3a7a6e5c5af67fd9e3a48e0c422e8e479184",
   "lean/Pilot/BackfillCore2Typing.lean": "16a9f58fc2fdc69c15eab8a364f74c97a21c6b2d6532812cf6e7b7437339820c",
+  "lean/Pilot/BackfillDeferredExamples.lean": "3752669fa66ed37a4e3068955943e42bdcc428c0938461c741f681ba2c866baf",
+  "lean/Pilot/BackfillDeferredStatements.lean": "c12abed9011c870c705ab68010d36c371265c365a6a070bf8f6e23bc1fca5c3e",
+  "lean/Pilot/BackfillDestruction.lean": "951126a06569848c6e213ce768f026224e63d16db2a645c133c4a1756d5e6f7e",
+  "lean/Pilot/BackfillDestructionStatements.lean": "79be1d26b8459cb00fd227af54d922e21d64ec69276385c50d96a15a5f09238f",
   "lean/Pilot/BackfillDetermination.lean": "24673cea04049ca0cb78b1392f8d4c82616208625c80ca14f28280ef2b69c421",
+  "lean/Pilot/BackfillDropCases.lean": "2c7cb7517c5ae9e17ad8a1fd724a10e80c9fed5cb5c4fda839789c6e6cc26145",
+  "lean/Pilot/BackfillDropCasesStatements.lean": "a00d00b0585ac7223107671147d89b88cc3cc3eedb522cecbe13a30f96a06e50",
   "lean/Pilot/BackfillEffects.lean": "d41e65f9b2b4d708ffe249ccd376560adadb34a7b3eb6686bd2d6455f44da7be",
   "lean/Pilot/BackfillEffectsProofs.lean": "b40b407822948e1c65e6e5d2250ff8535ace01587523bbb6f2618298e99785e8",
   "lean/Pilot/BackfillEffectsStatements.lean": "0c39418a87d5484253941bba6cce2266950d7049793b5efb592fbae5e52ec3fc",
+  "lean/Pilot/BackfillExit.lean": "a2798e684fecbcd6c9204724a46ce7c0be5bfa131e14ad55b1b782e9ac125cf3",
+  "lean/Pilot/BackfillExitStatements.lean": "9f1f23c012f4912359044e87c4f579d749fa22c2c7c53aac4b1c15fe687eb527",
   "lean/Pilot/BackfillFragment.lean": "2ed210df720b2abf807086b4aa2df59a283d33f07a1634f1bde5306d21203cc4",
   "lean/Pilot/BackfillIndex.lean": "8ecbfb802697364e6abca1cd1cc6ab93cce5149c7fbb39c4443f9a8a06e7d872",
   "lean/Pilot/BackfillIndexExamples.lean": "fdf5dd4dc5cc0d9ca17a20a188bfe1d1bc9dde655cae22e9027ee34a23a8eac6",
   "lean/Pilot/BackfillIndexSoundness.lean": "75e0a157e2841ef1136234a0b17c6d05218f66cd36db3930712e2069a78396b3",
   "lean/Pilot/BackfillIndexStatements.lean": "10ffca17526960fa3df1a0627a47aacec722cfce9fcaac86d5bfab1ad50498af",
+  "lean/Pilot/BackfillLastCasesGraphs.lean": "9adeea4ac241409cb206b1624da66275092cfa25bd141f7a5d8344c5646d1106",
+  "lean/Pilot/BackfillLastCasesProofs.lean": "2ff7e30808a8d2944b354523ffe5a1a15e86fb2ff9b732531a87e39799fe725b",
+  "lean/Pilot/BackfillLastCasesStatements.lean": "b7a31aacbe1e86f7511dfe3d5ae4ea6064e56389aba1411ce5bdd3268c38dfed",
+  "lean/Pilot/BackfillLifetime.lean": "d96118071fa2ffdbf3bd8a237bc65a2faf6ea170e6fd3af44f6967ceff628092",
+  "lean/Pilot/BackfillLifetimeProofs.lean": "bf073d4336e3feb4bfad7c35467d2ff3c3066016911462b98f2a06661e06484a",
+  "lean/Pilot/BackfillLifetimeStatements.lean": "11ee783329c44d9fb03182cf3f897c9bc6045a2b241588eb11339279fcd92c22",
   "lean/Pilot/BackfillLive.lean": "48c6959bcc53261ddaaa25422353aeedcc35a606b4ddf565d4860081d552686e",
+  "lean/Pilot/BackfillLoops.lean": "76dde2e3b224e720e470ceff2e5a12c2d029e56bab4b258b610f4082091e8549",
+  "lean/Pilot/BackfillLoopsStatements.lean": "258460dcfc2da54a9ceb6e23070a4f6cea0f521e3c44f888796907ae5230537d",
+  "lean/Pilot/BackfillModular.lean": "a0117c01cba9cd82af8970992a7098c882661d70f6ebf7e602a8c34abcac6362",
+  "lean/Pilot/BackfillModules.lean": "f15b49e5d7d4aadf00f57f110fa9422c8108f79a162d32bf520477b6d1e1f0e0",
+  "lean/Pilot/BackfillModulesProofs.lean": "a916991b42b1b17ea5e0f25364c8f4b6fbe20e284fbb82569eb8b426b8851306",
+  "lean/Pilot/BackfillModulesStatements.lean": "7421ac3a8879663286d5571468adf3aa12d7eae1f84128046a68f909e6e577d7",
   "lean/Pilot/BackfillNestedTake.lean": "16c2836b09a9b45c4c388c77c98f16bb0066528866a385b6137daaf4762c35f7",
   "lean/Pilot/BackfillObserved.lean": "d43d5973c93fe32cbaac5599052c1dc532639136c9056eef6931680ca9884f51",
   "lean/Pilot/BackfillOrigins.lean": "9b3849b2c9fa1d63201663f88854d08426f9ecb9aab1accd8738836d34688696",
@@ -12468,24 +14487,31 @@
   "lean/Pilot/BackfillPanicsStatements.lean": "4cf57657ca92647dfdec8641ae3e094f63f7d70811075eb80f64fe72e686f9f1",
   "lean/Pilot/BackfillReport.lean": "901582270171c282fc7a47ea3424849ceccd4e3d1f84d7652429928fb99e7d34",
   "lean/Pilot/BackfillSameBytes.lean": "4e142d5008bef2e60eb42a008fb2faccbd65f0c3df142aae7e05d85389435282",
+  "lean/Pilot/BackfillSelection.lean": "c0400cfc5302c97632fe33ae318ae193067c6beb52a01732b4b84144e876f8d6",
+  "lean/Pilot/BackfillSelectionStatements.lean": "9ad6a6fe5e4f76150c930a04d3d35c2e21b6e1ffc120f737072f3265b82a0748",
   "lean/Pilot/BackfillStatements.lean": "029a579f8b93f0a4bc092dae3f184123f9db13eb4eb3aca819a9fe9c28a2b016",
   "lean/Pilot/BackfillUniverses.lean": "1b165c938547a84af3350424d997d1d45df69d7f6bcd3678b27bf5541c86dc0c",
+  "lean/Pilot/BackfillUsize.lean": "fb41e755751e4fb114657698b9ac686b0f3d6be387878c96638d5fbd20a0dc4e",
   "lean/Pilot/BackfillWitness.lean": "a37b7537f8f6a35c606ee123ef14126c313ebdccf33935449efc6e9b4232f5a6",
   "lean/Pilot/Body.lean": "174d3845d15d71b3f0e3aa5aa0261437d17723a435879bb97168e88ef551d431",
   "lean/Pilot/Boundary.lean": "37892a7dd49edced9c5c44499b14cdedace9180a87e768742053024e8834d5c4",
-  "lean/Pilot/Captures.lean": "e65e567dc6adaf695456c466afa85602090ace16ce78e0e6276bd89db5822eaf",
+  "lean/Pilot/Canonical.lean": "f8dbc68d41a635a00e7528b43c7907a30ae954bc0e12ef72f8ec6e5703c0dadb",
+  "lean/Pilot/CanonicalStatements.lean": "daf552bb1ed5664dc70516af25224e606bae7a40955e0dd26af798eb10ba7126",
+  "lean/Pilot/Captures.lean": "4def5c1d8fc19f2340eff158f3162bd9a9458ae4666d07a0d106814e05b08bcd",
   "lean/Pilot/CleanupRuns.lean": "f3ad6dcdc85fa5b37af66e18bd0ea02f535f6d718ff98dfa343b4bc86c1dd6cc",
   "lean/Pilot/Contracts.lean": "411cacc94cf8687b29a561a77be288ecdb5096ca5d60c33bcfd9399774685d5d",
   "lean/Pilot/Controls.lean": "77caca7d359a002139d71e6d3fef96c381ce214b3bb968dfcdc74eb2fe8db232",
   "lean/Pilot/Core.lean": "ba0c17c7f9ea77d60cf2ee3d9e3d6dc595b8e86956f0c00c732a39e20a3c3fbe",
   "lean/Pilot/Deferred.lean": "4f9dfdf66709f3facddd539b316b9c98092223ce75c4710f885612e9c221c20f",
-  "lean/Pilot/Destruction.lean": "943e55cb6fd859716d559223e28c06260f33722d90802d516bd064fb5f142dc5",
+  "lean/Pilot/Destruction.lean": "bd2148539d58ee965ea1e6fd6084ac3de313eb978b151b5cd4ab657a846be1fa",
   "lean/Pilot/Determination.lean": "ae1d432f5e5fd4c0d84e9d5488ce318118ae8bf77f16048448a9b1df6ae76915",
   "lean/Pilot/Entry.lean": "25c17d19477567f09fc3308c5b3d0b3f28d83c119e75493559e4fc7067146236",
   "lean/Pilot/Equations.lean": "f25247df6a1247ced3d54d91e8f466638c8bc8d6c59f7748dc2174ee25a8b674",
   "lean/Pilot/Examples.lean": "0960ca251ccc1db7a03919ca6083691940a7582070629e374cfd7dba17377af7",
-  "lean/Pilot/Exit.lean": "b519628079d0d3b6d0496a2ecaf02cc3f1fb400098d82a4b0ded913dfc5bf404",
+  "lean/Pilot/Exit.lean": "51b892bc4996fa1816446d0c9af6101c6c17d8f3e00099ebbb8d0d40d68720a7",
   "lean/Pilot/Extracted.lean": "114a036858db4df5a4ab8ac68027de606726c0c9547be6d7832c13d475f3cecf",
+  "lean/Pilot/Generate.lean": "f590a2a25f3db9edb1d079502e20c131abdf5f003a6eafa596c7096732fdb403",
+  "lean/Pilot/GenerateStatements.lean": "0d33908a433af8fdaaaddab24d1b70c5666124f5b2691feae14aa96b4aad9aba",
   "lean/Pilot/Graph.lean": "5138e1c2b20dc8a7e05e38d278b48723a22c093d028c01c04efcddb206185c4f",
   "lean/Pilot/Handoff.lean": "2429a0ee7d0533a18edeadc215576fc73184095f084e9d553289177d7c29d450",
   "lean/Pilot/HandoffRuns.lean": "a1828be164bbcb19d3901a76c21867aa5c16d828b66d0d54d327d3d189c9a15c",
@@ -12510,13 +14536,14 @@
   "lean/Pilot/WitnessCore.lean": "4ac23527c697065dce7f84d5c1fd55e8d629b17e652c88aa3d7472b80b6e8024",
   "lean/Port.lean": "caa9316271639ea59f075da778483c091dc11574c770a75a5f1f65abde7560bc",
   "lean/README.md": "f483f3afe7d526f6aa31c34b1a9291376efad50ca225d8c7d89b37c24f45c48a",
-  "lean/Replay.lean": "97a818ba886dba301d085598aa802896117f5737fd60a9f2623f0b44c273b97a",
+  "lean/Replay.lean": "f72d48eb4fe60bf5c4a34861fe4324342536e03ddbb4e1021b643ebed4fd162c",
+  "lean/ReplayAxioms.jsonl": "bddc5ffca054df64598ceeeb26910ec80106783ebad567b5cb4c72b6dc455f84",
   "lean/check.sh": "32dd1c4395a9a220c42b06567858f40d6273a91a2ebf8e69a2ba97252e329650",
   "lean/cross.sh": "8baf362c829ce618ff43324f5e0a378749a176146733bd2b554ffc2d5d9ce582",
-  "lean/inputs.sha256": "c4bd5d3e02200c06f61097778563ed33ef1cba3036f2b8ac113bfe344d0bf180",
+  "lean/inputs.sha256": "f0fbe1ff77efe7e8601e2640d6f744712cba3b580b98927c9ccae8b1c25f0e3e",
   "lean/lakefile.lean": "266ae3f390e10b4612e3960d66b6c0871dd35d29e22d154865ae5884f965a9b8",
   "lean/lean-toolchain": "f3ea78fdd417d39483583b721709727c225eeea0c0e9d29283de43f577411095",
-  "lean/negative.sh": "5b26156e5dcb5c1b1d938c3efe9353e9a6d2f3d3b956e9baffc0bc2eaa0859c1",
+  "lean/negative.sh": "930b0782841006fb4c5d454f2034d78b4233e9861146f3140e7a09eb23f0e998",
   "lean/transfer/ElementLocation.lean.inc": "e03e1bb267cabdf1b75b38422824ef78f36aebb642d6d9f05228ce99c4c37cb8",
   "lean/transfer/ReplayBatch.lean": "ea36eba0988cc3d1abaa90f1eec0ccc0f1e66dfaa534d9a5adc06b1cbccfc556",
   "lean/transfer/ReplayElement.lean": "76fe28c7657cc342e6af6b539181715c225489683dbcbb78c228449bb4c02846",
@@ -12867,12 +14894,12 @@
   "pilot/test_export_same_bytes.py": "407c79b458eec2aa33c68552c54013b7720489ce1b6584bcfa7fe128d4b163e1",
   "pilot/test_observed_calls_rocq.py": "c48af0317698bc7b317684b10eefe44a600c908a6c3de3f22e109f6b507cdd6c",
   "pilot/test_report.py": "e721c08ab80844c88e614391d87bbe2e60e5ea0cfa2799331fb986da246a55a5",
-  "port.py": "bd93d1aae65d797474efccec9ffa42f1c5346ee2ea288b258a87e3623d38a25a",
-  "port_coverage.py": "9f88bb035c7a3a35b5e76cb7da7a34c562e963ff77f417d4186a00f868eb0bee",
-  "test_coverage.py": "797850bf92e5415fbebe2b07a94cdac9b61719e6c39b26a3de2ee523409bdec2",
+  "port.py": "60d43bc20dce1c1ace758428276740f0b58364bede67c0b242b590bff8e38b5f",
+  "port_coverage.py": "92a4699a9d2cff2f84a9e070cce15b5547582108f27e4e204f3d2face83e0f16",
+  "test_coverage.py": "4bdf238e0bae567fc9cdb6662848c224fffa5804261fde4c2adb7ebc0fe421f6",
   "test_coverage_audits.py": "bcfbd539f6d2cab0ebfbce1190704fda544f0f3d8354935b246e22ef473dc939",
-  "test_coverage_links.py": "5c93101c1a975de622f719a274dcedc83bfb6f9184150b6ca5ae04afff833dfe",
-  "test_port.py": "a660bdbde24d6b10b65ba82ddfb9d24efed8fee6d079477288eee110086b3271",
+  "test_coverage_links.py": "a4914cf70203e60607a18e8ab8468f382ac8c38bf6fcba9d7e9428ed6c1bfcc7",
+  "test_port.py": "0b13879f891794fae2d5e59049c4ab357e87ed168753fba29b09fb11a86e5320",
   "theories/Adequacy.v": "f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c",
   "theories/AdequacyAssumptions.v": "c718bdf78ec9af3899ebb14aaea481fc68d66ec25524732c13cb81935ca6d5c4",
   "theories/ArgumentArity.v": "179d715583e515ac8eefb1062184e82aec7dcca55c7008a74ae9841997474b38",
@@ -13341,14 +15368,111 @@
   "pilot": "6f3bc120d03b4c33edf78c297dc752d9d32fafc3"
  },
  "replay_roots": [
+  "Canonical.allPerm",
+  "Canonical.bindPerm",
+  "Canonical.canonical",
+  "Canonical.duplicateNamesAreObservable",
+  "Canonical.forgetOrdered",
+  "Canonical.forgetPerm",
+  "Canonical.generatedOrdered",
+  "Canonical.insertOrdered",
+  "Canonical.lookupOfMember",
+  "Canonical.lookupPerm",
+  "Canonical.sharedRows",
+  "Canonical.transferOrdered",
+  "Canonical.transferPerm",
   "CleanupRuns.entered",
   "CleanupRuns.printed",
   "CleanupRuns.rejected",
+  "Core0.CallCases.calleeFirst",
+  "Core0.CallCases.cannotWriteReturnedOrigin",
+  "Core0.CallCases.finiteEntry",
+  "Core0.CallCases.loopTrace",
+  "Core0.CallCases.matchesInitial",
+  "Core0.CallCases.nestedChecks",
+  "Core0.CallCases.nestedRead",
+  "Core0.CallCases.nestedReadChecks",
+  "Core0.CallCases.nestedWriter",
+  "Core0.CallCases.noCertificate",
+  "Core0.CallCases.noInputs",
+  "Core0.CallCases.noUnwinding",
+  "Core0.CallCases.readerInputs",
+  "Core0.CallCases.receiverInputs",
+  "Core0.CallCases.returnedViewChecks",
+  "Core0.CallCases.savedOriginProtected",
+  "Core0.CallCases.viewAfterCleanup",
+  "Core0.CallCases.viewInputs",
+  "Core0.CallGraph.boundbExact",
+  "Core0.CallGraph.graphSafety",
+  "Core0.CallGraph.usesOfExact",
+  "Core0.Captures.Examples.ambientWouldType",
+  "Core0.Captures.Examples.callerCannotWrite",
+  "Core0.Captures.Examples.cannotCaptureAmbientByNumber",
+  "Core0.Captures.Examples.cannotSave",
+  "Core0.Captures.Examples.namesAmbient",
+  "Core0.Captures.Examples.releasedAfterLastCall",
+  "Core0.Captures.Examples.repeatedCall",
+  "Core0.Captures.Examples.sharedCannotWrite",
+  "Core0.Captures.Examples.unusedIllTyped",
+  "Core0.Captures.Examples.writer",
   "Core0.Captures.captureSafety",
   "Core0.Captures.footprint",
+  "Core0.Captures.lowerTyped",
+  "Core0.Captures.noEscape",
+  "Core0.Captures.wrapTyped",
+  "Core0.CleanupRuns.Encode.patchedGraph",
+  "Core0.CleanupRuns.Encode.printedGraph",
+  "Core0.CleanupRuns.Encode.readGraph",
+  "Core0.CleanupRuns.Encode.readInteger",
+  "Core0.CleanupRuns.Encode.writeGraph",
+  "Core0.CleanupRuns.Loop.entered",
+  "Core0.CleanupRuns.Loop.enteredUncertified",
+  "Core0.CleanupRuns.Loop.printed",
+  "Core0.CleanupRuns.Loop.rejected",
+  "Core0.CleanupRuns.readFirst",
+  "Core0.CleanupRuns.writeFirst",
+  "Core0.CleanupRuns.writeFirstUncertified",
+  "Core0.CleanupRuns.wrongExcludesCertificate",
+  "Core0.Deferred.Examples.checkedWrite",
+  "Core0.Deferred.Examples.currentStore",
+  "Core0.Deferred.Examples.moveBeforeRead",
+  "Core0.Deferred.Examples.noDerivation",
+  "Core0.Deferred.Examples.noLoan",
+  "Core0.Deferred.Examples.outerLoan",
+  "Core0.Deferred.Examples.ownLoan",
+  "Core0.Deferred.Examples.protectsReturn",
+  "Core0.Deferred.Examples.readBeforeMove",
+  "Core0.Deferred.Examples.reverseOnBreak",
+  "Core0.Deferred.actionSound",
   "Core0.Deferred.deferSafety",
+  "Core0.Deferred.executeSound",
+  "Core0.Deferred.lifo",
+  "Core0.Destruction.Examples.deferredMove",
+  "Core0.Destruction.Examples.failedRhs",
+  "Core0.Destruction.Examples.incompleteReceiver",
+  "Core0.Destruction.Examples.movedByRhs",
+  "Core0.Destruction.Examples.noDeferredMove",
+  "Core0.Destruction.Examples.overwrite",
+  "Core0.Destruction.Examples.reverseBindingsForwardFields",
+  "Core0.Destruction.afterDefers",
+  "Core0.Destruction.assignOrder",
+  "Core0.Destruction.buildOrder",
   "Core0.Destruction.destructionOrder",
+  "Core0.Destruction.fullTrace",
   "Core0.Destruction.legalTrace",
+  "Core0.Destruction.runExact",
+  "Core0.Destruction.scopeOrder",
+  "Core0.Destruction.tickExact",
+  "Core0.DropCases.afterRhs",
+  "Core0.DropCases.blockChecks",
+  "Core0.DropCases.blockOrder",
+  "Core0.DropCases.blockSafe",
+  "Core0.DropCases.calleeAbortSkipsBoth",
+  "Core0.DropCases.failedHookNoInstall",
+  "Core0.DropCases.hookedPartialForbidden",
+  "Core0.DropCases.popAfterDefer",
+  "Core0.DropCases.replacementOrder",
+  "Core0.DropCases.skipMoved",
   "Core0.Effects.abortSource",
   "Core0.Effects.allPrefixes",
   "Core0.Effects.clearSound",
@@ -13377,10 +15501,23 @@
   "Core0.Examples.snapshotStarts",
   "Core0.Examples.snapshotType",
   "Core0.Examples.whileGuard",
+  "Core0.Exit.Examples.broken",
+  "Core0.Exit.Examples.continued",
+  "Core0.Exit.Examples.normal",
+  "Core0.Exit.Examples.returned",
+  "Core0.Exit.Examples.stray",
+  "Core0.Exit.annotated",
+  "Core0.Exit.drainedOnce",
   "Core0.Exit.exitSafety",
   "Core0.Exit.exitsExact",
+  "Core0.Exit.fallIteration",
+  "Core0.Exit.liveAppend",
   "Core0.Exit.noIteration",
+  "Core0.Exit.partition",
+  "Core0.Exit.retains",
   "Core0.Exit.routeExact",
+  "Core0.Exit.routing",
+  "Core0.Exit.splitExact",
   "Core0.IndexExamples.afterEnd",
   "Core0.IndexExamples.ambientParentBlocksIndex",
   "Core0.IndexExamples.atLength",
@@ -13403,6 +15540,57 @@
   "Core0.IndexExamples.undeclaredBind",
   "Core0.IndexExamples.undeclaredReplace",
   "Core0.IndexExamples.writerThenReader",
+  "Core0.LastCases.cannotDelegateWriter",
+  "Core0.LastCases.cleanupChangesSlot",
+  "Core0.LastCases.discriminant",
+  "Core0.LastCases.fieldSibling",
+  "Core0.LastCases.forgedLast",
+  "Core0.LastCases.indexedSibling",
+  "Core0.LastCases.lastUseChecks",
+  "Core0.LastCases.moveProjects",
+  "Core0.LastCases.oneArmBad",
+  "Core0.LastCases.overwrittenSlot",
+  "Core0.LastCases.ownedExitChecks",
+  "Core0.LastCases.pairBad",
+  "Core0.LastCases.pendingWrite",
+  "Core0.LastCases.readProjects",
+  "Core0.LastCases.reassignmentBad",
+  "Core0.LastCases.savedBreakBad",
+  "Core0.LastCases.savedFallBad",
+  "Core0.LastCases.stillLive",
+  "Core0.LastCases.writeProjects",
+  "Core0.Lifetime.allPrefixes",
+  "Core0.Lifetime.drainExact",
+  "Core0.Lifetime.finiteClosed",
+  "Core0.Lifetime.orderedStep",
+  "Core0.Lifetime.plainLift",
+  "Core0.Lifetime.plainSlots",
+  "Core0.Lifetime.plainTree",
+  "Core0.Lifetime.planExact",
+  "Core0.Lifetime.progressPreservation",
+  "Core0.Loops.body",
+  "Core0.Loops.inductionAtCut",
+  "Core0.Loops.loopCertificate",
+  "Core0.Loops.receivesAtLoopExit",
+  "Core0.Loops.terminatingTrace",
+  "Core0.Modular.changePost",
+  "Core0.Modular.grow",
+  "Core0.Modular.link",
+  "Core0.Modular.linkClosed",
+  "Core0.Modular.segments",
+  "Core0.Modules.entryShape",
+  "Core0.Modules.inputs",
+  "Core0.Modules.intForm",
+  "Core0.Modules.linkView",
+  "Core0.Modules.oneBody",
+  "Core0.Modules.onlyPath",
+  "Core0.Modules.pick",
+  "Core0.Modules.prefixFacts",
+  "Core0.Modules.recursiveReturns",
+  "Core0.Modules.slotOk",
+  "Core0.Modules.twoSitesAndRecursion",
+  "Core0.Modules.viewBody",
+  "Core0.OgClosureLoopBad.validatorInputs",
   "Core0.Panics.Examples.abortInDrop",
   "Core0.Panics.Examples.badCleanupIsStuck",
   "Core0.Panics.Examples.exactBoundary",
@@ -13418,6 +15606,16 @@
   "Core0.Panics.panicExact",
   "Core0.Panics.pathSafe",
   "Core0.Panics.staleProjectsToStuck",
+  "Core0.Selection.atLength",
+  "Core0.Selection.convertedMax",
+  "Core0.Selection.elementInt",
+  "Core0.Selection.firstChecks",
+  "Core0.Selection.indexedBad",
+  "Core0.Selection.malformedSigned",
+  "Core0.Selection.selectionExact",
+  "Core0.Selection.selectionFor",
+  "Core0.Selection.selectsSecond",
+  "Core0.Usize.boundsIff",
   "Core0.advanceSound",
   "Core0.blank",
   "Core0.core0_safety",
@@ -13705,6 +15903,34 @@
   "D028.Lease.sameResult",
   "D028.Lease.staleAfterReuse",
   "D028.Lease.wrongIdentity",
+  "Generate.Tests.budgetIsUnknown",
+  "Generate.Tests.closedSelfLoop",
+  "Generate.Tests.discoversJoinAndLoop",
+  "Generate.Tests.failedExit",
+  "Generate.Tests.missingNode",
+  "Generate.Tests.noInvariant",
+  "Generate.Tests.oneBadArm",
+  "Generate.Tests.reachableUnknown",
+  "Generate.Tests.unreachableUnknown",
+  "Generate.boundedBind",
+  "Generate.boundedForget",
+  "Generate.boundedTransfer",
+  "Generate.complete",
+  "Generate.distinctForget",
+  "Generate.enough",
+  "Generate.forgotten",
+  "Generate.forward",
+  "Generate.fresh",
+  "Generate.generated",
+  "Generate.inWords",
+  "Generate.least",
+  "Generate.lookupMember",
+  "Generate.nextExact",
+  "Generate.rejection",
+  "Generate.saturated",
+  "Generate.stays",
+  "Generate.terminates",
+  "Generate.within",
   "HandoffRuns.both_bad",
   "HandoffRuns.esc",
   "HandoffRuns.frozen_give",

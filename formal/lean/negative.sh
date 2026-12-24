@@ -89,14 +89,63 @@ printf '%s\n' 'import Pilot' 'axiom unrelatedLeak : False' > "$tmp/probe/Probe.l
 lake env lean -R "$tmp/probe" -o "$tmp/probe/Probe.olean" "$tmp/probe/Probe.lean"
 sed 's/module := `Pilot /module := `Probe /' Replay.lean > "$tmp/probe/ProbeReplay.lean"
 if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/ProbeReplay.lean"' sh "$tmp/probe" > "$tmp/log" 2>&1; then exit 1; fi
-grep 'local axiom unrelatedLeak' "$tmp/log"
-# Reject the two false acceptance claims on the actual newly extracted
+grep 'local axiom inventory differs' "$tmp/log"
 mkdir "$tmp/unsafe-probe"
 printf '%s\n' 'import Pilot' 'unsafe axiom unsafeLeak : False' > "$tmp/unsafe-probe/UnsafeProbe.lean"
 lake env lean -R "$tmp/unsafe-probe" -o "$tmp/unsafe-probe/UnsafeProbe.olean" "$tmp/unsafe-probe/UnsafeProbe.lean"
 sed 's/module := `Pilot /module := `UnsafeProbe /' Replay.lean > "$tmp/unsafe-probe/UnsafeReplay.lean"
 if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/UnsafeReplay.lean"' sh "$tmp/unsafe-probe" > "$tmp/log" 2>&1; then exit 1; fi
-grep 'local axiom unsafeLeak' "$tmp/log"
+grep 'local axiom inventory differs' "$tmp/log"
+# A real owner definition must not grant provenance to a forged generated-looking axiom.
+owner="$tmp/owner-probe"
+mkdir "$owner"
+printf '%s\n' 'import Pilot' 'def Review.owner : Nat := 0' 'unsafe axiom Review.owner._spec_1 : False' > "$owner/Probe.lean"
+lake env lean -R "$owner" -o "$owner/Probe.olean" "$owner/Probe.lean"
+sed 's/module := `Pilot /module := `Probe /' Replay.lean > "$owner/ProbeReplay.lean"
+if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/ProbeReplay.lean"' sh "$owner" > "$tmp/log" 2>&1; then exit 1; fi
+grep 'local axiom inventory differs' "$tmp/log"
+# The generated-looking name is also rejected when its apparent owner is absent.
+orphan="$tmp/orphan-probe"
+mkdir "$orphan"
+printf '%s\n' 'import Pilot' 'unsafe axiom Review.owner._spec_1 : False' > "$orphan/Probe.lean"
+lake env lean -R "$orphan" -o "$orphan/Probe.olean" "$orphan/Probe.lean"
+sed 's/module := `Pilot /module := `Probe /' Replay.lean > "$orphan/ProbeReplay.lean"
+if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/ProbeReplay.lean"' sh "$orphan" > "$tmp/log" 2>&1; then exit 1; fi
+grep 'local axiom inventory differs' "$tmp/log"
+for axiom in 'Review._spec_1' 'Forbidden'; do
+  probe="$tmp/unsafe-${axiom##*.}"
+  mkdir "$probe"
+  printf '%s\n' 'import Pilot' "unsafe axiom $axiom : False" > "$probe/Probe.lean"
+  lake env lean -R "$probe" -o "$probe/Probe.olean" "$probe/Probe.lean"
+  sed 's/module := `Pilot /module := `Probe /' Replay.lean > "$probe/ProbeReplay.lean"
+  if lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" lean --run "$1/ProbeReplay.lean"' sh "$probe" > "$tmp/log" 2>&1; then exit 1; fi
+  grep 'local axiom inventory differs' "$tmp/log"
+done
+# Exercise genuine compiler output too. Origins.forget has a single specialization.
+# Moving its module leaves the declaration name and entire type unchanged. Renaming
+# its captured binder changes the Expr but neither the printed type nor the IR type.
+for change in owner binder missing; do
+  cp -R . "$tmp/change-$change"
+  (
+    cd "$tmp/change-$change"
+    case "$change" in
+      owner)
+        mv Pilot/Origins.lean Pilot/MovedOrigins.lean
+        echo 'import Pilot.MovedOrigins' > Pilot/Origins.lean ;;
+      binder)
+        sed '/^def forget /{ s/(n : Nat)/(key : Nat)/; s/!(n ==/!(key ==/; }' Pilot/Origins.lean > renamed
+        mv renamed Pilot/Origins.lean ;;
+      missing)
+        # Suppress both lifted lambdas without removing the kernel definition.
+        sed 's/^def recursive :/noncomputable def recursive :/' Pilot/BackfillModulesProofs.lean > changed
+        mv changed Pilot/BackfillModulesProofs.lean ;;
+    esac
+    lake build Pilot
+    if lake env lean --run Replay.lean > "$tmp/log" 2>&1; then exit 1; fi
+    grep 'local axiom inventory differs at record' "$tmp/log"
+  )
+done
+# Reject the two false acceptance claims on the actual newly extracted
 # WatchAt/TouchAt graphs. Change only the expected Boolean, not the graph.
 for claim in late_rejected stale_rejected; do
   {
@@ -115,7 +164,7 @@ for claim in late_rejected stale_rejected; do
   if lake env lean "$tmp/WrongWatch.lean" > "$tmp/log" 2>&1; then exit 1; fi
   grep 'rfl.*failed' "$tmp/log"
 done
-echo 'All eight replay, hole, axiom, and watch negative controls rejected.'
+echo 'All replay, hole, axiom, and watch negative controls rejected.'
 # The four `Fail Definition` checks in theories/Adequacy.v. Each term must
 # check at its own type, then fail at `Goal` with that mismatch as the only
 # output, so a broken import or preamble cannot count as a rejection.
@@ -222,3 +271,42 @@ grep 'LexerContracts.lean:.*type mismatch' "$tmp/log"
 grep 'byteIsAdequate' "$tmp/log"
 grep 'r = t : Prop' "$tmp/log"
 echo 'Weakened lexer determination contract rejected.'
+# The capture and footprint contracts must reject weakened source theorems.
+for claim in captureSafety footprint; do
+  weak="$tmp/weak-$claim"
+  mkdir -p "$weak/lean"
+  cp -R . "$weak/lean/"
+  if [ "$claim" = captureSafety ]; then
+    awk '
+      /^theorem captureSafety / {
+        print "theorem captureSafety {outer f caps b uses h}"
+        print "    (ok : closureType outer f caps b uses h) : Use.saveClosure ∉ uses := by"
+        print "  obtain ⟨_, _, _, typed⟩ := ok"
+        print "  exact noEscape typed"
+        skip = 1
+        next
+      }
+      skip && /^inductive Confined / { skip = 0 }
+      !skip { print }
+    ' "$weak/lean/Pilot/Captures.lean" > "$weak/captures.lean"
+  else
+    awk '
+      /^theorem footprint / {
+        print "theorem footprint (caps : loans) (b : Body)"
+        print "    (_ : bound caps.length b) : True := True.intro"
+        skip = 1
+        next
+      }
+      skip && /^namespace Examples/ { skip = 0 }
+      !skip { print }
+    ' "$weak/lean/Pilot/Captures.lean" > "$weak/captures.lean"
+  fi
+  mv "$weak/captures.lean" "$weak/lean/Pilot/Captures.lean"
+  (
+    cd "$weak/lean"
+    lake build Pilot.Captures
+    if lake build Pilot.BackfillCapturesStatements > "$tmp/log" 2>&1; then exit 1; fi
+    grep 'BackfillCapturesStatements.lean:' "$tmp/log"
+  )
+  echo "Weakened $claim theorem rejected by its unchanged contract."
+done
