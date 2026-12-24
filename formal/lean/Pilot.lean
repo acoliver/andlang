@@ -82,3 +82,6 @@ import Pilot.BackfillGraphNestedStatements
 import Pilot.BackfillGraphScopeStatements
 import Pilot.BackfillNestedLoansStatements
 import Pilot.BackfillGraphRegionStatements
+
+import Pilot.BackfillGraphViewStatements
+import Pilot.BackfillGraphJobsStatements

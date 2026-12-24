@@ -4151,7 +4151,9 @@
     [
      "theories/GraphJobs.eff7"
     ],
-    []
+    [
+     "Core0.GraphJobs.eff7"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited frame7_cons": [
@@ -4159,7 +4161,9 @@
     [
      "theories/GraphJobs.frame7_cons"
     ],
-    []
+    [
+     "Core0.GraphJobs.frame7_cons"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited job_eqb_spec": [
@@ -4167,7 +4171,9 @@
     [
      "theories/GraphJobs.job_eqb_spec"
     ],
-    []
+    [
+     "Core0.GraphJobs.jobEqbSpec"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited jobs_ok_cons": [
@@ -4175,7 +4181,9 @@
     [
      "theories/GraphJobs.jobs_ok_cons"
     ],
-    []
+    [
+     "Core0.GraphJobs.jobsOkCons"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited present7_in": [
@@ -4183,7 +4191,9 @@
     [
      "theories/GraphJobs.present7_in"
     ],
-    []
+    [
+     "Core0.GraphJobs.present7In"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited retire_sound": [
@@ -4191,7 +4201,9 @@
     [
      "theories/GraphJobs.retire_sound"
     ],
-    []
+    [
+     "Core0.GraphJobs.retireSound"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited sauth_owner": [
@@ -4199,7 +4211,9 @@
     [
      "theories/GraphJobs.sauth_owner"
     ],
-    []
+    [
+     "Core0.GraphJobs.sauthOwner"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited value_eqb_spec": [
@@ -4207,7 +4221,9 @@
     [
      "theories/GraphJobs.value_eqb_spec"
     ],
-    []
+    [
+     "Core0.GraphJobs.valueEqbSpec"
+    ]
    ]
   ],
   "theories/GraphJobsAssumptions.v audited view_back7": [
@@ -4215,7 +4231,9 @@
     [
      "theories/GraphJobs.view_back7"
     ],
-    []
+    [
+     "Core0.GraphJobs.viewBack7"
+    ]
    ]
   ],
   "theories/GraphJoinAssumptions.v audited both_required": [
@@ -5276,7 +5294,9 @@
     [
      "theories/GraphView.Controls.accepted"
     ],
-    []
+    [
+     "Core0.GraphView.Controls.accepted"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited Controls.certified_graph": [
@@ -5284,7 +5304,9 @@
     [
      "theories/GraphView.Controls.certified_graph"
     ],
-    []
+    [
+     "Core0.GraphView.Controls.certifiedGraph"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited Controls.every_selection": [
@@ -5292,7 +5314,9 @@
     [
      "theories/GraphView.Controls.every_selection"
     ],
-    []
+    [
+     "Core0.GraphView.Controls.everySelection"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited Controls.needs_views": [
@@ -5300,7 +5324,9 @@
     [
      "theories/GraphView.Controls.needs_views"
     ],
-    []
+    [
+     "Core0.GraphView.Controls.needsViews"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited Controls.runs": [
@@ -5308,7 +5334,9 @@
     [
      "theories/GraphView.Controls.runs"
     ],
-    []
+    [
+     "Core0.GraphView.Controls.runs"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited Controls.view_boundary": [
@@ -5316,7 +5344,9 @@
     [
      "theories/GraphView.Controls.view_boundary"
     ],
-    []
+    [
+     "Core0.GraphView.Controls.viewBoundary"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited callee_view": [
@@ -5324,7 +5354,9 @@
     [
      "theories/GraphView.callee_view"
     ],
-    []
+    [
+     "Core0.GraphView.calleeView"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited frame6_stable": [
@@ -5332,7 +5364,9 @@
     [
      "theories/GraphView.frame6_stable"
     ],
-    []
+    [
+     "Core0.GraphView.frame6Stable"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited origin_locks_real": [
@@ -5340,7 +5374,9 @@
     [
      "theories/GraphView.origin_locks_real"
     ],
-    []
+    [
+     "Core0.GraphView.originLocksReal"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited paths_of_complete": [
@@ -5348,7 +5384,9 @@
     [
      "theories/GraphView.paths_of_complete"
     ],
-    []
+    [
+     "Core0.GraphView.pathsOfComplete"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited selectorb_spec": [
@@ -5356,7 +5394,9 @@
     [
      "theories/GraphView.selectorb_spec"
     ],
-    []
+    [
+     "Core0.GraphView.selectorBSpec"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited valid_originb_spec": [
@@ -5364,7 +5404,9 @@
     [
      "theories/GraphView.valid_originb_spec"
     ],
-    []
+    [
+     "Core0.GraphView.validOriginBSpec"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited validated6_certified": [
@@ -5372,7 +5414,9 @@
     [
      "theories/GraphView.validated6_certified"
     ],
-    []
+    [
+     "Core0.GraphView.validated6Certified"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited validated6_fn": [
@@ -5380,7 +5424,9 @@
     [
      "theories/GraphView.validated6_fn"
     ],
-    []
+    [
+     "Core0.GraphView.validated6Fn"
+    ]
    ]
   ],
   "theories/GraphViewAssumptions.v audited view_back": [
@@ -5388,7 +5434,9 @@
     [
      "theories/GraphView.view_back"
     ],
-    []
+    [
+     "Core0.GraphView.viewBack"
+    ]
    ]
   ],
   "theories/GraphWatchAssumptions.v audited Controls.accepted": [
@@ -13522,6 +13570,146 @@
    "Core0.GraphForward.validated3Fn",
    "4b4bca5e461df11b18c122c4a49889bbf465caed50c0acaad40c460b3ba2a78d"
   ],
+  "theories/GraphJobs.access_eqb": [
+   "Core0.GraphJobs.accessEqb",
+   "41516fdb99152ba41c90f08db32c855b0913d2e2cb4bc8524668138196af1a0d"
+  ],
+  "theories/GraphJobs.access_eqb_spec": [
+   "Core0.GraphJobs.accessEqbSpec",
+   "d45feb4645f0a7725c19791c7df1d4a2b8eb7a59f74c34be801830a4166400ec"
+  ],
+  "theories/GraphJobs.attach": [
+   "Core0.GraphJobs.attach",
+   "2cab4d98bb467b8987470e73c280ffdd58efa3766b0b247301a92ed673b67881"
+  ],
+  "theories/GraphJobs.bnd": [
+   "Core0.GraphJobs.bnd",
+   "5e3c5b59c1b0a226599c50b37d873ffe693aa3e4ade42002f2e6a38dfc1b4864"
+  ],
+  "theories/GraphJobs.eff7": [
+   "Core0.GraphJobs.eff7",
+   "a23d9b85eaa5cfd347996544f68da532e37f02df8b134654cac3e5607d4d7146"
+  ],
+  "theories/GraphJobs.expr_eqb": [
+   "Core0.GraphJobs.exprEqb",
+   "c445a09a6d612e330bdf00801160a2a003fa27781db17fbd1fa05d57b8247aab"
+  ],
+  "theories/GraphJobs.expr_eqb_spec": [
+   "Core0.GraphJobs.exprEqbSpec",
+   "0cb069105187520b8458249cd55817db77500fec4de14aeb88ca473a97d0a35f"
+  ],
+  "theories/GraphJobs.finV7": [
+   "Core0.GraphJobs.finV7",
+   "33c462a3996371e008dca31de28f8f3383bc3930d84e07cb604184af6ee1e1c2"
+  ],
+  "theories/GraphJobs.frame7": [
+   "Core0.GraphJobs.frame7",
+   "c1f7a85bc14a93fa1398700c76bd0b52e9e4a01e452f94b617b5553fd3152ff6"
+  ],
+  "theories/GraphJobs.frame7_cons": [
+   "Core0.GraphJobs.frame7_cons",
+   "13263a1d8c09ace1abaf193b5a9432b8986c5ef44b994dfdbc663102634a10b3"
+  ],
+  "theories/GraphJobs.guarded7": [
+   "Core0.GraphJobs.guarded7",
+   "a88c7705a8ab5986f94a333a4b0406f2c5f5ae4685f035e7db6272e48a2897f9"
+  ],
+  "theories/GraphJobs.is_view": [
+   "Core0.GraphJobs.isView",
+   "ba003ac353cbf8bf5b396373901bd408f3ee719db2d8cecd3079c908de418fc3"
+  ],
+  "theories/GraphJobs.job_eqb": [
+   "Core0.GraphJobs.jobEqb",
+   "f2b3b5ce48a38afcfe7cf0ca26a50d80aa0f19a407c3a99a6b7786f571552676"
+  ],
+  "theories/GraphJobs.job_eqb_spec": [
+   "Core0.GraphJobs.jobEqbSpec",
+   "789a5e9e1c0e62271cf7039d81647a0cf2373deea0e198a5da7043a640b4af6b"
+  ],
+  "theories/GraphJobs.jobs_ok": [
+   "Core0.GraphJobs.jobsOk",
+   "87329069371d6b8a78c865e139de1eae8639f7c0398f5ab018e761dbf844d9d1"
+  ],
+  "theories/GraphJobs.jobs_ok_cons": [
+   "Core0.GraphJobs.jobsOkCons",
+   "81fc0badaab8ef31356b8911c56c5b5d41c28434a13f5ab70a90df411a5d8227"
+  ],
+  "theories/GraphJobs.lj": [
+   "Core0.GraphJobs.LJ",
+   "dacb173d4cc748dd72cd89d902367810db823a179d258562fae801faa9e18e20"
+  ],
+  "theories/GraphJobs.lj_eqb": [
+   "Core0.GraphJobs.ljEqb",
+   "c8d6f2f8919ca92d2299dfd7f3213ec0dafe78f1dfe0461885fad9548008caf3"
+  ],
+  "theories/GraphJobs.lj_eqb_spec": [
+   "Core0.GraphJobs.ljEqbSpec",
+   "ec6e676360135c31c7665c98f2872bfad5a919ea808d7375d9528ba21b7491ec"
+  ],
+  "theories/GraphJobs.node7_ok": [
+   "Core0.GraphJobs.node7Ok",
+   "fef4a53072d6dbaa5ce3ffba221ff7a07908152375e8a8dbd31ca8ba2cc84878"
+  ],
+  "theories/GraphJobs.present7": [
+   "Core0.GraphJobs.present7",
+   "4f05d55899add8e186592e0bfb00c927e242a0307d6dd6c7bb368113c665bd60"
+  ],
+  "theories/GraphJobs.present7_in": [
+   "Core0.GraphJobs.present7In",
+   "9cabf43cd0c8a9019ab9b2b0a36d481f82c4c84081823cab47a7e6d9d8558ce2"
+  ],
+  "theories/GraphJobs.protect_nil": [
+   "Core0.GraphJobs.protect_nil",
+   "3a708c86b2be01cdca88c6764563cc1850dc1fbd826ba6797bc6cd9c16b9e8ce"
+  ],
+  "theories/GraphJobs.retire_sound": [
+   "Core0.GraphJobs.retireSound",
+   "526abc4a487e09e112a07237356f80d1878894b34c86a5233f8c57001aae7581"
+  ],
+  "theories/GraphJobs.row7": [
+   "Core0.GraphJobs.Row7",
+   "2e72110b2a3dc8cac5753e4faae3f6b0ceee47b9b590f00ea110642825aa8fe3"
+  ],
+  "theories/GraphJobs.sauth_owner": [
+   "Core0.GraphJobs.sauthOwner",
+   "2a69b9583151159357ac57fe0178afcbf11aae02d5ee10e0190daaa5d45d711b"
+  ],
+  "theories/GraphJobs.sink7": [
+   "Core0.GraphJobs.sink7",
+   "ed8ae9a972e87adb6e1ece82915d86940a32190ccd77d9c73258dda33a280b34"
+  ],
+  "theories/GraphJobs.swhy": [
+   "Core0.GraphJobs.SWhy",
+   "0bd0c93bef7898ae10a8c1e347bead94a4c62dddd1ca2d30a0bf58d7c896481a"
+  ],
+  "theories/GraphJobs.sym_why": [
+   "Core0.GraphJobs.symWhy",
+   "fac9e0b7dadca16a57e6ef2cb74ab05b1abb7c15d4c8f876c5987c5e0ec1e003"
+  ],
+  "theories/GraphJobs.unw": [
+   "Core0.GraphJobs.unw",
+   "b979c1ee6d190c52be4bfbd1de5fc1d0e9c512d7576d4aaef0dcd7095ed0dab4"
+  ],
+  "theories/GraphJobs.value_eqb": [
+   "Core0.GraphJobs.valueEqb",
+   "fcbe1a7740a85ba522931a9625aab024094b9a0c913416920098bfc7ab8b03c4"
+  ],
+  "theories/GraphJobs.value_eqb_spec": [
+   "Core0.GraphJobs.valueEqbSpec",
+   "be66c6b267ebafc2ad9db66f4e16285732d26f1e59fc0b2127d3b4ea26b0e201"
+  ],
+  "theories/GraphJobs.view_back7": [
+   "Core0.GraphJobs.viewBack7",
+   "16f5e52f023ed188dfb6959e2be5fd6a339cfefabc19d8c02a7a084c67bcd492"
+  ],
+  "theories/GraphJobs.view_call7": [
+   "Core0.GraphJobs.viewCall7",
+   "aace6ff8d457145093792610a9b185540b0c1511159e1fa07cbef8b099041f45"
+  ],
+  "theories/GraphJobs.view_cont7": [
+   "Core0.GraphJobs.viewCont7",
+   "46e9f9459c7206ab1a7a15dbcfda64f05767ab166ec2a8bf5ebc269532a394b1"
+  ],
   "theories/GraphNested.C": [
    "Core0.GraphNested.C",
    "8bba7021aadf47d713afbeacf410af576fff49d85a6afb8f5ef781e434093e82"
@@ -14301,6 +14489,238 @@
   "theories/GraphScope.wfl_fps": [
    "Core0.GraphScope.wflFps",
    "ee3245b59005df02d44575689dff00474e39dc0cfb1e3077088424088ab0fae0"
+  ],
+  "theories/GraphView.C": [
+   "Core0.GraphView.Frame6.C",
+   "ce11d9d0cd68673f9ea56588691e11f9e323b6a09b9852ad56a35911c01ef59e"
+  ],
+  "theories/GraphView.C#2": [
+   "Core0.GraphView.Stable6.C",
+   "9dd36e52aa344ee860d82aecc7d29c69822ce4d15b9aac5a2c3e8cdc5690ce68"
+  ],
+  "theories/GraphView.CArg'": [
+   "Core0.GraphView.Stable6.CArg'",
+   "61c554382021aaa7026d62ef690ee1b548f339699b6ac9f85b5cbf9f17a246f0"
+  ],
+  "theories/GraphView.CArgV'": [
+   "Core0.GraphView.Stable6.CArgV'",
+   "f08d4a0355bcb1717624362892b62e6113ea0e27d6b6ea3d73b332890ffa4e50"
+  ],
+  "theories/GraphView.CU": [
+   "Core0.GraphView.Stable6.CU",
+   "a3360e51e67e4ea34066280f061b49468f24f8c74cf15b5ad906a630bdb00ec1"
+  ],
+  "theories/GraphView.Controls.accepted": [
+   "Core0.GraphView.Controls.accepted",
+   "842576af3a52b34049d1b65ab1ef97d8374a85a11818166c38b9b1f3de335682"
+  ],
+  "theories/GraphView.Controls.body": [
+   "Core0.GraphView.Controls.body",
+   "e9ff933f7c8a525549564288fba7ae63fe5bab89c84f2b98d86e03eae76710e4"
+  ],
+  "theories/GraphView.Controls.certified_graph": [
+   "Core0.GraphView.Controls.certifiedGraph",
+   "4cef813f96d940f55181c627b2fbe3a87c4f879be6a729e4c6d21058715ca05f"
+  ],
+  "theories/GraphView.Controls.check": [
+   "Core0.GraphView.Controls.check",
+   "504eac46820a93edd24f3da839323f0e3268df50dffd1d6e1156a439c0a859d7"
+  ],
+  "theories/GraphView.Controls.every_selection": [
+   "Core0.GraphView.Controls.everySelection",
+   "cd962be0bc3775cdf8ce38cca1132fa5be3734934616064a1563d6a15ed5c0c6"
+  ],
+  "theories/GraphView.Controls.evidence": [
+   "Core0.GraphView.Controls.evidence",
+   "547b70b2bffa9b43f2b281389c125cf41265c5820abe0e71a1ed2388fbbfd594"
+  ],
+  "theories/GraphView.Controls.graph": [
+   "Core0.GraphView.Controls.graph",
+   "2f7261a0ccdca15de1e5ea9fece84e6cc328d46db8f7ef27077cbae98861d1c2"
+  ],
+  "theories/GraphView.Controls.graph_with": [
+   "Core0.GraphView.Controls.graphWith",
+   "1ebfa85d143a506da00a1f93acf9fbdb558b5cfd2f345089ca17f9ed97a80f7a"
+  ],
+  "theories/GraphView.Controls.init": [
+   "Core0.GraphView.Controls.init",
+   "d6af5d23ef211da1128de3dedb6b181126ba2b2cad5362f05604e17fa4539106"
+  ],
+  "theories/GraphView.Controls.main_rows": [
+   "Core0.GraphView.Controls.mainRows",
+   "fad3d0937d697bc1fec97e29532af8b52db3c7dc2590441c97a2dd9a4a8179ba"
+  ],
+  "theories/GraphView.Controls.needs_views": [
+   "Core0.GraphView.Controls.needsViews",
+   "600fb5d5e288813aea2483e43f10ede2810fa3cbaf2999eca79669fd320e2b11"
+  ],
+  "theories/GraphView.Controls.pair_ty": [
+   "Core0.GraphView.Controls.pairTy",
+   "8230050aa8771bccba91e661f53bcf244fb2b252af63996e024d6e3c053571b9"
+  ],
+  "theories/GraphView.Controls.pick": [
+   "Core0.GraphView.Controls.pick",
+   "ef68e2d33db1dd5f1360ac085c3e9867d225f481cb0191b46a9a5dcf5c38cab8"
+  ],
+  "theories/GraphView.Controls.runs": [
+   "Core0.GraphView.Controls.runs",
+   "61d05cdef2d9320190338700c442bf65a8c89fc2fe8e8c6a2ef6df3d5a127b43"
+  ],
+  "theories/GraphView.Controls.view": [
+   "Core0.GraphView.Controls.view",
+   "8ab3d6d84d6864f7581003df27d54f732e3dadaff5dca58ac7174519cd789c1c"
+  ],
+  "theories/GraphView.Controls.view_boundary": [
+   "Core0.GraphView.Controls.viewBoundary",
+   "be1572caa6e102ac85a4f94eafdb817c91c0e4e26ed8e7dbf3ee55eea0f0e86b"
+  ],
+  "theories/GraphView.Controls.x": [
+   "Core0.GraphView.Controls.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/GraphView.FR": [
+   "Core0.GraphView.Frame6.FR",
+   "e6ce7063f486e05bf137705afd967ce6d8fa14f4decc91b7189a1e8dae27ac06"
+  ],
+  "theories/GraphView.FR#2": [
+   "Core0.GraphView.Stable6.FR",
+   "3d54117abbbc218e9f81665b5bc360d6c0eaf0598169ddd95bfc7015e6d30561"
+  ],
+  "theories/GraphView.I": [
+   "Core0.GraphView.Frame6.I",
+   "06a61825a66b74596ed6545c8bfb0a5524c8d2e25b26d3e72787def1c49bd2c8"
+  ],
+  "theories/GraphView.I#2": [
+   "Core0.GraphView.Stable6.I",
+   "184c67f6bf7a7daf147eac48bdba952971bd5704af43ea9a8ecd59fe119f8b17"
+  ],
+  "theories/GraphView.J": [
+   "Core0.GraphView.Stable6.J",
+   "37d6512e5bb740c3a3e2b0fe702caa2db8c83e65b90d8db98e850495085d02b7"
+  ],
+  "theories/GraphView.SAt'": [
+   "Core0.GraphView.Stable6.SAt'",
+   "9f532c795ebc504b8114a511694dc0b22392ed204973f43cd4098e3cd0336ff2"
+  ],
+  "theories/GraphView.borrowed_with": [
+   "Core0.GraphView.borrowedWith",
+   "cc0a1cb83c1f0fb542115793867e7ca3bcf7a19ece5758c3bf929df3cfc9c630"
+  ],
+  "theories/GraphView.call_reserve": [
+   "Core0.GraphView.callReserve",
+   "ccc9ebee61cf83708ed6530b49c4deb7cb7225f44bf8e9db43befb07ab902ef0"
+  ],
+  "theories/GraphView.callee_grants": [
+   "Core0.GraphView.calleeGrants",
+   "f69cf37c4df77882af93efbfdc8459437191aa1f8ebac89d3d4d1f977d842155"
+  ],
+  "theories/GraphView.callee_view": [
+   "Core0.GraphView.calleeView",
+   "0526ebf0a36ec70469668a4709c3ac59b24ca09251207f44abe35857ff8b78bb"
+  ],
+  "theories/GraphView.ctx6": [
+   "Core0.GraphView.Ctx6",
+   "654f6f230f1e5e5c469dd382bcb5ac7512d6585c55e2678af5ec5078660cea46"
+  ],
+  "theories/GraphView.ctx6_settled": [
+   "Core0.GraphView.ctx6Settled",
+   "9194e4f44a59acfd649b2d92a3fdcb5e2bd712410a2bbf275b6a1b3d85c6ef1f"
+  ],
+  "theories/GraphView.existsb_nat": [
+   "Core0.GraphView.existsbNat",
+   "8732cf05617554d3bd9597fbbdd48887dc8664dd99e2d0e0adf380e8f065d88f"
+  ],
+  "theories/GraphView.finV": [
+   "Core0.GraphView.finV",
+   "624e3daedcced58dfd7d3113f15dc93953b296d800f8aa8c4ae01449b5fd708a"
+  ],
+  "theories/GraphView.frame6_stable": [
+   "Core0.GraphView.frame6Stable",
+   "de72f288c2492b845ef28d41728677f4346d0a30658ee1b441e0089c280bbc15"
+  ],
+  "theories/GraphView.inv6": [
+   "Core0.GraphView.Inv6",
+   "6a8c7a70d6246a426435c8b7aa813bdd64d73dd24373fb6bb82744f8c41c80b3"
+  ],
+  "theories/GraphView.node6_ok": [
+   "Core0.GraphView.node6Ok",
+   "c2c0f96e02ffa639485372c9a09d82511ac4902c99111b4b7f02082eba4a10b0"
+  ],
+  "theories/GraphView.nodupb": [
+   "Core0.GraphView.noDupB",
+   "9695b408457129226578e2b0fc4a53103b3acb4feddddb530353254fc673f765"
+  ],
+  "theories/GraphView.nodupb_spec": [
+   "Core0.GraphView.noDupBSpec",
+   "2bb0d3923006fa68c6eb7b1f82f0ee20a960498b2a8c7227431e5d77c909e994"
+  ],
+  "theories/GraphView.origin_locks_real": [
+   "Core0.GraphView.originLocksReal",
+   "a32ab938a28d5c3a01b2454b872599bd3470c5c9f2df2f4f5006ecd7bf218397"
+  ],
+  "theories/GraphView.origin_locks_some": [
+   "Core0.GraphView.originLocksSome",
+   "24d9734935c02a1df01a744e802917d675fc1896f003dca2214c29c3eaf3c201"
+  ],
+  "theories/GraphView.paths_of": [
+   "Core0.GraphView.pathsOf",
+   "0d0d78be3c2b6dd9abd0974f99f2bdde6ef41bcaa229ce316336c7d7f7067c98"
+  ],
+  "theories/GraphView.paths_of_complete": [
+   "Core0.GraphView.pathsOfComplete",
+   "815fa0c38bbca40c478776eacc7c886a670565086ca09b3440ca42f9c038df05"
+  ],
+  "theories/GraphView.selectorb": [
+   "Core0.GraphView.selectorB",
+   "3769ea36c2f004fec18a79dd3fe5ebb4c12964e470d5b055d440f3669dec7429"
+  ],
+  "theories/GraphView.selectorb_spec": [
+   "Core0.GraphView.selectorBSpec",
+   "b833cc9a24a1c0dbe5720f8522904fe16c3faba0fd8f8d2f51311484444a8bca"
+  ],
+  "theories/GraphView.valid_originb": [
+   "Core0.GraphView.validOriginB",
+   "91521239318d5740730f17fd052a4b4e7b60b7aed58c7c934621814e2e7137ba"
+  ],
+  "theories/GraphView.valid_originb_spec": [
+   "Core0.GraphView.validOriginBSpec",
+   "20f74995517c2410ff1368c9e22e0e2ab3b7142270ad496ff3ffd9a5497464bc"
+  ],
+  "theories/GraphView.validate6": [
+   "Core0.GraphView.validate6",
+   "33fca7a2fa9765616ec1d22d9378eb00a16e32952a1304232e256e6e6de59146"
+  ],
+  "theories/GraphView.validate6_fn": [
+   "Core0.GraphView.validate6Fn",
+   "f63ab54bc6a740212b8e0d590bb9403f8687d036207600b4d444a3c0ffedc74a"
+  ],
+  "theories/GraphView.validated6_certified": [
+   "Core0.GraphView.validated6Certified",
+   "12824ecb466be4b5ba41a330eda4b071859dac679aae6450e2681290f2e3fb67"
+  ],
+  "theories/GraphView.validated6_fn": [
+   "Core0.GraphView.validated6Fn",
+   "183f39bcabc1d5b234da9a47be7b5d8dd5bc47f5ec37b562441a7421d957a0db"
+  ],
+  "theories/GraphView.vfp": [
+   "Core0.GraphView.viewFootprint",
+   "e911a9e6b6cc0c6cffafdd2afd69cce9f31e41cd2d645852b1244322d7f8d45c"
+  ],
+  "theories/GraphView.view_back": [
+   "Core0.GraphView.viewBack",
+   "9b1ac313c3d6d969bf1c909ce8a781b2977789d6b7a88084212835cb9508c880"
+  ],
+  "theories/GraphView.view_call": [
+   "Core0.GraphView.viewCall",
+   "b42a726499683a0cd8e56257c4febebdc03ebd5def1e57c06714037bfa3a0675"
+  ],
+  "theories/GraphView.view_cont": [
+   "Core0.GraphView.viewCont",
+   "b646e9babe4262fac1a1da62e2b2ad89e9e05c0049bc0e8346d72ab231d4dd87"
+  ],
+  "theories/GraphView.view_ok": [
+   "Core0.GraphView.viewOk",
+   "6226fc434731c6b24613cc7bb181e3f6da92375589046c3decefa024ac2872d0"
   ],
   "theories/Index.address": [
    "Core2.Index.Address",
@@ -16301,7 +16721,7 @@
  },
  "files": {
   ".gitignore": "c5a06c7cda72bdde975c417280738d2d778dcb8ffd1aa2a2163185ac793a69ee",
-  "CONVERSION.md": "f0e5ab2262f5834ab012d302df467686d29580fec640b378ffb163f7772f31c2",
+  "CONVERSION.md": "76044cad4b90d95abfc84710627a24c9fc664314fdf7fb24c560bb7990e410ff",
   "Makefile": "bbdb696601491555278836d6f98cb49e7467767d3ca9b95c81da6a99ca0e4093",
   "README.md": "88a82341cbb1c0e18cb637885409ac961626f1d9635b28cb40a1167c00fb0b39",
   "_CoqProject": "b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8",
@@ -16383,8 +16803,8 @@
   "cases/services/providers.and": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
   "cases/services/window.and": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
   "coverage-baseline.md": "8f77d0c39e1e2d50d5ac439fafb3004e9498c7dd8b8456d707b38319b1c933d6",
-  "coverage_audits.py": "05eb1ae2bede4374f6eb01e5f7a9f0313ffa92ab80ed8c62c531f4b09e110dbf",
-  "coverage_links.py": "ddb4e762dccf9dba37f02de1fb2e01e993c1c51c29eda0d04cd3d8a46cc55216",
+  "coverage_audits.py": "de167fd2611a0122531cf44be7a3f3e4c43a75451b591e66370f294dd4f82cfa",
+  "coverage_links.py": "c61c4c9f8e501ed5a9de971b8cfffad80b4751e1b4b20cb60f8ce1a4e945eea8",
   "coverage_members.py": "5dc63ec09cb060458b246ea6ecbcdf6d5b442cc5d2b16923af65afab91410f8e",
   "coverage_refs.lean": "bdbc283bac5c873b1929520dc15efdebbdafae43e1f47c31e042e8fce3af87aa",
   "coverage_refs.py": "369fc7e5047ed66e3e1852337a6fb8c2eac36bcd5219e4ba0809b2ba0266f0ff",
@@ -16410,9 +16830,11 @@
   "lean/BackfillGraphCall.md": "36aaa15d83fc43d539a8e7a63f5a3874fde7d03f74911b5688f55e45eb18553b",
   "lean/BackfillGraphCheck.md": "c2691c6dad6a43bdf6b1c49b3348e5e02d8fbd241825865ac170fbb704930f03",
   "lean/BackfillGraphForward.md": "898248d31b838ac55e3ff0660592b076d19e06c2514bc9cfc0affdcdf131b365",
+  "lean/BackfillGraphJobs.md": "5483905ba9415b0ada3c924ab640a604ff3611a2f629a7efd016507c557e94e5",
   "lean/BackfillGraphNested.md": "f9b8469fe253325901980d8e20ded51e5f7206a3e3ba0f31fa60c5d2377bc3ff",
   "lean/BackfillGraphRegion.md": "b35e0bbe1181511e7f36c26ec542bc743a49fb92b7442cfcf4cdab558e66c71f",
   "lean/BackfillGraphScope.md": "73495f07d8090ef3716440c2bc8ef565f33902c8f8eb13a2e0e29640a3d758db",
+  "lean/BackfillGraphView.md": "1923d1f006982651eae63100368953c3497646541bee55bd55bd2186024228d0",
   "lean/BackfillIndex.md": "1aa054b6db66a9db9d1209e653074c82c2f6b5a099bd07b4a70cc9b987ddf9c5",
   "lean/BackfillIndexExamples.md": "4e63df85325d1ade176b9a6b9dd4b7f79d45e0343bae8c332ceb4408420fb820",
   "lean/BackfillLastCases.md": "ea6ae28ce2c73016844682503b2cb7ed73c48c01d2a065cfe616c337748abbe7",
@@ -16426,7 +16848,7 @@
   "lean/BackfillPilot.md": "286f7c6bb4bca446914a27a01a6bd423a6ee09bb6a57aab565679d20be17acb5",
   "lean/BackfillSelection.md": "593c41ab9a3e47742950a10934045ba2f8da2f99d133129daafc809a98decca6",
   "lean/Cross.lean": "be7f78d872bb47e946e4213d872734be5be71dc600685b6d2af6997540fef718",
-  "lean/Pilot.lean": "27f609cee1390fed4eaecd6738fa895e44694cfd947bb53b2e3380858f61c00b",
+  "lean/Pilot.lean": "13d66237db50fad54c56819de44c2d51f4396a27bd052ba4c7ddc465ebeecab8",
   "lean/Pilot/Adequacy.lean": "a7fcef8ebaf4ddc961d2c9ae4a2b116924cfc91aff03e18478a4b730232e2222",
   "lean/Pilot/BackfillAdequacy.lean": "505f2a192ff03f64495bdf4a0f70e5c280039783e21f4ca3c6ba9a719bef9de4",
   "lean/Pilot/BackfillArgumentArity.lean": "a03ab8ccb5b458abd59c56e781361b5963b2247a22a86508890780bcef3b85cb",
@@ -16489,6 +16911,8 @@
   "lean/Pilot/BackfillGraphForwardReal.lean": "7a53cd560525393f444842c9032a19c10f902de54a298c04550a740e224948cd",
   "lean/Pilot/BackfillGraphForwardReserve.lean": "dbdf084927f7e915ac16a658a981e9f88467dcf33a6812d8a8e4601513e83eab",
   "lean/Pilot/BackfillGraphForwardStatements.lean": "90093818c0fccd4b3d5efc3b8fdcd439474e031962912a28142c08b058d1c6f8",
+  "lean/Pilot/BackfillGraphJobs.lean": "cd50c47e49b1e0039d3eb449810c0f127c4e10ead3bad9226619495454793c9f",
+  "lean/Pilot/BackfillGraphJobsStatements.lean": "8b82c08750511e28e288e9897529b6821360d8a66dc7af2877048ef78bbe015e",
   "lean/Pilot/BackfillGraphNested.lean": "42b94b69a267e068d3085990935cf3bf2e9b119ad533120ce1f9182ed133daea",
   "lean/Pilot/BackfillGraphNestedFrame.lean": "1cdaabf40b25c9736f8510178ab3569a4a5942c4d9b290f4a9c099fe4f6e5aad",
   "lean/Pilot/BackfillGraphNestedMain.lean": "3de51b7670a2cb88bf504116ef33a500218a4cde9e70e8b9b0d5dc3d6d3df37c",
@@ -16506,6 +16930,11 @@
   "lean/Pilot/BackfillGraphScopeNested.lean": "65fc95aac2896403a615da644395b900dff34e47e398c00935fefb92cedd31aa",
   "lean/Pilot/BackfillGraphScopeReserve.lean": "c79d2db68d781740a56443fa04499b80b6a55994e287bd8c46f53a6263bdc627",
   "lean/Pilot/BackfillGraphScopeStatements.lean": "7a8f7651581bb8eb1f40b239cbbe08817535dc42478f1e43ce79db9a44b3ec65",
+  "lean/Pilot/BackfillGraphView.lean": "5dc27cfa9870d4d92c6c803815405cff740f7bbd2fa525e07fc30bd03f92e7dc",
+  "lean/Pilot/BackfillGraphViewFrame.lean": "b898144a15640b67dc6b70307779c761303f3760107fd209c58ae28f39e43aac",
+  "lean/Pilot/BackfillGraphViewMain.lean": "3f0b088bee344c192e9d63b966032b993d60a535bdf448e321c025befb43412d",
+  "lean/Pilot/BackfillGraphViewProofs.lean": "19054934fe1bd0ede2b14fd71c17790dffbfbeaebe9d55613dae40fee42a8af6",
+  "lean/Pilot/BackfillGraphViewStatements.lean": "574fc693ed9aa6d04431b391a60ac4cf779eda3292df18401c45da2f61e99e55",
   "lean/Pilot/BackfillIndex.lean": "8ecbfb802697364e6abca1cd1cc6ab93cce5149c7fbb39c4443f9a8a06e7d872",
   "lean/Pilot/BackfillIndexExamples.lean": "fdf5dd4dc5cc0d9ca17a20a188bfe1d1bc9dde655cae22e9027ee34a23a8eac6",
   "lean/Pilot/BackfillIndexSoundness.lean": "75e0a157e2841ef1136234a0b17c6d05218f66cd36db3930712e2069a78396b3",
@@ -16583,14 +17012,14 @@
   "lean/Pilot/WitnessCore.lean": "4ac23527c697065dce7f84d5c1fd55e8d629b17e652c88aa3d7472b80b6e8024",
   "lean/Port.lean": "caa9316271639ea59f075da778483c091dc11574c770a75a5f1f65abde7560bc",
   "lean/README.md": "f483f3afe7d526f6aa31c34b1a9291376efad50ca225d8c7d89b37c24f45c48a",
-  "lean/Replay.lean": "76ec8bf1ff05d3392240ba00a008962b91b7ee71fc5e21cf7af8aa0cef8deb31",
-  "lean/ReplayAxioms.jsonl": "9a571eb8fbb951d0483191b30be74e6c802b09c9222522f08c898acb73c4b4aa",
+  "lean/Replay.lean": "4d373dbf2f0c9d3e6f2ca312d561c1b06f87839c07e4eea80bfefa1541ec3a3d",
+  "lean/ReplayAxioms.jsonl": "da38c2cc019c28ae9afc12147701ee40a41e3292b29026991e28c9d050d92154",
   "lean/check.sh": "32dd1c4395a9a220c42b06567858f40d6273a91a2ebf8e69a2ba97252e329650",
   "lean/cross.sh": "8baf362c829ce618ff43324f5e0a378749a176146733bd2b554ffc2d5d9ce582",
-  "lean/inputs.sha256": "115a2cf679b4276426b71407b954ec9eaee405058d2aee1ffe5a05a1b3eac8f3",
+  "lean/inputs.sha256": "f3f2473aae29f0cb52a58df6f709b8cad43ff59511dce0ef318f004697504adb",
   "lean/lakefile.lean": "266ae3f390e10b4612e3960d66b6c0871dd35d29e22d154865ae5884f965a9b8",
   "lean/lean-toolchain": "f3ea78fdd417d39483583b721709727c225eeea0c0e9d29283de43f577411095",
-  "lean/negative.sh": "01e94c55c45b90eecd40ad682eae0e8cba57af990dbc3db379d9d962944032d6",
+  "lean/negative.sh": "e9f3e07fadda57dd21e81aedd8b45c2148dc7d34cf5b8ee96a286236a72dc5c9",
   "lean/transfer/ElementLocation.lean.inc": "e03e1bb267cabdf1b75b38422824ef78f36aebb642d6d9f05228ce99c4c37cb8",
   "lean/transfer/ReplayBatch.lean": "ea36eba0988cc3d1abaa90f1eec0ccc0f1e66dfaa534d9a5adc06b1cbccfc556",
   "lean/transfer/ReplayElement.lean": "76fe28c7657cc342e6af6b539181715c225489683dbcbb78c228449bb4c02846",
@@ -16960,11 +17389,11 @@
   "pilot/test_export_same_bytes.py": "407c79b458eec2aa33c68552c54013b7720489ce1b6584bcfa7fe128d4b163e1",
   "pilot/test_observed_calls_rocq.py": "c48af0317698bc7b317684b10eefe44a600c908a6c3de3f22e109f6b507cdd6c",
   "pilot/test_report.py": "e721c08ab80844c88e614391d87bbe2e60e5ea0cfa2799331fb986da246a55a5",
-  "port.py": "84411ab2cc03fe325f1344bc67f114e55f33aa908a353bbaa04cdf7e4bcc22e4",
-  "port_coverage.py": "4f6fed0d8b6114665d134c211b2d28d90e4e3edfaa282a444df7256cf157090c",
-  "test_coverage.py": "64cacf3c44bfa9363e89ebef7211dc85494b0da86874786bb6c91e5e60688c4e",
-  "test_coverage_audits.py": "bcfbd539f6d2cab0ebfbce1190704fda544f0f3d8354935b246e22ef473dc939",
-  "test_coverage_links.py": "4ca7ed7ca69655ec72de8fdd3586b667abbe02841048c4ff242cc06cc012a915",
+  "port.py": "6d1ec9f16b702e22566448ce32cd881e3809a5ef4e8f099fb0ae5bdd4bef875a",
+  "port_coverage.py": "23495c792da35cce1e1bdab2a9f55653f4940b958560f532541e6ec2d1d97958",
+  "test_coverage.py": "214c34976cab4d872732f16a4fe7c9547f6aaa5379cab95158fff424e0c69f3e",
+  "test_coverage_audits.py": "72e47a4943cdcd97329993db1560cb77df63e55a8561d73fc9717417af84e939",
+  "test_coverage_links.py": "a4f81155bc006ec74dd7784df18dc04043d09f5cc2a632feb7d473fc18e513a0",
   "test_port.py": "0b13879f891794fae2d5e59049c4ab357e87ed168753fba29b09fb11a86e5320",
   "theories/Adequacy.v": "f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c",
   "theories/AdequacyAssumptions.v": "c718bdf78ec9af3899ebb14aaea481fc68d66ec25524732c13cb81935ca6d5c4",
@@ -17696,6 +18125,20 @@
   "Core0.GraphForward.validPending",
   "Core0.GraphForward.validated3Certified",
   "Core0.GraphForward.validated3Fn",
+  "Core0.GraphJobs.accessEqbSpec",
+  "Core0.GraphJobs.eff7",
+  "Core0.GraphJobs.exprEqbSpec",
+  "Core0.GraphJobs.frame7_cons",
+  "Core0.GraphJobs.guarded7",
+  "Core0.GraphJobs.jobEqbSpec",
+  "Core0.GraphJobs.jobsOkCons",
+  "Core0.GraphJobs.ljEqbSpec",
+  "Core0.GraphJobs.present7In",
+  "Core0.GraphJobs.protect_nil",
+  "Core0.GraphJobs.retireSound",
+  "Core0.GraphJobs.sauthOwner",
+  "Core0.GraphJobs.valueEqbSpec",
+  "Core0.GraphJobs.viewBack7",
   "Core0.GraphNested.Controls.accepted",
   "Core0.GraphNested.Controls.certifiedGraph",
   "Core0.GraphNested.Controls.needsNesting",
@@ -17781,6 +18224,27 @@
   "Core0.GraphScope.symWrite3Sound",
   "Core0.GraphScope.validSext",
   "Core0.GraphScope.wflFps",
+  "Core0.GraphView.Controls.accepted",
+  "Core0.GraphView.Controls.certifiedGraph",
+  "Core0.GraphView.Controls.everySelection",
+  "Core0.GraphView.Controls.needsViews",
+  "Core0.GraphView.Controls.runs",
+  "Core0.GraphView.Controls.viewBoundary",
+  "Core0.GraphView.callReserve",
+  "Core0.GraphView.calleeGrants",
+  "Core0.GraphView.calleeView",
+  "Core0.GraphView.ctx6Settled",
+  "Core0.GraphView.existsbNat",
+  "Core0.GraphView.frame6Stable",
+  "Core0.GraphView.noDupBSpec",
+  "Core0.GraphView.originLocksReal",
+  "Core0.GraphView.originLocksSome",
+  "Core0.GraphView.pathsOfComplete",
+  "Core0.GraphView.selectorBSpec",
+  "Core0.GraphView.validOriginBSpec",
+  "Core0.GraphView.validated6Certified",
+  "Core0.GraphView.validated6Fn",
+  "Core0.GraphView.viewBack",
   "Core0.IndexExamples.afterEnd",
   "Core0.IndexExamples.ambientParentBlocksIndex",
   "Core0.IndexExamples.atLength",

@@ -515,6 +515,33 @@ its soundness proof require a `Type u` element type. The Rocq instance at
 `True` remains outside the comparison. Of 6,171 source declarations, 4,169
 still lack pairs. The inventory leaves 48 commands and 465 members unmapped.
 
+### View selection and pending jobs (#268, compiler-3, partial)
+
+The [view](lean/BackfillGraphView.md) and [job](lean/BackfillGraphJobs.md)
+ports follow `1e8f763de6e7faac02646c1a67286c14ac99aef1`. The 93 new pairs
+include 11 local view abbreviations. The Lean gate requires all 35 source
+proofs. GraphView derives certification from successful validation. GraphJobs
+ends at the node checker. A mutation that drops surviving levels before a
+break writes its result builds but fails the child-protection contract.
+
+Rocq omits the section from abbreviation records. The scanner uses the
+original UTF-8 offsets and section lifetime to distinguish `Frame6` from
+`Stable6`. The latter supplies `FR#2`, `I#2` and `C#2` to `call_reserve` and
+`frame6_stable`. The suffixes belong to the inventory, not the glob. Tests
+reject swapped targets, missing annotations and conflicting records. Separate
+statement and proof spans retain references through the closing proof command.
+
+Strict verification linked 2,095 of 6,171 declarations on both sides. Lean
+replayed 13,517 declarations including 5,229 theorem constants. The inventory
+leaves 46 commands and 441 audit members unmapped. These checks do not prove
+cross-language equivalence.
+
+The detached run at `1e8f763d` failed the two new [defer location checks](https://github.com/acoliver/andlang/issues/268#issuecomment-8038992274).
+Rocq found PCs 83 and 16 for `defer_jump_guard_bad` and 30 and 25 for
+`defer_jump_move_cont_bad`, all in function 1. The four historical MIR cases
+passed separately. The [converter](https://github.com/acoliver/andlang/issues/268#issuecomment-8039962235)
+retains the new compiler and graph checks. Neither failure earns replay credit.
+
 ### Compiler-3 integration boundary for #270
 
 Historical proof commit `23dcb9014ebeeeebf1e3beff3a6c9219e98a1431` follows

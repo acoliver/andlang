@@ -57,6 +57,12 @@ class NestedTree(unittest.TestCase):
 class NestedAudits(NestedTree):
     """Imported tuples in audits."""
 
+    def test_crlf_aggregate_preserves_member_offsets(self):
+        expected = self.claims()
+        text = "(* heading *)\r\n" * 40 + self.INNER.replace("\n", "\r\n")
+        self.tree.write("theories/Inner.v", text)
+        self.assertEqual(self.claims(), expected)
+
     def test_ancestry_and_repeated_occurrences(self):
         outer, both = "theories/Inner.outer", "theories/Inner.both"
         self.assertEqual(

@@ -347,3 +347,21 @@ mv "$unit/proofs.lean" "$unit/lean/Pilot/BackfillGraphCheckProofs.lean"
   grep 'BackfillGraphCheckStatements.lean:.*type mismatch' "$tmp/log"
 )
 echo 'False-rejection unit-equality mutation rejected by the independent contract.'
+
+# A break crosses its loop before writing the receiving caller owner. The
+# implementation builds after dropping that surviving level, but the source
+# contract for a child-protected owner must fail.
+weak="$tmp/weak-graph-jobs-surviving-level"
+mkdir -p "$weak/lean"
+cp -R . "$weak/lean/"
+sed "s/symWrite3 d0 (r.map Prod.fst) G' a t/symWrite3 d0 [] G' a t/" \
+  "$weak/lean/Pilot/BackfillGraphJobs.lean" > "$weak/jobs.lean"
+mv "$weak/jobs.lean" "$weak/lean/Pilot/BackfillGraphJobs.lean"
+(
+  cd "$weak/lean"
+  lake build Pilot.BackfillGraphJobs
+  if lake build Pilot.BackfillGraphJobsStatements > "$tmp/log" 2>&1; then exit 1; fi
+  contract_line=$(grep -nF 'example : unw prog d0 [((3,full),[(child,[])])]' Pilot/BackfillGraphJobsStatements.lean | cut -d: -f1)
+  grep "BackfillGraphJobsStatements.lean:$contract_line:" "$tmp/log"
+)
+echo 'Surviving child-protected owner mutation builds and is rejected by the new break contract.'

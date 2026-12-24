@@ -9,7 +9,7 @@ Declaration references are "unknown" unless the caller supplies evidence:
 Rocq .glob files, or the JSON that coverage_refs.py writes from built Lean
 modules. Imports are read from the sources and are listed separately.
 """
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
 import re
 
@@ -18,7 +18,7 @@ import port
 
 _SECTION = re.compile(r"^## Declaration map$(.*?)(?=^## |\Z)", re.M | re.S)
 _BLOCK = re.compile(r"\s*^### `([\w.]+)` \((\d+)\)\n\s*^```text\n(.*?)^```$", re.M | re.S)
-_PAIR = re.compile(r"([\w.']+) -> ([\w.']+)( \[emitLoans\])?")
+_PAIR = re.compile(r"([\w.']+(?:#\d+)?)(?: \[section=([\w.']+); byte=(\d+)\])? -> ([\w.']+)( \[emitLoans\])?")
 _MEMBERS = re.compile(r"\s+(constructors|fields): ((?:[\w']+=[\w']+ ?)+)")
 _SOURCE = re.compile(
     r"^\| `formal/([\w/]+\.v)` \| `([0-9a-f]{40})` \| `([0-9a-f]{64})` \|$", re.M)
@@ -103,9 +103,10 @@ def _block_pairs(rel, module, body, first_line):
         if found:
             if not found.group(1).startswith(module + "."):
                 raise ValueError(f"{rel}: {found.group(1)} is outside {module}")
-            pairs.append({"rocq": found.group(1), "lean": found.group(2),
+            pairs.append({"rocq": found.group(1), "lean": found.group(4),
                           "line": first_line + offset, "members": {},
-                          "generated": bool(found.group(3))})
+                          "generated": bool(found.group(5)),
+                          "section": found.group(2), "byte": int(found.group(3)) if found.group(3) else None})
         elif members and pairs:
             if members.group(1) in pairs[-1]["members"]:
                 raise ValueError(f"{rel}: repeated {members.group(1)} list at {line.strip()!r}")
@@ -173,13 +174,17 @@ class _Linker:
         self.root, self.roots, self.unreached = root, set(roots), set(unreached)
         self.dirs = _module_dirs(root)
         self.rocq = {r["qualified_name"]: r for r in rows}
+        self.alias_counts = Counter(r["qualified_name"].partition("#")[0] for r in rows
+                                    if r["kind"] == "Abbreviation")
         self.lean = {r["qualified_name"]: r for r in lean
                      if r["source_path"].startswith("lean/Pilot") and not r["private"]}
         self.records, self.targets, self.skeletons = {}, set(), {}
 
     def skeleton(self, rel, language):
         if rel not in self.skeletons:
-            self.skeletons[rel] = port.scrub((self.root / rel).read_text(), language)[1]
+            path = self.root / rel
+            text = path.read_bytes().decode() if language == "rocq" else path.read_text()
+            self.skeletons[rel] = port.scrub(text, language)[1]
         return self.skeletons[rel]
 
     def members(self, table, pair, source, target):
@@ -219,6 +224,19 @@ class _Linker:
         target = self.lean.get(pair["lean"])
         if source is None:
             raise ValueError(f"{where}: dangling Rocq name {pair['rocq']}")
+        identity = source["qualified_name"].split("#", 1)[0]
+        repeated_abbreviation = self.alias_counts[identity] > 1
+        if repeated_abbreviation and pair["byte"] is None:
+            raise ValueError(f"{where}: missing section abbreviation identity for {pair['rocq']}")
+        if pair["byte"] is not None and (
+                source["kind"] != "Abbreviation" or pair["byte"] != source["byte_name"]
+                or pair["section"] != ".".join(source["section_path"])):
+            raise ValueError(f"{where}: section abbreviation identity differs for {pair['rocq']}")
+        if repeated_abbreviation:
+            module = pair["rocq"].rsplit(".", 1)[0]
+            expected = ".".join((module, pair["section"], pair["rocq"].split(".")[-1].split("#")[0]))
+            if pair["lean"] != expected:
+                raise ValueError(f"{where}: section abbreviation target differs for {pair['rocq']}")
         if target is None:
             raise ValueError(f"{where}: dangling Lean name {pair['lean']}")
         name = source["qualified_name"]
@@ -284,6 +302,14 @@ class _Linker:
         return {
             "rocq": source["qualified_name"],
             "source": {**{k: source[k] for k in fields},
+                       "section_path": source["section_path"],
+                       "byte_start": source["byte_start"],
+                       "byte_end": source["byte_end"], "byte_name": source["byte_name"],
+                       "proof_start_byte": source.get("proof_start_byte"),
+                       "proof_end_byte": source.get("proof_end_byte"),
+                       "proof_start_offset": source.get("proof_start_offset"),
+                       "proof_end_offset": source.get("proof_end_offset"),
+                       "glob_byte": pair["byte"],
                        "git_blob": table["sources"][source["source_path"]][0],
                        "file_sha256": table["sources"][source["source_path"]][1],
                        "table_base": table["base"]},
@@ -407,15 +433,31 @@ def add_rocq_references(root, globs, records, rows):
     resolved them. Constants that automation chose are not in a .glob.
     """
     by_name = {r["qualified_name"]: r for r in rows}
+    # A .glob records module and name but omits the lexical section. Its
+    # offsets refer to the original UTF-8 bytes, including comments.
+    aliases = defaultdict(list)
+    declarations = defaultdict(Counter)
+    for row in rows:
+        if row["kind"] == "Abbreviation":
+            name = row["qualified_name"].partition("#")[0]
+            declarations[row["source_path"]][name, row["byte_name"]] += 1
+            if row["section_path"]:
+                aliases[name].append(row)
     dirs, found, texts = _module_dirs(root), {}, {}
     for rel in sorted({r["source"]["source_path"] for r in records}):
         path = globs / (rel[:-2] + ".glob")
         if path.is_file():
-            texts[rel] = (root / rel).read_text()
+            texts[rel] = (root / rel).read_bytes().decode()
             found[rel] = _glob_references(path, (root / rel).read_bytes(), dirs)
     if records and not found:
         raise ValueError(f"no .glob for any paired source under {globs}")
     for rel, references in found.items():
+        actual = Counter((name, at) for at, name, _, kind, ref in references
+                         if not ref and kind == "abbrev")
+        expected = declarations[rel]
+        if actual != expected:
+            raise ValueError(f"Rocq abbreviation records differ for {rel}: "
+                             f"missing {expected - actual}, extra {actual - expected}")
         source = port.scrub(texts[rel], "rocq")[1]
         if re.search(r"\bRequire\s+(?:Import\s+|Export\s+)?", source) and not any(
                 is_reference and kind in _GLOB_REFERENCE_KINDS
@@ -427,17 +469,29 @@ def add_rocq_references(root, globs, records, rows):
         if rel not in found:
             continue
         row = by_name[record["rocq"]]
-        first, last = (len(texts[rel][:row[k]].encode())
-                       for k in ("start_offset", "end_offset"))
-        if not any(first <= at < last and project_name == record["rocq"]
-                   and kind in _GLOB_DECLARATION_KINDS and not is_reference
-                   for at, project_name, _, kind, is_reference in found[rel]):
+        first, last = row["byte_start"], row.get("proof_end_byte", row["byte_end"])
+        # Abbreviations were checked together, before assigning #N identities.
+        if row["kind"] != "Abbreviation" and not any(
+                first <= at < row["byte_end"] and name == record["rocq"]
+                and kind in _GLOB_DECLARATION_KINDS and not ref
+                for at, name, _, kind, ref in found[rel]):
             raise ValueError(
                 f"incomplete Rocq glob: {rel} lacks declaration record {record['rocq']}")
+        references = set()
+        for at, name, _, kind, is_reference in found[rel]:
+            if not is_reference or kind == "var" or name is None or not first <= at < last:
+                continue
+            if kind == "abbrev" and name in aliases:
+                visible = [a for a in aliases[name] if a["source_path"] == rel
+                           and a["byte_end"] <= at < a["scope_end_byte"]
+                           and row["section_path"][:len(a["section_path"])] == a["section_path"]]
+                if len(visible) != 1:
+                    raise ValueError(f"ambiguous or out-of-scope abbreviation {name} at byte {at}")
+                name = visible[0]["qualified_name"]
+            if name != record["rocq"]:
+                references.add(name)
         record["dependencies"]["rocq"].update(
-            references=sorted({n for at, n, _, kind, is_reference in found[rel]
-                               if is_reference and kind != "var" and n is not None
-                               and first <= at < last and n != record["rocq"]}),
+            references=sorted(references),
             reference_evidence="rocq .glob: names written in source; automation not covered")
 
 

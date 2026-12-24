@@ -73,8 +73,25 @@ class RocqScanner(unittest.TestCase):
     def test_section_abbreviations_may_repeat(self):
         text = ("Section A.\nAbbreviation f := 1.\nEnd A.\n"
                 "Section B.\nAbbreviation f := 2.\nEnd B.\n")
-        self.assertEqual(list(rocq("theories/S.v", text)[0]),
-                         ["theories/S.f", "theories/S.f#2"])
+        rows = rocq("theories/S.v", text)[0]
+        self.assertEqual(list(rows), ["theories/S.f", "theories/S.f#2"])
+        self.assertEqual([row["section_path"] for row in rows.values()], [["A"], ["B"]])
+
+    def test_multibyte_comment_does_not_shift_glob_byte_offsets(self):
+        text = "(* λé雪 *)\nSection A.\nAbbreviation f := 1.\nEnd A.\n"
+        row = rocq("theories/S.v", text)[0]["theories/S.f"]
+        start = len(text[:text.index("Abbreviation")].encode())
+        end = len(text[:text.index(".", text.index("Abbreviation")) + 1].encode())
+        self.assertEqual((row["byte_start"], row["byte_end"]), (start, end))
+
+    def test_statement_and_complete_proof_spans_are_separate(self):
+        text = "Lemma t : True.\nProof.\n  exact I.\nQed.\n"
+        row = rocq("theories/A.v", text)[0]["theories/A.t"]
+        statement_end = text.index("\n")
+        self.assertEqual(row["end_offset"], statement_end)
+        self.assertEqual(row["proof_start_offset"], text.index("Proof."))
+        self.assertEqual(row["proof_end_offset"], len(text.rstrip("\n")))
+        self.assertEqual(row["proof_end_byte"], len(text.rstrip("\n").encode()))
 
     def test_weakening_request(self):
         self.assert_weakening_detected(

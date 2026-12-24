@@ -137,7 +137,7 @@ def _mutual_names(sentence):
         if word == "with" and not depth:
             name = re.compile(r"\s+([A-Za-z_][\w']*)").match(sentence, token.end())
             if name:
-                names.append(name.group(1))
+                names.append(name)
     return names
 
 
@@ -165,6 +165,7 @@ class _Rocq:
 
     def __init__(self, text, rel):
         self.rel = rel
+        self.text = text
         self.code, self.skeleton = port.scrub(text, "rocq")
         self.frames = [{"name": None, "module": False, "premises": []}]
         self.rows, self.gaps, self.open_rows = [], [], []
@@ -196,7 +197,11 @@ class _Rocq:
         sentence = self.skeleton[start:end]
         self.script.append(_normal_rocq(self.code[start:end]))
         for row in self.open_rows:
-            row["end_offset"] = end
+            row.setdefault("proof_start_offset", start)
+            row.setdefault("proof_start_byte", len(self.text[:start].encode()))
+            row["proof_end_offset"] = end
+            row["proof_end_byte"] = len(self.text[:end].encode())
+            row["proof_end_line"] = self.line(end - 1)
         closed = re.match(r"(Qed|Defined|Admitted|Abort|Save)\b|Proof\s+(?!using\b|with\b)[^.\s]",
                           sentence[len(_ROCQ_PREFIX.match(sentence).group()):])
         if not closed:
@@ -241,7 +246,9 @@ class _Rocq:
         if word == "End":
             if self.frames[-1]["name"] != name:
                 raise ValueError(f"unmatched End in {self.rel}: {name}")
-            self.frames.pop()
+            frame = self.frames.pop()
+            for alias in frame.get("aliases", []):
+                alias["scope_end_byte"] = len(self.text[:start].encode())
         elif ":=" in rest:
             self.gap(start, word, "module alias or functor body not expanded")
         else:
@@ -256,13 +263,13 @@ class _Rocq:
         if not name:
             self.gap(start, kind, "anonymous declaration")
             return
-        names = [name.group(1)]
+        names = [name]
         if kind in ROCQ_MUTUAL:
             names += _mutual_names(rest)
         modules = [f["name"] for f in self.frames if f["module"]]
         digest = sha256(_normal_rocq(self.code[start:end]))
         for declared in names:
-            qualified = ".".join([self.rel[:-2], *modules, declared])
+            qualified = ".".join([self.rel[:-2], *modules, declared.group(1)])
             taken = {r["qualified_name"] for r in self.rows}
             # A section discards its abbreviations, so the next may reuse one.
             frame = self.frames[-1]
@@ -273,13 +280,23 @@ class _Rocq:
                     qualified = f"{base}#{ordinal}"
             if qualified in taken:
                 raise ValueError(f"duplicate Rocq declaration {qualified}")
+            section_path = [f["name"] for f in self.frames
+                            if f["name"] and not f["module"]]
+            byte_start = len(self.text[:start].encode())
+            byte_end = len(self.text[:end].encode())
+            name_start = end - len(rest) + declared.start(1)
+            byte_name = len(self.text[:name_start].encode())
             self.open_rows.append({
                 "source_path": self.rel, "qualified_name": qualified,
+                "section_path": section_path, "byte_start": byte_start,
+                "byte_end": byte_end, "byte_name": byte_name,
                 "kind": kind, "local": local,
                 "line": self.line(start), "end_line": self.line(end - 1),
                 "start_offset": start, "end_offset": end,
                 "declaration_sha256": digest, **_premises(self.frames),
             })
+            if kind == "Abbreviation" and section_path:
+                frame.setdefault("aliases", []).append(self.open_rows[-1])
         self.rows += self.open_rows
 
 
@@ -537,7 +554,7 @@ def audit_members(root, manifests, rows=None):
     """Return (member records, claim occurrences) with imported tuples expanded."""
     if rows is None:
         rows = [row for rel in manifests
-                for row in rocq_declarations((root / rel).read_text(), rel)[0]]
+                for row in rocq_declarations((root / rel).read_bytes().decode(), rel)[0]]
 
     def imports(rel):
         return _imports(root, rel, "rocq")
@@ -689,7 +706,7 @@ def build_coverage(root, rocq_globs=None, lean_refs=None, require_linked=False):
             raise ValueError(f"retired path is present: {record['path']}")
     rows, gaps = [], []
     for rel in manifests:
-        found, missed = rocq_declarations((root / rel).read_text(), rel)
+        found, missed = rocq_declarations((root / rel).read_bytes().decode(), rel)
         rows += [{**row, "status": "unmapped", "blocker": "no declaration mapping"}
                  for row in found]
         gaps += missed

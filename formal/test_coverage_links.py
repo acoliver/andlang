@@ -398,6 +398,14 @@ class Paired(unittest.TestCase):
                          ["theories/Tree.Leaf", "theories/Tree.pick"])
         self.assertEqual(records["pick"]["dependencies"]["rocq"]["references"], [])
 
+    def test_crlf_constructor_and_proof_offsets(self):
+        source = "(* heading *)\r\n" * 40 + ROCQ.replace("\n", "\r\n")
+        self.tree.write("theories/Tree.v", source)
+        self.tree.write(TABLE, table(source))
+        records = self.records(rocq_globs=self.glob(source=source))
+        self.assertEqual(records["tree"]["source"]["byte_name"], source.index("tree"))
+        self.assertIn("theories/Tree.pick", records["picked"]["dependencies"]["rocq"]["references"])
+
     def test_stale_and_missing_glob(self):
         self.assert_rejected("stale Rocq glob", rocq_globs=self.glob("0" * 32))
         self.assert_rejected("no .glob for any paired source",
@@ -605,6 +613,38 @@ class Paired(unittest.TestCase):
 
 
 class RealTables(unittest.TestCase):
+    @unittest.skipUnless((port.FORMAL / "theories/GraphView.glob").is_file(),
+                         "requires post-build Rocq .glob artifacts")
+    def test_view_references_follow_section_and_glob_position(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        prefix = "theories/GraphView."
+        pairs = {r["rocq"][len(prefix):]: r for r in coverage["correspondence"]
+                 if r["rocq"].startswith(prefix)}
+        path = Path("theories/GraphView.glob")
+        original = (port.FORMAL / path).read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            globs = Path(tmp)
+            (globs / path).parent.mkdir()
+
+            def link(text):
+                (globs / path).write_text(text)
+                coverage_links.add_rocq_references(port.FORMAL, globs, pairs.values(),
+                                                  coverage["rows"])
+
+            alias = "abbrev 18236:18237 <> FR"
+            self.assertEqual(original.count(alias), 1)
+            for bad in ("", alias + "\n" + alias, "abbrev 12879:12880 <> FR",
+                        alias + "\nabbrev 18288:18289 <> FR"):
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "abbreviation"):
+                    link(original.replace(alias, bad))
+            link(original)
+            first = {prefix + n for n in ("FR", "I", "C")}
+            second = {n + "#2" for n in first}
+            for name, expected in (("inv6", first), ("call_reserve", second),
+                                   ("frame6_stable", second)):
+                refs = pairs[name]["dependencies"]["rocq"]["references"]
+                self.assertEqual(set(refs) & (first | second), expected, name)
+
     def test_pilot_audits_have_distinct_whole_claims(self):
         coverage = port_coverage.build_coverage(port.FORMAL)
         pairs = {r["rocq"]: r for r in coverage["correspondence"]}
@@ -777,6 +817,28 @@ class RealTables(unittest.TestCase):
         with patch.object(coverage_links, "read_table", changed):
             for change in ({"generated": False}, {"lean": "Pilot.Ownership.place"}):
                 with self.subTest(change=change), self.assertRaisesRegex(ValueError, "emitLoans"):
+                    port_coverage.build_coverage(port.FORMAL)
+
+    def test_repeated_abbreviation_identities_reject_swaps_and_omissions(self):
+        read = coverage_links.read_table
+        mutations = (
+            ({"rocq": "Core0.GraphView.FR", "byte": 18236}, "section abbreviation identity differs"),
+            ({"rocq": "Core0.GraphView.FR", "section": "Stable6"},
+             "section abbreviation identity differs"),
+            ({"rocq": "Core0.GraphView.FR", "byte": None},
+             "missing section abbreviation identity"),
+            ({"rocq": "Core0.GraphView.FR#2", "lean": "Core0.GraphView.Frame6.FR"},
+             "section abbreviation target differs"),
+        )
+        for changes, error in mutations:
+            def changed(root, rel):
+                table = read(root, rel)
+                for pair in table["pairs"] if table and rel == "lean/BackfillGraphView.md" else []:
+                    if pair["rocq"] == changes["rocq"]:
+                        pair.update({k: v for k, v in changes.items() if k != "rocq"})
+                return table
+            with self.subTest(changes=changes), patch.object(coverage_links, "read_table", changed):
+                with self.assertRaisesRegex(ValueError, error):
                     port_coverage.build_coverage(port.FORMAL)
 
     def test_dropping_one_real_constructor_is_rejected(self):

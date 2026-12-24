@@ -83,7 +83,7 @@ class Resolver:
         """The declaration's first sentence, without comments or strings."""
         rel = row["source_path"]
         if rel not in self.skeletons:
-            self.skeletons[rel] = port.scrub((self.root / rel).read_text(), "rocq")[1]
+            self.skeletons[rel] = port.scrub((self.root / rel).read_bytes().decode(), "rocq")[1]
         return re.split(r"\.(?=\s|$)", self.skeletons[rel][
             row["start_offset"]:row["end_offset"]], maxsplit=1)[0]
 
