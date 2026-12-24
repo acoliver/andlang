@@ -202,12 +202,7 @@ impl Globals {
             }
             self.params[ap as usize].bounds = bs
         }
-        var supers = List[Bound].new()
-        for s in decl.supers {
-            if self.resolve_bound(src, d.file, s) is Some(bound) {
-                supers.push(take bound)
-            }
-        }
+        const supers = self.resolve_supers(src, tid, d)
         self.traits[tid].supers = supers
         self.pop_env(mark)
     }

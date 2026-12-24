@@ -37,6 +37,7 @@ import self.fields
 import self.tables
 import self.impls
 import self.impl_sigs
+import self.supertraits
 import self.sigs
 import self.decls_dump
 import self.value

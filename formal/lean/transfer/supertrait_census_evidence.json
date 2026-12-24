@@ -1,0 +1,98 @@
+{
+  "upstream": "4d3cb9c10f4a3f791905e1031fca86b1c50c5efb",
+  "previous": "37b5758e7f4843505c7aeb4b249e70936711b751",
+  "before": {
+    "sha256": "43b7ba5c30b4c504ba40d1080508419d458e45ff7fbe2ab1361f9fbac93b0a73",
+    "summary": "oc-census: 4283 functions: valid 4283 (3939 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 344"
+  },
+  "after": {
+    "sha256": "53220c1bbbe1623e1c5ab08d8d0e44b56198d4945b12d79f34d258f7c4ef1f69",
+    "summary": "oc-census: 4287 functions: valid 4287 (3939 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 0, unknown 0; generic definitions 4; library functions 43; valid under foreign premises 348"
+  },
+  "removed": [
+    {
+      "key": "u0:typeres:Globals.bound_closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "added": [
+    {
+      "key": "u0:supertraits:Globals.bound_closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:supertraits:Globals.check_supertraits",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:supertraits:Globals.reaches",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    },
+    {
+      "key": "u0:supertraits:Globals.resolve_supers",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    },
+    {
+      "key": "u0:supertraits:Globals.supers_of",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "foreign",
+      "count": 1
+    }
+  ],
+  "foreign_additions": [
+    {
+      "key": "u0:supertraits:Globals.bound_closure",
+      "symbols": [
+        "atof",
+        "strtof"
+      ]
+    },
+    {
+      "key": "u0:supertraits:Globals.supers_of",
+      "symbols": [
+        "atof",
+        "strtof"
+      ]
+    },
+    {
+      "key": "u0:supertraits:Globals.resolve_supers",
+      "symbols": [
+        "atof",
+        "strtof"
+      ]
+    },
+    {
+      "key": "u0:supertraits:Globals.check_supertraits",
+      "symbols": [
+        "atof",
+        "strtof"
+      ]
+    }
+  ],
+  "closed_row_losses": [
+    {
+      "key": "u0:typeres:Globals.bound_closure",
+      "kind": "normal",
+      "fate": "valid",
+      "detail": "",
+      "count": 1
+    }
+  ],
+  "evidence": "compiler census observation, not proof"
+}

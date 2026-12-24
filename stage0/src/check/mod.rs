@@ -47,6 +47,7 @@ mod pat;
 mod paths;
 mod program;
 mod stmt;
+mod supertraits;
 mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
 use lang::Lang;

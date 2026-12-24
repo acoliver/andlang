@@ -63,6 +63,7 @@ pub(crate) fn check(
     g.set_view(0);
     g.register_invariants();
     g.check_assoc_bounds();
+    g.check_supertraits();
     g.check_derives();
     for i in 0..g.fns.len() {
         g.compute_sig(i);

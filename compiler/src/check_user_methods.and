@@ -182,7 +182,7 @@ impl Globals {
             .Param(p) => {
                 for k in 0..self.params[p as usize].bounds.len() {
                     const b = self.params[p as usize].bounds[k].clone()
-                    self.bound_closure(b, mut cands)
+                    self.bound_closure(src, rt, b, mut cands)
                 }
             },
             .Infer(_) | .Error => return None,
@@ -246,7 +246,7 @@ impl Globals {
                 args.push(self.subst(src, a, binds[..]))
             }
             var all = List[Bound].new()
-            self.bound_closure(Bound { trait_id: b.trait_id, args }, mut all)
+            self.bound_closure(src, rt, Bound { trait_id: b.trait_id, args }, mut all)
             for x in all {
                 var seen = false
                 for c in cands {

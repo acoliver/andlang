@@ -104,7 +104,7 @@ impl Globals<'_> {
             let mut implied = Vec::new();
             for b in self.params[tp as usize].bounds.clone() {
                 let b = self.subst_bound(&b, tmap);
-                self.bound_closure(&b, &mut implied);
+                self.bound_closure(Ty::Param(tp), &b, &mut implied);
             }
             for b in self.params[p as usize].bounds.clone() {
                 let want = self.subst_bound(&b, &map);
@@ -149,7 +149,7 @@ impl Globals<'_> {
         tys
     }
 
-    fn subst_bound(&mut self, b: &Bound, map: &[(u32, Ty)]) -> Bound {
+    pub(super) fn subst_bound(&mut self, b: &Bound, map: &[(u32, Ty)]) -> Bound {
         Bound { trait_id: b.trait_id, args: b.args.iter().map(|&a| self.subst(a, map)).collect() }
     }
 
@@ -166,7 +166,7 @@ impl Globals<'_> {
         (a != b && !self.has_error(a) && !self.has_error(b)).then(|| (self.ty_name(a), self.ty_name(b)))
     }
 
-    fn has_error(&self, t: Ty) -> bool {
+    pub(super) fn has_error(&self, t: Ty) -> bool {
         match t {
             Ty::Error => true,
             Ty::Tuple(i) => self.tuples[i as usize].iter().any(|&x| self.has_error(x)),

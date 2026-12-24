@@ -25,8 +25,7 @@ impl<'a> Globals<'a> {
                 let bs = bounds.iter().filter_map(|b| self.resolve_bound(b)).collect();
                 self.params[ap as usize].bounds = bs;
             }
-            let supers = decl.supers.iter().filter_map(|s| self.resolve_bound(s)).collect();
-            self.traits[tid].supers = supers;
+            self.traits[tid].supers = self.resolve_supers(tid);
             self.pop_env(mark);
             for f in &decl.fns {
                 if self.traits[tid].methods.iter().any(|(n, _)| *n == f.name.name) {
@@ -361,7 +360,7 @@ impl<'a> Globals<'a> {
             .iter()
             .map(|(an, _)| imp.assoc.iter().find(|(n, _)| n.name == *an).map_or(tspan, |(_, te)| te.span()))
             .collect();
-        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods, assoc_spans });
+        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods, span: tspan, assoc_spans });
     }
 
     /// The types an impl gives the trait's associated types satisfy the

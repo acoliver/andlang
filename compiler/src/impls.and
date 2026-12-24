@@ -278,7 +278,7 @@ impl Globals {
             }
             assoc_spans.push(span)
         }
-        self.impls.push(ImplInfo { params, bound: Some(b), self_ty, methods, file: d.file, assoc_spans })
+        self.impls.push(ImplInfo { params, bound: Some(b), self_ty, methods, file: d.file, span: tspan, assoc_spans })
     }
 
     fn trait_method(self, tid: usize, name: str) -> u32? {

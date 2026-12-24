@@ -473,7 +473,128 @@ cross-language semantics. The [exit](lean/BackfillExit.md) and
 for proposition instances. NestedLoans still needs the GraphCheck, GraphCall,
 GraphForward and GraphNested contracts. Rocq remains the release gate.
 
+### Compiler-3 integration boundary for #270
+
+Historical proof commit `23dcb9014ebeeeebf1e3beff3a6c9219e98a1431` follows
+`651f78937756ae98d1a56e7e1a6d632ed6378909`. For each interval below,
+`python3 -B formal/port.py --since OLD --through NEW --pending` and
+`git diff -M --name-status OLD NEW` agreed on the paths, including inputs
+outside `formal/`.
+
+| History | OLD | NEW | Paths |
+|---|---|---|---:|
+| main | `d2b34be82f793e0b2931e639c1f4edadfb627fd3` | `37b5758e7f4843505c7aeb4b249e70936711b751` | 53 |
+| conversion | `3ff87f09fbb6befbdbb75cc3b4c711a8ce469e43` | `6787520a416dd58aa60e1df1a7d81716c9dc3922` | 62 |
+| main | `37b5758e7f4843505c7aeb4b249e70936711b751` | `4d3cb9c10f4a3f791905e1031fca86b1c50c5efb` | 26 |
+| conversion | `6787520a416dd58aa60e1df1a7d81716c9dc3922` | `5eebe0fc44e93b3bee2932253e42004de8c37cf7` | 33 |
+
+The first converter merge was `d04d8ebfc2e5609b0ef71bd20d3ca4135cee9beb`.
+All 174 historical tail source hashes match. Only 85 of the 86 previously
+replayed graphs retain their digest. For `views_na_t_role_of_param`,
+`fe97af3f80f4661ee0e77907af285c772ec87e3c235cdb831ac4e09a14a1db01`
+changed to `657dce56e2e457e728b50e1a5de5981eb8126b7dd94bb1349a7377d4bd9a94b8`.
+The old replay does not apply to that graph. `views_na_f_branch_then_wipe`
+and `views_na_t_renamed_in_branch` gained graphs. Matching hashes alone
+supply no new replay. Both historical IllegalHole disagreements remain open.
+
+The combined MIR manifest retains the compiler's first diagnostic at PC 23
+and the separate rejection at PC 32 for `f_or_moved_eaten_twice`. The
+[trait/view](https://github.com/acoliver/andlang/issues/268#issuecomment-8021141941)
+and [supertrait](https://github.com/acoliver/andlang/issues/268#issuecomment-8022696471)
+deltas and their outstanding replay and correspondence work remain with
+the converter. These observations do not add historical proof credit.
+
 ## Current evidence
+
+### Supertrait closure and implementation admission (#275, 2026-12-24)
+
+Synchronized upstream `4d3cb9c10f4a3f791905e1031fca86b1c50c5efb`
+from `37b5758e7f4843505c7aeb4b249e70936711b751` (one commit).
+All 26 changed upstream paths, including the stage0 parity expectations,
+are retained; no upstream formal, solver, or release-gate input changed.
+The fresh C-seed bootstrap fixed point passes (stage2.c and stage3.c
+SHA-256 `76b50b9aa39cfd1e7ce542abe73c8dc85d45927a94695d83ade78c95dfadce29`);
+compiler self-check, 470-source/92-audit inventory, four port tests and
+pinned Lean input hashes pass. Cargo is unavailable here.
+
+The [delta runner](lean/transfer/supertrait_delta.py) and
+[fixture evidence](lean/transfer/supertrait_fixture_evidence.json) show
+all eight expected source diagnostics (two E0717 and six E0703) at the
+exact locations in `tests/compile_fail/trait/supertraits.and` for
+`check`, `oc`, `og` and `oc-census`, with no graph. The legal
+`supertrait_args.and` previously failed admission; it now produces
+`3\n13\n5\n1\n` in both the real Core interpreter and native
+execution. Its whole-program OC export still refuses a generic
+definition, while the census validates 11/11 functions (seven
+templates; seven instantiated functions with open reachability, main
+also open; three closed functions). These are observations only.
+
+A smaller concrete specialization `supertrait_concrete` now checks and
+emits an accepting graph with SHA-256
+`805263b82cc0071a54cf8cd23aeeae964aa37df6a2a7a2650a4f6173bdf57934`,
+where the previous compiler rejected lookup with E0720. The real
+interpreter produces `3\n`. The source and expected verdict are added
+to [the MIR manifest](lean/transfer/ownership_mir_cases.json); no
+historical correction or other case changed. Independent Rocq and Lean
+replay is required for this graph, attempted but blocked by missing
+toolchains. The unspecialized generic fixture remains graphless.
+
+[Pin comparison](lean/transfer/supertrait_pin_evidence.json): all 2,050
+active rows reobserved, no new or changed rows, zero mismatches; the
+active ledger remains byte-identical (1,507 ok, 506 pending, 37
+improved). The [MIR comparison](lean/transfer/supertrait_mir_evidence.json)
+reobserved all 379 preexisting manifest cases with identical graph
+bytes/verdicts/diagnostics in the two compilers. It does not replay the
+earlier pending graphs or confer proof credit.
+
+[Compiler census comparison](lean/transfer/supertrait_census_evidence.json):
+4,287/4,287 valid versus 4,283/4,283, with 3,939 closed reachability
+unchanged and 348 foreign-premise rows versus 344. The old closed
+`typeres:Globals.bound_closure` is removed; its replacement
+`supertraits:Globals.bound_closure` is valid only under foreign premises,
+as are the new `supers_of`, `resolve_supers`, and `check_supertraits`
+rows (symbols `atof,strtof`). New `reaches` is closed, offsetting the
+one closed-row loss. These are observations, not proofs of the call
+or provider correspondence.
+
+**New source-level obligations, not discharged.** The admitted trait
+declaration graph must be acyclic, including forward-declared and
+parameterized edges; a rank decreasing along supertrait edges must
+justify closure termination even when arguments vary. Substitution of
+`Self`, trait parameters and associated types must preserve the
+instantiated bound and its well-formed arity. Closure must be both
+sound and complete for the implied bounds, retaining different
+arguments and eliminating only equal instantiated bounds. For every
+admitted explicit or derived impl, under the impl's own bounds the
+required direct supertrait implementations and their transitive
+requirements must exist. Method lookup and specialization must use that
+same instantiated evidence, not simply a matching trait name, to
+establish the callee and its ownership/return modes. Error-containing
+types cannot supply positive evidence. The current graph validators
+do not prove these front-end properties; no new axioms, holes,
+solver witness obligations or solver proof credit. The v0.1 notes
+also clarify the existing #16 unsupported list insertion of views;
+this change is not an implementation of that gap.
+
+Reproduce the observations with compiler binaries from the two
+named upstream snapshots (root `std/` and `runtime/`):
+
+```sh
+git show 6787520a416dd58aa60e1df1a7d81716c9dc3922:formal/lean/transfer/pin_evidence.tsv > /tmp/prior-pins.tsv
+python3 -B formal/lean/transfer/supertrait_delta.py --fixtures --before "$OLD" --evidence /tmp/supertrait-fixtures.json
+python3 -B formal/lean/transfer/supertrait_delta.py --before "$OLD" --prior-ledger /tmp/prior-pins.tsv --ledger /tmp/supertrait-pins.tsv --evidence /tmp/supertrait-pins.json
+python3 -B formal/lean/transfer/supertrait_delta.py --mir-delta --before "$OLD" --evidence /tmp/supertrait-mir.json
+python3 -B tools/oc_census_sharded.py "$ANDC" compiler /tmp/supertrait-census.tsv 3
+python3 -B formal/lean/transfer/supertrait_delta.py --census-before /tmp/previous-census.tsv --census-after /tmp/supertrait-census.tsv --evidence /tmp/supertrait-census.json
+python3 -B formal/lean/transfer/ownership_mir.py --case supertrait_concrete
+```
+
+The previous census must be generated against the preceding compiler
+checkout. Lean/Rocq/Z3 are unavailable locally; the Lean gate and
+focused concrete MIR kernel replay were attempted and could not start.
+Preserve all prior pending evidence and release gates. This new
+specialization, generic gap, and source correspondence remain with
+the converter, not compiler-3's historical backfill.
 
 ### Trait signatures, saturating scalars, and scoped text/return-view lowering (2026-12-24)
 
