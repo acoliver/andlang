@@ -1,0 +1,263 @@
+// `andlang oc-moves FILE`: for a program `oc-check` accepts, whether the
+// moves in its validated graph are the ones move checking marks for the
+// backends (`flow_fn`). A move is a function, a source local, the part of
+// it moved, and where. Only rows of the accepted tables count, so a node
+// no path reaches moves nothing. The graph's own temporaries have no
+// source name and are left out.
+//
+// This compares; it decides nothing and nothing is emitted from it.
+
+import self.diag.{line_col}
+import self.driver.{Options}
+import self.emit_walk.{preorder}
+import self.globals.{Globals, Sources}
+import self.ir.{Place, Proj}
+import self.ir_types.{field_prefix}
+import self.oc_check.{BUDGET, accepted, candidate, request}
+import self.oc_mir.{Site}
+import self.oc_site.{site_at, site_of}
+import self.og_evidence.{evidence_each}
+import self.og_graph.{Argument, Atom, Expression, Field, Node, Place as GPlace, Row}
+import self.og_types.{project}
+
+/// A move of a part of local `slot`. A node without a source matches no
+/// mark.
+struct Moved {
+    slot: usize
+    path: List[Field]
+    site: Site?
+}
+
+/// Runs `andlang oc-moves FILE`. Each difference is a line `MOVE`, which
+/// side has it, the function, the place and the source; the last line is
+/// the counts. Before it, `CONTROL` counts the moves which, taken from
+/// their side alone, would show as a difference. Status 0 if both sides
+/// agree and every removal shows, 1 if not, 3 if the program is not
+/// accepted.
+pub fn oc_moves_command(o: Options) -> i32 {
+    const made = match candidate(o) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    var c = Box.into_inner(take made)
+    const req = request(c)
+    const (ev, built) = evidence_each(c.lowered.program, req, BUDGET)
+    if !accepted(c.lowered.program, req, ev, built[..]) {
+        eprintln("oc-moves needs a program that oc-check accepts")
+        return 3
+    }
+    var same: usize = 0
+    var flow_only: usize = 0
+    var graph_only: usize = 0
+    var tried: usize = 0
+    var noticed: usize = 0
+    for k in 0..c.order.len() {
+        const i = c.order[k]
+        var b = c.bodies[i].take_out()
+        if b is None {
+            continue
+        }
+        c.g.body = b.unwrap()
+        c.g.flow_fn(c.src, i)
+        const marks = match flow_moves(c.g, c.src) {
+            Ok(m) => m,
+            Err(why) => {
+                eprintln("oc-moves: {why} (in {c.names[k]})")
+                return 3
+            },
+        }
+        const moves = graph_moves(c.lowered.program.code[..], ev.functions[k][..], c.sites[..], c.g.body.locals.len())
+        tried += marks.len() + moves.len()
+        noticed += removals(marks[..], moves[..], true) + removals(moves[..], marks[..], false)
+        for m in marks {
+            if matched(m, moves[..], true) {
+                same += 1
+            } else {
+                flow_only += 1
+                difference(c.g, c.src, "flow-only", c.names[k].as_str(), m)
+            }
+        }
+        for m in moves {
+            if !matched(m, marks[..], false) {
+                graph_only += 1
+                difference(c.g, c.src, "graph-only", c.names[k].as_str(), m)
+            }
+        }
+    }
+    println("CONTROL\tmove removed\t{noticed} of {tried} noticed")
+    println("MOVES\t{same} same\t{flow_only} flow-only\t{graph_only} graph-only")
+    if flow_only + graph_only == 0 && noticed == tried { 0 } else { 1 }
+}
+
+/// The moves move checking left in the current body: `Move` and `Take`
+/// nodes, and the parts a moving pattern binds.
+fn flow_moves(g: Globals, src: Sources) -> Result[List[Moved], String] {
+    var out = List[Moved].new()
+    for e in preorder(g.body) {
+        ref x = g.body.exprs.get(e)
+        const site = site_of(g.body, e)
+        match x.kind {
+            .Move(p) | .Take(p) => add_place(g, p, [][..], site, mut out)?,
+            .Is(s, pat, true) => {
+                if g.place_of(s) is Some(p) {
+                    for b in g.pat_binds(pat) {
+                        if !g.ir_is_copy(src, g.body.locals[b.0 as usize].ty) {
+                            add_place(g, p, b.1[..], site, mut out)?
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(out)
+}
+
+/// The move of part `extra` of `p`. The path stops at a list, box or
+/// array, which the graph keeps as one leaf (og_types.stored_access).
+fn add_place(g: Globals, p: Place, extra: [u32], site: Site, mut out: List[Moved]) -> Result[(), String] {
+    const id = match p.root {
+        .Local(l) => l as usize,
+        .Static(_) => return Ok(()),
+    }
+    var fields = field_prefix(p)
+    if fields.len() == p.path.len() {
+        for f in extra {
+            fields.push(f)
+        }
+    }
+    var ty = g.body.locals[id].ty
+    var path = List[Field].new()
+    for f in fields {
+        if g.list_elem(ty) is Some(_) {
+            break
+        }
+        ty = project(g, ty, f, mut path)?
+    }
+    add(Moved { slot: id, path, site: Some(site) }, mut out)
+    Ok(())
+}
+
+/// The moves of source locals in the nodes `rows` reach. A closure or a
+/// `defer` body is built once for each place it runs, so one source move
+/// may be several nodes.
+fn graph_moves(code: [Node], rows: [Row], sites: [(usize, Site?)], locals: usize) -> List[Moved] {
+    var out = List[Moved].new()
+    for r in rows {
+        var places = List[GPlace].new()
+        match code[r.pc] {
+            .Eval(e, _) => expression_moves(e, mut places),
+            .PassCallback(_, _, _, _, args, _) | .ApplyCallback(args, _) => argument_moves(args[..], mut places),
+            _ => {},
+        }
+        for p in places {
+            if p.slot < locals {
+                var path = List[Field].new()
+                for f in p.path {
+                    path.push(f)
+                }
+                add(Moved { slot: p.slot, path, site: site_at(sites, r.pc) }, mut out)
+            }
+        }
+    }
+    out
+}
+
+fn expression_moves(e: Expression, mut out: List[GPlace]) {
+    match e {
+        .Atom(a) => {
+            if a is .Move(p) {
+                out.push(copied(p))
+            }
+        },
+        .Call(_, args) => argument_moves(args[..], mut out),
+    }
+}
+
+fn argument_moves(args: [Argument], mut out: List[GPlace]) {
+    for a in args {
+        match a {
+            .TakeMove(p) => out.push(copied(p)),
+            .TakeExpr(e) => expression_moves(e, mut out),
+            _ => {},
+        }
+    }
+}
+
+fn copied(p: GPlace) -> GPlace {
+    var path = List[Field].new()
+    for f in p.path {
+        path.push(f)
+    }
+    GPlace { slot: p.slot, path }
+}
+
+fn add(take m: Moved, mut out: List[Moved]) {
+    for o in out {
+        if same_place(o, m) && inside(o.site, m.site) && inside(m.site, o.site) {
+            return
+        }
+    }
+    out.push(take m)
+}
+
+/// Whether `others` has the move `m`. A graph node's source is the
+/// expression that performs the move, such as the call an argument is
+/// moved into, so it contains the marked place. `flow`: `m` is a mark.
+fn matched(m: Moved, others: [Moved], flow: bool) -> bool {
+    for o in others {
+        if same_place(o, m) && (if flow { inside(m.site, o.site) } else { inside(o.site, m.site) }) {
+            return true
+        }
+    }
+    false
+}
+
+/// How many of `side`, each removed alone, leave one of `others` without
+/// a match. `marks`: `side` is the marks.
+fn removals(side: [Moved], others: [Moved], marks: bool) -> usize {
+    var n: usize = 0
+    for j in 0..side.len() {
+        for o in others {
+            if !matched(o, side[..j], !marks) && !matched(o, side[j + 1..], !marks) {
+                n += 1
+                break
+            }
+        }
+    }
+    n
+}
+
+fn inside(a: Site?, b: Site?) -> bool {
+    const Some(x) = a else { return false }
+    const Some(y) = b else { return false }
+    x.file == y.file && y.span.start <= x.span.start && x.span.end <= y.span.end
+}
+
+fn same_place(a: Moved, b: Moved) -> bool {
+    if a.slot != b.slot || a.path.len() != b.path.len() {
+        return false
+    }
+    for k in 0..a.path.len() {
+        if (a.path[k] is .Fst) != (b.path[k] is .Fst) {
+            return false
+        }
+    }
+    true
+}
+
+/// Prints a move only one side has. A part is shown as its steps in the
+/// graph's nested pairs.
+fn difference(g: Globals, src: Sources, side: str, name: str, m: Moved) {
+    var place = g.body.locals[m.slot].name.clone()
+    for f in m.path {
+        place.push_str(if f is .Fst { ".fst" } else { ".snd" })
+    }
+    const Some(s) = m.site else {
+        println("MOVE\t{side}\t{name}\t{place}\tno source")
+        return
+    }
+    const file = s.file as usize
+    const (line, col) = line_col(src.texts[file].as_str(), s.span.start)
+    println("MOVE\t{side}\t{name}\t{place}\t{src.paths[file]}:{line}:{col}")
+}
