@@ -13,7 +13,11 @@ records and, for each declaration pair, the Lean target name with one
 digest over both declarations and their premises. It leaves itself out.
 The file list is tracked files plus untracked files that the repository's
 `.gitignore` files do not ignore, so build products do not enter it and a
-commit does not change it.
+commit does not change it. The focused external input `../compiler/src/lexer.and`
+is pinned separately by SHA-256 `b9c42f44e076048b4f5b19e942b931cd581b02b343d3ac2b3abbf0f8e7df1ef3`;
+`port_coverage.py --check` rejects a changed file without adding it to the
+formal inventory. Pilot readers are `pilot/check_bytes_at.sh`,
+`pilot/check_same_bytes.sh` and `z3/byte_is.py`.
 
 The full map is not checked in. `port_coverage.py` builds it from the tree
 on demand. `summary` has the current counts and `modules` has totals by
@@ -171,7 +175,11 @@ writes into `lean/.lake`, and the generated modules must already exist
 (`lean/check.sh` creates them). The output pins each target module, its
 transitive in-tree imports, `lakefile.lean` and `lean-toolchain`. The map
 rejects missing or stale source hashes and an axiom outside the three that
-`Replay.lean` allows. Building is not an independent replay.
+`Replay.lean` allows. A reference file that lists `Pilot.Generated` or
+`Pilot.Observed` is rejected if the generated source is absent, even if that
+source was hashed before generation was removed. Without reference evidence,
+a fresh checkout with those generated files absent remains inventoryable.
+Building is not an independent replay.
 
 ## Commands
 

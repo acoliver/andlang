@@ -408,11 +408,15 @@ def add_lean_references(root, evidence, records, lean):
         required.add(rel)
         text = port.scrub((root / rel).read_text(), "lean")[1]
         for module in re.findall(r"^import\s+([\w.]+)", text, re.M):
-            dependency = _module_path(module)
-            if (root / dependency).is_file():
-                todo.append(dependency)
+            if module.split(".")[0] == "Pilot":
+                todo.append(_module_path(module))
     for rel in sorted(required - evidence["sources"].keys()):
         raise ValueError(f"Lean references lack source hash: {rel}")
+    generated = {"lean/Pilot/Generated.lean", "lean/Pilot/Observed.lean"}
+    missing_generated = sorted(p for p in generated & evidence["sources"].keys()
+                               if not (root / p).is_file())
+    if missing_generated:
+        raise ValueError("missing Lean dependency source: " + ", ".join(missing_generated))
     for rel, digest in evidence["sources"].items():
         if not (root / rel).is_file() or _sha256(root / rel) != digest:
             raise ValueError(f"stale Lean references: {rel} changed")

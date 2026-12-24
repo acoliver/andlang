@@ -35,9 +35,8 @@ def _dependency_sources(root, targets):
             raise ValueError(f"missing Lean dependency source: {rel}")
         found.add(rel)
         for module in re.findall(r"^import\s+([\w.]+)", path.read_text(), re.M):
-            dependency = "lean/" + module.replace(".", "/") + ".lean"
-            if (root / dependency).is_file():
-                todo.append(dependency)
+            if module.split(".")[0] == "Pilot":
+                todo.append("lean/" + module.replace(".", "/") + ".lean")
     missing = sorted(rel for rel in found if not (root / rel).is_file())
     if missing:
         raise ValueError(f"missing Lean dependency source: {', '.join(missing)}")

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coverage_links
+import coverage_refs
 import port
 import port_coverage
 from test_coverage import Synthetic
@@ -416,6 +417,37 @@ class Paired(unittest.TestCase):
         evidence = self.lean_refs()
         evidence["constants"] = evidence["constants"][:-3]
         self.assert_rejected("Lean references lack target Tree.picked", lean_refs=evidence)
+
+    def test_generator_rejects_missing_project_import(self):
+        self.tree.edit("lean/Pilot/Tree.lean", "namespace Tree", "import Pilot.Generated\nnamespace Tree")
+        with self.assertRaisesRegex(ValueError, "missing Lean dependency source: lean/Pilot/Generated.lean"):
+            coverage_refs._dependency_sources(self.tree.root, ["lean/Pilot/Tree.lean"])
+
+    def test_missing_generated_sources_reject_reference_evidence(self):
+        evidence = self.lean_refs()
+        for rel in ("lean/Pilot/Generated.lean", "lean/Pilot/Observed.lean"):
+            evidence["sources"][rel] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "missing Lean dependency source:.*Generated.lean"):
+            self.records(lean_refs=evidence)
+
+    def test_external_lexer_digest_is_checked_by_baseline(self):
+        external = self.tree.root.parent / "compiler/src/lexer.and"
+        external.parent.mkdir(parents=True)
+        external.write_text("lexer input\n")
+        digest = port_coverage.sha256(external.read_bytes())
+        with patch.dict(port_coverage.EXTERNAL_INPUTS, {"compiler/src/lexer.and": digest}):
+            port_coverage.write_baseline(self.tree.root)
+            port_coverage.check_baseline(self.tree.root)
+            external.write_text("changed lexer input\n")
+            for action in (port_coverage.check_baseline, port_coverage.write_baseline):
+                with self.subTest(action=action.__name__):
+                    with self.assertRaisesRegex(ValueError, "external input changed: compiler/src/lexer.and"):
+                        action(self.tree.root)
+            external.unlink()
+            for action in (port_coverage.check_baseline, port_coverage.write_baseline):
+                with self.subTest(action=action.__name__):
+                    with self.assertRaisesRegex(ValueError, "external input missing: compiler/src/lexer.and"):
+                        action(self.tree.root)
 
     def test_forbidden_axiom(self):
         self.assert_rejected("unapproved axiom under .*sorryAx",

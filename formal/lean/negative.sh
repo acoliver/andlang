@@ -197,3 +197,28 @@ mv "$weak/weak.lean" "$weak/lean/Pilot/BackfillIndexSoundness.lean"
 if (cd "$weak/lean" && lake build Pilot.BackfillIndexStatements) > "$tmp/log" 2>&1; then exit 1; fi
 grep 'BackfillIndexStatements.lean:.*type mismatch' "$tmp/log"
 echo 'Weakened storeEffect negative control rejected.'
+# Weaken the actual historical determination predicate. The implementation
+# builds with the weaker conclusion, but the unchanged source contract fails.
+weak="$tmp/weak-lexer-contract"
+mkdir -p "$weak/lean"
+cp -R . "$weak/lean/"
+cp -R ../theories ../pilot "$weak/"
+sed 's/→ r = t/→ r = r/' \
+  "$weak/lean/Pilot/BackfillByteIs.lean" > "$weak/weakened.lean"
+mv "$weak/weakened.lean" "$weak/lean/Pilot/BackfillByteIs.lean"
+awk '
+  /fun s i b r t c d m n _ => determination s i b r t c d m n/ {
+    print "by"
+    print "  intro s i b r t c d m n _ _ _"
+    print "  rfl"
+    next
+  }
+  { print }
+' "$weak/lean/Pilot/BackfillByteIs.lean" > "$weak/weakened.lean"
+mv "$weak/weakened.lean" "$weak/lean/Pilot/BackfillByteIs.lean"
+(cd "$weak/lean" && lake build Pilot.BackfillByteIs) > "$tmp/log" 2>&1
+if (cd "$weak/lean" && lake build Pilot.LexerContracts) > "$tmp/log" 2>&1; then exit 1; fi
+grep 'LexerContracts.lean:.*type mismatch' "$tmp/log"
+grep 'byteIsAdequate' "$tmp/log"
+grep 'r = t : Prop' "$tmp/log"
+echo 'Weakened lexer determination contract rejected.'

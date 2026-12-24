@@ -32,6 +32,9 @@ import coverage_links
 import port
 
 BASELINE_NAME = "coverage-baseline.json"
+EXTERNAL_INPUTS = {
+    "compiler/src/lexer.and": "b9c42f44e076048b4f5b19e942b931cd581b02b343d3ac2b3abbf0f8e7df1ef3",
+}
 PINS = {
     "main": "7454445e3151b590c0cdc0de87cd08564b36e027",
     "pilot": "6f3bc120d03b4c33edf78c297dc752d9d32fafc3",
@@ -587,6 +590,15 @@ def _link(root, coverage, manifests, roots):
         coverage["gaps"], records, reverse)
 
 
+def _check_external_inputs(root):
+    for rel, digest in EXTERNAL_INPUTS.items():
+        external = root.parent / rel
+        if not external.is_file():
+            raise ValueError(f"coverage baseline drift: external input missing: {rel}")
+        if sha256(external.read_bytes()) != digest:
+            raise ValueError(f"coverage baseline drift: external input changed: {rel}")
+
+
 def _summary(coverage, manifests):
     audits = coverage["audits"]
     commands = {}
@@ -643,6 +655,7 @@ def build_coverage(root, rocq_globs=None, lean_refs=None):
     ``lean_refs`` is the parsed output of coverage_refs.py.
     """
     root = Path(root)
+    _check_external_inputs(root)
     _check_retirements(root, RETIRED)
     manifests = port.manifest(root)
     files = listed_files(root)
@@ -761,7 +774,8 @@ def _diff(expected, actual):
 
 def check_baseline(root=port.FORMAL):
     """Return the current snapshot, or raise listing the drift."""
-    path = Path(root) / BASELINE_NAME
+    root = Path(root)
+    path = root / BASELINE_NAME
     if not path.is_file():
         raise ValueError(f"missing reviewed baseline: {path}")
     actual = _snapshot(build_coverage(root))

@@ -293,6 +293,7 @@ class Synthetic:
         # The real retirement records name commits this repository lacks.
         # Real leaf mappings name declarations this tree lacks.
         for patcher in (patch.object(port_coverage, "RETIRED", []),
+                        patch.dict(port_coverage.EXTERNAL_INPUTS, clear=True),
                         patch.dict(port.LEAVES, clear=True)):
             patcher.start()
             case.addCleanup(patcher.stop)

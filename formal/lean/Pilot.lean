@@ -1,5 +1,6 @@
 import Pilot.Graph
 import Pilot.Lexer
+import Pilot.LexerContracts
 import Pilot.Observed
 import Pilot.Contracts
 import Pilot.Controls
