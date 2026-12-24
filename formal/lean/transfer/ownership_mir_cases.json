@@ -2889,6 +2889,12 @@
       "want": "true",
       "check": true,
       "interpreter_stdout": "4 1 1 1 2\n"
+    },
+    "supertrait_concrete": {
+      "source": "trait A[X] { fn a(self) -> X }\ntrait B[X]: A[X] { fn b(self) -> X }\nstruct S {}\nimpl A[i64] for S { fn a(self) -> i64 { 1 } }\nimpl B[i64] for S { fn b(self) -> i64 { 2 } }\nfn main() {\n    const s = S {}\n    println(\"{s.a() + s.b()}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "3\n"
     }
   },
   "additional_fixtures": {

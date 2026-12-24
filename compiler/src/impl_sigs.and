@@ -109,7 +109,7 @@ impl Globals {
             for j in 0..self.params[town[k] as usize].bounds.len() {
                 const b = self.params[town[k] as usize].bounds[j].clone()
                 const wide = self.subst_bound(src, b, tmap)
-                self.bound_closure(wide, mut implied)
+                self.bound_closure(src, Ty.Param(town[k]), wide, mut implied)
             }
             for j in 0..self.params[own[k] as usize].bounds.len() {
                 const b = self.params[own[k] as usize].bounds[j].clone()
@@ -182,7 +182,7 @@ impl Globals {
         tys
     }
 
-    fn subst_bound(mut self, src: Sources, b: Bound, map: [(u32, Ty)]) -> Bound {
+    pub fn subst_bound(mut self, src: Sources, b: Bound, map: [(u32, Ty)]) -> Bound {
         var args = List[Ty].new()
         for a in b.args {
             args.push(self.subst(src, a, map))
@@ -225,7 +225,7 @@ impl Globals {
         }
     }
 
-    fn any_error(self, ts: [Ty]) -> bool {
+    pub fn any_error(self, ts: [Ty]) -> bool {
         for t in ts {
             if self.has_error(t) {
                 return true

@@ -220,6 +220,8 @@ pub struct ImplInfo {
     pub bound: Bound?
     pub self_ty: Ty
     pub methods: List[(String, u32)]
+    /// The implementing type as the impl writes it.
+    pub span: Span
     /// The file of the impl block, and where it gives each of the trait's
     /// associated types (the self type if it does not).
     pub file: u32

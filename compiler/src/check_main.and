@@ -62,6 +62,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
     g.register_impls(src)
     g.register_invariants(src)
     g.check_assoc_bounds(src)
+    g.check_supertraits(src)
     g.check_derives(src)
     g.compute_sigs(src)
     g.check_impl_sigs(src)
