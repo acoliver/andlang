@@ -85,7 +85,7 @@ sed 's/OUTER_BIT/false/' "$r/control.v.in" > "$r/positive/pilot/ContinuationCont
 
 # Only after the positive checks: lower the source mutation with the same
 # stage1, but a separate package and a new cache. Do not execute the mutant.
-git archive HEAD compiler stage0/std > "$r/source.tar"
+git archive HEAD compiler std > "$r/source.tar"
 tar -xf "$r/source.tar" -C "$r/mutant"
 python3 - "$r/mutant/compiler/src/lexer.and" <<'PY'
 from pathlib import Path

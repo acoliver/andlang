@@ -13,8 +13,9 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_types.{fixed_shape, scoped_kind, shape}
 import self.oc_mir.{Dest}
-import self.oc_build.{Cx, temp, owner, deliver}
+import self.oc_build.{Cx, FixedLocal, temp, owner, deliver}
 import self.oc_view.{Origin}
+import self.og_graph.{Field}
 
 /// Whether every view in the value of `e` is a text literal: `e` has no
 /// view, or is a literal, or a tuple or variant of such parts, or a block,
@@ -68,8 +69,8 @@ fn static_block(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
 pub fn static_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
     const k = temp(mut cx, fixed_shape(g, src, t)?)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(k)))?
-    var os = List[Origin].new()
-    os.push(Origin.Text)
+    var os = List[(List[Field], Origin)].new()
+    os.push((List.new(), Origin.Text))
     cx.text_temps.push((k, take os))
     Ok(k)
 }
@@ -82,8 +83,23 @@ pub fn value_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) ->
     if shape(g, src, ty) is Err(_) && static_value(g, src, b, s) {
         return static_temp(g, src, b, mut cx, s, ty)
     }
+    if shape(g, src, ty) is Err(_) && scoped_kind(g, src, ty) {
+        return chosen_temp(g, src, b, mut cx, s, ty)
+    }
     var sh = shape(g, src, ty)?
     const t = temp(mut cx, take sh)
     deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
     Ok(t)
+}
+
+/// Scoped value `e` of type `t` built into a fresh fixed temporary through
+/// its own branches, as a fixed `const` option is (oc_fixlocal.const_init):
+/// each arm's views are checked where its bindings are set, and add what
+/// they view to the temporary's origins (oc_fixlocal.fixed_into).
+fn chosen_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
+    const k = temp(mut cx, fixed_shape(g, src, t)?)
+    cx.fixed_locals.push(FixedLocal { slot: k, depth: 0 })
+    cx.text_temps.push((k, List.new()))
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(k)))?
+    Ok(k)
 }

@@ -862,6 +862,11 @@ pub fn element_name(mut cx: Cx, u: usize) {
     note(mut cx, u, Origin.Element)
 }
 
+/// Name `u` as a part of shared parameter `n`, read through its grant.
+pub fn param_name(mut cx: Cx, u: usize, n: usize) {
+    note(mut cx, u, Origin.Param(Access.Via(n, List.new())))
+}
+
 /// Name `u` for the view a `str` part of the value scoped binding `h`
 /// holds: read only through the binding's grant (oc_bind).
 pub fn grant_name(mut cx: Cx, u: usize, h: usize) {

@@ -1,4 +1,4 @@
-use super::{manifest, Fixture};
+use super::{fixtures, manifest, Fixture};
 
 #[test]
 fn env_args_and_get_reach_the_running_program() {
@@ -20,7 +20,7 @@ fn main() {
 }
 "#,
     );
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let output = fixtures::compiler::selected_command()
         .args(["run"])
         .arg(f.0.join("app"))
         .args(["--", "one", "two words", ""])

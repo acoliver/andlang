@@ -1,0 +1,33 @@
+{
+  "upstream": "86e5a420e562eea527d6f5a77389c7f1ed54b76e",
+  "previous": "7108dd2be1c35cd005ceff9c1887da3c35cb0fc1",
+  "relocations": {
+    "std": {
+      "before": "a23e2f950f034e8abc669af8faf364435cfaaf97",
+      "after": "a23e2f950f034e8abc669af8faf364435cfaaf97"
+    },
+    "runtime": {
+      "before": "194cc0fb0a900b90f757529cafe47fb3690ed60c",
+      "after": "194cc0fb0a900b90f757529cafe47fb3690ed60c"
+    }
+  },
+  "c_seed_fixed_point": {
+    "andlang1": "843b869e9b133adadf7f821919db5ac39737f24490b495c6ef550f7c6073f131",
+    "andlang2": "8e0337409de15bd45530e34a5ae972c674d49d09eb61b1ededf7fae5432d6b31",
+    "andlang3": "9f9dd62b4f06ffa12b9077fab8d7f1be102074f89bc20e4914cdf286a74c1b4c",
+    "stage2.c": "1a284ab24863b303ea02ced0da82c55a106eeafc7cd30100b72cf50d35cb9210",
+    "stage3.c": "1a284ab24863b303ea02ced0da82c55a106eeafc7cd30100b72cf50d35cb9210"
+  },
+  "reseed_without_arena": {
+    "stage2.c": "1a284ab24863b303ea02ced0da82c55a106eeafc7cd30100b72cf50d35cb9210",
+    "stage3.c": "1a284ab24863b303ea02ced0da82c55a106eeafc7cd30100b72cf50d35cb9210"
+  },
+  "native_and_interpreter_hello": "Hello, world!\n",
+  "fresh_compiler_self_check": "pass",
+  "reseed_smoke": "Hello, world!\n",
+  "std_marker_checks": "pass",
+  "std_preview_hashes_identical": true,
+  "prior_service_export_identity": true,
+  "rust_bridge": "not run: Cargo absent",
+  "kernel_status": "not run: Lean/Rocq absent"
+}

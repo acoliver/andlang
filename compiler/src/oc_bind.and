@@ -27,7 +27,7 @@ import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Origins
 import self.og_values.{default_value}
 import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path, field_path, index_path}
 import self.og_views_ok.{origin_indices, valid_originb}
-import self.og_facts.{clone_ty}
+import self.og_facts.{clone_ty, clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
 import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, open_scope, close_scope}
 import self.oc_call.{call_of}
@@ -36,7 +36,8 @@ import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto, copy_slot}
 import self.oc_match.{Source, extend}
-import self.oc_view.{is_name, grant_name}
+import self.oc_view.{is_name}
+import self.oc_released.{released, use_released, view_source, text_name}
 import self.oc_hand.{returns_scoped, handing}
 import self.oc_named.{lent_origins, named_hold, named_scrutinee}
 
@@ -505,6 +506,7 @@ pub fn arm_test(g: Globals, src: Sources, b: Body, base: Access, how: Source, p:
     match how {
         .Scoped(h) => {
             const (slot, ty) = bound(cx, h)?
+            use_released(mut cx, h)?
             scoped_test(g, src, b, h, slot, List.new(), ty, p, yes, no, mut cx)
         },
         _ => test(g, base, how, p, yes, no, mut cx),
@@ -517,6 +519,7 @@ pub fn arm_commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, h
     match how {
         .Scoped(h) => {
             const (slot, ty) = bound(cx, h)?
+            use_released(mut cx, h)?
             scoped_commit(g, src, b, mut cx, h, slot, List.new(), ty, p)
         },
         _ => commit(g, src, b, mut cx, base, how, p),
@@ -525,6 +528,11 @@ pub fn arm_commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, h
 
 pub fn bound(cx: Cx, h: usize) -> Result[(usize, Ty), String] {
     for x in cx.binds {
+        if x.hold == h {
+            return Ok((x.slot, x.ty))
+        }
+    }
+    for x in cx.released {
         if x.hold == h {
             return Ok((x.slot, x.ty))
         }
@@ -645,7 +653,8 @@ fn granted_test(g: Globals, b: Body, h: usize, p: Pat, yes: usize, no: usize, mu
     if !refutable(q) {
         return goto(mut cx, yes)
     }
-    test(g, held(h, List.new()), Source.Granted(h), q, yes, no, mut cx)
+    const (a, how) = view_source(cx, h)
+    test(g, a, how, q, yes, no, mut cx)
 }
 
 /// Whether part `k` of pattern `p` can fail to match.
@@ -682,18 +691,17 @@ fn scoped_commit(g: Globals, src: Sources, b: Body, mut cx: Cx, h: usize, slot: 
         return commit(g, src, b, mut cx, extend(owner(slot), at), Source.Watched, p)
     }
     if t is .Ref(_) {
+        const (a, how) = view_source(cx, h)
         return match p {
             .Bind(u, None) => alias_grant(b, mut cx, u, h),
-            .Deref(q) => commit(g, src, b, mut cx, held(h, List.new()), Source.Granted(h), b.pats.get(q)),
-            _ => commit(g, src, b, mut cx, held(h, List.new()), Source.Granted(h), p),
+            .Deref(q) => commit(g, src, b, mut cx, a, how, b.pats.get(q)),
+            _ => commit(g, src, b, mut cx, a, how, p),
         }
     }
     if t is .Str {
         if p is .Bind(u, None) {
             if is_name(b, u) && b.locals[u as usize].ty is .Str {
-                cx.depths[u as usize] = cx.scopes.len()
-                grant_name(mut cx, u as usize, h)
-                return Ok(())
+                return text_name(mut cx, u as usize, h)
             }
         }
         return Err("oc: a binding of a `str` part of a scoped call result of this kind (not yet)".to_string())
@@ -781,6 +789,13 @@ fn copies_only(g: Globals, src: Sources, b: Body, p: Pat) -> bool {
 fn alias_grant(b: Body, mut cx: Cx, u: u32, h: usize) -> Result[(), String] {
     if !(b.locals[u as usize].kind is .Const) {
         return Err("oc: a non-`const` `ref` binding of a scoped call result (not yet)".to_string())
+    }
+    if released(cx, h) is Some((_, a)) {
+        cx.depths[u as usize] = cx.scopes.len()
+        add(mut cx, Op.Watch(u as usize, clone_access(a)))?
+        cx.aliases[u as usize] = Some((a, true))
+        cx.derefs[u as usize] = true
+        return Ok(())
     }
     cx.aliases[u as usize] = Some((held(h, List.new()), true))
     Ok(())

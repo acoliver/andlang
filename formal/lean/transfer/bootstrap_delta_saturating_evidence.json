@@ -1,0 +1,58 @@
+{
+  "upstream": "86e5a420e562eea527d6f5a77389c7f1ed54b76e",
+  "previous": "7108dd2be1c35cd005ceff9c1887da3c35cb0fc1",
+  "source": "fn width(line_len: usize, start: usize, end: usize, col: u32) -> usize {\n    var n = end.saturating_sub(start)\n    if n < 1 { n = 1 }\n    const past = if col >= 1 { col - 1 } else { 0 }\n    var room = line_len.saturating_sub(past as usize)\n    if room < 1 { room = 1 }\n    if n > room { n = room }\n    n\n}\nfn main() {\n    println(\"{width(9, 3, 7, 3)} {width(9, 7, 3, 3)} {width(0, 0, 0, 0)} {width(2, 0, 9, 9)} {width(3, 0, 9, 2)}\")\n}\n",
+  "source_sha256": "4ff34b94a2912e214e1a4c4e8ffd1304d3e40635de3dc2002802ce9f0d4e9195",
+  "compiler_pair": {
+    "before": "940b93e305197db3b8d9b1586e2483e8a8a6fa899f68945ad4a969977a57a802",
+    "after": "8e0337409de15bd45530e34a5ae972c674d49d09eb61b1ededf7fae5432d6b31"
+  },
+  "expected_stdout": "4 1 1 1 2\n",
+  "runs": {
+    "before": {
+      "check": {
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "interp": {
+        "status": 0,
+        "stdout": "4 1 1 1 2\n",
+        "stderr": ""
+      },
+      "oc": {
+        "status": 3,
+        "stdout": "",
+        "stderr": "not yet ported: oc: a built-in (SaturatingSub) (not yet) (in function 0)\n"
+      },
+      "oc-census": {
+        "status": 0,
+        "stdout": "CENSUS\trefused\t0\toc: a built-in (SaturatingSub) (not yet)\tu0:OgDiagSaturating:width\tnormal\nCENSUS\tvalid\t1\topen\tu0:OgDiagSaturating:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "stderr": ""
+      }
+    },
+    "after": {
+      "check": {
+        "status": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "interp": {
+        "status": 0,
+        "stdout": "4 1 1 1 2\n",
+        "stderr": ""
+      },
+      "oc": {
+        "status": 3,
+        "stdout": "",
+        "stderr": "not yet ported: oc: a built-in (SaturatingSub) (not yet) (in function 0)\n"
+      },
+      "oc-census": {
+        "status": 0,
+        "stdout": "CENSUS\trefused\t0\toc: a built-in (SaturatingSub) (not yet)\tu0:OgDiagSaturating:width\tnormal\nCENSUS\tvalid\t1\topen\tu0:OgDiagSaturating:main\tnormal\noc-census: 2 functions: valid 1 (0 with everything they reach valid), rejected 0, budget 0, escapes 0, refused 1, unknown 0; generic definitions 0\n",
+        "stderr": ""
+      }
+    }
+  },
+  "evidence": "interpreter control and graph refusal; no proof credit"
+}

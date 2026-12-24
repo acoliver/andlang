@@ -171,6 +171,17 @@ pub struct Binding {
     pub scopes: usize
 }
 
+/// The value of scoped binding `hold` after its loan ended: its tags and
+/// copies are in `slot`, and local `name` watches `place`, the one leaf
+/// its view parts view (oc_named.name_scoped).
+pub struct Released {
+    pub hold: usize
+    pub slot: usize
+    pub ty: Ty
+    pub name: usize
+    pub place: Access
+}
+
 /// Grant numbers from `HELD` on name the MIR's holds: `Via(HELD + h, fs)`
 /// is part `fs` of what hold `h` lends, which the emitter renumbers to
 /// the hold's grant where it is used (oc_emit.shifted). A part of a value

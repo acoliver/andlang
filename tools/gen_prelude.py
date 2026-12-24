@@ -2,9 +2,9 @@
 """Generates the parts of the standard library that are the same for every
 type of a kind and too repetitive to maintain by hand ([trait.builtin]):
 
-- stage0/std/primitives.and: the standard trait impls for the primitive
+- std/primitives.and: the standard trait impls for the primitive
   types;
-- stage0/std/tuple_cmp.and and tuple_clone_fmt_hash.and: the comparison,
+- std/tuple_cmp.and and tuple_clone_fmt_hash.and: the comparison,
   and the `Clone`, `Debug` and `Hash` impls for tuples of 2 to MAX_TUPLE
   elements, element by element ([expr.op]).
 
@@ -14,7 +14,7 @@ type of a kind and too repetitive to maintain by hand ([trait.builtin]):
 import pathlib
 import sys
 
-STD = pathlib.Path(__file__).resolve().parent.parent / "stage0" / "std"
+STD = pathlib.Path(__file__).resolve().parent.parent / "std"
 
 # The largest tuple with comparisons, as in Rust. stage0's checker reports
 # a comparison of a longer tuple as unsupported (check/bounds.rs, MAX_TUPLE).
@@ -197,7 +197,7 @@ def main() -> int:
         else:
             path.write_text(text)
     for name in stale:
-        print(f"stage0/std/{name} is out of date; run tools/gen_prelude.py", file=sys.stderr)
+        print(f"std/{name} is out of date; run tools/gen_prelude.py", file=sys.stderr)
     return 1 if stale else 0
 
 

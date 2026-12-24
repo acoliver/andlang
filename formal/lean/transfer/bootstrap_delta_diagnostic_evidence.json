@@ -1,0 +1,702 @@
+{
+  "upstream": "86e5a420e562eea527d6f5a77389c7f1ed54b76e",
+  "previous": "7108dd2be1c35cd005ceff9c1887da3c35cb0fc1",
+  "compiler_pair": {
+    "before": "940b93e305197db3b8d9b1586e2483e8a8a6fa899f68945ad4a969977a57a802",
+    "after": "8e0337409de15bd45530e34a5ae972c674d49d09eb61b1ededf7fae5432d6b31"
+  },
+  "fixture_sha256": "bfd88bed5aaa05cb24e3496bbcb285639d3e7d8952e697c8ce39040e4430da8b",
+  "cases": [
+    {
+      "name": "tests/compile_fail/unknown_function.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n --> tests/compile_fail/unknown_function.and:6:5\n  |\n6 |     printn(\"typo\")\n  |     ^^^^^^\n  = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n --> tests/compile_fail/unknown_function.and:6:5\n  |\n6 |     printn(\"typo\")\n  |     ^^^^^^\n  = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/unknown_function.and:6:5: error[E0305]: unknown name `printn`\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/unknown_function.and:6:5: error[E0305]: unknown name `printn`\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"tests/compile_fail/unknown_function.and\",\"span\":{\"start\":107,\"end\":113,\"line\":6,\"column\":5},\"help\":\"a similar name exists: `print`\"}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"tests/compile_fail/unknown_function.and\",\"span\":{\"start\":107,\"end\":113,\"line\":6,\"column\":5},\"help\":\"a similar name exists: `print`\"}\n"
+          }
+        }
+      },
+      "source_sha256": "7fab17050da8cd35e86478360e52f487613745c59d68bb059faf6d4ab721b438"
+    },
+    {
+      "name": "tests/check/bitwise_comparison_warning.and",
+      "status": 0,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": "warning[W0201]: `&` mixed with `==` without parentheses\n --> tests/check/bitwise_comparison_warning.and:8:15\n  |\n8 |     const w = flags & 4 == 4\n  |               ^^^^^^^^^\n  = help: add parentheses to make the intended grouping explicit\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": "warning[W0201]: `&` mixed with `==` without parentheses\n --> tests/check/bitwise_comparison_warning.and:8:15\n  |\n8 |     const w = flags & 4 == 4\n  |               ^^^^^^^^^\n  = help: add parentheses to make the intended grouping explicit\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 0,
+            "stdout": "",
+            "stderr": "tests/check/bitwise_comparison_warning.and:8:15: warning[W0201]: `&` mixed with `==` without parentheses\n"
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": "tests/check/bitwise_comparison_warning.and:8:15: warning[W0201]: `&` mixed with `==` without parentheses\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 0,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"warning\",\"code\":\"W0201\",\"message\":\"`&` mixed with `==` without parentheses\",\"path\":\"tests/check/bitwise_comparison_warning.and\",\"span\":{\"start\":170,\"end\":179,\"line\":8,\"column\":15},\"help\":\"add parentheses to make the intended grouping explicit\"}\n"
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"warning\",\"code\":\"W0201\",\"message\":\"`&` mixed with `==` without parentheses\",\"path\":\"tests/check/bitwise_comparison_warning.and\",\"span\":{\"start\":170,\"end\":179,\"line\":8,\"column\":15},\"help\":\"add parentheses to make the intended grouping explicit\"}\n"
+          }
+        }
+      },
+      "source_sha256": "bc830e4eb6fe353d9e1d0cc18341e72073a1e73d273070bf218754169c454be4"
+    },
+    {
+      "name": "tests/compile_fail/own/live_defer_match_guard_registrations.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0601]: `text` is passed as `mut` while `view` still borrows it\n  --> tests/compile_fail/own/live_defer_match_guard_registrations.and:16:26\n   |\n16 |                 grow(mut text)\n   |                          ^^^^\n   = note: tests/compile_fail/own/live_defer_match_guard_registrations.and:9:18: `text` is borrowed here\n   = help: use the view for the last time before the mutable call\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0601]: `text` is passed as `mut` while `view` still borrows it\n  --> tests/compile_fail/own/live_defer_match_guard_registrations.and:16:26\n   |\n16 |                 grow(mut text)\n   |                          ^^^^\n   = note: tests/compile_fail/own/live_defer_match_guard_registrations.and:9:18: `text` is borrowed here\n   = help: use the view for the last time before the mutable call\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/own/live_defer_match_guard_registrations.and:16:26: error[E0601]: `text` is passed as `mut` while `view` still borrows it\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/own/live_defer_match_guard_registrations.and:16:26: error[E0601]: `text` is passed as `mut` while `view` still borrows it\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0601\",\"message\":\"`text` is passed as `mut` while `view` still borrows it\",\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"span\":{\"start\":535,\"end\":539,\"line\":16,\"column\":26},\"help\":\"use the view for the last time before the mutable call\",\"borrow\":{\"rule\":\"own.excl\",\"operation\":\"mutable_argument\",\"owner\":\"text\",\"live_borrow\":\"`view`\",\"binding\":\"view\",\"owner_decl\":{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":251,\"end\":255,\"line\":8,\"column\":9},\"binding_decl\":{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":289,\"end\":293,\"line\":9,\"column\":11},\"creation\":{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":296,\"end\":309,\"line\":9,\"column\":18}},\"related\":[{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":296,\"end\":309,\"line\":9,\"column\":18,\"message\":\"`text` is borrowed here\"}]}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0601\",\"message\":\"`text` is passed as `mut` while `view` still borrows it\",\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"span\":{\"start\":535,\"end\":539,\"line\":16,\"column\":26},\"help\":\"use the view for the last time before the mutable call\",\"borrow\":{\"rule\":\"own.excl\",\"operation\":\"mutable_argument\",\"owner\":\"text\",\"live_borrow\":\"`view`\",\"binding\":\"view\",\"owner_decl\":{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":251,\"end\":255,\"line\":8,\"column\":9},\"binding_decl\":{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":289,\"end\":293,\"line\":9,\"column\":11},\"creation\":{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":296,\"end\":309,\"line\":9,\"column\":18}},\"related\":[{\"path\":\"tests/compile_fail/own/live_defer_match_guard_registrations.and\",\"start\":296,\"end\":309,\"line\":9,\"column\":18,\"message\":\"`text` is borrowed here\"}]}\n"
+          }
+        }
+      },
+      "source_sha256": "47bf5b1caae7ed146f2425635b9172942c008d5e9d485c10bd1d3029730db73c"
+    },
+    {
+      "name": "tests/compile_fail/let_keyword.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0108]: `let` is not an Andlang keyword\n --> tests/compile_fail/let_keyword.and:5:5\n  |\n5 |     let x = \"no\"\n  |     ^^^\n  = help: use `const` for an immutable binding or `var` for a mutable one\n  = fix: replace `let` with `const`\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0108]: `let` is not an Andlang keyword\n --> tests/compile_fail/let_keyword.and:5:5\n  |\n5 |     let x = \"no\"\n  |     ^^^\n  = help: use `const` for an immutable binding or `var` for a mutable one\n  = fix: replace `let` with `const`\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/let_keyword.and:5:5: error[E0108]: `let` is not an Andlang keyword\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/let_keyword.and:5:5: error[E0108]: `let` is not an Andlang keyword\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0108\",\"message\":\"`let` is not an Andlang keyword\",\"path\":\"tests/compile_fail/let_keyword.and\",\"span\":{\"start\":83,\"end\":86,\"line\":5,\"column\":5},\"help\":\"use `const` for an immutable binding or `var` for a mutable one\",\"fixes\":[{\"path\":\"tests/compile_fail/let_keyword.and\",\"start\":83,\"end\":86,\"line\":5,\"column\":5,\"replacement\":\"const\",\"applicability\":\"machine-applicable\"}]}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0108\",\"message\":\"`let` is not an Andlang keyword\",\"path\":\"tests/compile_fail/let_keyword.and\",\"span\":{\"start\":83,\"end\":86,\"line\":5,\"column\":5},\"help\":\"use `const` for an immutable binding or `var` for a mutable one\",\"fixes\":[{\"path\":\"tests/compile_fail/let_keyword.and\",\"start\":83,\"end\":86,\"line\":5,\"column\":5,\"replacement\":\"const\",\"applicability\":\"machine-applicable\"}]}\n"
+          }
+        }
+      },
+      "source_sha256": "a3a8fb845f54e64513bb0dede18b0b81ccc60573ba4318a17cb7b37929f0c4e7"
+    },
+    {
+      "name": "tests/run/hello.and",
+      "status": 0,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        "human": {
+          "before": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        "short": {
+          "before": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        "json": {
+          "before": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          "after": {
+            "status": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        }
+      },
+      "source_sha256": "01cb6d51eed467241b27ad291dbc61eae7decb47b74b11c5c03f52d8e0d7dcd4"
+    },
+    {
+      "name": "tests/tooling-no-such-file.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0003\",\"message\":\"cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\",\"path\":\"tests/tooling-no-such-file.and\",\"span\":null,\"help\":null}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0003\",\"message\":\"cannot read `tests/tooling-no-such-file.and`: No such file or directory (os error 2)\",\"path\":\"tests/tooling-no-such-file.and\",\"span\":null,\"help\":null}\n"
+          }
+        }
+      }
+    },
+    {
+      "name": "tests/compile_fail/unterminated_string.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0107]: unterminated string literal\n --> tests/compile_fail/unterminated_string.and:6:13\n  |\n6 |     println(\"this string never ends)\n  |             ^\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0107]: unterminated string literal\n --> tests/compile_fail/unterminated_string.and:6:13\n  |\n6 |     println(\"this string never ends)\n  |             ^\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/unterminated_string.and:6:13: error[E0107]: unterminated string literal\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/unterminated_string.and:6:13: error[E0107]: unterminated string literal\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0107\",\"message\":\"unterminated string literal\",\"path\":\"tests/compile_fail/unterminated_string.and\",\"span\":{\"start\":116,\"end\":117,\"line\":6,\"column\":13},\"help\":null}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0107\",\"message\":\"unterminated string literal\",\"path\":\"tests/compile_fail/unterminated_string.and\",\"span\":{\"start\":116,\"end\":117,\"line\":6,\"column\":13},\"help\":null}\n"
+          }
+        }
+      },
+      "source_sha256": "c06e499e6aeaeed7747c8f86093ea13eb06bd3497b3a5ef9869a35642d3f99ea"
+    },
+    {
+      "name": "tests/compile_fail/own/take_marker_required.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0507]: `name` is moved into a `take` parameter: write `take name`\n  --> tests/compile_fail/own/take_marker_required.and:14:47\n   |\n14 | fn relay(take name: String) -> usize { record(name) }\n   |                                               ^^^^\n   = fix: replace `` with `take `\n\nerror[E0507]: `name` is moved into a `take` parameter: write `take name`\n  --> tests/compile_fail/own/take_marker_required.and:19:22\n   |\n19 |     const a = record(name)\n   |                      ^^^^\n   = fix: replace `` with `take `\n\nerror[E0507]: `order.items` is moved into a `take` parameter: write `take order.items`\n  --> tests/compile_fail/own/take_marker_required.and:20:21\n   |\n20 |     const b = total(order.items)\n   |                     ^^^^^^^^^^^\n   = fix: replace `` with `take `\n\nerror[E0507]: `line` is moved into a `take` parameter: write `take line`\n  --> tests/compile_fail/own/take_marker_required.and:25:18\n   |\n25 |         log.push(line)\n   |                  ^^^^\n   = fix: replace `` with `take `\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0507]: `name` is moved into a `take` parameter: write `take name`\n  --> tests/compile_fail/own/take_marker_required.and:14:47\n   |\n14 | fn relay(take name: String) -> usize { record(name) }\n   |                                               ^^^^\n   = fix: replace `` with `take `\n\nerror[E0507]: `name` is moved into a `take` parameter: write `take name`\n  --> tests/compile_fail/own/take_marker_required.and:19:22\n   |\n19 |     const a = record(name)\n   |                      ^^^^\n   = fix: replace `` with `take `\n\nerror[E0507]: `order.items` is moved into a `take` parameter: write `take order.items`\n  --> tests/compile_fail/own/take_marker_required.and:20:21\n   |\n20 |     const b = total(order.items)\n   |                     ^^^^^^^^^^^\n   = fix: replace `` with `take `\n\nerror[E0507]: `line` is moved into a `take` parameter: write `take line`\n  --> tests/compile_fail/own/take_marker_required.and:25:18\n   |\n25 |         log.push(line)\n   |                  ^^^^\n   = fix: replace `` with `take `\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/own/take_marker_required.and:14:47: error[E0507]: `name` is moved into a `take` parameter: write `take name`\ntests/compile_fail/own/take_marker_required.and:19:22: error[E0507]: `name` is moved into a `take` parameter: write `take name`\ntests/compile_fail/own/take_marker_required.and:20:21: error[E0507]: `order.items` is moved into a `take` parameter: write `take order.items`\ntests/compile_fail/own/take_marker_required.and:25:18: error[E0507]: `line` is moved into a `take` parameter: write `take line`\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "tests/compile_fail/own/take_marker_required.and:14:47: error[E0507]: `name` is moved into a `take` parameter: write `take name`\ntests/compile_fail/own/take_marker_required.and:19:22: error[E0507]: `name` is moved into a `take` parameter: write `take name`\ntests/compile_fail/own/take_marker_required.and:20:21: error[E0507]: `order.items` is moved into a `take` parameter: write `take order.items`\ntests/compile_fail/own/take_marker_required.and:25:18: error[E0507]: `line` is moved into a `take` parameter: write `take line`\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`name` is moved into a `take` parameter: write `take name`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":556,\"end\":560,\"line\":14,\"column\":47},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":556,\"end\":556,\"line\":14,\"column\":47,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`name` is moved into a `take` parameter: write `take name`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":686,\"end\":690,\"line\":19,\"column\":22},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":686,\"end\":686,\"line\":19,\"column\":22,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`order.items` is moved into a `take` parameter: write `take order.items`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":712,\"end\":723,\"line\":20,\"column\":21},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":712,\"end\":712,\"line\":20,\"column\":21,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`line` is moved into a `take` parameter: write `take line`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":859,\"end\":863,\"line\":25,\"column\":18},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":859,\"end\":859,\"line\":25,\"column\":18,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`name` is moved into a `take` parameter: write `take name`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":556,\"end\":560,\"line\":14,\"column\":47},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":556,\"end\":556,\"line\":14,\"column\":47,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`name` is moved into a `take` parameter: write `take name`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":686,\"end\":690,\"line\":19,\"column\":22},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":686,\"end\":686,\"line\":19,\"column\":22,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`order.items` is moved into a `take` parameter: write `take order.items`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":712,\"end\":723,\"line\":20,\"column\":21},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":712,\"end\":712,\"line\":20,\"column\":21,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n{\"version\":1,\"severity\":\"error\",\"code\":\"E0507\",\"message\":\"`line` is moved into a `take` parameter: write `take line`\",\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"span\":{\"start\":859,\"end\":863,\"line\":25,\"column\":18},\"help\":null,\"fixes\":[{\"path\":\"tests/compile_fail/own/take_marker_required.and\",\"start\":859,\"end\":859,\"line\":25,\"column\":18,\"replacement\":\"take \",\"applicability\":\"machine-applicable\"}]}\n"
+          }
+        }
+      },
+      "source_sha256": "146c1d27e1835e477159a9937762d199ddcf1bb17fe97c45338c76cf3d7d94df"
+    },
+    {
+      "name": "tests/tooling-no\nsuch-file.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no\nsuch-file.and`: No such file or directory (os error 2)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no\nsuch-file.and`: No such file or directory (os error 2)\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no\nsuch-file.and`: No such file or directory (os error 2)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no\nsuch-file.and`: No such file or directory (os error 2)\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no\nsuch-file.and`: No such file or directory (os error 2)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0003]: cannot read `tests/tooling-no\nsuch-file.and`: No such file or directory (os error 2)\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0003\",\"message\":\"cannot read `tests/tooling-no\\nsuch-file.and`: No such file or directory (os error 2)\",\"path\":\"tests/tooling-no\\nsuch-file.and\",\"span\":null,\"help\":null}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0003\",\"message\":\"cannot read `tests/tooling-no\\nsuch-file.and`: No such file or directory (os error 2)\",\"path\":\"tests/tooling-no\\nsuch-file.and\",\"span\":null,\"help\":null}\n"
+          }
+        }
+      }
+    },
+    {
+      "name": "<scratch>/tab.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n --> <scratch>/tab.and:2:2\n  |\n2 | \tprintn(\"x\")\n  | \t^^^^^^\n  = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n --> <scratch>/tab.and:2:2\n  |\n2 | \tprintn(\"x\")\n  | \t^^^^^^\n  = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "<scratch>/tab.and:2:2: error[E0305]: unknown name `printn`\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "<scratch>/tab.and:2:2: error[E0305]: unknown name `printn`\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"<scratch>/tab.and\",\"span\":{\"start\":13,\"end\":19,\"line\":2,\"column\":2},\"help\":\"a similar name exists: `print`\"}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"<scratch>/tab.and\",\"span\":{\"start\":13,\"end\":19,\"line\":2,\"column\":2},\"help\":\"a similar name exists: `print`\"}\n"
+          }
+        }
+      },
+      "source_sha256": "a06f7f0150d27bdabf0cf9414a64f78aff0491ce4650ef898a3d472ead67a10a"
+    },
+    {
+      "name": "<scratch>/gutter.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n  --> <scratch>/gutter.and:12:5\n   |\n12 |     printn(\"x\")\n   |     ^^^^^^\n   = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n  --> <scratch>/gutter.and:12:5\n   |\n12 |     printn(\"x\")\n   |     ^^^^^^\n   = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "<scratch>/gutter.and:12:5: error[E0305]: unknown name `printn`\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "<scratch>/gutter.and:12:5: error[E0305]: unknown name `printn`\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"<scratch>/gutter.and\",\"span\":{\"start\":176,\"end\":182,\"line\":12,\"column\":5},\"help\":\"a similar name exists: `print`\"}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"<scratch>/gutter.and\",\"span\":{\"start\":176,\"end\":182,\"line\":12,\"column\":5},\"help\":\"a similar name exists: `print`\"}\n"
+          }
+        }
+      },
+      "source_sha256": "f03a83249b05f74acc5accf1c084b43cb96091c0ed59a1ce7cd0b2d8a0e9d31c"
+    },
+    {
+      "name": "<scratch>/crlf.and",
+      "status": 1,
+      "formats": {
+        "default": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n --> <scratch>/crlf.and:2:19\n  |\n2 | \tprintln(\"caf\u00e9\"); printn(\"x\")\n  | \t                 ^^^^^^\n  = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "human": {
+          "before": {
+            "status": 3,
+            "stdout": "",
+            "stderr": "not yet ported: human-readable diagnostics (use --error-format=short)\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "error[E0305]: unknown name `printn`\n --> <scratch>/crlf.and:2:19\n  |\n2 | \tprintln(\"caf\u00e9\"); printn(\"x\")\n  | \t                 ^^^^^^\n  = help: a similar name exists: `print`\n\n"
+          }
+        },
+        "short": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "<scratch>/crlf.and:2:19: error[E0305]: unknown name `printn`\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "<scratch>/crlf.and:2:19: error[E0305]: unknown name `printn`\n"
+          }
+        },
+        "json": {
+          "before": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"<scratch>/crlf.and\",\"span\":{\"start\":32,\"end\":38,\"line\":2,\"column\":19},\"help\":\"a similar name exists: `print`\"}\n"
+          },
+          "after": {
+            "status": 1,
+            "stdout": "",
+            "stderr": "{\"version\":1,\"severity\":\"error\",\"code\":\"E0305\",\"message\":\"unknown name `printn`\",\"path\":\"<scratch>/crlf.and\",\"span\":{\"start\":32,\"end\":38,\"line\":2,\"column\":19},\"help\":\"a similar name exists: `print`\"}\n"
+          }
+        }
+      },
+      "source_sha256": "a45ce3a63b0059bf509f2c2e2921c0c469c4b14578751d662d3678764233cf64"
+    }
+  ],
+  "fixes": [
+    {
+      "format": "default",
+      "before_sha256": "9995c184d25c39472f4cd08345f1a9b54849621db2a7a241ea9f50f6ce172436",
+      "after_sha256": "a155474ea1aeed370c1b25663de6da7133da6b536c38d0c5cc46e21074f6d159",
+      "first_status": 1,
+      "recheck_status": 0
+    },
+    {
+      "format": "human",
+      "before_sha256": "9995c184d25c39472f4cd08345f1a9b54849621db2a7a241ea9f50f6ce172436",
+      "after_sha256": "a155474ea1aeed370c1b25663de6da7133da6b536c38d0c5cc46e21074f6d159",
+      "first_status": 1,
+      "recheck_status": 0
+    },
+    {
+      "format": "short",
+      "before_sha256": "9995c184d25c39472f4cd08345f1a9b54849621db2a7a241ea9f50f6ce172436",
+      "after_sha256": "a155474ea1aeed370c1b25663de6da7133da6b536c38d0c5cc46e21074f6d159",
+      "first_status": 1,
+      "recheck_status": 0
+    },
+    {
+      "format": "json",
+      "before_sha256": "9995c184d25c39472f4cd08345f1a9b54849621db2a7a241ea9f50f6ce172436",
+      "after_sha256": "a155474ea1aeed370c1b25663de6da7133da6b536c38d0c5cc46e21074f6d159",
+      "first_status": 1,
+      "recheck_status": 0
+    }
+  ],
+  "single_fix": true,
+  "missing_fix_controls": 2,
+  "evidence": "actual compiler diagnostics; no Rust-stage0 parity or proof credit"
+}

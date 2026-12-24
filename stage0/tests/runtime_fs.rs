@@ -1,6 +1,8 @@
 //! Runtime-level tests for file-reading primitives that are not yet exposed
 //! through the stage0 standard-library module loader.
 
+mod fixtures;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,7 +49,7 @@ fn compile_harness(temp: &TempDir) -> PathBuf {
     let output = Command::new(cc.remove(0))
         .args(cc)
         .args(["-std=c11", "-DAND_COUNT_ALLOCS", "-I"])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime"))
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("runtime"))
         .arg(&source)
         .arg("-o")
         .arg(&binary)
@@ -143,10 +145,9 @@ fn main() {
 }
 "#;
     std::fs::write(temp.0.join("read.and"), program).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .current_dir(&temp.0)
-        .env("ANDLANG_CACHE_DIR", temp.0.join("cache"))
+    let output = fixtures::compiler::selected_at(&temp.0)
         .args(["run", "read.and"])
+        .env("ANDLANG_CACHE_DIR", temp.0.join("cache"))
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -177,10 +178,9 @@ fn main() {
 }
 "#;
     std::fs::write(temp.0.join("list.and"), program).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .current_dir(&temp.0)
-        .env("ANDLANG_CACHE_DIR", temp.0.join("cache"))
+    let output = fixtures::compiler::selected_at(&temp.0)
         .args(["run", "list.and"])
+        .env("ANDLANG_CACHE_DIR", temp.0.join("cache"))
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

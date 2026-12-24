@@ -19,7 +19,7 @@ import self.oc_elem.{collapsed}
 import self.core_place.{place_in}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
-import self.oc_args.{Pend, hold, lent, evaluated}
+import self.oc_args.{Pend, hold, lent, evaluated, pure}
 import self.oc_view.{names, touch}
 
 /// End only this format's holds. It may itself be an operand of another
@@ -195,14 +195,14 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
     Ok(())
 }
 
-/// Whether any of `arms` has a guard.
-pub fn guarded(arms: [Arm]) -> bool {
+/// Whether every guard of `arms` only reads (oc_args.pure).
+pub fn pure_guards(g: Globals, src: Sources, b: Body, arms: [Arm]) -> bool {
     for a in arms {
-        if a.guard is Some(_) {
-            return true
+        if a.guard is Some(e) && !pure(g, src, b, e) {
+            return false
         }
     }
-    false
+    true
 }
 
 /// Arms whose patterns are text literals or a wildcard. A guard may run

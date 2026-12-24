@@ -1,8 +1,8 @@
-# After v0.1: toward the first public release (0.9)
+# After v0.1: toward 0.9 and 1.0
 
-The first public release is **0.9** (decision D016). Everything before it is
-developed locally and shared privately. Order is indicative; each milestone
-gets a detailed plan when it starts.
+Each milestone is published as a 0.x release, with nightly builds in between
+([D032](../design/decisions.md#d032-nightly-releases-and-a-release-for-every-0x-version)).
+Order is indicative; each milestone gets a detailed plan when it starts.
 
 The **proposed array work** below belongs to
 [#128](../design/array-pipelines.md). Acceptance criteria apply to the
@@ -226,7 +226,9 @@ adapter costs separate from the pure Andlang measurements.
   the temporary assumptions for library bodies, borrowed results and
   consuming iterators in the [trust table](formal-plan.md#trust-is-temporary).
 
-## 0.9: first public release
+<a id="09-first-public-release"></a>
+
+## 0.9: usable, not yet frozen
 
 - Register domains (`andlang.dev`), the GitHub org (`andlang-lang`) and
   package names shortly before release.

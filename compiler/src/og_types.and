@@ -457,8 +457,8 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
 
 /// The MIR also names slices, and fills pattern slots from its own
 /// declarations (oc_emit), not the old lowering's `moved_binding` scan.
-/// An array of `str`. The MIR keeps only an array of text literals,
-/// and only to iterate it (oc_each.texts); it has no slot.
+/// An array of `str`. The MIR keeps it only to iterate it, as a name
+/// for a view of its elements (oc_each.name_texts); it has no slot.
 pub fn text_array(g: Globals, t: Ty) -> bool {
     t is .Array(a) && g.tables.arrays[a as usize].0 is .Str
 }

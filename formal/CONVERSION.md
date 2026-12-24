@@ -433,6 +433,226 @@ The reviewed coverage baseline now reports 1,093 explicit declaration pairs, 637
 
 ## Current evidence
 
+### C-seed bootstrap, diagnostic rendering and application-verification specification (2026-12-23)
+
+Upstream synchronized through `d2b34be82f793e0b2931e639c1f4edadfb627fd3`
+from `7108dd2be1c35cd005ceff9c1887da3c35cb0fc1`. The tested compiler
+and build inputs are at `86e5a420e562eea527d6f5a77389c7f1ed54b76e`
+([#250](https://github.com/acoliver/andlang/pull/250),
+[#252](https://github.com/acoliver/andlang/pull/252),
+[#272](https://github.com/acoliver/andlang/pull/272)); the subsequent
+[#269](https://github.com/acoliver/andlang/pull/269) is documentation only.
+All upstream paths, including release workflows, are preserved exactly.
+No Rocq theorem source, audit file, solver input, or executable proof
+model changed. Inventory still 470 sources/92 audit files; four port
+tests and pinned Lean inputs pass.
+
+**Bootstrap and relocation.** The `std` and `runtime` trees moved
+from `stage0/` to repository root with identical Git tree hashes (16 files).
+The conversion's three active hard-coded path consumers
+(`angle_package_delta.py`, `std_angle_preview.py`, `services_delta.py`)
+and the build recipe now use root paths.
+[Relocation evidence](lean/transfer/bootstrap_delta_relocation_evidence.json):
+`tools/bootstrap --verify` succeeded; generated stage2.c and stage3.c are
+byte-identical (SHA-256 `1a284ab24863b303ea02ced0da82c55a106eeafc7cd30100b72cf50d35cb9210`).
+A private reseed from that generated C, with `std/arena.and` absent,
+also reproduced both C outputs exactly and ran the hello control.
+The native compiler self-check and native/Core interpreter hello with
+no std/runtime environment overrides pass. Scratch std markers and
+the 13-file std angle preview run against the relocated library; source,
+library and graph hashes match the prior ledger exactly. The preview
+still exits nonzero because independent kernel replay is pending.
+The 14 service/window native/interpreter controls also pass and all
+eight export statuses/hashes and specialization counts match the
+previous evidence. None of these checks proves bootstrap correctness
+or authorizes a change to the upstream verification gate.
+Rust bridge comparison and Rust stage0/Windows tests could not run
+(Cargo absent); the independent C-seed half of #252 did run.
+
+**Diagnostic delta.** [Runner](lean/transfer/bootstrap_delta.py) and
+[diagnostic observations](lean/transfer/bootstrap_delta_diagnostic_evidence.json):
+12 fixture/scratch cases in default, human, short and JSON formats
+(48 checks), five fix/recheck sequences and two missing-file fix
+controls pass. The known exact unknown-function output, caret/tab/CRLF
+and multibyte columns, warning status, insertion vs replacement,
+related locations, filename newline and JSON handling were checked.
+Short and JSON results match the preceding native compiler except
+the upstream newline handling where the new structured JSON result
+is checked directly. This tests actual diagnostics, not independent
+Rust parity. No illegal source was executed.
+
+**Changed ownership coverage.** All 1,904 pin rows reproduce unchanged,
+including graph identity, named census and source admission; zero
+new/changed rows or mismatches. The pin ledger is byte-identical.
+The 377 existing MIR exports likewise have identical status,
+diagnostics and graph hash.
+[Pin](lean/transfer/bootstrap_delta_pin_evidence.json),
+[MIR](lean/transfer/bootstrap_delta_mir_evidence.json) and
+[service](lean/transfer/bootstrap_delta_services_evidence.json)
+observations do not rerun the historical proofs or extend proof credit.
+The [compiler census](lean/transfer/bootstrap_delta_census_evidence.json)
+is now 4,243/4,244 validating (3,891 closed reachability, 311 under
+foreign premises), from 4,238/4,238 (3,901 closed, 337 foreign).
+One new refusal occurs at `diag:carets`, because the new width
+calculation uses the existing unsupported `SaturatingSub` built-in.
+Forty prior validating keys change classification to open, including
+14 previously closed keys; four new closed helpers offset those
+losses. Reduced foreign-premise count is not an improvement in proof
+closure: callers of the new open diagnostic path remain open.
+A separate [arithmetic control](lean/transfer/bootstrap_delta_saturating_evidence.json)
+for the width formula (ordinary, reversed, empty, past-line and
+clamped widths) returns `4 1 1 1 2` in the real Core interpreter on
+both compilers; both refuse ownership graph export at SaturatingSub.
+No proof credit or claim that the control proves the source renderer.
+For this delta, the outstanding OC premise is the lowering/semantics
+of saturating subtraction and its safe use in the diagnostic
+width computation; source/rendering equivalence including UTF-8,
+CRLF, span clipping and fix/application correspondence is also open.
+Do not alter the upstream compiler to make the census pass on this branch.
+
+**New application-proof specification.** #269 adopts the inactive
+first profile, not an executable verifier. The [new design](../docs/design/application-verification.md)
+and amended D028 introduce obligations beyond the historical pilot:
+checked Core modular VC sufficiency over machine widths, call
+effects and every normal/error alternative, separate service
+(non-vacuous return) and selective determination, bounded while
+invariant/descent coverage, checked ghost lemmas, stable resolved
+obligation/protected-intent identities, summary and fulfillment
+binding across providers, and independent reconstruction with explicit
+premises for lowering, erasure and source correspondence.
+The new negative evidence distinguishes (1) a permitted wrong result
+against earlier requirement clauses from the two-result determination
+test, (2) a replayed undefined-clause trap at its actual evaluation
+point including entry-time `old`, and (3) infeasible postconditions
+requiring both a replayed admitted entry and an independently checked
+universal-result exclusion proof. Unreplayed solver witnesses remain
+candidates; timeouts are not passes/defects. Application replay and
+verifier implementation remain separate, no activation or v0.2 gate
+change. The 12 active fenced examples in the changed documentation
+files were checked by the native parser (11 parsed; one expected
+E0200 unsupported; no other parser error).
+[Parser evidence](lean/transfer/bootstrap_delta_docs_evidence.json)
+is not the full tree-sitter/Rust grammar gate or a proof. These new
+specification obligations are tracked here, not claimed implemented;
+the historical lexer proof-statement correspondence remains with
+compiler-3 as before. Preserve upstream approval and interface freeze
+conditions, not a new application verifier in the research branch.
+
+**Verification boundary:** Lean/Lake, Rocq, Z3 and Cargo absent; Lean
+gate attempted and blocked, no new emitted pin/MIR graph requiring
+independent replay, previous pending graph replays still open. The new
+SaturatingSub refusal receives no replay credit. No new axioms, holes
+or solver proof credit. Full tree-sitter doc gate unavailable
+(tree-sitter executable/dependency absent).
+
+Reproduce on this source with the prior compiler and the new C seed
+bootstrap (use absolute paths and root std/runtime):
+```sh
+work=$(mktemp -d)
+tools/bootstrap "$work" --verify
+export ANDC="$work/andlang2" ANDLANG_STD_DIR="$PWD/std" ANDLANG_RUNTIME_DIR="$PWD/runtime"
+python3 -B formal/lean/transfer/bootstrap_delta.py --diagnostics --before /absolute/path/to/prior/andc --evidence /tmp/diag.json
+python3 -B formal/lean/transfer/bootstrap_delta.py --saturating-control --before /absolute/path/to/prior/andc --evidence /tmp/saturating.json
+python3 -B formal/lean/transfer/bootstrap_delta.py --before /absolute/path/to/prior/andc --prior-ledger formal/lean/transfer/pin_evidence.tsv --ledger /tmp/pins.tsv --evidence /tmp/pin-delta.json
+python3 -B formal/lean/transfer/bootstrap_delta.py --mir-delta --before /absolute/path/to/prior/andc --evidence /tmp/mir-delta.json
+python3 -B tools/oc_census_sharded.py "$ANDC" compiler /tmp/census.tsv 3
+python3 -B formal/lean/transfer/bootstrap_delta.py --census-before /tmp/previous-census.tsv --census-after /tmp/census.tsv --evidence /tmp/census-delta.json
+python3 -B formal/lean/transfer/bootstrap_delta.py --docs-parser --evidence /tmp/docs-parser.json
+python3 -B formal/lean/transfer/services_delta.py --before /absolute/path/to/prior/andc --evidence /tmp/services.json
+python3 -B formal/lean/transfer/std_angle_preview.py --observe-only --evidence /tmp/std-angle.tsv
+```
+The previous census must be generated from the previous upstream tree.
+The upstream `tools/check-bootstrap-bridge` remains the complete
+separate-path comparison including the Rust bridge; it was not run here.
+
+### Scoped tuple, text-array and pure-guard delta (2026-12-23)
+
+Upstream synchronized through `7108dd2be1c35cd005ceff9c1887da3c35cb0fc1`
+from `13416283b67e20cc91424f33af8a020f74463c83` (12 commits).
+The scoped-result last-use release, all-origin tuple matching,
+shared array/slice text iteration and calls, and pure computed-text
+guards change compiler ownership rules and generated graphs.
+The 0.x release/nightly workflows ([#271](https://github.com/acoliver/andlang/pull/271))
+and all upstream files are kept byte-for-byte. No new Rocq theorem
+source, audit file or solver input was introduced. The inventory
+(470 sources, 92 audit files), four port tests, pinned Lean input
+hashes and fresh seed-built native compiler self-check pass.
+
+[Delta runner](lean/transfer/scoped_tail_delta.py),
+[pin observations](lean/transfer/scoped_tail_pin_delta.json) and
+[updated pin ledger](lean/transfer/pin_evidence.tsv) compare the
+preceding and fresh native compiler:
+
+- 1,904 source/check/graph pins: 1,416 OK, 460 pending, 28 improved
+  relative to the upstream expectations, zero mismatches. 105 new
+  pins (41 Legal, 13 LegalPending, 51 illegal); 36 previously
+  inventoried pins changed, including the three same-source
+  LegalPending-to-Legal scoped tuple promotions. Five previously
+  non-accepting/refused graph exports are now accepting. The 36
+  changed rows have fresh graph hashes; earlier replay evidence is
+  retained only for identical graph bytes.
+- Among the 141 affected rows, 55 accepting, 49 rejecting graphs
+  and 37 explicit refusals. All 104 graphs are pending independent
+  Rocq/Lean kernel replay, including the previously mirrored
+  cases affected by this upstream delta. Refusals receive no proof
+  credit. The existing historical inventory is not filled in here.
+- Real Core interpreter: 56 new/promoted legal cases match source-derived
+  output; the intentionally overflowing pure guard traps as expected
+  (57 checks, no mismatches). No illegal case is executed. These
+  checks are not proofs of guard purity or numeric safety.
+- The complete [compiler census](lean/transfer/scoped_tail_compiler_census.json)
+  progresses from 4,216/4,221 validating functions to 4,238/4,238,
+  with closure 3,878 to 3,901, and five refusals to zero. The two
+  removed closed keys are source deletions (`oc_format:guarded`
+  replaced by `pure_guards`, and `oc_leaf:literal_texts` removed).
+  Foreign-premise count rises 334 to 337; `check_main:exec_command`,
+  `interp_main:interp_command` and `main:main` are now valid under
+  foreign premises, not closed proofs. The census is a compiler
+  observation, not kernel certification.
+- Read-only comparison of all 377 existing explicit MIR case
+  exports found no changed status, diagnostics or graph hash
+  ([evidence](lean/transfer/scoped_tail_mir_evidence.json)).
+  The preceding service/window delta was also checked on the new
+  native compiler: all eight source exports are identical and
+  all 14 native/interpreter runtime checks pass, with unchanged
+  specialization counts ([evidence](lean/transfer/scoped_tail_services_evidence.json)).
+  Existing proof obligations and compiler-3's topic corrections
+  remain untouched.
+
+**Pending for this delta:** independent replay of the 104 emitted
+graphs, 37 graphless cases, and the rule/lowering correspondence
+for all tuple origins, preserving loans over whole shared text
+arrays/slices and early release at the final reachable use.
+The pure-guard change still needs a correspondence proof covering
+effects, branch/loop exits and overflow (ordinary execution
+including the panic is only a finite observation). The new whole
+compiler census and changed foreign premises do not discharge
+those obligations. Lean/Lake, Rocq, Z3 and Cargo are unavailable;
+the Lean gate and focused replay were attempted and blocked.
+No holes, new axioms, solver proof credit or parity claim.
+Compiler-3's historical assignment and previous pending deltas
+remain separate.
+
+Reproduce from this synchronized source with the fresh and preceding
+native compilers (absolute paths, with the runtime/std environment
+configured as below). The prior pin ledger is from conversion
+`534277851fc1e13c613ac0874578c4bd31f6384c`.
+
+```sh
+git show 53427785:formal/lean/transfer/pin_evidence.tsv > /tmp/previous-pins.tsv
+ANDC=/absolute/path/to/andc python3 -B formal/lean/transfer/scoped_tail_delta.py --before /absolute/path/to/prior/andc --prior-ledger /tmp/previous-pins.tsv --ledger /tmp/pins.tsv --evidence /tmp/pin-delta.json
+ANDC=/absolute/path/to/andc python3 -B formal/lean/transfer/scoped_tail_delta.py --replay /tmp/pin-delta.json
+ANDC=/absolute/path/to/andc python3 -B formal/lean/transfer/scoped_tail_delta.py --before /absolute/path/to/prior/andc --mir-delta --evidence /tmp/mir-delta.json
+python3 -B tools/oc_census_sharded.py /absolute/path/to/andc compiler /tmp/census.tsv 3
+python3 -B formal/lean/transfer/scoped_tail_delta.py --census-before /tmp/previous-census.tsv --census-after /tmp/census.tsv --evidence /tmp/census-delta.json
+```
+
+Generate the previous census from the prior compiler and prior
+source tree, not from this changed compiler source. The focused
+replay entry point requires both kernels and the existing
+`ownership_pins.py` extraction/replay path. It does not replace
+upstream release checks.
+
 ### Service and checked-window baseline delta (2026-12-23)
 
 Upstream synchronized through `13416283b67e20cc91424f33af8a020f74463c83`
@@ -4790,11 +5010,9 @@ sh formal/verify-conversion.sh lean
 
 # Build the current compiler from its seed in a temporary directory.
 work=$(mktemp -d)
-export ANDLANG_STD_DIR="$PWD/stage0/std" ANDLANG_RUNTIME_DIR="$PWD/stage0/runtime"
-cc -std=c11 -O1 -fno-strict-aliasing -fwrapv -ffp-contract=off -w \
-  -o "$work/seed" bootstrap/andlang.c -lm
-export ANDC="$work/andlang"
-"$work/seed" build --error-format=short compiler -o "$ANDC"
+export ANDLANG_STD_DIR="$PWD/std" ANDLANG_RUNTIME_DIR="$PWD/runtime"
+tools/bootstrap "$work" --verify
+export ANDC="$work/andlang3"
 JOBS=4 sh formal/verify-conversion.sh all
 ```
 

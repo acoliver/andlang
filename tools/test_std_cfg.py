@@ -16,7 +16,7 @@ PASSED = "test entry ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered o
 def probe(work, name, self_hosted, env):
     # stage0 embeds std at build time. The self-hosted compiler reads the same
     # private copy at run time. Change only one loading path per probe.
-    source = work / f"stage0/std/{name}.and"
+    source = work / f"std/{name}.and"
     original = source.read_bytes()
     host = {"darwin": "macos", "linux": "linux"}[sys.platform]
     with source.open("a", encoding="utf-8") as std:
@@ -59,12 +59,12 @@ def main():
     compiler = parser.parse_args().self_hosted.resolve(strict=True)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        for name in ["stage0/src", "stage0/std", "stage0/runtime", "docs/spec"]:
+        for name in ["stage0/src", "std", "runtime", "docs/spec"]:
             shutil.copytree(ROOT / name, work / name)
         for name in ["Cargo.toml", "Cargo.lock", "stage0/Cargo.toml"]:
             shutil.copyfile(ROOT / name, work / name)
         env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"),
-                   ANDLANG_STD_DIR=str(work / "stage0/std"), ANDLANG_RUNTIME_DIR=str(work / "stage0/runtime"),
+                   ANDLANG_STD_DIR=str(work / "std"), ANDLANG_RUNTIME_DIR=str(work / "runtime"),
                    ANDLANG_CACHE_DIR=str(work / "cache"))
         for name in ["env", "list"]:
             probe(work, name, compiler, env)

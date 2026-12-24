@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates stage0/runtime/andlang_unicode.h: the Unicode tables behind
+"""Generates runtime/andlang_unicode.h: the Unicode tables behind
 `char.is_alphabetic`, `is_numeric`, `is_alphanumeric` and the case mappings
 of `str.to_upper` / `to_lower` (docs/spec/full/16-stdlib.md, [std.char]).
 
@@ -22,7 +22,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "stage0" / "runtime" / "andlang_unicode.h"
+OUT = Path(__file__).resolve().parent.parent / "runtime" / "andlang_unicode.h"
 MAX = 0x110000
 
 

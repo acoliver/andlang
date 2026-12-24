@@ -7,14 +7,16 @@
 
 mod fixtures;
 
+use fixtures::compiler::self_hosted_command;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 
-/// The self-hosted compiler, built once by stage0 with `--release`.
-fn compiler() -> &'static Path {
-    static EXE: OnceLock<PathBuf> = OnceLock::new();
-    EXE.get_or_init(|| fixtures::build_stage1("andlang-units-stage1"))
+// `emit-c --units` is a self-hosted compiler feature: the Rust compiler
+// rejects the flag. The cases below run on a self-hosted compiler: the
+// shared selection when it is self-hosted, or a stage1 compiler built
+// by the Rust binary under `ANDLANG_TEST_COMPILER=rust`.
+fn compiler() -> Command {
+    self_hosted_command()
 }
 
 /// `emit-c --units -o DIR` writes the C a build compiles, for another
@@ -31,7 +33,7 @@ fn emit_c_units_compile_and_link_to_the_program() {
     let _ = std::fs::remove_dir_all(&tmp);
     let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let emit = |split: &str, dir: &Path| {
-        let out = Command::new(compiler())
+        let out = compiler()
             .args(["emit-c", "--units", "--error-format=short"])
             .arg(&fixture)
             .arg("-o")
@@ -45,7 +47,7 @@ fn emit_c_units_compile_and_link_to_the_program() {
 
     let one = tmp.join("one");
     emit("100000", &one);
-    let printed = Command::new(compiler())
+    let printed = compiler()
         .args(["emit-c", "--error-format=short"])
         .arg(&fixture)
         .current_dir(&root)
@@ -104,7 +106,7 @@ fn emit_c_units_cflags_follow_the_profile() {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("emit-c-units-profile");
     let _ = std::fs::remove_dir_all(&tmp);
     let emit = |extra: &[&str], dir: &str| {
-        let out = Command::new(compiler())
+        let out = compiler()
             .args(["emit-c", "--units", "--error-format=short"])
             .args(extra)
             .arg("tests/run/hello.and")
@@ -144,7 +146,7 @@ fn emit_c_units_refuses_a_used_directory_and_bad_usage() {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(tmp.join("used")).unwrap();
     std::fs::write(tmp.join("used").join("unit-0005.c"), "old").unwrap();
-    let run = |args: &[&str]| Command::new(compiler()).args(args).current_dir(&root).output().unwrap();
+    let run = |args: &[&str]| compiler().args(args).current_dir(&root).output().unwrap();
     let used = tmp.join("used");
     let out = run(&[
         "emit-c",
@@ -214,7 +216,7 @@ fn emit_c_units_test_writes_the_test_program() {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let dir = tmp.join("units");
-    let out = Command::new(compiler())
+    let out = compiler()
         .args([
             "emit-c",
             "--units",
@@ -266,7 +268,7 @@ fn emit_c_units_test_writes_the_test_program() {
     );
     assert_eq!(Command::new(&program).arg("fails").output().unwrap().status.code(), Some(101));
 
-    let rejected = Command::new(compiler())
+    let rejected = compiler()
         .args(["run", "--test", "tests/run/test/test_functions.and"])
         .current_dir(&root)
         .output()

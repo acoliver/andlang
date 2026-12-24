@@ -47,8 +47,8 @@ def provider_output(fee):
 
 
 def run(compiler, path, mode, cache):
-    env = dict(os.environ, ANDLANG_STD_DIR=str(ROOT / "stage0/std"),
-               ANDLANG_RUNTIME_DIR=str(ROOT / "stage0/runtime"),
+    env = dict(os.environ, ANDLANG_STD_DIR=str(ROOT / "std"),
+               ANDLANG_RUNTIME_DIR=str(ROOT / "runtime"),
                ANDLANG_CACHE_DIR=str(cache))
     return subprocess.run([compiler, mode, "--error-format=short",
                            "--contracts=none", path], cwd=ROOT,

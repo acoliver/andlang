@@ -1,0 +1,26 @@
+{
+  "upstream": "86e5a420e562eea527d6f5a77389c7f1ed54b76e",
+  "previous": "7108dd2be1c35cd005ceff9c1887da3c35cb0fc1",
+  "compiler_pair": {
+    "before": "940b93e305197db3b8d9b1586e2483e8a8a6fa899f68945ad4a969977a57a802",
+    "after": "8e0337409de15bd45530e34a5ae972c674d49d09eb61b1ededf7fae5432d6b31"
+  },
+  "count": 1904,
+  "pin_counts": {
+    "ok": 1416,
+    "pending": 460,
+    "improved": 28
+  },
+  "new_count": 0,
+  "changed_count": 0,
+  "named_count": 1281,
+  "mismatches": [],
+  "runtime_summary": {
+    "passed": 0,
+    "expected_panics": [],
+    "unsupported": [],
+    "mismatches": [],
+    "prior_nonmatching": []
+  },
+  "evidence": []
+}
