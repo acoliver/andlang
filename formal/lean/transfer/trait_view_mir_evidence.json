@@ -1,0 +1,47 @@
+{
+  "upstream": "37b5758e7f4843505c7aeb4b249e70936711b751",
+  "previous": "d2b34be82f793e0b2931e639c1f4edadfb627fd3",
+  "manifest_sha256": "475bc290d7393b7666bab8c2ca0c50ebe115da291f5c3a4b1ad55462a5cb227b",
+  "compiler_pair": {
+    "before": "8e0337409de15bd45530e34a5ae972c674d49d09eb61b1ededf7fae5432d6b31",
+    "after": "e49c5f7832697e40b3fd5ace4f5ecf6d601c59d7ec6b2aa0d413b43cc298e09b"
+  },
+  "count": 377,
+  "changed": [
+    {
+      "name": "lit_zero",
+      "source_sha256": "062c0e103695df4ce5e1318494d1635fcc2214c77c34b84938fba8cefc3d6e77",
+      "want": "true",
+      "before": {
+        "code": 0,
+        "sha256": "8d4cc360e0b08ddc3628e77f864c5b34bacb5fc494713879c5c46daa3fc571d9",
+        "verdict": "true",
+        "diagnostic": ""
+      },
+      "after": {
+        "code": 0,
+        "sha256": "770ff8bb35e32153ef35b9ae8e8b22d60b1a3a1847846e9a7cb3e38ca49eecc0",
+        "verdict": "true",
+        "diagnostic": ""
+      }
+    },
+    {
+      "name": "pt_or_view_bad",
+      "source_sha256": "0fa77cfb565f70767c6e6df923d79c253aadf586782d66bd067aaa2f6cad2939",
+      "want": "3",
+      "before": {
+        "code": 3,
+        "sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a view of a watched place on some paths only (not yet) (in function 3)"
+      },
+      "after": {
+        "code": 0,
+        "sha256": "6710108af00cab8acc744d51288faf3b9ae657f136b24f440aaf0f772e00912e",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 42 (function 3)"
+      }
+    }
+  ],
+  "evidence": "compiler observation only; not kernel replay"
+}

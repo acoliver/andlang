@@ -475,6 +475,108 @@ GraphForward and GraphNested contracts. Rocq remains the release gate.
 
 ## Current evidence
 
+### Trait signatures, saturating scalars, and scoped text/return-view lowering (2026-12-24)
+
+Upstream synchronized through `37b5758e7f4843505c7aeb4b249e70936711b751`
+from `d2b34be82f793e0b2931e639c1f4edadfb627fd3` (13 commits).
+All upstream changes are retained, including stage0 test expectations;
+no Rocq proof file, audit file, solver input, or release workflow changed.
+The existing 470-source/92-audit inventory, four port tests and Lean input
+hashes pass. A fresh C-seed `tools/bootstrap --verify` fixed point passed
+(stage2.c/stage3.c SHA-256
+`c5329fca9f7f1dba4ca5be6f89dbf5cf48749979a7e48f7a35e4ba6d439ebdd0`);
+native compiler self-check passed. Rust stage0 tests are not run here
+(Cargo unavailable).
+
+**Admission and runtime.** [Delta runner](lean/transfer/trait_view_delta.py)
+and [fixture evidence](lean/transfer/trait_view_fixture_evidence.json):
+all 16 expected diagnostics at exact source locations in the three new
+compile-fail fixtures match (missing body/foreign contract, matched tuple
+local view escape, incompatible trait implementation). Four formerly
+graph-refused trait mismatch controls now reject in `check`, `oc`, `og`
+and `oc-census` with E0716 and no output graph. The two new run fixtures
+produce the specified output in both native and real Core interpreter
+execution, including associated-type substitution/weak bounds and
+nested matched-tuple returns. These are finite observations, not proofs of
+the admission checker or call-lowering correspondence.
+
+**Pin delta.** [Evidence](lean/transfer/trait_view_pin_evidence.json)
+and updated [active ledger](lean/transfer/pin_evidence.tsv): 2,050 active
+pins, 1,507 ok, 506 pending, 37 improved, zero expectation mismatches.
+Of the 148 new rows, 49 remain pending (48 illegal holes and one legal
+graph refusal); 24 old rows changed. Two obsolete mismatched receiver
+mode pins have explicit retirement records including old source/hash and
+new E0716 admission results; do not erase their historical evidence.
+All 48 new legal fixtures ran in the actual Core interpreter against
+reviewed expected output, including text array/list operations, views
+across block/return defers, mixed literal/borrowed branches, and scalar
+saturating arithmetic. 143 new or byte-changed pin graphs await independent
+Rocq/Lean replay; 29 new/changed rows have no graph. Only byte-identical
+carried graph identities retain their older evidence labels.
+
+**MIR and previous diagnostic refusal.** Of the 377 preexisting explicit
+manifest entries, two emitted observations changed: `lit_zero` has new
+graph bytes and the formerly refused `pt_or_view_bad` now emits false at
+PC 42/function 3. The new `pt_or_view_good` emits true and interpreted
+output `b\n`. The preceding bootstrap width control now emits an
+accepting OC graph and still interprets to `4 1 1 1 2\n`; SaturatingSub
+no longer blocks that control. [Comparison](lean/transfer/trait_view_mir_evidence.json)
+and [focused observations](lean/transfer/trait_view_mir_controls.json).
+The manifest adds the good arm and the width control, and proposes PC 42
+as the bad arm's sole rejection site; this location is a **candidate**
+until the independent exact-site/negative-control replay passes. Only the
+affected MIR entries and two upstream fixture digests change; the
+historical repeated-take correction in #270 is not part of this work.
+
+**Compiler census.** [New census comparison](lean/transfer/trait_view_census_evidence.json):
+4,283/4,283 validating, versus 4,243/4,244; 3,939 closed reachability
+(previously 3,891) and 344 foreign-premise cases (previously 311).
+`diag:carets` changes from the sole SaturatingSub refusal to closed
+reachability. Ten prior closed keys disappear; nine have same-named
+closed successors in `oc_give` or `oc_mutref`, while `oc_view:all_places`
+was removed. These are compiler census observations, not kernel proof
+or theorem correspondence.
+
+**New proof obligations (not discharged).** E0716 must imply resolved
+callee/trait parameter-mode, substituted type and associated-type/result
+agreement, including Never and weaker bounds, rather than assume it from
+a source admission result. Match/if scrutinee origin traversal must
+preserve the source lifetime of all destructured parts. For text
+arrays/lists the conservative set of named stores must cover each live
+source across branches, unknown element indices, formatting snapshots,
+length reads, loops, and call effects; removal/overwrite must not
+prematurely drop protection. Unsupported repeated stores and escapes
+remain outside the implemented subset. For mixed path views the literal
+slot/watch on paths without a borrowed place must justify later touches;
+for returns/block tails, retained name/grant validity must extend
+through all deferred effects and return descriptor checks. Saturating
+arithmetic reads copied operands; numerical width/clamping and source
+correspondence are separate from ownership safety. Existing validator
+and transfer machinery are unchanged; no invented axioms, proof holes
+or solver proof credit. No new Z3 witness obligations were exported.
+
+Independent replay remains blocked locally (Lean, Rocq and Z3 absent).
+Both focused pin/MIR replay and Lean gate were attempted. Reproduce at
+this exact upstream/compiler pair, with root `std/` and `runtime/`
+and the compiler built by `tools/bootstrap --verify`:
+
+```sh
+# ANDC and OLD are absolute paths to the respective newly built compilers.
+git show 3ff87f09fbb6befbdbb75cc3b4c711a8ce469e43:formal/lean/transfer/pin_evidence.tsv > /tmp/prior-pins.tsv
+python3 -B formal/lean/transfer/trait_view_delta.py --before "$OLD" --prior-ledger /tmp/prior-pins.tsv --ledger /tmp/pins.tsv --evidence /tmp/pins.json
+python3 -B formal/lean/transfer/trait_view_delta.py --fixtures --before "$OLD" --evidence /tmp/fixtures.json
+python3 -B formal/lean/transfer/trait_view_delta.py --mir-controls --before "$OLD" --evidence /tmp/mir-controls.json
+python3 -B tools/oc_census_sharded.py "$ANDC" compiler /tmp/census.tsv 3
+python3 -B formal/lean/transfer/trait_view_delta.py --census-before /tmp/previous-census.tsv --census-after /tmp/census.tsv --evidence /tmp/census-delta.json
+python3 -B formal/lean/transfer/trait_view_delta.py --replay /tmp/pins.json
+python3 -B formal/lean/transfer/ownership_mir.py --case lit_zero --case pt_or_view_bad --case pt_or_view_good --case diag_saturating_width
+```
+
+The previous census must be generated from the previous upstream checkout.
+The 143 graph candidates, 29 graphless rows, candidate MIR rejection
+site, and new source-to-graph obligations are new upstream work, not
+compiler-3's historical assignment. Maintain the existing release gates.
+
 ### C-seed bootstrap, diagnostic rendering and application-verification specification (2026-12-23)
 
 Upstream synchronized through `d2b34be82f793e0b2931e639c1f4edadfb627fd3`

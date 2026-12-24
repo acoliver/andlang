@@ -233,6 +233,7 @@ impl Globals {
             ref fd = fn_decl(src, self.fns[idx as usize].decl, self.fns[idx as usize].member)
             const name = fd.name.name.clone()
             const no_body = fd.body is None
+            const own = fd.generics.len()
             var found = self.find_impl_declared(src, tys[0], Bound { trait_id: tid, args: bargs })
             match take found {
                 Some((imp, binds)) => {
@@ -253,10 +254,16 @@ impl Globals {
                             }
                             mtys.push(bt)
                         }
-                        for k in 1 + np..tys.len() {
+                        const (md, mm) = (self.fns[mi as usize].decl, self.fns[mi as usize].member)
+                        // E0716 was reported at the method; its parameters have no types here.
+                        if fn_decl(src, md, mm).generics.len() != own {
+                            return Some(idx)
+                        }
+                        for k in 1 + np..1 + np + own {
                             mtys.push(tys[k])
                         }
-                        return self.instantiate(src, mi, mtys[..])
+                        const all = self.with_open_assoc(src, mi as usize, mtys[..])
+                        return self.instantiate(src, mi, all[..])
                     }
                 },
                 None => {},

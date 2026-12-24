@@ -33,6 +33,7 @@ mod finish;
 mod for_loop;
 mod gen;
 mod globals;
+mod impl_sigs;
 mod impls;
 mod index;
 mod infer;

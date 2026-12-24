@@ -34,7 +34,7 @@ import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, owner}
-import self.oc_view.{leave_body}
+import self.oc_give.{leave_body}
 import self.oc_slice.{bounds}
 import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}

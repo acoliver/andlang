@@ -27,7 +27,7 @@ import self.oc_mir.{Op}
 import self.oc_build.{Cx, add, owner, place_access}
 import self.oc_args.{text_slot}
 import self.oc_index.{is_indexed}
-import self.oc_view.{Origin, is_name, fixed, touch, check_depth, note}
+import self.oc_view.{Origin, is_name, fixed, touch, check_depth, note, bind, granted}
 import self.oc_leaf.{tuple_lets}
 
 /// One `str` local's assignments, flow-insensitively: the places they
@@ -311,6 +311,28 @@ pub fn bind_leaf(b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), Strin
         k += 1
     }
     Ok(())
+}
+
+/// Name `u` bound to `e`, its value on one of several paths. Another path
+/// may bind it to a watched place, so where this one watches nothing it
+/// watches the literal slot, and a later touch holds on both.
+pub fn bind_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    const before = cx.ops.len()
+    bind(g, src, b, mut cx, u, e)?
+    if cx.dynamic[u] || !cx.live || granted(cx, u) is Some(_) {
+        return Ok(())
+    }
+    for k in before..cx.ops.len() {
+        const defined = match cx.ops[k] {
+            .Watch(n, _) | .WatchMut(n, _) | .Alias(n, _) => n == u,
+            _ => false,
+        }
+        if defined {
+            return Ok(())
+        }
+    }
+    const t = text_slot(mut cx)
+    add(mut cx, Op.Watch(u, owner(t)))
 }
 
 /// A use of dynamic name `u`: each shadow name is touched.

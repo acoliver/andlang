@@ -23,8 +23,7 @@ import self.og_slice.{view_base}
 
 /// Refuses a call whose arguments are not of the kinds of its resolved
 /// function's parameters: the graph lends by the parameter's mode, so
-/// a `mut` argument lent to a shared parameter (an implementation whose
-/// receiver differs from its trait's) would be checked as shared.
+/// a `mut` argument lent to a shared parameter would be checked as shared.
 pub fn matched(g: Globals, callee: u32, args: [CallArg]) -> Result[(), String] {
     ref ps = g.sigs[callee as usize].params
     if ps.len() != args.len() {
