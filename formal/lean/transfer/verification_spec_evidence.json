@@ -1,0 +1,208 @@
+{
+  "compiler_sha256": "43cafcbc368b30e7d8471bd9706928e515aa4a633ba64b70171d47ed1afab62e",
+  "graphs": {
+    "REFUSAL_IN_CLOSURE": {
+      "compiler_verdict": "true",
+      "foreign_symbol": "abs",
+      "graph_sha256": "3eb8e94db797bd74487eb3ee46d7b29354bbd37e2bcb697d34f4a9bd7ddb379e",
+      "kernel": "pending",
+      "provider_premises": "undischarged",
+      "source_sha256": "8bd142cf4783c758c5b22c8d7ef2b17d3eb51dce6d0e160cba73cf06e0de01f1"
+    },
+    "REFUSAL_NOT_REACHED": {
+      "compiler_verdict": "true",
+      "foreign_symbol": "abs",
+      "graph_sha256": "2933509160740f35d61feeaed3dc74468266ef65f7c09aeb3bfff0ed06a5518b",
+      "kernel": "pending",
+      "provider_premises": "undischarged",
+      "source_sha256": "602a67536f974df3a8b96d8276b0ad62d73b37456d4b1853b4a6ac7e9dfe90c9"
+    },
+    "REFUSAL_REACHED": {
+      "compiler_verdict": "true",
+      "foreign_symbol": "abs",
+      "graph_sha256": "a6e3a50e846a0a104252b15b58c7289cc2b93cc0096ad5425bcfe8f1532666e2",
+      "kernel": "pending",
+      "provider_premises": "undischarged",
+      "source_sha256": "aadf72ff24da9aaff68c3db26d527e08b6d6e9ff1196a88618d95cc91875c644"
+    }
+  },
+  "illustrative_span_bytes": 22,
+  "inputs_sha256": {
+    "docs/spec/full/02-grammar.md": "046e7e244262324ad3e1de305818d324edee42860aaf11fe4d02e3cf3109d0db",
+    "docs/verification.md": "985d01e489eb2195448941bdaff99d083108579b0f3774f49da3ad418830a958",
+    "formal/cases/ownership/check.py": "e54347d13b6fb74423477dec0fe93ddc5b56ef8cf89af083315696f2a5be7095",
+    "stage0/tests/interpreter.rs": "a32d9bbf3cd6e6a1163766443b091a9c2e7fc1e82e2d99aa2f5c31233785c4b2",
+    "stage0/tests/interpreter/models.rs": "0acb6a20fc2a5030b9c660163810d37c4caa3f1011aaff26c47d5105b2f86b8b",
+    "stage0/tests/library_packages.rs": "332eae60052d6e3885a46d02955a1537820ec61983053d3c3b858b1049ff090a",
+    "tests/compile_fail/contract/trait_contracts.and": "d950099ec13cb509e03a8555594d2db3405706dfd0c3a7f0b70c0fb941b6fed8",
+    "tests/run/cfg/cfg_items.and": "ddec1c6dfaebf15272885c17697e13b66636c2904aed229e38ae7b63f459938a",
+    "tests/run/contract/trait_contract_repeated.and": "b708097152135523d7abb8c5e62951a203afb86abe927f91abadadcbca6d88a3",
+    "tests/run/ffi/c_strings.and": "136ce92305fe50436cca546a3f79bd953e9d407e486540ee09db36d001baa269",
+    "tests/run/unsafe/c_fn_pointers.and": "07c2409a24b74c921cc3be360857697e39b4f59a447bf021d7e708db700ffb66",
+    "tests/run/unsafe/link_libm.and": "8cd740e76f87a2daca97ac7b2607fc2ec212cfea005134b269adb9f8c5aa8391",
+    "tests/run/unsafe/pointers.and": "4758f9a1b6e51bb061ef96b26924e7ea9be42a5df3574e19e65fb51744e5a43c",
+    "tests/run/unsafe/repr_c_structs.and": "61d85706937ffa49927428529dd0b83ac377f31bf6d7206ec2e7e291fe390f2c"
+  },
+  "observations": {
+    "REFUSAL_IN_CLOSURE": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `abs`, which has no model (in function 2)\n",
+      "stdout": "made 1\n"
+    },
+    "REFUSAL_IN_CLOSURE_core": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "core entry=0\n  lit 0 int 3 i32\n  lit 1 str \"made \"\n  lit 2 int -1 i32\n  lit 3 str \"after\"\n  lit 4 int 1 i32\n  owner 0 \"u0:refusal_in_closure:main\"\n  owner 1 \"u0:refusal_in_closure:main.closure+2:18/37\"\n  owner 2 \"u0:refusal_in_closure:one\"\n  site 0:0:5 \"u0:refusal_in_closure:main sem.desugar.call +3:20/5\"\n  site 0:0:10 \"u0:refusal_in_closure:main sem.desugar.call +4:15/8\"\n  fn 0 main source=2 params=[] slots=3 values=9 entry=0\n    block 0\n      v0 = const 0 [sem.desugar.literal]\n      store s0, v0 [sem.desugar.let]\n      v1 = addr s0 [sem.desugar.place]\n      v2 = fn_value.f1(v1) [sem.desugar.call]\n      store s2, v2 [sem.desugar.let]\n      v3 = call f2() [sem.desugar.call]\n      v4 = const 1 [sem.desugar.literal]\n      println(v4, v3) [sem.desugar.print]\n      v5 = load s2 [sem.desugar.read]\n      v6 = const 2 [sem.desugar.literal]\n      v7 = call v5(v6) [sem.desugar.call]\n      println(v7) [sem.desugar.print]\n      v8 = const 3 [sem.desugar.literal]\n      println(v8) [sem.desugar.print]\n      ret\n  fn 1 main.closure source=2 params=[s0 s1] env slots=2 values=0 entry=0\n    block 0\n      refuse(\"the foreign function `abs`, which has no model\")\n  fn 2 one source=1 params=[] slots=0 values=1 entry=0\n    block 0\n      v0 = const 4 [sem.desugar.literal]\n      ret v0\n"
+    },
+    "REFUSAL_IN_CLOSURE_modeled": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "made 1\n3\nafter\n"
+    },
+    "REFUSAL_NOT_REACHED": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `abs`, which has no model (in function 1)\n",
+      "stdout": ""
+    },
+    "REFUSAL_NOT_REACHED_modeled": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "3 3\ndone 2\n"
+    },
+    "REFUSAL_NOT_REACHED_unreached_interp": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "done 1\n"
+    },
+    "REFUSAL_NOT_REACHED_unreached_native": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "done 1\n"
+    },
+    "REFUSAL_REACHED": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `abs`, which has no model (in function 2)\n",
+      "stdout": "before 1\n"
+    },
+    "REFUSAL_REACHED_modeled": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "before 1\n3\nafter\n"
+    },
+    "non_root_test": {
+      "status": 1,
+      "stderr": "src/helper.and:4:4: error[E0200]: stage0 runs only the `@test` functions of the entry module\n",
+      "stdout": ""
+    },
+    "parenthesized_pattern": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "match\n"
+    },
+    "tests/run/cfg/cfg_items.and": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `abs`, which has no model (in function 3)\n",
+      "stdout": ""
+    },
+    "tests/run/cfg/cfg_items.and_modeled": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "true unix debug\n1\nunix point 3\n"
+    },
+    "tests/run/cfg/cfg_items.and_native": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "true unix debug\n1\nunix point 3\n"
+    },
+    "tests/run/ffi/c_strings.and": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `strlen`, which has no model (in function 4)\n",
+      "stdout": ""
+    },
+    "tests/run/ffi/c_strings.and_modeled": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `strlen`, which has no model (in function 4)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/c_fn_pointers.and": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `qsort`, which has no model (in function 4)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/c_fn_pointers.and_modeled": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `qsort`, which has no model (in function 4)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/link_libm.and": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `ldexp`, which has no model (in function 3)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/link_libm.and_modeled": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `ldexp`, which has no model (in function 3)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/pointers.and": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `abs`, which has no model (in function 6)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/pointers.and_modeled": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `strlen`, which has no model (in function 6)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/repr_c_structs.and": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `div`, which has no model (in function 4)\n",
+      "stdout": ""
+    },
+    "tests/run/unsafe/repr_c_structs.and_modeled": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting the foreign function `div`, which has no model (in function 4)\n",
+      "stdout": ""
+    },
+    "text_pointer_interp": {
+      "status": 3,
+      "stderr": "not yet ported: interpreting a pointer to the bytes of text (in function 0)\n",
+      "stdout": ""
+    },
+    "text_pointer_native": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "false false false 104 104\n"
+    },
+    "trait_contract_repeated_interp": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "6\n"
+    },
+    "trait_contract_repeated_run": {
+      "status": 0,
+      "stderr": "",
+      "stdout": "6\n"
+    },
+    "trait_contracts_rejected": {
+      "status": 1,
+      "stderr": "/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/contract/trait_contracts.and:21:9: error[E1104]: `area` adds a precondition that the trait method does not have: an impl may weaken `requires`, not strengthen it\n/workspace/scratch/7e70b59d8202/sync/tests/compile_fail/contract/trait_contracts.and:37:8: error[E0200]: stage0 needs an impl of a method with contracts to use the trait's parameter names\n",
+      "stdout": ""
+    },
+    "unparenthesized_pattern": {
+      "status": 1,
+      "stderr": "<tmp>/pattern_condition_bad.and:4:18: error[E0203]: expected the end of the statement, found `:`\n",
+      "stdout": ""
+    }
+  },
+  "ownership_policy": {
+    "named_accepted_baseline": "PENDING",
+    "named_accepted_strict": "FAIL",
+    "named_correct_rejection": "CLOSED",
+    "unnamed_accepted_baseline": "FAIL",
+    "wrong_code": "FAIL",
+    "wrong_exit": "FAIL",
+    "wrong_line": "FAIL",
+    "wrong_path": "FAIL"
+  }
+}

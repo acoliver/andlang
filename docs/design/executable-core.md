@@ -2,12 +2,13 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 561 of the 567 applicable run fixtures** give the
+in slices. **Progress: 579 of the 585 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled by default;
 6 are refused and none differs. One more matches under the explicit
-`libc.abs.i32` premise. `stage0/tests/interpreter.rs` and its `models`
-module pin the default and conditional counts separately. The count includes the six `andlang test`
-fixtures, compared with `test --interp`. Implemented so far:
+`libc.abs.i32` premise. `stage0/tests/interpreter.rs` names the refused
+fixtures, and its `models` module checks the premise. The count includes
+the six `andlang test` fixtures, compared with `test --interp`.
+Implemented so far:
 functions of the program over integers, floats (each `f32` operation
 rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
 `char`, `str`, `String`, and tuples, arrays, views and structs of them
@@ -170,7 +171,7 @@ function the compiled program calls, with the same stream buffers, and
 output written through it and through `print` stays in order. What
 crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
-the program's memory before the call and written back after it. All 24
+the program's memory before the call and written back after it. All 26
 runtime functions are bound. For `and_rt_arena_generation` each guest
 starts with a fresh counter at zero. Issue the next positive u64 or
 return zero permanently on exhaustion, as the native runtime does.

@@ -120,10 +120,12 @@ accept adds one to each of these:
 |---|---|
 | `stage0/tests/self_host.rs` | `whole_dumps_match(IR, n)`, `whole_dumps_match(FLOW, n)`, `whole_dumps_match(EMIT_C, n)` |
 | `stage0/tests/self_host.rs` | `(same, not_ported)` "programs accepted", and `passed` "run fixtures" |
-| `stage0/tests/interpreter.rs` | `same + pending` "applicable run fixtures" |
+| `stage0/tests/interpreter.rs` | `same + pending.len() + slow.len()` "applicable run fixtures" |
 | `stage0/tests/self_host.rs` | `results.len()` "fixtures that use `andlang test`", for a fixture with `// command: test` |
 
-and to `same` in `interpreter.rs` only if the interpreter runs it (below).
+If the interpreter refuses the new fixture because it calls a C function
+without a model, also name it in `UNMODELED` in `interpreter.rs`. Any
+other refusal there fails.
 A fixture under `tests/run/contract` or `tests/run/box` that the
 interpreter runs also changes the `builds_match` totals there. For other
 kinds of fixture, run the tests: a failed assertion prints the number it
@@ -141,8 +143,8 @@ After a rebase, take the other side's numbers and add your own again.
 `andlang interp` (self-hosted compiler only) runs a program without
 compiling it, and `stage0/tests/interpreter.rs` requires the same
 output, exit status and panic text as the compiled program, byte for
-byte. It does not cover the whole language yet (the count in that test
-says how far it has got): a program it cannot run is refused before
+byte. It does not cover the whole language yet (that test prints each
+fixture it refuses): a program it cannot run is refused before
 anything executes, with exit status 3 and `not yet ported: interpreting
 ...`. Report that limitation as pending under the rule above. A difference
 in execution results is a failure.

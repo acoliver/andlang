@@ -376,11 +376,11 @@ The refuted precondition has this row in the JSON report:
 
 ```json
 {
-  "id":"I/shop:lib:receipt/call-permitted/sem.desugar.call@+3%3A5%2F23.requires.1",
+  "id":"I/shop:lib:receipt/call-permitted/sem.desugar.call@+3%3A5%2F22.requires.1",
   "judgment":"I", "function":"shop:lib:receipt",
   "kind":"call-permitted",
-  "identity":"sem.desugar.call@+3%3A5%2F23.requires.1",
-  "span":{"file":"shop/src/lib.and","line":6,"column":5,"bytes":23},
+  "identity":"sem.desugar.call@+3%3A5%2F22.requires.1",
+  "span":{"file":"shop/src/lib.and","line":6,"column":5,"bytes":22},
   "status":"refuted", "reason":"precondition is false",
   "path":["shop:lib:receipt","pay:lib:charged"],
   "premises":[], "evidence":[{"run":"interp:1"}],

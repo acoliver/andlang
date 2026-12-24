@@ -6,6 +6,78 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Verification specification and non-regression gates (2026-12-24)
+
+Upstream `aecd5a104b50e7de6fa2bf25705c49de8778e647` from
+`962e60f2de906ba0fadb176be4003af67ba5e5f6` (nine commits, 16 paths;
+upstream PRs #276 and #277). This is a specifications, documentation and
+test-harness delta, not a compiler implementation or Rocq/Lean theorem
+source delta. All 16 upstream paths are retained unchanged. Do not turn
+known pending features into successful proofs or require them to remain
+broken: only the named baseline ownership gaps and named foreign-model
+refusals are tolerated; wrong diagnostics, unexpected refusals, output
+differences and timeouts still fail the upstream gates.
+
+Fresh bootstrap fixed point: stage2 and stage3 C SHA-256
+`b7d28528321dddad3f186edd8179f1a1b88dc8aead77403a073cc4f3cb8d12d0`
+(byte-identical to the previous upstream), stage3 executable SHA-256
+`43cafcbc368b30e7d8471bd9706928e515aa4a633ba64b70171d47ed1afab62e`.
+Self-check, pinned input hashes, four port tests, document link check
+and the inventory (470 sources, 92 audit files) succeed. Strict ownership
+harness has 22/22 legal/illegal pairs correct, zero pending or failures,
+both with interpreted and native legal-neighbor execution. Eight
+isolated policy controls test named baseline acceptance, strict/unnamed
+rejection, correctly closed gaps and erroneous rejection locations,
+codes, paths and statuses. These are harness controls, not proofs.
+
+[Focused replay runner](lean/transfer/verification_spec_delta.py) and
+[exact observations](lean/transfer/verification_spec_evidence.json):
+all three new foreign-abs refusal sources retain exact output prefixes,
+status 3 and function-number diagnostics; the uncalled case executes
+normally in both backends, and the closure has the expected Core
+refusal stub. All three execute correctly with the explicit abs model
+and no usable C compiler. All six named default refusals name an
+unmodeled function; explicit abs makes the cfg fixture agree with
+native execution, and the other five still name missing models.
+Text-pointer native output agrees with the specification; Core
+interpreter still refuses before producing output. Non-root
+`@test` still emits the specified E0200. The parenthesized structure
+pattern runs; the unparenthesized pattern rejects. The repeated
+trait-contract fixture prints 6 in both backends; the strengthening
+fixture rejects at E1104 21:9 and E0200 37:8. The illustrative report
+span is 22 UTF-8 bytes; this is a documentation check, not a
+`verify` implementation.
+
+**New generated graph evidence, pending kernel:** the three changed
+foreign-refusal fixture sources produce new exact `oc` graph exports
+with compiler verdict true, each explicitly conditional on `abs`.
+Their source/export SHA-256s and statuses are recorded separately.
+The runner's `--replay` mode requires exact Rocq and Lean kernel
+replay, using the existing caller-graph replay path; this run could
+not perform it (both tools unavailable). No provider proof or solver
+proof credit. These are real interpreter observations under an
+explicit model, not solver witnesses. Re-run only this delta with
+`python3 -B formal/lean/transfer/verification_spec_delta.py /absolute/andlang3 --replay`
+on the pinned provers. The earlier guard-scope replay backlog is
+unchanged. Cargo is unavailable: Rust-only module static, alias,
+derive and test-policy tests and the full 585-fixture comparison
+remain unrun locally. The upstream release gates remain intact.
+
+**New specification obligations, not implemented/discharged:** prove
+the revised trait contract inclusion and inherited check semantics;
+derive report owner/site IDs from resolved instances, use the exact
+row-type spatial spans and application (not step) identity for
+argument checks, distinguish a two-result determination weakness
+from refutation, and enforce policy-selected determination at
+`--strict --contracts` or require total where policy demands it.
+Tactic changes moving observable panic positions must invalidate the
+affected executable object. Four simulated runtime bindings
+(`and_rt_arg_count`, `and_rt_arg`, `and_rt_arena_generation`,
+`and_rt_cstr_len`) require separate agreement premises from the
+actual host runtime; 26 interpreter bindings are not 26 provider
+proofs. This clarifies future verification obligations, not proof
+parity or an implemented user-program verifier.
+
 ### Match-guard move scope and failed-guard destruction (2026-12-24)
 
 Upstream `962e60f2de906ba0fadb176be4003af67ba5e5f6` from
