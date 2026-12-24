@@ -74,7 +74,10 @@ struct Candidate {
 
 /// The candidate for the program `o` names, or the exit status after
 /// saying why there is none: 1 for the checker's errors, 3 for a refusal.
-fn candidate(o: Options) -> Result[Candidate, i32] {
+/// Boxed for the seed compiler (bootstrap/andlang.c): its exhaustiveness
+/// check of a `match` on the result goes through every field of a struct
+/// held by value, and overflows the stack on those of `Globals`.
+fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     var src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
@@ -90,7 +93,7 @@ fn candidate(o: Options) -> Result[Candidate, i32] {
     match take made {
         Ok(lowered) => {
             const names = frame_names(g, src, bodies)
-            Ok(Candidate { src: take src, g: take g, lowered: take lowered, names, premises: take premises, sites: take sites })
+            Ok(Box.new(Candidate { src: take src, g: take g, lowered: take lowered, names, premises: take premises, sites: take sites }))
         },
         Err(why) => {
             println("GATE3\trefused\t{why}")
@@ -143,10 +146,11 @@ fn shown_site(c: Candidate, pc: usize) -> String {
 /// come before it. Status 0 accepts, 1 rejects, 3 leaves it undecided. A
 /// program the checker rejects first has status 1 and no verdict.
 pub fn oc_check_command(o: Options) -> i32 {
-    const c = match candidate(o) {
+    const made = match candidate(o) {
         Ok(c) => c,
         Err(status) => return status,
     }
+    ref c = made.get()
     ref p = c.lowered.program
     const req = request(c)
     const (ev, built) = evidence_each(p, req, BUDGET)
@@ -312,10 +316,11 @@ fn budget_controls(p: Program, req: Request, ev: Evidence, mut t: Tally) {
 /// Runs `andlang oc-controls FILE`: status 0 if the program is accepted
 /// and no control is, 1 if a control is accepted, 3 if the program is not.
 pub fn oc_controls_command(o: Options) -> i32 {
-    const c = match candidate(o) {
+    const made = match candidate(o) {
         Ok(c) => c,
         Err(status) => return status,
     }
+    ref c = made.get()
     ref p = c.lowered.program
     const req = request(c)
     const (ev, built) = evidence_each(p, req, BUDGET)
