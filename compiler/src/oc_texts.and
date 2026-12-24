@@ -1,0 +1,218 @@
+// `var` arrays of text in the ownership MIR. Such an array has no slot:
+// it is a set of names (oc_view), one for each element its declaration
+// sets to a view and one for each store in the text. Every name watches
+// static text (the slot `Cx.lit`) from the declaration, and a store binds
+// its own name again to what it stores. A read of any element touches
+// every name, since the index is not known, so a stored view lasts to the
+// array's last use even if a later store replaces it. That is stricter
+// than the program needs.
+//
+// A store that runs again would forget what it stored before, so one in a
+// loop the array outlives is refused, as is one in a `defer` or closure.
+
+import self.ir.{Expr, Place, Root, Proj}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_facts.{clone_access}
+import self.core_place.{place_in}
+import self.og_graph.{Access, Tree}
+import self.oc_mir.{Op, Dest, Rv, Value}
+import self.oc_build.{Cx, add, owner, deliver}
+import self.oc_args.{text_slot, static_text}
+import self.oc_flow.{control, is_control}
+import self.oc_index.{index}
+import self.oc_view.{Origin, is_name, names, untrimmed, of_place, check_depth}
+import self.oc_slice.{slice_inert}
+
+/// A `var` text array: its local, how many loops enclose its declaration,
+/// and for each view put in it the value's expression and its name.
+pub struct TextVar {
+    pub local: u32
+    pub loops: usize
+    pub sites: List[(usize, usize)]
+}
+
+/// `var w = ["", s.as_str()]`.
+pub fn declare_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
+    if cx.bodies > 0 {
+        return Err("oc: a `var` text array in a `defer` or closure (not yet)".to_string())
+    }
+    const e = match init {
+        Some(e) => e,
+        None => return Err("oc: a text array without a value".to_string()),
+    }
+    var views = List[Id[Expr]].new()
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Array(es) => {
+            for y in es {
+                if !static_text(b, y) {
+                    views.push(y)
+                }
+            }
+        },
+        .Repeat(y, _) if static_text(b, y) => {},
+        _ => return Err("oc: a text array of other than its elements (not yet)".to_string()),
+    }
+    var sites = List[(usize, usize)].new()
+    for y in views {
+        sites.push((y.index() as! usize, cx.names))
+        cx.names += 1
+    }
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            if st is .Assign(p, y) && p.root is .Local(w) && w == u {
+                sites.push((y.index() as! usize, cx.names))
+                cx.names += 1
+            }
+        }
+    }
+    const t = text_slot(mut cx)
+    for s in sites {
+        add(mut cx, Op.Watch(s.1, owner(t)))?
+    }
+    const first = if sites.is_empty() { 0 } else { sites[0].1 }
+    cx.arrays.push(TextVar { local: u, loops: cx.loops.len(), sites })
+    // A later element may change what an earlier one views.
+    for k in 0..views.len() {
+        deliver(g, src, b, mut cx, views[k], Dest.Name(first + k))?
+    }
+    for k in 0..views.len() {
+        add(mut cx, Op.Touch(first + k))?
+    }
+    Ok(())
+}
+
+/// Where in `cx.arrays` local `u` is, if it is a `var` text array.
+pub fn text_var(cx: Cx, u: u32) -> usize? {
+    for k in 0..cx.arrays.len() {
+        if cx.arrays[k].local == u {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// The array and index of `p`, if it is an element of a `var` text array.
+pub fn text_place(cx: Cx, p: Place) -> (usize, Id[Expr])? {
+    if p.path.len() == 1 && p.root is .Local(u) && p.path[0] is .Index(x, _) {
+        const k = text_var(cx, u)?
+        return Some((k, x))
+    }
+    None
+}
+
+/// `w[x] = e`: the value first, then the index, which may not change what
+/// the value views ([expr.order]).
+pub fn store_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id[Expr], e: Id[Expr]) -> Result[(), String] {
+    if cx.bodies > 0 || cx.loops.len() != cx.arrays[k].loops {
+        return Err("oc: a text array element stored in a loop the array outlives, a `defer` or a closure (not yet)".to_string())
+    }
+    var name: usize? = None
+    for s in cx.arrays[k].sites {
+        if s.0 == e.index() as! usize {
+            name = Some(s.1)
+        }
+    }
+    const n = match name {
+        Some(n) => n,
+        None => return Err("oc: a text array store its declaration did not name".to_string()),
+    }
+    deliver(g, src, b, mut cx, e, Dest.Name(n))?
+    index(g, src, b, mut cx, x)?
+    add(mut cx, Op.Touch(n))
+}
+
+/// Binds array name `n` to view `e`, one of the values a store may give.
+pub fn bind_element(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if is_control(x.kind) {
+        return control(g, src, b, mut cx, e, Dest.Name(n))
+    }
+    const y = untrimmed(b, e)
+    if y.index() != e.index() {
+        return bind_element(g, src, b, mut cx, n, y)
+    }
+    if static_text(b, e) {
+        const t = text_slot(mut cx)
+        return add(mut cx, Op.Watch(n, owner(t)))
+    }
+    if names(b, e) is Some(w) {
+        return bind_copy(b, mut cx, n, w)
+    }
+    match x.kind {
+        .Slice(base, _, _, _) if slice_inert(b, e) => bind_element(g, src, b, mut cx, n, base),
+        .Intrinsic(name, args) if name == "StringAsStr" && args.len() == 1 && args[0] is .Borrow(_) => {
+            if args[0] is .Borrow(z) {
+                const o = of_place(g, src, b, mut cx, z)?
+                return watch_origin(mut cx, n, o)
+            }
+            Ok(())
+        },
+        _ => Err("oc: a text array element from this kind of expression (not yet)".to_string()),
+    }
+}
+
+/// Array name `n` as a copy of name `w`: it keeps what `w` views, from
+/// when `w` was bound.
+fn bind_copy(b: Body, mut cx: Cx, n: usize, w: u32) -> Result[(), String] {
+    const u = w as usize
+    if !is_name(b, w) || cx.dynamic[u] || cx.origins[u].len() != 1 {
+        return Err("oc: a text array element copied from a name of this kind (not yet)".to_string())
+    }
+    if cx.origins[u][0] is .Place(a) {
+        outlived(cx, n, a)?
+        return add(mut cx, Op.Alias(n, u))
+    }
+    if cx.origins[u][0] is .Text {
+        const t = text_slot(mut cx)
+        return add(mut cx, Op.Watch(n, owner(t)))
+    }
+    Err("oc: a text array element copied from a name of this kind (not yet)".to_string())
+}
+
+fn watch_origin(mut cx: Cx, n: usize, o: Origin) -> Result[(), String] {
+    if o is .Place(a) {
+        outlived(cx, n, a)?
+        return add(mut cx, Op.Watch(n, clone_access(a)))
+    }
+    Err("oc: a text array element viewing a parameter (not yet)".to_string())
+}
+
+/// What name `n` views must not end before the array it is in (E0614).
+fn outlived(cx: Cx, n: usize, a: Access) -> Result[(), String] {
+    for v in cx.arrays {
+        for s in v.sites {
+            if s.1 == n {
+                return check_depth(cx, v.local as usize, a)
+            }
+        }
+    }
+    Err("oc: a text array name without its array".to_string())
+}
+
+/// The array and index `e` reads, if it is an element of a `var` text array.
+pub fn text_element(b: Body, cx: Cx, e: Id[Expr]) -> (usize, Id[Expr])? {
+    const p = place_in(b, e)?
+    text_place(cx, p)
+}
+
+/// Reads element `x` of array `k`: the index runs, then every name is
+/// touched. The names are returned, for a reader that keeps the text.
+pub fn read_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id[Expr]) -> Result[List[usize], String] {
+    index(g, src, b, mut cx, x)?
+    var out = List[usize].new()
+    for s in cx.arrays[k].sites {
+        out.push(s.1)
+    }
+    for n in out {
+        add(mut cx, Op.Touch(n))?
+    }
+    Ok(out)
+}
+
+/// `w[x].len()`: the text is read now, and the length is a fresh integer.
+pub fn text_len(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id[Expr]) -> Result[Rv, String] {
+    const _ = read_text(g, src, b, mut cx, k, x)?
+    Ok(Rv.Use(Value.Lit(Tree.Int(0))))
+}

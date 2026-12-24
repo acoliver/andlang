@@ -792,7 +792,7 @@ fn reborrowed(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Exp
 
 /// The origin of `p.as_str()` or `p[lo..hi]`: an owned place, or a part
 /// of a parameter borrowed shared.
-fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
+pub fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
     const p = match place_in(b, y) {
         Some(p) => p,
         None => return Err("oc: a view of a computed `String` (not yet)".to_string()),

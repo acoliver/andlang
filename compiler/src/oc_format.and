@@ -20,6 +20,7 @@ import self.core_place.{place_in}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
 import self.oc_args.{Pend, hold, lent, evaluated, pure}
+import self.oc_texts.{text_element, read_text}
 import self.oc_view.{names, touch}
 
 /// End only this format's holds. It may itself be an operand of another
@@ -166,6 +167,15 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
             }
         } else {
             touched.push(u as usize)
+        }
+        return Ok(())
+    }
+    if text_element(b, cx, e) is Some((k, i)) {
+        for prior in read_text(g, src, b, mut cx, k, i)? {
+            const snapshot = cx.names
+            cx.names += 1
+            add(mut cx, Op.Alias(snapshot, prior))?
+            touched.push(snapshot)
         }
         return Ok(())
     }

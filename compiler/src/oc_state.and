@@ -47,6 +47,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.dynamic = List.new()
     cx.lit = None
     cx.shadows = List.new()
+    cx.arrays = List.new()
     cx.stills = List.new()
     cx.reached = List.new()
     cx.derefs = List.new()

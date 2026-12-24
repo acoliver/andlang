@@ -14,6 +14,7 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Mode}
 import self.og_types.{shape, project}
 import self.og_facts.{clone_ty, clone_access}
+import self.oc_texts.{text_place, store_text}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
 import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add, release_to}
 import self.oc_args.{hold, evaluated}
@@ -243,6 +244,9 @@ pub fn element_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, sha
 /// temporary, then the indices, then the list is read (it must hold a
 /// value) and the value stored into it, consumed.
 pub fn element_assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if text_place(cx, p) is Some((k, x)) {
+        return store_text(g, src, b, mut cx, k, x, e)
+    }
     const s = shape(g, src, b.exprs.get(e).ty)?
     const v = temp(mut cx, clone_ty(s))
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?

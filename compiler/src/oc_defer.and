@@ -8,9 +8,10 @@
 // whatever a block may, and the graph sees it where it runs.
 //
 // A block with defers puts its value in a temporary, which the defers
-// run after and the destination takes last; a view value has no
-// temporary, so such a block, or a `return` of a view past a defer, is
-// refused.
+// run after and the destination takes last. A view value has no
+// temporary: its name is bound before the defers and used after them, so
+// a defer that ends the view is an error. A `return` of a view past a
+// defer is refused.
 //
 // The source checks more than these runs, so where it does the MIR
 // refuses: a `break` or `continue` past a defer (the source joins the
