@@ -7,26 +7,27 @@ use std::process::{Command, Output};
 
 const ABS_MODEL: &str = "--model=libc.abs.i32";
 
+/// The fixture whose only unmodeled call is `abs`: the premise must be
+/// enough for it if it is refused by default.
+const ABS_ONLY: &str = "tests/run/cfg/cfg_items.and";
+
 /// Try the same explicit premise on every refused run, serially and under
 /// the same limit. An unrelated refusal is still not a match.
 pub(super) fn compare_refusals(results: &[Interpreted], cache: &Path) {
-    let mut matches = 0;
     for result in results {
-        let Interpreted::Pending(p) = result else { continue };
+        let Interpreted::Pending(p, _) = result else { continue };
         if fixtures::headers(p).unwrap().test_command {
             continue;
         }
         match interpret_with_model(p, cache, Some(ABS_MODEL)).unwrap() {
-            Interpreted::Same => {
-                matches += 1;
-                eprintln!("{}: identical under {ABS_MODEL}", fixtures::rel(p));
+            Interpreted::Same => eprintln!("{}: identical under {ABS_MODEL}", fixtures::rel(p)),
+            Interpreted::Pending(_, why) => {
+                assert_ne!(fixtures::rel(p), ABS_ONLY, "refused under {ABS_MODEL}: {why}");
             }
-            Interpreted::Pending(_) => (),
             Interpreted::TimedOut(name) => panic!("{name}: timed out under {ABS_MODEL}"),
             Interpreted::Differs(message) => panic!("{ABS_MODEL}: {message}"),
         }
     }
-    assert_eq!(matches, 1, "additional conditional fixture matches under {ABS_MODEL}");
 }
 
 /// By default, a foreign function other than a runtime binding

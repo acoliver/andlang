@@ -563,18 +563,26 @@ fn an_import_cannot_supply_the_entry_function() {
     assert!(result.render_diagnostics(Format::Short).contains("src/main.and:1:1: error[E0001]"));
 }
 
+/// A static in a module, and its import, are legal ([items.static]). Until
+/// stage0 takes them it must refuse both by name, at their places, and
+/// nothing else. The refusal is reported as pending (#247).
 #[test]
-fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
+fn a_static_in_a_module_is_imported_or_refused_at_the_selection() {
     let fixture = Fixture::new();
     fixture.write("src/main.and", "import self.math.{LIMIT, helper}\nfn main() {}\n");
-    // Statics cannot yet be declared outside the entry module or imported.
     fixture.write(
         "src/math.and",
         "pub struct Token { value: i64 }\npkg fn helper() {}\npkg static LIMIT: i64 = 3\n",
     );
     let result = fixture.compile(CompileMode::EmitC);
-    assert!(result.program.is_none() && result.output.is_none());
     let short = result.render_diagnostics(Format::Short);
+    if !result.diags.has_errors() {
+        assert!(result.program.is_some() && result.output.is_some(), "{short}");
+        return;
+    }
+    eprintln!("pending #247 module static: required: accepted; actual: {}", short.trim_end());
+    assert!(result.program.is_none() && result.output.is_none());
+    assert_eq!(short.matches("error[").count(), 2, "{short}");
     assert!(short.contains("src/main.and:1:19: error[E0200]"), "{short}");
     assert!(!short.contains("src/main.and:1:26: error"), "{short}");
     assert!(!short.contains("src/math.and:1:1: error"), "{short}");
