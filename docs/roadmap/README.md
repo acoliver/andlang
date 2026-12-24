@@ -25,7 +25,7 @@ prove a particular property of programs that use it.
 | v0.7 | Python, JS and WebAssembly integration | Stabilize `andlang verify` for the supported subset. Check contract adequacy and independent requirements. |
 | v0.8 | Stable ABI, Rust integration and async runtime | Check composition across packages and explicit foreign assumptions. Exercise protocols. |
 | Before 0.9 | Standard library ownership | Validate ownership evidence for every `std` body, including those temporarily trusted in v0.2 |
-| 0.9 | First public release under D016 | Prove the contracts of the library modules used by the reference programs. Publish coverage and replay the combined proof for a reference program. |
+| 0.9 | Usable for real projects: documentation site, stable diagnostics and registered names | Prove the contracts of the library modules used by the reference programs. Publish coverage and replay the combined proof for a reference program. |
 | Before 1.0 | Entire standard library and compiler phases | Replay machine-checked proofs for all of `std`. Prove or validate each compiler phase against Core. |
 | 1.0 | Language freeze after feedback | Require the composed source-to-LLVM proof for accepted artifacts in the approved profile |
 
@@ -51,7 +51,7 @@ CompCert plan.
 | [`v0.1-mvp.md`](v0.1-mvp.md) | The self-hosting milestone and its acceptance criteria |
 | [`v0.2-plan.md`](v0.2-plan.md) | The v0.2 plan (approved): decisions before the ownership checker, release gates, order |
 | [`formal-plan.md`](formal-plan.md) | The formal plan (D028): three judgments, evidence rules, protected intent, and the coverage matrix for #11 from v0.2 to 1.0 |
-| [`post-0.1.md`](post-0.1.md) | Milestones to the first public release (0.9) and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
+| [`post-0.1.md`](post-0.1.md) | Milestones to 0.9 and 1.0: performance parity, shared libraries, SIMD, GPU, interop |
 | [Build conformance and results](https://github.com/acoliver/andlang-build/blob/main/docs/results/README.md) | andlang-build's checked index of measured workloads and pass/fail suites, with a status per platform and workload, and its [Cargo-equivalence table](https://github.com/acoliver/andlang-build/blob/main/docs/design/cargo-matrix.md); release rows stay "not run" until pinned reference runs (#24) |
 | [Sparquic 0.9 proposal](sparquic-target.md) | C-free application proof target and twelve component decisions for review (#143) |
 
@@ -70,6 +70,9 @@ Only promote features with conformance and evidence for their claimed
 scope. Keep the approved v0.2 gates and D023 assurance boundary intact.
 
 ## Rules for every milestone
+
+Each milestone is published as a 0.x release, and `main` is published nightly
+([D032](../design/decisions.md#d032-nightly-releases-and-a-release-for-every-0x-version)).
 
 1. A milestone is done only when its exit criteria pass in CI on macOS
    (arm64) and Linux (x86_64).

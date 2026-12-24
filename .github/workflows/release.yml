@@ -1,0 +1,27 @@
+name: Release
+# Builds, tests and verifies the toolchain archives with andlang-build's
+# reusable workflow. Nothing here can write to the repository: publish.yml
+# publishes what a successful run verified. The commit is written twice
+# because `uses` takes no expressions. Change both together, and the ref
+# in publish.yml.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/publish.yml
+      - compiler/andlang.toml
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * *'
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  toolchain:
+    uses: acoliver/andlang-build/.github/workflows/release.yml@a559df144fbf05b47ca4c23f4d40ae132ac3e7d1
+    with:
+      tools_commit: a559df144fbf05b47ca4c23f4d40ae132ac3e7d1

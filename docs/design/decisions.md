@@ -184,7 +184,9 @@ moves tier 1 from v0.4 to v0.3, with C-backed objects. Tier 2 stays at v0.8.
 - **Later:** Objective-C header import (`import objc "Metal/Metal.h"`) after
   0.9.
 
-## D016. First public release is 0.9
+<a id="d016-first-public-release-is-09"></a>
+
+## D016. First public release is 0.9 (release date superseded by D032)
 
 - **Decision:** the first public release is **0.9**, not 1.0, to signal that
   the language is usable but not mature. Domains and package names are
@@ -644,6 +646,7 @@ CompCert backend nor the command below is a release requirement.
   - Evidence: proved only by Rocq replay; refuted or weak only by a
     witness that `andlang interp` (or the Rocq model, for proof-only
     clauses) has run. An unreplayed solver answer is a candidate.
+    The amendment for #267 below adds three cases.
   - Outcomes, clause and site identities, and duties are part of the
     executable core. A duty is a must-settle value the ownership checker
     enforces on every exit.
@@ -660,6 +663,33 @@ CompCert backend nor the command below is a release requirement.
   one misunderstanding, and they will agree. Evidence is worth having
   when the question was fixed before the answer, when a pass says what
   it covered, and when nothing is believed because a tool said so.
+- **Amendment for application verification**
+  ([#267](https://github.com/acoliver/andlang/issues/267)), approved by the
+  compiler lead on 2026-12-23
+  ([review](https://github.com/acoliver/andlang/pull/269#issuecomment-7987483192))
+  and effective when [#269](https://github.com/acoliver/andlang/pull/269)
+  merges. Two different permitted results show that a contract is
+  ambiguous. They cannot show that its only permitted result is wrong, or
+  that it permits none. Three kinds of evidence are added, each for one
+  judgment:
+  - A requirement's law for one postcondition is weak when one permitted
+    result at a required, admitted entry satisfies the requirement's
+    earlier postconditions and falsifies that one.
+  - A clause in a public contract or requirement is refuted as undefined
+    by a replayed trap at the point where it is evaluated. A precondition
+    runs at entry, after the earlier preconditions held. An `old` operand
+    is captured at entry, and no postcondition guards it. The rest of a
+    postcondition runs on a possible result, even one that no body
+    returned, after the earlier postconditions held. A requirement's
+    postcondition runs only on results the public contract permits.
+  - The feasibility of a public contract is refuted by an admitted entry
+    that has been run and a Rocq proof that every possible result there
+    makes some postcondition false. This judges the postconditions
+    together, not any one of them. An undefined clause does not count as
+    false.
+
+  None of these says that a body is wrong. The Gate 4 pilot (D030) keeps
+  its rules.
 
 ## D029. Smaller decisions of 2026-12-08
 
@@ -760,3 +790,29 @@ on an issue or in the interpreter's design note.
 - **Scope.** The library requirement applies even outside the initial
   D023 compilation profile. Keep external platform assumptions explicit.
   An unproved library body cannot be classified as an external assumption.
+
+## D032. Nightly releases, and a release for every 0.x version
+
+- **Decision (Andrew, 2026-12-23).** Publish nightly builds of `main`, and
+  publish each 0.x milestone as its own 0.x release. This supersedes the
+  clause of D016 that made 0.9 the first public release. The 0.9 targets,
+  the registration of names before 0.9 and the 1.0 freeze stay as they are.
+- **Nightlies.** A scheduled run builds one `main` commit on macOS arm64,
+  Linux x86-64 and Windows x64, tests the unpacked archives and publishes
+  them as a prerelease. If a platform fails or gets no runner, nothing is
+  published and the last good nightly stays linked.
+- **Versions.** The tag `v0.N.0` publishes 0.N. It must match the version
+  in `compiler/andlang.toml` and is pushed once the milestone's exit
+  criteria pass. Fixes to it are `v0.N.1` and so on. The release notes list
+  the premises that are still assumed, from the
+  [trust table](../roadmap/formal-plan.md#trust-is-temporary). Releases
+  before 0.9 are marked as prereleases on GitHub.
+- **0.1.** `v0.1.0` is tagged on a `main` commit that contains the release
+  workflow, while the manifest still says 0.1.0. The commit measured for
+  the [v0.1 results](../evals/results/v0.1.md) has neither that workflow
+  nor the Windows seed, so it cannot be released itself.
+- **What a 0.x release promises.** It passed its milestone's criteria. The
+  language and library can still change in any 0.x release.
+- **How.** `.github/workflows/release.yml` calls andlang-build's release
+  workflow at a pinned commit, and `publish.yml` publishes what that run
+  verified ([#121](https://github.com/acoliver/andlang/issues/121)).

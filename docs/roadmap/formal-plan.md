@@ -108,6 +108,22 @@ not. The formal modules in the adopted designs are such modules
   If a clause is proof-only, the witness is evaluated in the Rocq
   model. A solver's `sat` that has not been replayed is a
   **candidate**, never a defect.
+- **Added for application verification** by the #267 amendment to
+  [D028](../design/decisions.md#d028-checked-intent-adequacy-protocols-and-protected-claims-11).
+  A requirement's law for one postcondition is **weak** when one permitted
+  result, at an entry that the requirement covers and the contract admits,
+  satisfies the requirement's earlier postconditions and falsifies that one. A
+  clause is **refuted** as undefined by a replayed trap where it is evaluated.
+  A precondition runs at entry after the earlier ones held. An `old` operand
+  is captured at entry, and no postcondition guards it. The rest of a
+  postcondition runs after the earlier postconditions held: a public one on
+  any possible result at an admitted entry, a requirement's only on results
+  the public contract permits at an entry it covers. A contract's feasibility
+  is **refuted** by an admitted entry that has been run and a Rocq proof that
+  every possible result there makes some postcondition false. That judges the
+  postconditions together, not any one of them. An undefined clause does not
+  count as false. These judge the contract, never the body.
+  [§19.10](../spec/full/19-contracts.md#negative-evidence) has the full rules.
 
 This is why the interpreter is on the formal critical path and not only
 gate (b)2 of v0.2: it is the checker of counterexamples. It is also why
@@ -208,10 +224,12 @@ requirement forbids) · `vacuous` · `uncovered` · `conditional` (names
 its premises) · `candidate` · `unknown` (budget exhausted or theory
 missing) · `unsupported` · `tool-error` · `not-requested`.
 
-Strict mode fails on anything but `proved`, and `conditional` where
-policy admits the named premises. A timeout is `unknown`, never a
-defect and never a pass. The lexer pilot fixes its machine-readable
-spelling in the [report format](../../formal/pilot/Report.md).
+Strict mode fails on anything but `proved`, and `conditional` where policy
+admits the named premises. A proof search or check that times out is
+`unknown`. A proposed witness that a timeout left unchecked stays a
+`candidate`. Neither is a defect or a pass. The lexer pilot fixes its
+machine-readable spelling in the [report
+format](../../formal/pilot/Report.md).
 
 ### 2.8 Mutants are for our tests, not for users' proofs
 
