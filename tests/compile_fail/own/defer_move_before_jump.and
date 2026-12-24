@@ -1,0 +1,16 @@
+// spec: own.move, stmt.defer
+// since: v0.09
+// expect-error: E0505 at 15:15
+// no-other-diagnostics
+// A `break` runs the deferred blocks it leaves, so what they move is
+// moved after the loop ([stmt.defer]).
+fn eat(take s: String) {}
+
+fn main() {
+    var s = "a".to_string()
+    loop {
+        defer { eat(take s) }
+        break
+    }
+    println("{s}")
+}

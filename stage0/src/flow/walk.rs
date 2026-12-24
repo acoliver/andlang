@@ -34,16 +34,18 @@ impl Analyzer<'_> {
     }
 
     /// Checks the deferred blocks registered since `from` against the state
-    /// at an early exit (`return`, `break`, `continue`).
-    pub(super) fn run_defers(&mut self, from: usize, s: &State) {
+    /// at an early exit (`return`, `break`, `continue`), and returns the
+    /// state they leave, which is the one the jump's target sees.
+    pub(super) fn run_defers(&mut self, from: usize, s: &State) -> State {
         if s.is_none() {
-            return;
+            return None;
         }
         let mut st = s.clone();
         for i in (from..self.defers.len()).rev() {
             let mut d = self.defers[i].clone();
             self.block(&mut d, &mut st, false);
         }
+        st
     }
 
     pub(super) fn stmt(&mut self, stmt: &mut Stmt, s: &mut State) {
@@ -399,7 +401,10 @@ impl Analyzer<'_> {
                     let mut st = s.clone();
                     self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
                     if let Some(g) = &mut arm.guard {
+                        // A guard that is false has run, so the later arms
+                        // see what it moved.
                         self.expr(g, &mut st, false);
+                        *s = join(s, &st);
                     }
                     // An arm's value is the match's value.
                     let _ = consume;
@@ -427,14 +432,14 @@ impl Analyzer<'_> {
                 if let Some(v) = v {
                     self.expr(v, s, true);
                 }
-                self.run_defers(self.loop_defers[id], s);
-                self.loops[id].breaks = join(&self.loops[id].breaks, s);
+                let out = self.run_defers(self.loop_defers[id], s);
+                self.loops[id].breaks = join(&self.loops[id].breaks, &out);
                 *s = None;
             }
             ExprKind::Continue(id) => {
                 let id = *id;
-                self.run_defers(self.loop_defers[id], s);
-                self.loops[id].continues = join(&self.loops[id].continues, s);
+                let out = self.run_defers(self.loop_defers[id], s);
+                self.loops[id].continues = join(&self.loops[id].continues, &out);
                 *s = None;
             }
             _ => unreachable!("`expr_kind` sends only its own kinds to `jump_flow`"),

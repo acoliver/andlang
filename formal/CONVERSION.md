@@ -515,17 +515,23 @@ outside `formal/`.
 | conversion | `6787520a416dd58aa60e1df1a7d81716c9dc3922` | `5eebe0fc44e93b3bee2932253e42004de8c37cf7` | 33 |
 | main | `4d3cb9c10f4a3f791905e1031fca86b1c50c5efb` | `0adee6dbccc926467edcfb0850b57ed7faa79843` | 2 |
 | conversion | `5eebe0fc44e93b3bee2932253e42004de8c37cf7` | `6e4a5b296708aba71b83941e6652872fc13c8a34` | 11 |
-| main, pending | `0adee6dbccc926467edcfb0850b57ed7faa79843` | `548d53f1af81359353168e6f94bf81409e660055` | 17 |
+| main | `0adee6dbccc926467edcfb0850b57ed7faa79843` | `548d53f1af81359353168e6f94bf81409e660055` | 17 |
+| conversion | `6e4a5b296708aba71b83941e6652872fc13c8a34` | `8dc65aa8c13576d6323319418c742a9a9b787fe7` | 23 |
 
 The [map-key handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8024138722)
 follows the nested validator work at `c98eea9b48cc1d7f64e276f7c673b8a7a66b1dc8` on
 this topic. The merge retains all 2,050 earlier pin rows, three new rows and
 `map_enum_key_format`. The converter compared 380 previous MIR cases. That
 observation does not cover the combined 381-case manifest. The later-part
-wipe remains open under #217. The pending main interval changes defer and
-guard behavior and the ownership fixture digest. Its integration, graph
-generation, replay and source correspondence remain with the converter.
-The topic does not merge main independently.
+wipe remains open under #217.
+
+The [detached run at `4ee0adcf`](https://github.com/acoliver/andlang/pull/270#issuecomment-8033637304)
+predates the [defer and guard handoff](https://github.com/acoliver/andlang/issues/268#issuecomment-8028910244).
+The topic incorporates that interval through conversion only. The manifest
+now has 392 cases: 377 unchanged, four changed and eleven additions. The
+converter owns the new source correspondence and replay obligations. The
+combined tree preserves the guard and defer evidence and the historical
+repeated-take correction below.
 
 The first converter merge was `d04d8ebfc2e5609b0ef71bd20d3ca4135cee9beb`.
 All 174 historical tail source hashes match. Only 85 of the 86 previously
@@ -544,6 +550,108 @@ deltas and their outstanding replay and correspondence work remain with
 the converter. These observations do not add historical proof credit.
 
 ## Current evidence
+
+### Defer jump flow and failed match-guard state (2026-12-24)
+
+Upstream `548d53f1af81359353168e6f94bf81409e660055`, from
+`0adee6dbccc926467edcfb0850b57ed7faa79843` (three commits, 17 paths).
+Keep Rust stage0, self-hosted source, the specification and all release
+checks exactly as upstream. No Rocq proof/assumption or solver change.
+
+- `4ab39bda`: returns the state after running defers from the loop's
+  saved depth, rather than joining the pre-defer state. MIR lowers
+  the departing defers in reverse registration order after computing
+  a break value, before retiring exited bindings or stepping a continue.
+  A jump crossing a defer under a held loan remains unsupported.
+- `64414d21`: if a guard ran and failed, later arm entry conservatively
+  joins the pre-guard and post-guard states. Neither a guard assignment
+  nor a pattern excluding the guarded arm restores a moved value.
+  `548d53f1` specifies that rule explicitly.
+
+**Independent source-correspondence obligations, pending:** show the
+defer stack suffix corresponds to the exiting lexical scopes at the
+specific target depth; the output of LIFO execution is the state at
+the break/continue join, and the break value is computed before the
+deferred effects. Retain any outer defers, reject unsupported loan-held
+exits, and account for diverging or unfinished deferred blocks without
+claiming a return. For match guards, the state on the false path must
+include all executed guard effects (including short-circuit paths)
+and the conservative source join must not manufacture availability;
+prove that actual branch/guard/cleanup graph transitions correspond to
+it and preserve destruction/drop flags. These obligations do not
+duplicate compiler-3's historical cleanup or validator theorem work.
+The source rejection now covers the prior failing-guard-move case of
+#217; this does not imply that other #217 cases are fixed.
+
+Both fresh C-seed builds reach the byte-identical stage2/stage3
+fixed point. New C SHA-256
+`e3246988f65d007ff8850481ba289e81e0671a2edda0ef2619e3bb4b12c93de8`;
+preceding hash reproduces the prior ledger. Compiler self-check,
+470-source/92-audit inventory, four port tests and pinned input hashes
+pass. Both new run fixtures match their upstream `.out` files in the
+actual Core interpreter. The two new compile-fail fixtures produce
+exactly the specified three E0505 diagnostics, at 15:15 and 14:24,
+24:15 respectively. Cargo remains unavailable locally.
+
+The [MIR comparison](lean/transfer/guard_defer_mir_evidence.json)
+observes 381 previous case identities plus 11 new upstream cases.
+Of the prior cases, 377 are unchanged; the four changed are the
+three retired defer-refusal strings (retained as controls) and
+`ic_guard_move_bad`. The latter now rejects at source E0505 with
+unchanged false graph (PC 37/function 3). Two retained unconditional
+jump cases are now admitted and interpret correctly, but still refuse
+graph export (block end not reached). The retained moved-before-break
+case now exports false at PC 32/function 3.
+
+Seven new conditional-jump cases export the expected graphs: three
+true, four false. The legal break, continue and outer-defer controls
+produce `1\n`, empty output, and `a\na\na\n` respectively.
+The new guard-assignment conformance fixture exports true, and the
+new guard-move compile-fail fixture exports false. The new defer
+conformance run and compile-fail fixtures still refuse graph export
+(unreachable block end). All seven legal interpreter controls match
+their expected outputs. No illegal source was executed.
+The [manifest](lean/transfer/ownership_mir_cases.json) updates the
+upstream fixture digest and preserves old rejected/refusal controls;
+its new rejection locations are **candidate first diagnostics**,
+not independently checked exhaustive locations. All ten newly
+tracked actual graphs need kernel replay (including the promoted
+old refusal; the guard-move existing graph retains its identity).
+The four graphless cases above have no graph proof credit.
+
+Full scan of all 2,053 existing pins: 1,509 ok, 505 pending, 39
+improved, no mismatches. Two prior IllegalHole rows now reject at
+source E0505 as well as in the graph:
+`ownership_rules_b15_f_guard_move` and
+`ownership_rules_b15_f_guard_move_nested` (both false, PC 15/function 1).
+Their graph identities did not change and no new replay credit is
+claimed. All 2,051 other rows are byte-identical. The
+[pin comparison](lean/transfer/guard_defer_pin_evidence.json) describes
+the two changed source observations; the active ledger retains their
+previous pin policy classification and graph evidence.
+
+The full compiler census was launched; its comparison is pending
+until the new full result is available. Do not infer a census
+improvement from the finite fixture results. The preceding compiler
+census remains 4,287 valid / 3,939 transitively closed, with 348
+foreign-premise cases.
+
+Reproduce with the preceding and new compiler binaries, root `std/`
+and `runtime/`, and absolute `ANDC` and `OLD`:
+
+```sh
+git show 6e4a5b296708aba71b83941e6652872fc13c8a34:formal/lean/transfer/pin_evidence.tsv > /tmp/prior-pins.tsv
+python3 -B formal/lean/transfer/guard_defer_delta.py --before "$OLD" --prior-ledger /tmp/prior-pins.tsv --ledger /tmp/guard-pins.tsv --evidence /tmp/guard-pins.json
+python3 -B formal/lean/transfer/guard_defer_delta.py --mir --before "$OLD" --evidence /tmp/guard-mir.json --candidate /tmp/guard-mir-candidate.json
+python3 -B tools/oc_census_sharded.py "$ANDC" compiler /tmp/guard-census.tsv 3
+python3 -B formal/lean/transfer/guard_defer_delta.py --replay /tmp/guard-pins.json
+python3 -B formal/lean/transfer/ownership_mir.py --case defer_ref_loop_break_bad --case defer_jump_break_good --case defer_jump_cont_good --case defer_jump_guard_bad --case defer_jump_move_break_bad --case defer_jump_move_cont_bad --case defer_jump_outer_good --case defer_jump_read_moved_bad --case up_match_guard_assigns --case up_match_guard_move
+```
+
+Lean/Rocq kernel replay is not available in this environment. Do not
+treat compiler observations, a diagnostic PC, or an interpreter output
+as proof of graph verdict, exact-site or source correspondence. No new
+axioms, holes or Z3 witness obligations/solver proof credit.
 
 ### Collapsed iterator key formatting (2026-12-24)
 

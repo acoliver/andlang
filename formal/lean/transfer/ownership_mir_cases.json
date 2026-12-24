@@ -1,5 +1,5 @@
 {
-  "fixture_sha256": "ee9403c46369f5858f0dec7c4d12148770b336ea0fa7ccb1accff7a78c36e303",
+  "fixture_sha256": "3c0f205047ed089dc414af5a67a7cb280da06270bed78450c7689573798bd659",
   "cases": {
     "trail_bad": {
       "source": "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(x: Named, n: usize, take extra: Named) -> usize { x.name.len() + n }\n\nfn main() {\n    var a = Named { name: \"abc\".to_string(), id: 1 }\n    var b = Named { name: \"b\".to_string(), id: 2 }\n    println(\"{name_len(a, rename(mut a), take b)}\")\n}\n",
@@ -1665,20 +1665,24 @@
     "defer_ref_jump_break": {
       "source": "fn main() {\n    var n: i64\n    loop {\n        defer { n = 1 }\n        break\n    }\n    println(\"{n}\")\n}\n",
       "want": "3",
-      "check": false,
-      "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+      "check": true,
+      "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 0)"
     },
     "defer_ref_jump_cont": {
       "source": "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        continue\n    }\n}\n",
       "want": "3",
-      "check": false,
-      "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 0)"
+      "check": true,
+      "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 0)"
     },
     "defer_ref_loop_break_bad": {
       "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    var n = 0\n    while n < 3 {\n        defer { see(s) }\n        if n == 1 {\n            eat(take s)\n            break\n        }\n        n = n + 1\n    }\n}\n",
-      "want": "3",
+      "want": "false",
       "check": false,
-      "diagnostic": "not yet ported: oc: a `break` or `continue` past a `defer` (not yet) (in function 3)"
+      "location": [
+        3,
+        32
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 33));"
     },
     "defer_ref_never_call": {
       "source": "fn stop() -> Never { loop {} }\nfn main() {\n    var s: String\n    defer { println(s) }\n    stop();\n    s = \"b\".to_string()\n}\n",
@@ -2164,7 +2168,8 @@
         3,
         37
       ],
-      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);",
+      "check": false
     },
     "or_pattern": {
       "source": "fn main() {\n    const n = 1\n    match n {\n        1 | 2 => {},\n        _ => {},\n    }\n}\n",
@@ -2902,6 +2907,92 @@
       "want": "true",
       "check": true,
       "interpreter_stdout": "Name(\"first value long enough to be on the heap\") 1\n"
+    },
+    "defer_jump_break_good": {
+      "source": "fn main() {\n    var n: i64\n    var k = 0\n    loop {\n        defer { n = 1 }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(\"{n}\")\n}\n",
+      "check": true,
+      "want": "true",
+      "interpreter_stdout": "1\n"
+    },
+    "defer_jump_cont_good": {
+      "source": "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        if i == 0 {\n            continue\n        }\n    }\n}\n",
+      "check": true,
+      "want": "true",
+      "interpreter_stdout": ""
+    },
+    "defer_jump_guard_bad": {
+      "source": "fn eat(take s: String) { println(\"ate {s}\") }\nfn main() {\n    var s = \"original long enough string for heap storage\".to_string()\n    var k = 0\n    loop {\n        defer {\n            s = \"replacement long enough string for heap storage\".to_string()\n            match 1 {\n                1 if { eat(take s); false } => { s = \"guard true\".to_string() },\n                _ => {},\n            }\n        }\n        eat(take s)\n        if k == 0 { break }\n        k += 1\n    }\n    println(s)\n}\n",
+      "check": false,
+      "want": "false",
+      "location": [
+        1,
+        83
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 84);"
+    },
+    "defer_jump_move_break_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    loop {\n        s = \"b\".to_string()\n        defer { eat(take s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n",
+      "check": false,
+      "want": "false",
+      "location": [
+        1,
+        32
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 33);"
+    },
+    "defer_jump_move_cont_bad": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        {\n            defer { eat(take s) }\n            if i == 0 {\n                continue\n            }\n        }\n        s = \"b\".to_string()\n    }\n}\n",
+      "check": false,
+      "want": "false",
+      "location": [
+        1,
+        30
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));"
+    },
+    "defer_jump_outer_good": {
+      "source": "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    defer { eat(take s) }\n    loop {\n        defer { println(s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n",
+      "check": true,
+      "want": "true",
+      "interpreter_stdout": "a\na\na\n"
+    },
+    "defer_jump_read_moved_bad": {
+      "source": "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    var n = 0\n    while n < 3 {\n        defer { see(s) }\n        if n == 1 {\n            eat(take s)\n            break\n        }\n        n = n + 1\n    }\n}\n",
+      "check": false,
+      "want": "false",
+      "location": [
+        3,
+        32
+      ],
+      "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.Ignore 33));"
+    },
+    "up_defer_assigns_before_jump": {
+      "path": "tests/run/own/defer_assigns_before_jump.and",
+      "check": true,
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 1)"
+    },
+    "up_match_guard_assigns": {
+      "path": "tests/run/own/match_guard_assigns.and",
+      "check": true,
+      "interpreter_stdout": "ate a\nlater\nate b\nno\nskipped\n",
+      "want": "true"
+    },
+    "up_defer_move_before_jump": {
+      "path": "tests/compile_fail/own/defer_move_before_jump.and",
+      "check": false,
+      "want": "3",
+      "diagnostic": "not yet ported: oc: a block with a `defer` whose end is not reached (not yet) (in function 1)"
+    },
+    "up_match_guard_move": {
+      "path": "tests/compile_fail/own/match_guard_move.and",
+      "check": false,
+      "want": "false",
+      "location": [
+        1,
+        25
+      ],
+      "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (1, [])) 26);"
     }
   },
   "additional_fixtures": {

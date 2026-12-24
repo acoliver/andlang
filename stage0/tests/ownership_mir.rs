@@ -632,6 +632,13 @@ fn defer_pairs() {
     for (name, source) in [
         ("defer_dc_good", "fn work(mut log: List[String], name: String) -> i64 {\n    defer { log.push(\"done\".to_string()) }\n    const v = name.as_str()\n    log.push(v.to_string())\n    v.len() as! i64\n}\n\nfn main() {\n    var log = List[String].new()\n    const n = \"n\".to_string()\n    const k = work(mut log, n)\n    println(\"{k} {log.len()}\")\n}\n"),
         ("defer_end_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    grow(mut s)\n}\n"),
+        ("defer_jump_break_good", "fn main() {\n    var n: i64\n    var k = 0\n    loop {\n        defer { n = 1 }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(\"{n}\")\n}\n"),
+        ("defer_jump_cont_good", "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        if i == 0 {\n            continue\n        }\n    }\n}\n"),
+        ("defer_jump_guard_bad", "fn eat(take s: String) { println(\"ate {s}\") }\nfn main() {\n    var s = \"original long enough string for heap storage\".to_string()\n    var k = 0\n    loop {\n        defer {\n            s = \"replacement long enough string for heap storage\".to_string()\n            match 1 {\n                1 if { eat(take s); false } => { s = \"guard true\".to_string() },\n                _ => {},\n            }\n        }\n        eat(take s)\n        if k == 0 { break }\n        k += 1\n    }\n    println(s)\n}\n"),
+        ("defer_jump_move_break_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    loop {\n        s = \"b\".to_string()\n        defer { eat(take s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n"),
+        ("defer_jump_move_cont_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        {\n            defer { eat(take s) }\n            if i == 0 {\n                continue\n            }\n        }\n        s = \"b\".to_string()\n    }\n}\n"),
+        ("defer_jump_outer_good", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    defer { eat(take s) }\n    loop {\n        defer { println(s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n"),
+        ("defer_jump_read_moved_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    var n = 0\n    while n < 3 {\n        defer { see(s) }\n        if n == 1 {\n            eat(take s)\n            break\n        }\n        n = n + 1\n    }\n}\n"),
         ("defer_moved_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    eat(take s)\n}\n"),
         ("defer_moved_ret_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    if c {\n        eat(take s)\n        return 1\n    }\n    2\n}\nfn main() { println(\"{f(true)}\") }\n"),
         ("defer_nested_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    {\n        defer { grow(mut s) }\n        see(s)\n    }\n    eat(take s)\n}\n"),
@@ -653,12 +660,12 @@ fn defer_pairs() {
 }
 
 /// Where the source checks a defer in more states than the runs the MIR
-/// builds, the MIR refuses (status 3): a `break` or `continue` past a
-/// defer, a block with defers whose end is not reached, a defer that does
-/// not finish, one registered where no path reaches, code after a call
-/// that never returns, a closure body that never finishes, and a `&&`
-/// or `||` whose right side never finishes, and an expression of type
-/// `Never` whose lowering finishes (an empty `match`). Each program is rejected by `check`.
+/// builds, the MIR refuses (status 3): a block with defers whose end is
+/// not reached, a defer that does not finish, one registered where no
+/// path reaches, code after a call that never returns, a closure body
+/// that never finishes, a `&&` or `||` whose right side never finishes,
+/// and an expression of type `Never` whose lowering finishes (an empty
+/// `match`). Each program is rejected by `check`.
 #[test]
 fn defer_unbuilt_checks_are_refused() {
     for (name, source) in [
@@ -675,9 +682,6 @@ fn defer_unbuilt_checks_are_refused() {
         ("defer_ref_empty_view_loop", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    loop {\n        const v: str = match x {}\n        break\n    };\n}\n\nfn main() {}\n"),
         ("defer_ref_end_loop", "fn main() {\n    var s: String\n    defer { println(s) }\n    loop {};\n}\n"),
         ("defer_ref_end_return", "fn main() {\n    var s: String\n    defer { println(s) }\n    s = \"b\".to_string()\n    return;\n}\n"),
-        ("defer_ref_jump_break", "fn main() {\n    var n: i64\n    loop {\n        defer { n = 1 }\n        break\n    }\n    println(\"{n}\")\n}\n"),
-        ("defer_ref_jump_cont", "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        continue\n    }\n}\n"),
-        ("defer_ref_loop_break_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    var n = 0\n    while n < 3 {\n        defer { see(s) }\n        if n == 1 {\n            eat(take s)\n            break\n        }\n        n = n + 1\n    }\n}\n"),
         ("defer_ref_never_call", "fn stop() -> Never { loop {} }\nfn main() {\n    var s: String\n    defer { println(s) }\n    stop();\n    s = \"b\".to_string()\n}\n"),
         ("defer_ref_or_loop", "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; while c || loop {} {} }\n}\nfn main() { test(true) }\n"),
     ] {
@@ -834,18 +838,21 @@ fn binding_condition_pairs() {
 }
 
 /// A guard that moves the scrutinee and fails, then an arm that moves it
-/// again: `check` accepts it and the program frees the value twice (#217).
-/// The MIR rejects it.
+/// again, which would free the value twice (#217). Both reject it.
 #[test]
 fn failing_guard_move_is_rejected() {
     let out = oc("ic_guard_move_bad", "enum It { Name(String), Num(i64), Empty }\nfn wipe(mut it: It) -> bool { true }\nfn eat(take it: It) {}\nfn big(n: i64) -> bool { n > 3 }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match it {\n        _ if { eat(take it); false } => {},\n        _ => eat(take it),\n    }\n}\n");
     assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
+    let checked = check("ic_guard_move_bad");
+    let text = String::from_utf8_lossy(&checked.stderr);
+    assert!(!checked.status.success() && text.contains("error[E0505]"), "check: {text}");
 }
 
-/// The source starts every arm from the scrutinee's state, whatever an
-/// earlier guard did, and checks a body after its guard's outcomes join.
-/// The MIR reaches each arm from both states and refuses a guard that
-/// binds; these programs, each rejected by `check`, never validate.
+/// The source starts an arm from the scrutinee's state joined with what
+/// each earlier guard left, so a guard's assignment repairs nothing there,
+/// and checks a body after its guard's outcomes join.
+/// The MIR reaches each arm from both states too. These programs, each
+/// rejected by `check`, never validate.
 #[test]
 fn guard_flow_never_validates() {
     for (name, source) in [

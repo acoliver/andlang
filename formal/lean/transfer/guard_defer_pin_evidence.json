@@ -1,0 +1,115 @@
+{
+  "upstream": "548d53f1af81359353168e6f94bf81409e660055",
+  "previous": "0adee6dbccc926467edcfb0850b57ed7faa79843",
+  "compiler_pair": {
+    "before": "afc8da2e4279b095020799590d595a7cf9013a0b45a30dd255d99a0538dde6fe",
+    "after": "ad756fcde93ea5f804290e3b69456c1ca6334ce1d152268b3ec3053726e691a3"
+  },
+  "count": 2053,
+  "pin_counts": {
+    "ok": 1509,
+    "pending": 505,
+    "improved": 39
+  },
+  "new_count": 0,
+  "changed_count": 2,
+  "named_count": 1428,
+  "mismatches": [],
+  "runtime_summary": {
+    "passed": 0,
+    "unsupported": [],
+    "mismatches": []
+  },
+  "evidence": [
+    {
+      "name": "ownership_rules_b15_f_guard_move",
+      "before": {
+        "name": "ownership_rules_b15_f_guard_move",
+        "source_sha256": "9e151318fd9545ad36228b7d803ca9cf5a1f45b9faf1331b6d6a892cf4b5a625",
+        "graph_sha256": "7a3bab6d3990a2c222c715644426eb17c449f849da66be49fa217cc028e09e3f",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "-",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "ownership_rules_b15_f_guard_move",
+        "source_sha256": "9e151318fd9545ad36228b7d803ca9cf5a1f45b9faf1331b6d6a892cf4b5a625",
+        "graph_sha256": "7a3bab6d3990a2c222c715644426eb17c449f849da66be49fa217cc028e09e3f",
+        "pin": "IllegalHole",
+        "source_check": "false",
+        "oc": "false",
+        "census": "-",
+        "upstream": "improved",
+        "scope": "changed_upstream",
+        "evidence": "carried"
+      },
+      "changes": {
+        "source_check": [
+          "true",
+          "false"
+        ],
+        "upstream": [
+          "pending",
+          "improved"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 15 (function 1)\n",
+        "named_census": null
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/tail_pin_b0t7ac48/OgPin_ownership_rules_b15_f_guard_move.and:3:83: error[E0505]: use of moved value `m.name`\n",
+        "graph_diagnostic": "ownership: rejected at PC 15 (function 1)\n",
+        "named_census": null
+      }
+    },
+    {
+      "name": "ownership_rules_b15_f_guard_move_nested",
+      "before": {
+        "name": "ownership_rules_b15_f_guard_move_nested",
+        "source_sha256": "8b049e3bbaf2d600056298fac22acff9815f30d1de28d47e446321a820f57bae",
+        "graph_sha256": "7a3bab6d3990a2c222c715644426eb17c449f849da66be49fa217cc028e09e3f",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "-",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "ownership_rules_b15_f_guard_move_nested",
+        "source_sha256": "8b049e3bbaf2d600056298fac22acff9815f30d1de28d47e446321a820f57bae",
+        "graph_sha256": "7a3bab6d3990a2c222c715644426eb17c449f849da66be49fa217cc028e09e3f",
+        "pin": "IllegalHole",
+        "source_check": "false",
+        "oc": "false",
+        "census": "-",
+        "upstream": "improved",
+        "scope": "changed_upstream",
+        "evidence": "carried"
+      },
+      "changes": {
+        "source_check": [
+          "true",
+          "false"
+        ],
+        "upstream": [
+          "pending",
+          "improved"
+        ]
+      },
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 15 (function 1)\n",
+        "named_census": null
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/tail_pin_320pt1wc/OgPin_ownership_rules_b15_f_guard_move_nested.and:4:87: error[E0505]: use of moved value `o.m.name`\n",
+        "graph_diagnostic": "ownership: rejected at PC 15 (function 1)\n",
+        "named_census": null
+      }
+    }
+  ]
+}
