@@ -12,7 +12,7 @@ import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
 import self.oc_build.{Cx, add, deliver, release_to, owner, temp, stand}
 import self.oc_taken.{open_view}
-import self.oc_leaf.{read_through}
+import self.oc_leaf.{read_through, leafy}
 import self.og_types.{signature}
 import self.og_scoped.{str_scoped}
 import self.oc_elem.{collapsed}
@@ -63,11 +63,13 @@ fn user_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], f: u32)
         return Err("oc: a user formatting method (not yet)".to_string())
     }
     // A place is read where it is; a computed value is the temporary
-    // that owns it (oc_args.evaluated). An element is its list's leaf.
+    // that owns it (oc_args.evaluated). An element is its list's leaf,
+    // and so is a view a library iterator returned (oc_leaf).
     const (a, leaf) = match place_in(b, e) {
         Some(p) => {
             const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-            (a, is_indexed(b, p) || collapsed(cx, p))
+            const leaf = is_indexed(b, p) || collapsed(cx, p) || leafy(cx, a)
+            (a, leaf)
         },
         None => (owner(evaluated(g, src, b, mut cx, e)?), false),
     }
