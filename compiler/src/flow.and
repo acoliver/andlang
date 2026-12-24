@@ -56,6 +56,9 @@ pub struct FlowCtx {
     /// Locals captured by a closure bound to a local: the closure's name
     /// and where it was bound.
     pub frozen: List[(String, Span)?]
+    /// The innermost `match` guard being analyzed. It moves only what it
+    /// declares ([own.move]).
+    pub guard: Span?
 }
 
 pub fn new_flow_ctx() -> FlowCtx {
@@ -70,6 +73,7 @@ pub fn new_flow_ctx() -> FlowCtx {
         loop_defers: List.new(),
         captured: List.new(),
         frozen: List.new(),
+        guard: None,
     }
 }
 
@@ -471,7 +475,8 @@ impl Globals {
 
     /// Why a path of fields into local `id` cannot be moved from: a `ref`
     /// binding, a binding that borrows a matched place, a borrowed
-    /// parameter, or a type with a destructor on the way (true: E0532).
+    /// parameter, a `match` guard, or a type with a destructor on the way
+    /// (true: E0532).
     /// With the message and the advice.
     fn local_move_error(self, id: usize, path: [u32], name: str, explicit: bool) -> (bool, String, String)? {
         const local = self.body.locals[id].name.clone()
@@ -490,6 +495,11 @@ impl Globals {
             }
             const how = if mode is .Mut { "mutably borrowed" } else { "borrowed" }
             return Some((false, "cannot move out of `{name}`, which is {how} from the caller", "declare the parameter `take {local}` to receive ownership"))
+        }
+        const decl = self.body.locals[id].decl
+        if self.flow.guard is Some(g) && (decl.start < g.start || decl.end > g.end) {
+            const help = "a guard moves only what it declares: borrow the value for the test, `.clone()` it, or move it in the arm's body"
+            return Some((false, "cannot move `{name}` in a `match` guard", help.to_string()))
         }
         var t = self.body.locals[id].ty
         for i in path {

@@ -41,10 +41,14 @@ impl Analyzer<'_> {
             return None;
         }
         let mut st = s.clone();
+        // `block` checks a deferred block against the guard it is written
+        // in; the guard a jump leaves does not restrict it.
+        let guard = self.guard.take();
         for i in (from..self.defers.len()).rev() {
             let mut d = self.defers[i].clone();
             self.block(&mut d, &mut st, false);
         }
+        self.guard = guard;
         st
     }
 
@@ -401,10 +405,9 @@ impl Analyzer<'_> {
                     let mut st = s.clone();
                     self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
                     if let Some(g) = &mut arm.guard {
-                        // A guard that is false has run, so the later arms
-                        // see what it moved.
+                        let outer = self.guard.replace(g.loc.span);
                         self.expr(g, &mut st, false);
-                        *s = join(s, &st);
+                        self.guard = outer;
                     }
                     // An arm's value is the match's value.
                     let _ = consume;

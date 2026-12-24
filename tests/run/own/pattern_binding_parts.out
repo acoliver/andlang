@@ -1,0 +1,44 @@
+eat 10
+drop 10
+drop 20
+if 21
+drop 11
+drop 21
+eat 13
+drop 13
+drop 23
+eat 10
+drop 10
+arm 20
+drop 20
+arm 21
+drop 11
+drop 21
+none
+eat 13
+drop 13
+arm 23
+drop 23
+eat 10
+drop 10
+else 20
+drop 20
+else 21
+drop 11
+drop 21
+eat 13
+drop 13
+else 23
+drop 23
+eat 10
+drop 10
+drop 20
+next
+guard
+drop 11
+drop 21
+next
+eat 13
+drop 13
+drop 23
+next

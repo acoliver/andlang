@@ -1,0 +1,340 @@
+{
+  "upstream": "962e60f2de906ba0fadb176be4003af67ba5e5f6",
+  "previous": "548d53f1af81359353168e6f94bf81409e660055",
+  "prior_count": 392,
+  "compared": 398,
+  "changed": {
+    "ic_guard_move_bad": {
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_wsyx7y3j/OgOc_ic_guard_move_bad.and:9:18: error[E0505]: use of moved value `it`",
+        "oc_status": 0,
+        "graph_sha256": "2247bde8a61163b5f2e2243e5081afff06121fcb960e55e726082808cda81081",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 37 (function 3)",
+        "location": [
+          3,
+          37
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (0, []))]) CallGraph.Give);"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_wsyx7y3j/OgOc_ic_guard_move_bad.and:8:20: error[E0530]: cannot move `it` in a `match` guard",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 3)"
+      },
+      "old_source_sha256": "c93e24a89123912f2aaf68642d89d794f7c5c02e7cb57b5d8c24aab97c6ca0fc",
+      "new_source_sha256": "c93e24a89123912f2aaf68642d89d794f7c5c02e7cb57b5d8c24aab97c6ca0fc"
+    },
+    "defer_jump_guard_bad": {
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_eopbh615/OgOc_defer_jump_guard_bad.and:13:13: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "bf2262dde6141e8c029767cbc1fd4bcc0deb9d7fa1453cf3d0fffa06e5e0cf62",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 83 (function 1)",
+        "location": [
+          1,
+          83
+        ],
+        "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 84);",
+        "reported_sites": {
+          "function": 1,
+          "first_pc": 83,
+          "first_operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (0, [])) 84);",
+          "second_pc": 16,
+          "second_operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 17));",
+          "report": "https://github.com/acoliver/andlang/issues/268#issuecomment-8038992274",
+          "graph_sha256": "bf2262dde6141e8c029767cbc1fd4bcc0deb9d7fa1453cf3d0fffa06e5e0cf62"
+        }
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_eopbh615/OgOc_defer_jump_guard_bad.and:9:28: error[E0530]: cannot move `s` in a `match` guard",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)",
+        "reported_sites": null
+      },
+      "old_source_sha256": "f30b0032553055969496ff12e2930ca897fc1b7463b3361caefb6293c9a3d7b4",
+      "new_source_sha256": "f30b0032553055969496ff12e2930ca897fc1b7463b3361caefb6293c9a3d7b4"
+    },
+    "defer_jump_move_cont_bad": {
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_ew95zrv9/OgOc_defer_jump_move_cont_bad.and:6:25: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "b7556d17b4a84c7a9775dd5d0895aee9e892f635bcfe1edfd3b5166700017f5e",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 30 (function 1)",
+        "location": [
+          1,
+          30
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));",
+        "reported_sites": {
+          "function": 1,
+          "first_pc": 30,
+          "first_operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));",
+          "second_pc": 25,
+          "second_operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 26));",
+          "report": "https://github.com/acoliver/andlang/issues/268#issuecomment-8038992274",
+          "graph_sha256": "b7556d17b4a84c7a9775dd5d0895aee9e892f635bcfe1edfd3b5166700017f5e"
+        }
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_ew95zrv9/OgOc_defer_jump_move_cont_bad.and:6:25: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "b7556d17b4a84c7a9775dd5d0895aee9e892f635bcfe1edfd3b5166700017f5e",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 30 (function 1)",
+        "location": [
+          1,
+          30
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));",
+        "reported_sites": {
+          "function": 1,
+          "first_pc": 30,
+          "first_operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 31));",
+          "second_pc": 25,
+          "second_operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (0, []))]) (CallGraph.Ignore 26));",
+          "report": "https://github.com/acoliver/andlang/issues/268#issuecomment-8038992274",
+          "graph_sha256": "b7556d17b4a84c7a9775dd5d0895aee9e892f635bcfe1edfd3b5166700017f5e"
+        }
+      },
+      "old_source_sha256": "de5502a335c90dc8e6cbe54904cf06a99690d3dcdcfdc6215562ed2456ae588c",
+      "new_source_sha256": "de5502a335c90dc8e6cbe54904cf06a99690d3dcdcfdc6215562ed2456ae588c"
+    },
+    "up_match_guard_assigns": {
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "a03724e0068f0269b62f14603e079320d409b474a7269c1bc5575ec104ddc7e2",
+        "verdict": "true",
+        "diagnostic": ""
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "96219c50d4f1e84eb4b41bfd3740458d0331f851a8d78f23ca5717af3a8da043",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "ate guard\nguard\nate b\nno b\nb\nskipped\nb\n",
+          "stderr": ""
+        }
+      },
+      "old_source_sha256": "1a45a3b801ffc8f92e3a0c850a32d16ea0561ed6a6e65ee901728f341ce1b94b",
+      "new_source_sha256": "f4ad6e3f1e3b8a9a7f783e0a8dd01348692e9dbed3b74ab34d2d02361c1fb123"
+    },
+    "up_match_guard_move": {
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:14:24: error[E0505]: use of moved value `s`\n/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:24:15: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "d16f7645d184141253d97a894382907445c1d97aed377da3682e4d950042ccd4",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 25 (function 1)",
+        "location": [
+          1,
+          25
+        ],
+        "operation": "(CallGraph.Borrow Syntax.Shared (Syntax.Owner (1, [])) 26);"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:17:18: error[E0530]: cannot move `s` in a `match` guard\n/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:25:18: error[E0530]: cannot move `s` in a `match` guard\n/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:35:30: error[E0530]: cannot move `x` in a `match` guard\n/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:46:29: error[E0530]: cannot move `p.name` in a `match` guard\n/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:54:54: error[E0530]: cannot move `s` in a `match` guard\n/tmp/guard_scope_mir_o33j30iz/OgOc_up_match_guard_move.and:62:38: error[E0530]: cannot move `s` in a `match` guard",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)"
+      },
+      "old_source_sha256": "a9dc9920c2717f847b81174c84cde807f8bb9ac0c1e04425c70554b1575bc80e",
+      "new_source_sha256": "cf2ef1c2a145c63c09ac0366a24f9651db58e44b3ba73ffcd734ee18a5c9072d"
+    },
+    "up_match_guard_is_dropped": {
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: a value of `D`, which has a destructor (in function 0)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: a value of `D`, which has a destructor (in function 0)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "0\ndrop 1\n0\ndrop 2\n0\ndrop 3\n30\n0 20\n",
+          "stderr": ""
+        }
+      },
+      "old_source_sha256": "febc84a23c7a0866325f673a8ec63d32a5695dc47128ae117c00ae84570aa2f5",
+      "new_source_sha256": "febc84a23c7a0866325f673a8ec63d32a5695dc47128ae117c00ae84570aa2f5"
+    },
+    "up_pattern_binding_parts": {
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: a value of `D`, which has a destructor (in function 0)"
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: a value of `D`, which has a destructor (in function 0)",
+        "interpreter": {
+          "status": 0,
+          "stdout": "eat 10\ndrop 10\ndrop 20\nif 21\ndrop 11\ndrop 21\neat 13\ndrop 13\ndrop 23\neat 10\ndrop 10\narm 20\ndrop 20\narm 21\ndrop 11\ndrop 21\nnone\neat 13\ndrop 13\narm 23\ndrop 23\neat 10\ndrop 10\nelse 20\ndrop 20\nelse 21\ndrop 11\ndrop 21\neat 13\ndrop 13\nelse 23\ndrop 23\neat 10\ndrop 10\ndrop 20\nnext\nguard\ndrop 11\ndrop 21\nnext\neat 13\ndrop 13\ndrop 23\nnext\n",
+          "stderr": ""
+        }
+      },
+      "old_source_sha256": "c20c68a73ff7f46181cf413c7a03f2f6032e77f2b2aa1dc86819bba8926b2b50",
+      "new_source_sha256": "c20c68a73ff7f46181cf413c7a03f2f6032e77f2b2aa1dc86819bba8926b2b50"
+    },
+    "pat_guard_move": {
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a pattern or `ref` alias, or a text array, used as its own storage (in function 1)"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_us7uodsc/OgOc_pat_guard_move.and:2:66: error[E0530]: cannot move `x` in a `match` guard",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a pattern or `ref` alias, or a text array, used as its own storage (in function 1)"
+      },
+      "old_source_sha256": "c474e6d5346df2398146f399dcfbe933e10d79e85689bcab97da14664b748607",
+      "new_source_sha256": "c474e6d5346df2398146f399dcfbe933e10d79e85689bcab97da14664b748607"
+    },
+    "pat_guard_once": {
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "5fe6a5e876ce6ad4b7df4c7b4359405767ea96bd822493b8695901b4b1ad853a",
+        "verdict": "true",
+        "diagnostic": ""
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_q464s5px/OgOc_pat_guard_once.and:6:32: error[E0530]: cannot move `s` in a `match` guard",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)"
+      },
+      "old_source_sha256": "f85607ae825f03c5a5579aab1efb686b411f97853413324c5632092924cba3f6",
+      "new_source_sha256": "f85607ae825f03c5a5579aab1efb686b411f97853413324c5632092924cba3f6"
+    },
+    "pat_guard_again": {
+      "before": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_5ogg0po0/OgOc_pat_guard_again.and:7:18: error[E0505]: use of moved value `s`",
+        "oc_status": 0,
+        "graph_sha256": "b7a94bbd23fd59c82548c8c6e7f1a105125b07ee82ea78dc91cde67546ad5c5a",
+        "verdict": "false",
+        "diagnostic": "ownership: rejected at PC 52 (function 1)",
+        "location": [
+          1,
+          52
+        ],
+        "operation": "(CallGraph.Eval (Core2.Call 0 [(Core2.TakeMove (1, []))]) CallGraph.Give);"
+      },
+      "after": {
+        "check_status": 1,
+        "check_diagnostic": "/tmp/guard_scope_mir_5ogg0po0/OgOc_pat_guard_again.and:6:32: error[E0530]: cannot move `s` in a `match` guard",
+        "oc_status": 3,
+        "graph_sha256": null,
+        "verdict": null,
+        "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 1)"
+      },
+      "old_source_sha256": "4a99a7a52557d31bf0b1ebae35ddb7b405ca714b8ed4f47f2a04898c63b9e0b3",
+      "new_source_sha256": "4a99a7a52557d31bf0b1ebae35ddb7b405ca714b8ed4f47f2a04898c63b9e0b3"
+    },
+    "pat_guard_clone": {
+      "before": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "dd99f85d24de116d9b175337f7c758f4a4a40376aec32314d73e9c8c5338f039",
+        "verdict": "true",
+        "diagnostic": ""
+      },
+      "after": {
+        "check_status": 0,
+        "check_diagnostic": "",
+        "oc_status": 0,
+        "graph_sha256": "dd99f85d24de116d9b175337f7c758f4a4a40376aec32314d73e9c8c5338f039",
+        "verdict": "true",
+        "diagnostic": "",
+        "interpreter": {
+          "status": 0,
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "old_source_sha256": "6a96c2f8e0162cb1f30ed003f5f365e3c16a8fcf497955b3b6ca1236d6744628",
+      "new_source_sha256": "6a96c2f8e0162cb1f30ed003f5f365e3c16a8fcf497955b3b6ca1236d6744628"
+    }
+  },
+  "blockers": [],
+  "note": "Compiler diagnostics, graph bytes and interpreter observations only; independent changed graph replay not credited.",
+  "owned_field_index": {
+    "before": {
+      "check_status": 1,
+      "check_diagnostic": "/tmp/guard_scope_index_sl4tg8yq/Og_owned_field_index.and:13:17: error[E0505]: use of moved value `key.at`",
+      "oc_status": 0,
+      "graph_sha256": "ee5288f9051c62d557669b8e68168df8e464d6d4ee7c937e3910a2002d05294f",
+      "verdict": "false",
+      "diagnostic": "ownership: rejected at PC 22 (function 0)",
+      "location": [
+        0,
+        22
+      ],
+      "operation": "(CallGraph.Eval (Core2.Atom (Syntax.CopyInt (Syntax.Owner (2, [Syntax.Fst])))) (CallGraph.Store (Syntax.Owner (5, [])) 23));",
+      "og_status": 3,
+      "og_stderr": "not yet ported: a place indexed by a computed value (in function 0)\n",
+      "og_sha256": null
+    },
+    "after": {
+      "check_status": 1,
+      "check_diagnostic": "/tmp/guard_scope_index_sl4tg8yq/Og_owned_field_index.and:12:14: error[E0530]: cannot move `key` in a `match` guard",
+      "oc_status": 3,
+      "graph_sha256": null,
+      "verdict": null,
+      "diagnostic": "not yet ported: oc: a move, in a `match` guard, of a value declared outside it (in function 0)",
+      "og_status": 3,
+      "og_stderr": "not yet ported: a place indexed by a computed value (in function 0)\n",
+      "og_sha256": null
+    },
+    "source_sha256": "55d97571b4ee0c41fabb86d40ce115f0bf559385c8bd5e88ea9068a29a6b7da2"
+  },
+  "before_sha256": "2f4122a9987a98b0fe909615f76aeb9e1d1944eff49b4469a0936e85e9f954bd",
+  "after_sha256": "7f754e3b81718547d84a61ce0d0726cf2c2bea119f8230d576b4f00748cc264e"
+}

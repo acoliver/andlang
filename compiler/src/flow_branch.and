@@ -51,10 +51,10 @@ impl Globals {
                     var st = clone_state(s)
                     self.flow_bind(src, arm.pat, from, moves, mut st)
                     if arm.guard is Some(g) {
-                        // A guard that is false has run, so the later arms
-                        // see what it moved.
+                        const outer = self.flow.guard
+                        self.flow.guard = Some(self.body.exprs.get(g).span)
                         self.flow_expr(src, g, mut st, false)
-                        s = join(s, st)
+                        self.flow.guard = outer
                     }
                     // An arm's value is the match's value.
                     self.flow_expr(src, arm.body, mut st, true)

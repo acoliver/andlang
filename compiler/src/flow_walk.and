@@ -64,12 +64,17 @@ impl Globals {
         if !s.live {
             return st
         }
+        // `flow_block` checks a deferred block against the guard it is
+        // written in; the guard a jump leaves does not restrict it.
+        const guard = self.flow.guard
+        self.flow.guard = None
         var i = self.flow.defers.len()
         while i > from {
             i -= 1
             const d = self.flow.defers[i]
             self.flow_block(src, d, mut st, false)
         }
+        self.flow.guard = guard
         st
     }
 

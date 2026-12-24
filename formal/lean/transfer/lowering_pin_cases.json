@@ -2797,5 +2797,56 @@
   "loops_f_format_key_after_wipe": {
     "source_error": "error[E0601]",
     "rejection_diagnostic": "ownership: rejected at PC 25 (function 2)"
+  },
+  "patterns_gm_t_own_local": {
+    "interpreter_stdout": ""
+  },
+  "patterns_gm_t_body_moves": {
+    "interpreter_stdout": ""
+  },
+  "patterns_gm_t_defer_own_local": {
+    "interpreter_stdout": "eat old string long enough to require a heap allocation\nold string long enough to require a heap allocation\n"
+  },
+  "patterns_gm_t_defer_outside": {
+    "interpreter_stdout": "eat old string long enough to require a heap allocation\n"
+  },
+  "patterns_gm_t_closure_own_local": {
+    "interpreter_stdout": "local to check\nnext\n"
+  },
+  "ownership_rules_b15_f_guard_move": {
+    "source_error": "error[E0530]"
+  },
+  "ownership_rules_b15_f_guard_move_nested": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_sl_guard_takes_local": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_ig_f_or_guard_moves": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_ig_f_or_moves_guard": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_pg_g_moves": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_gm_f_later_arm": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_gm_f_other_pattern": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_gm_f_nested_guard": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_gm_f_arm_binding": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_gm_f_defer_moves": {
+    "source_error": "error[E0530]"
+  },
+  "patterns_gm_f_defer_run_by_return": {
+    "source_error": "error[E0530]"
   }
 }

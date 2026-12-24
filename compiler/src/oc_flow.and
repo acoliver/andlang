@@ -250,7 +250,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
             if !cx.live {
                 return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
             }
-            cx.defers.push((d, cx.loops.len()))
+            cx.defers.push((d, cx.loops.len(), cx.guarded.clone()))
         } else {
             if cx.views.is_empty() && cx.defers.len() == mark {
                 if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((t, els)) {
