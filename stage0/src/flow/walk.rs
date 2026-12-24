@@ -401,7 +401,10 @@ impl Analyzer<'_> {
                     let mut st = s.clone();
                     self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
                     if let Some(g) = &mut arm.guard {
+                        // A guard that is false has run, so the later arms
+                        // see what it moved.
                         self.expr(g, &mut st, false);
+                        *s = join(s, &st);
                     }
                     // An arm's value is the match's value.
                     let _ = consume;
