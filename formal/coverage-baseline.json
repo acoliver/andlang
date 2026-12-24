@@ -1605,7 +1605,9 @@
     [
      "theories/CapturePrefix.boundary_cases"
     ],
-    []
+    [
+     "Core0.CapturePrefix.boundaryCases"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited capture_prefix_spec": [
@@ -1613,7 +1615,9 @@
     [
      "theories/CapturePrefix.capture_prefix_spec"
     ],
-    []
+    [
+     "Core0.CapturePrefix.capturePrefixSpec"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited forwarded_slots": [
@@ -1621,7 +1625,9 @@
     [
      "theories/CapturePrefix.forwarded_slots"
     ],
-    []
+    [
+     "Core0.CapturePrefix.forwardedSlots"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited later_mismatch": [
@@ -1629,7 +1635,9 @@
     [
      "theories/CapturePrefix.later_mismatch"
     ],
-    []
+    [
+     "Core0.CapturePrefix.laterMismatch"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited mixed_suffixes": [
@@ -1637,7 +1645,9 @@
     [
      "theories/CapturePrefix.mixed_suffixes"
     ],
-    []
+    [
+     "Core0.CapturePrefix.mixedSuffixes"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited passage_iff": [
@@ -1645,7 +1655,9 @@
     [
      "theories/CapturePrefix.passage_iff"
     ],
-    []
+    [
+     "Core0.CapturePrefix.passageIff"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited prefix_lengths": [
@@ -1653,7 +1665,9 @@
     [
      "theories/CapturePrefix.prefix_lengths"
     ],
-    []
+    [
+     "Core0.CapturePrefix.prefixLengths"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited prefix_suffixes": [
@@ -1661,7 +1675,9 @@
     [
      "theories/CapturePrefix.prefix_suffixes"
     ],
-    []
+    [
+     "Core0.CapturePrefix.prefixSuffixes"
+    ]
    ]
   ],
   "theories/CapturePrefixAssumptions.v audited shape_eqb_spec": [
@@ -1669,7 +1685,9 @@
     [
      "theories/CapturePrefix.shape_eqb_spec"
     ],
-    []
+    [
+     "Core0.CapturePrefix.shapeEqSpec"
+    ]
    ]
   ],
   "theories/CaptureReadyAssumptions.v audited Controls.before_borrow": [
@@ -3259,7 +3277,9 @@
     [
      "theories/GraphCall.Controls.accepted"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.accepted"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.alias_boundary": [
@@ -3267,7 +3287,9 @@
     [
      "theories/GraphCall.Controls.alias_boundary"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.aliasBoundary"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.aliased_exclusive": [
@@ -3275,7 +3297,9 @@
     [
      "theories/GraphCall.Controls.aliased_exclusive"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.aliasedExclusive"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.certified_graph": [
@@ -3283,7 +3307,9 @@
     [
      "theories/GraphCall.Controls.certified_graph"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.certifiedGraph"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.lend_uninitialized": [
@@ -3291,7 +3317,9 @@
     [
      "theories/GraphCall.Controls.lend_uninitialized"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.lendUninitialized"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.move_boundary": [
@@ -3299,7 +3327,9 @@
     [
      "theories/GraphCall.Controls.move_boundary"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.moveBoundary"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.move_while_lent": [
@@ -3307,7 +3337,9 @@
     [
      "theories/GraphCall.Controls.move_while_lent"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.moveWhileLent"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.runs": [
@@ -3315,7 +3347,9 @@
     [
      "theories/GraphCall.Controls.runs"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.runs"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited Controls.shared_callee_write": [
@@ -3323,7 +3357,9 @@
     [
      "theories/GraphCall.Controls.shared_callee_write"
     ],
-    []
+    [
+     "Core0.GraphCall.Controls.sharedCalleeWrite"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited arg_atom_sound": [
@@ -3331,7 +3367,9 @@
     [
      "theories/GraphCall.arg_atom_sound"
     ],
-    []
+    [
+     "Core0.GraphCall.argAtomSound"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited frame_stable": [
@@ -3339,7 +3377,9 @@
     [
      "theories/GraphCall.frame_stable"
     ],
-    []
+    [
+     "Core0.GraphCall.frameStable"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited reserve_shift": [
@@ -3347,7 +3387,9 @@
     [
      "theories/GraphCall.reserve_shift"
     ],
-    []
+    [
+     "Core0.GraphCall.reserveShift"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited sym_inputs_sound": [
@@ -3355,7 +3397,9 @@
     [
      "theories/GraphCall.sym_inputs_sound"
     ],
-    []
+    [
+     "Core0.GraphCall.symInputsSound"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited validated2_certified": [
@@ -3363,7 +3407,9 @@
     [
      "theories/GraphCall.validated2_certified"
     ],
-    []
+    [
+     "Core0.GraphCall.validated2Certified"
+    ]
    ]
   ],
   "theories/GraphCallAssumptions.v audited validated_fn2": [
@@ -3371,7 +3417,9 @@
     [
      "theories/GraphCall.validated_fn2"
     ],
-    []
+    [
+     "Core0.GraphCall.validatedFn2"
+    ]
    ]
   ],
   "theories/GraphCallbackAssumptions.v audited at_rel": [
@@ -3555,7 +3603,9 @@
     [
      "theories/GraphCheck.Controls.accepted"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.accepted"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.certified_graph": [
@@ -3563,7 +3613,9 @@
     [
      "theories/GraphCheck.Controls.certified_graph"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.certifiedGraph"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.missing_table": [
@@ -3571,7 +3623,9 @@
     [
      "theories/GraphCheck.Controls.missing_table"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.missingTable"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.read_before_write": [
@@ -3579,7 +3633,9 @@
     [
      "theories/GraphCheck.Controls.read_before_write"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.readBeforeWrite"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.runs": [
@@ -3587,7 +3643,9 @@
     [
      "theories/GraphCheck.Controls.runs"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.runs"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.shared_write": [
@@ -3595,7 +3653,9 @@
     [
      "theories/GraphCheck.Controls.shared_write"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.sharedWrite"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.wrong_final_facts": [
@@ -3603,7 +3663,9 @@
     [
      "theories/GraphCheck.Controls.wrong_final_facts"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.wrongFinalFacts"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited Controls.wrong_result_shape": [
@@ -3611,7 +3673,9 @@
     [
      "theories/GraphCheck.Controls.wrong_result_shape"
     ],
-    []
+    [
+     "Core0.GraphCheck.Controls.wrongResultShape"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited atom_infer_sound": [
@@ -3619,7 +3683,9 @@
     [
      "theories/GraphCheck.atom_infer_sound"
     ],
-    []
+    [
+     "Core0.GraphCheck.atomInferSound"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited local_access": [
@@ -3627,7 +3693,9 @@
     [
      "theories/GraphCheck.local_access"
     ],
-    []
+    [
+     "Core0.GraphCheck.localAccess"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited local_stable": [
@@ -3635,7 +3703,9 @@
     [
      "theories/GraphCheck.local_stable"
     ],
-    []
+    [
+     "Core0.GraphCheck.localStable"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited main_stable": [
@@ -3643,7 +3713,9 @@
     [
      "theories/GraphCheck.main_stable"
     ],
-    []
+    [
+     "Core0.GraphCheck.mainStable"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited param_access": [
@@ -3651,7 +3723,9 @@
     [
      "theories/GraphCheck.param_access"
     ],
-    []
+    [
+     "Core0.GraphCheck.paramAccess"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited sym_atom_sound": [
@@ -3659,7 +3733,9 @@
     [
      "theories/GraphCheck.sym_atom_sound"
     ],
-    []
+    [
+     "Core0.GraphCheck.symAtomSound"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited sym_write_sound": [
@@ -3667,7 +3743,9 @@
     [
      "theories/GraphCheck.sym_write_sound"
     ],
-    []
+    [
+     "Core0.GraphCheck.symWriteSound"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited validated_certified": [
@@ -3675,7 +3753,9 @@
     [
      "theories/GraphCheck.validated_certified"
     ],
-    []
+    [
+     "Core0.GraphCheck.validatedCertified"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited validated_function": [
@@ -3683,7 +3763,9 @@
     [
      "theories/GraphCheck.validated_function"
     ],
-    []
+    [
+     "Core0.GraphCheck.validatedFunction"
+    ]
    ]
   ],
   "theories/GraphCheckAssumptions.v audited write_infer_sound": [
@@ -3691,7 +3773,9 @@
     [
      "theories/GraphCheck.write_infer_sound"
     ],
-    []
+    [
+     "Core0.GraphCheck.writeInferSound"
+    ]
    ]
   ],
   "theories/GraphClosureAssumptions.v audited closure_parts": [
@@ -3771,7 +3855,9 @@
     [
      "theories/GraphForward.Controls.accepted"
     ],
-    []
+    [
+     "Core0.GraphForward.Controls.accepted"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited Controls.alias_boundary": [
@@ -3779,7 +3865,9 @@
     [
      "theories/GraphForward.Controls.alias_boundary"
     ],
-    []
+    [
+     "Core0.GraphForward.Controls.aliasBoundary"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited Controls.caller_alias": [
@@ -3787,7 +3875,9 @@
     [
      "theories/GraphForward.Controls.caller_alias"
     ],
-    []
+    [
+     "Core0.GraphForward.Controls.callerAlias"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited Controls.certified_graph": [
@@ -3795,7 +3885,9 @@
     [
      "theories/GraphForward.Controls.certified_graph"
     ],
-    []
+    [
+     "Core0.GraphForward.Controls.certifiedGraph"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited Controls.runs": [
@@ -3803,7 +3895,9 @@
     [
      "theories/GraphForward.Controls.runs"
     ],
-    []
+    [
+     "Core0.GraphForward.Controls.runs"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited Controls.upgrade_boundary": [
@@ -3811,7 +3905,9 @@
     [
      "theories/GraphForward.Controls.upgrade_boundary"
     ],
-    []
+    [
+     "Core0.GraphForward.Controls.upgradeBoundary"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited arg_atom2_sound": [
@@ -3819,7 +3915,9 @@
     [
      "theories/GraphForward.arg_atom2_sound"
     ],
-    []
+    [
+     "Core0.GraphForward.argAtom2Sound"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited compat_real": [
@@ -3827,7 +3925,9 @@
     [
      "theories/GraphForward.compat_real"
     ],
-    []
+    [
+     "Core0.GraphForward.compatReal"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited frame3_stable": [
@@ -3835,7 +3935,9 @@
     [
      "theories/GraphForward.frame3_stable"
     ],
-    []
+    [
+     "Core0.GraphForward.frame3Stable"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited reserve_disjoint": [
@@ -3843,7 +3945,9 @@
     [
      "theories/GraphForward.reserve_disjoint"
     ],
-    []
+    [
+     "Core0.GraphForward.reserveDisjoint"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited reserve_real": [
@@ -3851,7 +3955,9 @@
     [
      "theories/GraphForward.reserve_real"
     ],
-    []
+    [
+     "Core0.GraphForward.reserveReal"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited sym_inputs2_sound": [
@@ -3859,7 +3965,9 @@
     [
      "theories/GraphForward.sym_inputs2_sound"
     ],
-    []
+    [
+     "Core0.GraphForward.symInputs2Sound"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited validated3_certified": [
@@ -3867,7 +3975,9 @@
     [
      "theories/GraphForward.validated3_certified"
     ],
-    []
+    [
+     "Core0.GraphForward.validated3Certified"
+    ]
    ]
   ],
   "theories/GraphForwardAssumptions.v audited validated3_fn": [
@@ -3875,7 +3985,9 @@
     [
      "theories/GraphForward.validated3_fn"
     ],
-    []
+    [
+     "Core0.GraphForward.validated3Fn"
+    ]
    ]
   ],
   "theories/GraphHandoffAssumptions.v audited Controls.accepted": [
@@ -4456,7 +4568,9 @@
     [
      "theories/GraphNested.Controls.accepted"
     ],
-    []
+    [
+     "Core0.GraphNested.Controls.accepted"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited Controls.certified_graph": [
@@ -4464,7 +4578,9 @@
     [
      "theories/GraphNested.Controls.certified_graph"
     ],
-    []
+    [
+     "Core0.GraphNested.Controls.certifiedGraph"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited Controls.needs_nesting": [
@@ -4472,7 +4588,9 @@
     [
      "theories/GraphNested.Controls.needs_nesting"
     ],
-    []
+    [
+     "Core0.GraphNested.Controls.needsNesting"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited Controls.pending_boundary": [
@@ -4480,7 +4598,9 @@
     [
      "theories/GraphNested.Controls.pending_boundary"
     ],
-    []
+    [
+     "Core0.GraphNested.Controls.pendingBoundary"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited Controls.runs": [
@@ -4488,7 +4608,9 @@
     [
      "theories/GraphNested.Controls.runs"
     ],
-    []
+    [
+     "Core0.GraphNested.Controls.runs"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited frame4_stable": [
@@ -4496,7 +4618,9 @@
     [
      "theories/GraphNested.frame4_stable"
     ],
-    []
+    [
+     "Core0.GraphNested.frame4Stable"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited inputs_protect": [
@@ -4504,7 +4628,9 @@
     [
      "theories/GraphNested.inputs_protect"
     ],
-    []
+    [
+     "Core0.GraphNested.inputsProtect"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited nested_atom": [
@@ -4512,7 +4638,9 @@
     [
      "theories/GraphNested.nested_atom"
     ],
-    []
+    [
+     "Core0.GraphNested.nestedAtom"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited nested_inputs": [
@@ -4520,7 +4648,9 @@
     [
      "theories/GraphNested.nested_inputs"
     ],
-    []
+    [
+     "Core0.GraphNested.nestedInputs"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited nested_reserve": [
@@ -4528,7 +4658,9 @@
     [
      "theories/GraphNested.nested_reserve"
     ],
-    []
+    [
+     "Core0.GraphNested.nestedReserve"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited reserve_protect": [
@@ -4536,7 +4668,9 @@
     [
      "theories/GraphNested.reserve_protect"
     ],
-    []
+    [
+     "Core0.GraphNested.reserveProtect"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited scopeL_layers": [
@@ -4544,7 +4678,9 @@
     [
      "theories/GraphNested.scopeL_layers"
     ],
-    []
+    [
+     "Core0.GraphNested.scopeLLayers"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited validated4_certified": [
@@ -4552,7 +4688,9 @@
     [
      "theories/GraphNested.validated4_certified"
     ],
-    []
+    [
+     "Core0.GraphNested.validated4Certified"
+    ]
    ]
   ],
   "theories/GraphNestedAssumptions.v audited validated4_fn": [
@@ -4560,7 +4698,9 @@
     [
      "theories/GraphNested.validated4_fn"
     ],
-    []
+    [
+     "Core0.GraphNested.validated4Fn"
+    ]
    ]
   ],
   "theories/GraphPrivateAssumptions.v audited call_reserve8": [
@@ -5839,7 +5979,9 @@
     [
      "theories/NestedLoans.ThreeSlots.accepted"
     ],
-    []
+    [
+     "Core0.NestedLoans.ThreeSlots.accepted"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited ThreeSlots.disjoint_operand": [
@@ -5847,7 +5989,9 @@
     [
      "theories/NestedLoans.ThreeSlots.disjoint_operand"
     ],
-    []
+    [
+     "Core0.NestedLoans.ThreeSlots.disjointOperand"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited ThreeSlots.no_table": [
@@ -5855,7 +5999,9 @@
     [
      "theories/NestedLoans.ThreeSlots.no_table"
     ],
-    []
+    [
+     "Core0.NestedLoans.ThreeSlots.noTable"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited ThreeSlots.result": [
@@ -5863,7 +6009,9 @@
     [
      "theories/NestedLoans.ThreeSlots.result"
     ],
-    []
+    [
+     "Core0.NestedLoans.ThreeSlots.result"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited ThreeSlots.safe": [
@@ -5871,7 +6019,9 @@
     [
      "theories/NestedLoans.ThreeSlots.safe"
     ],
-    []
+    [
+     "Core0.NestedLoans.ThreeSlots.safe"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited ThreeSlots.same_root": [
@@ -5879,7 +6029,9 @@
     [
      "theories/NestedLoans.ThreeSlots.same_root"
     ],
-    []
+    [
+     "Core0.NestedLoans.ThreeSlots.sameRoot"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited checked_descendant": [
@@ -5887,7 +6039,9 @@
     [
      "theories/NestedLoans.checked_descendant"
     ],
-    []
+    [
+     "Core0.NestedLoans.checkedDescendant"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited checked_operand": [
@@ -5895,7 +6049,9 @@
     [
      "theories/NestedLoans.checked_operand"
     ],
-    []
+    [
+     "Core0.NestedLoans.checkedOperand"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited descendant_compatible": [
@@ -5903,7 +6059,9 @@
     [
      "theories/NestedLoans.descendant_compatible"
     ],
-    []
+    [
+     "Core0.NestedLoans.descendantCompatible"
+    ]
    ]
   ],
   "theories/NestedLoansAssumptions.v audited reaches_continuation": [
@@ -5911,7 +6069,9 @@
     [
      "theories/NestedLoans.reaches_continuation"
     ],
-    []
+    [
+     "Core0.NestedLoans.reachesContinuation"
+    ]
    ]
   ],
   "theories/NestedTakeAssumptions.v audited different_root_result": [
@@ -9994,6 +10154,50 @@
    "Canonical.unique",
    "c70f5f5d4cebc95f4ad62f35b4905ece2d4270ef74e323731ba3ff49469d85b7"
   ],
+  "theories/CapturePrefix.agrees_at": [
+   "Core0.CapturePrefix.agreesAt",
+   "eddc110c07c880c230618e89a07b44b91577fa8c11e114a725492e14cd8c60a4"
+  ],
+  "theories/CapturePrefix.boundary_cases": [
+   "Core0.CapturePrefix.boundaryCases",
+   "3cd57a23dae4a991a1dddc5ac218275fd678a22d1554c4276cb0404b4348dc53"
+  ],
+  "theories/CapturePrefix.capture_prefix_spec": [
+   "Core0.CapturePrefix.capturePrefixSpec",
+   "69c5b598cbf38c9857283d14a7ffc00ab9b352a04cabe8ef38586b6f4d102482"
+  ],
+  "theories/CapturePrefix.forwarded_slots": [
+   "Core0.CapturePrefix.forwardedSlots",
+   "33c8359be75c7d62cca0fc7db9d9f329cb3b1653e92df8acc8cd29a665c71d58"
+  ],
+  "theories/CapturePrefix.later_mismatch": [
+   "Core0.CapturePrefix.laterMismatch",
+   "f03f13f8ac3e36f459e8e09b2d69a9cf5d02d718ac1b4f7b4cb0aad675c661de"
+  ],
+  "theories/CapturePrefix.mixed": [
+   "Core0.CapturePrefix.mixed",
+   "5920a21d1bffd9dabb298ae7317cb81694aa40ce2f486d1e360a0617b9b4e986"
+  ],
+  "theories/CapturePrefix.mixed_suffixes": [
+   "Core0.CapturePrefix.mixedSuffixes",
+   "452718781a81cb064536a1d1a97252e31854fb3531927a8b69570538520b80cd"
+  ],
+  "theories/CapturePrefix.passage_iff": [
+   "Core0.CapturePrefix.passageIff",
+   "e63132dd853e288e5aa583d6c3c962379bea776df66387b06dcd6310cfe65e63"
+  ],
+  "theories/CapturePrefix.prefix_lengths": [
+   "Core0.CapturePrefix.prefixLengths",
+   "182f10d2bee7d4177f6526d904f7cccee1fd025e9aa0d1d75142d545d6208ea8"
+  ],
+  "theories/CapturePrefix.prefix_suffixes": [
+   "Core0.CapturePrefix.prefixSuffixes",
+   "223c98a60760167131506770fd3ff17edae976727e4ea39012a66834c5779e6b"
+  ],
+  "theories/CapturePrefix.shape_eqb_spec": [
+   "Core0.CapturePrefix.shapeEqSpec",
+   "c1466a36cdf278c1b45b9bb9fefdc894aa7ef53572646605534b829a71f3035f"
+  ],
   "theories/Captures.Examples.F": [
    "Core0.Captures.Examples.F",
    "2cb9aaca90a0a5c0a577ab3628d7f8274e33b95a65a3115e8abe10de52d09a50"
@@ -12398,6 +12602,1130 @@
    "Generate.auditClaims",
    "898c52807df585be05dcd6eed310e1239e56e1f24dbe29a63e6aae15828065a8"
   ],
+  "theories/GraphCall.C": [
+   "Core0.GraphCall.C",
+   "fa2995f6aca4c2ecae430a56309be4ccacf70e97c449bae41d579e5d93fe5300"
+  ],
+  "theories/GraphCall.C0": [
+   "Core0.GraphCall.C0",
+   "1290d313474ed790ce8c321865355a6b9fc6613e31571322c5e65f014de06df8"
+  ],
+  "theories/GraphCall.Controls.accepted": [
+   "Core0.GraphCall.Controls.accepted",
+   "8625b80225d1e86f1ca0311f7c60fbb223983fc1957d6c51e5485851fc13cffd"
+  ],
+  "theories/GraphCall.Controls.alias_boundary": [
+   "Core0.GraphCall.Controls.aliasBoundary",
+   "cbdcd9c09dc6539a8001f7287bb01eda7bcf2b429848dd484ac9dec2f173cd70"
+  ],
+  "theories/GraphCall.Controls.aliased_exclusive": [
+   "Core0.GraphCall.Controls.aliasedExclusive",
+   "2b490d90a489f80a6d9820bfb53005b86ba2cfbe0f414160feda08670bfaabf8"
+  ],
+  "theories/GraphCall.Controls.body": [
+   "Core0.GraphCall.Controls.body",
+   "d313a6e6127130de6dc4b1ac4589c6c5da159197847f1f306e7d3577b87a73a4"
+  ],
+  "theories/GraphCall.Controls.bump": [
+   "Core0.GraphCall.Controls.bump",
+   "529c3439d09f2afd3e8ead726e35ccdb6049c408de2d8621f1a1c0250b2ab701"
+  ],
+  "theories/GraphCall.Controls.call0": [
+   "Core0.GraphCall.Controls.call0",
+   "58def6ad42fdb21a691a02d12a667c7dc68e1f8ef28f5da7c40aee72ddc4e408"
+  ],
+  "theories/GraphCall.Controls.certified_graph": [
+   "Core0.GraphCall.Controls.certifiedGraph",
+   "a35bc7a14d2122686ee2954b2bf2959886d1668e5b78d13863b0b9ed1c739bb3"
+  ],
+  "theories/GraphCall.Controls.check": [
+   "Core0.GraphCall.Controls.check",
+   "230cce8c14895a54890bc40fb36da7d1b2de8fabf8643ded35e65360d7d49ae8"
+  ],
+  "theories/GraphCall.Controls.check_y": [
+   "Core0.GraphCall.Controls.checkY",
+   "588058fa90221c508308385f0f506d0ebc857cb8354a6864005b216231e3ed87"
+  ],
+  "theories/GraphCall.Controls.evidence": [
+   "Core0.GraphCall.Controls.evidence",
+   "233f5f0d2e3044eaf38fd49f7921e57779c96959d25f2ea292077f6016e34897"
+  ],
+  "theories/GraphCall.Controls.fns": [
+   "Core0.GraphCall.Controls.fns",
+   "34531a8cc8a77162a2d7104c8d4572cfcac747b0be9ae9f9b24baa5357f83d71"
+  ],
+  "theories/GraphCall.Controls.graph": [
+   "Core0.GraphCall.Controls.graph",
+   "b300cfd541d7ad1c8fb0b952574eb8387b842785fa7dd6ef25c1510dda10d255"
+  ],
+  "theories/GraphCall.Controls.graph_with": [
+   "Core0.GraphCall.Controls.graphWith",
+   "bd66f0a624337b0d84f85e5ea68eb23982d2a1384b3d0be051defc66172e2f74"
+  ],
+  "theories/GraphCall.Controls.lend_uninitialized": [
+   "Core0.GraphCall.Controls.lendUninitialized",
+   "3cc9c17ff8adcb2fe7edb3970bc1118d5c6276b79e3a7421bc36515c212d3dc3"
+  ],
+  "theories/GraphCall.Controls.main_rows": [
+   "Core0.GraphCall.Controls.mainRows",
+   "c288425056cd44b21382c3da4f005350fde98d2b05249201e9d03d3d6115508d"
+  ],
+  "theories/GraphCall.Controls.move_boundary": [
+   "Core0.GraphCall.Controls.moveBoundary",
+   "45ac441a2c2b2521aef6b8f975abbb644cb7c86a4d0f4888108e3552a03c79ef"
+  ],
+  "theories/GraphCall.Controls.move_while_lent": [
+   "Core0.GraphCall.Controls.moveWhileLent",
+   "130a0cf0778886d4389b3bd154a21458b02c8652b90ce9d7195667ac2d166f75"
+  ],
+  "theories/GraphCall.Controls.pair": [
+   "Core0.GraphCall.Controls.pair",
+   "6f17b8de2212830c7c333202f38e91553d081eb8c73346151f5658b53c3aa7d6"
+  ],
+  "theories/GraphCall.Controls.rows_y": [
+   "Core0.GraphCall.Controls.rowsY",
+   "74805fea140d64ce0a0c9fdb94ea83cdbcb1d263a743c0a859e731b45f5de692"
+  ],
+  "theories/GraphCall.Controls.runs": [
+   "Core0.GraphCall.Controls.runs",
+   "d73eb32459b6279d6dd2a690831515fb97fd8397f372d9c8ba74d623d681a9f1"
+  ],
+  "theories/GraphCall.Controls.shared_callee_write": [
+   "Core0.GraphCall.Controls.sharedCalleeWrite",
+   "cbd84576c8ad6be938156b738cfab3cd8761c6e0149003d4ff2c0386847d607d"
+  ],
+  "theories/GraphCall.Controls.x": [
+   "Core0.GraphCall.Controls.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/GraphCall.Controls.y": [
+   "Core0.GraphCall.Controls.y",
+   "493923aafd6c783451126b6376e8a8ce439ee4af43b9669a124406bd46e868cd"
+  ],
+  "theories/GraphCall.I": [
+   "Core0.GraphCall.I",
+   "038a58e3accc1cf0a903ec5b4dd5c4e867812dcbc54e539b57edd5fea0ddf459"
+  ],
+  "theories/GraphCall.I0": [
+   "Core0.GraphCall.I0",
+   "e2099e9ac3de4600a605908a72d9fe792d1a45eadb94a78aed4e7ede133a1f53"
+  ],
+  "theories/GraphCall.J": [
+   "Core0.GraphCall.J",
+   "182d1ca71332d844238f00a4a52d4a4be303588a29a7a3b6280645b2237f78ab"
+  ],
+  "theories/GraphCall.aligned": [
+   "Core0.GraphCall.aligned",
+   "5ef53e95ede6ce83621bc51ad687f31a9674fd2dcdfbc8db6d0bcfbbe3ac13cf"
+  ],
+  "theories/GraphCall.aligned_spec": [
+   "Core0.GraphCall.alignedSpec",
+   "7081a67e5f66509fc119a35444f1de420ae538f628e7434065c2a764520f5061"
+  ],
+  "theories/GraphCall.arg_atom": [
+   "Core0.GraphCall.argAtom",
+   "fa32d8f85e3a8d1f64f1cd56f946eafeb8e0d397342fc505168993deb7b53609"
+  ],
+  "theories/GraphCall.arg_atom_sound": [
+   "Core0.GraphCall.argAtomSound",
+   "a432ff3c1cfdee43e8320cd131f0a26de5c3c457a3fb307eae6372cf1da268ad"
+  ],
+  "theories/GraphCall.call_ok": [
+   "Core0.GraphCall.callOk",
+   "b4b8a4aa290888e981b8a78fae5d41a84cbda1794e33d0f0db86d5e62c2b3809"
+  ],
+  "theories/GraphCall.clear_app": [
+   "Core0.GraphCall.clearApp",
+   "33f5b2ecfc542e1acda1213f3a3ee46a1e1b0efb853499b6ab640bb6cd365a6b"
+  ],
+  "theories/GraphCall.clear_shift": [
+   "Core0.GraphCall.clearShift",
+   "7fdfe6f115017109906aa85ece3e016a482b2d685f27d635853ae9c60e22db74"
+  ],
+  "theories/GraphCall.compat": [
+   "Core0.GraphCall.compat",
+   "06a3a4bbc06d9a21177af6230f1c0fa7191d3cc69a23d6d3961d8de2c8ac1fc4"
+  ],
+  "theories/GraphCall.exclusions_app": [
+   "Core0.GraphCall.exclusionsApp",
+   "bddf7b8cd998c4e3bbccaf9228c02741ef4e9584a14e86ff27ea090eab991327"
+  ],
+  "theories/GraphCall.exclusions_skip": [
+   "Core0.GraphCall.exclusionsSkip",
+   "5096a823de9287fd08cec18eba0296e26ad072022e6870e56149c354d3f7f69c"
+  ],
+  "theories/GraphCall.final": [
+   "Core0.GraphCall.final",
+   "569e32e9d833c4b0338b8e42373d8ff13f9580cb120d19c980affdd553e99fca"
+  ],
+  "theories/GraphCall.fr": [
+   "Core0.GraphCall.fr",
+   "4bff157e9f33f3be5bd7b0e31cbce4b6722e8f1635b3cb98e4e41eb2f91a1b5f"
+  ],
+  "theories/GraphCall.frame_stable": [
+   "Core0.GraphCall.frameStable",
+   "f0f29154ea6afe00c25cb8a5ab76642e7a197ac11b40ea2241be044896fb3fd8"
+  ],
+  "theories/GraphCall.gather_ok": [
+   "Core0.GraphCall.gatherOk",
+   "d1be64e2046e74cbf50a0c06e3bbcafd09b70187ec3f098f30e79388aab63b1f"
+  ],
+  "theories/GraphCall.give_fn": [
+   "Core0.GraphCall.giveFn",
+   "61848dd7aac6fa49033b2efb45f43ecc283b2fe6e2d560544b229ad0e21ac719"
+  ],
+  "theories/GraphCall.give_main": [
+   "Core0.GraphCall.giveMain",
+   "cb68023fd1e14a6e5801fe4e7418c493e77dbce80f1b8fdfd4e4ab849ef2ad6c"
+  ],
+  "theories/GraphCall.hold": [
+   "Core0.GraphCall.hold",
+   "047360649f5d6145db1f340560752a7584233f54131febc3069cf012bbba44e3"
+  ],
+  "theories/GraphCall.install_live": [
+   "Core0.GraphCall.installLive",
+   "402d73a8feb3c498111e55bd53a1b44a356f742cd43239c965f67ab428e55005"
+  ],
+  "theories/GraphCall.install_name": [
+   "Core0.GraphCall.installName",
+   "8e11cf4369dc13292622a7bff4df0bb74cf8836cfef568e0767c747ddbf7e3f8"
+  ],
+  "theories/GraphCall.inv": [
+   "Core0.GraphCall.Inv",
+   "730298c7a847abf76bf61aa853eaddcc4d8fa40338d64720b037cf487fbc577d"
+  ],
+  "theories/GraphCall.may_use_own": [
+   "Core0.GraphCall.mayUseOwn",
+   "3dce9cf6d2ca14e72407034504e025fe57785c02d9af3965b6793b8386f3ba92"
+  ],
+  "theories/GraphCall.mode_eqb": [
+   "Core0.GraphCall.modeEqB",
+   "402385027f2a93c7120460fc8d60a82c0604202ca5e7429ae88bed71e766aee9"
+  ],
+  "theories/GraphCall.node2_ok": [
+   "Core0.GraphCall.node2Ok",
+   "b5ce34dd65a77bcfca1ecdc65a898ed4955ead7b0576ce296a35f3e8164e85e3"
+  ],
+  "theories/GraphCall.overlaps_local": [
+   "Core0.GraphCall.overlapsLocal",
+   "ef6ab3610f437403449ac7104dab96beb3bcdf514a06829777652aec4401a332"
+  ],
+  "theories/GraphCall.pairwise": [
+   "Core0.GraphCall.pairwise",
+   "f26fc4520b23156aee19513e5148c190580dd4dba5b86bb1da0aef2e212242dc"
+  ],
+  "theories/GraphCall.pairwise_spec": [
+   "Core0.GraphCall.pairwiseSpec",
+   "7fdf001987c22127602ab89317ea7afdddb2f9838321c9f7fc7539dc7feae7a3"
+  ],
+  "theories/GraphCall.ready_b": [
+   "Core0.GraphCall.readyB",
+   "54e60db74bbefbc3e929ed7874d4b682db9bfc21c5837958b2e0fc67156675b2"
+  ],
+  "theories/GraphCall.reserve_shift": [
+   "Core0.GraphCall.reserveShift",
+   "804a74af467c3714bffa9bc76c58a68a5f5328fbfce6f175e2709a96b1b1187f"
+  ],
+  "theories/GraphCall.shiftG": [
+   "Core0.GraphCall.shiftG",
+   "d5c2397cd1ff6297eea1737ef153498ca84077eed594f14f0853cdccdcab55b2"
+  ],
+  "theories/GraphCall.shiftL": [
+   "Core0.GraphCall.shiftL",
+   "b33e03890dea34f6d11a590bafa19674f44b8813a9f8bb3880e0eb94c5ad7c5b"
+  ],
+  "theories/GraphCall.shiftg": [
+   "Core0.GraphCall.shiftg",
+   "b4f03363b52d648d1e7ba1880f71c42a3c51c392244c76c0dd3af411d0b0bbd4"
+  ],
+  "theories/GraphCall.sinkG": [
+   "Core0.GraphCall.sinkG",
+   "07845ea20cd0c86e53b42c4c43a3de73564281a15addc22a742b65437fc65c69"
+  ],
+  "theories/GraphCall.sinkG_public": [
+   "Core0.GraphCall.sinkGPublic",
+   "07beadc7cb33cb237dadf501f1ce709333da315f8ca71759dd4b7e0b0fb410e0"
+  ],
+  "theories/GraphCall.somes": [
+   "Core0.GraphCall.somes",
+   "4968957561ac576f128b07e9c66e81eaa6a90dc7de03ff60f9a3d76d7a701a08"
+  ],
+  "theories/GraphCall.somes_map": [
+   "Core0.GraphCall.somesMap",
+   "5120149fc47c71dce98d30af8dda72fbb841be7b0b6f756c2c6340855890209d"
+  ],
+  "theories/GraphCall.somes_nth": [
+   "Core0.GraphCall.somesNth",
+   "18f3e4f3a5bb4b21812881ee28e4134aa1950b9c7252b5f78e92a2f3efc05daa"
+  ],
+  "theories/GraphCall.subplace_nil": [
+   "Core0.GraphCall.subplaceNil",
+   "ad578bf656275e1ef224c4a82a0ad05d154683529830d1c3ee261b485b386540"
+  ],
+  "theories/GraphCall.sym_inputs": [
+   "Core0.GraphCall.symInputs",
+   "d0b1f5022269fefc74ade82d9ac06133b21e8f5c68d792d8d35a4945c21eba9f"
+  ],
+  "theories/GraphCall.sym_inputs_sound": [
+   "Core0.GraphCall.symInputsSound",
+   "abe04e68e7f1ac40b9a0a3dafa161fee6971c6997955a8c2754446845a70d3c0"
+  ],
+  "theories/GraphCall.sym_reserve": [
+   "Core0.GraphCall.symReserve",
+   "57878da1c8b88a9a0fc2635d37a94a5592e69c0880391062747500ae53f02852"
+  ],
+  "theories/GraphCall.validate2": [
+   "Core0.GraphCall.validate2",
+   "724022be242d42bdb53d2a8ad2ac4d733c6557e37944f8f1cbdba57ca87838d1"
+  ],
+  "theories/GraphCall.validate_fn2": [
+   "Core0.GraphCall.validateFn2",
+   "4ab5cced0c8e1d931092f9f641ad08d05e8c0a622c3718c3cdda19a41dafccb5"
+  ],
+  "theories/GraphCall.validated2_certified": [
+   "Core0.GraphCall.validated2Certified",
+   "ac168d45b1691fdbc0e85c1c501f7ba3b4ea0d12c7dd5bca1be33aa640316392"
+  ],
+  "theories/GraphCall.validated_fn2": [
+   "Core0.GraphCall.validatedFn2",
+   "808eba16696b8e24dae20e8d174af0d019c7ffb5ffbddc1348f136db6ba6de74"
+  ],
+  "theories/GraphCheck.Controls.accepted": [
+   "Core0.GraphCheck.Controls.accepted",
+   "3298a6fb88c583a3a92d08ccec215491bcbb27fdbfaac5ed0faeb758c8509f77"
+  ],
+  "theories/GraphCheck.Controls.bump": [
+   "Core0.GraphCheck.Controls.bump",
+   "02410b080b862317577cc7ce9eaaa7d0a59597bdaedc1f28b245bcc99c553236"
+  ],
+  "theories/GraphCheck.Controls.certified_graph": [
+   "Core0.GraphCheck.Controls.certifiedGraph",
+   "8cf991fb961c2b0ec59ade5adadf912787979e2f3b870f23bb889ebd1dffd198"
+  ],
+  "theories/GraphCheck.Controls.fn_rows": [
+   "Core0.GraphCheck.Controls.fnRows",
+   "8c3feb76b8ba2460452d1f756f5ca07181de40dc086ce8b206e7077fa0964a6c"
+  ],
+  "theories/GraphCheck.Controls.graph": [
+   "Core0.GraphCheck.Controls.graph",
+   "3928645c1b6dc7b91ff9eff53d4f5d03d074df02852819cc21c5d172be100782"
+  ],
+  "theories/GraphCheck.Controls.main_rows": [
+   "Core0.GraphCheck.Controls.mainRows",
+   "f59d7f7ab405f8023be3fb39119fc818b138a4b3c094f0cb724751b57f549fdc"
+  ],
+  "theories/GraphCheck.Controls.missing_table": [
+   "Core0.GraphCheck.Controls.missingTable",
+   "90d1cda872dbad906e7869e1577976ee91e60201d285ce95fd4cae6c9bdf256a"
+  ],
+  "theories/GraphCheck.Controls.nodes": [
+   "Core0.GraphCheck.Controls.nodes",
+   "5f15453a83467a8c7b0c244c16ec4ec669fd717818a8e00686978f01f34ddfa1"
+  ],
+  "theories/GraphCheck.Controls.read_before_write": [
+   "Core0.GraphCheck.Controls.readBeforeWrite",
+   "518faab5d227a41964547344cdb5a02d5536ba3bc6015d1d11be458e4c302b23"
+  ],
+  "theories/GraphCheck.Controls.runs": [
+   "Core0.GraphCheck.Controls.runs",
+   "52611af26461d369f8640a39cff4b29d9d6322b30c5c735fdc491cffe86e5e2b"
+  ],
+  "theories/GraphCheck.Controls.shared_write": [
+   "Core0.GraphCheck.Controls.sharedWrite",
+   "d9320c095aedf4e2daa6b053986134145884190fdc6af0ebfca20b2a8a20ba63"
+  ],
+  "theories/GraphCheck.Controls.wrong_final_facts": [
+   "Core0.GraphCheck.Controls.wrongFinalFacts",
+   "254a011d4e3f36f5b5168aece9830cd118286ef0d9b5a5f0d8c4c4d15fc27b63"
+  ],
+  "theories/GraphCheck.Controls.wrong_result_shape": [
+   "Core0.GraphCheck.Controls.wrongResultShape",
+   "24dccb28fae16e16b23e9969ea2a06937e240dc94454cbb655238846918bf045"
+  ],
+  "theories/GraphCheck.Controls.x": [
+   "Core0.GraphCheck.Controls.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/GraphCheck.at_frame": [
+   "Core0.GraphCheck.atFrame",
+   "8301dc615eab83df4e59dd3e85e0edfca84b1f4763dc3855a68563abde501180"
+  ],
+  "theories/GraphCheck.atom_infer": [
+   "Core0.GraphCheck.atomInfer",
+   "a1af25bf761ee593d7b147774761feceaf1d30bfaef9f436224ea58059d38d7d"
+  ],
+  "theories/GraphCheck.atom_infer_sound": [
+   "Core0.GraphCheck.atomInferSound",
+   "f801cb7126e456526d289157808bacb561b0d0f2723290a6142cac4edefd74ae"
+  ],
+  "theories/GraphCheck.clear_read": [
+   "Core0.GraphCheck.clearRead",
+   "3f0ad7a2b5ca2fe52c45ef5bfa73dabaa51991edcaaa67ea205b72181666703b"
+  ],
+  "theories/GraphCheck.exclusions_bounded": [
+   "Core0.GraphCheck.exclusionsBounded",
+   "060dc0d6f992a77a9707e88ea5a482eb78d237da0b1b06d162abf10cf86de54b"
+  ],
+  "theories/GraphCheck.fact_eqb": [
+   "Core0.GraphCheck.factEqB",
+   "1f14ab71c8536aa9e91f6946c7ea37b2292d26490887b1a9ca27099b42fc101e"
+  ],
+  "theories/GraphCheck.fact_eqb_spec": [
+   "Core0.GraphCheck.factEqBSpec",
+   "fbac75dc493ff40a719dcc72ee770227b25289fe8fa89a2f42afeb0fd4393859"
+  ],
+  "theories/GraphCheck.facts_eqb": [
+   "Core0.GraphCheck.factsEqB",
+   "fac8f783c20a41becf4cdf9f94e67910b81362318d31acbfd45fc7f947a0c03e"
+  ],
+  "theories/GraphCheck.facts_eqb_spec": [
+   "Core0.GraphCheck.factsEqBSpec",
+   "ddc945d1abeb5d9aa39e65235c35b63682fac817a400306fc471197786aa00c9"
+  ],
+  "theories/GraphCheck.frame": [
+   "Core0.GraphCheck.frame",
+   "ef595b38f3fd4ee3984984d14498a5caa0ea735bb4a6e6d13b1bd6edc1fb20a8"
+  ],
+  "theories/GraphCheck.get_fields_app": [
+   "Core0.GraphCheck.getFieldsApp",
+   "55bedeff306c07ce30abba9ddc0875f322e30dc3c1f00fff67aa7bae6b35fb5c"
+  ],
+  "theories/GraphCheck.in_combine_left": [
+   "Core0.GraphCheck.inCombineLeft",
+   "e72f0e319bc1113354345ab1128970c9db04b80d13be7cc10fd58710f7c2e4c6"
+  ],
+  "theories/GraphCheck.local_access": [
+   "Core0.GraphCheck.localAccess",
+   "b9497ae5b2af1600dc187b556bbfe53e01f92b69cc84c25f603d9c6bf3f04a25"
+  ],
+  "theories/GraphCheck.local_inv": [
+   "Core0.GraphCheck.LocalInv",
+   "3283b9bb2d6dc14728c0e637f4a05436c5f8e5c0d813d6972f7cf00246492e41"
+  ],
+  "theories/GraphCheck.local_permit": [
+   "Core0.GraphCheck.localPermit",
+   "d2bd8ef27f7a6bf049586be38ec3dc8fa8910eb5779d4087da87170b0739a39c"
+  ],
+  "theories/GraphCheck.local_stable": [
+   "Core0.GraphCheck.localStable",
+   "bd7d643661d3d4b1c1060724dca1e6290bed32c7aced612616172434d4615c9f"
+  ],
+  "theories/GraphCheck.main_d": [
+   "Core0.GraphCheck.mainD",
+   "e897c843996093d252edc1fb8bb6a2430846200b79cce33590b10fa8762e3a2d"
+  ],
+  "theories/GraphCheck.main_inputs": [
+   "Core0.GraphCheck.mainInputs",
+   "57c92869a4c9113bb0397714022a2ace36ab5f06825e9c8f75a84b53c99452f0"
+  ],
+  "theories/GraphCheck.main_inv": [
+   "Core0.GraphCheck.MainInv",
+   "f3b9925c82e5725381fbd0519abbf3e6265836c0deb5f676490c1ebd4d906f5e"
+  ],
+  "theories/GraphCheck.main_node_ok": [
+   "Core0.GraphCheck.mainNodeOk",
+   "e4947360d899b96dce33f32cd5e4d48713de48f5ccaa1fa0ac9f9d306adfbcaa"
+  ],
+  "theories/GraphCheck.main_sink_ok": [
+   "Core0.GraphCheck.mainSinkOk",
+   "c2c2dfc027acae08462730152b871845b8230d4b1c0da5a45ddd1db453dca1a0"
+  ],
+  "theories/GraphCheck.main_stable": [
+   "Core0.GraphCheck.mainStable",
+   "18169af04a08b36784d24639e4e26c53b14040910d33ff9e923e25ce43b95b6d"
+  ],
+  "theories/GraphCheck.node_ok": [
+   "Core0.GraphCheck.nodeOk",
+   "42e38a650cd4d50e9294b3f33098b3fabddbd594a526549edd430745a7a2c84b"
+  ],
+  "theories/GraphCheck.param_access": [
+   "Core0.GraphCheck.paramAccess",
+   "fbdfa46b200cf7a8dabc119b54821f4f359d1637bfd0ca5558e669b12188b28c"
+  ],
+  "theories/GraphCheck.present": [
+   "Core0.GraphCheck.present",
+   "8fa407a975fb9167493899cc9b16831a75ef6a73e04290c4253ce5b12a3b069e"
+  ],
+  "theories/GraphCheck.present_in": [
+   "Core0.GraphCheck.presentIn",
+   "2d2ba3aa5d486c1f9465c737947673cb51f1142cf920b8fafbee6f8c21ff6c23"
+  ],
+  "theories/GraphCheck.read_from_change": [
+   "Core0.GraphCheck.readFromChange",
+   "21e3bf3639210ad54b92c362ce50dd8be94de24fd780829403811f4a5aa9c0de"
+  ],
+  "theories/GraphCheck.ready_field": [
+   "Core0.GraphCheck.readyField",
+   "af1798ea525aca4550781a8de3019ec3a2b5360897d4201ddc8c512b1f6978b0"
+  ],
+  "theories/GraphCheck.ready_treeb": [
+   "Core0.GraphCheck.readyTreeB",
+   "97917c3aa8dd457f61b2f3bb55cf88f8af28aea2e44da8e53f156e5facbbc16f"
+  ],
+  "theories/GraphCheck.ready_treeb_spec": [
+   "Core0.GraphCheck.readyTreeBSpec",
+   "101947cc11e43df200d326d3ee926b245a3be5ebc787b28393f1d6a1bfa4965a"
+  ],
+  "theories/GraphCheck.row": [
+   "Core0.GraphCheck.Row",
+   "e4ac2b0c82c97ebb939d9283bec607baad2cb75d2f6e9daa7c871aad2a1f437b"
+  ],
+  "theories/GraphCheck.sink_ok": [
+   "Core0.GraphCheck.sinkOk",
+   "0f47b217b2cb34a1f260a56e41ac60385f4bc3baf9548c4333cdd0fa1615ccb2"
+  ],
+  "theories/GraphCheck.sink_public": [
+   "Core0.GraphCheck.sinkPublic",
+   "75868445d02b51beecb89f9bd33037720bd6edc1228ef79b9c25fb7c86f72ba9"
+  ],
+  "theories/GraphCheck.spec_of": [
+   "Core0.GraphCheck.specOf",
+   "f864eec56554cd145b26d88ea374403beb525f654a84b3c6ff763de1ee65e521"
+  ],
+  "theories/GraphCheck.sym_atom": [
+   "Core0.GraphCheck.symAtom",
+   "c7f91a3caa2424bde1f96b91ab31b707e87ed974fdb668d9da0a8cbd1b14b820"
+  ],
+  "theories/GraphCheck.sym_atom_sound": [
+   "Core0.GraphCheck.symAtomSound",
+   "be60bdf45a211bec13a8ef610eb40a80e3fadc32f5a06f55f6aee7c2bebb59a0"
+  ],
+  "theories/GraphCheck.sym_write": [
+   "Core0.GraphCheck.symWrite",
+   "13e86583d58105cb08133391b99c033a317e0cd5505fab848dbef5eb8ce18c01"
+  ],
+  "theories/GraphCheck.sym_write_sound": [
+   "Core0.GraphCheck.symWriteSound",
+   "c946d6fa3cd8de630b7d3642456e106b6b17791a6317021b526f88178dcc0609"
+  ],
+  "theories/GraphCheck.top": [
+   "Core0.GraphCheck.top",
+   "98a6020165bcc1917db657aa3351b129e3f4e8bfc440c0ec47fb2f084ef62dd5"
+  ],
+  "theories/GraphCheck.validate": [
+   "Core0.GraphCheck.validate",
+   "dc799636c09c741242cd5d72c4888408adfad7a3c9536f87c3dd280bf02d139f"
+  ],
+  "theories/GraphCheck.validate_fn": [
+   "Core0.GraphCheck.validateFn",
+   "a9b51589282cec8ec88c5610712a85c3b32542080fe50fc2a7cf313602477ae3"
+  ],
+  "theories/GraphCheck.validated_certified": [
+   "Core0.GraphCheck.validatedCertified",
+   "f5122ebd7a43f663c161cdc79a3d793fc17b1ba20a1cf21418a8534322dbf57d"
+  ],
+  "theories/GraphCheck.validated_function": [
+   "Core0.GraphCheck.validatedFunction",
+   "8dda7ac704a897e06374a716fa89ab90c1b24cda1dc035f325f5260453664e90"
+  ],
+  "theories/GraphCheck.write_infer": [
+   "Core0.GraphCheck.writeInfer",
+   "9595673b98d1649beb8448abfc3f1677f6d01a6ac9d232618f081464522e8d8d"
+  ],
+  "theories/GraphCheck.write_infer_sound": [
+   "Core0.GraphCheck.writeInferSound",
+   "75df8b9be2b0b82039957bcd0bcf0d13453e68aaadfa7632b19683a09a47aa35"
+  ],
+  "theories/GraphForward.C": [
+   "Core0.GraphForward.C",
+   "c463daeb560ec954f68fced25076ca732e085747ec5916d34a43ba8b00e7fb44"
+  ],
+  "theories/GraphForward.C3": [
+   "Core0.GraphForward.C3",
+   "df5ce58e3a19ea6562fdaa21b6fb2c79058d212e8a86c36427eb7695f75e0dc2"
+  ],
+  "theories/GraphForward.Controls.accepted": [
+   "Core0.GraphForward.Controls.accepted",
+   "8625b80225d1e86f1ca0311f7c60fbb223983fc1957d6c51e5485851fc13cffd"
+  ],
+  "theories/GraphForward.Controls.alias_boundary": [
+   "Core0.GraphForward.Controls.aliasBoundary",
+   "a7248831cd6760726ac41e1417ecc001a53a78c68930cf9d63983fc034bdd897"
+  ],
+  "theories/GraphForward.Controls.body": [
+   "Core0.GraphForward.Controls.body",
+   "6e676c5f600fe2564339b2df3679dc88efc67f25d8ebf7655f7c5d8abbc69d26"
+  ],
+  "theories/GraphForward.Controls.caller_alias": [
+   "Core0.GraphForward.Controls.callerAlias",
+   "a2a50714d8c62a1e88215382b81d5a0597bdb69e102e927fd335ed5e69534135"
+  ],
+  "theories/GraphForward.Controls.certified_graph": [
+   "Core0.GraphForward.Controls.certifiedGraph",
+   "e2b0aa4df5ca4c5a3f19cda9ab981fa16e71dbebece267af5cacb2a6a5e86a52"
+  ],
+  "theories/GraphForward.Controls.check": [
+   "Core0.GraphForward.Controls.check",
+   "5db38e6d544662159d620d150734a430d08a95aac954aa3a0a9b7ab8e30acf68"
+  ],
+  "theories/GraphForward.Controls.evidence": [
+   "Core0.GraphForward.Controls.evidence",
+   "c00f3ad019718e62ad8b4d4d4a9e04c7c29053c158c906407e66d14333fc5a59"
+  ],
+  "theories/GraphForward.Controls.forward_to": [
+   "Core0.GraphForward.Controls.forwardTo",
+   "ccb0a9817fac019dae0b9524e1df2610e87f0d981da126b53d1e73183a57c59b"
+  ],
+  "theories/GraphForward.Controls.graph": [
+   "Core0.GraphForward.Controls.graph",
+   "a344a20b34d2253df870c893a93564450c2eef59445b9db9a1f6e2722ebb8fac"
+  ],
+  "theories/GraphForward.Controls.graph_with": [
+   "Core0.GraphForward.Controls.graphWith",
+   "2497dc5d5b81d6a00cf5561c841579d92cea1c58aa7320827de40f7b7ff72e53"
+  ],
+  "theories/GraphForward.Controls.main_rows": [
+   "Core0.GraphForward.Controls.mainRows",
+   "9d1a56615f95db5e11f53c8ed0649a65d113ddeb2c3ef2c6c0868782c8196f44"
+  ],
+  "theories/GraphForward.Controls.runs": [
+   "Core0.GraphForward.Controls.runs",
+   "a1ba89a83c463f549c6f6e950cfdacc407e981c3dbd0392400181f6a58b54cf3"
+  ],
+  "theories/GraphForward.Controls.two": [
+   "Core0.GraphForward.Controls.two",
+   "105aeb911d455bffa8d69da31eac79c990feab844af7f3667ea3c90473283d81"
+  ],
+  "theories/GraphForward.Controls.two_rows": [
+   "Core0.GraphForward.Controls.twoRows",
+   "f41f5b636095ceb018380e3ed2d75096daaff9ecdaab8fa4a5a439a15e178685"
+  ],
+  "theories/GraphForward.Controls.upgrade_boundary": [
+   "Core0.GraphForward.Controls.upgradeBoundary",
+   "d02e028dcd5eda25f31c8492f36f0ce70071d14067d139e79d670204df119986"
+  ],
+  "theories/GraphForward.Controls.x": [
+   "Core0.GraphForward.Controls.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/GraphForward.Controls.y": [
+   "Core0.GraphForward.Controls.y",
+   "493923aafd6c783451126b6376e8a8ce439ee4af43b9669a124406bd46e868cd"
+  ],
+  "theories/GraphForward.Controls.z": [
+   "Core0.GraphForward.Controls.z",
+   "cff39af4705d287a65bc9bb703922c18df2592dbda6ac2b971800b44a4d811c7"
+  ],
+  "theories/GraphForward.I": [
+   "Core0.GraphForward.I",
+   "743f1cd9a84478a412cd703d159ff919368d126bc5d9840979aa8ec5a32a3f1c"
+  ],
+  "theories/GraphForward.I3": [
+   "Core0.GraphForward.I3",
+   "13acb8c73f3f5b06dff680ef4be4002e09c336ec47cdcb2a9dc68fae1cbfb184"
+  ],
+  "theories/GraphForward.J": [
+   "Core0.GraphForward.J",
+   "62e4207d03a552a5571add0b86b44ea7d696325151061f7c9fe05ea469c3d3a3"
+  ],
+  "theories/GraphForward.aligned2": [
+   "Core0.GraphForward.aligned2",
+   "ad077e39dc72d59dbaf109e509d60169833513d2fd8b2f3b1b9dd067ca8f8f7a"
+  ],
+  "theories/GraphForward.aligned2_in": [
+   "Core0.GraphForward.aligned2In",
+   "01baab2fd4b31e77b0b72d434a5a36efc4f57d5cb5cd600cd699710395a7c844"
+  ],
+  "theories/GraphForward.aligned2_spec": [
+   "Core0.GraphForward.aligned2Spec",
+   "78b44980cce7e296c99543e21633599bc453f8cbbdccbb2bd9e4cb08e47a671d"
+  ],
+  "theories/GraphForward.arg_atom2": [
+   "Core0.GraphForward.argAtom2",
+   "62e5ec1b69795bf528abb0aede171897932e0bd9970b532461f2aa27161e6dae"
+  ],
+  "theories/GraphForward.arg_atom2_sound": [
+   "Core0.GraphForward.argAtom2Sound",
+   "1d2425f3c9bce90807bab52986d9d93e35683c75eae508fdf0b953ae5d11fa2b"
+  ],
+  "theories/GraphForward.auth_permit": [
+   "Core0.GraphForward.authPermit",
+   "3c4528ec2599cf4a96e2f0175f04d7b34b98463dc80ffee0b3e559a0f29ddd04"
+  ],
+  "theories/GraphForward.call3_ok": [
+   "Core0.GraphForward.call3Ok",
+   "6766e9b174d843b716be3e22da150d68daadb68ab4e5c4b050015a9aad72a592"
+  ],
+  "theories/GraphForward.clear_each": [
+   "Core0.GraphForward.clearEach",
+   "1f7948fab5a8ca863cf42ea3295310d551d040f1bfa6679e2c1fe369894c16ac"
+  ],
+  "theories/GraphForward.clear_real_local": [
+   "Core0.GraphForward.clearRealLocal",
+   "5aa00848a3e9dba16625a8d41118f5164a0b3c67c54e7fe6cb03a8f2c26838ca"
+  ],
+  "theories/GraphForward.compat_real": [
+   "Core0.GraphForward.compatReal",
+   "3b27f3c989ad7285210db4992b247ce16cde96328b488898dd1595a622b84476"
+  ],
+  "theories/GraphForward.compat_src": [
+   "Core0.GraphForward.compatSource",
+   "284d20d29c05b5c586a49e927bc291fdc1491d9dec5938d40ebdc2127d64e334"
+  ],
+  "theories/GraphForward.compat_sym": [
+   "Core0.GraphForward.compatSym",
+   "a05f590b29fb60918aa9478f3c391b2e73a940e6dc922043348d8dd30aba8ee6"
+  ],
+  "theories/GraphForward.compat_value": [
+   "Core0.GraphForward.compatValue",
+   "42125f92b5e52826cce69d6dcfe9bbdfedc090758b811874a69b8306eec7a50d"
+  ],
+  "theories/GraphForward.disj": [
+   "Core0.GraphForward.disj",
+   "d4825620fcae8055a3d6a4e74683ab8e9748c0993a0b277d7b2bba2d9c9a67fb"
+  ],
+  "theories/GraphForward.disjoint_grants": [
+   "Core0.GraphForward.disjointGrants",
+   "8eaf16513454ccc689d2b54e304b66ef49e4f2873fd6ee0ea2d2a767ad5db018"
+  ],
+  "theories/GraphForward.disjoint_somes": [
+   "Core0.GraphForward.disjointSomes",
+   "7dd51b27db987ae477edd134881acb98b80687d9a3833bda8fd23a6806071d61"
+  ],
+  "theories/GraphForward.exclusions_more": [
+   "Core0.GraphForward.exclusionsMore",
+   "e3bf291674f01a503f12a644ce8718b672239ba2c48a378d9a58c9414130312d"
+  ],
+  "theories/GraphForward.exclusions_skip_in": [
+   "Core0.GraphForward.exclusionsSkipIn",
+   "07ec050b8a4c18347206f9b418d51314cd8f4c906bdbceb8e399fcaf27ffd7b3"
+  ],
+  "theories/GraphForward.final3": [
+   "Core0.GraphForward.final3",
+   "5be7fd18317e16727dd9f3b9fbeb3602e7f762fbc3de0c6ec8c164adf337d8dd"
+  ],
+  "theories/GraphForward.fr3": [
+   "Core0.GraphForward.fr3",
+   "2d815d6feef9e677cf99c79e49d379dad2314ee1468ea8d64f89e2b18ba6b721"
+  ],
+  "theories/GraphForward.frame3_stable": [
+   "Core0.GraphForward.frame3Stable",
+   "9c770ef0a313e587db9b1f72c2c47157203c026a0b09fa721ad41cbad2dca708"
+  ],
+  "theories/GraphForward.gather_ok2": [
+   "Core0.GraphForward.gatherOk2",
+   "6bf1676f50c90009848a852be8a0bceb7f27b3d7313719737a846509634a29a0"
+  ],
+  "theories/GraphForward.give3_fn": [
+   "Core0.GraphForward.give3Fn",
+   "3c56af534b438117fa732f041413f2f845a3dbd81a8573b51583d8681bca9ac7"
+  ],
+  "theories/GraphForward.give3_main": [
+   "Core0.GraphForward.give3Main",
+   "6a3149f3ab18675124be7a358b0dac86a8e74380e3fbb5030b231a825fa36617"
+  ],
+  "theories/GraphForward.grant_compat": [
+   "Core0.GraphForward.grantCompat",
+   "52b3f1cc756adf19406a4991d78cfd355fb85a1eead0a9116bd6c3311cc3e3fd"
+  ],
+  "theories/GraphForward.hold3": [
+   "Core0.GraphForward.hold3",
+   "77cb3dfd260a198ac21ae927c94f3e1ef4752a15c88afb2fd91c62aee1fc67c1"
+  ],
+  "theories/GraphForward.inv3": [
+   "Core0.GraphForward.Inv3",
+   "4e9308b1a8d59529641695fb71d9cb20f4c08534933b11791150fe940843e75d"
+  ],
+  "theories/GraphForward.lend_ok": [
+   "Core0.GraphForward.lendOk",
+   "1cabc675d7034e16877086d5ef8b55a4969a32adda16bddea122c9e2974d1bca"
+  ],
+  "theories/GraphForward.lend_real": [
+   "Core0.GraphForward.lendReal",
+   "270cda552fd13944ad6daa47671448a16b750568973811e73235460fb635b989"
+  ],
+  "theories/GraphForward.local_place": [
+   "Core0.GraphForward.localPlaceBound",
+   "0f0df7d5a445708f1bf7bf9842684b2fabe763d923a8c0515c28f5d92aa5fde1"
+  ],
+  "theories/GraphForward.locs": [
+   "Core0.GraphForward.locs",
+   "0e4482fe61af59c9e4f252b422e20cd099ff7eade8fce3c3a1b49c951c59afc9"
+  ],
+  "theories/GraphForward.lookup_installed": [
+   "Core0.GraphForward.lookupInstalled",
+   "5fbeda12c49bbade0a91b2d42a5ff26d88d7e7bbd8476cb0b9dcabfe63e51bba"
+  ],
+  "theories/GraphForward.no_overlap_sub": [
+   "Core0.GraphForward.noOverlapSub",
+   "3f6829b00ac485f81b255b1a8481d7512dde31d9942b9df47cd730bc23dba877"
+  ],
+  "theories/GraphForward.node3_ok": [
+   "Core0.GraphForward.node3Ok",
+   "48b3b792c65e24d1c6457c36788fda017aa8b4468782d6764e27e8da3147b65a"
+  ],
+  "theories/GraphForward.overlaps_apart": [
+   "Core0.GraphForward.overlapsApart",
+   "13b2224f3de1ec648143c7f4f36b2c7811424f7ab62555683493fc9dca613397"
+  ],
+  "theories/GraphForward.overlaps_sub": [
+   "Core0.GraphForward.overlapsSub",
+   "43b4fc5bc326837f83ccac651737c727a012bb3d45fe5b8839f2730dc9aaf7d7"
+  ],
+  "theories/GraphForward.overlaps_sym": [
+   "Core0.GraphForward.overlapsSym",
+   "84ab007e14ec849e13650143717d555770b769f6657b8b44753d36fd435253cb"
+  ],
+  "theories/GraphForward.par_place": [
+   "Core0.GraphForward.parPlace",
+   "448b7271ec041d67f35708037765683a24c2263193db5469fc4e3db2d838f83a"
+  ],
+  "theories/GraphForward.param_grant": [
+   "Core0.GraphForward.paramGrant",
+   "1908a814111f925388e0c419e5ae1f89b2594d88b2df24ad7876bd3651168ed9"
+  ],
+  "theories/GraphForward.path_overlap_app": [
+   "Core0.GraphForward.pathOverlapApp",
+   "1abb7f4700be71d1ba3a04de524ad59e97d941c04eb037e0aab5e5ae4ae9f2e1"
+  ],
+  "theories/GraphForward.path_overlap_sym": [
+   "Core0.GraphForward.pathOverlapSym",
+   "ff18f8452686196128dee130c7d43ecbfc14765a275345454da518f814844466"
+  ],
+  "theories/GraphForward.ready_b_bound": [
+   "Core0.GraphForward.readyBBound",
+   "425ca2846582ffa104e6c34df747a7bd405b5884a40eda5f159bc26c1c85713d"
+  ],
+  "theories/GraphForward.ready_src": [
+   "Core0.GraphForward.readySrc",
+   "5bd291612e9832acf6f2812fd93b62d3803d95b9ac58c996fe674f73babdbee1"
+  ],
+  "theories/GraphForward.realG": [
+   "Core0.GraphForward.realG",
+   "ff9f0f8a8934a7cec81d943737850cfab616d127593830c86bf30b76258c2876"
+  ],
+  "theories/GraphForward.realL": [
+   "Core0.GraphForward.realL",
+   "49af19a915c5d17f85d47484a3ed157cb09624c4ca4fab4a430ab5356d852a67"
+  ],
+  "theories/GraphForward.reserve_compat": [
+   "Core0.GraphForward.reserveCompat",
+   "d26b3dc8063ff1eea5fcfa6fad18bc7aee08b89811ab3a1503f1d4486d74a106"
+  ],
+  "theories/GraphForward.reserve_disjoint": [
+   "Core0.GraphForward.reserveDisjoint",
+   "68f2e6e64ec0443274e7230ad3d9e35627b4f4ff1aa5bc1832a4f65837710052"
+  ],
+  "theories/GraphForward.reserve_real": [
+   "Core0.GraphForward.reserveReal",
+   "e83eaa141492737d6eecd32634bbba78178627b06646de9977b3228b5268e44b"
+  ],
+  "theories/GraphForward.rgrant": [
+   "Core0.GraphForward.rgrant",
+   "8a119a652d2878b18fa8458c9ba2cd6310e95121cf6dc08a76f162d9db019c7c"
+  ],
+  "theories/GraphForward.rplace": [
+   "Core0.GraphForward.rplace",
+   "780c945603eba5856b4111c717885345d4c561f74aba5735744127f702304372"
+  ],
+  "theories/GraphForward.rplace_bound": [
+   "Core0.GraphForward.rplaceBound",
+   "1c9840f75b0641ec8ebef5c72077a4b85c0f0ff5c8931aa64373590b5cc86291"
+  ],
+  "theories/GraphForward.rvia": [
+   "Core0.GraphForward.rvia",
+   "f52347fa835d564a16109a4fb00179428a2141fa728c320719067d384e09c17f"
+  ],
+  "theories/GraphForward.somes_in": [
+   "Core0.GraphForward.somesIn",
+   "5d2e49f4aef0ee48293af314523fb24770e1889727e1c76148e111bc378ab9fa"
+  ],
+  "theories/GraphForward.somes_index": [
+   "Core0.GraphForward.somesIndex",
+   "3dd4d8489eb384dc1f655b83f20593b3e73407d15ea7fc00a89666c27da7f33b"
+  ],
+  "theories/GraphForward.source": [
+   "Core0.GraphForward.sourceOf",
+   "ac1c4becff8b26e021aa8e4477a9c5d0e2008e0bcb7cb4665dc3a25d620b7607"
+  ],
+  "theories/GraphForward.source_clear": [
+   "Core0.GraphForward.sourceClear",
+   "b910a1d9fbae8b3755b8256f1bbf0d781fe789c8379cccff91364e724071a80d"
+  ],
+  "theories/GraphForward.src": [
+   "Core0.GraphForward.Source",
+   "e61eea261742b2ac43cb5ed5b7a214bee87d4050efe512cc22b085501d3bde71"
+  ],
+  "theories/GraphForward.sym_inputs2_sound": [
+   "Core0.GraphForward.symInputs2Sound",
+   "00233462b4b6598a517559f8e58b2959ab1cb8274459aa72652c7d07e9724461"
+  ],
+  "theories/GraphForward.sym_reserve2": [
+   "Core0.GraphForward.symReserve2",
+   "0d52c9ec3ce385d516596b68c7d72f3b4005b525fa9d5bcf2dc0477d9ae293bb"
+  ],
+  "theories/GraphForward.valid": [
+   "Core0.GraphForward.valid",
+   "29beef74d9337cc2ff62225a3e9bfe4068f9357e503de777d7724dbea26edb9d"
+  ],
+  "theories/GraphForward.valid_par": [
+   "Core0.GraphForward.validPar",
+   "84fba25d5853249ff3003ec2f8a354a6fdd1866e1903bb4c1883f227920c8719"
+  ],
+  "theories/GraphForward.valid_pending": [
+   "Core0.GraphForward.validPending",
+   "67e73a2dd71010c4906193d7a45b38a9a4f46e517d591e13af721d57d466c0d5"
+  ],
+  "theories/GraphForward.validate3": [
+   "Core0.GraphForward.validate3",
+   "6ccd3df34c18b9139a9ac522865df7f20a272b95a5f53ae3796568dea9c8c1c5"
+  ],
+  "theories/GraphForward.validate3_fn": [
+   "Core0.GraphForward.validate3Fn",
+   "09b147b28d8738c04babfef7a70d76ac427ab319ede20a51c3340ebff5c6d139"
+  ],
+  "theories/GraphForward.validated3_certified": [
+   "Core0.GraphForward.validated3Certified",
+   "98b77d876d5103f81923d01d0d7b46c7582cc2e88e487457316bdbeee831c69b"
+  ],
+  "theories/GraphForward.validated3_fn": [
+   "Core0.GraphForward.validated3Fn",
+   "4b4bca5e461df11b18c122c4a49889bbf465caed50c0acaad40c460b3ba2a78d"
+  ],
+  "theories/GraphNested.C": [
+   "Core0.GraphNested.C",
+   "8bba7021aadf47d713afbeacf410af576fff49d85a6afb8f5ef781e434093e82"
+  ],
+  "theories/GraphNested.C4": [
+   "Core0.GraphNested.C4",
+   "53f4011f0bb4fd2c3ad315fc1080f81c43a1dabe0d98bd861e67e0f1d642ad03"
+  ],
+  "theories/GraphNested.Controls.accepted": [
+   "Core0.GraphNested.Controls.accepted",
+   "ad0222cee2eb188b2f15b9ebdd1ef5a62b2889441906273867194075d401b6cd"
+  ],
+  "theories/GraphNested.Controls.body": [
+   "Core0.GraphNested.Controls.body",
+   "4c015dc75e6e2e8c5e195bbebdedfeeb3d252ba99d9c6d201b90573fe7f92fb0"
+  ],
+  "theories/GraphNested.Controls.certified_graph": [
+   "Core0.GraphNested.Controls.certifiedGraph",
+   "f9bfb31c1354040e66ddeac6c31e31f357e7ebd7063869eb5894f784a588b061"
+  ],
+  "theories/GraphNested.Controls.check": [
+   "Core0.GraphNested.Controls.check",
+   "7d02b95e23ab5aca38a5e1a9b5eaa3a9a6db7a561900776ae74fe1de60303012"
+  ],
+  "theories/GraphNested.Controls.evidence": [
+   "Core0.GraphNested.Controls.evidence",
+   "0583ccf463f20c511d17b40a7c0f7f5908c87d827293868d127a5c902a4ccdc8"
+  ],
+  "theories/GraphNested.Controls.get": [
+   "Core0.GraphNested.Controls.get",
+   "d0f73b35a444f652e25158fd139bb5a1187588629aa3a731dd66acd1ee78c2c1"
+  ],
+  "theories/GraphNested.Controls.graph": [
+   "Core0.GraphNested.Controls.graph",
+   "ab0153e3f6e028b475981d6747b4d6804b5b7637f8598512831c6e365d24685b"
+  ],
+  "theories/GraphNested.Controls.graph_with": [
+   "Core0.GraphNested.Controls.graphWith",
+   "f8cc834753e9796f9ea03f9929ff90b4197e7853a38a5f017203aff719ce770e"
+  ],
+  "theories/GraphNested.Controls.main_rows": [
+   "Core0.GraphNested.Controls.mainRows",
+   "9d1a56615f95db5e11f53c8ed0649a65d113ddeb2c3ef2c6c0868782c8196f44"
+  ],
+  "theories/GraphNested.Controls.needs_nesting": [
+   "Core0.GraphNested.Controls.needsNesting",
+   "f5e5ebdff63148455b7363293d6850f31fb71ef61419c88e2d14ad67632bf185"
+  ],
+  "theories/GraphNested.Controls.pending_boundary": [
+   "Core0.GraphNested.Controls.pendingBoundary",
+   "d74d8595e10bce48a3857a697c2b75d30d66bae452fb0ab5e659166e6bd08096"
+  ],
+  "theories/GraphNested.Controls.put": [
+   "Core0.GraphNested.Controls.put",
+   "6a2b9ee94ee31a2b8210851739200a70f1d6403eb76ca6b7c2a6446a93b0cd44"
+  ],
+  "theories/GraphNested.Controls.runs": [
+   "Core0.GraphNested.Controls.runs",
+   "df70b5c13d999ec55336b2d94c2efbe3da19ca3b3aece5fa52990f1c70677f1e"
+  ],
+  "theories/GraphNested.Controls.x": [
+   "Core0.GraphNested.Controls.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/GraphNested.Controls.y": [
+   "Core0.GraphNested.Controls.y",
+   "493923aafd6c783451126b6376e8a8ce439ee4af43b9669a124406bd46e868cd"
+  ],
+  "theories/GraphNested.Controls.z": [
+   "Core0.GraphNested.Controls.z",
+   "cff39af4705d287a65bc9bb703922c18df2592dbda6ac2b971800b44a4d811c7"
+  ],
+  "theories/GraphNested.FR": [
+   "Core0.GraphNested.FR",
+   "2ef7257b28c250fb5782180cbf76795c16770de7b72b064a0e0330a9f051d27c"
+  ],
+  "theories/GraphNested.I": [
+   "Core0.GraphNested.I",
+   "ab58cea0be379d0e3657997431788a3cb087189930ec09caa5d7685d8084d1d0"
+  ],
+  "theories/GraphNested.I4": [
+   "Core0.GraphNested.I4",
+   "9ee5781e8bb509cc4628b202efe824ca3de338cfd31de54c87571e1d147767ab"
+  ],
+  "theories/GraphNested.J": [
+   "Core0.GraphNested.J",
+   "84f794abf0eea01098301a2b92987cdd21137f07d84c472436fd72bd2accab9f"
+  ],
+  "theories/GraphNested.SC": [
+   "Core0.GraphNested.SC",
+   "5295d607ad908f26a8073ee86e1d6c3d53404df57729f7c42f70aa19e9adcd20"
+  ],
+  "theories/GraphNested.VS": [
+   "Core0.GraphNested.VS",
+   "c72ff4e0fddd7b8d98c6de9bf08b8a4ec23cf3d0918cdc256822e52b86175212"
+  ],
+  "theories/GraphNested.args_with": [
+   "Core0.GraphNested.argsWith",
+   "e1f220cfe3450ad8dead828d52679f4eebb188cb558bb39b92ce29ac8731cb1d"
+  ],
+  "theories/GraphNested.atomK": [
+   "Core0.GraphNested.atomK",
+   "f786cf99ad393a9ff532da3ab6cbe1530226368dcf2ac0594bf88a7b9185a925"
+  ],
+  "theories/GraphNested.atom_in": [
+   "Core0.GraphNested.atomIn",
+   "df79930564179d1b34337e1971ece2b03b22008b04ddc573604c29a49fbb09c2"
+  ],
+  "theories/GraphNested.authorize_protect": [
+   "Core0.GraphNested.authorizeProtect",
+   "2041e466c02d89b2c39c57a881ba0eb9a09cf2e28ae1c88c0de7e41341ed6b44"
+  ],
+  "theories/GraphNested.bounded": [
+   "Core0.GraphNested.bounded",
+   "6bc8faeaaeeb17c66db4add72d66500cdfabbd2942c27d96603bcc1c48d97c70"
+  ],
+  "theories/GraphNested.bounded_real": [
+   "Core0.GraphNested.boundedReal",
+   "009371f8677cf74f43c8848a259846ea0c4d21d4ef7f17a5e18e1064884c7b02"
+  ],
+  "theories/GraphNested.ctx": [
+   "Core0.GraphNested.Ctx",
+   "482ea530fa498fbdc4afa4dd5bc880d6d7c321aefd2a083ea604ba1466edebd2"
+  ],
+  "theories/GraphNested.ctx_settled": [
+   "Core0.GraphNested.ctxSettled",
+   "e0820385606a381c353c9018f75b10f46844dd37a9fa132c3ecc628286ac9b02"
+  ],
+  "theories/GraphNested.eval_ok": [
+   "Core0.GraphNested.evalOk",
+   "3d3384d30d49110556024a97fb3bce71ddafbbabc776af10a4527e512d92d1d1"
+  ],
+  "theories/GraphNested.finK": [
+   "Core0.GraphNested.finK",
+   "1ef6b4e7dc4ac9ad5b0d0f61e783dea44e0956db9835b11cd186d69cea0ac268"
+  ],
+  "theories/GraphNested.frame4_stable": [
+   "Core0.GraphNested.frame4Stable",
+   "0bc04e0a34aac8bfb52f6524d9879f8d6220a1f67fa100793399dc9bb2d52ad4"
+  ],
+  "theories/GraphNested.frameL": [
+   "Core0.GraphNested.frameL",
+   "0724f56216690dba986bb510d6babf6c8be43dd601cc7e8c33e0f70154378aa4"
+  ],
+  "theories/GraphNested.in_somes": [
+   "Core0.GraphNested.inSomes",
+   "f25721ae24789e49d5bc41a9a9a068199c69d840e1e5ef3b193c31eccbf182bd"
+  ],
+  "theories/GraphNested.inputs_protect": [
+   "Core0.GraphNested.inputsProtect",
+   "08acfc6bcad2d6d4543517a8ad9453dea8a6c2d6df5105374227505d022d0bb4"
+  ],
+  "theories/GraphNested.inv4": [
+   "Core0.GraphNested.Inv4",
+   "ae7587262e69e714ef162f786f30b9fa26c10aa58e08f8d05a53138401841f13"
+  ],
+  "theories/GraphNested.layers": [
+   "Core0.GraphNested.layers",
+   "a34122ae3d9a06927de7e4385d226da546ec34ea741785e8fad79031f05c07e3"
+  ],
+  "theories/GraphNested.nested_atom": [
+   "Core0.GraphNested.nestedAtom",
+   "df71aaacd4e6f48e7ffef35d4ec2659d269b5a59c22e8ed4b35966ff1d70ae39"
+  ],
+  "theories/GraphNested.nested_inputs": [
+   "Core0.GraphNested.nestedInputs",
+   "6f27825ef6587f2d6ec5dd43551d1b120b55f8d2c63864ccd77e27824d71d208"
+  ],
+  "theories/GraphNested.nested_reserve": [
+   "Core0.GraphNested.nestedReserve",
+   "4a847ad7cce846a554ce46f06487668d24eae304205be53e1632e4479a3c6ce8"
+  ],
+  "theories/GraphNested.node4_ok": [
+   "Core0.GraphNested.node4Ok",
+   "138ea1d80081f3dda05765ecef0a317e401ed223eae08d6f630f9115830fbfc7"
+  ],
+  "theories/GraphNested.pend": [
+   "Core0.GraphNested.pend",
+   "e30ed018129d9371ea68072b63656af66d53f266f3fc059c8580422b3960b153"
+  ],
+  "theories/GraphNested.pend_clear": [
+   "Core0.GraphNested.pendClear",
+   "73f4a1210595aa9be6e060a6b3f4a6078cbb3c61a8c5ff5b65ea63ea590f1dfa"
+  ],
+  "theories/GraphNested.pend_ok": [
+   "Core0.GraphNested.pendOk",
+   "c25d05eddec9c14bcb817a303977eb0f4a99c254c225713be69f416a47cb876c"
+  ],
+  "theories/GraphNested.plain": [
+   "Core0.GraphNested.plain",
+   "5d664dd013cd84b1e8d538dbd7a7be91d60b453aefbdf4f1b1fcb4e9542d7517"
+  ],
+  "theories/GraphNested.ready": [
+   "Core0.GraphNested.ready",
+   "135317da2af078cd730ab11f55a023e7f70ea1260e346a493b1dab8b771cf054"
+  ],
+  "theories/GraphNested.realG_entry": [
+   "Core0.GraphNested.realGEntry",
+   "647ea6d0f85f51dbf4533f95825a9e01ef6375218ea2f0c90f8f8634ba4442d8"
+  ],
+  "theories/GraphNested.reserve_plain": [
+   "Core0.GraphNested.reservePlain",
+   "d6e735deec26ebbfa6076b70d593e398ad812eaf6c5470e7ab70f43b27f50026"
+  ],
+  "theories/GraphNested.reserve_protect": [
+   "Core0.GraphNested.reserveProtect",
+   "07fabb9464835df43fb8c4ad315e627b48176da0361229673f45fa5c496b3007"
+  ],
+  "theories/GraphNested.scopeL": [
+   "Core0.GraphNested.scopeL",
+   "212db90ee20225f67a206c4029b3c703297e7c658159036532cd5d65a586fdf3"
+  ],
+  "theories/GraphNested.scopeL_layers": [
+   "Core0.GraphNested.scopeLLayers",
+   "1e1642ee2cb420c9f31304f0b20fd9d803ec60ba702343f5ab827701455fe1e4"
+  ],
+  "theories/GraphNested.scope_ext": [
+   "Core0.GraphNested.scopeExt",
+   "efd5dee5c8c8164662bc635cb7c84071e81e5699db70d0e061a185b25e034310"
+  ],
+  "theories/GraphNested.settled": [
+   "Core0.GraphNested.settled",
+   "4ed6c517b73b9f00edd8c92fdaef386102565e7a61b319a3dc93d61a1f2f8705"
+  ],
+  "theories/GraphNested.valid_app": [
+   "Core0.GraphNested.validApp",
+   "8a047a5f0a8ae3e2fe03af877759ab5e7f91777f51ad4c22630cbe948ec165b5"
+  ],
+  "theories/GraphNested.validate4": [
+   "Core0.GraphNested.validate4",
+   "2cb29ae56e92c6d9ca83154e9342fbdc24fbe1e5c166a434c3ecd3cee7596ae3"
+  ],
+  "theories/GraphNested.validate4_fn": [
+   "Core0.GraphNested.validate4Fn",
+   "72d9def83d65c89a47fdc665a8652116c4d7655cde56f000458f9c59491a91ca"
+  ],
+  "theories/GraphNested.validated4_certified": [
+   "Core0.GraphNested.validated4Certified",
+   "7c6c3323aacc7c9546f8b5ea8ff6b451e17d3618d5f835db5f7d2fc234178ffc"
+  ],
+  "theories/GraphNested.validated4_fn": [
+   "Core0.GraphNested.validated4Fn",
+   "3252cb4bf0b73efed9c817353e9356e2a7f41924dcece65b43c7933977455135"
+  ],
   "theories/Index.address": [
    "Core2.Index.Address",
    "005e91e4458e8866564bf26c6de110657505419cde178c48cefc944786e8a98b"
@@ -13329,6 +14657,102 @@
   "theories/Modules.view_domain": [
    "Core0.Modules.viewDomain",
    "5145f50272b31732b7480876826c4303311281180c4aac2a241ad7d2dc90c40c"
+  ],
+  "theories/NestedLoans.ThreeSlots.accepted": [
+   "Core0.NestedLoans.ThreeSlots.accepted",
+   "f7e33438b426cf10e5e5c59172718685088a2506cc84678530ec6123c27e04ba"
+  ],
+  "theories/NestedLoans.ThreeSlots.change_one": [
+   "Core0.NestedLoans.ThreeSlots.changeOne",
+   "cc032d5be5b594a1c997453c1d161e66c52f05da27cc9e4f660bda79170bb9d9"
+  ],
+  "theories/NestedLoans.ThreeSlots.disjoint_operand": [
+   "Core0.NestedLoans.ThreeSlots.disjointOperand",
+   "586f70a739f07fe92b7d74192095071222dab065169940b40380424055b0f2d0"
+  ],
+  "theories/NestedLoans.ThreeSlots.good": [
+   "Core0.NestedLoans.ThreeSlots.good",
+   "96364c323fdfe3c692aaf0d03fdaa042139bce432b3f51d5fec2f5e72af184d0"
+  ],
+  "theories/NestedLoans.ThreeSlots.graph": [
+   "Core0.NestedLoans.ThreeSlots.graph",
+   "912642ae1868da0cadccb8946b805b7cf5c0ac90f3b8e7db191bf86d4ae99858"
+  ],
+  "theories/NestedLoans.ThreeSlots.live": [
+   "Core0.NestedLoans.ThreeSlots.live",
+   "74ac4f2c8461e139091b0cb9ab66c3f3977b4f3fd7e305edf97b4c2f23acc04c"
+  ],
+  "theories/NestedLoans.ThreeSlots.no_table": [
+   "Core0.NestedLoans.ThreeSlots.noTable",
+   "6dcb2b4d7907ef2253cd50529905768fa93113423bff81b92fd02cc359eed370"
+  ],
+  "theories/NestedLoans.ThreeSlots.pass": [
+   "Core0.NestedLoans.ThreeSlots.pass",
+   "5b5fd7b165535e30194ac3c88ce6ff763c12e3744b18ae0814a2243c0a326778"
+  ],
+  "theories/NestedLoans.ThreeSlots.read": [
+   "Core0.NestedLoans.ThreeSlots.read",
+   "d217bde4ce7f4e58cf14fe107a113bad48fce49d3719d59b6216e51c3594af65"
+  ],
+  "theories/NestedLoans.ThreeSlots.result": [
+   "Core0.NestedLoans.ThreeSlots.result",
+   "d7137508f7fc2491fa8f595ed01c851654818a8d5908b16a92a4244ca5867b89"
+  ],
+  "theories/NestedLoans.ThreeSlots.safe": [
+   "Core0.NestedLoans.ThreeSlots.safe",
+   "7dda576125dcd2909c1fad53e1d80946114548bac3a2f41890373c5a4ca7cd2c"
+  ],
+  "theories/NestedLoans.ThreeSlots.same_root": [
+   "Core0.NestedLoans.ThreeSlots.sameRoot",
+   "e1a862f54057aea8157a5efb1952225b4ff7f806f09b1a4254e85e41d30ee332"
+  ],
+  "theories/NestedLoans.ThreeSlots.tables": [
+   "Core0.NestedLoans.ThreeSlots.tables",
+   "2a8dcd8dde81b50fb980dcafcfb487f85dba2f84fd9212684e151e9426009e4a"
+  ],
+  "theories/NestedLoans.ThreeSlots.wrap": [
+   "Core0.NestedLoans.ThreeSlots.wrap",
+   "9950c7b72017a6c1cc20fd8fd3471a50212ec4089bffaa7a501c4a0114443458"
+  ],
+  "theories/NestedLoans.ThreeSlots.wrapped": [
+   "Core0.NestedLoans.ThreeSlots.wrapped",
+   "aaf9cf7074d1133a595f9e1ee4ca85d8bf8a8464905fd6a015d25b61a68fb716"
+  ],
+  "theories/NestedLoans.ThreeSlots.write": [
+   "Core0.NestedLoans.ThreeSlots.write",
+   "453253fc61db655d2183c9d27303fd54783376488c464133ad184f1cff4c05da"
+  ],
+  "theories/NestedLoans.ThreeSlots.x": [
+   "Core0.NestedLoans.ThreeSlots.x",
+   "e90f2cc77ff527f8d83707d8788035a67a7b11f006035f88cbe671810f7d773f"
+  ],
+  "theories/NestedLoans.ThreeSlots.y": [
+   "Core0.NestedLoans.ThreeSlots.y",
+   "493923aafd6c783451126b6376e8a8ce439ee4af43b9669a124406bd46e868cd"
+  ],
+  "theories/NestedLoans.atom_continuation": [
+   "Core0.NestedLoans.atomContinuation",
+   "f5c09fd8f4615d4b4ad5ec6a31d94124c6d22bd42878d3c5596879ddb7aeb641"
+  ],
+  "theories/NestedLoans.checked_descendant": [
+   "Core0.NestedLoans.checkedDescendant",
+   "45cde02bb1005116681e2c44dd46a86ba472573695a72417c0038e47764c8500"
+  ],
+  "theories/NestedLoans.checked_operand": [
+   "Core0.NestedLoans.checkedOperand",
+   "06ab6d1cec8abc949ca256878bb69b4b61a8c809a72d4074b25495f5e3b1f2a2"
+  ],
+  "theories/NestedLoans.contains_call": [
+   "Core0.NestedLoans.ContainsCall",
+   "d9ee6923f7f44f85bbf106b4501d298edfe3f8c5951a476b7a9fa307ea92aa90"
+  ],
+  "theories/NestedLoans.descendant_compatible": [
+   "Core0.NestedLoans.descendantCompatible",
+   "a117f6a93fb680eaf464b2ea7ee3013992c999d4b565e2fd4e2ac48667746552"
+  ],
+  "theories/NestedLoans.reaches_continuation": [
+   "Core0.NestedLoans.reachesContinuation",
+   "58a11c0715be2db4d4c29c596a1c6e73f453424e517c6afef2f9ce88fded19c2"
   ],
   "theories/NestedTake.after_move": [
    "Core2.NestedTake.afterMove",
@@ -14301,7 +15725,7 @@
  },
  "files": {
   ".gitignore": "c5a06c7cda72bdde975c417280738d2d778dcb8ffd1aa2a2163185ac793a69ee",
-  "CONVERSION.md": "9715db4cfcb3d920deb86a74a15568bb85afa763ec459549692e95c7657f72cc",
+  "CONVERSION.md": "bc8354ed25188333f7b8222609bc60eb6d630ee0f38eee287eb3d7339d772682",
   "Makefile": "bbdb696601491555278836d6f98cb49e7467767d3ca9b95c81da6a99ca0e4093",
   "README.md": "88a82341cbb1c0e18cb637885409ac961626f1d9635b28cb40a1167c00fb0b39",
   "_CoqProject": "b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8",
@@ -14382,12 +15806,13 @@
   "cases/services/README.md": "50b9c098b643d0942131d4ef922358f53097c79a00f7bd08356dfb48326aebec",
   "cases/services/providers.and": "0d0d3cd73634827921f92168e356c00c9a775c76ab1aa7d0b306c5c8e9664509",
   "cases/services/window.and": "84d43bd35b22bce308a750247ecfacb558eec5056b172f2a42d25b91ea8d9e72",
-  "coverage-baseline.md": "f672ed7034340e6ed36e5832d685851423eabb3a7e0930d876b8763bc016b844",
+  "coverage-baseline.md": "8f77d0c39e1e2d50d5ac439fafb3004e9498c7dd8b8456d707b38319b1c933d6",
   "coverage_audits.py": "05eb1ae2bede4374f6eb01e5f7a9f0313ffa92ab80ed8c62c531f4b09e110dbf",
-  "coverage_links.py": "2d3e6f476609309534556b92b015bad3f5e3e619960084773a35a14d898f0adb",
+  "coverage_links.py": "d10ee658372d7b59f8ae08d858b50d88aaf573ab472078d15ea54b4e9c8d4a51",
   "coverage_members.py": "5dc63ec09cb060458b246ea6ecbcdf6d5b442cc5d2b16923af65afab91410f8e",
   "coverage_refs.lean": "bdbc283bac5c873b1929520dc15efdebbdafae43e1f47c31e042e8fce3af87aa",
   "coverage_refs.py": "369fc7e5047ed66e3e1852337a6fb8c2eac36bcd5219e4ba0809b2ba0266f0ff",
+  "coverage_rocq.py": "7b654e0a07966b1a10c3619ad17e4f5e3d1224e2a9d3ed74feaaed203e5069d0",
   "dev.mk": "3c67b645ce2a592598bb67cda1d07669678a74053f92f4b47a9ec4fc0a1fcd57",
   "development.md": "c14abc66893712275fd1b2e94a4b0b307f57c1a56ed5d7e6d243f3da8d361b50",
   "lean/.gitignore": "2a3046b0899b696b4efc125d53e303007dccd1fc46d829379c70de25128c9644",
@@ -14406,19 +15831,24 @@
   "lean/BackfillEffects.md": "847cc7fa08aebbb2f92f4e6dc99ac42f1f0fe8b23b027cbda2e902c175218711",
   "lean/BackfillExit.md": "f66efc89f1bf7fbe59d6c1c5be138e6d4f67ac26da403418cd6e10569eae366b",
   "lean/BackfillGenerate.md": "7b47b979609202e2f7b6a432e582edfde9c9b793979ea658b4d9247cc9381738",
+  "lean/BackfillGraphCall.md": "36aaa15d83fc43d539a8e7a63f5a3874fde7d03f74911b5688f55e45eb18553b",
+  "lean/BackfillGraphCheck.md": "c2691c6dad6a43bdf6b1c49b3348e5e02d8fbd241825865ac170fbb704930f03",
+  "lean/BackfillGraphForward.md": "898248d31b838ac55e3ff0660592b076d19e06c2514bc9cfc0affdcdf131b365",
+  "lean/BackfillGraphNested.md": "f9b8469fe253325901980d8e20ded51e5f7206a3e3ba0f31fa60c5d2377bc3ff",
   "lean/BackfillIndex.md": "1aa054b6db66a9db9d1209e653074c82c2f6b5a099bd07b4a70cc9b987ddf9c5",
   "lean/BackfillIndexExamples.md": "4e63df85325d1ade176b9a6b9dd4b7f79d45e0343bae8c332ceb4408420fb820",
   "lean/BackfillLastCases.md": "ea6ae28ce2c73016844682503b2cb7ed73c48c01d2a065cfe616c337748abbe7",
   "lean/BackfillLive.md": "25e64ef982c81e974ad9a3be8d91cd0dfc3ceb44a9e12a84a511fb952c17aae7",
   "lean/BackfillLoops.md": "3da14cd48d3e63b540c084daed4b1b774259092917699df0433762f167f7d8ce",
   "lean/BackfillModules.md": "89f573901315c8f99fd9513d6233cfa2a3c3ce0b7322dbbc26237c3a1f81c322",
+  "lean/BackfillNestedLoans.md": "b15556ee726dd145c74d5014ccdd2704c4d845d0c51376fc6f0dc1d842f5748e",
   "lean/BackfillOriginOrder.md": "40921c917223314316dbf1c29dd955f5b362e758ce539cd9f144935ba989b510",
   "lean/BackfillOrigins.md": "59bd697dd59f6ba1ec7af25f9c54e971685b48df18add16e36bea3101a8ce28a",
   "lean/BackfillPanics.md": "f9b2f490bd724cbcf3a4c5b25d7d9bcc8c08905b8529dc399987608a7b48cf71",
   "lean/BackfillPilot.md": "286f7c6bb4bca446914a27a01a6bd423a6ee09bb6a57aab565679d20be17acb5",
   "lean/BackfillSelection.md": "593c41ab9a3e47742950a10934045ba2f8da2f99d133129daafc809a98decca6",
   "lean/Cross.lean": "be7f78d872bb47e946e4213d872734be5be71dc600685b6d2af6997540fef718",
-  "lean/Pilot.lean": "5597cce8b221965881f1319359ffe6fddfe819b97adeab430fe317087dce58cc",
+  "lean/Pilot.lean": "84504e0d813cb07e6873bf1ad370aea265bf8d8da87f92e00767306924baeea2",
   "lean/Pilot/Adequacy.lean": "a7fcef8ebaf4ddc961d2c9ae4a2b116924cfc91aff03e18478a4b730232e2222",
   "lean/Pilot/BackfillAdequacy.lean": "505f2a192ff03f64495bdf4a0f70e5c280039783e21f4ca3c6ba9a719bef9de4",
   "lean/Pilot/BackfillArgumentArity.lean": "a03ab8ccb5b458abd59c56e781361b5963b2247a22a86508890780bcef3b85cb",
@@ -14433,6 +15863,8 @@
   "lean/Pilot/BackfillCallGraphDecoder.lean": "fc8ee2b8edcde25491879953e3b76eaacd139df74393405d024a631526a34a6d",
   "lean/Pilot/BackfillCallGraphProofs.lean": "99a465b76d35c8a5fba8bdbd45283caaae617346ae74830316e5315678732c7b",
   "lean/Pilot/BackfillCallGraphStatements.lean": "a50d27b9b2f287cafc5fe897333d0774af17838b1e71a4461e30b71529cd06ca",
+  "lean/Pilot/BackfillCapturePrefix.lean": "a5352bf9de6212b104c515da5a73222501be46f95bb1f93661a504985b55837c",
+  "lean/Pilot/BackfillCapturePrefixStatements.lean": "92f35841b108bb30215215be3f6b856d2c2ab44e55bc2d7c21a147fd119b906d",
   "lean/Pilot/BackfillCapturesStatements.lean": "55a79a2b209d22947a08496c108330e406ef0a08aa6c40508d832ab3a13b276c",
   "lean/Pilot/BackfillCleanupRuns.lean": "34efd94d096b4526b98dba34d45ed170f0f960069f6149cc59606581d238b9bf",
   "lean/Pilot/BackfillCleanupRunsEncode.lean": "3ff3e3a360415f622de44fc16ce5780638eefd11f462d34b707f380622b056c9",
@@ -14461,6 +15893,29 @@
   "lean/Pilot/BackfillExit.lean": "a2798e684fecbcd6c9204724a46ce7c0be5bfa131e14ad55b1b782e9ac125cf3",
   "lean/Pilot/BackfillExitStatements.lean": "9f1f23c012f4912359044e87c4f579d749fa22c2c7c53aac4b1c15fe687eb527",
   "lean/Pilot/BackfillFragment.lean": "2ed210df720b2abf807086b4aa2df59a283d33f07a1634f1bde5306d21203cc4",
+  "lean/Pilot/BackfillGraphCallCore.lean": "ded21959ef52b1036c6e9d5f0bdc24ff3a8ca7f268e98bc530a03d9a3caf094e",
+  "lean/Pilot/BackfillGraphCallFrame.lean": "c4d3dc14af912d73f090b6d7db92fe0cbaba2b1acbb574e3b3449e54d01fe475",
+  "lean/Pilot/BackfillGraphCallInputs.lean": "ad5547bbf16abf358a6c8a5b351f89aa5ead1a5e06e1054e91750af41a7259cd",
+  "lean/Pilot/BackfillGraphCallMain.lean": "d1f7a0c2eff99dec52416ecedb5fda378e08070bef55ffae817ce0ca71c0b607",
+  "lean/Pilot/BackfillGraphCallStatements.lean": "f71fae5046ca681fdf011de920ae479c47b10537bf981b81070806bd26eef3f7",
+  "lean/Pilot/BackfillGraphCheckInference.lean": "0ac05c2600bc82384eedfef343f299422ad74b8d79d9be613d56e3bc4ae10aef",
+  "lean/Pilot/BackfillGraphCheckMain.lean": "5d4e3840dbef46d02c0d9e3bd6236ec0cc17c81df640add6aa59f3a74045ea46",
+  "lean/Pilot/BackfillGraphCheckProofs.lean": "1439ce21d671ad9a8d4ce87ef710a60229ced2fe13cb461a7d22fb368b1bd93c",
+  "lean/Pilot/BackfillGraphCheckStatements.lean": "c99a4bd227a1465157300be0b327209477f87fda2fcb0e026613a2c675057bdb",
+  "lean/Pilot/BackfillGraphForward.lean": "6e4bbc51ef12302ef70168ea0bfb5b0aacfb04b0491c6d686bacefc39d8d5b17",
+  "lean/Pilot/BackfillGraphForwardAligned.lean": "0c2d027c48d303b9ca445a4f5088000836141da7836530297f55a3f07b0d8d59",
+  "lean/Pilot/BackfillGraphForwardCheck.lean": "b77a2da781b88772c0cfddd0f3b0f23c8f7cb732e97ee1e9797e6a4610da4384",
+  "lean/Pilot/BackfillGraphForwardFrame.lean": "0e463d8d0be56bf6b6cd5cdbe027bb97dc1e9879bafcc72bdd8bb092ff39dcb5",
+  "lean/Pilot/BackfillGraphForwardInputs.lean": "35967aa5925bce26d55354228c7a83947615cdc24f81d717c49a8273821f768d",
+  "lean/Pilot/BackfillGraphForwardMain.lean": "adbfbba599d7a41f79b05923f5f5f7b48872bd12f7221695367b021c5eb5ab93",
+  "lean/Pilot/BackfillGraphForwardReal.lean": "7a53cd560525393f444842c9032a19c10f902de54a298c04550a740e224948cd",
+  "lean/Pilot/BackfillGraphForwardReserve.lean": "dbdf084927f7e915ac16a658a981e9f88467dcf33a6812d8a8e4601513e83eab",
+  "lean/Pilot/BackfillGraphForwardStatements.lean": "90093818c0fccd4b3d5efc3b8fdcd439474e031962912a28142c08b058d1c6f8",
+  "lean/Pilot/BackfillGraphNested.lean": "42b94b69a267e068d3085990935cf3bf2e9b119ad533120ce1f9182ed133daea",
+  "lean/Pilot/BackfillGraphNestedFrame.lean": "1cdaabf40b25c9736f8510178ab3569a4a5942c4d9b290f4a9c099fe4f6e5aad",
+  "lean/Pilot/BackfillGraphNestedMain.lean": "3de51b7670a2cb88bf504116ef33a500218a4cde9e70e8b9b0d5dc3d6d3df37c",
+  "lean/Pilot/BackfillGraphNestedProofs.lean": "15aa0d9775e6f62111135cb9911125367a6401c077b562a9be1fc43fc2919d0e",
+  "lean/Pilot/BackfillGraphNestedStatements.lean": "4a6c1a7be8419e03b11165e6ba23010cc32aca81274507200fa5e41e7b4314e9",
   "lean/Pilot/BackfillIndex.lean": "8ecbfb802697364e6abca1cd1cc6ab93cce5149c7fbb39c4443f9a8a06e7d872",
   "lean/Pilot/BackfillIndexExamples.lean": "fdf5dd4dc5cc0d9ca17a20a188bfe1d1bc9dde655cae22e9027ee34a23a8eac6",
   "lean/Pilot/BackfillIndexSoundness.lean": "75e0a157e2841ef1136234a0b17c6d05218f66cd36db3930712e2069a78396b3",
@@ -14478,6 +15933,8 @@
   "lean/Pilot/BackfillModules.lean": "f15b49e5d7d4aadf00f57f110fa9422c8108f79a162d32bf520477b6d1e1f0e0",
   "lean/Pilot/BackfillModulesProofs.lean": "a916991b42b1b17ea5e0f25364c8f4b6fbe20e284fbb82569eb8b426b8851306",
   "lean/Pilot/BackfillModulesStatements.lean": "7421ac3a8879663286d5571468adf3aa12d7eae1f84128046a68f909e6e577d7",
+  "lean/Pilot/BackfillNestedLoans.lean": "ff575ec388dbda3c663a3ed7e4e98803366980cc41af477a45e471fefd74eecb",
+  "lean/Pilot/BackfillNestedLoansStatements.lean": "b8917a717bd81ec0b3f3244f78dab80dc82dac4b76835a328d278ca36bc76130",
   "lean/Pilot/BackfillNestedTake.lean": "16c2836b09a9b45c4c388c77c98f16bb0066528866a385b6137daaf4762c35f7",
   "lean/Pilot/BackfillObserved.lean": "d43d5973c93fe32cbaac5599052c1dc532639136c9056eef6931680ca9884f51",
   "lean/Pilot/BackfillOrigins.lean": "9b3849b2c9fa1d63201663f88854d08426f9ecb9aab1accd8738836d34688696",
@@ -14536,14 +15993,14 @@
   "lean/Pilot/WitnessCore.lean": "4ac23527c697065dce7f84d5c1fd55e8d629b17e652c88aa3d7472b80b6e8024",
   "lean/Port.lean": "caa9316271639ea59f075da778483c091dc11574c770a75a5f1f65abde7560bc",
   "lean/README.md": "f483f3afe7d526f6aa31c34b1a9291376efad50ca225d8c7d89b37c24f45c48a",
-  "lean/Replay.lean": "f72d48eb4fe60bf5c4a34861fe4324342536e03ddbb4e1021b643ebed4fd162c",
-  "lean/ReplayAxioms.jsonl": "bddc5ffca054df64598ceeeb26910ec80106783ebad567b5cb4c72b6dc455f84",
+  "lean/Replay.lean": "5320aff357191a7138907dca9117b6c5916ea6255ac119c2961234ad6e317fff",
+  "lean/ReplayAxioms.jsonl": "610371afb984f159079eb514ae3c994d08ac3d2f1f6710fd4bcc72087e4fe51e",
   "lean/check.sh": "32dd1c4395a9a220c42b06567858f40d6273a91a2ebf8e69a2ba97252e329650",
   "lean/cross.sh": "8baf362c829ce618ff43324f5e0a378749a176146733bd2b554ffc2d5d9ce582",
-  "lean/inputs.sha256": "f0fbe1ff77efe7e8601e2640d6f744712cba3b580b98927c9ccae8b1c25f0e3e",
+  "lean/inputs.sha256": "583b0b20beeccd3bb76952dd885fbd0135f2268276bf5787aefa438449eb97c9",
   "lean/lakefile.lean": "266ae3f390e10b4612e3960d66b6c0871dd35d29e22d154865ae5884f965a9b8",
   "lean/lean-toolchain": "f3ea78fdd417d39483583b721709727c225eeea0c0e9d29283de43f577411095",
-  "lean/negative.sh": "930b0782841006fb4c5d454f2034d78b4233e9861146f3140e7a09eb23f0e998",
+  "lean/negative.sh": "376c06fccbb7f7978bb3b04a6a8cd38b1ace5e2ff801a2f6b1ab50ba0bfaad56",
   "lean/transfer/ElementLocation.lean.inc": "e03e1bb267cabdf1b75b38422824ef78f36aebb642d6d9f05228ce99c4c37cb8",
   "lean/transfer/ReplayBatch.lean": "ea36eba0988cc3d1abaa90f1eec0ccc0f1e66dfaa534d9a5adc06b1cbccfc556",
   "lean/transfer/ReplayElement.lean": "76fe28c7657cc342e6af6b539181715c225489683dbcbb78c228449bb4c02846",
@@ -14905,11 +16362,11 @@
   "pilot/test_export_same_bytes.py": "407c79b458eec2aa33c68552c54013b7720489ce1b6584bcfa7fe128d4b163e1",
   "pilot/test_observed_calls_rocq.py": "c48af0317698bc7b317684b10eefe44a600c908a6c3de3f22e109f6b507cdd6c",
   "pilot/test_report.py": "e721c08ab80844c88e614391d87bbe2e60e5ea0cfa2799331fb986da246a55a5",
-  "port.py": "60d43bc20dce1c1ace758428276740f0b58364bede67c0b242b590bff8e38b5f",
-  "port_coverage.py": "92a4699a9d2cff2f84a9e070cce15b5547582108f27e4e204f3d2face83e0f16",
-  "test_coverage.py": "4bdf238e0bae567fc9cdb6662848c224fffa5804261fde4c2adb7ebc0fe421f6",
+  "port.py": "197ec9c5c044f86792a2cf8be2433a98d8df59624bca226191d05214096e38b4",
+  "port_coverage.py": "4f6fed0d8b6114665d134c211b2d28d90e4e3edfaa282a444df7256cf157090c",
+  "test_coverage.py": "64cacf3c44bfa9363e89ebef7211dc85494b0da86874786bb6c91e5e60688c4e",
   "test_coverage_audits.py": "bcfbd539f6d2cab0ebfbce1190704fda544f0f3d8354935b246e22ef473dc939",
-  "test_coverage_links.py": "a4914cf70203e60607a18e8ab8468f382ac8c38bf6fcba9d7e9428ed6c1bfcc7",
+  "test_coverage_links.py": "8315e098767f4b7dd1a0f4a4084f4a9f89034bc08fdca3b7f33cd94d1ddb23ee",
   "test_port.py": "0b13879f891794fae2d5e59049c4ab357e87ed168753fba29b09fb11a86e5320",
   "theories/Adequacy.v": "f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c",
   "theories/AdequacyAssumptions.v": "c718bdf78ec9af3899ebb14aaea481fc68d66ec25524732c13cb81935ca6d5c4",
@@ -15416,6 +16873,15 @@
   "Core0.CallGraph.boundbExact",
   "Core0.CallGraph.graphSafety",
   "Core0.CallGraph.usesOfExact",
+  "Core0.CapturePrefix.boundaryCases",
+  "Core0.CapturePrefix.capturePrefixSpec",
+  "Core0.CapturePrefix.forwardedSlots",
+  "Core0.CapturePrefix.laterMismatch",
+  "Core0.CapturePrefix.mixedSuffixes",
+  "Core0.CapturePrefix.passageIff",
+  "Core0.CapturePrefix.prefixLengths",
+  "Core0.CapturePrefix.prefixSuffixes",
+  "Core0.CapturePrefix.shapeEqSpec",
   "Core0.Captures.Examples.ambientWouldType",
   "Core0.Captures.Examples.callerCannotWrite",
   "Core0.Captures.Examples.cannotCaptureAmbientByNumber",
@@ -15529,6 +16995,132 @@
   "Core0.Exit.routeExact",
   "Core0.Exit.routing",
   "Core0.Exit.splitExact",
+  "Core0.GraphCall.Controls.accepted",
+  "Core0.GraphCall.Controls.aliasBoundary",
+  "Core0.GraphCall.Controls.aliasedExclusive",
+  "Core0.GraphCall.Controls.certifiedGraph",
+  "Core0.GraphCall.Controls.lendUninitialized",
+  "Core0.GraphCall.Controls.moveBoundary",
+  "Core0.GraphCall.Controls.moveWhileLent",
+  "Core0.GraphCall.Controls.runs",
+  "Core0.GraphCall.Controls.sharedCalleeWrite",
+  "Core0.GraphCall.alignedSpec",
+  "Core0.GraphCall.argAtomSound",
+  "Core0.GraphCall.clearApp",
+  "Core0.GraphCall.clearShift",
+  "Core0.GraphCall.exclusionsApp",
+  "Core0.GraphCall.exclusionsSkip",
+  "Core0.GraphCall.frameStable",
+  "Core0.GraphCall.installLive",
+  "Core0.GraphCall.installName",
+  "Core0.GraphCall.mayUseOwn",
+  "Core0.GraphCall.overlapsLocal",
+  "Core0.GraphCall.pairwiseSpec",
+  "Core0.GraphCall.reserveShift",
+  "Core0.GraphCall.sinkGPublic",
+  "Core0.GraphCall.somesMap",
+  "Core0.GraphCall.somesNth",
+  "Core0.GraphCall.subplaceNil",
+  "Core0.GraphCall.symInputsSound",
+  "Core0.GraphCall.validated2Certified",
+  "Core0.GraphCall.validatedFn2",
+  "Core0.GraphCheck.Controls.accepted",
+  "Core0.GraphCheck.Controls.certifiedGraph",
+  "Core0.GraphCheck.Controls.missingTable",
+  "Core0.GraphCheck.Controls.readBeforeWrite",
+  "Core0.GraphCheck.Controls.runs",
+  "Core0.GraphCheck.Controls.sharedWrite",
+  "Core0.GraphCheck.Controls.wrongFinalFacts",
+  "Core0.GraphCheck.Controls.wrongResultShape",
+  "Core0.GraphCheck.atomInferSound",
+  "Core0.GraphCheck.clearRead",
+  "Core0.GraphCheck.exclusionsBounded",
+  "Core0.GraphCheck.factEqBSpec",
+  "Core0.GraphCheck.factsEqBSpec",
+  "Core0.GraphCheck.getFieldsApp",
+  "Core0.GraphCheck.inCombineLeft",
+  "Core0.GraphCheck.localAccess",
+  "Core0.GraphCheck.localPermit",
+  "Core0.GraphCheck.localStable",
+  "Core0.GraphCheck.mainInputs",
+  "Core0.GraphCheck.mainStable",
+  "Core0.GraphCheck.paramAccess",
+  "Core0.GraphCheck.presentIn",
+  "Core0.GraphCheck.readFromChange",
+  "Core0.GraphCheck.readyField",
+  "Core0.GraphCheck.readyTreeBSpec",
+  "Core0.GraphCheck.sinkPublic",
+  "Core0.GraphCheck.symAtomSound",
+  "Core0.GraphCheck.symWriteSound",
+  "Core0.GraphCheck.validatedCertified",
+  "Core0.GraphCheck.validatedFunction",
+  "Core0.GraphCheck.writeInferSound",
+  "Core0.GraphForward.Controls.accepted",
+  "Core0.GraphForward.Controls.aliasBoundary",
+  "Core0.GraphForward.Controls.callerAlias",
+  "Core0.GraphForward.Controls.certifiedGraph",
+  "Core0.GraphForward.Controls.runs",
+  "Core0.GraphForward.Controls.upgradeBoundary",
+  "Core0.GraphForward.aligned2In",
+  "Core0.GraphForward.aligned2Spec",
+  "Core0.GraphForward.argAtom2Sound",
+  "Core0.GraphForward.authPermit",
+  "Core0.GraphForward.clearEach",
+  "Core0.GraphForward.clearRealLocal",
+  "Core0.GraphForward.compatReal",
+  "Core0.GraphForward.compatSym",
+  "Core0.GraphForward.compatValue",
+  "Core0.GraphForward.disjointSomes",
+  "Core0.GraphForward.exclusionsMore",
+  "Core0.GraphForward.exclusionsSkipIn",
+  "Core0.GraphForward.frame3Stable",
+  "Core0.GraphForward.lendReal",
+  "Core0.GraphForward.localPlaceBound",
+  "Core0.GraphForward.lookupInstalled",
+  "Core0.GraphForward.noOverlapSub",
+  "Core0.GraphForward.overlapsApart",
+  "Core0.GraphForward.overlapsSub",
+  "Core0.GraphForward.overlapsSym",
+  "Core0.GraphForward.parPlace",
+  "Core0.GraphForward.paramGrant",
+  "Core0.GraphForward.pathOverlapApp",
+  "Core0.GraphForward.pathOverlapSym",
+  "Core0.GraphForward.readyBBound",
+  "Core0.GraphForward.reserveCompat",
+  "Core0.GraphForward.reserveDisjoint",
+  "Core0.GraphForward.reserveReal",
+  "Core0.GraphForward.rplaceBound",
+  "Core0.GraphForward.somesIn",
+  "Core0.GraphForward.somesIndex",
+  "Core0.GraphForward.sourceClear",
+  "Core0.GraphForward.symInputs2Sound",
+  "Core0.GraphForward.validPar",
+  "Core0.GraphForward.validPending",
+  "Core0.GraphForward.validated3Certified",
+  "Core0.GraphForward.validated3Fn",
+  "Core0.GraphNested.Controls.accepted",
+  "Core0.GraphNested.Controls.certifiedGraph",
+  "Core0.GraphNested.Controls.needsNesting",
+  "Core0.GraphNested.Controls.pendingBoundary",
+  "Core0.GraphNested.Controls.runs",
+  "Core0.GraphNested.authorizeProtect",
+  "Core0.GraphNested.boundedReal",
+  "Core0.GraphNested.ctxSettled",
+  "Core0.GraphNested.frame4Stable",
+  "Core0.GraphNested.inSomes",
+  "Core0.GraphNested.inputsProtect",
+  "Core0.GraphNested.nestedAtom",
+  "Core0.GraphNested.nestedInputs",
+  "Core0.GraphNested.nestedReserve",
+  "Core0.GraphNested.pendClear",
+  "Core0.GraphNested.realGEntry",
+  "Core0.GraphNested.reservePlain",
+  "Core0.GraphNested.reserveProtect",
+  "Core0.GraphNested.scopeExt",
+  "Core0.GraphNested.scopeLLayers",
+  "Core0.GraphNested.validApp",
+  "Core0.GraphNested.validated4Certified",
+  "Core0.GraphNested.validated4Fn",
   "Core0.IndexExamples.afterEnd",
   "Core0.IndexExamples.ambientParentBlocksIndex",
   "Core0.IndexExamples.atLength",
@@ -15601,6 +17193,17 @@
   "Core0.Modules.slotOk",
   "Core0.Modules.twoSitesAndRecursion",
   "Core0.Modules.viewBody",
+  "Core0.NestedLoans.ThreeSlots.accepted",
+  "Core0.NestedLoans.ThreeSlots.disjointOperand",
+  "Core0.NestedLoans.ThreeSlots.noTable",
+  "Core0.NestedLoans.ThreeSlots.result",
+  "Core0.NestedLoans.ThreeSlots.safe",
+  "Core0.NestedLoans.ThreeSlots.sameRoot",
+  "Core0.NestedLoans.atomContinuation",
+  "Core0.NestedLoans.checkedDescendant",
+  "Core0.NestedLoans.checkedOperand",
+  "Core0.NestedLoans.descendantCompatible",
+  "Core0.NestedLoans.reachesContinuation",
   "Core0.OgClosureLoopBad.validatorInputs",
   "Core0.Panics.Examples.abortInDrop",
   "Core0.Panics.Examples.badCleanupIsStuck",

@@ -473,6 +473,32 @@ cross-language semantics. The [exit](lean/BackfillExit.md) and
 for proposition instances. NestedLoans still needs the GraphCheck, GraphCall,
 GraphForward and GraphNested contracts. Rocq remains the release gate.
 
+### Historical validators through nested calls (#268, compiler-3, partial)
+
+Starting at `110b57f2760f278610dd6b93ab4e5e05b228bb92`, this batch adds
+316 declaration pairs and 146 required proof roots. The [prefix and entry
+checks](lean/BackfillGraphCheck.md), [calls](lean/BackfillGraphCall.md),
+[forwarding](lean/BackfillGraphForward.md) and [nested validator](lean/BackfillGraphNested.md)
+use the inherited decoder. [NestedLoans](lean/BackfillNestedLoans.md) covers
+arbitrary wrapper depth, same-root rejection for all evidence, disjoint
+operands and the concrete execution. Later validators remain separate.
+
+The working-tree Lean gate replayed 12,618 declarations including 4,840
+theorem constants over Std. The only assumptions were `propext`, `Quot.sound`
+and `Classical.choice`. The unit-equality mutation built but failed the
+unchanged contract. The 284 compiler auxiliaries have exact records and IR
+bodies. The generic list helpers still cannot use `True` as an element type.
+
+Run the linked check above with `ROCQ` set to the pinned Rocq executable.
+It rebuilds the manifest in isolation and rereads Lean kernel terms. For
+`validated_certified` we separately removed the Rocq `Modular.link` edge,
+the Lean `validate` statement edge, the Lean `Modular.link` proof edge and
+the `Quot.sound` assumption. Each run exited 1. Restoring the records linked
+all 1,868 pairs on both sides. Of 6,171 declarations, 4,303 lack pairs.
+`--require-all` still exits 1 with 50 pending commands and 485 unmapped
+members. The scanner records ambient context, not every effective premise.
+Rocq globs omit dependencies chosen by automation. Equivalence remains open.
+
 ### Compiler-3 integration boundary for #270
 
 Historical proof commit `23dcb9014ebeeeebf1e3beff3a6c9219e98a1431` follows

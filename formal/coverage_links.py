@@ -54,7 +54,33 @@ def _domain_limit(name):
             "narrower domain: Rocq accepts @words True, but Lean's Type u argument "
             "cannot be True; full equivalence is blocked until the Lean interface "
             "represents this Rocq domain")
+    if name in _LIST_PAYLOAD_LIMITS:
+        return (
+            "narrower list payload domain: Lean's List requires A : Type u. Prop is "
+            "allowed as A, but True itself has type Prop and cannot be A; Rocq accepts "
+            "proposition-valued list elements by cumulativity")
+    if name in _TREE_PAYLOAD_LIMITS:
+        return (
+            "narrower family payload domain: Lean's F : Type → Type u allows Prop as "
+            "a payload type, but not True itself. The domain also fixes the input "
+            "universe to Type, excluding families on Type 1. Trees store only F Int "
+            "and F Unit; this does not exclude pairs of Type u payloads")
     return None
+
+
+_LIST_PAYLOAD_LIMITS = frozenset((
+    "Core1.nthShift", "Core1.relatedApp", "Core1.replaceLocalShift", "Core1.replaceLocalSame",
+    "Core0.GraphCheck.inCombineLeft", "Core0.GraphCall.somes", "Core0.GraphCall.somesMap",
+    "Core0.GraphCall.somesNth", "Core0.GraphForward.somesIndex", "Core0.GraphForward.somesIn",
+    "Core0.GraphNested.inSomes", "Pilot.Memory.replaceLocal", "Pilot.Memory.relatedNth",
+    "Pilot.Memory.relatedReplaceLocal"))
+_TREE_PAYLOAD_LIMITS = frozenset((
+    "Core0.GraphCheck.getFieldsApp", "Core1.putGetSameFields", "Core1.putGetSame",
+    "Core1.getFieldsApp", "Pilot.Memory.Tree", "Pilot.Memory.treeMap", "Pilot.Memory.shape",
+    "Pilot.Memory.getFields", "Pilot.Memory.setFields", "Pilot.Memory.get", "Pilot.Memory.put",
+    "Pilot.Memory.TreeRel", "Pilot.Memory.MemRel", "Pilot.Memory.relatedShape",
+    "Pilot.Memory.relatedGetFields", "Pilot.Memory.relatedGet", "Pilot.Memory.relatedSetFields",
+    "Pilot.Memory.relatedPut"))
 
 
 def _sha256(path):
@@ -233,7 +259,7 @@ class _Linker:
                   f"divergences described in {table['path']} are not attached to rows"]
         name = pair["lean"]
         if name == "Core0.present":
-            limits.append("Lean payloads range over Type u, not Prop, unlike the Rocq Type domain")
+            limits.append("Lean payloads may be Prop, but not True itself, unlike Rocq's Type domain")
         domain_limit = _domain_limit(name)
         if domain_limit:
             limits.append(domain_limit)

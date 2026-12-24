@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coverage_links
+import coverage_rocq
 import coverage_refs
 import port
 import port_coverage
@@ -492,14 +493,49 @@ class Paired(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Lean references lack target Tree.picked"):
             self.build(rocq_globs=self.glob(), lean_refs=evidence, require_linked=True)
 
+    def linked_rocq_fixture(self, globs):
+        coverage = self.build(rocq_globs=globs)
+        return {record["rocq"]: record["dependencies"]["rocq"]["references"]
+                for record in coverage["correspondence"]}
+
     def test_linked_verification_succeeds_after_both_references_are_present(self):
-        with patch.object(port_coverage, "_verify_fresh_lean_references"):
-            coverage = self.build(rocq_globs=self.glob(), lean_refs=self.lean_refs(), require_linked=True)
+        globs = self.glob()
+        rocq_fresh = self.linked_rocq_fixture(globs)
+        lean_fresh = self.lean_refs()
+        with patch.object(coverage_rocq, "fresh_references", return_value=rocq_fresh) as rocq_call, \
+                patch.object(coverage_refs, "generate", return_value=lean_fresh) as lean_call:
+            coverage = self.build(rocq_globs=globs, lean_refs=self.lean_refs(), require_linked=True)
+        rocq_call.assert_called_once()
+        lean_call.assert_called_once_with(self.tree.root)
         self.assertEqual(coverage["summary"]["paired_declarations"], 3)
         self.assertTrue(all(
             pair["dependencies"][language]["reference_evidence"] != "unknown"
             for pair in coverage["correspondence"]
             for language in ("rocq", "lean")))
+
+    def test_linked_verification_rejects_one_lost_dependency_and_recovers(self):
+        globs = self.glob()
+        path = globs / "theories/Tree.glob"
+        original = path.read_text()
+        stale_rocq = self.linked_rocq_fixture(globs)
+        lost_line = next(line for line in original.splitlines()
+                         if line.startswith("R") and line.endswith(" Leaf constr"))
+        path.write_text("\n".join(line for line in original.splitlines() if line != lost_line) + "\n")
+        lean_fresh = self.lean_refs()
+        with patch.object(coverage_rocq, "fresh_references", return_value=stale_rocq), \
+                patch.object(coverage_refs, "generate", return_value=lean_fresh):
+            with self.assertRaisesRegex(ValueError, "Rocq references differ from fresh extraction"):
+                self.build(rocq_globs=globs, lean_refs=self.lean_refs(), require_linked=True)
+
+        path.write_text(original)
+        recovered_rocq = self.linked_rocq_fixture(globs)
+        recovered_lean = self.lean_refs()
+        with patch.object(coverage_rocq, "fresh_references", return_value=recovered_rocq) as rocq_call, \
+                patch.object(coverage_refs, "generate", return_value=recovered_lean) as lean_call:
+            coverage = self.build(rocq_globs=globs, lean_refs=self.lean_refs(), require_linked=True)
+        rocq_call.assert_called_once()
+        lean_call.assert_called_once_with(self.tree.root)
+        self.assertEqual(coverage["summary"]["paired_declarations"], 3)
 
     def test_diagnostic_mode_keeps_partial_evidence(self):
         records = self.records(rocq_globs=self.glob())
@@ -598,6 +634,31 @@ class RealTables(unittest.TestCase):
             if pair["category"] == "translated-statement":
                 self.assertEqual(pair["status"], "paired-replay-listed", name)
 
+    def test_payload_and_family_domain_limits_are_grouped(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        pairs = {pair["target"]["name"]: pair for pair in coverage["correspondence"]}
+        list_helpers = (
+            "Core1.nthShift", "Core1.relatedApp", "Core1.replaceLocalShift", "Core1.replaceLocalSame",
+            "Core0.GraphCheck.inCombineLeft", "Core0.GraphCall.somes", "Core0.GraphCall.somesMap",
+            "Core0.GraphCall.somesNth", "Core0.GraphForward.somesIndex", "Core0.GraphForward.somesIn",
+            "Core0.GraphNested.inSomes", "Pilot.Memory.replaceLocal", "Pilot.Memory.relatedNth",
+            "Pilot.Memory.relatedReplaceLocal")
+        tree_helpers = (
+            "Core0.GraphCheck.getFieldsApp", "Core1.putGetSameFields", "Core1.putGetSame",
+            "Core1.getFieldsApp", "Pilot.Memory.Tree", "Pilot.Memory.treeMap", "Pilot.Memory.shape",
+            "Pilot.Memory.getFields", "Pilot.Memory.setFields", "Pilot.Memory.get", "Pilot.Memory.put",
+            "Pilot.Memory.TreeRel", "Pilot.Memory.MemRel", "Pilot.Memory.relatedShape",
+            "Pilot.Memory.relatedGetFields", "Pilot.Memory.relatedGet", "Pilot.Memory.relatedSetFields",
+            "Pilot.Memory.relatedPut")
+        for name in list_helpers + tree_helpers:
+            with self.subTest(name=name):
+                limit, = [text for text in pairs[name]["limitations"] if "payload domain:" in text]
+                self.assertIn("True itself", limit)
+                self.assertIn("Prop", limit)
+                self.assertEqual("Type 1" in limit, name in tree_helpers)
+                self.assertEqual("list payload domain" in limit, name in list_helpers)
+        self.assertIsNone(coverage_links._domain_limit("Core0.GraphCall.callOk"))
+
     def test_region_and_word_domain_limits_are_explicit(self):
         coverage = port_coverage.build_coverage(port.FORMAL)
         pairs = {pair["target"]["name"]: pair for pair in coverage["correspondence"]}
@@ -682,7 +743,7 @@ class RealTables(unittest.TestCase):
             if record["category"] == "translated-statement":
                 self.assertEqual(record["status"], "paired-replay-listed", name)
         limitations = {r["target"]["name"]: r["limitations"] for r in records.values()}
-        self.assertIn("Lean payloads range over Type u, not Prop, unlike the Rocq Type domain",
+        self.assertIn("Lean payloads may be Prop, but not True itself, unlike Rocq's Type domain",
                       limitations["Core0.present"])
         self.assertTrue(any("mathematical naturals" in limit
                             for limit in limitations["D028.DebitControls.exactMoney"]))

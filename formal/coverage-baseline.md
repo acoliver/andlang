@@ -190,12 +190,16 @@ each paired source module that imports dependencies, not only library-import
 rows, a matching digest, and declaration records. Each paired declaration must
 also retain its own declaration record. Local binders are not listed as
 declaration dependencies. This detects stripped module-level reference
-evidence, but cannot prove that each individual edge was retained when a glob
-has not been freshly generated.
-It fails if either side is incomplete; partial evidence remains useful in the
-ordinary diagnostic map and is not discarded. Sources with no imports and no
-reference records remain reference-free rather than receiving invented
-dependencies.
+evidence. The ordinary diagnostic map cannot prove that each individual edge
+was retained. `--verify-linked` independently rebuilds the complete
+`_CoqProject` source closure in a temporary copy with the compiler named by
+`ROCQ`, then compares every supplied Rocq reference list with the newly
+generated glob. This rejects removal of even one edge, including
+`Modular.link` references in `GraphCheck.glob`, while the existing source
+digest and declaration-record checks continue to apply. It fails if either
+side is incomplete; partial evidence remains useful in the ordinary diagnostic
+map and is not discarded. Sources with no imports and no reference records
+remain reference-free rather than receiving invented dependencies.
 
 Strict verification also reads the current Lean kernel terms again. It compares
 statement references, body references and transitive assumptions for each

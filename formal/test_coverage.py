@@ -5,7 +5,10 @@ tests use a small synthetic git repository, so each mutation has one
 cause and nothing in the checkout is written.
 """
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import port
 import port_coverage
 import coverage_refs
+import coverage_links
+import coverage_rocq
 from test_port import commit, git
 
 
@@ -358,6 +363,76 @@ class FreshLeanEvidence(unittest.TestCase):
             self.verify()
         self.record["dependencies"]["lean"]["axioms"] = ["propext"]
         self.verify()
+
+
+class FreshRocqEvidence(unittest.TestCase):
+    def test_graph_check_link_reference_is_rejected_and_recovers(self):
+        glob = port.FORMAL / "theories/GraphCheck.glob"
+        if not glob.is_file():
+            self.skipTest("built-tree GraphCheck.glob is not available")
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        name = "theories/GraphCheck.validated_certified"
+        record, = [item for item in coverage["correspondence"] if item["rocq"] == name]
+        rows = coverage["rows"]
+        with tempfile.TemporaryDirectory() as tmp:
+            copied = Path(tmp) / "theories/GraphCheck.glob"
+            copied.parent.mkdir(parents=True)
+            shutil.copyfile(glob, copied)
+            original = copied.read_text()
+            link_lines = [line for line in original.splitlines()
+                          if "Core0.Modular <> link thm" in line]
+            self.assertEqual(len(link_lines), 1)
+
+            def extracted():
+                fresh_record = {**record, "dependencies": {"rocq": {"references": None}}}
+                coverage_links.add_rocq_references(
+                    port.FORMAL, Path(tmp), [fresh_record], rows)
+                return fresh_record["dependencies"]["rocq"]["references"]
+
+            actual = extracted()
+            supplied = {"rocq": name, "dependencies": {"rocq": {"references": actual}}}
+            copied.write_text("\n".join(line for line in original.splitlines()
+                                        if line not in link_lines) + "\n")
+            weakened = extracted()
+            with self.assertRaisesRegex(ValueError, "Rocq references differ from fresh extraction"):
+                coverage_rocq.compare_references([supplied], {name: weakened})
+            copied.write_text(original)
+            coverage_rocq.compare_references([supplied], {name: extracted()})
+
+    def test_missing_compiler_is_actionable(self):
+        with patch.dict(os.environ, {"ROCQ": "missing-rocq-compiler"}), \
+                patch.object(coverage_rocq.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Rocq compiler not found on PATH"):
+                coverage_rocq.fresh_references(port.FORMAL, [], [])
+
+    def test_compile_failure_is_actionable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_CoqProject").write_text("-Q theories Core0\ntheories/A.v\n")
+            (root / "theories").mkdir()
+            (root / "theories/A.v").write_text("Definition a := 0.\n")
+            with patch.dict(os.environ, {"ROCQ": "rocq"}), \
+                    patch.object(coverage_rocq.shutil, "which", return_value="/bin/rocq"), \
+                    patch.object(port, "manifest", return_value=["theories/A.v"]), \
+                    patch.object(coverage_rocq.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 1, "", "bad source")):
+                with self.assertRaisesRegex(ValueError, "fresh Rocq compile failed.*bad source"):
+                    coverage_rocq.fresh_references(root, [], [])
+
+    def test_missing_fresh_glob_is_actionable_and_rocq_on_path_is_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "_CoqProject").write_text("-Q theories Core0\ntheories/A.v\n")
+            (root / "theories").mkdir()
+            (root / "theories/A.v").write_text("Definition a := 0.\n")
+            with patch.dict(os.environ, {"ROCQ": "rocq"}), \
+                    patch.object(coverage_rocq.shutil, "which", return_value="/bin/rocq") as which, \
+                    patch.object(port, "manifest", return_value=["theories/A.v"]), \
+                    patch.object(coverage_rocq.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 0, "", "")):
+                with self.assertRaisesRegex(ValueError, r"did not produce \.glob files"):
+                    coverage_rocq.fresh_references(root, [], [])
+                which.assert_called_once_with("rocq")
 
 
 class Imports(unittest.TestCase):

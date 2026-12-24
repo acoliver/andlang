@@ -310,3 +310,19 @@ for claim in captureSafety footprint; do
   )
   echo "Weakened $claim theorem rejected by its unchanged contract."
 done
+# The unit branch must accept equal unit facts. This mutation remains valid
+# for the one-way soundness theorem and implementation module, but the
+# unchanged independent completeness contract must reject it.
+unit="$tmp/weak-unit-equality"
+mkdir -p "$unit/lean"
+cp -R . "$unit/lean/"
+sed 's/| .int x, .int y | .unit x, .unit y => x == y/| .int x, .int y => x == y\n  | .unit _, .unit _ => false/' \
+  "$unit/lean/Pilot/BackfillGraphCheckProofs.lean" > "$unit/proofs.lean"
+mv "$unit/proofs.lean" "$unit/lean/Pilot/BackfillGraphCheckProofs.lean"
+(
+  cd "$unit/lean"
+  lake build Pilot.BackfillGraphCheckMain
+  if lake build Pilot.BackfillGraphCheckStatements > "$tmp/log" 2>&1; then exit 1; fi
+  grep 'BackfillGraphCheckStatements.lean:.*type mismatch' "$tmp/log"
+)
+echo 'False-rejection unit-equality mutation rejected by the independent contract.'

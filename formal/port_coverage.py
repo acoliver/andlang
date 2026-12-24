@@ -30,6 +30,7 @@ import textwrap
 
 import coverage_audits
 import coverage_links
+import coverage_rocq
 import port
 
 BASELINE_NAME = "coverage-baseline.json"
@@ -728,6 +729,8 @@ def build_coverage(root, rocq_globs=None, lean_refs=None, require_linked=False):
             if record["dependencies"]["lean"]["reference_evidence"] == "unknown":
                 raise ValueError(f"missing Lean references for paired declaration {record['rocq']}")
         _verify_fresh_lean_references(root, records, lean)
+        coverage_rocq.compare_references(
+            records, coverage_rocq.fresh_references(root, records, rows))
     coverage_links.add_known_limits(records)
     coverage["summary"] = _summary(coverage, manifests)
     return coverage
