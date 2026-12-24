@@ -50,7 +50,7 @@ import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
 import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
-import self.oc_texts.{TextVar, declare_texts, bind_element, text_element, text_len}
+import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
@@ -325,6 +325,9 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
                     Some(e) => define(g, src, b, mut cx, u, e),
                     None => Err("oc: a closure local without a value".to_string()),
                 }
+            }
+            if new_texts(g, b, cx, u, init) {
+                return declare_list(b, mut cx, u)
             }
             if init is Some(e) && names_call(g, src, b, cx, u, e) {
                 return name_scoped(g, src, b, mut cx, u, e)

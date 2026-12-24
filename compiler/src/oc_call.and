@@ -19,10 +19,14 @@ import self.oc_elem.{adapted, library, library_view}
 import self.oc_leaf.{viewing}
 import self.oc_hand.{owned_call, returns_scoped}
 import self.oc_release.{release_before_call}
+import self.oc_texts.{list_call}
 
 /// A call of a function of the graph, or of a library function standing
 /// in for its signature.
 pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
+    if list_call(g, src, b, mut cx, callee, args[..])? is Some(rv) {
+        return Ok(rv)
+    }
     owned_call(g, src, callee as usize)?
     call_of(g, src, b, mut cx, e, callee, args)
 }

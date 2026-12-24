@@ -9,8 +9,13 @@
 //
 // A store that runs again would forget what it stored before, so one in a
 // loop the array outlives is refused, as is one in a `defer` or closure.
+//
+// A `var` list of text is the same: it starts empty, and each text given
+// to a library call that changes it is one more view put in it. What a
+// call removes is not forgotten.
 
-import self.ir.{Expr, Place, Root, Proj}
+import self.types.{Ty}
+import self.ir.{Expr, CallArg, Place, Root, Proj}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_facts.{clone_access}
@@ -54,9 +59,61 @@ pub fn declare_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init
         .Repeat(y, _) if static_text(b, y) => {},
         _ => return Err("oc: a text array of other than its elements (not yet)".to_string()),
     }
-    var sites = List[(usize, usize)].new()
+    const first = cx.names
+    var given = List[usize].new()
     for y in views {
-        sites.push((y.index() as! usize, cx.names))
+        given.push(y.index() as! usize)
+    }
+    declare(b, mut cx, u, take given)?
+    // A later element may change what an earlier one views.
+    for k in 0..views.len() {
+        deliver(g, src, b, mut cx, views[k], Dest.Name(first + k))?
+    }
+    for k in 0..views.len() {
+        add(mut cx, Op.Touch(first + k))?
+    }
+    Ok(())
+}
+
+/// Whether `var u = init` is an empty list of text: a trusted library
+/// call without arguments.
+pub fn new_texts(g: Globals, b: Body, cx: Cx, u: u32, init: Id[Expr]?) -> bool {
+    ref l = b.locals[u as usize]
+    if !(l.kind is .Var) || !(g.list_elem(l.ty) is Some(t) && t is .Str) {
+        return false
+    }
+    const e = match init {
+        Some(e) => e,
+        None => return false,
+    }
+    ref x = b.exprs.get(e)
+    x.kind is .Call(f, args) && args.is_empty() && cx.trusted[f as usize]
+}
+
+/// `var w = List[str].new()`.
+pub fn declare_list(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
+    if cx.bodies > 0 {
+        return Err("oc: a `var` text list in a `defer` or closure (not yet)".to_string())
+    }
+    var given = List[usize].new()
+    for (_, x) in b.exprs {
+        if x.kind is .Call(_, args) && changes(args[..], u) {
+            for a in args {
+                if text_arg(b, a) is Some(y) {
+                    given.push(y.index() as! usize)
+                }
+            }
+        }
+    }
+    declare(b, mut cx, u, take given)
+}
+
+/// Names array or list `u`'s views: the expressions `given`, then each
+/// element store. All watch static text until they are bound.
+fn declare(b: Body, mut cx: Cx, u: u32, take given: List[usize]) -> Result[(), String] {
+    var sites = List[(usize, usize)].new()
+    for y in given {
+        sites.push((y, cx.names))
         cx.names += 1
     }
     for (_, bl) in b.blocks {
@@ -71,16 +128,86 @@ pub fn declare_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init
     for s in sites {
         add(mut cx, Op.Watch(s.1, owner(t)))?
     }
-    const first = if sites.is_empty() { 0 } else { sites[0].1 }
     cx.arrays.push(TextVar { local: u, loops: cx.loops.len(), sites })
-    // A later element may change what an earlier one views.
-    for k in 0..views.len() {
-        deliver(g, src, b, mut cx, views[k], Dest.Name(first + k))?
-    }
-    for k in 0..views.len() {
-        add(mut cx, Op.Touch(first + k))?
-    }
     Ok(())
+}
+
+/// Whether a call with `args` is lent local `u` whole as its `mut` receiver.
+fn changes(args: [CallArg], u: u32) -> bool {
+    !args.is_empty() && args[0] is .Mut(p, _) && p.path.is_empty() && p.root is .Local(w) && w == u
+}
+
+fn text_arg(b: Body, a: CallArg) -> Id[Expr]? {
+    match a {
+        .Take(y) | .Borrow(y) if b.exprs.get(y).ty is .Str => Some(y),
+        _ => None,
+    }
+}
+
+/// The text list a call with `args` has as its receiver.
+fn receiver(b: Body, cx: Cx, args: [CallArg]) -> usize? {
+    if args.is_empty() {
+        return None
+    }
+    if args[0] is .Mut(p, _) {
+        if p.path.is_empty() && p.root is .Local(u) {
+            return text_var(cx, u)
+        }
+    }
+    if args[0] is .Borrow(y) {
+        ref x = b.exprs.get(y)
+        if x.kind is .Local(u) {
+            return text_var(cx, u)
+        }
+    }
+    None
+}
+
+/// `w.push(e)`, `w.insert(i, e)`, `w.clear()` or `w.len()`: a trusted
+/// call on a text list, which runs no code of the program. It may read
+/// every text in the list (`sort` compares them) and keep any it is
+/// given, and gives back nothing that views one.
+pub fn list_call(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, args: [CallArg]) -> Result[Rv?, String] {
+    const k = match receiver(b, cx, args) {
+        Some(k) => k,
+        None => return Ok(None),
+    }
+    const ret = g.sigs[f as usize].ret
+    const fresh = match ret {
+        .Unit => Tree.Unit(0),
+        .Int(_) | .Bool => Tree.Int(0),
+        _ => return Err("oc: a call on a text list with a result of this type (not yet)".to_string()),
+    }
+    if !cx.trusted[f as usize] {
+        return Err("oc: a text list passed to a function of the program (not yet)".to_string())
+    }
+    const stores = args[0] is .Mut(_, _)
+    if stores && (cx.bodies > 0 || cx.loops.len() != cx.arrays[k].loops) {
+        return Err("oc: a text list changed in a loop it outlives, a `defer` or a closure (not yet)".to_string())
+    }
+    for j in 1..args.len() {
+        if stores && text_arg(b, args[j]) is Some(y) {
+            const n = site(cx, k, y)?
+            deliver(g, src, b, mut cx, y, Dest.Name(n))?
+            continue
+        }
+        match args[j] {
+            .Take(y) | .Borrow(y) if b.exprs.get(y).ty is .Int(_) => deliver(g, src, b, mut cx, y, Dest.Discard)?,
+            _ => return Err("oc: an argument of this kind to a call on a text list (not yet)".to_string()),
+        }
+    }
+    const _ = use_texts(mut cx, k)?
+    Ok(Some(Rv.Use(Value.Lit(take fresh))))
+}
+
+/// The name array `k` has for the view expression `e` puts in it.
+fn site(cx: Cx, k: usize, e: Id[Expr]) -> Result[usize, String] {
+    for s in cx.arrays[k].sites {
+        if s.0 == e.index() as! usize {
+            return Ok(s.1)
+        }
+    }
+    Err("oc: a text array store its declaration did not name".to_string())
 }
 
 /// Where in `cx.arrays` local `u` is, if it is a `var` text array.
@@ -108,16 +235,7 @@ pub fn store_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id
     if cx.bodies > 0 || cx.loops.len() != cx.arrays[k].loops {
         return Err("oc: a text array element stored in a loop the array outlives, a `defer` or a closure (not yet)".to_string())
     }
-    var name: usize? = None
-    for s in cx.arrays[k].sites {
-        if s.0 == e.index() as! usize {
-            name = Some(s.1)
-        }
-    }
-    const n = match name {
-        Some(n) => n,
-        None => return Err("oc: a text array store its declaration did not name".to_string()),
-    }
+    const n = site(cx, k, e)?
     deliver(g, src, b, mut cx, e, Dest.Name(n))?
     index(g, src, b, mut cx, x)?
     add(mut cx, Op.Touch(n))
@@ -201,6 +319,11 @@ pub fn text_element(b: Body, cx: Cx, e: Id[Expr]) -> (usize, Id[Expr])? {
 /// touched. The names are returned, for a reader that keeps the text.
 pub fn read_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id[Expr]) -> Result[List[usize], String] {
     index(g, src, b, mut cx, x)?
+    use_texts(mut cx, k)
+}
+
+/// Touches every name of array or list `k`, and returns them.
+fn use_texts(mut cx: Cx, k: usize) -> Result[List[usize], String] {
     var out = List[usize].new()
     for s in cx.arrays[k].sites {
         out.push(s.1)
