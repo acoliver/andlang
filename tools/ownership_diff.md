@@ -33,8 +33,10 @@ detect deletion of both sides of a pair.
   ownership MIR, the call of `main` included. Its last line of output is
   the verdict. Status 0 accepts, 1 rejects and 3 is undecided: a refusal,
   a budget exhausted or damaged evidence. An acceptance lists its
-  premises first, and the tool counts them. The tool rejects a verdict
-  whose status does not match. The candidate never asks `check`.
+  premises first, and the tool counts them. A rejection ends with the
+  file, line and column of the rejected node's source, or `no source`.
+  The tool rejects a verdict whose status does not match. The candidate
+  never asks `check`.
 - In `check` mode, a negative needs a single ownership error on its
   marked line. Inspect changed diagnostics, lost rejections and shared
   misses. A new rejection of a marked negative is progress. Rejecting

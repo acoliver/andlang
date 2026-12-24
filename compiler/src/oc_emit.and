@@ -17,7 +17,8 @@ import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_acce
 import self.og_values.{default_value}
 import self.og_trust.{trusted_fns, foreign_fns, library_closed, foreign}
 import self.og_lower.{Lowered, included}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Site, held, held_of}
+import self.oc_site.{no_sites, place}
 import self.oc_hand.{scoped_calls}
 import self.oc_build.{Cx, build_fn}
 import self.oc_state.{reset}
@@ -26,7 +27,7 @@ import self.oc_live.{flow_ok, ends_edge}
 /// The graph of the program through the MIR; PC 0 calls main. With
 /// `dump`, also each function's MIR as text; `premises` gets the C symbols
 /// the program calls under foreign premises, and `RAW_POINTER`.
-pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String]) -> Result[Lowered, String] {
+pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String], mut sites: List[(usize, Site?)]) -> Result[Lowered, String] {
     library_closed(g, src)?
     const trusted = trusted_fns(g, src, bodies)
     var index = List[usize?].new()
@@ -81,6 +82,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
         add_symbol(mut premises, RAW_POINTER.to_string())
     }
     stand_ins(mut cx, mut functions, mut code)
+    sites = std.mem.replace(mut cx.sites.placed, List.new())
     var receive = receive_table(code.len(), take recv)
     const result = shape(g, src, g.sigs[main as usize].ret)?
     Ok(Lowered { program: Program { functions, code, receive }, result })
@@ -92,7 +94,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
     Cx {
         i: 0, index, trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(), sites: no_sites(),
     }
 }
 
@@ -184,6 +186,7 @@ pub fn add_symbol(mut to: List[String], take s: String) {
 
 /// The library stand-ins the functions built so far use, after them.
 pub fn stand_ins(mut cx: Cx, mut functions: List[(Descriptor, usize)], mut code: List[Node]) {
+    cx.sites.placed.push((code.len(), None))
     while !cx.stands.is_empty() {
         var d = cx.stands.remove(0)
         const at = code.len()
@@ -370,7 +373,7 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
     }
     const text = mir_text(g, src, m)
     dump.push_str(text.as_str())
-    const entry = emit_fn(m, base, d.returns is .Scoped(_, _), mut code, mut recv)?
+    const entry = emit_fn(m, base, d.returns is .Scoped(_, _), mut code, mut recv, mut cx.sites.placed)?
     Ok((take d, entry))
 }
 
@@ -379,8 +382,9 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
 /// nodes each operation emits, so every jump is known when emitted. A
 /// loop's region names, for its breaks, its unit slot and exit (`recv`).
 /// `hand`: the function returns a scoped value, which it hands.
-fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
+fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut placed: List[(usize, Site?)]) -> Result[usize, String] {
     const entry = code.len()
+    placed.push((entry, None))
     code.push(Node.Open(Boundary.Block, entry + 1))
     // Every path must stay among the function's own nodes: the validator
     // follows a graph wherever it leads, and past the last node is the
@@ -409,6 +413,7 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
             left[n - 1].push(h)
         }
         prev_leave = op is .Leave(_)
+        place(mut placed, op, code.len())
         emit_op(op, base, hand, labels[..], vias[..], mut open, mut code, mut recv)?
         if ends_edge(op) {
             while !gone.is_empty() {
@@ -465,7 +470,7 @@ fn grant_names(ops: [Op]) -> Result[List[usize], String] {
 fn node_count(op: Op, vias: [usize]) -> usize {
     match op {
         .Use(n) if vias.contains(n) => 1,
-        .Label(_) | .Use(_) => 0,
+        .Label(_) | .Use(_) | .At(_) => 0,
         .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
@@ -474,7 +479,7 @@ fn node_count(op: Op, vias: [usize]) -> usize {
 fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
-        .Label(_) => {},
+        .Label(_) | .At(_) => {},
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
             .Lent(h, m, a) => {
@@ -639,6 +644,9 @@ pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
     const idx = m.index
     var out = "fn {idx} {name}\n".to_string()
     for op in m.ops {
+        if op is .At(_) {
+            continue
+        }
         const line = op_text(op)
         out.push_str(if op is .Label(_) { "" } else { "  " })
         out.push_str(line.as_str())
@@ -695,6 +703,7 @@ fn op_text(op: Op) -> String {
             "branch {t} L{yes} L{no}".to_string()
         },
         .Label(l) => "L{l}:".to_string(),
+        .At(_) => String.new(),
         .Assign(d, rv) => {
             const to = dest_text(d)
             const what = rv_text(rv)

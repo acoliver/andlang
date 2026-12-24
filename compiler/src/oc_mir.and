@@ -12,8 +12,15 @@
 // or temporary slot through its owner. Positions count from the
 // function's own grants; the emitter adds the holds open at each point.
 
+import self.ast.{Span}
 import self.types.{Ty}
 import self.og_graph.{Tree, Access, Mode, Field}
+
+/// A place in the source: a file, as `Sources` numbers them, and a span.
+pub copy struct Site {
+    pub file: u32
+    pub span: Span
+}
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
 /// or a move out of an owned place.
@@ -140,6 +147,9 @@ pub enum Op {
     Branch(Access, usize, usize),
     /// The start of a block.
     Label(usize),
+    /// The operations from here on come from this place in the source
+    /// (oc_site). It emits nothing.
+    At(Site),
 }
 
 /// One function: its source index, its operations, and the shapes of the

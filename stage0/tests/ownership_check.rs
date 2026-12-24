@@ -82,6 +82,27 @@ fn the_paired_runner_reads_the_compilers_output() {
     assert!(decided > 0, "no `og` verdict was read: {rows:?}");
 }
 
+/// A graph rejection names the source of the node it rejects: in every
+/// illegal case, the line its `// conflict` comment is on.
+#[test]
+fn a_rejection_is_reported_at_the_conflict() {
+    let mut tried = 0;
+    for (name, delta) in compared("oc-check") {
+        if delta != "graph-only" && delta != "new-graph-rejection" {
+            continue;
+        }
+        let file = format!("formal/cases/ownership/{name}.and");
+        let source = std::fs::read_to_string(fixtures::root().join(&file)).unwrap();
+        let line = 1 + source.lines().position(|l| l.contains("// conflict")).unwrap();
+        let out = run(compiler(), &["oc-check", &file]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let site = text.trim_end().rsplit('\t').next().unwrap();
+        assert!(site.starts_with(&format!("{file}:{line}:")), "{name}, line {line}: {text}");
+        tried += 1;
+    }
+    assert_eq!(tried, 24);
+}
+
 /// Every single-row change, a table missing or added, callback evidence, a
 /// missing report and every budget too small, on each accepted legal case.
 #[test]

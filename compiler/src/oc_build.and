@@ -28,6 +28,7 @@ import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
+import self.oc_site.{Sites, enter, leave, mark}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
@@ -173,6 +174,8 @@ pub struct Cx {
     /// each binding and the temporary it is staged in (oc_pat.copy_slot).
     pub staging: bool
     pub staged: List[(usize, usize)]
+    /// The source being lowered (oc_site).
+    pub sites: Sites
 }
 
 /// A closure local: what it captures (local, `mut`, name), its
@@ -214,6 +217,7 @@ pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
         return Err("oc: a move, in a `match` guard, of a value declared outside it".to_string())
     }
     jumps(mut cx, op)
+    mark(mut cx, op)
     cx.ops.push(take op)
     Ok(())
 }
@@ -228,6 +232,7 @@ pub fn synth(mut cx: Cx, take op: Op) {
     }
     if cx.live {
         jumps(mut cx, op)
+        mark(mut cx, op)
         cx.ops.push(take op)
     }
 }
@@ -486,6 +491,13 @@ fn stop(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[()
 
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const was = enter(b, mut cx, e)
+    deliver_at(g, src, b, mut cx, e, take dest)?
+    leave(mut cx, was)
+    Ok(())
+}
+
+fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     ref x = b.exprs.get(e)
     if x.kind is .ContractFail(..) || x.kind is .Panic(_) || x.kind is .Exit(_) {
         return stop(g, src, b, mut cx, e)

@@ -28,6 +28,7 @@ import std.fs
 import self.og_lower.{lower_program}
 import self.oc_emit.{RAW_POINTER, oc_program}
 import self.oc_census.{oc_census}
+import self.oc_mir.{Site}
 import self.og_graph.{Request}
 import self.og_evidence.{evidence_each, first_failure, validate11}
 import self.og_census.{frames}
@@ -468,7 +469,8 @@ pub fn og_command(o: Options) -> i32 {
     // `oc-mir` prints that MIR.
     var mir = String.new()
     var premises = List[String].new()
-    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises) } else { lower_program(g, src, bodies, main, census) }
+    var sites = List[(usize, Site?)].new()
+    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises, mut sites) } else { lower_program(g, src, bodies, main, census) }
     if o.command == "oc-mir" {
         print(mir.as_str())
         match take lowered {
@@ -640,7 +642,7 @@ fn shown_span(g: Globals, src: Sources, file: u32, span: Span) -> Span {
 }
 
 /// The derived impl `span` of `file` lies in, if any.
-fn derived_at(g: Globals, src: Sources, file: u32, span: Span) -> usize? {
+pub fn derived_at(g: Globals, src: Sources, file: u32, span: Span) -> usize? {
     if file < src.users || file >= src.std_first {
         return None
     }
