@@ -2896,6 +2896,12 @@
       "want": "true",
       "check": true,
       "interpreter_stdout": "3\n"
+    },
+    "map_enum_key_format": {
+      "source": "@derive(Hash, PartialEq, Eq, Debug)\nenum Pt { Name(String), Num(i64), Origin }\n\nfn wipe(mut m: Map[Pt, i64]) -> usize {\n    m.clear()\n    1\n}\n\nfn mk() -> Map[Pt, i64] {\n    var m: Map[Pt, i64] = Map.new()\n    m.insert(Pt.Name(\"first value long enough to be on the heap\".to_string()), 3);\n    m\n}\n\nfn f(mut m: Map[Pt, i64]) -> String {\n    var out = String.new()\n    for k in m.keys() {\n        out.push_str(\"{k:?}\")\n    }\n    const n = wipe(mut m)\n    \"{out} {n}\"\n}\n\nfn main() {\n    var m = mk()\n    const t = f(mut m)\n    println(\"{t}\")\n}\n",
+      "want": "true",
+      "check": true,
+      "interpreter_stdout": "Name(\"first value long enough to be on the heap\") 1\n"
     }
   },
   "additional_fixtures": {

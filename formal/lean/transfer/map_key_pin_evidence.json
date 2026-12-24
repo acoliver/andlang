@@ -1,0 +1,176 @@
+{
+  "upstream": "0adee6dbccc926467edcfb0850b57ed7faa79843",
+  "previous": "4d3cb9c10f4a3f791905e1031fca86b1c50c5efb",
+  "compiler_pair": {
+    "before": "be028490441eab27947058cbb562c0b890e9de35d0a4b528edcb18b084fc42bb",
+    "after": "12599c384013ad7e5db0453c5bfbbb3df4c235fc161a4b814da012208fc93ce5"
+  },
+  "count": 2053,
+  "pin_counts": {
+    "ok": 1509,
+    "pending": 507,
+    "improved": 37
+  },
+  "new_count": 3,
+  "changed_count": 0,
+  "named_count": 1428,
+  "mismatches": [],
+  "runtime_summary": {
+    "passed": 1,
+    "unsupported": [],
+    "mismatches": []
+  },
+  "evidence": [
+    {
+      "name": "loops_t_format_key_then_wipe",
+      "before": {
+        "name": "loops_t_format_key_then_wipe",
+        "source_sha256": "67001097549dc120d570537d44f4787a1badc1eb06bb1dcf0d610ff83812176d",
+        "graph_sha256": "595033751b946554bddf699fdfe6487be160e7411a14dc2cf8ed8eea3c86f5af",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "mismatch"
+      },
+      "after": {
+        "name": "loops_t_format_key_then_wipe",
+        "source_sha256": "67001097549dc120d570537d44f4787a1badc1eb06bb1dcf0d610ff83812176d",
+        "graph_sha256": "6629aa5ae5edd53f8d41626bdfb35af4a022c77c84359927d9599353df2ba3f6",
+        "pin": "Legal",
+        "source_check": "true",
+        "oc": "true",
+        "census": "valid",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 27 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_loops_t_format_key_then_wipe:f",
+          "fate": "rejected",
+          "detail": "+15",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "",
+        "named_census": {
+          "key": "u0:OgPin_loops_t_format_key_then_wipe:f",
+          "fate": "valid",
+          "detail": "",
+          "kind": "normal"
+        }
+      },
+      "interpreter": {
+        "expected": "Pt { name: \"first value long enough to be on the heap\", y: 2 } 1\n",
+        "before": {
+          "status": 0,
+          "stdout": "Pt { name: \"first value long enough to be on the heap\", y: 2 } 1\n",
+          "stderr": ""
+        },
+        "after": {
+          "status": 0,
+          "stdout": "Pt { name: \"first value long enough to be on the heap\", y: 2 } 1\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "name": "loops_f_format_key_later_part_wipes",
+      "before": {
+        "name": "loops_f_format_key_later_part_wipes",
+        "source_sha256": "209215c2862ba4c2619c7164bfd3bf1aa97bc4f702b76f831b9af2ddf675d54b",
+        "graph_sha256": "6dbcc75b247ee8bc9e846eec4431b415d5aca3067140934e49c095cb0cf677de",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending"
+      },
+      "after": {
+        "name": "loops_f_format_key_later_part_wipes",
+        "source_sha256": "209215c2862ba4c2619c7164bfd3bf1aa97bc4f702b76f831b9af2ddf675d54b",
+        "graph_sha256": "60dabdf48a371e6952689f341ccf20f633eceb3147d4f7d4401ec5b4c3281aec",
+        "pin": "IllegalHole",
+        "source_check": "true",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "pending",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 27 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_loops_f_format_key_later_part_wipes:f",
+          "fate": "rejected",
+          "detail": "+15",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "",
+        "graph_diagnostic": "ownership: rejected at PC 28 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_loops_f_format_key_later_part_wipes:f",
+          "fate": "rejected",
+          "detail": "+16",
+          "kind": "normal"
+        }
+      }
+    },
+    {
+      "name": "loops_f_format_key_after_wipe",
+      "before": {
+        "name": "loops_f_format_key_after_wipe",
+        "source_sha256": "452eb67ccdf074142f58aaaccaf7c5d9ecb9570e6b195d7ab563e0f8b73f6043",
+        "graph_sha256": "c51765fafaf42d8a3a307b5ad7ac99c517ae8a332945d60abbc6c21ebf4590be",
+        "pin": "Illegal",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "ok"
+      },
+      "after": {
+        "name": "loops_f_format_key_after_wipe",
+        "source_sha256": "452eb67ccdf074142f58aaaccaf7c5d9ecb9570e6b195d7ab563e0f8b73f6043",
+        "graph_sha256": "2d67d5fa96c5912adf3ca6ed54e874167cce1f0a9c5bdfec0227915297a43cea",
+        "pin": "Illegal",
+        "source_check": "false",
+        "oc": "false",
+        "census": "rejected",
+        "upstream": "ok",
+        "scope": "new_upstream",
+        "evidence": "not_replayed"
+      },
+      "changes": null,
+      "before_details": {
+        "source_diagnostic": "/tmp/tail_pin_0c8xz5js/OgPin_loops_f_format_key_after_wipe.and:18:28: error[E0601]: `m` is passed as `mut` while `k` still borrows it\n",
+        "graph_diagnostic": "ownership: rejected at PC 25 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_loops_f_format_key_after_wipe:f",
+          "fate": "rejected",
+          "detail": "+13",
+          "kind": "normal"
+        }
+      },
+      "after_details": {
+        "source_diagnostic": "/tmp/tail_pin_0c8xz5js/OgPin_loops_f_format_key_after_wipe.and:18:28: error[E0601]: `m` is passed as `mut` while `k` still borrows it\n",
+        "graph_diagnostic": "ownership: rejected at PC 25 (function 2)\n",
+        "named_census": {
+          "key": "u0:OgPin_loops_f_format_key_after_wipe:f",
+          "fate": "rejected",
+          "detail": "+13",
+          "kind": "normal"
+        }
+      }
+    }
+  ]
+}
