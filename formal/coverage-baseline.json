@@ -11570,6 +11570,290 @@
    "OriginOrder.writeBelow",
    "cacb4bae3b348e1aba6945242175215868974c1963fe6d35c323a0501c0ac0a0"
   ],
+  "theories/Origins.Examples.accepts": [
+   "Origins.Examples.accepts",
+   "41cebf37486dcc965e6345ec97361fb50b073ebca8eddfd6ac3e482f2d6a1cb0"
+  ],
+  "theories/Origins.Examples.bad": [
+   "Origins.Examples.bad",
+   "5cdc6fe7c266fb9cf298e234bb257968521fd7f53e9154f2a65bdb15d2b1ce86"
+  ],
+  "theories/Origins.Examples.before_write": [
+   "Origins.Examples.beforeWrite",
+   "68dc05812097bcd6950bb92e4c5ad8df199189b2ff57b8098a06db3e864c7811"
+  ],
+  "theories/Origins.Examples.copied": [
+   "Origins.Examples.copied",
+   "0528d88470f572a014b66ff144837a2f90907910b9317626bcba21a7f5cd4198"
+  ],
+  "theories/Origins.Examples.deferred_bad": [
+   "Origins.Examples.deferredBad",
+   "6b84c92db0d22e28f63e4601cf1ab3cae290f7a738f30bb3dc1c1b90aec4438b"
+  ],
+  "theories/Origins.Examples.deferred_ok": [
+   "Origins.Examples.deferredOk",
+   "13a0db2e52ffe0c44a41cf181ba540e4f4b2e8dbda2e8d311b361329ac163bdc"
+  ],
+  "theories/Origins.Examples.fake_last": [
+   "Origins.Examples.fakeLast",
+   "9bca39f72450c545ef49004190b019f3ea4e7e6abee199a5209750f12ee52464"
+  ],
+  "theories/Origins.Examples.field": [
+   "Origins.Examples.field",
+   "47e3a914a8e8a16e373c9727324f18e054171a33b76a36c0a5ecc13547b1fd50"
+  ],
+  "theories/Origins.Examples.good": [
+   "Origins.Examples.good",
+   "541ee5974a75c346f12742155198541d7d08870816896801454a109ccf6c766c"
+  ],
+  "theories/Origins.Examples.intervening_bad": [
+   "Origins.Examples.interveningBad",
+   "8598ef2187f71d9b6690b4af39b2e24919cbd049d4ddf88ab9682653a16fb3c6"
+  ],
+  "theories/Origins.Examples.intervening_good": [
+   "Origins.Examples.interveningGood",
+   "c48ac5224c8b15e52a9ed2274e519687f0a71bec5bedab96e3c208de3d80e553"
+  ],
+  "theories/Origins.Examples.pattern_bad": [
+   "Origins.Examples.patternBad",
+   "1029a7afeb2782ecb0e9ebd0fc833ac6630f63a530f548485f5f1f4a1835160f"
+  ],
+  "theories/Origins.Examples.pattern_stale": [
+   "Origins.Examples.patternStale",
+   "5464d36d67a9d2076e3ab8670086b274bef6afcb2a382bc6bcdfef9449316ad8"
+  ],
+  "theories/Origins.Examples.reassign_bad": [
+   "Origins.Examples.reassignBad",
+   "30034c6cd3e96b940a732ca69dab1e8631b4d56cc3df5d621ad28fda274db156"
+  ],
+  "theories/Origins.Examples.reassign_ok": [
+   "Origins.Examples.reassignOk",
+   "6cd4cadfd0f4d0edfa2653b8d3717e57c06bed9f5508b8e039f02f85eb604379"
+  ],
+  "theories/Origins.Examples.rejects": [
+   "Origins.Examples.rejects",
+   "e1e7840ca66d104e7898d702cfd07d7c88803452d8487ea5706148ea975a8307"
+  ],
+  "theories/Origins.Examples.root": [
+   "Origins.Examples.root",
+   "59b26ab7babe5c539725dfa217906f8880bd61bbee599b82dfedfd46fcab01c9"
+  ],
+  "theories/Origins.Examples.sibling": [
+   "Origins.Examples.sibling",
+   "e06f317ddcb397b3dd28683b7fa62b92dc3d35d7cd3270a83d82cacf3ddebf8d"
+  ],
+  "theories/Origins.Examples.sibling_ok": [
+   "Origins.Examples.siblingOk",
+   "4938bae5d464d6d9bf5a95078bf87855f8b2187bb6e8aa39f6927444c49ca2b8"
+  ],
+  "theories/Origins.Examples.stale_copy": [
+   "Origins.Examples.staleCopy",
+   "1f0c6e1e92d2b11cd41328c9bf5f1c28461147734486654d6cd45f2f188bedb0"
+  ],
+  "theories/Origins.Examples.struct_bad": [
+   "Origins.Examples.structBad",
+   "df8391ccd7d7ae7fbe5e0d58808785240d04811336fd6289eb9b04cbaf8c68da"
+  ],
+  "theories/Origins.Examples.unknown_closed": [
+   "Origins.Examples.unknownClosed",
+   "542a85cf4821be75c833e2e3fa6010d8521f956360cff96f919e5d854043fa4d"
+  ],
+  "theories/Origins.Patterns.copy_pair": [
+   "Origins.Patterns.copyPair",
+   "a83cbdd1dd8ea1fcc05cc859a27495bdbb36e2ccf6620c73f1734562d378c77a"
+  ],
+  "theories/Origins.Patterns.field_write_stales_whole_view": [
+   "Origins.Patterns.fieldWriteStalesWholeView",
+   "1ae0b40112cf005cde27d90ca1941fee3790afcd10322885ed937cc989d9edd2"
+  ],
+  "theories/Origins.Patterns.index_after_use": [
+   "Origins.Patterns.indexAfterUse",
+   "6cfe0e4e595c267f6ec7be124bb69b0516dd7c7ac8440bc3844a86e57ce1a0ad"
+  ],
+  "theories/Origins.Patterns.index_blocks_other_field": [
+   "Origins.Patterns.indexBlocksOtherField",
+   "a41e2052af83ecd480e3edca266f492106e2ee9d6961fdc9d6ab01e223c65a1f"
+  ],
+  "theories/Origins.Patterns.index_protects_collection": [
+   "Origins.Patterns.indexProtectsCollection",
+   "90930a9e586d18d4cfb905b21ba88f9b9b5aab6967088766110084e38b5c849e"
+  ],
+  "theories/Origins.Patterns.issue35_after_use": [
+   "Origins.Patterns.issue35AfterUse",
+   "ac8e972f5ff6c89c08f1132605979114b417c2efdacc0b9fc681330f5aa565da"
+  ],
+  "theories/Origins.Patterns.issue35_no_derivation": [
+   "Origins.Patterns.issue35NoDerivation",
+   "7dc68ebb53e85ce9e9c43fe05ce83240058ffed729c1026240be07118fae7c04"
+  ],
+  "theories/Origins.Patterns.no_binding_on_miss": [
+   "Origins.Patterns.noBindingOnMiss",
+   "1ad399812406b54b804f62237bace42aed1334c574f1a8c8ea8bf3c2e453d1ff"
+  ],
+  "theories/Origins.Patterns.pair": [
+   "Origins.Patterns.pair",
+   "d817aaee6bcb99ad61cf891be543cfbb4dd729800aacdf2a85a21aec19435b17"
+  ],
+  "theories/Origins.Patterns.parent_write_stales_field_view": [
+   "Origins.Patterns.parentWriteStalesFieldView",
+   "cf05c15ffbf1be0c342eab0544334a0177a16178d40266602634fa9a5082c450"
+  ],
+  "theories/Origins.Patterns.pass_keeps_the_loan": [
+   "Origins.Patterns.passKeepsTheLoan",
+   "1f49e0c0b93c7c52cd76e16f12dda08f54fac7a4e1d4224e6963d353d164a3c5"
+  ],
+  "theories/Origins.Patterns.projected_fields": [
+   "Origins.Patterns.projectedFields",
+   "a49396bea7fabaed600bbbe7df65f3f1133a6ae27b6d6feff1c6e7d07eb61a81"
+  ],
+  "theories/Origins.Patterns.sibling_write_keeps_view": [
+   "Origins.Patterns.siblingWriteKeepsView",
+   "1fdf7b9bddd01d5c47bec315e7b0b034cd56651c9412257c3534e96e90dee74b"
+  ],
+  "theories/Origins.Patterns.some_pair": [
+   "Origins.Patterns.somePair",
+   "a07e1912f05bfe32df6a51db9fdddae4667abcb7d51db4e8c64c2f48d42172ca"
+  ],
+  "theories/Origins.Patterns.variant_blocks_other_field": [
+   "Origins.Patterns.variantBlocksOtherField",
+   "f88fa65ecc7be56f0f485d01f29780aa94fec213eb47667779d3cda8b9d6086e"
+  ],
+  "theories/Origins.absent": [
+   "Origins.absent",
+   "c0e5509dcd2d00ee43821ff575bc666a5b13d205adc981a2205db0d8b252eb17"
+  ],
+  "theories/Origins.agrees": [
+   "Origins.agrees",
+   "dbbb2c3b8e80bd2efd40b8c7ac73f7025b06afc893a09e506edd2ddfee9e0437"
+  ],
+  "theories/Origins.anchor": [
+   "Origins.anchor",
+   "3049e15f805f258354df8f164afb89d1c3f2d068cb3bad4a6e2f9f73dca19e5f"
+  ],
+  "theories/Origins.bind": [
+   "Origins.bind",
+   "a3ad8bc2576e6f5193e57cd8df3bd750b32b56e7a115996ef30a259c9a407a76"
+  ],
+  "theories/Origins.bind_agrees": [
+   "Origins.Historical.bindAgrees",
+   "a01fb4d2b95c810615f0e3465243eaad271019f295283a15d0746717719e5085"
+  ],
+  "theories/Origins.bump": [
+   "Origins.bump",
+   "d1aebaaef690fcda31c895c49919fae0891611c82bf73a85c6bbc72811118e75"
+  ],
+  "theories/Origins.check": [
+   "Origins.check",
+   "c1d44f790141fcb1660d42264de5f6ea503aa65970dd0dc14ebeb846d0d0a811"
+  ],
+  "theories/Origins.clock": [
+   "Origins.Clock",
+   "81e8817a32bb65f7456c43f232fe538e4a7fc17fdb06b762ae16c566cad925c2"
+  ],
+  "theories/Origins.copies": [
+   "Origins.copies",
+   "ca597f250885d47942c1b925e1b09b9c06f30368000ef94548e3927e2690846a"
+  ],
+  "theories/Origins.derives": [
+   "Origins.Derives",
+   "72c1cfa0d395a0c4848ccb9347cb38624f7cbf8909dc81d3ad52848759536476"
+  ],
+  "theories/Origins.edge_sound": [
+   "Origins.Historical.edgeSound",
+   "ce12b88c50aa8a9de23da28f4fdc1d063633f6db77ae1f3bb138cf85db7afc1f"
+  ],
+  "theories/Origins.env": [
+   "Origins.Env",
+   "3eb2faa9c044bfc700901493adeb7ad8acdada1fb7989525d3e824eb88de1582"
+  ],
+  "theories/Origins.exact_check": [
+   "Origins.exactCheck",
+   "2c1ca055d58bcba5bae29000309a25e8700c51ce495d3841e1b8a0f55f967fe4"
+  ],
+  "theories/Origins.excludes": [
+   "Origins.excludes",
+   "c28f627d4e1030fb0841c715a663b5ee58639f77b3c1dd04d8d74878c26f10c5"
+  ],
+  "theories/Origins.forget": [
+   "Origins.forget",
+   "1d16eaab07e49d967fa79ae39e4cf016ef09fe653f794372156fe7134fe898d9"
+  ],
+  "theories/Origins.insert": [
+   "Origins.insert",
+   "fb2c4044799b1be5bc3f223f996d96d398e96dcbcb49b4ff5c73f61794be66c4"
+  ],
+  "theories/Origins.inserted": [
+   "Origins.inserted",
+   "67aa5f370cc25c25d004238595007ddbadb4a764db2438555c2a3ca784b9b489"
+  ],
+  "theories/Origins.invalidation_exact": [
+   "Origins.invalidationExact",
+   "52eccd4ff3a864594d4bfb2a97652d4a0f06be27dc8341c59c87fbaf8abec1ff"
+  ],
+  "theories/Origins.lookup": [
+   "Origins.lookup",
+   "f652ccfd128087e654e39c23b90cc99df23e785a6fbf286d4e0fc816d2dc4e6a"
+  ],
+  "theories/Origins.lookup_forget": [
+   "Origins.lookupForget",
+   "4232ca2f8e5c95f0eff4aa84139cb9215ce6b9d692c2a3046358c32d21edc49c"
+  ],
+  "theories/Origins.lookup_insert": [
+   "Origins.Historical.lookupInsert",
+   "31395f4eada3da8043bd5cfba5bdb094c70cb312d0af54cbfcbde4e53595c6f2"
+  ],
+  "theories/Origins.lookup_member": [
+   "Origins.member",
+   "0b15e104f05ba8011a24d7cc85f0b738131842f17b7a6329bf68b8a18ede5f12"
+  ],
+  "theories/Origins.matched": [
+   "Origins.matched",
+   "a86c530f1200f3164bc571e3f481bf9d53a8ad299da758d1b3cc7287821b326e"
+  ],
+  "theories/Origins.op": [
+   "Origins.Op",
+   "64b2bc1dcb40a4bee0b41e31af50d543c14796d73003660adf087c8d1181f61a"
+  ],
+  "theories/Origins.origin": [
+   "Origins.Origin",
+   "69146f3962ac979d3535228e84253fa382150d140a1f197b509c55c845f5d6b2"
+  ],
+  "theories/Origins.origin_safety": [
+   "Origins.originSafety",
+   "5565eb3a7937b598feb5a1b056b35a0d16717b52cae724fd9b91b48785884bf6"
+  ],
+  "theories/Origins.payload": [
+   "Origins.Payload",
+   "7c0db30d210b9ea60574a90f04e6fec878027c25ec3bf937fdad5cc6ac7c3922"
+  ],
+  "theories/Origins.projection": [
+   "Origins.Projection",
+   "148914ecc922568a4062053351f49424e4ca394b5fbe6b27b825f811190dd990"
+  ],
+  "theories/Origins.run": [
+   "Origins.run",
+   "9018a92ed3a75af5967b4e876c3783b38f4392fe455f55832b6185be20dee937"
+  ],
+  "theories/Origins.run_edge": [
+   "Origins.runEdge",
+   "88924d2d4c7d1b26deb0b3e9b25258afaf15ec89207b1778d8bbd0b6d7a2e317"
+  ],
+  "theories/Origins.set": [
+   "Origins.set",
+   "d99c8e67c9ef26f77e1a91f43a1734f0810473f210d32de3fb76dddbad3d63fd"
+  ],
+  "theories/Origins.stamp": [
+   "Origins.stamp",
+   "6b832973f1c870f86026e9526602f6db7e2c6a7698df071d980e0fb7bf5b3aa1"
+  ],
+  "theories/Origins.transfer": [
+   "Origins.transfer",
+   "a1f3e3e290b15997137abc2e692e19cd9705d2724c67e9d71ef312bb26aaadb6"
+  ],
+  "theories/Origins.values": [
+   "Origins.Values",
+   "216bf3df2232b152ed1e662c83e8651f68d9dcd42810b4136bec1f7f64879b62"
+  ],
   "theories/Panics.Examples.abort_in_drop": [
    "Core0.Panics.Examples.abortInDrop",
    "36c1a770e07cedbe4949ff85fcfb93294004d64001db9578b5d89a98d8152922"
@@ -11969,11 +12253,83 @@
   "theories/Typing.well_typed": [
    "Core0.wellTyped",
    "ff1f81b57544948138f5f05df56fd15fc929e075d1b491714107870e59b03912"
+  ],
+  "theories/Witness.Tests.accepts_join": [
+   "Origins.Tests.acceptsJoin",
+   "6c2e1115721ab98e63d5a40da7b27c37c0b8a517d3f51645adf9f58b27535804"
+  ],
+  "theories/Witness.Tests.accepts_loop": [
+   "Origins.Tests.acceptsLoop",
+   "cf9a6987166daf031bcc6819163eaaab832d07fcd23de881e812845009c3ccb2"
+  ],
+  "theories/Witness.Tests.borrow": [
+   "Origins.Tests.borrow",
+   "b25bcea259fc13ae8fc420b3bda56c9f20f9105a81b18b01e6e0718b93678432"
+  ],
+  "theories/Witness.Tests.either": [
+   "Origins.Tests.either",
+   "17c29c3b92a9b62be7e8dc0361fd8a15a6cdfd35241b3a8a25698e9fa10d3712"
+  ],
+  "theories/Witness.Tests.join": [
+   "Origins.Tests.join",
+   "065e6e857c8470dd69238a5dadd28db2af9df07b4c81c9eb8f13a2fafa1fa53f"
+  ],
+  "theories/Witness.Tests.join_ok": [
+   "Origins.Tests.joinOk",
+   "94226c588ff1a81a33023a9012c828d60493ca848c5deed6df5bc58cc92ae888"
+  ],
+  "theories/Witness.Tests.live": [
+   "Origins.Tests.live",
+   "6b450ccf93ff929d01af5c57ba742dfd857fa03ee721b8053b7fe1c5f5cc1172"
+  ],
+  "theories/Witness.Tests.loop": [
+   "Origins.Tests.loop",
+   "f4b1dbdcfad96843de65285191916b98654a5f4114a95bf353fdedad519533c0"
+  ],
+  "theories/Witness.Tests.rejects_join": [
+   "Origins.Tests.rejectsJoin",
+   "11d0bee51e2fbe2e452c430795e0ae5c42909451aee2438d1f884508069ea938"
+  ],
+  "theories/Witness.Tests.rejects_missing_exit": [
+   "Origins.Tests.rejectsMissingExit",
+   "03c52833d6c0a3cd64f22ab1c1588db143c8abc7ba1a810f20899ccefdce657a"
+  ],
+  "theories/Witness.Tests.released": [
+   "Origins.Tests.released",
+   "973cd5aa5a2d6a0f7d8a22ccec738b2a666f38383ee9f26bbdf06d02409220ec"
+  ],
+  "theories/Witness.Tests.write": [
+   "Origins.Tests.write",
+   "b2f251cdc54c9b683a58b2c5f9cf016882b4c2a755d9863d35af954b52ee1e60"
+  ],
+  "theories/Witness.certificate": [
+   "Origins.Certificate",
+   "31db9c151fb74c7e08a818a3abe680f599936b544d77fb0dfc9c47fd58f90635"
+  ],
+  "theories/Witness.graph": [
+   "Origins.Graph",
+   "94ddf4591cfb78b94f4e59102c6f293ec2115046543570428bb44dc4300e93fc"
+  ],
+  "theories/Witness.invariant": [
+   "Origins.Invariant",
+   "56279922324ec5c039e9b27144bb1ba95185cca0b6ee583d387bad8594f13d59"
+  ],
+  "theories/Witness.prefix": [
+   "Origins.walkPrefix",
+   "394b5d9a2e088b019dd1c568ecb9357cf29cd8059fe843d8ece26e97e2c9bdb5"
+  ],
+  "theories/Witness.walk": [
+   "Origins.Walk",
+   "da4021c410c4826905c500549512d27a06162c43e5d497059ca0fa7266f1ac0a"
+  ],
+  "theories/Witness.witness_safety": [
+   "Origins.witnessSafety",
+   "3e203af6e116e2ebc291c5ceaef75682c75bf42942c0a8d42758ea7e849566ff"
   ]
  },
  "files": {
   ".gitignore": "c5a06c7cda72bdde975c417280738d2d778dcb8ffd1aa2a2163185ac793a69ee",
-  "CONVERSION.md": "c14945c1786ec8afbb8640a95d248f405d6ea41db4f8d0d1625aa0a65d8241a4",
+  "CONVERSION.md": "3c88ca2e153a4f573db016b6f690bb15200f887011d1c174740332846d46b17f",
   "Makefile": "bbdb696601491555278836d6f98cb49e7467767d3ca9b95c81da6a99ca0e4093",
   "README.md": "88a82341cbb1c0e18cb637885409ac961626f1d9635b28cb40a1167c00fb0b39",
   "_CoqProject": "b90c874097be139888a7f90187afbe89d0b3bcd26e94754677cc462b52cf73a8",
@@ -12072,10 +12428,11 @@
   "lean/BackfillIndexExamples.md": "4e63df85325d1ade176b9a6b9dd4b7f79d45e0343bae8c332ceb4408420fb820",
   "lean/BackfillLive.md": "25e64ef982c81e974ad9a3be8d91cd0dfc3ceb44a9e12a84a511fb952c17aae7",
   "lean/BackfillOriginOrder.md": "40921c917223314316dbf1c29dd955f5b362e758ce539cd9f144935ba989b510",
+  "lean/BackfillOrigins.md": "59bd697dd59f6ba1ec7af25f9c54e971685b48df18add16e36bea3101a8ce28a",
   "lean/BackfillPanics.md": "f9b2f490bd724cbcf3a4c5b25d7d9bcc8c08905b8529dc399987608a7b48cf71",
   "lean/BackfillPilot.md": "286f7c6bb4bca446914a27a01a6bd423a6ee09bb6a57aab565679d20be17acb5",
   "lean/Cross.lean": "be7f78d872bb47e946e4213d872734be5be71dc600685b6d2af6997540fef718",
-  "lean/Pilot.lean": "bedc36077c87d3638c49058471d4b3763704e7aaf6d1139cb2850727eb02f9f0",
+  "lean/Pilot.lean": "d02325cca7e665e047ed5793a2d6089ef54e17aaa007fbc8eba6c0bce4716659",
   "lean/Pilot/Adequacy.lean": "a7fcef8ebaf4ddc961d2c9ae4a2b116924cfc91aff03e18478a4b730232e2222",
   "lean/Pilot/BackfillAdequacy.lean": "505f2a192ff03f64495bdf4a0f70e5c280039783e21f4ca3c6ba9a719bef9de4",
   "lean/Pilot/BackfillArgumentArity.lean": "a03ab8ccb5b458abd59c56e781361b5963b2247a22a86508890780bcef3b85cb",
@@ -12104,6 +12461,8 @@
   "lean/Pilot/BackfillLive.lean": "48c6959bcc53261ddaaa25422353aeedcc35a606b4ddf565d4860081d552686e",
   "lean/Pilot/BackfillNestedTake.lean": "16c2836b09a9b45c4c388c77c98f16bb0066528866a385b6137daaf4762c35f7",
   "lean/Pilot/BackfillObserved.lean": "d43d5973c93fe32cbaac5599052c1dc532639136c9056eef6931680ca9884f51",
+  "lean/Pilot/BackfillOrigins.lean": "9b3849b2c9fa1d63201663f88854d08426f9ecb9aab1accd8738836d34688696",
+  "lean/Pilot/BackfillOriginsStatements.lean": "4501973ab52e7fe1ba5657072e91c146ad6f13ecf714d462afdb14cb18535953",
   "lean/Pilot/BackfillPanics.lean": "3b910ab7f017c0b6ba4e217fc8d9efe157bafb42fbc8cba0873eec9e75d60c94",
   "lean/Pilot/BackfillPanicsProofs.lean": "087309e7eee67042e53c678234633f30f66b07a44e997a69615adcabbc0c3f85",
   "lean/Pilot/BackfillPanicsStatements.lean": "4cf57657ca92647dfdec8641ae3e094f63f7d70811075eb80f64fe72e686f9f1",
@@ -12111,6 +12470,7 @@
   "lean/Pilot/BackfillSameBytes.lean": "4e142d5008bef2e60eb42a008fb2faccbd65f0c3df142aae7e05d85389435282",
   "lean/Pilot/BackfillStatements.lean": "029a579f8b93f0a4bc092dae3f184123f9db13eb4eb3aca819a9fe9c28a2b016",
   "lean/Pilot/BackfillUniverses.lean": "1b165c938547a84af3350424d997d1d45df69d7f6bcd3678b27bf5541c86dc0c",
+  "lean/Pilot/BackfillWitness.lean": "a37b7537f8f6a35c606ee123ef14126c313ebdccf33935449efc6e9b4232f5a6",
   "lean/Pilot/Body.lean": "174d3845d15d71b3f0e3aa5aa0261437d17723a435879bb97168e88ef551d431",
   "lean/Pilot/Boundary.lean": "37892a7dd49edced9c5c44499b14cdedace9180a87e768742053024e8834d5c4",
   "lean/Pilot/Captures.lean": "e65e567dc6adaf695456c466afa85602090ace16ce78e0e6276bd89db5822eaf",
@@ -12145,10 +12505,11 @@
   "lean/Pilot/Validator.lean": "de12ddc9de9ec15fe07e4d2073e9013068b1feac0f0f9048cac30d6e276f263f",
   "lean/Pilot/Watch.lean": "c0cb88a88568e24e2b8fe409b7960a079d1aa99ab2bb161aa35d2c7544ccabd9",
   "lean/Pilot/Window.lean": "34b8132f8cd5fc870c7383da3ad4ce59a6bbf156f4e22f824624c40684232fcf",
-  "lean/Pilot/Witness.lean": "a075e6372d6fad54707e4cba14403b545e46b7f7a35b32b50233d2e00230a7a5",
+  "lean/Pilot/Witness.lean": "6c1018f6fdedcb34ef4440988e4005a930ea245b67aac6adbfb1939b1511655b",
+  "lean/Pilot/WitnessCore.lean": "4ac23527c697065dce7f84d5c1fd55e8d629b17e652c88aa3d7472b80b6e8024",
   "lean/Port.lean": "caa9316271639ea59f075da778483c091dc11574c770a75a5f1f65abde7560bc",
   "lean/README.md": "f483f3afe7d526f6aa31c34b1a9291376efad50ca225d8c7d89b37c24f45c48a",
-  "lean/Replay.lean": "f7f3451fee27e3b9f866ade21ca4fa816de39cd22a39b3730f777e0683f38e51",
+  "lean/Replay.lean": "97a818ba886dba301d085598aa802896117f5737fd60a9f2623f0b44c273b97a",
   "lean/check.sh": "32dd1c4395a9a220c42b06567858f40d6273a91a2ebf8e69a2ba97252e329650",
   "lean/cross.sh": "8baf362c829ce618ff43324f5e0a378749a176146733bd2b554ffc2d5d9ce582",
   "lean/inputs.sha256": "c4bd5d3e02200c06f61097778563ed33ef1cba3036f2b8ac113bfe344d0bf180",
@@ -12494,7 +12855,7 @@
   "port.py": "bd93d1aae65d797474efccec9ffa42f1c5346ee2ea288b258a87e3623d38a25a",
   "port_coverage.py": "c370da67175d7d8dcc4cb8560d15819879a25a43271bfcfbeb0c05548c71ced3",
   "test_coverage.py": "d4b9b42893f8853c227fe5a6745a46e4f8005ba1a5fd5a4f034a7740a8d4f6fe",
-  "test_coverage_audits.py": "acd5f51e4797d46f6a90558ea705a2ac4f33590de58e52d5029d690b14f4d1f3",
+  "test_coverage_audits.py": "bcfbd539f6d2cab0ebfbce1190704fda544f0f3d8354935b246e22ef473dc939",
   "test_coverage_links.py": "3ebb508ee72c53999baff6c83a0b0197984383b4788d2975a9293f8b04182953",
   "test_port.py": "a660bdbde24d6b10b65ba82ddfb9d24efed8fee6d079477288eee110086b3271",
   "theories/Adequacy.v": "f7465bcb54ba701d54811e6841485be7065032813685f0c3cdb7e1eefea9d57c",
@@ -13379,11 +13740,53 @@
   "OriginOrder.reflexive",
   "OriginOrder.transitive",
   "OriginOrder.writeBelow",
+  "Origins.Examples.accepts",
+  "Origins.Examples.beforeWrite",
+  "Origins.Examples.copied",
+  "Origins.Examples.deferredBad",
+  "Origins.Examples.deferredOk",
+  "Origins.Examples.fakeLast",
+  "Origins.Examples.interveningBad",
+  "Origins.Examples.interveningGood",
+  "Origins.Examples.patternBad",
+  "Origins.Examples.patternStale",
+  "Origins.Examples.reassignBad",
+  "Origins.Examples.reassignOk",
+  "Origins.Examples.rejects",
+  "Origins.Examples.siblingOk",
+  "Origins.Examples.staleCopy",
+  "Origins.Examples.structBad",
+  "Origins.Examples.unknownClosed",
+  "Origins.Historical.bindAgrees",
+  "Origins.Historical.edgeSound",
+  "Origins.Historical.lookupInsert",
+  "Origins.Patterns.copyPair",
+  "Origins.Patterns.fieldWriteStalesWholeView",
+  "Origins.Patterns.indexAfterUse",
+  "Origins.Patterns.indexBlocksOtherField",
+  "Origins.Patterns.indexProtectsCollection",
+  "Origins.Patterns.issue35AfterUse",
+  "Origins.Patterns.issue35NoDerivation",
+  "Origins.Patterns.noBindingOnMiss",
+  "Origins.Patterns.parentWriteStalesFieldView",
+  "Origins.Patterns.passKeepsTheLoan",
+  "Origins.Patterns.projectedFields",
+  "Origins.Patterns.siblingWriteKeepsView",
+  "Origins.Patterns.variantBlocksOtherField",
+  "Origins.Tests.acceptsJoin",
+  "Origins.Tests.acceptsLoop",
+  "Origins.Tests.rejectsJoin",
+  "Origins.Tests.rejectsMissingExit",
+  "Origins.absent",
   "Origins.exactCheck",
+  "Origins.inserted",
   "Origins.invalidationExact",
+  "Origins.lookupForget",
+  "Origins.member",
   "Origins.originSafety",
   "Origins.validateExact",
   "Origins.validatedSafety",
+  "Origins.walkPrefix",
   "Origins.witnessSafety",
   "Pilot.Boundary.correct",
   "Pilot.Historical.addFits",

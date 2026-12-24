@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coverage_audits
 import port
 import port_coverage
 from test_coverage import Synthetic, rocq, source
@@ -405,13 +406,22 @@ class RealAggregates(unittest.TestCase):
                             ValueError, "disagrees with its declaration pair.*argument_protected"):
                         port_coverage.build_coverage(port.FORMAL)
 
-    def test_target_paired_with_another_declaration(self):
+    def test_origins_audit_must_match_its_pair(self):
         name = "theories/OriginsAssumptions.v"
         group = {**port.GROUPS[name]["audited"],
                  "origin_safety": "Core2.ArgumentLoan.copyResult"}
         with patch.dict(port.GROUPS, {name: {"audited": group}}):
-            with self.assertRaisesRegex(ValueError, "copyResult is paired with .*copy_result"):
+            with self.assertRaisesRegex(ValueError, "origin_safety is paired with Origins.originSafety"):
                 port_coverage.build_coverage(port.FORMAL)
+
+    def test_target_paired_with_another_declaration(self):
+        # Exercise ownership independently of which real sources remain unpaired.
+        claim = {"source_path": "theories/OtherAssumptions.v", "member": "other",
+                 "declaration": "theories/Other.other",
+                 "lean_targets": ["Core2.ArgumentLoan.copyResult"]}
+        with self.assertRaisesRegex(ValueError, "copyResult is paired with .*copy_result"):
+            coverage_audits.check_targets([claim], self.coverage["correspondence"],
+                                          self.coverage["lean_targets"])
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ import Pilot.BackfillIndexStatements
 import Pilot.BackfillLive
 import Pilot.OriginOrder
 import Pilot.OriginOrderStatements
+import Pilot.BackfillOriginsStatements
 import Pilot.BackfillStatements
 import Pilot.BackfillUniverses
 import Pilot.BackfillArgumentLoan

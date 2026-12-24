@@ -425,6 +425,12 @@ removed EOF blank lines affect neither source pins nor entries in
 `formal/lean/inputs.sha256`; the coverage baseline records their current
 file digests. No deliberately pinned Lean input hash needed refreshing.
 
+### Origins and Witness backfill (#268, 2026-12-23)
+
+Applied the tested origins patch at base `c8fb00e9`. The [Origins map](lean/BackfillOrigins.md) pairs 71 `Origins.v` and 18 `Witness.v` declarations, including 46 proof declarations. `inputs.sha256` verifies the source pins for both Rocq files and their audit files. Fresh Rocq and Lean references were generated after the pinned Lean replay.
+
+The reviewed coverage baseline now reports 1,093 explicit declaration pairs, 637 required replay roots, 470 manifest sources, 92 audit files, 110 audit commands and 756 audit members. Compared with the prior baseline, the totals add 89 pairs and 42 replay roots; previous record entries and converter evidence remain unchanged. The baseline check passes. All 145 formal inventory tests pass. `PATH="$HOME/.elan/bin:$PATH" sh formal/lean/check.sh` passes on Lean 4.10.0, including kernel replay. This change does not integrate upstream.
+
 ## Current evidence
 
 ### Service and checked-window baseline delta (2026-12-23)
