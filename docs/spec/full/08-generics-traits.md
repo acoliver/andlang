@@ -100,6 +100,9 @@ pub trait Ord: Eq + PartialOrd {               // supertraits
 - A trait declares methods (with optional default bodies), associated types
   and associated constants.
 - `Self` is the implementing type.
+- A bound on a trait implies its supertraits, with the bound's arguments
+  substituted: given `trait B[X]: A[X]`, `T: B[i64]` implies `T: A[i64]`.
+  A trait may not be its own supertrait, directly or through others (E0717).
 - Associated types are referenced as `Self.Item` or `T.Item`. An impl gives
   each of the trait's associated types (`type Item = i32`; a missing one is
   E0711, one the trait does not declare is E0712).
@@ -127,6 +130,9 @@ impl[T: Display] Display for List[T] { ... }
   receiver, parameter modes and types, and result type must match. Bounds on
   its own generic parameters may be weaker than the trait's bounds, but may
   not add requirements (E0716).
+- The implementing type must also implement each of the trait's supertraits,
+  with the impl's trait arguments substituted and under the impl's own
+  bounds (E0703). A derived impl follows the same rule.
 - **Coherence (orphan rule)**: an `impl Trait for Type` must be in the
   package that defines `Trait` or the package that defines `Type` (E0713).
 - **No overlap**: two impls that could apply to the same type are an error

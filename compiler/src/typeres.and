@@ -302,7 +302,7 @@ impl Globals {
                 var all = List[Bound].new()
                 for i in 0..self.params[p as usize].bounds.len() {
                     const b = self.params[p as usize].bounds[i].clone()
-                    self.bound_closure(b, mut all)
+                    self.bound_closure(src, t, b, mut all)
                 }
                 for b in all {
                     const tr = b.trait_id as usize
@@ -353,20 +353,6 @@ impl Globals {
             if self.match_ty(self.impls[i].self_ty, t, params[..], mut binds) {
                 push_dedup(mut found, self.subst(src, a, binds[..]))
             }
-        }
-    }
-
-    /// `b` and the bounds its supertraits imply.
-    pub fn bound_closure(self, b: Bound, mut out: List[Bound]) {
-        for x in out {
-            if x == b {
-                return
-            }
-        }
-        out.push(b.clone())
-        const tr = b.trait_id as usize
-        for i in 0..self.traits[tr].supers.len() {
-            self.bound_closure(self.traits[tr].supers[i], mut out)
         }
     }
 

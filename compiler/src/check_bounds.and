@@ -31,7 +31,7 @@ impl Globals {
                 var all = List[Bound].new()
                 for k in 0..self.params[p as usize].bounds.len() {
                     const pb = self.params[p as usize].bounds[k].clone()
-                    self.bound_closure(pb, mut all)
+                    self.bound_closure(src, t, pb, mut all)
                 }
                 for x in all {
                     if x == b {
@@ -318,7 +318,7 @@ impl Globals {
             var all = List[Bound].new()
             for k in 0..self.params[p as usize].bounds.len() {
                 const pb = self.params[p as usize].bounds[k].clone()
-                self.bound_closure(pb, mut all)
+                self.bound_closure(src, t, pb, mut all)
             }
             for x in all {
                 if x.trait_id != b.trait_id || x.args.len() < declared || b.args.len() < declared {
