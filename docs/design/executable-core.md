@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 577 of the 583 applicable run fixtures** give the
+in slices. **Progress: 579 of the 585 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled by default;
 6 are refused and none differs. One more matches under the explicit
 `libc.abs.i32` premise. `stage0/tests/interpreter.rs` names the refused
@@ -171,7 +171,7 @@ function the compiled program calls, with the same stream buffers, and
 output written through it and through `print` stays in order. What
 crosses is converted both ways: `text.as_ptr()` with its length crosses
 as the text, and a `*mut String` or `*mut usize` argument is read from
-the program's memory before the call and written back after it. All 24
+the program's memory before the call and written back after it. All 26
 runtime functions are bound. For `and_rt_arena_generation` each guest
 starts with a fresh counter at zero. Issue the next positive u64 or
 return zero permanently on exhaustion, as the native runtime does.

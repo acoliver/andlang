@@ -114,8 +114,9 @@ punct           = "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
 - A struct literal `Name { ... }` is not allowed at the top level of a
   **condition position**: the condition of `if` and `while`, the scrutinee of
   `match`, the iterable of `for`, the expression of `lock`, and contract and
-  loop-specification clauses. Wrap it in parentheses. So `{` in those
-  positions always begins the body (or the next clause).
+  loop-specification clauses. Wrap it in parentheses. A struct pattern after
+  `is` has the same restriction: write `if (x is P { n: 1 }) { ... }`. So `{`
+  in those positions always begins the body (or the next clause).
 
 ## 2.4 Files and items [gram.items]
 
