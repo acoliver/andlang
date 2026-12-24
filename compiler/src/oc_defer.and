@@ -14,11 +14,9 @@
 // same way, by a name of its own (oc_give).
 //
 // The source checks more than these runs, so where it does the MIR
-// refuses: a `break` or `continue` past a defer (the source joins the
-// state before the defer ran at the loop, so an assignment in it repairs
-// nothing there), a block whose end is not reached (the source then
-// checks each defer in the state where it was registered), a defer that
-// does not finish, and one registered where no path reaches.
+// refuses: a block whose end is not reached (the source then checks each
+// defer in the state where it was registered), a defer that does not
+// finish, and one registered where no path reaches.
 
 import self.ir.{Block}
 import self.body.{Body}
@@ -35,7 +33,8 @@ pub fn run(g: Globals, src: Sources, b: Body, mut cx: Cx, from: usize) -> Result
     while k > from && cx.live {
         k -= 1
         const d = cx.defers[k].0
-        cleanup(g, src, b, mut cx, d)?
+        const guarded = cx.defers[k].2.clone()
+        cleanup(g, src, b, mut cx, d, take guarded)?
         if !cx.live {
             return Err("oc: a `defer` that does not finish (not yet)".to_string())
         }
@@ -43,22 +42,28 @@ pub fn run(g: Globals, src: Sources, b: Body, mut cx: Cx, from: usize) -> Result
     Ok(())
 }
 
-/// No defer registered inside the target loop or a nested loop may
-/// be skipped. Loop depths start at one, as recorded by contents.
-pub fn leave_loop(cx: Cx, depth: usize) -> Result[(), String] {
-    for d in cx.defers {
-        if d.1 >= depth {
-            return Err("oc: a `break` or `continue` past a `defer` (not yet)".to_string())
-        }
+/// Runs the defers a `break` or `continue` leaves: those registered
+/// inside the target loop or a nested loop. Loop depths start at one, as
+/// recorded by contents.
+pub fn leave_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, depth: usize) -> Result[(), String] {
+    var from = cx.defers.len()
+    while from > 0 && cx.defers[from - 1].1 >= depth {
+        from -= 1
     }
-    Ok(())
+    if from < cx.defers.len() && !cx.open.is_empty() {
+        return Err("oc: a `break` or `continue` past a `defer` under a held loan (not yet)".to_string())
+    }
+    run(g, src, b, mut cx, from)
 }
 
 /// Deferred block `d`, built where it runs. No jump in it leaves it
-/// (E0460), and the defers around it are not its own.
-fn cleanup(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -> Result[(), String] {
+/// (E0460), and the defers around it are not its own. It may move what
+/// the `match` guard it is written in allows (`guarded`), wherever the
+/// jump that runs it is.
+fn cleanup(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block], take guarded: List[bool]) -> Result[(), String] {
     const loops = std.mem.replace(mut cx.loops, List.new())
     const defers = std.mem.replace(mut cx.defers, List.new())
+    const outer = std.mem.replace(mut cx.guarded, take guarded)
     cx.bodies += 1
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
@@ -67,6 +72,7 @@ fn cleanup(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -> Resul
     cx.bodies -= 1
     cx.loops = loops
     cx.defers = defers
+    cx.guarded = outer
     r?
     close_scope(mut cx)
     synth(mut cx, Op.Fall(after))

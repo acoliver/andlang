@@ -1,0 +1,37 @@
+// spec: own.move, expr.match
+// since: v0.09
+// stdout-file: match_guard_is_dropped.out
+// A guard that fails after an `is` test in it bound an owned value drops
+// that value before the next arm is tried.
+struct D { n: i64 }
+
+impl Drop for D {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+
+fn mk(n: i64) -> D? {
+    if n > 0 { Some(D { n }) } else { None }
+}
+
+fn pick(n: i64) -> i64 {
+    match n {
+        _ if mk(n) is Some(d) && d.n > 2 => d.n * 10,
+        _ => 0,
+    }
+}
+
+fn text() -> String? { Some("a string on the heap".to_string()) }
+
+fn len(c: bool) -> usize {
+    match c {
+        _ if text() is Some(s) && c => s.len(),
+        _ => 0,
+    }
+}
+
+fn main() {
+    for i in 0..4 {
+        println("{pick(i)}")
+    }
+    println("{len(false)} {len(true)}")
+}

@@ -57,6 +57,11 @@ for "move the value out and leave a default or `None` behind").
 - Moves in one branch of a conditional make the place "maybe moved";
   using it afterward is an error. Destruction of maybe-moved values is
   handled by the compiler (drop flags).
+- A `match` guard may move only what it declares itself. Moving anything
+  else, including a binding of the arm's own pattern, is an error (E0530):
+  a guard that is false has already run, and a later arm may test, bind or
+  use the value. An assignment in a guard takes effect, but does not count
+  as initializing the place for a later arm.
 
 ### 7.3.1 Explicit moves [own.move.explicit] [core]
 

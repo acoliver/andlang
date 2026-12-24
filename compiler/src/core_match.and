@@ -45,7 +45,13 @@ impl Lower {
             if a.guard is Some(c) {
                 const ok = self.fb.new_block()
                 if self.condition(g, src, b, c)? is Some(x) {
-                    self.end(CoreTerm.Branch(x, ok, fail), span, Rule.Match)
+                    // A failed guard destroys what its `is` tests bound.
+                    const failed = self.fb.new_block()
+                    self.end(CoreTerm.Branch(x, ok, failed), span, Rule.Match)
+                    self.fb.start(failed)
+                    if self.cleanup(g, src, b, depth, span)? {
+                        self.end(CoreTerm.Goto(fail), span, Rule.Match)
+                    }
                 }
                 self.fb.start(ok)
             }

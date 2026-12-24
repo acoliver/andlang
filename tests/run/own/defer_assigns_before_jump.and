@@ -1,0 +1,22 @@
+// spec: own.move, stmt.defer
+// since: v0.09
+// stdout-file: defer_assigns_before_jump.out
+// A `break` or `continue` runs the deferred blocks it leaves, so what
+// they assign is set at the jump's target ([stmt.defer]).
+fn eat(take s: String) { println("ate {s}") }
+
+fn main() {
+    var s = "a".to_string()
+    for i in 0..2 {
+        defer { s = "b".to_string() }
+        eat(take s)
+        continue
+    }
+    println(s)
+    var n: i64
+    loop {
+        defer { n = 1 }
+        break
+    }
+    println("{n}")
+}

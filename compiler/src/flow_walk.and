@@ -57,18 +57,25 @@ impl Globals {
     }
 
     /// Checks the deferred blocks registered since `from` against the state
-    /// at an early exit (`return`, `break`, `continue`).
-    pub fn flow_run_defers(mut self, src: Sources, from: usize, s: FlowState) {
-        if !s.live {
-            return
-        }
+    /// at an early exit (`return`, `break`, `continue`), and returns the
+    /// state they leave, which is the one the jump's target sees.
+    pub fn flow_run_defers(mut self, src: Sources, from: usize, s: FlowState) -> FlowState {
         var st = clone_state(s)
+        if !s.live {
+            return st
+        }
+        // `flow_block` checks a deferred block against the guard it is
+        // written in; the guard a jump leaves does not restrict it.
+        const guard = self.flow.guard
+        self.flow.guard = None
         var i = self.flow.defers.len()
         while i > from {
             i -= 1
             const d = self.flow.defers[i]
             self.flow_block(src, d, mut st, false)
         }
+        self.flow.guard = guard
+        st
     }
 
     fn flow_stmt(mut self, src: Sources, stmt: Stmt, mut s: FlowState) {

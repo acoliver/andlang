@@ -1,0 +1,69 @@
+// spec: own.move, own.drop
+// since: v0.09
+// stdout-file: pattern_binding_parts.out
+// A part of a pattern's binding that is moved on one path only is dropped
+// with the rest of the binding on the others, each time the pattern binds.
+struct D { n: i64 }
+
+impl Drop for D {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+
+struct P { a: D, b: D }
+
+fn pair(i: i64) -> P? {
+    if i == 2 { None } else { Some(P { a: D { n: 10 + i }, b: D { n: 20 + i } }) }
+}
+
+fn eat(take d: D) -> bool {
+    println("eat {d.n}")
+    false
+}
+
+fn if_is() {
+    for i in 0..4 {
+        if pair(i) is Some(x) && (i == 1 || eat(take x.a)) {
+            println("if {x.b.n}")
+        }
+    }
+}
+
+fn arm() {
+    for i in 0..4 {
+        match pair(i) {
+            Some(x) => {
+                if i != 1 {
+                    const _ = eat(take x.a)
+                }
+                println("arm {x.b.n}")
+            },
+            None => println("none"),
+        }
+    }
+}
+
+fn let_else() {
+    for i in 0..4 {
+        const Some(x) = pair(i) else { continue }
+        if i != 1 {
+            const _ = eat(take x.a)
+        }
+        println("else {x.b.n}")
+    }
+}
+
+fn guard() {
+    for i in 0..4 {
+        match i {
+            _ if pair(i) is Some(x) && (i == 1 || eat(take x.a)) => println("guard"),
+            _ => println("next"),
+        }
+    }
+}
+
+fn main() {
+    if_is()
+    arm()
+    let_else()
+    guard()
+}

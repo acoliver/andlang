@@ -34,7 +34,7 @@ import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
 import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
-import self.oc_cond.{branch_on, either, chained, keeps, let_else, commit_else}
+import self.oc_cond.{either, chained, keeps, let_else, commit_else}
 import self.oc_format.{literal_arms, pure_guards, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
@@ -43,7 +43,7 @@ import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
-import self.oc_guard.{guard_binds_ok, placeholders}
+import self.oc_guard.{guard_binds_ok, guard_test, placeholders}
 import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold, arm_start}
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
@@ -139,7 +139,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
         // Alternatives that bind are an arm each, binding its own parts.
         if arm.pat is .Or(alts) && binds(arm.pat) {
             // Without a guard each is an arm of its own, and moves its own
-            // parts. A guard that failed would try the next alternative's.
+            // parts. Parts bound for a guard that may fail are not built.
             if how is .Owned && guard is Some(_) && keeps(g, src, b, arm.pat) {
                 return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
             }
@@ -248,9 +248,8 @@ fn one_arm(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Sou
         const yes = label(mut cx)
         const n = label(mut cx)
         // A guarded arm that matches any value is tested by its guard;
-        // the next arm is still reached as the source checks it, from
-        // the state before any guard (flow_branch: every arm starts from
-        // the scrutinee's state).
+        // the next arm is reached when the guard fails, and also from
+        // the state before it, which is where the source starts it.
         if guard is Some(_) && !refutable(pat) {
             either(mut cx, yes, n)?
         } else {
@@ -652,7 +651,7 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         }
         const ok = label(mut cx)
         const fail = label(mut cx)
-        branch_on(g, src, b, mut cx, e, ok, fail)?
+        guard_test(g, src, b, mut cx, e, body is .Value(_), ok, fail)?
         // The source checks the body after the guard's outcomes join, so
         // the body is reached from a failed guard too; never looser.
         const out = label(mut cx)

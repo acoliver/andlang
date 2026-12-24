@@ -1,0 +1,28 @@
+// spec: own.move, expr.match
+// since: v0.09
+// stdout-file: match_guard_assigns.out
+
+fn eat(take s: String) -> bool {
+    println("ate {s}")
+    false
+}
+
+// The guard moves a value it declares, so `t` is there for every arm.
+fn pick(skip: bool) {
+    const t = "b".to_string()
+    match 1 {
+        1 if skip || { const c = t.clone(); eat(take c) } => println("skipped"),
+        _ => println("no {t}"),
+    }
+    println(t)
+}
+
+fn main() {
+    var s = "a".to_string()
+    match 1 {
+        1 if { s = "guard".to_string(); eat(s.clone()) } => {},
+        _ => println(s),
+    }
+    pick(false)
+    pick(true)
+}

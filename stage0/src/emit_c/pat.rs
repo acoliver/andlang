@@ -214,8 +214,7 @@ impl<'a> FnEmitter<'a> {
     /// After a pattern matched an owned value: the bindings own their parts.
     pub(super) fn bound(&mut self, binds: &[PartBind]) {
         for b in binds {
-            let f = self.flag(b.id);
-            self.line(&format!("{} = true;", f));
+            self.init_place(&Place::local(b.id));
             self.scope_add(b.id);
         }
     }
@@ -285,7 +284,7 @@ impl<'a> FnEmitter<'a> {
             let outer = std::mem::replace(&mut self.alias_binds, !owned);
             let mut may_fail = self.pat_code(&arm.pat, &val, st, &fail);
             self.alias_binds = outer;
-            let guard = self.guard_code(arm.guard.as_ref(), &fail);
+            let guard = self.guard_code(arm.guard.as_ref(), depth, &fail);
             may_fail |= guard == Some(true);
             if guard.is_some() {
                 if let Some(s) = &sel {
@@ -332,15 +331,26 @@ impl<'a> FnEmitter<'a> {
         s
     }
 
-    /// An arm's guard, jumping to `fail` when it is false. Some(whether
+    /// An arm's guard, jumping to `fail` when it is false, after dropping
+    /// what its `is` tests bound in the arm's scope at `depth`. Some(whether
     /// the guard can fail), or None if evaluating it diverges.
-    fn guard_code(&mut self, guard: Option<&Expr>, fail: &str) -> Option<bool> {
+    fn guard_code(&mut self, guard: Option<&Expr>, depth: usize, fail: &str) -> Option<bool> {
         let Some(g) = guard else { return Some(false) };
         let td = self.push_temps();
         match self.expr(g) {
             Val::C(c) => {
                 self.close(td);
-                self.line(&format!("if (!{}) goto {};", c, fail));
+                let steps = self.steps(depth);
+                if steps.is_empty() {
+                    self.line(&format!("if (!{}) goto {};", c, fail));
+                    return Some(true);
+                }
+                self.line(&format!("if (!{}) {{", c));
+                self.indent += 1;
+                self.run_steps(steps);
+                self.line(&format!("goto {};", fail));
+                self.indent -= 1;
+                self.line("}");
                 Some(true)
             }
             _ => None,
