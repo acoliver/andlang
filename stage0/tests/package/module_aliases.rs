@@ -206,25 +206,35 @@ fn a_module_alias_does_not_fall_back_to_an_intrinsic_path() {
 // Rust only: the self-hosted compiler reports these qualified-name
 // forms differently (for example `unknown type` instead of the
 // module-qualification diagnostic), so the exact codes and messages
-// are stage0 behaviour.
+// are stage0 behaviour. A statement marked legal must be accepted or
+// refused in exactly this way; the refusal is reported as pending (#247).
+// The rules are [expr.construct], [types.fn] and, for `id[i32]`, the v0.1
+// form in [gen.explicit]. `foreign` is `@safe` so that its row does not
+// depend on how an unsafe function may be used as a value.
 fn module_aliases_are_not_values_and_only_qualify_andlang_functions() {
     let f = app();
     f.write("app/src/helpers.and", "pkg fn id[T](take x: T) -> T { x }\n");
-    for (statement, code, message) in [
-        ("const x = helpers", "E0401", "is a module, not a value"),
-        ("const x: entry.Token = Token(42)", "E0200", "does not support types qualified by a module"),
-        ("entry.Token(42)", "E0200", "only supports qualifying Andlang functions"),
-        ("const x = entry.Token", "E0200", "only supports qualifying Andlang functions"),
-        ("const x = helpers.id", "E0200", "using the generic function `id` as a value"),
-        ("const x = helpers.id[i32]", "E0200", "using the generic function `id` as a value"),
-        ("const x = entry.foreign", "E0200", "only supports qualifying Andlang functions"),
+    for (legal, statement, code, message) in [
+        (false, "const x = helpers", "E0401", "is a module, not a value"),
+        (true, "const x: entry.Token = Token(42)", "E0200", "does not support types qualified by a module"),
+        (true, "entry.Token(42)", "E0200", "only supports qualifying Andlang functions"),
+        (false, "const x = entry.Token", "E0200", "only supports qualifying Andlang functions"),
+        (false, "const x = helpers.id", "E0200", "using the generic function `id` as a value"),
+        (true, "const x = helpers.id[i32]", "E0200", "using the generic function `id` as a value"),
+        (true, "const x = entry.foreign", "E0200", "only supports qualifying Andlang functions"),
     ] {
         f.write(
             "app/src/main.and",
-            format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nextern \"C\" {{ fn foreign() }}\nfn main() {{ {statement}; }}\n"),
+            format!("import self.helpers\nimport self.main as entry\nstruct Token(i32)\nextern \"C\" {{ @safe fn foreign() }}\nfn main() {{ {statement}; }}\n"),
         );
         let output = cli_command_rust(&f, "check");
         let stderr = String::from_utf8(output.stderr).unwrap();
+        if legal && output.status.success() {
+            continue;
+        }
+        if legal {
+            eprintln!("pending #247 `{statement}`: required: accepted; actual: {}", stderr.trim_end());
+        }
         assert!(!output.status.success(), "{stderr}");
         assert!(stderr.contains(&format!("error[{code}]")) && stderr.contains(message), "{stderr}");
         assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");

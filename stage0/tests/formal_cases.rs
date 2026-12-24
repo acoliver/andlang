@@ -44,12 +44,18 @@ fn runner(script: &str, compiler: &Path, args: &[&str]) -> (Option<i32>, String)
     (out.status.code(), text)
 }
 
-/// Stage0 is only the bootstrap path. Keep its baseline explicit.
+/// Stage0 is only the bootstrap path. The runner names the illegal programs
+/// it may still accept and reports each as pending. Rejecting one correctly
+/// passes, so their number is not asserted (#247).
 #[test]
 fn ownership_stage0_baseline() {
     let (code, text) = runner("ownership/check.py", stage0(), &["--positive", "run", "--baseline"]);
-    let baseline = "22 pairs, 15 known gaps, 0 failures";
-    assert_eq!((code, text.lines().last()), (Some(0), Some(baseline)), "{text}");
+    let summary = text.lines().last().unwrap_or_default();
+    assert_eq!(code, Some(0), "{text}");
+    assert!(summary.starts_with("22 pairs, ") && summary.ends_with(" pending, 0 failures"), "{text}");
+    for line in text.lines().filter(|line| line.contains(" PENDING ")) {
+        eprintln!("stage0 {line}");
+    }
 }
 
 /// Check the marked rejection and the legal neighbour's exact output.
@@ -60,7 +66,7 @@ fn ownership_pairs_self_hosted() {
         let (code, text) = runner("ownership/check.py", self_hosted(), &["--positive", engine]);
         assert_eq!(
             (code, text.lines().last()),
-            (Some(0), Some("22 pairs, 0 known gaps, 0 failures")),
+            (Some(0), Some("22 pairs, 0 pending, 0 failures")),
             "self-hosted with {engine}:\n{text}"
         );
     }

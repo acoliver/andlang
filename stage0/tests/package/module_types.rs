@@ -47,15 +47,20 @@ fn main() {
 }
 
 // Rust only: the self-hosted compiler accepts `@derive` outside the
-// entry module, so the E0200 refusal is stage0 behaviour.
+// entry module, which is legal. Until stage0 does, it must refuse it by
+// name; the refusal is reported as pending (#247).
 #[test]
-fn derive_outside_the_entry_module_is_reported() {
+fn derive_outside_the_entry_module_runs_or_is_refused() {
     let f = app();
     f.write("app/src/shapes.and", "@derive(Clone)\nstruct Point { x: i32 }\npub fn answer() -> i32 { 42 }\n");
     f.write("app/src/main.and", "import self.shapes.{answer}\nfn main() { println(\"{answer()}\") }\n");
-    let output = cli_command_rust(&f, "check");
+    let output = cli_command_rust(&f, "run");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(!output.status.success(), "{stderr}");
+    if output.status.success() {
+        assert_eq!(output.stdout, b"42\n");
+        return;
+    }
+    eprintln!("pending #247 derive in a module: required: prints 42; actual: {}", stderr.trim_end());
     assert!(stderr.contains("src/shapes.and:1:1: error[E0200]"), "{stderr}");
     assert!(stderr.contains("`@derive` outside the entry module"), "{stderr}");
     assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
