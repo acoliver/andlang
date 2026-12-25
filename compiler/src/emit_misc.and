@@ -82,14 +82,19 @@ impl Globals {
         const ty = self.ty_of(e)
         match k {
             .Variant(eid, v, fields) => {
+                const held = self.em_operands()
                 var vals = List[(u32, String)].new()
                 for f in fields {
                     match self.em_expr(src, f.1) {
-                        .C(c) => vals.push((f.0, c)),
+                        .C(c) => {
+                            self.em_hold(c.as_str(), self.ty_of(f.1))
+                            vals.push((f.0, c))
+                        },
                         .Never => return Val.Never,
                         .Unit => {},
                     }
                 }
+                self.em_release(held)
                 sort_vals(mut vals)
                 const tag = self.tag_literal(eid, v)
                 const ct = self.c_type(src, ty).unwrap()
@@ -201,12 +206,14 @@ impl Globals {
         }
         const ret = self.tables.fn_types[f].ret
         const ret_ref = self.holds_ref(ret)
+        const held = self.em_operands()
         for (k, a) in args.enumerate() {
             const (mode, pty) = (self.tables.fn_types[f].params[k].mode, self.tables.fn_types[f].params[k].ty)
             if self.em_call_arg(src, a, mode, pty, ret_ref, mut cargs) is .Never {
                 return Val.Never
             }
         }
+        self.em_release(held)
         const sep = ", "
         const call = if c_abi { "{cv}({cargs.join(sep)})" } else { "{cv}.code({cargs.join(sep)})" }
         const v = self.em_bind(src, ty, call.as_str())

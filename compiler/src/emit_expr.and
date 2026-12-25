@@ -142,13 +142,18 @@ impl Globals {
         match k {
             .Struct(_, fields) => {
                 // Field values in source order, then the value.
+                const held = self.em_operands()
                 var vals = List[(u32, String)].new()
                 for f in fields {
                     match self.em_expr(src, f.1) {
-                        .C(c) => vals.push((f.0, c)),
+                        .C(c) => {
+                            self.em_hold(c.as_str(), self.ty_of(f.1))
+                            vals.push((f.0, c))
+                        },
                         _ => if self.ty_of(f.1) == Ty.Never { return Val.Never },
                     }
                 }
+                self.em_release(held)
                 sort_vals(mut vals)
                 var inits = List[String].new()
                 for v in vals {
@@ -160,13 +165,18 @@ impl Globals {
                 self.em_bind(src, ty, "({ct}){{ {body} }}".as_str())
             },
             .Tuple(elems) => {
+                const held = self.em_operands()
                 var vals = List[String].new()
                 for (i, x) in elems.enumerate() {
                     match self.em_expr(src, x) {
-                        .C(c) => vals.push(".f{i} = {c}"),
+                        .C(c) => {
+                            self.em_hold(c.as_str(), self.ty_of(x))
+                            vals.push(".f{i} = {c}")
+                        },
                         _ => if self.ty_of(x) == Ty.Never { return Val.Never },
                     }
                 }
+                self.em_release(held)
                 const ct = self.c_type(src, ty).unwrap()
                 const sep = ", "
                 const body = if vals.is_empty() { "0".to_string() } else { vals.join(sep) }
@@ -181,14 +191,19 @@ impl Globals {
         const ty = self.ty_of(e)
         match k {
             .Array(elems) => {
+                const held = self.em_operands()
                 var vals = List[String].new()
                 for x in elems {
                     match self.em_expr(src, x) {
-                        .C(c) => vals.push(take c),
+                        .C(c) => {
+                            self.em_hold(c.as_str(), self.ty_of(x))
+                            vals.push(take c)
+                        },
                         .Never => return Val.Never,
                         .Unit => {},
                     }
                 }
+                self.em_release(held)
                 const ct = match self.c_type(src, ty) {
                     Some(c) => c,
                     None => return Val.Unit,
