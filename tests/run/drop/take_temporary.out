@@ -1,0 +1,38 @@
+-- argument
+drop 1
+after 2
+-- part
+drop 2
+after 3
+-- receiver
+drop 4
+after 1
+-- field
+drop 5
+after 5
+-- condition
+drop 6
+in
+-- discarded
+drop 7
+after
+-- two in one statement
+drop 9
+drop 8
+after 17
+-- one path
+drop 10
+11
+kept 11
+drop 11
+0
+-- loop
+drop 20
+after 20
+drop 21
+after 21
+-- text
+true
+end
+drop 22
+drop 3
