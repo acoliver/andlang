@@ -278,10 +278,11 @@ fn an_exit_in_another_file_is_matched() {
     assert!(!text.contains("std:std:Map.insert"), "{text}");
 }
 
-/// A local whose initializer returns early, after a value and after only a
-/// variant's tag. Then two exits on which both sides agree: that of `while
-/// true`, and that of a guard that fails before it binds.
-const UNSETTLED: &str = r#"struct Pair { a: String, n: usize }
+/// Exits at which the graph once held a value the core did not: two jumps
+/// inside a local's own initializer, after an earlier field and before a
+/// variant's payload, the exit of `while true`, and a guard that fails
+/// before it binds.
+const EARLY_EXITS: &str = r#"struct Pair { a: String, n: usize }
 enum Kind { Named(String), Empty }
 fn num(c: bool) -> usize? { if c { Some(1) } else { None } }
 fn name(c: bool) -> String? { if c { Some("n".to_string()) } else { None } }
@@ -318,15 +319,12 @@ fn main() {
 }
 "#;
 
-/// The graph holds a value where the core destroys none. In `partial` the
-/// core leaks it (#245). In `tagged` nothing is held when the program
-/// runs, so the graph's facts alone cannot say what to destroy.
+/// A jump inside an initializer leaves the local holding nothing on both
+/// sides. What was evaluated before the jump is then in a temporary, and
+/// temporaries are not compared.
 #[test]
-fn the_known_differences_in_what_is_destroyed() {
-    let (code, text) = decide("oc-drops", "early", UNSETTLED);
-    assert_eq!(code, Some(1), "{text}");
-    let want = "DROP\tgraph-only\tu0:occ_early:partial\td\t10\tthe jump at 7:31\n\
-                DROP\tgraph-only\tu0:occ_early:tagged\tk\t11\tthe jump at 11:33\n\
-                DROPS\t3 same\t2 graph-only\t0 core-only\t0 skipped\n";
-    assert_eq!(text, want);
+fn an_early_exit_destroys_the_same_locals() {
+    let (code, text) = decide("oc-drops", "early", EARLY_EXITS);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text, "DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n");
 }

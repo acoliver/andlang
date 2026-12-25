@@ -666,45 +666,47 @@ fn leaves_function(b: Body, blk: Id[Block]) -> bool {
         None => return false,
     }
     ref x = b.exprs.get(t)
-    x.kind is .Return(_) && !block_jumps(b, blk)
+    x.kind is .Return(_) && !block_jumps(b, blk, false)
 }
 
-/// Whether anything in block `blk` is a `break` or `continue`.
-fn block_jumps(b: Body, blk: Id[Block]) -> bool {
+/// Whether anything in block `blk` is a `break` or `continue`, or, if
+/// `returns`, a `return`.
+fn block_jumps(b: Body, blk: Id[Block], returns: bool) -> bool {
     ref bl = b.blocks.get(blk)
     for st in bl.stmts {
         var kids = List[Id[Expr]].new()
         match stmt_parts(st, mut kids) {
-            Some(d) => if block_jumps(b, d) { return true },
+            Some(d) => if block_jumps(b, d, returns) { return true },
             None => {},
         }
         for k in kids {
-            if expr_jumps(b, k) {
+            if expr_jumps(b, k, returns) {
                 return true
             }
         }
     }
     match bl.tail {
-        Some(t) => expr_jumps(b, t),
+        Some(t) => expr_jumps(b, t, returns),
         None => false,
     }
 }
 
-fn expr_jumps(b: Body, e: Id[Expr]) -> bool {
+/// `block_jumps` of an expression.
+pub fn expr_jumps(b: Body, e: Id[Expr], returns: bool) -> bool {
     ref x = b.exprs.get(e)
-    if x.kind is .Break(_, _) || x.kind is .Continue(_) {
+    if x.kind is .Break(_, _) || x.kind is .Continue(_) || (returns && x.kind is .Return(_)) {
         return true
     }
     var kids = List[Id[Expr]].new()
     var blocks = List[Id[Block]].new()
     children(x.kind, mut kids, mut blocks)
     for k in kids {
-        if expr_jumps(b, k) {
+        if expr_jumps(b, k, returns) {
             return true
         }
     }
     for k in blocks {
-        if block_jumps(b, k) {
+        if block_jumps(b, k, returns) {
             return true
         }
     }
