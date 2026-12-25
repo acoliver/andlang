@@ -15,7 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
-import self.oc_fixlocal.{fixed_dest, fixed_into, fixed_at}
+import self.oc_fixlocal.{fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
 import self.body.{Body}
 import self.types.{Ty}
@@ -23,7 +23,7 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, stored_access, ref_lead, field_path, index_path, variant_path, project, text_array, fixed_shape, scoped_kind, fixed_const, named_kind}
+import self.og_types.{shape, stored_access, ref_lead, project, text_array, scoped_kind, fixed_const, named_kind}
 import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
@@ -34,14 +34,14 @@ import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
 import self.oc_hand.{handing, init_local}
 import self.og_facts.{clone_access, clone_ty, clone_value}
-import self.og_values.{literal_bits, default_value, put}
+import self.og_values.{literal_bits}
 import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan, bind_arm}
 import self.oc_view.{Origin, is_name, bind, granted, returned}
 import self.oc_give.{give_view}
-import self.oc_static.{field_into}
+import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
@@ -614,66 +614,6 @@ pub fn release_to(mut cx: Cx, before: usize) -> Result[(), String] {
         add(mut cx, Op.Release(h))?
     }
     Ok(())
-}
-
-/// A struct built part by part into `dest`, in source order. A struct
-/// that is not stored to a place is built in a temporary and moved.
-fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
-    ref x = b.exprs.get(e)
-    // Only storage the fields cannot reach is built in place. Any other
-    // destination keeps its old value until every field is evaluated
-    // ([expr.order]): the struct is built in a temporary and moved.
-    if !(dest is .Init(_)) {
-        var st = shape(g, src, x.ty)?
-        const t = temp(mut cx, take st)
-        build_struct(g, src, b, mut cx, e, Dest.Init(owner(t)))?
-        add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
-        return Ok(())
-    }
-    const base = match take dest {
-        .Init(a) => a,
-        _ => return Err("oc: a struct".to_string()),
-    }
-    ref sx = b.exprs.get(e)
-    match sx.kind {
-        .Struct(s, fields) => {
-            for (fi, fe) in fields {
-                var path = List[Field].new()
-                field_path(g, s, fi, mut path)
-                field_into(g, src, b, mut cx, g.structs[s as usize].fields[fi as usize].static_ref, fe, Dest.Init(extend(base, path)))?
-            }
-            Ok(())
-        },
-        .Tuple(parts) => {
-            for i in 0..parts.len() {
-                var path = List[Field].new()
-                index_path(i, parts.len(), mut path)
-                deliver(g, src, b, mut cx, parts[i], Dest.Init(extend(base, path)))?
-            }
-            Ok(())
-        },
-        // The graph keeps every variant's payload apart: the value starts
-        // as the literal with this variant's tag and zero payloads, and
-        // this variant's fields are then built in place.
-        .Variant(en, v, fields) => {
-            var tag = List[Field].new()
-            tag.push(Field.Fst)
-            const sh = match shape(g, src, sx.ty) {
-                Ok(t) => t,
-                Err(_) if fixed_at(cx, base) is Some(_) || static_value(g, src, b, e) => fixed_shape(g, src, sx.ty)?,
-                Err(m) => return Err(m),
-            }
-            const skeleton = put(default_value(sh), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
-            add(mut cx, Op.Assign(Dest.Init(clone_access(base)), Rv.Use(Value.Lit(skeleton))))?
-            for (fi, fe) in fields {
-                var path = List[Field].new()
-                variant_path(g, en, v, fi, mut path)
-                field_into(g, src, b, mut cx, g.enums[en as usize].variants[v as usize].fields[fi as usize].static_ref, fe, Dest.Init(extend(base, path)))?
-            }
-            Ok(())
-        },
-        _ => Err("oc: a struct".to_string()),
-    }
 }
 
 pub fn owner(slot: usize) -> Access { Access.Owner(GPlace { slot, path: List.new() }) }

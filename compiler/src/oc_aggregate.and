@@ -1,0 +1,147 @@
+// Structs, tuples and variants in the MIR lowering (oc_build), built part
+// by part, in source order, into storage the parts cannot reach.
+//
+// A part that can jump (`?`, `return`, `break`, `continue`) must not leave
+// its aggregate half built: the parts before it, and a variant's tag, would
+// count as held by the destination. So the parts up to the last such one
+// are evaluated into temporaries, which a jump retires, and only then moved
+// in, as the core holds operands until the aggregate takes them.
+import self.body.{Body}
+import self.ir.{Expr}
+import self.globals.{Globals, Sources}
+import self.og_facts.{clone_access}
+import self.og_graph.{Access, Field, Tree}
+import self.og_types.{shape, field_path, index_path, variant_path, fixed_shape}
+import self.og_values.{default_value, put}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add, temp, owner}
+import self.oc_fixlocal.{fixed_at}
+import self.oc_match.{extend}
+import self.oc_statval.{static_value}
+import self.oc_static.{field_into}
+import self.oc_unwritten.{expr_jumps}
+
+/// A field, element or payload value: where it is in the aggregate,
+/// whether it is a `ref(static) str` field, and its value.
+struct Part {
+    path: List[Field]
+    static_ref: bool
+    value: Id[Expr]
+}
+
+/// Aggregate `e` built into `dest`. One that is not stored to a place is
+/// built in a temporary and moved.
+pub fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    // Only storage the fields cannot reach is built in place. Any other
+    // destination keeps its old value until every field is evaluated
+    // ([expr.order]): the struct is built in a temporary and moved.
+    if !(dest is .Init(_)) {
+        var st = shape(g, src, x.ty)?
+        const t = temp(mut cx, take st)
+        build_struct(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+        add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
+        return Ok(())
+    }
+    const base = match take dest {
+        .Init(a) => a,
+        _ => return Err("oc: a struct".to_string()),
+    }
+    const parts = parts_of(g, b, e)?
+    const temps = staged(g, src, b, mut cx, parts[..], x.kind is .Variant(_, _, _))?
+    // The last part always jumps: nothing is built.
+    if !cx.live && !temps.is_empty() && temps.len() == parts.len() {
+        return Ok(())
+    }
+    set_tag(g, src, b, mut cx, e, base)?
+    for k in 0..parts.len() {
+        const to = Dest.Init(extend(base, parts[k].path))
+        if k < temps.len() {
+            add(mut cx, Op.Assign(to, Rv.Use(Value.Move(owner(temps[k])))))?
+        } else {
+            field_into(g, src, b, mut cx, parts[k].static_ref, parts[k].value, take to)?
+        }
+    }
+    Ok(())
+}
+
+fn parts_of(g: Globals, b: Body, e: Id[Expr]) -> Result[List[Part], String] {
+    ref x = b.exprs.get(e)
+    var out = List[Part].new()
+    match x.kind {
+        .Struct(s, fields) => {
+            for (fi, value) in fields {
+                var path = List[Field].new()
+                field_path(g, s, fi, mut path)
+                out.push(Part { path, static_ref: g.structs[s as usize].fields[fi as usize].static_ref, value })
+            }
+        },
+        .Tuple(es) => {
+            for i in 0..es.len() {
+                var path = List[Field].new()
+                index_path(i, es.len(), mut path)
+                out.push(Part { path, static_ref: false, value: es[i] })
+            }
+        },
+        .Variant(en, v, fields) => {
+            for (fi, value) in fields {
+                var path = List[Field].new()
+                variant_path(g, en, v, fi, mut path)
+                out.push(Part { path, static_ref: g.enums[en as usize].variants[v as usize].fields[fi as usize].static_ref, value })
+            }
+        },
+        _ => return Err("oc: a struct".to_string()),
+    }
+    Ok(out)
+}
+
+/// The parts up to the last that can jump, evaluated into temporaries.
+/// None if only the first can and no tag is set before it, or if one is a
+/// view, which has no shape of its own and owns nothing.
+fn staged(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: [Part], tagged: bool) -> Result[List[usize], String] {
+    var temps = List[usize].new()
+    var n: usize = 0
+    for k in 0..parts.len() {
+        if expr_jumps(b, parts[k].value, true) {
+            n = k + 1
+        }
+    }
+    if n == 1 && !tagged {
+        return Ok(temps)
+    }
+    var shapes = List[Tree[()]].new()
+    for k in 0..n {
+        match shape(g, src, b.exprs.get(parts[k].value).ty) {
+            Ok(s) => shapes.push(take s),
+            Err(_) => return Ok(temps),
+        }
+    }
+    var k: usize = 0
+    for s in take shapes {
+        const t = temp(mut cx, take s)
+        field_into(g, src, b, mut cx, parts[k].static_ref, parts[k].value, Dest.Init(owner(t)))?
+        temps.push(t)
+        k += 1
+    }
+    Ok(temps)
+}
+
+/// The graph keeps every variant's payload apart: a variant starts as the
+/// literal with its tag and zero payloads, and its fields are then stored.
+fn set_tag(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], base: Access) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Variant(en, v, _) => {
+            var tag = List[Field].new()
+            tag.push(Field.Fst)
+            const sh = match shape(g, src, x.ty) {
+                Ok(t) => t,
+                Err(_) if fixed_at(cx, base) is Some(_) || static_value(g, src, b, e) => fixed_shape(g, src, x.ty)?,
+                Err(m) => return Err(m),
+            }
+            const skeleton = put(default_value(sh), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))
+            add(mut cx, Op.Assign(Dest.Init(clone_access(base)), Rv.Use(Value.Lit(skeleton))))
+        },
+        _ => Ok(()),
+    }
+}

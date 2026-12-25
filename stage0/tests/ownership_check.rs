@@ -124,9 +124,13 @@ fn damaged_evidence_and_small_budgets_are_blocked() {
 }
 
 fn check(name: &str, source: &str) -> (Option<i32>, String) {
+    decide("oc-check", name, source)
+}
+
+fn decide(command: &str, name: &str, source: &str) -> (Option<i32>, String) {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("occ_{name}.and"));
     std::fs::write(&file, source).unwrap();
-    let out = run(compiler(), &["oc-check", file.to_str().unwrap()]);
+    let out = run(compiler(), &[command, file.to_str().unwrap()]);
     (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -147,4 +151,197 @@ fn the_status_and_the_verdict_line_agree() {
     assert!(text.starts_with("GATE3\treject\tPC "), "{text}");
 
     assert_eq!(check("untyped", "fn main() { const x: i64 = \"a\" }\n"), (Some(1), String::new()));
+}
+
+/// Moves of a field on one path, of two fields, of a returned parameter,
+/// of a variable assigned again, and of a matched value and its payload.
+const MOVES: &str = r#"struct Pair { a: String, b: String }
+fn eat(take s: String) -> usize { s.len() }
+fn part(c: bool) -> usize {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    if c {
+        return eat(take p.a)
+    }
+    p.b.len()
+}
+fn both() -> usize {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    eat(take p.a) + eat(take p.b)
+}
+fn hand(take s: String) -> String { s }
+fn again() -> usize {
+    var s = "a".to_string()
+    const n = eat(take s)
+    s = "b".to_string()
+    n + eat(take s)
+}
+fn opened(take o: String?) -> usize {
+    match take o {
+        Some(s) => eat(take s),
+        None => 0,
+    }
+}
+fn main() {
+    const h = hand("h".to_string())
+    const o = opened(Some("o".to_string()))
+    println("{part(true)} {both()} {h} {again()} {o}")
+}
+"#;
+
+/// The accepted graph moves what move checking marks for the backends, and
+/// a move missing from either side would show.
+#[test]
+fn the_graph_moves_what_move_checking_marks() {
+    let (code, text) = decide("oc-moves", "moves", MOVES);
+    assert_eq!(code, Some(0), "{text}");
+    let want = "CONTROL\tmove removed\t16 of 16 noticed\nMOVES\t8 same\t0 flow-only\t0 graph-only\n";
+    assert_eq!(text, want);
+}
+
+/// Owned locals left by `return`, `break`, `continue` and the end of their
+/// scope: whole, moved on one path only, and with one field moved.
+const DROPS: &str = r#"struct Pair { a: String, b: String }
+fn eat(take s: String) -> usize { s.len() }
+fn part(c: bool) -> usize {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    if c {
+        return eat(take p.a)
+    }
+    p.b.len()
+}
+fn early(c: bool) -> usize {
+    const a = "a".to_string()
+    const b = "b".to_string()
+    if c {
+        return eat(take a)
+    }
+    b.len()
+}
+fn looped(n: usize) -> usize {
+    var total: usize = 0
+    for i in 0..n {
+        const s = "s".to_string()
+        if i == 1 {
+            continue
+        }
+        if i == 3 {
+            total += eat(take s)
+            break
+        }
+        total += s.len()
+    }
+    total
+}
+fn maybe(c: bool) -> usize {
+    const s = "m".to_string()
+    if c {
+        const _ = eat(take s)
+    }
+    1
+}
+fn held(take s: String, c: bool) -> usize {
+    if c {
+        return 1
+    }
+    s.len()
+}
+fn given(take s: String, c: bool) -> usize {
+    if c {
+        return eat(take s)
+    }
+    s.len()
+}
+fn main() {
+    const h = held("h".to_string(), true)
+    const g = given("g".to_string(), false)
+    println("{part(true)} {early(true)} {looped(5)} {maybe(false)} {h} {g}")
+}
+"#;
+
+/// The accepted graph and the core agree on what is left to destroy at
+/// each exit. The states: one each in `eat`, `maybe` and `given`, two each
+/// in `part`, `looped` and `held`, three in `early`.
+#[test]
+fn the_graph_and_the_core_destroy_the_same_values() {
+    let (code, text) = decide("oc-drops", "drops", DROPS);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text, "DROPS\t12 same\t0 graph-only\t0 core-only\t0 skipped\n");
+}
+
+/// A jump in a file other than the program's is matched to its own exit:
+/// `Map.insert` in std returns early while it holds the key.
+#[test]
+fn an_exit_in_another_file_is_matched() {
+    let out = run(compiler(), &["oc-drops", "tests/run/std/hash.and"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(!text.contains("std:std:Map.insert"), "{text}");
+}
+
+/// A function `main` does not reach is compared too.
+#[test]
+fn an_unreached_function_is_compared() {
+    let source = r#"fn spare(c: bool) -> usize {
+    const s = "x".to_string()
+    if c {
+        return 0
+    }
+    s.len()
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "unreached", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text, "DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n");
+}
+
+/// Exits at which the graph once held a value the core did not: two jumps
+/// inside a local's own initializer, after an earlier field and before a
+/// variant's payload, the exit of `while true`, and a guard that fails
+/// before it binds.
+const EARLY_EXITS: &str = r#"struct Pair { a: String, n: usize }
+enum Kind { Named(String), Empty }
+fn num(c: bool) -> usize? { if c { Some(1) } else { None } }
+fn name(c: bool) -> String? { if c { Some("n".to_string()) } else { None } }
+fn partial(c: bool) -> Pair? {
+    const s = "x".to_string()
+    const d = Pair { a: s, n: num(c)? }
+    Some(d)
+}
+fn tagged(c: bool) -> usize? {
+    const k = if c { Kind.Named(name(c)?) } else { Kind.Empty }
+    match k {
+        .Named(s) => Some(s.len()),
+        .Empty => None,
+    }
+}
+fn endless(c: bool) -> usize {
+    const s = "x".to_string()
+    while true {
+        if c {
+            return s.len()
+        }
+    }
+    0
+}
+fn guarded(n: usize) -> String {
+    match n {
+        0 => "a".to_string(),
+        _ if name(n == 1) is Some(a) => a,
+        _ => "b".to_string(),
+    }
+}
+fn main() {
+    println("{partial(true) is None} {tagged(true) is None} {endless(true)} {guarded(1)}")
+}
+"#;
+
+/// A jump inside an initializer leaves the local holding nothing on both
+/// sides. What was evaluated before the jump is then in a temporary, and
+/// temporaries are not compared.
+#[test]
+fn an_early_exit_destroys_the_same_locals() {
+    let (code, text) = decide("oc-drops", "early", EARLY_EXITS);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text, "DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n");
 }

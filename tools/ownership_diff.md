@@ -52,6 +52,31 @@ checker rejected the program for both.
 evidence one row or table at a time, tries every smaller budget, and
 exits 1 if any of those is accepted.
 
+`andlang oc-moves FILE` takes a program `oc-check` accepts and compares
+the moves of source locals in its validated graph with the ones move
+checking marks for the backends, by function, place and source. Each
+difference is a `MOVE` line. `CONTROL` counts the moves whose removal from
+one side would show as a difference. Exit 0 means both sides agree and
+every removal shows, 1 that they do not, and 3 that the program was not
+accepted. The comparison says nothing about where values are dropped.
+
+`andlang oc-drops FILE` takes a program `oc-check` accepts and compares
+what each owned source local still holds where its scope is left, in the
+validated graph and in the executable core. States are matched by
+function, local and exit: a `return`, `break` or `continue`, or the end of
+the scope. Each difference is a `DROP` line. A `SKIP` line names a
+function or local that was not compared, such as a function that calls a
+foreign function the core has no model of. Functions `main` does not reach
+are compared too. Exit 0 means no compared state differs, 1 that one
+does, and 3 that the program was not accepted. Temporaries and the C
+backend's drop flags are not compared.
+
+A jump inside a local's own initializer leaves the local holding nothing.
+The values evaluated before the jump are temporaries in the graph and
+operands in the core, so this comparison does not show whether they are
+destroyed. The core leaks them without the fix for
+[#245](https://github.com/acoliver/andlang/issues/245).
+
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.
 Usage and malformed inventory errors exit 2. Require both summaries.

@@ -26,7 +26,7 @@ import self.og_rows.{clone_row}
 import self.og_trust.{trusted_fns}
 
 /// The most rows a frame's table may have, as for `og` and `oc`.
-const BUDGET: usize = 5000
+pub const BUDGET: usize = 5000
 
 /// The candidate's answer on a graph. Only `Accept` admits.
 enum Decision {
@@ -61,15 +61,23 @@ fn decide(p: Program, req: Request, ev: Evidence, built: [(String, Built)]) -> D
     Decision.Accept
 }
 
-/// The program and its graph, the names of its own functions in table
-/// order, its premises, and where its nodes come from (oc_site).
-struct Candidate {
-    src: Sources
-    g: Globals
-    lowered: Lowered
-    names: List[String]
+/// Whether these tables admit `p`.
+pub fn accepted(p: Program, req: Request, ev: Evidence, built: [(String, Built)]) -> bool {
+    decide(p, req, ev, built) is .Accept
+}
+
+/// The program and its graph, its own functions in table order and their
+/// names, its premises, and where its nodes come from (oc_site).
+pub struct Candidate {
+    pub main: u32
+    pub src: Sources
+    pub g: Globals
+    pub bodies: List[Body?]
+    pub lowered: Lowered
+    pub order: List[usize]
+    pub names: List[String]
     premises: List[String]
-    sites: List[(usize, Site?)]
+    pub sites: List[(usize, Site?)]
 }
 
 /// The candidate for the program `o` names, or the exit status after
@@ -77,7 +85,7 @@ struct Candidate {
 /// Boxed for the seed compiler (bootstrap/andlang.c): its exhaustiveness
 /// check of a `match` on the result goes through every field of a struct
 /// held by value, and overflows the stack on those of `Globals`.
-fn candidate(o: Options) -> Result[Box[Candidate], i32] {
+pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     var src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
@@ -92,8 +100,12 @@ fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     var made = oc_program(g, src, bodies, main, mut dump, mut premises, mut sites)
     match take made {
         Ok(lowered) => {
-            const names = frame_names(g, src, bodies)
-            Ok(Box.new(Candidate { src: take src, g: take g, lowered: take lowered, names, premises: take premises, sites: take sites }))
+            const order = frames(g, src, bodies)
+            var names = List[String].new()
+            for i in order {
+                names.push(g.clause_owner(src, i))
+            }
+            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: take sites }))
         },
         Err(why) => {
             println("GATE3\trefused\t{why}")
@@ -103,20 +115,20 @@ fn candidate(o: Options) -> Result[Box[Candidate], i32] {
 }
 
 /// The functions `oc_program` gives tables, in its order.
-fn frame_names(g: Globals, src: Sources, bodies: List[Body?]) -> List[String] {
+fn frames(g: Globals, src: Sources, bodies: List[Body?]) -> List[usize] {
     const trusted = trusted_fns(g, src, bodies)
-    var names = List[String].new()
+    var order = List[usize].new()
     for i in 0..g.fns.len() {
         if !generic_definition(g, bodies, i) && oc_included(g, src, bodies, trusted[..], i) {
-            names.push(g.clause_owner(src, i))
+            order.push(i)
         }
     }
-    names
+    order
 }
 
 /// The top-level request `og` makes: PC 0 calls `main`, with nothing
 /// ready before or after.
-fn request(c: Candidate) -> Request {
+pub fn request(c: Candidate) -> Request {
     Request { pc: 0, start: List.new(), result: clone_ty(c.lowered.result), after: List.new() }
 }
 
