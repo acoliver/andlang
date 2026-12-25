@@ -14,6 +14,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
+import self.core_mem.{place_type}
 import self.value.{wide, Value}
 
 /// A type whose values the core holds so far: integers, booleans, text,
@@ -328,10 +329,13 @@ impl Lower {
     /// Sets place `p` to value `v`, evaluated before the place's indices
     /// ([stmt.assign]).
     pub fn write_place(mut self, g: Globals, src: Sources, b: Body, p: Place, v: u32, span: Span, rule: Rule) -> Result[bool, Unsupported] {
+        const held = self.operands()
+        self.hold(g, v, place_type(g, b, p))
         var at = match self.locate(g, src, b, p, span)? {
             Some(x) => x,
             None => return Ok(false),
         }
+        self.release(held)
         const x = self.fb.here(v, span)
         // The old value is destroyed after the new one is computed.
         if g.needs_drop(at.ty) {
@@ -414,13 +418,18 @@ impl Lower {
 
     /// A tuple or array of `xs`, left to right (`sem.desugar.aggregate`).
     pub fn build(mut self, g: Globals, src: Sources, b: Body, span: Span, xs: [Id[Expr]]) -> Result[Out, Unsupported] {
+        const held = self.operands()
         var vals = List[u32].new()
         for x in xs {
             match self.part_operand(g, src, b, x)? {
-                Some(v) => vals.push(v),
+                Some(v) => {
+                    self.hold(g, v, b.exprs.get(x).ty)
+                    vals.push(v)
+                },
                 None => return Ok(Out.Never),
             }
         }
+        self.release(held)
         var here = List[u32].new()
         for v in vals {
             here.push(self.fb.here(v, span))
@@ -441,13 +450,18 @@ impl Lower {
     /// A struct or variant value: its fields evaluated in source order,
     /// then put in declaration order (`sem.desugar.aggregate`).
     pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, prim: Prim, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
+        const held = self.operands()
         var vals = List[(u32, u32)].new()
         for f in fields {
             match self.part_operand(g, src, b, f.1)? {
-                Some(v) => vals.push((f.0, v)),
+                Some(v) => {
+                    self.hold(g, v, b.exprs.get(f.1).ty)
+                    vals.push((f.0, v))
+                },
                 None => return Ok(Out.Never),
             }
         }
+        self.release(held)
         var here = List[u32].new()
         for i in 0..vals.len() {
             for v in vals {

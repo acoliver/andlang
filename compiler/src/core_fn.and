@@ -134,6 +134,7 @@ impl Lower {
     /// turn, as the compiled program passes a pointer. None if one never
     /// completes.
     pub fn call_arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg], by_addr: [bool]) -> Result[List[Input]?, Unsupported] {
+        const held = self.operands()
         var vals = List[u32].new()
         for (k, a) in args.enumerate() {
             match a {
@@ -144,7 +145,12 @@ impl Lower {
                 // A `()` argument is evaluated, and passed as the unit
                 // value: the parameter holds nothing.
                 .Borrow(e) | .Take(e) => match self.expr(g, src, b, e)? {
-                    .Value(v) => vals.push(v),
+                    .Value(v) => {
+                        if a is .Take(_) {
+                            self.hold(g, v, b.exprs.get(e).ty)
+                        }
+                        vals.push(v)
+                    },
                     .Unit => vals.push(self.lit(Lit.Static(Value.Unit), span)),
                     .Never => return Ok(None),
                 },
@@ -165,6 +171,7 @@ impl Lower {
                 },
             }
         }
+        self.release(held)
         var inputs = List[Input].new()
         for v in vals {
             inputs.push(Input.Copy(self.fb.here(v, span)))
