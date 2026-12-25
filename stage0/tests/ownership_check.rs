@@ -278,6 +278,23 @@ fn an_exit_in_another_file_is_matched() {
     assert!(!text.contains("std:std:Map.insert"), "{text}");
 }
 
+/// A function `main` does not reach is compared too.
+#[test]
+fn an_unreached_function_is_compared() {
+    let source = r#"fn spare(c: bool) -> usize {
+    const s = "x".to_string()
+    if c {
+        return 0
+    }
+    s.len()
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "unreached", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text, "DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n");
+}
+
 /// Exits at which the graph once held a value the core did not: two jumps
 /// inside a local's own initializer, after an earlier field and before a
 /// variant's payload, the exit of `while true`, and a guard that fails

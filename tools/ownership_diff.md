@@ -65,8 +65,9 @@ what each owned source local still holds where its scope is left, in the
 validated graph and in the executable core. States are matched by
 function, local and exit: a `return`, `break` or `continue`, or the end of
 the scope. Each difference is a `DROP` line. A `SKIP` line names a
-function or local that was not compared, such as a function the core does
-not reach from `main`. Exit 0 means no compared state differs, 1 that one
+function or local that was not compared, such as a function that calls a
+foreign function the core has no model of. Functions `main` does not reach
+are compared too. Exit 0 means no compared state differs, 1 that one
 does, and 3 that the program was not accepted. Temporaries and the C
 backend's drop flags are not compared.
 
