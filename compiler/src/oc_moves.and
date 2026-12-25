@@ -144,13 +144,7 @@ fn add_place(g: Globals, p: Place, extra: [u32], site: Site, mut out: List[Moved
 fn graph_moves(code: [Node], rows: [Row], sites: [(usize, Site?)], locals: usize) -> List[Moved] {
     var out = List[Moved].new()
     for r in rows {
-        var places = List[GPlace].new()
-        match code[r.pc] {
-            .Eval(e, _) => expression_moves(e, mut places),
-            .PassCallback(_, _, _, _, args, _) | .ApplyCallback(args, _) => argument_moves(args[..], mut places),
-            _ => {},
-        }
-        for p in places {
+        for p in node_moves(code[r.pc]) {
             if p.slot < locals {
                 var path = List[Field].new()
                 for f in p.path {
@@ -161,6 +155,17 @@ fn graph_moves(code: [Node], rows: [Row], sites: [(usize, Site?)], locals: usize
         }
     }
     out
+}
+
+/// The places node `n` moves out of.
+pub fn node_moves(n: Node) -> List[GPlace] {
+    var places = List[GPlace].new()
+    match n {
+        .Eval(e, _) => expression_moves(e, mut places),
+        .PassCallback(_, _, _, _, args, _) | .ApplyCallback(args, _) => argument_moves(args[..], mut places),
+        _ => {},
+    }
+    places
 }
 
 fn expression_moves(e: Expression, mut out: List[GPlace]) {

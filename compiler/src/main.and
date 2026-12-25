@@ -252,9 +252,10 @@ import self.oc_fixlocal
 import self.oc_lent
 import self.oc_mutref
 import self.oc_check.{oc_check_command, oc_controls_command}
+import self.oc_drops.{oc_drops_command}
 import self.oc_moves.{oc_moves_command}
 
-const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE | andlang oc-check|oc-controls|oc-moves FILE"
+const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE | andlang oc-check|oc-controls|oc-moves|oc-drops FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -404,6 +405,7 @@ fn main() {
         "oc-check" => oc_check_command(o),
         "oc-controls" => oc_controls_command(o),
         "oc-moves" => oc_moves_command(o),
+        "oc-drops" => oc_drops_command(o),
         "check" => check_command(o),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),

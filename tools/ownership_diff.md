@@ -60,6 +60,25 @@ one side would show as a difference. Exit 0 means both sides agree and
 every removal shows, 1 that they do not, and 3 that the program was not
 accepted. The comparison says nothing about where values are dropped.
 
+`andlang oc-drops FILE` takes a program `oc-check` accepts and compares
+what each owned source local still holds where its scope is left, in the
+validated graph and in the executable core. States are matched by
+function, local and exit: a `return`, `break` or `continue`, or the end of
+the scope. Each difference is a `DROP` line. A `SKIP` line names a
+function or local that was not compared, such as a function the core does
+not reach from `main`. Exit 0 means no compared state differs, 1 that one
+does, and 3 that the program was not accepted. Temporaries and the C
+backend's drop flags are not compared.
+
+Three kinds of `graph-only` line are known. A jump inside a local's own
+initializer leaves it partly built: the core destroys none of it, which
+leaks any value already moved in
+([#245](https://github.com/acoliver/andlang/issues/245)), and the graph
+counts a variant's payload as held once its tag is set. The graph also
+gives `while true` an exit that is never taken, and counts a match
+guard's binding as held after the guard fails. Its facts therefore cannot
+yet decide what to destroy.
+
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.
 Usage and malformed inventory errors exit 2. Require both summaries.

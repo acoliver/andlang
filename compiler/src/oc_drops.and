@@ -1,0 +1,562 @@
+// `andlang oc-drops FILE`: for a program `oc-check` accepts, whether its
+// validated graph and the executable core agree on what each owned source
+// local still holds where its scope is left. The graph says it in the
+// facts of the rows that retire the local; the core in the parts not yet
+// set to `()` when `Drop` reaches the slot (core_drop.and).
+//
+// States are matched by function, local and exit: the `return`, `break`
+// or `continue` that leaves the scope, or else the scope's end. A local
+// that holds nothing has nothing to destroy and is not a state, whether
+// or not a side visits it. The C backend's drop flags are not read. This
+// compares; it decides nothing and nothing is emitted from it.
+
+import self.body.{Body, new_body}
+import self.core.{CoreBlock, CoreFn, CoreOp, CoreProgram, Input, Site, Step}
+import self.core_lower.{lower_program}
+import self.diag.{line_col}
+import self.driver.{Options}
+import self.emit_walk.{preorder}
+import self.globals.{Globals}
+import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
+import self.oc_moves.{node_moves}
+import self.oc_site.{site_at}
+import self.og_evidence.{evidence_each}
+import self.og_facts.{clear_facts, clone_fact, clone_facts, clone_ty, fact_shape, get, mark, put}
+import self.og_graph.{Descriptor, Field, Node, Place as GPlace, Row, Sink, Tree}
+import self.og_types.{project}
+import self.ast.{Span}
+import self.types.{Ty}
+
+/// The source locals of a function: their types, whether each owns a
+/// value that needs destroying, and their shapes in the graph.
+struct Locals {
+    tys: List[Ty]
+    owned: List[bool]
+    shapes: List[Tree[()]]
+    /// The body's file and its jumps, in the order `Held.exit` numbers them.
+    file: u32
+    jumps: List[Span]
+    /// Whether each jump is a `return` (or a `?`), not of a loop.
+    returns: List[bool]
+    /// Where each local is declared.
+    decls: List[Span]
+}
+
+/// What a local holds where its scope is left by jump `exit - 1`, or at
+/// the scope's end if `exit` is 0.
+struct Held {
+    exit: usize
+    facts: Tree[bool]
+}
+
+/// The core on entry to a block: what each source local holds, and the
+/// `bool` slots past them whose value is known, so that a test of a
+/// pattern and the branch on its result agree.
+struct State {
+    block: usize
+    facts: List[Tree[bool]]
+    known: List[bool?]
+}
+
+/// Which scopes a node leaves.
+copy enum Leaving { Stay, One, Loop, All }
+
+struct Totals {
+    same: usize
+    graph_only: usize
+    core_only: usize
+    skipped: usize
+}
+
+/// Runs `andlang oc-drops FILE`. Each difference is a line `DROP`, which
+/// side has the state, the function, the local, the state (a digit for
+/// each leaf of its shape, 1 where it holds a value) and the exit. A
+/// function or local that cannot be compared is a line `SKIP`. The last
+/// line is the counts. Status 0 if no state differs, 1 if one does, 3 if
+/// the program is not accepted.
+pub fn oc_drops_command(o: Options) -> i32 {
+    const made = match candidate(o) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    var c = Box.into_inner(take made)
+    const req = request(c)
+    const (ev, built) = evidence_each(c.lowered.program, req, BUDGET)
+    if !accepted(c.lowered.program, req, ev, built[..]) {
+        eprintln("oc-drops needs a program that oc-check accepts")
+        return 3
+    }
+    annotate(mut c)
+    if c.g.has_errors() {
+        eprintln("oc-drops needs a program that move checking accepts")
+        return 3
+    }
+    const p = lower_program(c.g, c.src, c.bodies[..], c.main, false, None)
+    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0 }
+    for k in 0..c.order.len() {
+        if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
+            t.skipped += 1
+            println("SKIP\t{c.names[k]}\t{why}")
+        }
+    }
+    println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
+    if t.graph_only + t.core_only == 0 { 0 } else { 1 }
+}
+
+/// Runs move checking on every body, whose marks the core is lowered
+/// from (check_main.and `flowed`).
+fn annotate(mut c: Candidate) {
+    for i in 0..c.bodies.len() {
+        var b = c.bodies[i].take_out()
+        if b is None {
+            continue
+        }
+        c.g.body = b.unwrap()
+        c.g.flow_fn(c.src, i)
+        c.bodies[i] = Some(std.mem.replace(mut c.g.body, new_body(0, Ty.Unit, None)))
+    }
+}
+
+/// Compares the function of table `k`, with its closures, which the graph
+/// builds inline and the core as functions of their own.
+fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -> Result[(), String] {
+    const i = c.order[k]
+    ref d = c.lowered.program.functions[k].0
+    const l = match c.bodies[i] {
+        Some(b) => locals_of(c.g, b, d),
+        None => return Err("no body".to_string()),
+    }
+    var graph = no_states(l)
+    graph_states(c, rows, d, l, mut graph)?
+    var core = no_states(l)
+    var found = false
+    for f in p.fns {
+        if f.source as usize == i && f.predicate is None {
+            found = true
+            core_states(c.g, p, f, l, mut core)?
+        }
+    }
+    if !found {
+        return Err("not reached from `main` in the core".to_string())
+    }
+    for u in 0..l.tys.len() {
+        if !l.owned[u] {
+            continue
+        }
+        const name = local_name(c, i, u)
+        if l.shapes[u] is .Unit(_) {
+            if !core[u].is_empty() {
+                t.skipped += 1
+                println("SKIP\t{c.names[k]}\t{name} has no slot in the graph")
+            }
+            continue
+        }
+        for s in graph[u] {
+            if has(core[u], s) {
+                t.same += 1
+            } else {
+                t.graph_only += 1
+                println("DROP\tgraph-only\t{c.names[k]}\t{name}\t{shown(s.facts)}\t{exit_name(c, l, s.exit)}")
+            }
+        }
+        for s in core[u] {
+            if !has(graph[u], s) {
+                t.core_only += 1
+                println("DROP\tcore-only\t{c.names[k]}\t{name}\t{shown(s.facts)}\t{exit_name(c, l, s.exit)}")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn local_name(c: Candidate, i: usize, u: usize) -> String {
+    match c.bodies[i] {
+        Some(b) => b.locals[u].name.clone(),
+        None => String.new(),
+    }
+}
+
+fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
+    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), returns: List.new(), decls: List.new() }
+    for e in preorder(b) {
+        ref x = b.exprs.get(e)
+        if x.kind is .Return(_) || x.kind is .Break(_, _) || x.kind is .Continue(_) {
+            l.jumps.push(x.span)
+            l.returns.push(x.kind is .Return(_))
+        }
+    }
+    for u in 0..b.locals.len() {
+        ref x = b.locals[u]
+        l.tys.push(x.ty)
+        l.decls.push(x.decl)
+        // As core_drop.and `owned`.
+        l.owned.push((x.kind is .Const || x.kind is .Var || x.kind is .Param(.Take)) && g.needs_drop(x.ty))
+        if u < d.params.len() {
+            l.shapes.push(clone_ty(d.params[u].1))
+        } else {
+            l.shapes.push(clone_ty(d.locals[u - d.params.len()]))
+        }
+    }
+    l
+}
+
+/// The innermost jump at `span`, as `Held.exit`; for a node that returns
+/// or leaves an iteration, the innermost such jump at or around it. A `for`
+/// has a `break` of its own at its span, which a return after it is not.
+fn exit_at(l: Locals, file: u32, span: Span, how: Leaving) -> usize {
+    var found: usize = 0
+    if file != l.file {
+        return found
+    }
+    for k in 0..l.jumps.len() {
+        const j = l.jumps[k]
+        const equal = j.start == span.start && j.end == span.end
+        const kind = match how {
+            .All => l.returns[k],
+            .Loop => !l.returns[k],
+            _ => false,
+        }
+        if (how is .All || how is .Loop) && !kind {
+            continue
+        }
+        const around = kind && j.start <= span.start && span.end <= j.end
+        if (equal || around) && (found == 0 || j.end - j.start <= l.jumps[found - 1].end - l.jumps[found - 1].start) {
+            found = k + 1
+        }
+    }
+    found
+}
+
+/// The jump a core operation at `s` is part of, as `Held.exit`. The core
+/// numbers files in the order it lowers them; `home` is its number for the
+/// body's file.
+fn core_exit(l: Locals, home: u32, s: Site) -> usize {
+    if s.file == home { exit_at(l, l.file, s.span, Leaving.Stay) } else { 0 }
+}
+
+fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
+    if exit == 0 {
+        return "the end of its scope".to_string()
+    }
+    const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.jumps[exit - 1].start)
+    "the jump at {line}:{col}"
+}
+
+fn no_states(l: Locals) -> List[List[Held]] {
+    var out = List[List[Held]].new()
+    for _ in 0..l.tys.len() {
+        out.push(List.new())
+    }
+    out
+}
+
+/// What the graph's rows say each local holds where it is retired. A
+/// `take` parameter is not declared, so nothing retires it: it is read
+/// where the function returns.
+fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: List[List[Held]]) -> Result[(), String] {
+    ref code = c.lowered.program.code
+    for r in rows {
+        const how = leaving(code[r.pc])
+        if how is .Stay {
+            continue
+        }
+        var facts = clone_facts(r.facts)
+        for q in node_moves(code[r.pc]) {
+            facts = match clear_facts(facts, q) {
+                Some(next) => next,
+                None => return Err("a move of no part of a slot".to_string()),
+            }
+        }
+        // A block that ends inside a jump's operand is not left by the
+        // jump, which is lowered at its own site.
+        const exit = match site_at(c.sites[..], r.pc) {
+            Some(s) => exit_at(l, s.file, s.span, how),
+            None => 0,
+        }
+        for level in r.levels {
+            for j in level.1 {
+                match j {
+                    .RetireLocal(slot) => note(l, slot, exit, facts, mut out),
+                    .Assign(_, _) => return Err("a deferred assignment".to_string()),
+                    _ => {},
+                }
+            }
+            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+                break
+            }
+        }
+        if how is .All {
+            for u in 0..d.params.len() {
+                note(l, u, exit, facts, mut out)
+            }
+        }
+    }
+    Ok(())
+}
+
+fn leaving(n: Node) -> Leaving {
+    match n {
+        .FallTo(_) | .EndChild(_) => Leaving.One,
+        .Continue => Leaving.Loop,
+        .ReturnView(_, _) => Leaving.All,
+        .Eval(_, s) | .ReadMut(_, s) | .ReadNamed(_, s) | .ApplyCallback(_, s) => sink_leaving(s),
+        .PassCallback(_, _, _, _, _, s) => sink_leaving(s),
+        _ => Leaving.Stay,
+    }
+}
+
+fn sink_leaving(s: Sink) -> Leaving {
+    match s {
+        .Give | .Hand => Leaving.All,
+        .Leave => Leaving.Loop,
+        .Carry(_, _, inner) => sink_leaving(inner.get()),
+        .BindScoped(inner) => sink_leaving(inner.get()),
+        _ => Leaving.Stay,
+    }
+}
+
+/// Adds what `facts` say local `u` holds at `exit`, if it is an owned
+/// source local and holds anything. A local declared inside a jump, in its
+/// operand, is gone before the jump leaves: its own scope ends, though the
+/// graph may return straight from there.
+fn note(l: Locals, u: usize, exit: usize, facts: List[Tree[bool]], mut out: List[List[Held]]) {
+    if u >= l.tys.len() || !l.owned[u] || !holds(facts[u]) {
+        return
+    }
+    const within = exit != 0 && l.jumps[exit - 1].start <= l.decls[u].start && l.decls[u].end <= l.jumps[exit - 1].end
+    const h = Held { exit: if within { 0 } else { exit }, facts: clone_fact(facts[u]) }
+    if !has(out[u], h) {
+        out[u].push(take h)
+    }
+}
+
+fn holds(t: Tree[bool]) -> bool {
+    match t {
+        .Int(x) => x,
+        .Unit(_) => false,
+        .Record(l, r) => holds(l.get()) || holds(r.get()),
+    }
+}
+
+/// What each local holds where `f` destroys it, over every path of `f`.
+fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]]) -> Result[(), String] {
+    const home = p.anchors[f.anchor as usize].file
+    var states = List[State].new()
+    states.push(entry_state(f, l))
+    var at: usize = 0
+    while at < states.len() {
+        if states.len() > BUDGET {
+            return Err("more than {BUDGET} states in the core")
+        }
+        var s = State { block: states[at].block, facts: clone_facts(states[at].facts), known: clone_known(states[at].known) }
+        at += 1
+        ref blk = f.blocks[s.block]
+        const bools = run_block(g, p, blk, l, home, mut s, mut out)?
+        match blk.term {
+            .Goto(b) => go(mut states, s, b as usize),
+            .Branch(v, yes, no) => {
+                const test = known_value(bools[..], v)
+                if !(test is Some(false)) {
+                    go(mut states, s, yes as usize)
+                }
+                if !(test is Some(true)) {
+                    go(mut states, s, no as usize)
+                }
+            },
+            .Refuse(why) => return Err("not in the core: {why}"),
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
+fn entry_state(f: CoreFn, l: Locals) -> State {
+    var facts = List[Tree[bool]].new()
+    for u in 0..l.tys.len() {
+        var held = false
+        for q in f.params {
+            if q as usize == u && l.owned[u] {
+                held = true
+            }
+        }
+        facts.push(mark(held, l.shapes[u]))
+    }
+    var known = List[bool?].new()
+    for _ in 0..f.slots {
+        known.push(None)
+    }
+    State { block: f.entry as usize, facts, known }
+}
+
+/// Continues at block `b` from `s`, unless that was already seen.
+fn go(mut states: List[State], s: State, b: usize) {
+    for x in states {
+        if x.block == b && same_state(x, s) {
+            return
+        }
+    }
+    states.push(State { block: b, facts: clone_facts(s.facts), known: clone_known(s.known) })
+}
+
+fn clone_known(xs: List[bool?]) -> List[bool?] {
+    var out = List[bool?].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn same_state(a: State, b: State) -> bool {
+    for u in 0..a.facts.len() {
+        if !same(a.facts[u], b.facts[u]) {
+            return false
+        }
+    }
+    for k in 0..a.known.len() {
+        const equal = match a.known[k] {
+            Some(x) => b.known[k] is Some(y) && x == y,
+            None => b.known[k] is None,
+        }
+        if !equal {
+            return false
+        }
+    }
+    true
+}
+
+/// Runs the operations of `blk` on `s`. The `bool` values it defines that
+/// are known.
+fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, mut s: State, mut out: List[List[Held]]) -> Result[List[(u32, bool)], String] {
+    const n = l.tys.len()
+    var units = List[u32].new()
+    var bools = List[(u32, bool)].new()
+    for j in 0..blk.ops.len() {
+        match blk.ops[j] {
+            .Const(v, x) => match p.lits[x as usize] {
+                .Static(.Unit) => units.push(v),
+                .Bool(b) => bools.push((v, b)),
+                _ => {},
+            },
+            .Load(v, slot) => {
+                if s.known[slot as usize] is Some(b) {
+                    bools.push((v, b))
+                }
+            },
+            .Compute(Some(v), .Not, xs) => {
+                if known_value(bools[..], input_value(xs[0])) is Some(b) {
+                    bools.push((v, !b))
+                }
+            },
+            .Move(_, slot) => change(g, l, mut s, slot, [][..], false)?,
+            .Store(slot, x) => {
+                const v = input_value(x)
+                if slot as usize >= n {
+                    s.known[slot as usize] = known_value(bools[..], v)
+                }
+                change(g, l, mut s, slot, [][..], !units[..].contains(v))?
+            },
+            .Set(slot, path, x) => change(g, l, mut s, slot, path[..], !units[..].contains(input_value(x)))?,
+            .Drop(slot, path, _) => {
+                if path.is_empty() && !overwrites(blk, j, slot) {
+                    note(l, slot as usize, core_exit(l, home, blk.sites[j]), s.facts, mut out)
+                }
+                // Of a part, only an assignment's old value is destroyed,
+                // and its new one is stored next.
+                if path.is_empty() {
+                    change(g, l, mut s, slot, [][..], false)?
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(bools)
+}
+
+/// Whether the `Drop` at `j` is of the old value of an assignment, whose
+/// new value is stored next (core_place.and `write_place`).
+fn overwrites(blk: CoreBlock, j: usize, slot: u32) -> bool {
+    if j + 1 >= blk.ops.len() {
+        return false
+    }
+    match blk.ops[j + 1] {
+        .Store(to, _) => to == slot,
+        _ => false,
+    }
+}
+
+fn input_value(x: Input) -> u32 {
+    match x {
+        .Copy(v) | .Loan(v) => v,
+    }
+}
+
+fn known_value(bools: [(u32, bool)], v: u32) -> bool? {
+    for (x, b) in bools {
+        if x == v {
+            return Some(b)
+        }
+    }
+    None
+}
+
+/// The part of local `slot` at `steps` now holds a value, or not. What is
+/// inside a list, box or array is part of one leaf in the graph: writing
+/// there changes nothing, and moving out of there cannot be shown.
+fn change(g: Globals, l: Locals, mut s: State, slot: u32, steps: [Step], held: bool) -> Result[(), String] {
+    const u = slot as usize
+    if u >= l.tys.len() || !l.owned[u] {
+        return Ok(())
+    }
+    var ty = l.tys[u]
+    var path = List[Field].new()
+    for x in steps {
+        const opaque = g.list_elem(ty) is Some(_) || ty is .Boxed(_) || ty is .Array(_)
+        match x {
+            .Field(f) if !opaque => {
+                ty = project(g, ty, f, mut path)?
+            },
+            _ if held => return Ok(()),
+            _ => return Err("a move out of a list, box or array".to_string()),
+        }
+    }
+    const q = GPlace { slot: u, path }
+    const Some(old) = get(s.facts, q) else { return Err("a part the graph's shape does not have".to_string()) }
+    const Some(next) = put(s.facts, q, mark(held, fact_shape(old))) else { return Err("a part the graph's shape does not have".to_string()) }
+    s.facts = next
+    Ok(())
+}
+
+fn has(states: List[Held], h: Held) -> bool {
+    for s in states {
+        if s.exit == h.exit && same(s.facts, h.facts) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether two states of one shape hold the same leaves. A unit leaf
+/// holds nothing.
+fn same(a: Tree[bool], b: Tree[bool]) -> bool {
+    match a {
+        .Int(x) => b is .Int(y) && x == y,
+        .Unit(_) => b is .Unit(_),
+        .Record(l, r) => match b {
+            .Record(l2, r2) => same(l.get(), l2.get()) && same(r.get(), r2.get()),
+            _ => false,
+        },
+    }
+}
+
+fn shown(t: Tree[bool]) -> String {
+    match t {
+        .Int(x) => if x { "1".to_string() } else { "0".to_string() },
+        .Unit(_) => String.new(),
+        .Record(l, r) => {
+            var out = shown(l.get())
+            const rest = shown(r.get())
+            out.push_str(rest.as_str())
+            out
+        },
+    }
+}
