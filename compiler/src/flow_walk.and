@@ -188,7 +188,7 @@ impl Globals {
         // its statement.
         ref x = self.body.exprs.get(e)
         const (ty, span, origin) = (x.ty, x.span, x.origin)
-        const marked = x.kind is .Temp(_) || x.kind is .Move(_) || x.kind is .Take(_)
+        const marked = x.kind is .Temp(_) || x.kind is .Move(_)
         if !consume && ty != Ty.Never && !marked && self.needs_drop(ty) {
             var inner = ExprKind.Unit
             self.swap_kind(e, mut inner)
