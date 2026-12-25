@@ -69,6 +69,7 @@ pub fn accepted(p: Program, req: Request, ev: Evidence, built: [(String, Built)]
 /// The program and its graph, its own functions in table order and their
 /// names, its premises, and where its nodes come from (oc_site).
 pub struct Candidate {
+    pub main: u32
     pub src: Sources
     pub g: Globals
     pub bodies: List[Body?]
@@ -104,7 +105,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
             for i in order {
                 names.push(g.clause_owner(src, i))
             }
-            Ok(Box.new(Candidate { src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: take sites }))
+            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: take sites }))
         },
         Err(why) => {
             println("GATE3\trefused\t{why}")

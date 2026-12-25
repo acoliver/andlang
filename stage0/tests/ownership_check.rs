@@ -197,3 +197,137 @@ fn the_graph_moves_what_move_checking_marks() {
     let want = "CONTROL\tmove removed\t16 of 16 noticed\nMOVES\t8 same\t0 flow-only\t0 graph-only\n";
     assert_eq!(text, want);
 }
+
+/// Owned locals left by `return`, `break`, `continue` and the end of their
+/// scope: whole, moved on one path only, and with one field moved.
+const DROPS: &str = r#"struct Pair { a: String, b: String }
+fn eat(take s: String) -> usize { s.len() }
+fn part(c: bool) -> usize {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    if c {
+        return eat(take p.a)
+    }
+    p.b.len()
+}
+fn early(c: bool) -> usize {
+    const a = "a".to_string()
+    const b = "b".to_string()
+    if c {
+        return eat(take a)
+    }
+    b.len()
+}
+fn looped(n: usize) -> usize {
+    var total: usize = 0
+    for i in 0..n {
+        const s = "s".to_string()
+        if i == 1 {
+            continue
+        }
+        if i == 3 {
+            total += eat(take s)
+            break
+        }
+        total += s.len()
+    }
+    total
+}
+fn maybe(c: bool) -> usize {
+    const s = "m".to_string()
+    if c {
+        const _ = eat(take s)
+    }
+    1
+}
+fn held(take s: String, c: bool) -> usize {
+    if c {
+        return 1
+    }
+    s.len()
+}
+fn given(take s: String, c: bool) -> usize {
+    if c {
+        return eat(take s)
+    }
+    s.len()
+}
+fn main() {
+    const h = held("h".to_string(), true)
+    const g = given("g".to_string(), false)
+    println("{part(true)} {early(true)} {looped(5)} {maybe(false)} {h} {g}")
+}
+"#;
+
+/// The accepted graph and the core agree on what is left to destroy at
+/// each exit. The states: one each in `eat`, `maybe` and `given`, two each
+/// in `part`, `looped` and `held`, three in `early`.
+#[test]
+fn the_graph_and_the_core_destroy_the_same_values() {
+    let (code, text) = decide("oc-drops", "drops", DROPS);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(text, "DROPS\t12 same\t0 graph-only\t0 core-only\t0 skipped\n");
+}
+
+/// A jump in a file other than the program's is matched to its own exit:
+/// `Map.insert` in std returns early while it holds the key.
+#[test]
+fn an_exit_in_another_file_is_matched() {
+    let out = run(compiler(), &["oc-drops", "tests/run/std/hash.and"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(!text.contains("std:std:Map.insert"), "{text}");
+}
+
+/// A local whose initializer returns early, after a value and after only a
+/// variant's tag; the exit of `while true`; and a guard that fails.
+const UNSETTLED: &str = r#"struct Pair { a: String, n: usize }
+enum Kind { Named(String), Empty }
+fn num(c: bool) -> usize? { if c { Some(1) } else { None } }
+fn name(c: bool) -> String? { if c { Some("n".to_string()) } else { None } }
+fn partial(c: bool) -> Pair? {
+    const s = "x".to_string()
+    const d = Pair { a: s, n: num(c)? }
+    Some(d)
+}
+fn tagged(c: bool) -> usize? {
+    const k = if c { Kind.Named(name(c)?) } else { Kind.Empty }
+    match k {
+        .Named(s) => Some(s.len()),
+        .Empty => None,
+    }
+}
+fn endless(c: bool) -> usize {
+    const s = "x".to_string()
+    while true {
+        if c {
+            return s.len()
+        }
+    }
+    0
+}
+fn guarded(n: usize) -> String {
+    match n {
+        0 => "a".to_string(),
+        _ if name(n == 1) is Some(a) => a,
+        _ => "b".to_string(),
+    }
+}
+fn main() {
+    println("{partial(true) is None} {tagged(true) is None} {endless(true)} {guarded(1)}")
+}
+"#;
+
+/// The graph holds a value where the core destroys none. In `partial` the
+/// core leaks it (#245). The other three hold nothing when the program
+/// runs, so the graph's facts alone cannot say what to destroy.
+#[test]
+fn the_known_differences_in_what_is_destroyed() {
+    let (code, text) = decide("oc-drops", "early", UNSETTLED);
+    assert_eq!(code, Some(1), "{text}");
+    let want = "DROP\tgraph-only\tu0:occ_early:partial\td\t10\tthe jump at 7:31\n\
+                DROP\tgraph-only\tu0:occ_early:tagged\tk\t11\tthe jump at 11:33\n\
+                DROP\tgraph-only\tu0:occ_early:endless\ts\t1\tthe end of its scope\n\
+                DROP\tgraph-only\tu0:occ_early:guarded\ta\t1\tthe end of its scope\n\
+                DROPS\t2 same\t4 graph-only\t0 core-only\t0 skipped\n";
+    assert_eq!(text, want);
+}
