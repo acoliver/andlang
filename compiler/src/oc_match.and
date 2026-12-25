@@ -654,12 +654,16 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         guard_test(g, src, b, mut cx, e, body is .Value(_), ok, fail)?
         // The source checks the body after the guard's outcomes join, so
         // the body is reached from a failed guard too; never looser.
+        // Only that path has the placeholders: the next arm is reached
+        // with what the guard did bind, which is what is destroyed there.
         const out = label(mut cx)
+        const join = label(mut cx)
         synth(mut cx, Op.Label(fail))
-        placeholders(g, src, b, mut cx, e)?
-        either(mut cx, ok, out)?
+        either(mut cx, join, out)?
         synth(mut cx, Op.Label(out))
         synth(mut cx, Op.Fall(next))
+        synth(mut cx, Op.Label(join))
+        placeholders(g, src, b, mut cx, e)?
         synth(mut cx, Op.Label(ok))
         if tentative {
             commit(g, src, b, mut cx, base, Source.Transfer, p)?

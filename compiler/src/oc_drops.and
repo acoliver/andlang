@@ -355,7 +355,7 @@ fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[L
         match blk.term {
             .Goto(b) => go(mut states, s, b as usize),
             .Branch(v, yes, no) => {
-                const test = known_value(bools[..], v)
+                const test = if literal(blk, v) { None } else { known_value(bools[..], v) }
                 if !(test is Some(false)) {
                     go(mut states, s, yes as usize)
                 }
@@ -368,6 +368,18 @@ fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[L
         }
     }
     Ok(())
+}
+
+/// Whether `v` is a constant of `blk`. A branch on one is a condition the
+/// source writes as a literal (`while true`): both the source's flow and
+/// the core keep its other exit, and destroy what is held there.
+fn literal(blk: CoreBlock, v: u32) -> bool {
+    for x in blk.ops {
+        if x is .Const(w, _) && w == v {
+            return true
+        }
+    }
+    false
 }
 
 fn entry_state(f: CoreFn, l: Locals) -> State {
