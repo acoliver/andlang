@@ -70,12 +70,11 @@ not reach from `main`. Exit 0 means no compared state differs, 1 that one
 does, and 3 that the program was not accepted. Temporaries and the C
 backend's drop flags are not compared.
 
-One kind of `graph-only` line is known. A jump inside a local's own
-initializer leaves it partly built: the core destroys none of it, which
-leaks any value already moved in
-([#245](https://github.com/acoliver/andlang/issues/245)), and the graph
-counts a variant's payload as held once its tag is set. Its facts
-therefore cannot yet decide what to destroy.
+A jump inside a local's own initializer leaves the local holding nothing.
+The values evaluated before the jump are temporaries in the graph and
+operands in the core, so this comparison does not show whether they are
+destroyed. The core leaks them without the fix for
+[#245](https://github.com/acoliver/andlang/issues/245).
 
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.
