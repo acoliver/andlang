@@ -91,7 +91,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
         eprintln("oc-drops needs a program that move checking accepts")
         return 3
     }
-    const p = lower_program(c.g, c.src, c.bodies[..], c.main, false, None)
+    const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
     var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
@@ -137,7 +137,7 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
         }
     }
     if !found {
-        return Err("not reached from `main` in the core".to_string())
+        return Err("no function in the core".to_string())
     }
     for u in 0..l.tys.len() {
         if !l.owned[u] {
@@ -341,6 +341,7 @@ fn holds(t: Tree[bool]) -> bool {
 /// What each local holds where `f` destroys it, over every path of `f`.
 fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]]) -> Result[(), String] {
     const home = p.anchors[f.anchor as usize].file
+    const read = read_later(f)
     var states = List[State].new()
     states.push(entry_state(f, l))
     var at: usize = 0
@@ -353,14 +354,14 @@ fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[L
         ref blk = f.blocks[s.block]
         const bools = run_block(g, p, blk, l, home, mut s, mut out)?
         match blk.term {
-            .Goto(b) => go(mut states, s, b as usize),
+            .Goto(b) => go(mut states, s, b as usize, read[b as usize][..]),
             .Branch(v, yes, no) => {
                 const test = if literal(blk, v) { None } else { known_value(bools[..], v) }
                 if !(test is Some(false)) {
-                    go(mut states, s, yes as usize)
+                    go(mut states, s, yes as usize, read[yes as usize][..])
                 }
                 if !(test is Some(true)) {
-                    go(mut states, s, no as usize)
+                    go(mut states, s, no as usize, read[no as usize][..])
                 }
             },
             .Refuse(why) => return Err("not in the core: {why}"),
@@ -400,14 +401,70 @@ fn entry_state(f: CoreFn, l: Locals) -> State {
     State { block: f.entry as usize, facts, known }
 }
 
-/// Continues at block `b` from `s`, unless that was already seen.
-fn go(mut states: List[State], s: State, b: usize) {
+/// Continues at block `b` from `s`, unless that was already seen. Only the
+/// values of the slots `read` from there on are kept: any other would tell
+/// apart paths that go on alike.
+fn go(mut states: List[State], s: State, b: usize, read: [bool]) {
+    var next = State { block: b, facts: clone_facts(s.facts), known: clone_known(s.known) }
+    for k in 0..read.len() {
+        if !read[k] {
+            next.known[k] = None
+        }
+    }
     for x in states {
-        if x.block == b && same_state(x, s) {
+        if x.block == b && same_state(x, next) {
             return
         }
     }
-    states.push(State { block: b, facts: clone_facts(s.facts), known: clone_known(s.known) })
+    states.push(take next)
+}
+
+/// For each block of `f`, the slots some path from its start loads before
+/// it stores to them.
+fn read_later(f: CoreFn) -> List[List[bool]] {
+    var out = List[List[bool]].new()
+    for _ in 0..f.blocks.len() {
+        var none = List[bool].new()
+        for _ in 0..f.slots {
+            none.push(false)
+        }
+        out.push(take none)
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for k in 0..f.blocks.len() {
+            const b = f.blocks.len() - 1 - k
+            const now = read_from(f.blocks[b], out)
+            for s in 0..now.len() {
+                if now[s] && !out[b][s] {
+                    out[b][s] = true
+                    changed = true
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `read_later` of `blk`, from that of the blocks after it.
+fn read_from(blk: CoreBlock, later: List[List[bool]]) -> List[bool] {
+    var now = List[bool].new()
+    for s in 0..later[0].len() {
+        now.push(match blk.term {
+            .Goto(b) => later[b as usize][s],
+            .Branch(_, yes, no) => later[yes as usize][s] || later[no as usize][s],
+            _ => false,
+        })
+    }
+    for j in 0..blk.ops.len() {
+        match blk.ops[blk.ops.len() - 1 - j] {
+            .Store(slot, _) => { now[slot as usize] = false },
+            .Load(_, slot) => { now[slot as usize] = true },
+            _ => {},
+        }
+    }
+    now
 }
 
 fn clone_known(xs: List[bool?]) -> List[bool?] {

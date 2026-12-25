@@ -84,7 +84,7 @@ pub fn interp_command(o: Options) -> i32 {
         Some(.LibcAbsI32) => libc_abs_target(g, src),
         None => None,
     }
-    var p = lower_program(g, src, bodies[..], main, o.observe is Some(_), libc_abs)
+    var p = lower_program(g, src, bodies[..], main, [][..], o.observe is Some(_), libc_abs)
     const problems = validate(p)
     if !problems.is_empty() {
         for m in problems {
