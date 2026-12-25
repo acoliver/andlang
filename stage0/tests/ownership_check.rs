@@ -279,7 +279,8 @@ fn an_exit_in_another_file_is_matched() {
 }
 
 /// A local whose initializer returns early, after a value and after only a
-/// variant's tag; the exit of `while true`; and a guard that fails.
+/// variant's tag. Then two exits on which both sides agree: that of `while
+/// true`, and that of a guard that fails before it binds.
 const UNSETTLED: &str = r#"struct Pair { a: String, n: usize }
 enum Kind { Named(String), Empty }
 fn num(c: bool) -> usize? { if c { Some(1) } else { None } }
@@ -318,7 +319,7 @@ fn main() {
 "#;
 
 /// The graph holds a value where the core destroys none. In `partial` the
-/// core leaks it (#245). The other three hold nothing when the program
+/// core leaks it (#245). In `tagged` nothing is held when the program
 /// runs, so the graph's facts alone cannot say what to destroy.
 #[test]
 fn the_known_differences_in_what_is_destroyed() {
@@ -326,8 +327,6 @@ fn the_known_differences_in_what_is_destroyed() {
     assert_eq!(code, Some(1), "{text}");
     let want = "DROP\tgraph-only\tu0:occ_early:partial\td\t10\tthe jump at 7:31\n\
                 DROP\tgraph-only\tu0:occ_early:tagged\tk\t11\tthe jump at 11:33\n\
-                DROP\tgraph-only\tu0:occ_early:endless\ts\t1\tthe end of its scope\n\
-                DROP\tgraph-only\tu0:occ_early:guarded\ta\t1\tthe end of its scope\n\
-                DROPS\t2 same\t4 graph-only\t0 core-only\t0 skipped\n";
+                DROPS\t3 same\t2 graph-only\t0 core-only\t0 skipped\n";
     assert_eq!(text, want);
 }
