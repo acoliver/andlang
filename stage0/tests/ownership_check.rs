@@ -847,3 +847,77 @@ fn main() {
         "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
     );
 }
+
+#[test]
+fn a_discarded_closure_result_retires_before_both_borrowed_arguments() {
+    let source = r#"fn left() -> String { "left".to_string() }
+fn right() -> String { "right".to_string() }
+fn main() {
+    const f = (a: String, b: String) => "result".to_string()
+    f(left(), right());
+}
+"#;
+    let (code, text) = decide("oc-drops", "closure-result-order", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t3 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_borrowed_call_result_retires_before_its_own_operands() {
+    let source = r#"fn make() -> String { "part".to_string() }
+fn named(a: String, b: String) -> String { make() }
+fn main() {
+    const produce = (a: String, b: String) => make()
+    const size = (v: String) => v.len()
+    size(produce(make(), make()));
+    size(named(make(), make()));
+}
+"#;
+    let (code, text) = decide("oc-drops", "closure-nested-order", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t6 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn two_incoming_ownership_states_observe_the_same_closure_cleanup() {
+    let source = r#"struct Pair { v: String, w: String }
+fn pair() -> Pair { Pair { v: make(), w: make() } }
+fn make() -> String { "hi".to_string() }
+fn probe(take s: String, flag: bool) {
+    const f = (a: String, b: String) => make()
+    if flag { const z = take s; }
+    f(pair().v, make());
+}
+fn main() { probe(make(), true); }
+"#;
+    let (code, text) = decide("oc-drops", "closure-order-visits", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t3 same\t0 graph-only\t0 core-only\nDROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn two_borrowed_operands_retire_separately_on_success_and_question_mark() {
+    let source = r#"fn make() -> String { "hi".to_string() }
+fn probe(y: usize?) -> usize? {
+    const f = (a: String, b: String, n: usize) => a.len() + b.len() + n
+    const x = f(make(), make(), y?)
+    Some(x)
+}
+fn main() { const a = probe(None); }
+"#;
+    let (code, text) = decide("oc-drops", "closure-order-jump", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t4 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}

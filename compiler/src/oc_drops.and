@@ -27,7 +27,7 @@ import self.oc_core_drops.{core_states}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
 import self.oc_stmt.{call_site}
-import self.oc_temp_drops.{core_temps, graph_temps, tail_end}
+import self.oc_temp_drops.{core_temps, graph_temps, no_temps, tail_end}
 import self.og_evidence.{evidence_each}
 import self.og_facts.{clear_facts, clone_fact, clone_facts, clone_ty, get}
 import self.og_graph.{Descriptor, Node, Row, Sink, Tree}
@@ -76,6 +76,7 @@ struct Totals {
     temps_graph: usize
     temps_core: usize
     temp_gaps: usize
+    order_diffs: usize
 }
 
 /// Runs `andlang oc-drops FILE`. Each difference is a line `DROP`, which
@@ -102,7 +103,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0 }
+    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
@@ -111,7 +112,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
     }
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
-    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps == 0 { 0 } else { 1 }
+    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs == 0 { 0 } else { 1 }
 }
 
 /// Runs move checking on every body, whose marks the core is lowered
@@ -141,20 +142,23 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
     graph_states(c, rows, d, l, mut graph)?
     var core = no_states(l)
     var found = false
-    var gone = List[List[(u32, usize)]].new()
+    var dropped = no_temps()
     for f in p.fns {
         if f.source as usize == i && f.predicate is None {
             found = true
-            var mine = List[(u32, usize)].new()
+            var mine = List[List[(u32, usize)]].new()
             core_states(c.g, p, f, l, mut core, mut mine)?
-            gone.push(take mine)
+            core_temps(c, f, l, mine, mut dropped)
         }
     }
     if !found {
         return Err("no function in the core".to_string())
     }
     const made = graph_temps(c, i, d, rows, l)?
-    count_temps(c.names[k].as_str(), made, core_temps(c, p, i, l, gone), mut t)
+    const name = c.names[k].as_str()
+    count_temps(name, made.sites, dropped.sites, mut t)
+    compare_orders(name, "graph-only", made.orders, dropped.orders, mut t)
+    compare_orders(name, "core-only", dropped.orders, made.orders, mut t)
     for u in 0..l.tys.len() {
         if !l.owned[u] {
             continue
@@ -185,7 +189,16 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
     Ok(())
 }
 
-/// Counts the temporaries both sides destroy at a jump, and reports the
+fn compare_orders(name: str, side: str, orders: List[String], other: List[String], mut t: Totals) {
+    for order in orders {
+        if !lists(other, order.as_str()) {
+            t.order_diffs += 1
+            println("ORDER\t{side}\t{name}\t{order}")
+        }
+    }
+}
+
+/// Counts the temporaries both sides destroy at an exit, and reports the
 /// ones only one of them does.
 fn count_temps(name: str, graph: List[String], core: List[String], mut t: Totals) {
     for s in graph {

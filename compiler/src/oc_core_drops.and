@@ -197,7 +197,7 @@ pub fn jumps_out(f: CoreFn, blk: CoreBlock, l: Locals, home: u32, exit: usize) -
 }
 
 /// What each local holds where `f` destroys it, over every path of `f`.
-pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
+pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut visits: List[List[(u32, usize)]]) -> Result[(), String] {
     const home = p.anchors[f.anchor as usize].file
     const read = read_later(f)
     const kept = destroyed_slots(f, l)
@@ -212,7 +212,13 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
         var s = State { block: states[at].block, facts: clone_facts(states[at].facts), known: clone_known(states[at].known), temps: clone_temps(states[at].temps) }
         at += 1
         ref blk = f.blocks[s.block]
+        // Preserve the order within one visit. A later path through this
+        // block observes another cleanup, not more drops in this one.
+        var gone = List[(u32, usize)].new()
         const bools = run_block(g, p, f, blk, l, home, kept[..], vs, mut s, mut out, mut gone)?
+        if !gone.is_empty() {
+            visits.push(take gone)
+        }
         match blk.term {
             .Goto(b) => go(mut states, s, b as usize, read[b as usize][..]),
             .Branch(v, yes, no) => {
@@ -574,20 +580,11 @@ fn owed(p: CoreProgram, glue: u32, moved: List[List[u32]], at: List[u32]) -> boo
 /// in a temporary (oc_each.owned_elements).
 pub fn unnamed(l: Locals, slot: u32) -> bool { slot as usize >= l.tys.len() || l.iters[..].contains(slot) }
 
-pub fn has_gone(gone: List[(u32, usize)], slot: u32, exit: usize) -> bool {
-    for (s, e) in gone {
-        if s == slot && e == exit {
-            return true
-        }
-    }
-    false
-}
-
 /// Operation `j` of `blk`, which destroys part `path` of `slot`.
 fn run_drop(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
     if path.is_empty() && kept[slot as usize] {
         const (exit, local) = core_temp_exit(l, home, blk.sites[j])
-        if exit != 0 && (local || jumps_out(f, blk, l, home, exit)) && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) && !has_gone(gone, slot, exit) {
+        if exit != 0 && (local || jumps_out(f, blk, l, home, exit)) && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) {
             gone.push((slot, exit))
         }
         change_temp(kept, mut s, slot, [][..], false)?
