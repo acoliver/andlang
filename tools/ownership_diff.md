@@ -87,14 +87,24 @@ The comparison checks where the caller destroys it both when `?` returns
 early and when the call finishes. A nested call shares the enclosing
 statement's cleanup unless a block ends its operands first.
 
-Each difference is a `TEMP` line. A `TEMP gap` means the comparison
-could not identify the producer. Exit 1 means a difference or gap, 3 that
-the program was not accepted, and 0 that the compared sites agree.
+Each site difference is a `TEMP` line. A `TEMP gap` means the comparison
+could not identify the producer. At normal closure exits, `ORDER` reports
+a sequence of temporary destructions found on only one side. For example,
+if `f(left(), right());` leaves three owned strings, the unused result
+must go first, then `right()`, then `left()`. Repeated observations of the
+same sequence count once. Repeated sites within it stay distinct. An order
+difference fails the check even if the `TEMPS` site counts agree.
+
 A final `observe(take x)` without a semicolon can be a block tail.
 Its operands end before the block runs its defers. A result passed out
-of the block does not count as a temporary destroyed there. Other normal
-exits remain outside this comparison. The counts do not establish
-destruction order, multiplicity or agreement with the C backend's drop flags.
+of the block does not count as a temporary destroyed there.
+
+The order check compares distinct nonempty sequences at each normal
+closure exit. It does not count loop iterations or compare the order of
+jumps, named-call exits or source-local cleanup. Other normal exits and
+the C backend's drop flags remain outside the comparison. `oc-drops`
+returns 1 for a difference or gap, 3 if the program was not accepted,
+and 0 if the compared sites and sequences agree.
 
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.

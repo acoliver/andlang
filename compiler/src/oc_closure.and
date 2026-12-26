@@ -145,14 +145,15 @@ fn called(b: Body, c: u32) -> bool {
     false
 }
 
-/// A call of the closure `callee` names, its value put at `dest`.
+/// A call of the closure `callee` names, its value put at `dest`. Declare
+/// the result last so an unused result retires before its arguments.
 pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], e: Id[Expr], take dest: Dest) -> Result[(), String] {
     const k = closure_of(b, cx, callee)?
     if cx.closures[k].params.len() != args.len() {
         return Err("oc: a closure call with a different number of arguments".to_string())
     }
-    const result = temp_of(mut cx, shape(g, src, b.exprs.get(e).ty)?, b.exprs.get(e).ty)
     const values = arguments(g, src, b, mut cx, args)?
+    const result = temp_of(mut cx, shape(g, src, b.exprs.get(e).ty)?, b.exprs.get(e).ty)
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)

@@ -23,6 +23,7 @@ import self.oc_site.{site_of}
 import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
 import self.oc_static.{static_read}
 import self.oc_statval.{literal_choice}
+import self.oc_stmt.{completed}
 import self.oc_taken.{open_view}
 import self.oc_view.{lend, names, untrimmed}
 import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
@@ -973,7 +974,7 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             return Ok(t)
         }
     }
-    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    completed(g, src, b, mut cx, e, t)?
     Ok(t)
 }
 

@@ -3,9 +3,10 @@
 
 import self.ir.{Expr}
 import self.body.{Body}
-import self.oc_build.{Cx, synth, open_scope, close_scope}
+import self.globals.{Globals, Sources}
+import self.oc_build.{Cx, deliver, owner, synth, open_scope, close_scope}
 import self.oc_flow.{label}
-import self.oc_mir.{Op, Region}
+import self.oc_mir.{Dest, Op, Region}
 
 pub copy enum CallSite { Named, Closure }
 
@@ -40,6 +41,20 @@ pub fn block_view(cx: Cx) -> bool {
     }
     const (_, u) = cx.views[cx.views.len() - 1]
     cx.depths[u as usize] == cx.scopes.len()
+}
+
+/// The destination is reserved before its operands, but its value is
+/// made last. Declare it after them in the same region so the validator's
+/// retirement jobs destroy it first. The stores and loan edges stay put.
+pub fn completed(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], slot: usize) -> Result[(), String] {
+    const k = cx.depths[slot] - 1
+    const at = cx.scopes[k].2.len() - 1
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(slot)))?
+    if g.needs_drop(b.exprs.get(e).ty) && cx.scopes[k].2.len() > at + 1 {
+        const result = cx.scopes[k].2.remove(at)
+        cx.scopes[k].2.push(result)
+    }
+    Ok(())
 }
 
 /// A statement's temporaries end with it ([own.drop]), so it is a region
