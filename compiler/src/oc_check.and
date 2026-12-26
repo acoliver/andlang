@@ -10,6 +10,7 @@
 // `andlang oc-controls FILE` damages the evidence of an accepted program
 // in each way listed at `controls` and fails unless every one is blocked.
 
+import self.types.{Ty}
 import self.body.{Body}
 import self.check_main.{derived_at, elaborated, program_sources, warned_unported}
 import self.diag.{line_col}
@@ -17,7 +18,7 @@ import self.driver.{Options}
 import self.globals.{Globals, Sources, new_globals}
 import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
 import self.oc_mir.{Site}
-import self.oc_site.{site_at}
+import self.oc_site.{site_at, no_sites}
 import self.og_evidence.{Built, evidence_each, validate11}
 import self.og_facts.{clone_ty, fact_shape, mark, ready_treeb}
 import self.og_graph.{Evidence, Program, Request, Row, no_callbacks}
@@ -78,6 +79,9 @@ pub struct Candidate {
     pub names: List[String]
     premises: List[String]
     pub sites: List[(usize, Site?)]
+    pub temps: List[(usize, usize, Ty)]
+    pub made: List[(usize, usize, Site)]
+    pub tags: List[(usize, u32)]
 }
 
 /// The candidate for the program `o` names, or the exit status after
@@ -96,7 +100,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     }
     var dump = String.new()
     var premises = List[String].new()
-    var sites = List[(usize, Site?)].new()
+    var sites = no_sites()
     var made = oc_program(g, src, bodies, main, mut dump, mut premises, mut sites)
     match take made {
         Ok(lowered) => {
@@ -105,7 +109,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
             for i in order {
                 names.push(g.clause_owner(src, i))
             }
-            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: take sites }))
+            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: std.mem.replace(mut sites.placed, List.new()), temps: std.mem.replace(mut sites.temps, List.new()), made: std.mem.replace(mut sites.made, List.new()), tags: std.mem.replace(mut sites.tags, List.new()) }))
         },
         Err(why) => {
             println("GATE3\trefused\t{why}")

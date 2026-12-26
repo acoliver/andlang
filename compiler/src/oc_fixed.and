@@ -17,7 +17,7 @@ import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape,
 import self.og_facts.{clone_ty, clone_path, clone_access, path_overlap}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, held_of}
-import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole}
+import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole, temp_of}
 import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand, text_slot}
 import self.oc_leaf.{viewing}
 import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant, still_slot, check_depth}
@@ -216,7 +216,7 @@ fn fixed_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> usize? {
 pub fn fixed_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
     const sh = fixed_shape(g, src, b.exprs.get(e).ty)?
     reads(g, src, b, mut cx, e)?
-    const t = temp(mut cx, clone_ty(sh))
+    const t = temp_of(mut cx, clone_ty(sh), b.exprs.get(e).ty)
     add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
     // A shared parameter's temporary has the parameter's shape: its part
     // at a path views what the parameter's part there views.

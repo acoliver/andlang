@@ -14,7 +14,7 @@ import self.og_graph.{Access, Field, Tree}
 import self.og_types.{shape, field_path, index_path, variant_path, fixed_shape}
 import self.og_values.{default_value, put}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, temp, owner}
+import self.oc_build.{Cx, add, temp_of, owner}
 import self.oc_fixlocal.{fixed_at}
 import self.oc_match.{extend}
 import self.oc_statval.{static_value}
@@ -38,7 +38,7 @@ pub fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], 
     // ([expr.order]): the struct is built in a temporary and moved.
     if !(dest is .Init(_)) {
         var st = shape(g, src, x.ty)?
-        const t = temp(mut cx, take st)
+        const t = temp_of(mut cx, take st, x.ty)
         build_struct(g, src, b, mut cx, e, Dest.Init(owner(t)))?
         add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
         return Ok(())
@@ -118,7 +118,7 @@ fn staged(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: [Part], tagged: 
     }
     var k: usize = 0
     for s in take shapes {
-        const t = temp(mut cx, take s)
+        const t = temp_of(mut cx, take s, b.exprs.get(parts[k].value).ty)
         field_into(g, src, b, mut cx, parts[k].static_ref, parts[k].value, Dest.Init(owner(t)))?
         temps.push(t)
         k += 1

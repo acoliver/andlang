@@ -33,6 +33,7 @@ import self.og_graph.{Request}
 import self.og_evidence.{evidence_each, first_failure, validate11}
 import self.og_census.{frames}
 import self.og_rocq
+import self.oc_site.{no_sites}
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
 /// An unsupported declaration (E0200) among the modules stops it there.
@@ -469,7 +470,7 @@ pub fn og_command(o: Options) -> i32 {
     // `oc-mir` prints that MIR.
     var mir = String.new()
     var premises = List[String].new()
-    var sites = List[(usize, Site?)].new()
+    var sites = no_sites()
     var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises, mut sites) } else { lower_program(g, src, bodies, main, census) }
     if o.command == "oc-mir" {
         print(mir.as_str())
