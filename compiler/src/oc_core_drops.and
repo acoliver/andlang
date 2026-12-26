@@ -5,7 +5,7 @@ import self.core.{CoreBlock, CoreFn, CoreProgram, Input, Site, Step}
 import self.globals.{Globals}
 import self.ir_types.{decode_variant_field, variant_field}
 import self.oc_check.{BUDGET}
-import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same}
+import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same, statement_drop_local}
 import self.og_facts.{clone_facts, fact_shape, get, mark, put}
 import self.og_graph.{Field, Place as GPlace, Tree}
 import self.og_types.{project}
@@ -160,6 +160,14 @@ fn clone_temp(x: Temp) -> Temp {
 /// body's file.
 pub fn core_exit(l: Locals, home: u32, s: Site) -> usize {
     if s.file == home { exit_at(l, l.file, s.span, Leaving.Stay) } else { 0 }
+}
+
+/// Classifies a core temporary drop at a jump or normal local exit.
+pub fn core_temp_exit(l: Locals, home: u32, s: Site) -> (usize, bool) {
+    if s.end_local is Some(u) && statement_drop_local(l, u) {
+        return (l.jumps.len() + 1 + u as usize, true)
+    }
+    (core_exit(l, home, s), false)
 }
 
 /// Whether block `blk` ends in the jump `exit`, itself or through blocks
@@ -578,8 +586,8 @@ pub fn has_gone(gone: List[(u32, usize)], slot: u32, exit: usize) -> bool {
 /// Operation `j` of `blk`, which destroys part `path` of `slot`.
 fn run_drop(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
     if path.is_empty() && kept[slot as usize] {
-        const exit = core_exit(l, home, blk.sites[j])
-        if exit != 0 && jumps_out(f, blk, l, home, exit) && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) && !has_gone(gone, slot, exit) {
+        const (exit, local) = core_temp_exit(l, home, blk.sites[j])
+        if exit != 0 && (local || jumps_out(f, blk, l, home, exit)) && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) && !has_gone(gone, slot, exit) {
             gone.push((slot, exit))
         }
         change_temp(kept, mut s, slot, [][..], false)?

@@ -37,11 +37,12 @@ pub fn begin_stmt(mut cx: Cx) -> (usize, usize) {
     (after, cx.open.len())
 }
 
-pub fn end_stmt(mut cx: Cx, end: (usize, usize)) -> Result[(), String] {
+pub fn end_stmt(mut cx: Cx, end: (usize, usize), end_local: u32?) -> Result[(), String] {
     if cx.open.len() != end.1 {
         return Err("oc: a statement that leaves a loan open (not yet)".to_string())
     }
     close_scope(mut cx)
+    if end_local is Some(u) { synth(mut cx, Op.EndLocal(u)) }
     synth(mut cx, Op.Fall(end.0))
     synth(mut cx, Op.Label(end.0))
     Ok(())
