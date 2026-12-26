@@ -4,44 +4,43 @@
 // loan becomes an explicit hold of its mode and each pending move
 // happens. A two-phase receiver is reserved instead (`flush`).
 
-import self.ir.{Expr, ExprKind, Block, Stmt, CallArg, Place, Proj, FmtPart}
 import self.ast.{ParamMode}
 import self.body.{Body}
-import self.types.{Ty}
-import self.globals.{Globals, Sources, SigParam, fn_decl}
 import self.core_place.{place_in}
-import self.core_lower.{kind_name}
-import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_rows.{access_eqb}
-import self.og_types.{shape, access, signature, param_shape, ref_param, field_path, leaves, index_path, variant_path, project}
-import self.og_facts.{clone_access, clone_ty, clone_path, get_fields_ty}
-import self.og_values.{literal_bits, default_value, put}
-import self.og_lower.{same_descriptor}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held}
-import self.oc_flow.{is_control, control, contents}
-import self.oc_view.{Origin, is_name, names, param_origins, bind, touch, lend, granted, returned, untrimmed}
-import self.oc_live.{end_names}
-import self.oc_match.{shared_access, binds, extend}
-import self.oc_build.{Cx, add, temp, temp_at, owner, deliver, place_access, view_part}
-import self.oc_taken.{open_view}
-import self.oc_leaf.{leafy}
+import self.globals.{Globals, SigParam, Sources, fn_decl}
+import self.ir.{CallArg, Expr, Place}
 import self.oc_bind.{grant_hold, grant_shape}
-import self.oc_index.{is_indexed, indexed, literal_indices, element_lent}
-import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
+import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
 import self.oc_elem.{collapsed}
+import self.oc_fixed.{fixed_arg, fixed_lent, held_texts, held_variant}
+import self.oc_fixlocal.{fixed_element, fixed_input}
+import self.oc_index.{element_lent, indexed, is_indexed, literal_indices}
+import self.oc_leaf.{leafy}
+import self.oc_lent.{exposed, lent_copy, viewable}
+import self.oc_match.{extend, shared_access}
+import self.oc_mir.{Arg, Dest, Op, Rv, Site, Value}
+import self.oc_site.{site_of}
+import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
 import self.oc_static.{static_read}
+import self.oc_statval.{literal_choice}
+import self.oc_taken.{open_view}
+import self.oc_view.{lend, names, untrimmed}
+import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
+import self.og_graph.{Access, Field, Mode, Passing, Tree}
+import self.og_rows.{access_eqb}
 import self.og_scoped.{str_scoped}
-import self.oc_fixlocal.{fixed_input, fixed_element}
-import self.oc_fixed.{fixed_lent, fixed_arg, held_variant, held_texts}
-import self.oc_lent.{lent_copy, viewable, exposed}
+import self.og_types.{access, leaves, project, ref_param, shape, signature}
+import self.og_values.{literal_bits}
+import self.types.{Ty}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
 /// ownership effect), or a finished argument.
 pub enum Pend {
     Lend(Access, Mode),
-    /// A move of a place whose value has this shape.
-    Move(Access, Tree[()]),
+    /// A move of a place whose value has this shape and source type, and
+    /// the expression that names it.
+    Move(Access, Tree[()], Ty, Site),
     Static,
     Ready(Arg),
     /// A two-phase receiver, reserved by hold `h` until the call.
@@ -152,7 +151,7 @@ fn finish_args(mut cx: Cx, mut pend: List[Pend]) -> Result[List[Arg], String] {
         var item = pend.remove(0)
         match take item {
             .Lend(a, _) => out.push(Arg.Lend(a)),
-            .Move(a, _) => out.push(Arg.Give(Value.Move(a))),
+            .Move(a, _, _, _) => out.push(Arg.Give(Value.Move(a))),
             .Static => {},
             .Ready(arg) => out.push(take arg),
             .Reserved(a, h) => {
@@ -203,8 +202,9 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, deferred: bool, rea
     for k in 0..pend.len() {
         var item = std.mem.replace(mut pend[k], Pend.Static)
         const done = match take item {
-            .Move(a, sh) => {
-                const t = temp(mut cx, take sh)
+            .Move(a, sh, ty, from) => {
+                const t = temp_of(mut cx, take sh, ty)
+                cx.sites.made.push((cx.i, t, from))
                 add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Move(a))))?
                 Pend.Ready(Arg.Give(Value.Move(owner(t))))
             },
@@ -840,34 +840,6 @@ fn static_arg(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Res
     static_read(g, src, b, mut cx, e)
 }
 
-/// Whether `e` chooses among text literals: an `if` with an `else`, a
-/// `match` or a block, each result of which is a literal or such a choice
-/// and each block of which has no statements.
-fn literal_choice(b: Body, e: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .If(_, t, Some(els)) => literal_block(b, t) && literal_block(b, els),
-        .Match(_, arms, _) => {
-            for a in arms {
-                if !static_text(b, a.body) && !literal_choice(b, a.body) {
-                    return false
-                }
-            }
-            !arms.is_empty()
-        },
-        .Block(blk) => literal_block(b, blk),
-        _ => false,
-    }
-}
-
-fn literal_block(b: Body, blk: Id[Block]) -> bool {
-    ref bl = b.blocks.get(blk)
-    match bl.tail {
-        Some(y) => bl.stmts.is_empty() && (static_text(b, y) || literal_choice(b, y)),
-        None => false,
-    }
-}
-
 /// Integer leaves carry bits, not arithmetic semantics. Keep all 64
 /// bits even for unsigned literals outside the signed carrier's range.
 pub fn scalar_literal(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Value, String] {
@@ -896,7 +868,7 @@ pub fn given(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     }
     if x.kind is .Take(p) {
         const (acc, _) = place_access(g, src, b, cx, p)?
-        return moved_pend(acc, s)
+        return moved_pend(acc, s, x.ty, site_of(b, e))
     }
     if plain_place(g, src, b, e, false) {
         // The source requires the marker (E0507), which only elaboration
@@ -908,15 +880,15 @@ pub fn given(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
         }
         const p = place_in(b, e).unwrap()
         const (acc, _) = place_access(g, src, b, cx, p)?
-        return moved_pend(acc, s)
+        return moved_pend(acc, s, x.ty, site_of(b, e))
     }
     const t = evaluated(g, src, b, mut cx, e)?
     Ok(Pend.Ready(Arg.Give(Value.Move(owner(t)))))
 }
 
-pub fn moved_pend(a: Access, s: Tree[()]) -> Result[Pend, String] {
+pub fn moved_pend(a: Access, s: Tree[()], ty: Ty, from: Site) -> Result[Pend, String] {
     match a {
-        .Owner(_) => Ok(Pend.Move(clone_access(a), clone_ty(s))),
+        .Owner(_) => Ok(Pend.Move(clone_access(a), clone_ty(s), ty, from)),
         .Via(_, _) => Err("oc: a move out of a borrowed parameter".to_string()),
     }
 }
@@ -939,7 +911,8 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         return Err("oc: a view computed into a temporary (not yet)".to_string())
     }
     const s = shape(g, src, x.ty)?
-    const t = temp(mut cx, clone_ty(s))
+    const t = temp_of(mut cx, clone_ty(s), x.ty)
+    cx.sites.made.push((cx.i, t, site_of(b, e)))
     // A part of an element has no leaves of its own to copy from
     // (oc_elem): it is read as a value below.
     const direct = match place_in(b, e) {

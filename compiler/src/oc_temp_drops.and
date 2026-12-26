@@ -1,0 +1,364 @@
+// For `andlang oc-drops`: the temporaries the graph and the core destroy
+// where a jump leaves, each named by where it is made.
+
+import self.ast.{Span}
+import self.body.{Body}
+import self.core.{CoreFn, CoreProgram}
+import self.diag.{line_col}
+import self.globals.{Globals}
+import self.ir.{Block}
+import self.oc_check.{Candidate}
+import self.oc_core_drops.{Temp, core_exit, has_gone, input_value, jumps_out, overwrites, unnamed}
+import self.oc_drops.{Locals, exit_at, exit_name, holds, leaving, shown}
+import self.oc_moves.{node_moves}
+import self.oc_site.{site_at}
+import self.oc_tested.{Tested, is_tested, ruled_out, tagged_rows}
+import self.og_facts.{clear_facts, clone_facts, get}
+import self.og_graph.{Descriptor, Field, Node, Place as GPlace, Row, Sink, Tree}
+import self.og_types.{field_path, index_path, variant_path}
+import self.types.{Ty}
+
+/// Whether an expression of body `i` at `span` has type `ty`.
+fn typed_at(c: Candidate, i: usize, span: Span, ty: Ty) -> bool {
+    if c.bodies[i] is Some(b) {
+        for (_, x) in b.exprs {
+            if x.span.start == span.start && x.span.end == span.end && x.ty == ty {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The source type of temporary `slot` of function `i`. A function built
+/// more than once is emitted from the last time.
+fn temp_ty(c: Candidate, i: usize, slot: usize) -> Ty? {
+    var found: Ty? = None
+    for (f, s, ty) in c.temps {
+        if f == i && s == slot {
+            found = Some(ty)
+        }
+    }
+    found
+}
+
+pub fn joined(a: [Field], b: List[Field]) -> List[Field] {
+    var out = List[Field].new()
+    for x in a {
+        out.push(x)
+    }
+    for x in b {
+        out.push(x)
+    }
+    out
+}
+
+fn full(t: Tree[bool]) -> bool {
+    match t {
+        .Int(x) => x,
+        .Unit(_) => true,
+        .Record(l, r) => full(l.get()) && full(r.get()),
+    }
+}
+
+/// The payload parts enum `e` at part `at` of `slot` may hold.
+fn variant_parts_held(g: Globals, facts: List[Tree[bool]], slot: usize, at: [Field], e: u32, ts: List[Tested], mut parts: List[(List[Field], Ty)]) {
+    // Storing an enum marks the payload of every variant held. A
+    // part moved out of one shows that it is the active one.
+    var active: usize? = None
+    for v in 0..g.enums[e as usize].variants.len() {
+        for f in 0..g.enums[e as usize].variants[v].fields.len() {
+            var path = List[Field].new()
+            variant_path(g, e, v as! u32, f as! u32, mut path)
+            const q = GPlace { slot, path: joined(at, path) }
+            if active is None && get(facts, q) is Some(part) && !full(part) {
+                active = Some(v)
+            }
+        }
+    }
+    for v in 0..g.enums[e as usize].variants.len() {
+        if ruled_out(ts, slot, at, v as! u32) || (!is_tested(ts, slot, at) && active is Some(a) && a != v) {
+            continue
+        }
+        for f in 0..g.enums[e as usize].variants[v].fields.len() {
+            var path = List[Field].new()
+            variant_path(g, e, v as! u32, f as! u32, mut path)
+            parts.push((take path, g.enums[e as usize].variants[v].fields[f].ty))
+        }
+    }
+}
+
+/// Whether the part of `slot` at `at`, of type `ty`, holds anything that
+/// needs destroying.
+pub fn owes(g: Globals, facts: List[Tree[bool]], slot: usize, at: [Field], ty: Ty, ts: List[Tested]) -> bool {
+    if !g.needs_drop(ty) {
+        return false
+    }
+    const own = match ty {
+        .Struct(s) => g.structs[s as usize].drop_fn is Some(_),
+        .Enum(e) => g.enums[e as usize].drop_fn is Some(_),
+        _ => false,
+    }
+    var parts = List[(List[Field], Ty)].new()
+    match ty {
+        _ if own => {
+            const q = GPlace { slot, path: joined(at, List.new()) }
+            return match get(facts, q) {
+                Some(t) => holds(t),
+                None => false,
+            }
+        },
+        .Struct(s) if g.list_elem(ty) is None => {
+            for f in 0..g.structs[s as usize].fields.len() {
+                var path = List[Field].new()
+                field_path(g, s, f as! u32, mut path)
+                parts.push((take path, g.structs[s as usize].fields[f].ty))
+            }
+        },
+        .Tuple(id) => {
+            const n = g.tables.tuples[id as usize].len()
+            for k in 0..n {
+                var path = List[Field].new()
+                index_path(k, n, mut path)
+                parts.push((take path, g.tables.tuples[id as usize][k]))
+            }
+        },
+        .Enum(e) => variant_parts_held(g, facts, slot, at, e, ts, mut parts),
+        _ => {
+            const q = GPlace { slot, path: joined(at, List.new()) }
+            return match get(facts, q) {
+                Some(t) => holds(t),
+                None => false,
+            }
+        },
+    }
+    for k in 0..parts.len() {
+        const whole = joined(at, parts[k].0)
+        if owes(g, facts, slot, whole[..], parts[k].1, ts) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn tail_end(b: Body, k: Id[Block], mut out: List[Span]) {
+    if b.blocks.get(k).tail is Some(e) {
+        out.push(b.exprs.get(e).span)
+    }
+}
+
+/// Whether a temporary made at `s` ends before jump `exit` leaves: it is
+/// made for an arm's value or a block's final expression inside the jump.
+/// The graph gives such a value to the jump directly, and the core ends
+/// the temporary first.
+fn ends_before(l: Locals, exit: usize, s: Span) -> bool {
+    const j = l.jumps[exit - 1]
+    for e in l.ends {
+        const inside = j.start <= e.start && e.end <= j.end && !(j.start == e.start && j.end == e.end)
+        if inside && e.start <= s.start && s.end <= e.end {
+            return true
+        }
+    }
+    false
+}
+
+fn temp_line(c: Candidate, l: Locals, exit: usize, span: Span) -> String {
+    const text = c.src.texts[l.file as usize].as_str()
+    const (a, b) = line_col(text, span.start)
+    const (x, y) = line_col(text, span.end)
+    "{exit_name(c, l, exit)}\t{a}:{b}-{x}:{y}"
+}
+
+fn say(mut said: List[String], take line: String) {
+    for s in said {
+        if s.as_str() == line.as_str() {
+            return
+        }
+    }
+    said.push(take line)
+}
+
+/// The slot a sink stores to.
+fn stored_slot(s: Sink) -> usize? {
+    match s {
+        .Store(.Owner(q), _) => Some(q.slot),
+        .Carry(_, _, inner) => stored_slot(inner.get()),
+        .BindScoped(inner) => stored_slot(inner.get()),
+        _ => None,
+    }
+}
+
+pub fn node_slot(n: Node) -> usize? {
+    match n {
+        .Eval(_, s) | .ReadMut(_, s) | .ReadNamed(_, s) | .ApplyCallback(_, s) => stored_slot(s),
+        .PassCallback(_, _, _, _, _, s) => stored_slot(s),
+        _ => None,
+    }
+}
+
+/// Whether the fall at `pc` is a step of the jump `exit`: falls alone lead
+/// from it to the node that makes the jump. The path on which a `?` does
+/// not return also ends its region at the span of the `?`.
+fn falls_out(c: Candidate, l: Locals, pc: usize, exit: usize) -> bool {
+    ref code = c.lowered.program.code
+    var at = pc
+    for _ in 0..code.len() {
+        if code[at] is .FallTo(to) {
+            at = to
+            continue
+        }
+        const how = leaving(code[at])
+        if !(how is .All || how is .Loop) {
+            return false
+        }
+        return match site_at(c.sites[..], at) {
+            Some(s) => exit_at(l, s.file, s.span, how) == exit,
+            None => false,
+        }
+    }
+    false
+}
+
+/// Reports the temporary in `slot`, destroyed by jump `exit`, where it is made.
+fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, mut said: List[String]) {
+    ref code = c.lowered.program.code
+    var shown = false
+    for w in rows {
+        if node_slot(code[w.pc]) is Some(to) && to == slot {
+            if site_at(c.sites[..], w.pc) is Some(s) && s.file == l.file && typed_at(c, i, s.span, ty) {
+                if !ends_before(l, exit, s.span) {
+                    say(mut said, temp_line(c, l, exit, s.span))
+                }
+                shown = true
+            }
+        }
+    }
+    for (f, to, s) in c.made {
+        if !shown && f == i && to == slot && s.file == l.file {
+            if !ends_before(l, exit, s.span) {
+                say(mut said, temp_line(c, l, exit, s.span))
+            }
+            shown = true
+        }
+    }
+    if !shown {
+        say(mut said, "{exit_name(c, l, exit)}\tno source")
+    }
+}
+
+pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals) -> Result[List[String], String] {
+    ref code = c.lowered.program.code
+    var said = List[String].new()
+    for x in tagged_rows(c, i, d, rows)? {
+        ref r = rows[x.row]
+        const how = leaving(code[r.pc])
+        if how is .Stay {
+            continue
+        }
+        const exit = match site_at(c.sites[..], r.pc) {
+            Some(s) => exit_at(l, s.file, s.span, how),
+            None => 0,
+        }
+        if exit == 0 || (how is .One && !falls_out(c, l, r.pc, exit)) {
+            continue
+        }
+        var facts = clone_facts(r.facts)
+        for q in node_moves(code[r.pc]) {
+            facts = match clear_facts(facts, q) {
+                Some(next) => next,
+                None => return Err("a move of no part of a slot".to_string()),
+            }
+        }
+        for level in r.levels {
+            for j in level.1 {
+                if j is .RetireLocal(slot) && slot >= l.tys.len() && holds(facts[slot]) {
+                    const ty = match temp_ty(c, i, slot) {
+                        Some(ty) => ty,
+                        None => {
+                            // A flag, a count or a loop's unit owns nothing.
+                            ref sh = d.locals[slot - d.params.len()]
+                            if sh is .Int(_) || sh is .Unit(_) {
+                                continue
+                            }
+                            return Err("a temporary whose source type is not recorded".to_string())
+                        },
+                    }
+                    if !owes(c.g, facts, slot, [][..], ty, x.tests) {
+                        continue
+                    }
+                    graph_temp(c, i, rows, l, slot, ty, exit, mut said)
+                }
+            }
+            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+                break
+            }
+        }
+    }
+    Ok(said)
+}
+
+/// The span of the operation that computed value `v`, through the slots
+/// that only carry it between blocks.
+fn made_at(f: CoreFn, v: u32) -> Span? {
+    for blk in f.blocks {
+        for j in 0..blk.ops.len() {
+            const def = match blk.ops[j] {
+                .Const(x, _) | .Load(x, _) | .Move(x, _) | .Get(x, _, _) | .AddrOf(x, _, _) => Some(x),
+                .Compute(x, _, _) | .Call(x, _, _) | .CallValue(x, _, _) => x,
+                _ => None,
+            }
+            if def is Some(x) && x == v {
+                if blk.ops[j] is .Load(_, slot) && blk.sites[j].rule is .Temp {
+                    if put_in(f, slot) is Some(from) {
+                        return made_at(f, from)
+                    }
+                }
+                return Some(blk.sites[j].span)
+            }
+        }
+    }
+    None
+}
+
+/// The value a temporary's slot is first given.
+fn put_in(f: CoreFn, slot: u32) -> u32? {
+    for blk in f.blocks {
+        for j in 0..blk.ops.len() {
+            if blk.ops[j] is .Store(to, x) && to == slot && blk.sites[j].rule is .Temp {
+                return Some(input_value(x))
+            }
+        }
+    }
+    None
+}
+
+pub fn core_temps(c: Candidate, p: CoreProgram, i: usize, l: Locals, gone: List[List[(u32, usize)]]) -> List[String] {
+    var said = List[String].new()
+    var nth: usize = 0
+    for f in p.fns {
+        if f.source as usize != i || f.predicate is Some(_) {
+            continue
+        }
+        const home = p.anchors[f.anchor as usize].file
+        nth += 1
+        for blk in f.blocks {
+            for j in 0..blk.ops.len() {
+                if blk.ops[j] is .Drop(slot, path, _) && path.is_empty() && unnamed(l, slot) && !overwrites(blk, j, slot) {
+                    const exit = core_exit(l, home, blk.sites[j])
+                    if exit == 0 || !jumps_out(f, blk, l, home, exit) || !has_gone(gone[nth - 1], slot, exit) {
+                        continue
+                    }
+                    const at = if (slot as usize) < l.tys.len() { Some(l.decls[slot as usize]) } else { match put_in(f, slot) {
+                        Some(v) => made_at(f, v),
+                        None => None,
+                    } }
+                    match at {
+                        Some(s) => say(mut said, temp_line(c, l, exit, s)),
+                        None => say(mut said, "{exit_name(c, l, exit)}\tno source"),
+                    }
+                }
+            }
+        }
+    }
+    said
+}

@@ -16,7 +16,7 @@ import self.og_graph.{Tree, Passing, Descriptor, Returns}
 import self.og_facts.{clone_ty}
 import self.og_types.{scoped_kind, scoped_shape, shape}
 import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
-import self.oc_build.{Cx, add, temp, owner, stand, release_to}
+import self.oc_build.{Cx, add, temp_of, owner, stand, release_to}
 import self.oc_call.{view_call}
 import self.oc_bind.{scoped_scrutinee, scoped_call, lends_temporary}
 
@@ -128,7 +128,7 @@ pub fn taken_copy(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     var ps = List[(Passing, Tree[()])].new()
     ps.push((Passing.ByBorrow, origin))
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(clone_ty(sh)), locals: List.new() })
-    const t = temp(mut cx, take sh)
+    const t = temp_of(mut cx, take sh, ty)
     var args = List[Arg].new()
     args.push(Arg.Held(h))
     add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Call(Callee.Stand(k), args)))?
@@ -141,7 +141,7 @@ pub fn taken_copy(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
 fn open_taken(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[(usize, Tree[()]), String] {
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
     lends_temporary(cx, ns[..], rv)?
-    const slot = temp(mut cx, scoped_shape(g, src, b.exprs.get(s).ty)?)
+    const slot = temp_of(mut cx, scoped_shape(g, src, b.exprs.get(s).ty)?, b.exprs.get(s).ty)
     const h = cx.holds
     cx.holds += 1
     const _ = opened(mut cx, h, Dest.Bind(h, slot), take rv)?

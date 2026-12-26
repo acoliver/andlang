@@ -16,7 +16,7 @@ import self.og_types.{shape, project}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_texts.{text_place, store_text}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
-import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add, release_to}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, stand, place_access, read_whole, add, release_to}
 import self.oc_args.{hold, evaluated}
 import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
@@ -248,7 +248,7 @@ pub fn element_assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e
         return store_text(g, src, b, mut cx, k, x, e)
     }
     const s = shape(g, src, b.exprs.get(e).ty)?
-    const v = temp(mut cx, clone_ty(s))
+    const v = temp_of(mut cx, clone_ty(s), b.exprs.get(e).ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
     const (a, _) = indexed(g, src, b, mut cx, p, false)?
     read_whole(mut cx, clone_access(a))?
@@ -263,7 +263,7 @@ pub fn into_place(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], ta
         return deliver(g, src, b, mut cx, e, Dest.To(a))
     }
     const s = shape(g, src, b.exprs.get(e).ty)?
-    const v = temp(mut cx, clone_ty(s))
+    const v = temp_of(mut cx, clone_ty(s), b.exprs.get(e).ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
     store_leaf(mut cx, take a, v, take s)
 }

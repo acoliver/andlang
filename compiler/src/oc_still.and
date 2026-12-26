@@ -26,7 +26,7 @@ import self.og_facts.{clone_ty}
 import self.og_adapt.{matched}
 import self.og_trust.{outside}
 import self.oc_mir.{Arg, Callee, Rv, Dest, Op, held_of}
-import self.oc_build.{Cx, add, temp, owner, stand, release_to, deliver, place_access, copied}
+import self.oc_build.{Cx, add, temp_of, owner, stand, release_to, deliver, place_access, copied}
 import self.oc_args.{arguments, Consumer}
 import self.oc_view.{names, Origin}
 import self.oc_elem.{leaves}
@@ -54,7 +54,7 @@ pub fn still_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
             if !all_still(g, src, b, cx, callee, args[..], referent) {
                 return Ok(None)
             }
-            const slot = build(g, src, b, mut cx, callee, args, referent)?
+            const slot = build(g, src, b, mut cx, callee, args, referent, x.ty)?
             Ok(Some(slot))
         },
         .If(_, t, Some(f)) => still_if(g, src, b, mut cx, e, t, f, referent),
@@ -145,8 +145,8 @@ fn still_place(g: Globals, b: Body, cx: Cx, p: Place) -> bool {
 
 /// The call of `callee`, with a stand-in that returns the value its
 /// `ref` views, into a fresh slot nothing may move from.
-fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg], referent: Ty) -> Result[usize, String] {
-    const slot = still_slot_for(g, src, mut cx, referent)?
+fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, args: List[CallArg], referent: Ty, view: Ty) -> Result[usize, String] {
+    const slot = still_slot_for(g, src, mut cx, referent, view)?
     build_into(g, src, b, mut cx, callee, args, referent, slot)?
     Ok(slot)
 }
@@ -222,9 +222,10 @@ fn still_access(g: Globals, cx: Cx, acc: Access) -> bool {
 
 /// A fresh still slot for a value of type `referent`: no move out of it
 /// is allowed (`add`), and a `ref` delivered to it is built as still
-/// (`still_into`).
-fn still_slot_for(g: Globals, src: Sources, mut cx: Cx, referent: Ty) -> Result[usize, String] {
-    const slot = temp(mut cx, shape(g, src, referent)?)
+/// (`still_into`). The source holds only `view`, a `ref`, there, so the
+/// slot owns nothing that is destroyed.
+fn still_slot_for(g: Globals, src: Sources, mut cx: Cx, referent: Ty, view: Ty) -> Result[usize, String] {
+    const slot = temp_of(mut cx, shape(g, src, referent)?, view)
     while cx.frozen.len() <= slot {
         cx.frozen.push(false)
     }
@@ -240,7 +241,7 @@ fn still_if(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Id[Bl
     if !still_branch(g, src, b, cx, t, referent) || !still_branch(g, src, b, cx, f, referent) {
         return Ok(None)
     }
-    const slot = still_slot_for(g, src, mut cx, referent)?
+    const slot = still_slot_for(g, src, mut cx, referent, b.exprs.get(e).ty)?
     deliver(g, src, b, mut cx, e, Dest.Init(owner(slot)))?
     Ok(Some(slot))
 }

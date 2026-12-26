@@ -32,9 +32,9 @@ import self.oc_statval.{value_temp, static_value}
 import self.oc_named.{split_result, named_hold, named_scrutinee}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
-import self.oc_cond.{either, chained, keeps, let_else, commit_else}
+import self.oc_cond.{either, chained, keeps, let_else, commit_else, fresh, own_region}
 import self.oc_format.{literal_arms, pure_guards, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
@@ -105,7 +105,7 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
     } else if copied_out(g, src, b, cx, s, moves, arms[..]) {
         // A copy read once through a view: no arm can change it between
         // the tests (no guards), so the view may end before the arms.
-        const t = temp(mut cx, shape(g, src, b.exprs.get(s).ty)?)
+        const t = temp_of(mut cx, shape(g, src, b.exprs.get(s).ty)?, b.exprs.get(s).ty)
         deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
         var rest = List[Id[Expr]].new()
         for arm in arms {
@@ -286,6 +286,12 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
         .Is(s, pat, moves) => {
             ref sx = b.exprs.get(s)
             const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
+            if fresh(g, src, b, cx, s, pat) {
+                const after = label(mut cx)
+                own_region(g, src, b, mut cx, s, real_move, pat, after, None)?
+                synth(mut cx, Op.Label(after))
+                return Ok(())
+            }
             const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
             arm_commit(g, src, b, mut cx, base, how, pat)
         },
@@ -871,8 +877,10 @@ fn owned_part(b: Body, mut cx: Cx, u: usize, take part: Access, how: Source) -> 
         // Storage of the arm replaces any tentative alias. A view of
         // the binding may not outlive this storage (oc_view).
         cx.aliases[u] = None
-        cx.depths[u] = cx.scopes.len()
-        declare(mut cx, u)?
+        if !cx.hoisted {
+            cx.depths[u] = cx.scopes.len()
+            declare(mut cx, u)?
+        }
         return add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(part))))
     }
     alias(mut cx, u, take part, how)

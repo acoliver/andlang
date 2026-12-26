@@ -1,0 +1,702 @@
+// For `andlang oc-drops`: what the executable core holds in each slot on
+// every path through a function, and what it destroys where a scope is left.
+
+import self.core.{CoreBlock, CoreFn, CoreProgram, Input, Site, Step}
+import self.globals.{Globals}
+import self.ir_types.{decode_variant_field, variant_field}
+import self.oc_check.{BUDGET}
+import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same}
+import self.og_facts.{clone_facts, fact_shape, get, mark, put}
+import self.og_graph.{Field, Place as GPlace, Tree}
+import self.og_types.{project}
+
+/// The core on entry to a block: what each source local holds, and the
+/// `bool` slots past them whose value is known, so that a test of a
+/// pattern and the branch on its result agree.
+struct State {
+    block: usize
+    facts: List[Tree[bool]]
+    known: List[bool?]
+    temps: List[Temp]
+}
+
+/// A temporary's slot that holds a value, and the parts moved out of it.
+pub struct Temp {
+    pub slot: u32
+    pub moved: List[List[u32]]
+    /// The value put in it (`origin_of`), and what the tests of that value
+    /// on this path say: the variant it is of, or some it is not of.
+    pub from: u32?
+    pub only: u32?
+    pub not: List[u32]
+}
+
+/// For each value of a function, the value it is a copy of, through a
+/// slot stored once, and the variant test it is the result of.
+struct Values {
+    copies: List[(u32, u32)]
+    tests: List[(u32, u32, u32)]
+    /// Values built of no parts.
+    empty: List[u32]
+}
+
+fn values_of(f: CoreFn) -> Values {
+    var out = Values { copies: List.new(), tests: List.new(), empty: List.new() }
+    for blk in f.blocks {
+        for op in blk.ops {
+            if op is .Load(v, slot) && stored_once(f, slot) is Some(from) {
+                out.copies.push((v, from))
+            }
+            if op is .Compute(Some(c), .IsVariant(k), xs) {
+                out.tests.push((c, input_value(xs[0]), k))
+            }
+            if op is .Compute(Some(v), .Build, xs) && xs.is_empty() {
+                out.empty.push(v)
+            }
+        }
+    }
+    out
+}
+
+/// The value the only store of `slot` puts in it, where that is in the
+/// block that defines the value and no load of the slot is: a load then
+/// always finds the value last defined.
+fn stored_once(f: CoreFn, slot: u32) -> u32? {
+    var found: (usize, u32)? = None
+    for b in 0..f.blocks.len() {
+        for op in f.blocks[b].ops {
+            const x = match op {
+                .Store(to, x) if to == slot => Some(input_value(x)),
+                .Set(to, _, _) | .AddrOf(_, to, _) | .Move(_, to) | .Drop(to, _, _) if to == slot => return None,
+                _ => None,
+            }
+            if x is Some(v) {
+                if found is Some(_) {
+                    return None
+                }
+                found = Some((b, v))
+            }
+        }
+    }
+    const (home, v) = found?
+    var defined = false
+    for op in f.blocks[home].ops {
+        if op is .Load(_, from) && from == slot {
+            return None
+        }
+        const d = match op {
+            .Const(x, _) | .Load(x, _) | .Move(x, _) | .Get(x, _, _) | .AddrOf(x, _, _) => Some(x),
+            .Compute(x, _, _) | .Call(x, _, _) | .CallValue(x, _, _) => x,
+            _ => None,
+        }
+        if d is Some(x) && x == v {
+            defined = true
+        }
+    }
+    if defined { Some(v) } else { None }
+}
+
+fn origin_of(vs: Values, v: u32) -> u32 {
+    var at = v
+    for _ in 0..vs.copies.len() {
+        var next = at
+        for (x, from) in vs.copies {
+            if x == at {
+                next = from
+            }
+        }
+        if next == at {
+            return at
+        }
+        at = next
+    }
+    at
+}
+
+/// Notes in `s` that the branch on `v` went the way `holds` says. False
+/// if an earlier test on this path rules that out.
+fn learn(vs: Values, mut s: State, v: u32, holds: bool) -> bool {
+    for (c, x, k) in vs.tests {
+        if c != v {
+            continue
+        }
+        const from = origin_of(vs, x)
+        for j in 0..s.temps.len() {
+            if !(s.temps[j].from is Some(y) && y == from) {
+                continue
+            }
+            if s.temps[j].only is Some(a) {
+                if (a == k) != holds {
+                    return false
+                }
+            } else if holds {
+                if s.temps[j].not[..].contains(k) {
+                    return false
+                }
+                s.temps[j].only = Some(k)
+                s.temps[j].not = List.new()
+            } else if !s.temps[j].not[..].contains(k) {
+                s.temps[j].not.push(k)
+            }
+        }
+    }
+    true
+}
+
+fn clone_state(s: State) -> State {
+    State { block: s.block, facts: clone_facts(s.facts), known: clone_known(s.known), temps: clone_temps(s.temps) }
+}
+
+fn clone_temp(x: Temp) -> Temp {
+    var moved = List[List[u32]].new()
+    for m in x.moved {
+        moved.push(clone_path(m))
+    }
+    Temp { slot: x.slot, moved, from: x.from, only: x.only, not: clone_path(x.not) }
+}
+
+/// The jump a core operation at `s` is part of, as `Held.exit`. The core
+/// numbers files in the order it lowers them; `home` is its number for the
+/// body's file.
+pub fn core_exit(l: Locals, home: u32, s: Site) -> usize {
+    if s.file == home { exit_at(l, l.file, s.span, Leaving.Stay) } else { 0 }
+}
+
+/// Whether block `blk` ends in the jump `exit`, itself or through blocks
+/// that only go on to the next. A block whose tail is a `?` destroys its
+/// temporaries at the span of the `?` too, where it does not return.
+pub fn jumps_out(f: CoreFn, blk: CoreBlock, l: Locals, home: u32, exit: usize) -> bool {
+    const end = blk.sites[blk.ops.len()]
+    if end.rule is .Jump {
+        return core_exit(l, home, end) == exit
+    }
+    var term = match blk.term {
+        .Goto(b) => b as usize,
+        _ => return false,
+    }
+    for _ in 0..f.blocks.len() {
+        ref next = f.blocks[term]
+        const site = next.sites[next.ops.len()]
+        if site.rule is .Jump {
+            return core_exit(l, home, site) == exit
+        }
+        term = match next.term {
+            .Goto(b) => b as usize,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// What each local holds where `f` destroys it, over every path of `f`.
+pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
+    const home = p.anchors[f.anchor as usize].file
+    const read = read_later(f)
+    const kept = destroyed_slots(f, l)
+    const vs = values_of(f)
+    var states = List[State].new()
+    states.push(entry_state(f, l))
+    var at: usize = 0
+    while at < states.len() {
+        if states.len() > BUDGET {
+            return Err("more than {BUDGET} states in the core")
+        }
+        var s = State { block: states[at].block, facts: clone_facts(states[at].facts), known: clone_known(states[at].known), temps: clone_temps(states[at].temps) }
+        at += 1
+        ref blk = f.blocks[s.block]
+        const bools = run_block(g, p, f, blk, l, home, kept[..], vs, mut s, mut out, mut gone)?
+        match blk.term {
+            .Goto(b) => go(mut states, s, b as usize, read[b as usize][..]),
+            .Branch(v, yes, no) => {
+                const test = if literal(blk, v) { None } else { known_value(bools[..], v) }
+                var held = clone_state(s)
+                if !(test is Some(false)) && learn(vs, mut held, v, true) {
+                    go(mut states, held, yes as usize, read[yes as usize][..])
+                }
+                var failed = clone_state(s)
+                if !(test is Some(true)) && learn(vs, mut failed, v, false) {
+                    go(mut states, failed, no as usize, read[no as usize][..])
+                }
+            },
+            .Refuse(why) => return Err("not in the core: {why}"),
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
+/// Whether `v` is a constant of `blk`. A branch on one is a condition the
+/// source writes as a literal (`while true`): both the source's flow and
+/// the core keep its other exit, and destroy what is held there.
+fn literal(blk: CoreBlock, v: u32) -> bool {
+    for x in blk.ops {
+        if x is .Const(w, _) && w == v {
+            return true
+        }
+    }
+    false
+}
+
+fn entry_state(f: CoreFn, l: Locals) -> State {
+    var facts = List[Tree[bool]].new()
+    for u in 0..l.tys.len() {
+        var held = false
+        for q in f.params {
+            if q as usize == u && l.owned[u] {
+                held = true
+            }
+        }
+        facts.push(mark(held, l.shapes[u]))
+    }
+    var known = List[bool?].new()
+    for _ in 0..f.slots {
+        known.push(None)
+    }
+    State { block: f.entry as usize, facts, known, temps: List.new() }
+}
+
+/// Continues at block `b` from `s`, unless that was already seen. Only the
+/// values of the slots `read` from there on are kept: any other would tell
+/// apart paths that go on alike.
+fn go(mut states: List[State], s: State, b: usize, read: [bool]) {
+    var next = State { block: b, facts: clone_facts(s.facts), known: clone_known(s.known), temps: clone_temps(s.temps) }
+    for k in 0..read.len() {
+        if !read[k] {
+            next.known[k] = None
+        }
+    }
+    for x in states {
+        if x.block == b && same_state(x, next) {
+            return
+        }
+    }
+    states.push(take next)
+}
+
+/// For each block of `f`, the slots some path from its start loads before
+/// it stores to them.
+fn read_later(f: CoreFn) -> List[List[bool]] {
+    var out = List[List[bool]].new()
+    for _ in 0..f.blocks.len() {
+        var none = List[bool].new()
+        for _ in 0..f.slots {
+            none.push(false)
+        }
+        out.push(take none)
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for k in 0..f.blocks.len() {
+            const b = f.blocks.len() - 1 - k
+            const now = read_from(f.blocks[b], out)
+            for s in 0..now.len() {
+                if now[s] && !out[b][s] {
+                    out[b][s] = true
+                    changed = true
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `read_later` of `blk`, from that of the blocks after it.
+fn read_from(blk: CoreBlock, later: List[List[bool]]) -> List[bool] {
+    var now = List[bool].new()
+    for s in 0..later[0].len() {
+        now.push(match blk.term {
+            .Goto(b) => later[b as usize][s],
+            .Branch(_, yes, no) => later[yes as usize][s] || later[no as usize][s],
+            _ => false,
+        })
+    }
+    for j in 0..blk.ops.len() {
+        match blk.ops[blk.ops.len() - 1 - j] {
+            .Store(slot, _) => { now[slot as usize] = false },
+            .Load(_, slot) => { now[slot as usize] = true },
+            _ => {},
+        }
+    }
+    now
+}
+
+fn clone_known(xs: List[bool?]) -> List[bool?] {
+    var out = List[bool?].new()
+    for x in xs {
+        out.push(x)
+    }
+    out
+}
+
+fn same_state(a: State, b: State) -> bool {
+    for u in 0..a.facts.len() {
+        if !same(a.facts[u], b.facts[u]) {
+            return false
+        }
+    }
+    for k in 0..a.known.len() {
+        const equal = match a.known[k] {
+            Some(x) => b.known[k] is Some(y) && x == y,
+            None => b.known[k] is None,
+        }
+        if !equal {
+            return false
+        }
+    }
+    same_temps(a.temps, b.temps)
+}
+
+fn clone_path(a: List[u32]) -> List[u32] {
+    var out = List[u32].new()
+    for x in a {
+        out.push(x)
+    }
+    out
+}
+
+fn clone_temps(xs: List[Temp]) -> List[Temp] {
+    var out = List[Temp].new()
+    for x in xs {
+        out.push(clone_temp(x))
+    }
+    out
+}
+
+/// Whether `a` starts with `b`.
+fn starts(a: List[u32], b: List[u32]) -> bool {
+    if a.len() < b.len() {
+        return false
+    }
+    for k in 0..b.len() {
+        if a[k] != b[k] {
+            return false
+        }
+    }
+    true
+}
+
+fn is_moved(moved: List[List[u32]], at: List[u32]) -> bool {
+    for m in moved {
+        if m.len() == at.len() && starts(m, at) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether two states hold the same temporaries, in any order.
+fn same_test(x: Temp, y: Temp) -> bool {
+    if x.from != y.from || x.only != y.only || x.not.len() != y.not.len() {
+        return false
+    }
+    for k in x.not {
+        if !y.not[..].contains(k) {
+            return false
+        }
+    }
+    true
+}
+
+fn same_temps(a: List[Temp], b: List[Temp]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for x in a {
+        var found = false
+        for y in b {
+            if x.slot == y.slot && x.moved.len() == y.moved.len() {
+                found = same_test(x, y)
+                for m in x.moved {
+                    if !is_moved(y.moved, m) {
+                        found = false
+                    }
+                }
+            }
+        }
+        if !found {
+            return false
+        }
+    }
+    true
+}
+
+/// The slots past the source locals that `f` destroys whole: those of
+/// temporaries. Others only carry a value between blocks.
+fn destroyed_slots(f: CoreFn, l: Locals) -> List[bool] {
+    var out = List[bool].new()
+    for _ in 0..f.slots {
+        out.push(false)
+    }
+    for blk in f.blocks {
+        for op in blk.ops {
+            if op is .Drop(slot, path, _) && path.is_empty() && unnamed(l, slot) {
+                out[slot as usize] = true
+            }
+        }
+    }
+    out
+}
+
+/// The part of temporary `slot` at `steps` now holds a value, or not.
+fn change_temp(kept: [bool], mut s: State, slot: u32, steps: [Step], held: bool) -> Result[(), String] {
+    if !kept[slot as usize] {
+        return Ok(())
+    }
+    var at = List[u32].new()
+    for x in steps {
+        match x {
+            .Field(f) => at.push(f),
+            _ if held => return Ok(()),
+            _ => return Err("a move out of an element or box of a temporary".to_string()),
+        }
+    }
+    var next = List[Temp].new()
+    for x in s.temps {
+        if x.slot != slot {
+            next.push(clone_temp(x))
+        } else if !at.is_empty() {
+            var moved = List[List[u32]].new()
+            for m in x.moved {
+                if !starts(m, at) {
+                    moved.push(clone_path(m))
+                }
+            }
+            if !held {
+                moved.push(clone_path(at))
+            }
+            next.push(Temp { slot, moved, from: x.from, only: x.only, not: clone_path(x.not) })
+        }
+    }
+    if at.is_empty() && held {
+        next.push(Temp { slot, moved: List.new(), from: None, only: None, not: List.new() })
+    }
+    s.temps = next
+    Ok(())
+}
+
+fn temp_owed(p: CoreProgram, vs: Values, s: State, slot: u32, glue: u32) -> bool {
+    for x in s.temps {
+        if x.slot != slot {
+            continue
+        }
+        ref how = p.glues[glue as usize]
+        // An array of no elements has none to destroy.
+        if how.parts is .Elements(_) && x.from is Some(v) && vs.empty[..].contains(v) {
+            return false
+        }
+        const whole = x.only is None && x.not.is_empty()
+        if whole || how.drop_fn is Some(_) || !(how.parts is .Variants(_)) {
+            return owed(p, glue, x.moved, List.new())
+        }
+        if how.parts is .Variants(vs) {
+            for v in 0..vs.len() {
+                if (x.only is Some(a) && a as usize != v) || x.not[..].contains(v as! u32) {
+                    continue
+                }
+                for k in 0..vs[v].len() {
+                    if vs[v][k] is Some(inner) {
+                        var at = List[u32].new()
+                        at.push(variant_field(v as! u32, k as! u32))
+                        if owed(p, inner, x.moved, at) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+    false
+}
+
+/// Whether destroying the part at `at` with `glue` destroys anything, once
+/// the parts `moved` are gone. As for the graph's facts (`owes`), a part
+/// moved out of a variant shows that it is the active one.
+fn owed(p: CoreProgram, glue: u32, moved: List[List[u32]], at: List[u32]) -> bool {
+    if is_moved(moved, at) {
+        return false
+    }
+    ref how = p.glues[glue as usize]
+    if how.drop_fn is Some(_) {
+        return true
+    }
+    match how.parts {
+        .Fields(fs) => {
+            for k in 0..fs.len() {
+                if fs[k] is Some(inner) {
+                    var next = clone_path(at)
+                    next.push(k as! u32)
+                    if owed(p, inner, moved, next) {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        .Variants(vs) => {
+            var active: u32? = None
+            for m in moved {
+                if m.len() > at.len() && starts(m, at) {
+                    active = Some(decode_variant_field(m[at.len()]).0)
+                }
+            }
+            for v in 0..vs.len() {
+                if active is Some(a) && a as usize != v {
+                    continue
+                }
+                for k in 0..vs[v].len() {
+                    if vs[v][k] is Some(inner) {
+                        var next = clone_path(at)
+                        next.push(variant_field(v as! u32, k as! u32))
+                        if owed(p, inner, moved, next) {
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        },
+        _ => true,
+    }
+}
+
+/// Whether a slot of the core is compared as a temporary: one of no
+/// local, or the hidden iterator of a taking loop, which the graph keeps
+/// in a temporary (oc_each.owned_elements).
+pub fn unnamed(l: Locals, slot: u32) -> bool { slot as usize >= l.tys.len() || l.iters[..].contains(slot) }
+
+pub fn has_gone(gone: List[(u32, usize)], slot: u32, exit: usize) -> bool {
+    for (s, e) in gone {
+        if s == slot && e == exit {
+            return true
+        }
+    }
+    false
+}
+
+/// Operation `j` of `blk`, which destroys part `path` of `slot`.
+fn run_drop(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
+    if path.is_empty() && kept[slot as usize] {
+        const exit = core_exit(l, home, blk.sites[j])
+        if exit != 0 && jumps_out(f, blk, l, home, exit) && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) && !has_gone(gone, slot, exit) {
+            gone.push((slot, exit))
+        }
+        change_temp(kept, mut s, slot, [][..], false)?
+    }
+    if path.is_empty() && !overwrites(blk, j, slot) {
+        note(l, slot as usize, core_exit(l, home, blk.sites[j]), s.facts, mut out)
+    }
+    // Of a part, only an assignment's old value is destroyed,
+    // and its new one is stored next.
+    if path.is_empty() {
+        change(g, l, mut s, slot, [][..], false)?
+    }
+    Ok(())
+}
+
+/// Runs the operations of `blk` on `s`. The `bool` values it defines that
+/// are known.
+fn run_block(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[List[(u32, bool)], String] {
+    const n = l.tys.len()
+    var units = List[u32].new()
+    var bools = List[(u32, bool)].new()
+    for j in 0..blk.ops.len() {
+        match blk.ops[j] {
+            .Const(v, x) => match p.lits[x as usize] {
+                .Static(.Unit) => units.push(v),
+                .Bool(b) => bools.push((v, b)),
+                _ => {},
+            },
+            .Load(v, slot) => {
+                if s.known[slot as usize] is Some(b) {
+                    bools.push((v, b))
+                }
+            },
+            .Compute(Some(v), .Not, xs) => {
+                if known_value(bools[..], input_value(xs[0])) is Some(b) {
+                    bools.push((v, !b))
+                }
+            },
+            .Move(_, slot) => {
+                change_temp(kept, mut s, slot, [][..], false)?
+                change(g, l, mut s, slot, [][..], false)?
+            },
+            .Store(slot, x) => {
+                const v = input_value(x)
+                if slot as usize >= n {
+                    s.known[slot as usize] = known_value(bools[..], v)
+                }
+                change_temp(kept, mut s, slot, [][..], !units[..].contains(v))?
+                for j in 0..s.temps.len() {
+                    if s.temps[j].slot == slot {
+                        s.temps[j].from = Some(origin_of(vs, v))
+                    }
+                }
+                change(g, l, mut s, slot, [][..], !units[..].contains(v))?
+            },
+            .Set(slot, path, x) => {
+                const held = !units[..].contains(input_value(x))
+                change_temp(kept, mut s, slot, path[..], held)?
+                change(g, l, mut s, slot, path[..], held)?
+            },
+            .Drop(slot, path, glue) => run_drop(g, p, f, blk, j, l, home, kept, vs, slot, path[..], glue, mut s, mut out, mut gone)?,
+            _ => {},
+        }
+    }
+    Ok(bools)
+}
+
+/// Whether the `Drop` at `j` is of the old value of an assignment, whose
+/// new value is stored next (core_place.and `write_place`).
+pub fn overwrites(blk: CoreBlock, j: usize, slot: u32) -> bool {
+    if j + 1 >= blk.ops.len() {
+        return false
+    }
+    match blk.ops[j + 1] {
+        .Store(to, _) => to == slot,
+        _ => false,
+    }
+}
+
+pub fn input_value(x: Input) -> u32 {
+    match x {
+        .Copy(v) | .Loan(v) => v,
+    }
+}
+
+fn known_value(bools: [(u32, bool)], v: u32) -> bool? {
+    for (x, b) in bools {
+        if x == v {
+            return Some(b)
+        }
+    }
+    None
+}
+
+/// The part of local `slot` at `steps` now holds a value, or not. What is
+/// inside a list, box or array is part of one leaf in the graph: writing
+/// there changes nothing, and moving out of there cannot be shown.
+fn change(g: Globals, l: Locals, mut s: State, slot: u32, steps: [Step], held: bool) -> Result[(), String] {
+    const u = slot as usize
+    if u >= l.tys.len() || !l.owned[u] {
+        return Ok(())
+    }
+    var ty = l.tys[u]
+    var path = List[Field].new()
+    for x in steps {
+        const opaque = g.list_elem(ty) is Some(_) || ty is .Boxed(_) || ty is .Array(_)
+        match x {
+            .Field(f) if !opaque => {
+                ty = project(g, ty, f, mut path)?
+            },
+            _ if held => return Ok(()),
+            _ => return Err("a move out of a list, box or array".to_string()),
+        }
+    }
+    const q = GPlace { slot: u, path }
+    const Some(old) = get(s.facts, q) else { return Err("a part the graph's shape does not have".to_string()) }
+    const Some(next) = put(s.facts, q, mark(held, fact_shape(old))) else { return Err("a part the graph's shape does not have".to_string()) }
+    s.facts = next
+    Ok(())
+}

@@ -28,7 +28,7 @@ import self.og_scoped.{str_scoped, views_kept}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, owner, deliver, temp, FixedLocal}
+import self.oc_build.{Cx, add, owner, deliver, FixedLocal, temp_of}
 import self.oc_args.{Pend, pure, lent_place}
 import self.oc_fixed.{fixed_view, reads, note_origins}
 import self.oc_hand.{returns_scoped}
@@ -253,7 +253,7 @@ fn const_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
     ref x = b.exprs.get(e)
     if x.kind is .Array(es) {
         for y in es {
-            const t = temp(mut cx, fixed_shape(g, src, b.exprs.get(y).ty)?)
+            const t = temp_of(mut cx, fixed_shape(g, src, b.exprs.get(y).ty)?, b.exprs.get(y).ty)
             const k = cx.fixed_locals.len()
             cx.fixed_locals.push(FixedLocal { slot: t, depth: 0 })
             deliver(g, src, b, mut cx, y, Dest.Init(owner(t)))?

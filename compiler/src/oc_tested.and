@@ -1,0 +1,310 @@
+// For `andlang oc-drops`: what the variant tests on a path through a
+// function's validated graph say of the temporaries it holds. The facts
+// of a row do not say which variant an enum is of, so a value whose test
+// failed still looks as if it held the payload the test was for. This
+// follows the rows again, from the first, with the outcome of each test
+// (`Op.Tests`). It decides nothing: the validator never sees it.
+
+import self.oc_check.{BUDGET, Candidate}
+import self.oc_drops.{holds}
+import self.oc_temp_drops.{joined, node_slot}
+import self.og_check.{node8}
+import self.og_evidence.{give_of}
+import self.og_graph.{Descriptor, Expression, Field, Program, Row}
+import self.og_rows.{row_eqb}
+
+/// What a path's tests say of the enum at a part of a slot: the variant
+/// it is of, or some it is not of.
+pub struct Tested {
+    pub slot: usize
+    pub at: List[Field]
+    pub only: u32?
+    pub not: List[u32]
+}
+
+/// The variant a branch tests the enum at a part of a slot for.
+struct Told {
+    slot: usize
+    at: List[Field]
+    variant: u32
+}
+
+/// A row, by its place in the function's table, on a path whose tests
+/// say `tests`.
+pub struct Tagged {
+    pub row: usize
+    pub tests: List[Tested]
+}
+
+/// Every row with every outcome of the tests that lead to it.
+pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row]) -> Result[List[Tagged], String] {
+    const owned = owned_temps(c, i, rows[0].facts.len())
+    const give = give_of(d)
+    var low = rows[0].pc
+    var high = rows[0].pc
+    for r in rows {
+        if r.pc < low {
+            low = r.pc
+        }
+        if r.pc > high {
+            high = r.pc
+        }
+    }
+    var at = List[List[usize]].new()
+    for _ in low..high + 1 {
+        at.push(List.new())
+    }
+    var seen = List[List[usize]].new()
+    for n in 0..rows.len() {
+        at[rows[n].pc - low].push(n)
+        seen.push(List.new())
+    }
+    var out = List[Tagged].new()
+    out.push(Tagged { row: 0, tests: List.new() })
+    seen[0].push(0)
+    var k: usize = 0
+    while k < out.len() {
+        if out.len() > BUDGET {
+            return Err("more than {BUDGET} tested rows in the graph")
+        }
+        const n = out[k].row
+        var needs = List[Row].new()
+        if !node8(c.lowered.program, d, give, rows[n], mut needs) {
+            return Err("a row the validator rejects".to_string())
+        }
+        const told = tag_test(c, rows[n].pc)?
+        for j in 0..needs.len() {
+            const Some(tests) = carried(c.lowered.program, rows[n], needs[j], told, j == 0, out[k].tests, owned) else { continue }
+            const to = match row_at(rows, at[needs[j].pc - low], needs[j]) {
+                Some(to) => to,
+                None => return Err("a row missing from the table".to_string()),
+            }
+            var known = false
+            for x in seen[to] {
+                if same_tests(out[x].tests, tests) {
+                    known = true
+                }
+            }
+            if !known {
+                seen[to].push(out.len())
+                out.push(Tagged { row: to, tests: take tests })
+            }
+        }
+        k += 1
+    }
+    Ok(out)
+}
+
+/// Which slots are temporaries of a source type that needs destroying.
+fn owned_temps(c: Candidate, i: usize, n: usize) -> List[bool] {
+    var out = List[bool].new()
+    for _ in 0..n {
+        out.push(false)
+    }
+    for (f, slot, ty) in c.temps {
+        if f == i && slot < n && c.g.needs_drop(ty) {
+            out[slot] = true
+        }
+    }
+    out
+}
+
+fn row_at(rows: [Row], among: List[usize], r: Row) -> usize? {
+    for n in among {
+        if row_eqb(rows[n], r) {
+            return Some(n)
+        }
+    }
+    None
+}
+
+/// The slot whose own tag the node at `pc` tests, and the variant it
+/// tests for. A test of a part, or through a grant, is None.
+fn tag_test(c: Candidate, pc: usize) -> Result[Told?, String] {
+    // `tags` is in order of PC.
+    var lo: usize = 0
+    var hi = c.tags.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if c.tags[mid].0 < pc {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == c.tags.len() || c.tags[lo].0 != pc {
+        return Ok(None)
+    }
+    match c.lowered.program.code[pc] {
+        .Eval(.Atom(.CopyInt(a)), .Test(_, _)) => match a {
+            .Owner(q) => {
+                // The tag is the first part of its enum.
+                var at = joined(q.path[..], List.new())
+                const _ = at.pop()
+                Ok(Some(Told { slot: q.slot, at, variant: c.tags[lo].1 }))
+            },
+            _ => Ok(None),
+        },
+        _ => Err("a variant noted where nothing is tested".to_string()),
+    }
+}
+
+/// What is known at `next`, which follows `r`, where `ts` is at `r`. None
+/// if the tests before rule this way out.
+fn carried(p: Program, r: Row, next: Row, told: Told?, yes: bool, ts: List[Tested], owned: List[bool]) -> List[Tested]? {
+    var out = List[Tested].new()
+    var said = false
+    for t in ts {
+        if rewritten(p, r, t.slot) || !holds(next.facts[t.slot]) {
+            continue
+        }
+        var x = Tested { slot: t.slot, at: joined(t.at[..], List.new()), only: t.only, not: clone_list(t.not) }
+        if told is Some(w) && w.slot == t.slot && same_part(w.at[..], t.at[..]) {
+            said = true
+            if !tell(mut x, w.variant, yes) {
+                return None
+            }
+        }
+        out.push(take x)
+    }
+    if told is Some(w) && !said && owned[w.slot] {
+        var x = Tested { slot: w.slot, at: joined(w.at[..], List.new()), only: None, not: List.new() }
+        const _ = tell(mut x, w.variant, yes)
+        out.push(take x)
+    }
+    Some(out)
+}
+
+/// Adds to `x` that a test for variant `v` held or failed. False if that
+/// cannot be.
+fn tell(mut x: Tested, v: u32, held: bool) -> bool {
+    if x.only is Some(a) {
+        return (a == v) == held
+    }
+    const ruled = x.not[..].contains(v)
+    if held {
+        if ruled {
+            return false
+        }
+        x.only = Some(v)
+        x.not = List.new()
+    } else if !ruled {
+        x.not.push(v)
+    }
+    true
+}
+
+/// Whether the node of `r` may put another value in `slot`.
+fn rewritten(p: Program, r: Row, slot: usize) -> bool {
+    ref n = p.code[r.pc]
+    if node_slot(n) is Some(to) && to == slot {
+        return true
+    }
+    match n {
+        .Declare(s, _) => s == slot,
+        .Borrow(.Exclusive, .Owner(q), _) => q.slot == slot,
+        .Perform(.Assign(.Owner(q), _), _) => q.slot == slot,
+        .Eval(e, s) => lent_out(p, e, slot) || (s is .Leave && received(p, r) is Some(to) && to == slot),
+        _ => false,
+    }
+}
+
+/// Whether `e` lends `slot` to a call that may change it.
+fn lent_out(p: Program, e: Expression, slot: usize) -> bool {
+    if e is .Call(f, args) {
+        for k in 0..args.len() {
+            const out = match args[k] {
+                .Lend(.Owner(q)) => q.slot == slot && !(p.functions[f].0.params[k].0 is .ByBorrow),
+                .TakeExpr(inner) => lent_out(p, inner, slot),
+                _ => false,
+            }
+            if out {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The slot the innermost loop around `r` leaves its value in.
+fn received(p: Program, r: Row) -> usize? {
+    for level in r.levels {
+        if level.0 is .LOpen(.Iter(_, dest)) {
+            if p.receive[dest] is Some((a, _)) && a is .Owner(q) {
+                return Some(q.slot)
+            }
+            return None
+        }
+    }
+    None
+}
+
+fn same_tests(a: List[Tested], b: List[Tested]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for x in a {
+        var found = false
+        for y in b {
+            if x.slot == y.slot && same_part(x.at[..], y.at[..]) && x.only == y.only && same_set(x.not, y.not) {
+                found = true
+            }
+        }
+        if !found {
+            return false
+        }
+    }
+    true
+}
+
+fn same_set(a: List[u32], b: List[u32]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for x in a {
+        if !b[..].contains(x) {
+            return false
+        }
+    }
+    true
+}
+
+fn clone_list(a: List[u32]) -> List[u32] {
+    var out = List[u32].new()
+    for x in a {
+        out.push(x)
+    }
+    out
+}
+
+fn same_part(a: [Field], b: [Field]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for k in 0..a.len() {
+        if (a[k] is .Fst) != (b[k] is .Fst) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether the tests `ts` say anything of the enum at part `at` of `slot`.
+pub fn is_tested(ts: List[Tested], slot: usize, at: [Field]) -> bool {
+    for t in ts {
+        if t.slot == slot && same_part(t.at[..], at) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether they say that it is not of variant `v`.
+pub fn ruled_out(ts: List[Tested], slot: usize, at: [Field], v: u32) -> bool {
+    for t in ts {
+        if t.slot == slot && same_part(t.at[..], at) {
+            return (t.only is Some(a) && a != v) || t.not[..].contains(v)
+        }
+    }
+    false
+}

@@ -29,6 +29,7 @@ import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
 import self.oc_site.{Sites, enter, leave, mark}
+import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
@@ -39,7 +40,7 @@ import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan, bind_arm}
-import self.oc_view.{Origin, is_name, bind, granted, returned}
+import self.oc_view.{Origin, is_name, bind, granted, returned, reads_view}
 import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
@@ -174,6 +175,9 @@ pub struct Cx {
     /// each binding and the temporary it is staged in (oc_pat.copy_slot).
     pub staging: bool
     pub staged: List[(usize, usize)]
+    /// Whether the bindings being committed are declared already, outside
+    /// the region of the value they are taken from (oc_cond.own_region).
+    pub hoisted: bool
     /// The source being lowered (oc_site).
     pub sites: Sites
 }
@@ -303,58 +307,87 @@ fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
     if destructures(b, e) { destructure(g, src, b, mut cx, e) } else { effect(g, src, b, mut cx, e) }
 }
 
+/// Local `u`, declared with value `init` where it has one.
+fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
+    cx.depths[u as usize] = cx.scopes.len()
+    const t = b.locals[u as usize].ty
+    if text_array(g, t) {
+        return if b.locals[u as usize].kind is .Var { declare_texts(g, src, b, mut cx, u, init) } else { name_texts(g, src, b, mut cx, u, init) }
+    } else if t is .Str || t is .Slice(_) {
+        if !is_name(b, u) {
+            return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
+        }
+        return match init {
+            Some(e) => bind(g, src, b, mut cx, u as usize, e),
+            None if cx.dynamic[u as usize] => Ok(()),
+            None => Err("oc: a `str` local without a value".to_string()),
+        }
+    }
+    if t is .Ref(r) {
+        // A shared `ref` the function returns: a name for the loan
+        // its call leaves (oc_view.returned).
+        const kept = b.locals[u as usize].kind is .Const || (g.tables.refs[r as usize].1 && b.locals[u as usize].kind is .Var && !rebound(b, u))
+        if !kept {
+            return Err("oc: a `mut ref` or reassigned `ref` local (not yet)".to_string())
+        }
+        return match init {
+            Some(e) => returned(g, src, b, mut cx, u as usize, e),
+            None => Err("oc: a `ref` local without a value".to_string()),
+        }
+    }
+    if t is .Fn(_) {
+        return match init {
+            Some(e) => define(g, src, b, mut cx, u, e),
+            None => Err("oc: a closure local without a value".to_string()),
+        }
+    }
+    if new_texts(g, b, cx, u, init) {
+        return declare_list(b, mut cx, u)
+    }
+    if init is Some(e) && names_call(g, src, b, cx, u, e) {
+        return name_scoped(g, src, b, mut cx, u, e)
+    }
+    if named_kind(g, src, b, u as usize) && !fixed_const(g, src, b, u as usize) {
+        return Err("oc: a `const` holding views, set by other than a scoped call (not yet)".to_string())
+    }
+    declare(mut cx, u as usize)?
+    match init {
+        Some(e) => {
+            if branches(b, e) && block_view(cx) {
+                return init_local(g, src, b, mut cx, u as usize, e)
+            }
+            const end = begin_stmt(mut cx)
+            init_local(g, src, b, mut cx, u as usize, e)?
+            end_stmt(mut cx, end)
+        },
+        None => Ok(()),
+    }
+}
+
 pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(), String] {
     match st {
-        .Let(u, init) => {
-            cx.depths[u as usize] = cx.scopes.len()
-            const t = b.locals[u as usize].ty
-            if text_array(g, t) {
-                return if b.locals[u as usize].kind is .Var { declare_texts(g, src, b, mut cx, u, init) } else { name_texts(g, src, b, mut cx, u, init) }
-            } else if t is .Str || t is .Slice(_) {
-                if !is_name(b, u) {
-                    return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
-                }
-                return match init {
-                    Some(e) => bind(g, src, b, mut cx, u as usize, e),
-                    None if cx.dynamic[u as usize] => Ok(()),
-                    None => Err("oc: a `str` local without a value".to_string()),
-                }
+        .Let(u, init) => let_stmt(g, src, b, mut cx, u, init),
+        .Assign(p, e) => {
+            // A name bound again outlives the statement, and a view read
+            // here may have to end before a call (oc_view.reads_view).
+            const named = p.root is .Local(u) && p.path.is_empty() && is_name(b, u)
+            if named || reads_view(b, cx, e) {
+                return assign(g, src, b, mut cx, p, e)
             }
-            if t is .Ref(r) {
-                // A shared `ref` the function returns: a name for the loan
-                // its call leaves (oc_view.returned).
-                const kept = b.locals[u as usize].kind is .Const || (g.tables.refs[r as usize].1 && b.locals[u as usize].kind is .Var && !rebound(b, u))
-                if !kept {
-                    return Err("oc: a `mut ref` or reassigned `ref` local (not yet)".to_string())
-                }
-                return match init {
-                    Some(e) => returned(g, src, b, mut cx, u as usize, e),
-                    None => Err("oc: a `ref` local without a value".to_string()),
-                }
-            }
-            if t is .Fn(_) {
-                return match init {
-                    Some(e) => define(g, src, b, mut cx, u, e),
-                    None => Err("oc: a closure local without a value".to_string()),
-                }
-            }
-            if new_texts(g, b, cx, u, init) {
-                return declare_list(b, mut cx, u)
-            }
-            if init is Some(e) && names_call(g, src, b, cx, u, e) {
-                return name_scoped(g, src, b, mut cx, u, e)
-            }
-            if named_kind(g, src, b, u as usize) && !fixed_const(g, src, b, u as usize) {
-                return Err("oc: a `const` holding views, set by other than a scoped call (not yet)".to_string())
-            }
-            declare(mut cx, u as usize)?
-            match init {
-                Some(e) => init_local(g, src, b, mut cx, u as usize, e),
-                None => Ok(()),
-            }
+            const end = begin_stmt(mut cx)
+            assign(g, src, b, mut cx, p, e)?
+            end_stmt(mut cx, end)
         },
-        .Assign(p, e) => assign(g, src, b, mut cx, p, e),
-        .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else { expr_stmt(g, src, b, mut cx, e) },
+        .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else if destructures(b, e) {
+            // Its bindings outlive it, and are declared where it is.
+            destructure(g, src, b, mut cx, e)
+        } else if branches(b, e) && block_view(cx) {
+            effect(g, src, b, mut cx, e)
+        } else {
+            const end = begin_stmt(mut cx)
+            expr_stmt(g, src, b, mut cx, e)?
+            end_stmt(mut cx, end)
+        },
         .LetRef(u, p) => bind_ref(g, src, b, mut cx, u, p),
         .Defer(_) => Err("oc: a `defer` outside a block".to_string()),
         .CompoundAssign(p, _, e, _) => compound(g, src, b, mut cx, p, e),
@@ -379,7 +412,7 @@ fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) 
     // stores a part whatever its parent holds, so the rest of the local
     // is lent for a moment between the two: the part itself may have
     // been moved out and be put back, as the source allows.
-    const t = temp(mut cx, shape(g, src, ty)?)
+    const t = temp_of(mut cx, shape(g, src, ty)?, ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
     const parts = stepwise(g, src, b, cx, p)
     whole_ready(mut cx, a, parts)?
@@ -601,7 +634,7 @@ fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv
         return Ok(())
     }
     var s = shape(g, src, ty)?
-    const t = temp(mut cx, take s)
+    const t = temp_of(mut cx, take s, ty)
     add(mut cx, Op.Assign(Dest.Init(owner(t)), take rv))?
     release_to(mut cx, before)?
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
@@ -625,6 +658,13 @@ pub fn owner(slot: usize) -> Access { Access.Owner(GPlace { slot, path: List.new
 pub fn temp(mut cx: Cx, take t: Tree[()]) -> usize {
     const n = cx.scopes.len()
     temp_at(mut cx, take t, n)
+}
+
+/// `temp` for a value of source type `ty`, noted for oc_drops.
+pub fn temp_of(mut cx: Cx, take t: Tree[()], ty: Ty) -> usize {
+    const slot = temp(mut cx, take t)
+    cx.sites.temps.push((cx.i, slot, ty))
+    slot
 }
 
 pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {

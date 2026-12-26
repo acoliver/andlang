@@ -265,7 +265,10 @@ fn main() {
 fn the_graph_and_the_core_destroy_the_same_values() {
     let (code, text) = decide("oc-drops", "drops", DROPS);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(text, "DROPS\t12 same\t0 graph-only\t0 core-only\t0 skipped\n");
+    assert_eq!(
+        text,
+        "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t12 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
 }
 
 /// A jump in a file other than the program's is matched to its own exit:
@@ -292,7 +295,10 @@ fn main() {}
 "#;
     let (code, text) = decide("oc-drops", "unreached", source);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(text, "DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n");
+    assert_eq!(
+        text,
+        "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
 }
 
 /// Exits at which the graph once held a value the core did not: two jumps
@@ -337,11 +343,64 @@ fn main() {
 "#;
 
 /// A jump inside an initializer leaves the local holding nothing on both
-/// sides. What was evaluated before the jump is then in a temporary, and
-/// temporaries are not compared.
+/// sides. What was evaluated before the jump is then in a temporary
+/// (`a_jump_destroys_the_same_temporaries`).
 #[test]
 fn an_early_exit_destroys_the_same_locals() {
     let (code, text) = decide("oc-drops", "early", EARLY_EXITS);
     assert_eq!(code, Some(0), "{text}");
-    assert_eq!(text, "DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n");
+    assert_eq!(
+        text,
+        "TEMPS\t1 same\t0 graph-only\t0 core-only\nDROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+/// Temporaries held where a jump leaves: an argument before a `?`, the
+/// source of a loop that takes it, a match arm's value under `return`, and
+/// a payload that a nested pattern moved out.
+const JUMP_TEMPORARIES: &str = r#"enum Src { One(String), Two(String) }
+fn size(s: str) -> Result[usize, String] {
+    if s.len() > 3 { Ok(s.len()) } else { Err("short".to_string()) }
+}
+fn tried(n: usize) -> Result[usize, String] {
+    return Ok(size("n is {n}".as_str())?)
+}
+fn looped(take xs: List[String]) -> usize {
+    for x in take xs {
+        return x.len()
+    }
+    0
+}
+fn arm(n: usize) -> Result[usize, String] {
+    return match n {
+        0 => Ok(1),
+        _ => size("n is {n}".as_str()),
+    }
+}
+fn nested(take s: Src?) -> usize {
+    const t = match take s {
+        Some(.One(x)) => x,
+        Some(.Two(x)) => return x.len(),
+        None => return 90,
+    }
+    t.len()
+}
+fn main() {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    const a = looped(take xs)
+    const b = nested(Some(Src.One("a".to_string())))
+    const c = nested(Some(Src.Two("b".to_string())))
+    println("{tried(3) is Ok(_)} {arm(3) is Ok(_)} {a} {b} {c}")
+}
+"#;
+
+/// A jump destroys the same temporaries in the graph and in the core: the
+/// text in `tried` at the `?` and at the `return`, and the list in `looped`.
+/// The other two have ended or moved out by then.
+#[test]
+fn a_jump_destroys_the_same_temporaries() {
+    let (code, text) = decide("oc-drops", "temporaries", JUMP_TEMPORARIES);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t3 same\t0 graph-only\t0 core-only\n"), "{text}");
 }

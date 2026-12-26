@@ -39,6 +39,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.copies = List.new()
     cx.staging = false
     cx.staged = List.new()
+    cx.hoisted = false
     cx.closures = List.new()
     cx.names = b.locals.len()
     cx.bodies = 0

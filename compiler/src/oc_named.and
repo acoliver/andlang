@@ -26,7 +26,7 @@ import self.og_types.{signature, shape, scoped_shape, scoped_kind, index_path, n
 import self.og_views_ok.{origin_indices}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Rv, Op, Dest, Value, Released, held_of}
-import self.oc_build.{Cx, add, release_to, temp, owner, copied}
+import self.oc_build.{Cx, add, release_to, temp_of, owner, copied}
 import self.oc_bind.{scoped_call, open_binding, unbind, scoped_scrutinee, bound, own_hold, lends_temporary}
 import self.oc_match.{Source, extend}
 import self.oc_lent.{ended_view, may_hold}
@@ -187,7 +187,7 @@ pub fn split_result(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], 
         } else if !scoped_kind(g, src, part) && g.ir_is_copy(src, part) {
             var path = List[Field].new()
             index_path(k, ps.len(), mut path)
-            copies.push((u, temp(mut cx, shape(g, src, part)?), path))
+            copies.push((u, temp_of(mut cx, shape(g, src, part)?, part), path))
         } else {
             return Err("oc: a part of a scoped call result that is neither text, a slice nor a copy (not yet)".to_string())
         }
@@ -353,7 +353,7 @@ fn watched_origin(b: Body, cx: Cx, from: List[Access]?) -> Access? {
 /// Ends the loan `h` of the value of type `ty` in `slot` that `u` names:
 /// what it owns is copied out, and `u` watches `a`, which it views.
 fn release_named(g: Globals, src: Sources, mut cx: Cx, u: usize, ty: Ty, slot: usize, h: usize, a: Access) -> Result[(), String] {
-    const to = temp(mut cx, scoped_shape(g, src, ty)?)
+    const to = temp_of(mut cx, scoped_shape(g, src, ty)?, ty)
     const rv = copied(mut cx, owner(slot), scoped_shape(g, src, ty)?)
     add(mut cx, Op.Assign(Dest.Init(owner(to)), rv))?
     cx.ops.push(Op.Release(h))
