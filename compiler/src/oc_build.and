@@ -358,7 +358,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
             }
             const end = begin_stmt(mut cx)
             init_local(g, src, b, mut cx, u as usize, e)?
-            end_stmt(mut cx, end)
+            end_stmt(mut cx, end, Some(u))
         },
         None => Ok(()),
     }
@@ -376,7 +376,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             }
             const end = begin_stmt(mut cx)
             assign(g, src, b, mut cx, p, e)?
-            end_stmt(mut cx, end)
+            end_stmt(mut cx, end, None)
         },
         .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else if destructures(b, e) {
             // Its bindings outlive it, and are declared where it is.
@@ -386,7 +386,7 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
         } else {
             const end = begin_stmt(mut cx)
             expr_stmt(g, src, b, mut cx, e)?
-            end_stmt(mut cx, end)
+            end_stmt(mut cx, end, None)
         },
         .LetRef(u, p) => bind_ref(g, src, b, mut cx, u, p),
         .Defer(_) => Err("oc: a `defer` outside a block".to_string()),

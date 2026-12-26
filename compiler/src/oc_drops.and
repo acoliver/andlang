@@ -7,10 +7,11 @@
 // States are matched by function, local and exit: the `return`, `break`
 // or `continue` that leaves the scope, or else the scope's end. A local
 // that holds nothing has nothing to destroy and is not a state, whether
-// or not a side visits it. Temporaries are matched by the jump that
-// destroys them and where they are made (oc_temp_drops.and); one that ends
-// with its statement is not compared. The C backend's drop flags are not read. This
-// compares; it decides nothing and nothing is emitted from it.
+// or not a side visits it. Temporaries are matched by their exit and origin
+// (oc_temp_drops.and). Direct named-call initializers have normal exits;
+// closure-call ownership remains outside this comparison. Unknown origins
+// are reported as gaps, not matches. The C backend's drop flags are not read.
+// This compares; it decides nothing and emits nothing.
 
 import self.ast.{Span}
 import self.body.{Body, new_body}
@@ -20,7 +21,7 @@ import self.diag.{line_col}
 import self.driver.{Options}
 import self.emit_walk.{preorder}
 import self.globals.{Globals}
-import self.ir.{Block}
+import self.ir.{Stmt, ExprKind}
 import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
 import self.oc_moves.{node_moves}
@@ -49,6 +50,8 @@ pub struct Locals {
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
+    /// Initializers with a direct named call, eligible for normal exits.
+    pub statement_drops: List[bool]
 }
 
 /// What a local holds where its scope is left by jump `exit - 1`, or at
@@ -69,6 +72,7 @@ struct Totals {
     temps: usize
     temps_graph: usize
     temps_core: usize
+    temp_gaps: usize
 }
 
 /// Runs `andlang oc-drops FILE`. Each difference is a line `DROP`, which
@@ -95,7 +99,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0 }
+    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
@@ -104,7 +108,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
     }
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
-    if t.graph_only + t.core_only + t.temps_graph + t.temps_core == 0 { 0 } else { 1 }
+    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps == 0 { 0 } else { 1 }
 }
 
 /// Runs move checking on every body, whose marks the core is lowered
@@ -182,7 +186,10 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
 /// ones only one of them does.
 fn count_temps(name: str, graph: List[String], core: List[String], mut t: Totals) {
     for s in graph {
-        if lists(core, s.as_str()) {
+        if unknown_temp(s.as_str()) {
+            t.temp_gaps += 1
+            println("TEMP\tgap\t{name}\t{s}")
+        } else if lists(core, s.as_str()) {
             t.temps += 1
         } else {
             t.temps_graph += 1
@@ -190,12 +197,17 @@ fn count_temps(name: str, graph: List[String], core: List[String], mut t: Totals
         }
     }
     for s in core {
-        if !lists(graph, s.as_str()) {
+        if unknown_temp(s.as_str()) {
+            t.temp_gaps += 1
+            println("TEMP\tgap\t{name}\t{s}")
+        } else if !lists(graph, s.as_str()) {
             t.temps_core += 1
             println("TEMP\tcore-only\t{name}\t{s}")
         }
     }
 }
+
+fn unknown_temp(s: str) -> bool { s.starts_with("UNKNOWN\t") }
 
 fn lists(xs: List[String], s: str) -> bool {
     for x in xs {
@@ -214,7 +226,7 @@ fn local_name(c: Candidate, i: usize, u: usize) -> String {
 }
 
 fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
-    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), ends: List.new() }
+    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
     for f in b.protocol_fors {
         if f.consuming {
             l.iters.push(f.iter)
@@ -263,6 +275,48 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
     l
 }
 
+/// Direct named-call initializers are the supported normal-statement exits.
+/// Closure calls have different ownership and remain out of scope.
+fn statement_drops(b: Body) -> List[bool] {
+    var out = List[bool].new()
+    for _ in 0..b.locals.len() {
+        out.push(false)
+    }
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(id, Some(e)) && named_call(b.exprs.get(e).kind) {
+                out[id as usize] = true
+            }
+        }
+    }
+    out
+}
+
+fn named_call(kind: ExprKind) -> bool {
+    match kind {
+        .Call(_, _) | .GenericCall(_, _, _) => true,
+        _ => false,
+    }
+}
+
+pub fn statement_drop_local(l: Locals, u: u32) -> bool {
+    (u as usize) < l.statement_drops.len() && l.statement_drops[u as usize]
+}
+
+/// Exact-PC lookup for normal local exits, kept in emitted order.
+pub fn end_local_at(c: Candidate, l: Locals, pc: usize) -> u32? {
+    var lo: usize = 0
+    var hi = c.end_locals.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if c.end_locals[mid].0 < pc { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < c.end_locals.len() && c.end_locals[lo].0 == pc && statement_drop_local(l, c.end_locals[lo].1) {
+        return Some(c.end_locals[lo].1)
+    }
+    None
+}
+
 /// The innermost jump at `span`, as `Held.exit`; for a node that returns
 /// or leaves an iteration, the innermost such jump at or around it. A `for`
 /// has a `break` of its own at its span, which a return after it is not.
@@ -293,6 +347,14 @@ pub fn exit_at(l: Locals, file: u32, span: Span, how: Leaving) -> usize {
 pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
     if exit == 0 {
         return "the end of its scope".to_string()
+    }
+    if exit > l.jumps.len() {
+        const u = exit - l.jumps.len() - 1
+        if u < l.decls.len() {
+            const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.decls[u].start)
+            return "initializer at {line}:{col}".to_string()
+        }
+        return "unknown local initializer".to_string()
     }
     const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.jumps[exit - 1].start)
     "the jump at {line}:{col}"

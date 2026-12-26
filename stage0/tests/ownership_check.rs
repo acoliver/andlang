@@ -404,3 +404,116 @@ fn a_jump_destroys_the_same_temporaries() {
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t3 same\t0 graph-only\t0 core-only\n"), "{text}");
 }
+
+#[test]
+fn a_normal_let_initializer_destroys_the_same_temporary() {
+    let source = r#"fn size(xs: String) -> usize { xs.len() }
+fn probe(take xs: String) -> usize {
+    const n = size(take xs)
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "statement-drop", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
+}
+
+#[test]
+fn a_conditional_named_call_argument_is_one_temporary() {
+    let source = r#"fn size(xs: String) -> usize { xs.len() }
+fn probe(c: bool) -> usize {
+    const n = size(if c { "a".to_string() } else { "b".to_string() })
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "conditional-call-initializer", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
+}
+
+#[test]
+fn consecutive_call_initializers_and_two_borrowed_operands_are_counted() {
+    let source = r#"fn size(xs: String) -> usize { xs.len() }
+fn pair(a: String, b: String) -> usize { a.len() + b.len() }
+fn probe(take xs: String, take ys: String) -> usize {
+    const c = pair("a".to_string(), "b".to_string())
+    const a = size(take xs)
+    const b = size(take ys)
+    a + b + c
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "consecutive-and-borrowed", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t4 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
+}
+
+#[test]
+fn ordinary_borrow_and_consuming_call_do_not_destroy_caller_values() {
+    let source = r#"fn view(xs: str) -> usize { xs.len() }
+fn take_size(take xs: String) -> usize { xs.len() }
+fn ordinary(take xs: String) -> usize {
+    const n = view(xs.as_str())
+    n + xs.len()
+}
+fn consuming(take xs: String) -> usize {
+    const n = take_size(take xs)
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "borrow-and-consume", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t0 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(text.ends_with("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
+}
+
+#[test]
+fn an_inner_call_initializer_is_distinct_from_an_unrelated_block_tail() {
+    let inner = r#"fn size(xs: String) -> usize { xs.len() }
+fn probe() -> usize {
+    const n = size(size("x".to_string()).to_string())
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "inner-call-initializer", inner);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t2 same\t0 graph-only\t0 core-only\n"), "{text}");
+
+    let tail = r#"fn size(xs: String) -> usize { xs.len() }
+fn probe() -> usize {
+    const n = size("x".to_string())
+    { "tail".to_string() }
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "unrelated-block-tail", tail);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
+}
+
+#[test]
+fn a_normal_call_argument_before_a_later_question_mark_is_destroyed() {
+    let source = r#"fn length(s: String) -> usize { s.len() }
+fn maybe(c: bool) -> Result[usize, String] {
+    if c { Ok(3) } else { Err("no".to_string()) }
+}
+fn combine(a: usize, b: usize) -> Result[usize, String] { Ok(a + b) }
+fn probe() -> Result[usize, String] {
+    const n = combine(length("first".to_string()), maybe(false)?)
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "normal-before-question", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.starts_with("TEMPS\t2 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
+}

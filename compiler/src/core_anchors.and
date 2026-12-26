@@ -102,7 +102,7 @@ impl Lower {
             for k in c.first_expr..c.end_expr {
                 // The failure refers to the written invariant. There is
                 // no written call, test, or argument in the checking fn.
-                self.expr_origins.push(SiteOrigin { anchor, synthetic: synthetic && k != c.fail.index() })
+                self.expr_origins.push(SiteOrigin { anchor, synthetic: synthetic && k != c.fail.index(), end_local: None })
             }
         }
     }

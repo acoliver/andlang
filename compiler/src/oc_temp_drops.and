@@ -8,8 +8,8 @@ import self.diag.{line_col}
 import self.globals.{Globals}
 import self.ir.{Block}
 import self.oc_check.{Candidate}
-import self.oc_core_drops.{Temp, core_exit, has_gone, input_value, jumps_out, overwrites, unnamed}
-import self.oc_drops.{Locals, exit_at, exit_name, holds, leaving, shown}
+import self.oc_core_drops.{Temp, core_temp_exit, has_gone, input_value, jumps_out, overwrites, unnamed}
+import self.oc_drops.{Locals, end_local_at, exit_at, exit_name, holds, leaving, shown}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
 import self.oc_tested.{Tested, is_tested, ruled_out, tagged_rows}
@@ -219,14 +219,29 @@ fn falls_out(c: Candidate, l: Locals, pc: usize, exit: usize) -> bool {
     false
 }
 
-/// Reports the temporary in `slot`, destroyed by jump `exit`, where it is made.
-fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, mut said: List[String]) {
+fn made_origin(c: Candidate, i: usize, slot: usize, file: u32) -> Span? {
+    var found: Span? = None
+    for (f, to, at) in c.made {
+        if f == i && to == slot && at.file == file {
+            found = Some(at.span)
+        }
+    }
+    found
+}
+
+/// A call borrows one argument even when several branches fill its slot.
+/// Use the argument's own site before looking at individual stores.
+fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, statement_exit: bool, mut said: List[String]) {
+    if statement_exit && made_origin(c, i, slot, l.file) is Some(s) {
+        say(mut said, temp_line(c, l, exit, s))
+        return
+    }
     ref code = c.lowered.program.code
     var shown = false
     for w in rows {
         if node_slot(code[w.pc]) is Some(to) && to == slot {
             if site_at(c.sites[..], w.pc) is Some(s) && s.file == l.file && typed_at(c, i, s.span, ty) {
-                if !ends_before(l, exit, s.span) {
+                if statement_exit || !ends_before(l, exit, s.span) {
                     say(mut said, temp_line(c, l, exit, s.span))
                 }
                 shown = true
@@ -235,14 +250,14 @@ fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: T
     }
     for (f, to, s) in c.made {
         if !shown && f == i && to == slot && s.file == l.file {
-            if !ends_before(l, exit, s.span) {
+            if statement_exit || !ends_before(l, exit, s.span) {
                 say(mut said, temp_line(c, l, exit, s.span))
             }
             shown = true
         }
     }
     if !shown {
-        say(mut said, "{exit_name(c, l, exit)}\tno source")
+        say(mut said, "UNKNOWN\t{exit_name(c, l, exit)}")
     }
 }
 
@@ -252,14 +267,18 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
     for x in tagged_rows(c, i, d, rows)? {
         ref r = rows[x.row]
         const how = leaving(code[r.pc])
-        if how is .Stay {
+        const local = end_local_at(c, l, r.pc)
+        if how is .Stay && local is None {
             continue
         }
-        const exit = match site_at(c.sites[..], r.pc) {
-            Some(s) => exit_at(l, s.file, s.span, how),
-            None => 0,
+        const exit = match local {
+            Some(u) => l.jumps.len() + 1 + u as usize,
+            None => match site_at(c.sites[..], r.pc) {
+                Some(s) => exit_at(l, s.file, s.span, how),
+                None => 0,
+            },
         }
-        if exit == 0 || (how is .One && !falls_out(c, l, r.pc, exit)) {
+        if exit == 0 || (local is None && how is .One && !falls_out(c, l, r.pc, exit)) {
             continue
         }
         var facts = clone_facts(r.facts)
@@ -286,10 +305,10 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
                     if !owes(c.g, facts, slot, [][..], ty, x.tests) {
                         continue
                     }
-                    graph_temp(c, i, rows, l, slot, ty, exit, mut said)
+                    graph_temp(c, i, rows, l, slot, ty, exit, local is Some(_), mut said)
                 }
             }
-            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+            if local is Some(_) || how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
                 break
             }
         }
@@ -344,8 +363,8 @@ pub fn core_temps(c: Candidate, p: CoreProgram, i: usize, l: Locals, gone: List[
         for blk in f.blocks {
             for j in 0..blk.ops.len() {
                 if blk.ops[j] is .Drop(slot, path, _) && path.is_empty() && unnamed(l, slot) && !overwrites(blk, j, slot) {
-                    const exit = core_exit(l, home, blk.sites[j])
-                    if exit == 0 || !jumps_out(f, blk, l, home, exit) || !has_gone(gone[nth - 1], slot, exit) {
+                    const (exit, local) = core_temp_exit(l, home, blk.sites[j])
+                    if exit == 0 || (!local && !jumps_out(f, blk, l, home, exit)) || !has_gone(gone[nth - 1], slot, exit) {
                         continue
                     }
                     const at = if (slot as usize) < l.tys.len() { Some(l.decls[slot as usize]) } else { match put_in(f, slot) {
@@ -354,7 +373,7 @@ pub fn core_temps(c: Candidate, p: CoreProgram, i: usize, l: Locals, gone: List[
                     } }
                     match at {
                         Some(s) => say(mut said, temp_line(c, l, exit, s)),
-                        None => say(mut said, "{exit_name(c, l, exit)}\tno source"),
+                        None => say(mut said, "UNKNOWN\t{exit_name(c, l, exit)}"),
                     }
                 }
             }

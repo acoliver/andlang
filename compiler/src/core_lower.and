@@ -384,9 +384,14 @@ impl Lower {
                 continue
             }
             const td = self.push_temps()
-            if self.stmt(g, src, b, s)? is .Never || !self.close(g, src, b, td, Span { start: 0, end: 0 })? {
+            if self.stmt(g, src, b, s)? is .Never {
                 return Ok(Out.Never)
             }
+            const end_local = match s { .Let(u, Some(_)) => Some(u), _ => None }
+            self.fb.origin.end_local = end_local
+            const done = self.close(g, src, b, td, Span { start: 0, end: 0 })?
+            self.fb.origin.end_local = None
+            if !done { return Ok(Out.Never) }
         }
         match blk.tail {
             Some(e) => self.block_tail(g, src, b, e),
