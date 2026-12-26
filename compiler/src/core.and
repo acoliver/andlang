@@ -480,7 +480,7 @@ pub copy struct Site {
     /// A generated placement can carry a diagnostic span without having
     /// a source position of its own (e.g. a call to check an invariant).
     pub synthetic: bool
-    /// Checked expression whose statement completed normally at this cleanup.
+    /// Checked statement or block-tail expression completing at this cleanup.
     pub end_expr: u32?
 }
 

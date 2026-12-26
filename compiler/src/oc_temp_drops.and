@@ -1,5 +1,5 @@
 // For `andlang oc-drops`: the temporaries the graph and the core destroy
-// at jumps and normal statement exits, named by where each is made.
+// at jumps and normal expression exits, named by where each is made.
 
 import self.ast.{Span}
 import self.body.{Body}
@@ -267,12 +267,13 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
     for x in tagged_rows(c, i, d, rows)? {
         ref r = rows[x.row]
         const how = leaving(code[r.pc])
-        const local = end_expr_at(c, l, r.pc)
-        if how is .Stay && local is None {
+        if how is .Stay {
             continue
         }
+        const local = end_expr_at(c, l, r.pc)
+        const first = match local { Some((_, n)) => n, None => 0 }
         const exit = match local {
-            Some(u) => l.jumps.len() + 1 + u as usize,
+            Some((u, _)) => l.jumps.len() + 1 + u as usize,
             None => match site_at(c.sites[..], r.pc) {
                 Some(s) => exit_at(l, s.file, s.span, how),
                 None => 0,
@@ -290,7 +291,7 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
         }
         for level in r.levels {
             for j in level.1 {
-                if j is .RetireLocal(slot) && slot >= l.tys.len() && holds(facts[slot]) {
+                if j is .RetireLocal(slot) && slot >= l.tys.len() && slot >= first && holds(facts[slot]) {
                     const ty = match temp_ty(c, i, slot) {
                         Some(ty) => ty,
                         None => {
@@ -308,7 +309,7 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
                     graph_temp(c, i, rows, l, slot, ty, exit, local is Some(_), mut said)
                 }
             }
-            if local is Some(_) || how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
                 break
             }
         }

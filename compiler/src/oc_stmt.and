@@ -42,7 +42,7 @@ pub fn end_stmt(mut cx: Cx, end: (usize, usize), end_expr: u32) -> Result[(), St
         return Err("oc: a statement that leaves a loan open (not yet)".to_string())
     }
     close_scope(mut cx)
-    synth(mut cx, Op.EndExpr(end_expr))
+    synth(mut cx, Op.EndExpr(end_expr, 0))
     synth(mut cx, Op.Fall(end.0))
     synth(mut cx, Op.Label(end.0))
     Ok(())

@@ -82,7 +82,7 @@ pub struct Candidate {
     pub temps: List[(usize, usize, Ty)]
     pub made: List[(usize, usize, Site)]
     pub tags: List[(usize, u32)]
-    pub end_exprs: List[(usize, u32)]
+    pub end_exprs: List[(usize, u32, usize)]
 }
 
 /// The candidate for the program `o` names, or the exit status after
