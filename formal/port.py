@@ -47,6 +47,59 @@ DIRECT = {
 # Each member of an audit command names its own Lean targets. A member mapped
 # to None stays unmapped, and a changed member set fails.
 GROUPS = {
+    "theories/ClosureCasesAssumptions.v": {
+        "audited": {
+            "private_names": "Core0.ClosureCases.private_names",
+            "no_escape": "Core0.ClosureCases.no_escape",
+            "restore_keeps_names": "Core0.ClosureCases.restore_keeps_names",
+            "twice_checks": "Core0.ClosureCases.twice_checks",
+            "unused_bad": "Core0.ClosureCases.unused_bad",
+            "owner_conflict": "Core0.ClosureCases.owner_conflict",
+            "ambient_fallthrough": "Core0.ClosureCases.ambient_fallthrough",
+            "closure_lie": "Core0.ClosureCases.closure_lie",
+            "through_closure": "Core0.ClosureCases.through_closure",
+            "gap_obligations": None,
+            "combined_checks": "Core0.ClosureCases.combined_checks",
+            "combined_order": "Core0.ClosureCases.combined_order",
+        },
+    },
+    "theories/NeighborsAssumptions.v": {
+        "audited": {
+            "ClosureCases.gap_obligations": None,
+            "legal_neighbors": None,
+            "copy_preserved": "Core0.Neighbors.copy_preserved",
+            "break_preserved": "Core0.Neighbors.break_preserved",
+            "fall_preserved": "Core0.Neighbors.fall_preserved",
+        },
+    },
+    "theories/MissingBodyAssumptions.v": {"audited": {
+        "caller_still_proved": "Core0.MissingBody.caller_still_proved",
+        "missing_entry_unprovable": "Core0.MissingBody.missing_entry_unprovable",
+        "incomplete_library": "Core0.MissingBody.incomplete_library",
+        "reaches_missing_entry": "Core0.MissingBody.reaches_missing_entry",
+        "missing_body_has_no_certificate": "Core0.MissingBody.missing_body_has_no_certificate",
+    }},
+    "theories/FlagCasesAssumptions.v": {"audited": {
+        "Flags.step": "Core0.Flags.step",
+        "Flags.prefixes": "Core0.Flags.prefixes",
+        "hooked_closed": "Core0.FlagCases.hooked_closed",
+        "checked_runs": "Core0.FlagCases.checked_runs",
+        "moved_skips_hook": "Core0.FlagCases.moved_skips_hook",
+        "retained_runs_hook": "Core0.FlagCases.retained_runs_hook",
+        "retained_can_abort": "Core0.FlagCases.retained_can_abort",
+        "half_rejected": "Core0.FlagCases.half_rejected",
+    }},
+    "theories/HookBoundaryAssumptions.v": {"audited": {
+        "both": "Core0.HookBoundary.both",
+        "ordinary": "Core0.HookBoundary.ordinary",
+        "same_result": "Core0.HookBoundary.same_result",
+        "whole_allowed": "Core0.HookBoundary.whole_allowed",
+        "field_blocked": "Core0.HookBoundary.field_blocked",
+        "plain_field": "Core0.HookBoundary.plain_field",
+        "no_hook_certificate": "Core0.HookBoundary.no_hook_certificate",
+        "ordinary_pop": "Core0.HookBoundary.ordinary_pop",
+        "half_forbidden": "Core0.HookBoundary.half_forbidden",
+    }},
     "theories/ReflectCoreAssumptions.v": {
         "audited": {
             "reflect_run": "Core0.ReflectCore.reflect_run",
@@ -706,7 +759,25 @@ GROUPS = {
 # Lean targets for claims inside imported tuples, keyed by qualified Rocq
 # declaration ("theories/File.name"). A written member name or a tuple is not a
 # key, and a target given here cannot serve a second declaration.
-LEAVES = {}
+LEAVES = {
+    "theories/ClosureCases.closure_gap": "Core0.ClosureCases.closure_gap",
+    "theories/LastCases.reassignment_bad": "Core0.LastCases.reassignmentBad",
+    "theories/LastCases.one_arm_bad": "Core0.LastCases.oneArmBad",
+    "theories/ClosureCases.stored_bad": "Core0.ClosureCases.stored_bad",
+    "theories/LastCases.saved_fall_bad": "Core0.LastCases.savedFallBad",
+    "theories/LastCases.saved_break_bad": "Core0.LastCases.savedBreakBad",
+    "theories/LastCases.discriminant": "Core0.LastCases.discriminant",
+    "theories/Selection.indexed_bad": "Core0.Selection.indexedBad",
+    "theories/ClosureCases.through_closure": "Core0.ClosureCases.through_closure",
+    "theories/LastCases.overwritten_slot": "Core0.LastCases.overwrittenSlot",
+    "theories/Neighbors.join_end": "Core0.Neighbors.join_end",
+    "theories/Neighbors.stored_end": "Core0.Neighbors.stored_end",
+    "theories/Neighbors.saved_end": "Core0.Neighbors.saved_end",
+    "theories/Neighbors.break_end": "Core0.Neighbors.break_end",
+    "theories/Neighbors.pattern_end": "Core0.Neighbors.pattern_end",
+    "theories/Neighbors.copy_end": "Core0.Neighbors.copy_end",
+    "theories/Neighbors.index_end": "Core0.Neighbors.index_end",
+}
 
 REPORT = "pilot/ReportAssumptions.v"
 REPORT_IMPORT = ("From ContractPilot Require Import ByteIsCore ByteIsProof SameBytesCore "
