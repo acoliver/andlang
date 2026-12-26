@@ -24,7 +24,7 @@ pub fn entry_facts(d: Descriptor) -> Facts {
     out
 }
 
-fn give_of(d: Descriptor) -> Give {
+pub fn give_of(d: Descriptor) -> Give {
     match d.returns {
         .Owned(t) => Give.Fn(Some(clone_ty(t))),
         _ => Give.Fn(None),

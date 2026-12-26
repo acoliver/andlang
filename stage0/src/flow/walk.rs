@@ -121,7 +121,7 @@ impl Analyzer<'_> {
         // its statement.
         let wrap = !consume
             && e.ty != Ty::Never
-            && !matches!(e.kind, ExprKind::Temp(_) | ExprKind::Move(_) | ExprKind::Take(_))
+            && !matches!(e.kind, ExprKind::Temp(_) | ExprKind::Move(_))
             && self.p.needs_drop(e.ty);
         if wrap {
             let ty = e.ty;

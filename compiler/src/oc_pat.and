@@ -108,6 +108,7 @@ pub fn test(g: Globals, base: Access, how: Source, p: Pat, yes: usize, no: usize
             var tag = List[Field].new()
             tag.push(Field.Fst)
             const mid = label(mut cx)
+            synth(mut cx, Op.Tests(v))
             synth(mut cx, Op.Branch(extend(base, tag), mid, no))
             synth(mut cx, Op.Label(mid))
             var parts = List[(Access, usize)].new()
@@ -331,6 +332,9 @@ pub fn copy_slot(mut cx: Cx, u: usize, take sh: Tree[()]) -> Result[usize, Strin
         const t = temp(mut cx, take sh)
         cx.staged.push((u, t))
         return Ok(t)
+    }
+    if cx.hoisted {
+        return Ok(u)
     }
     cx.depths[u] = cx.scopes.len()
     declare(mut cx, u)?

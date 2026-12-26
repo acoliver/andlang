@@ -451,6 +451,8 @@ enum Except {
     /// Selected at run time by the arm that matched (`sel` holds its
     /// index, or -1 if none did).
     Dynamic(String, Vec<Vec<Rule>>),
+    /// Nothing: an operand, held only until the later ones are evaluated.
+    Operand,
 }
 
 #[derive(Clone)]

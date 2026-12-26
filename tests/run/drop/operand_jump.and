@@ -1,0 +1,71 @@
+// spec: own.drop, expr.order
+// since: v0.09
+// stdout-file: operand_jump.out
+// A jump out of an operand destroys the operands evaluated before it.
+struct Noisy { id: i32 }
+impl Drop for Noisy { fn drop(mut self) { println("drop {self.id}") } }
+
+struct Pair { a: Noisy, n: usize }
+enum Shape { Both(Noisy, usize) }
+
+fn make(id: i32) -> Noisy { Noisy { id } }
+fn num(c: bool) -> usize? { if c { Some(1) } else { None } }
+fn one(take a: Noisy, n: usize) -> usize { n + a.id as! usize }
+fn two(take a: Noisy, take b: Noisy, n: usize) -> usize { n }
+
+fn local(c: bool) -> usize? {
+    const s = make(1)
+    Some(one(take s, num(c)?))
+}
+fn several(c: bool) -> usize? { Some(two(make(1), make(2), num(c)?)) }
+fn field(c: bool) -> usize? {
+    const p = Pair { a: make(3), n: num(c)? }
+    Some(p.n)
+}
+fn element(c: bool) -> usize? {
+    const t = (make(4), num(c)?)
+    Some(t.1)
+}
+fn payload(c: bool) -> usize? {
+    const s = Shape.Both(make(5), num(c)?)
+    match s { .Both(_, n) => Some(n) }
+}
+fn listed(c: bool) -> usize? {
+    const xs = [make(6), if c { make(7) } else { return None }]
+    Some(xs.len())
+}
+fn value(c: bool) -> usize? {
+    const f: fn(take Noisy, usize) -> usize = one
+    Some(f(make(8), num(c)?))
+}
+fn assigned(c: bool) -> usize? {
+    var xs = [make(9), make(10)]
+    xs[num(c)?] = make(11)
+    Some(xs.len())
+}
+fn repeated() -> usize {
+    var sum: usize = 0
+    for i in 0..3 {
+        sum += one(make(12), if i == 0 { continue } else if i == 2 { break } else { i })
+    }
+    sum
+}
+fn text(c: bool) -> usize? {
+    const t = ("heap".to_string(), num(c)?)
+    Some(t.1)
+}
+
+fn main() {
+    for c in [false, true] {
+        println("local {local(c) is Some(_)}")
+        println("several {several(c) is Some(_)}")
+        println("field {field(c) is Some(_)}")
+        println("element {element(c) is Some(_)}")
+        println("payload {payload(c) is Some(_)}")
+        println("listed {listed(c) is Some(_)}")
+        println("value {value(c) is Some(_)}")
+        println("assigned {assigned(c) is Some(_)}")
+        println("text {text(c) is Some(_)}")
+    }
+    println("repeated {repeated()}")
+}

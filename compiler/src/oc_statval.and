@@ -8,14 +8,15 @@
 // (oc_fixed.named_part).
 
 import self.body.{Body}
-import self.ir.{Expr, Block}
-import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_types.{fixed_shape, scoped_kind, shape}
+import self.ir.{Block, Expr}
+import self.oc_args.{static_text}
+import self.oc_build.{Cx, FixedLocal, deliver, owner, temp_of}
 import self.oc_mir.{Dest}
-import self.oc_build.{Cx, FixedLocal, temp, owner, deliver}
 import self.oc_view.{Origin}
 import self.og_graph.{Field}
+import self.og_types.{fixed_shape, scoped_kind, shape}
+import self.types.{Ty}
 
 /// Whether every view in the value of `e` is a text literal: `e` has no
 /// view, or is a literal, or a tuple or variant of such parts, or a block,
@@ -67,7 +68,7 @@ fn static_block(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
 /// Static value `e` of type `t` (`static_value`) built into a fresh
 /// temporary, each view part of which is a name of static text.
 pub fn static_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
-    const k = temp(mut cx, fixed_shape(g, src, t)?)
+    const k = temp_of(mut cx, fixed_shape(g, src, t)?, t)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(k)))?
     var os = List[(List[Field], Origin)].new()
     os.push((List.new(), Origin.Text))
@@ -87,7 +88,7 @@ pub fn value_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) ->
         return chosen_temp(g, src, b, mut cx, s, ty)
     }
     var sh = shape(g, src, ty)?
-    const t = temp(mut cx, take sh)
+    const t = temp_of(mut cx, take sh, ty)
     deliver(g, src, b, mut cx, s, Dest.Init(owner(t)))?
     Ok(t)
 }
@@ -97,9 +98,37 @@ pub fn value_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) ->
 /// each arm's views are checked where its bindings are set, and add what
 /// they view to the temporary's origins (oc_fixlocal.fixed_into).
 fn chosen_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
-    const k = temp(mut cx, fixed_shape(g, src, t)?)
+    const k = temp_of(mut cx, fixed_shape(g, src, t)?, t)
     cx.fixed_locals.push(FixedLocal { slot: k, depth: 0 })
     cx.text_temps.push((k, List.new()))
     deliver(g, src, b, mut cx, e, Dest.Init(owner(k)))?
     Ok(k)
+}
+
+/// Whether `e` chooses among text literals: an `if` with an `else`, a
+/// `match` or a block, each result of which is a literal or such a choice
+/// and each block of which has no statements.
+pub fn literal_choice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, t, Some(els)) => literal_block(b, t) && literal_block(b, els),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !static_text(b, a.body) && !literal_choice(b, a.body) {
+                    return false
+                }
+            }
+            !arms.is_empty()
+        },
+        .Block(blk) => literal_block(b, blk),
+        _ => false,
+    }
+}
+
+pub fn literal_block(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    match bl.tail {
+        Some(y) => bl.stmts.is_empty() && (static_text(b, y) || literal_choice(b, y)),
+        None => false,
+    }
 }

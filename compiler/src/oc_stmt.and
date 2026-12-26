@@ -1,0 +1,48 @@
+// A statement as a region of the candidate's graph, which its temporaries
+// end with ([own.drop]).
+
+import self.ir.{Expr}
+import self.body.{Body}
+import self.oc_build.{Cx, synth, open_scope, close_scope}
+import self.oc_flow.{label}
+import self.oc_mir.{Op, Region}
+
+/// Whether statement `e` opens regions for its parts itself. A view that
+/// ends before its arms is one of the block it is in (oc_view.release_dead).
+pub fn branches(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, _, _) | .Match(_, _, _) | .Block(_) | .Loop(_, _) | .While(_, _, _) => true,
+        .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) => true,
+        _ => false,
+    }
+}
+
+/// Whether the innermost view held is one of the block being built, which
+/// a statement's arms may end: a region around them could not be left first.
+pub fn block_view(cx: Cx) -> bool {
+    if cx.views.is_empty() {
+        return false
+    }
+    const (_, u) = cx.views[cx.views.len() - 1]
+    cx.depths[u as usize] == cx.scopes.len()
+}
+
+/// A statement's temporaries end with it ([own.drop]), so it is a region
+/// of its own. Its end label, and the loans open around it.
+pub fn begin_stmt(mut cx: Cx) -> (usize, usize) {
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    (after, cx.open.len())
+}
+
+pub fn end_stmt(mut cx: Cx, end: (usize, usize)) -> Result[(), String] {
+    if cx.open.len() != end.1 {
+        return Err("oc: a statement that leaves a loan open (not yet)".to_string())
+    }
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(end.0))
+    synth(mut cx, Op.Label(end.0))
+    Ok(())
+}

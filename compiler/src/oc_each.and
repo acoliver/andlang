@@ -24,8 +24,8 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Mode, Origins}
 import self.og_types.{shape, text_array}
 import self.og_facts.{clone_access, clone_ty}
-import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, Loop, temp, owner, stand, place_access, open_scope, close_scope, add, synth}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of, Site}
+import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, open_scope, close_scope, add, synth}
 import self.oc_flow.{label, contents, full_expression}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
@@ -532,12 +532,14 @@ fn lent_items(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?,
 /// turn). Where `e` is a place `p`, `p` is moved and any live borrow of it
 /// conflicts. A computed `e` is evaluated once into the holder, and its
 /// temporaries end before the loop.
-pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: u32, p: Place?, e: Id[Expr], body: Id[Block]) -> Result[(), String] {
+pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, iter: u32, v: u32, p: Place?, e: Id[Expr], body: Id[Block]) -> Result[(), String] {
     const u = v as usize
     if !(b.locals[u].kind is .Const || b.locals[u].kind is .Var) {
         return Err("oc: a consuming `for` binding of this kind (not yet)".to_string())
     }
     const (holder, src_sh) = held_source(g, src, b, mut cx, p, e)?
+    // The holder stands for the loop's hidden iterator (oc_drops).
+    cx.sites.made.push((cx.i, holder, Site { file: b.file, span: b.locals[iter as usize].decl }))
     const item_sh = shape(g, src, b.locals[u].ty)?
     var ps0 = List[(Passing, Tree[()])].new()
     ps0.push((Passing.ByBorrow, clone_ty(src_sh)))
@@ -579,12 +581,12 @@ fn held_source(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place?, e: Id[E
             return Err("oc: a consuming `for` over a borrowed parameter".to_string())
         }
         const sh = shape(g, src, ty)?
-        const holder = temp(mut cx, clone_ty(sh))
+        const holder = temp_of(mut cx, clone_ty(sh), ty)
         add(mut cx, Op.Assign(Dest.Init(owner(holder)), Rv.Use(Value.Move(acc))))?
         return Ok((holder, sh))
     }
     const sh = shape(g, src, b.exprs.get(e).ty)?
-    const holder = temp(mut cx, clone_ty(sh))
+    const holder = temp_of(mut cx, clone_ty(sh), b.exprs.get(e).ty)
     full_expression(g, src, b, mut cx, e, Dest.Init(owner(holder)))?
     Ok((holder, sh))
 }

@@ -20,7 +20,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, if_is_guarded, scoped_let_else, binds}
-import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on, let_else}
+import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on, let_else, fresh}
 import self.oc_view.{end_views, close_views, release_dead, touch}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
@@ -28,7 +28,7 @@ import self.oc_bind.{owned_copies, owned_copies_only, bound_value, jump_out, lea
 import self.oc_named.{name_open}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
-import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
+import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
 import self.oc_leaf.{leafy, field_of_view, viewing}
 import self.oc_site.{enter, enter_stmt, leave}
 import self.oc_args.{through_call}
@@ -101,7 +101,7 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
     // No value is returned from under a scoped binding (oc_bind): it is
     // returned once the binding has ended.
     if dest is .Return && bound_value(g, src, b, cx, e) {
-        const t = temp(mut cx, shape(g, src, x.ty)?)
+        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
         regions(g, src, b, mut cx, e, Dest.Init(owner(t)))?
         return add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))
     }
@@ -188,7 +188,7 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
             if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) {
                 return deliver(g, src, b, mut cx, r, Dest.Return)
             }
-            const t = temp(mut cx, shape(g, src, x.ty)?)
+            const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
             deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
             run(g, src, b, mut cx, 0)?
             if cx.live {
@@ -213,6 +213,7 @@ fn bound_ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Res
         Some(r) => {
             const depth = cx.binds[0].scopes
             const t = temp_at(mut cx, shape(g, src, b.exprs.get(r).ty)?, depth)
+            cx.sites.temps.push((cx.i, t, b.exprs.get(r).ty))
             deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
             if !cx.live {
                 return Ok(())
@@ -339,7 +340,7 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?,
                 reached(cx)?
                 run(g, src, b, mut cx, mark)?
             } else {
-                const v = temp(mut cx, shape(g, src, b.exprs.get(t).ty)?)
+                const v = temp_of(mut cx, shape(g, src, b.exprs.get(t).ty)?, b.exprs.get(t).ty)
                 deliver(g, src, b, mut cx, t, Dest.Init(owner(v)))?
                 reached(cx)?
                 run(g, src, b, mut cx, mark)?
@@ -418,6 +419,14 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
     }
     ref x = b.exprs.get(c)
     if x.kind is .Is(s, pat, moves) {
+        if binds(pat) && fresh(g, src, b, cx, s, pat) {
+            return if_chain(g, src, b, mut cx, c, t, els, take dest)
+        }
+        // One that binds only owned copies needs the call's result no
+        // longer than the test, whose temporaries end there ([own.drop]).
+        if !moves && !(pat is .Or(_)) && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) && owned_copies_only(g, src, b, pat) {
+            return if_chain(g, src, b, mut cx, c, t, els, take dest)
+        }
         if binds(pat) || (!moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)) {
             return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
         }
@@ -446,7 +455,7 @@ fn if_view_copies(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], s:
     const test = temp(mut cx, Tree.Int(()))
     var slots = List[usize].new()
     for u in us {
-        slots.push(temp(mut cx, shape(g, src, b.locals[u as usize].ty)?))
+        slots.push(temp_of(mut cx, shape(g, src, b.locals[u as usize].ty)?, b.locals[u as usize].ty))
     }
     const (read, yes, no, after) = (label(mut cx), label(mut cx), label(mut cx), label(mut cx))
     const before = cx.open.len()
@@ -550,7 +559,7 @@ fn scoped_else_stmt(g: Globals, src: Sources, b: Body, cx: Cx, st: Stmt) -> (Id[
 /// A condition's value, in a fresh temporary the branch tests.
 pub fn condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr]) -> Result[usize, String] {
     var s = shape(g, src, b.exprs.get(c).ty)?
-    const t = temp(mut cx, take s)
+    const t = temp_of(mut cx, take s, b.exprs.get(c).ty)
     full_expression(g, src, b, mut cx, c, Dest.Init(owner(t)))?
     Ok(t)
 }
@@ -605,7 +614,7 @@ fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[B
     if !(ty is .Int(_) || ty is .Bool || ty is .Char || ty is .String) || dest is .Name(_) || dest is .View(_) {
         return Err("oc: a loop result other than an owned scalar (not yet)".to_string())
     }
-    const t = temp(mut cx, shape(g, src, ty)?)
+    const t = temp_of(mut cx, shape(g, src, ty)?, ty)
     looped(g, src, b, mut cx, id, None, Some((t, ty)), body)?
     if cx.live {
         add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?

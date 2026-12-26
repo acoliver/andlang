@@ -415,6 +415,19 @@ pub fn arm_view(b: Body, cx: Cx, s: Id[Expr]) -> (usize, u32)? {
     Some((h, u))
 }
 
+/// Whether `e` mentions a view of this block. A call in `e` may have to
+/// end the loan of one its arguments read before it runs
+/// (oc_release.release_before_call), which cannot be done from inside
+/// another region.
+pub fn reads_view(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    for v in cx.views {
+        if cx.depths[v.1 as usize] == cx.scopes.len() && uses_name(b, e, v.1) {
+            return true
+        }
+    }
+    false
+}
+
 /// Whether expression `e` mentions name `u`.
 pub fn uses_name(b: Body, e: Id[Expr], u: u32) -> bool {
     var set = List[u32].new()

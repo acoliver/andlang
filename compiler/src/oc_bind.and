@@ -29,14 +29,14 @@ import self.og_types.{signature, shape, scoped_shape, scoped_kind, variant_path,
 import self.og_views_ok.{origin_indices, valid_originb}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg, Callee, Region, Binding, held, held_of}
-import self.oc_build.{Cx, Loop, add, synth, temp, owner, stand, open_scope, close_scope}
+import self.oc_build.{Cx, Loop, add, synth, temp, temp_of, owner, stand, open_scope, close_scope}
 import self.oc_call.{call_of}
 import self.oc_args.{arguments, Consumer}
 import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto, copy_slot}
 import self.oc_match.{Source, extend}
-import self.oc_view.{is_name}
+import self.oc_view.{is_name, reads_view}
 import self.oc_released.{released, use_released, view_source, text_name}
 import self.oc_hand.{returns_scoped, handing}
 import self.oc_named.{lent_origins, named_hold, named_scrutinee}
@@ -123,7 +123,7 @@ fn result_origins(d: Descriptor) -> Result[(Tree[()], List[usize]), String] {
 /// stored to a fresh slot under a new loan: the slot and the loan. The
 /// holds above `kept` are its arguments'.
 pub fn open_binding(g: Globals, src: Sources, mut cx: Cx, ty: Ty, kept: usize, take rv: Rv, take origin: Tree[()], take from: List[Access]?) -> Result[(usize, usize), String] {
-    const slot = temp(mut cx, scoped_shape(g, src, ty)?)
+    const slot = temp_of(mut cx, scoped_shape(g, src, ty)?, ty)
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Assign(Dest.Bind(h, slot), rv))?
@@ -172,7 +172,13 @@ pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
     var temps = List[(usize, usize)].new()
     for u in bound_us {
         const sh = shape(g, src, b.locals[u as usize].ty)?
-        temps.push((u as usize, temp(mut cx, take sh)))
+        temps.push((u as usize, temp_of(mut cx, take sh, b.locals[u as usize].ty)))
+    }
+    // The call's own temporaries end with the test ([own.drop]).
+    const apart = !reads_view(b, cx, s)
+    if apart {
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
     }
     const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
     const h = match loan {
@@ -188,6 +194,12 @@ pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
     synth(mut cx, Op.Label(done))
     cx.ops.push(Op.Release(h))
     unbind(mut cx, h)
+    if apart {
+        const tested = label(mut cx)
+        close_scope(mut cx)
+        synth(mut cx, Op.Fall(tested))
+        synth(mut cx, Op.Label(tested))
+    }
     synth(mut cx, Op.Branch(owner(flag), ok, no))
     synth(mut cx, Op.Label(ok))
     for (u, t) in temps {
@@ -616,10 +628,11 @@ fn scoped_test(g: Globals, src: Sources, b: Body, h: usize, slot: usize, at: Lis
         .Tuple(_) | .Struct(_, _) => if !refutable(p) {
             return either(mut cx, yes, no)
         },
-        .Variant(_, _, _) => {
+        .Variant(_, v, _) => {
             var tag = to_list(at[..])
             tag.push(Field.Fst)
             const mid = label(mut cx)
+            synth(mut cx, Op.Tests(v))
             synth(mut cx, Op.Branch(extend(owner(slot), tag), mid, no))
             synth(mut cx, Op.Label(mid))
         },

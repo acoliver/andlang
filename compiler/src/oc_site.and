@@ -9,6 +9,7 @@ import self.ir.{Expr, Stmt}
 import self.body.{Body}
 import self.oc_build.{Cx}
 import self.oc_mir.{Op, Site}
+import self.types.{Ty}
 
 /// The expression being lowered, the last one marked, and what the code
 /// emitted so far comes from: from each PC on, up to the next entry's,
@@ -17,9 +18,16 @@ pub struct Sites {
     pub now: Site?
     pub marked: Site?
     pub placed: List[(usize, Site?)]
+    /// The source type of each temporary that has one, by function and slot.
+    pub temps: List[(usize, usize, Ty)]
+    /// The expression a temporary was made for, by function and slot, where
+    /// that is not what is stored in it whole.
+    pub made: List[(usize, usize, Site)]
+    /// The variant each branch on an enum's tag tests for, by PC.
+    pub tags: List[(usize, u32)]
 }
 
-pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new() } }
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new() } }
 
 /// Expression `e` is lowered from here on. The site it replaces, for
 /// `leave`. A clause's expression is in the file the clause is written
@@ -74,10 +82,13 @@ pub fn mark(mut cx: Cx, next: Op) {
     }
 }
 
-/// Notes, if `op` is a marker, that the nodes from `pc` on are its site's.
-pub fn place(mut placed: List[(usize, Site?)], op: Op, pc: usize) {
-    if op is .At(s) {
-        placed.push((pc, Some(s)))
+/// Notes, if `op` is a marker, that the nodes from `pc` on are its site's,
+/// or which variant the node at `pc` tests for.
+pub fn place(mut sites: Sites, op: Op, pc: usize) {
+    match op {
+        .At(s) => sites.placed.push((pc, Some(s))),
+        .Tests(v) => sites.tags.push((pc, v)),
+        _ => {},
     }
 }
 

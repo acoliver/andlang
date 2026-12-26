@@ -98,13 +98,13 @@ fn test_ok(g: Globals, src: Sources, b: Body, s: Id[Expr], pat: Pat, moves: bool
     (first || place_in(b, s) is None) && viewless(g, src, b.exprs.get(s).ty)
 }
 
-fn viewless(g: Globals, src: Sources, t: Ty) -> bool {
+pub fn viewless(g: Globals, src: Sources, t: Ty) -> bool {
     !(g.is_scoped_in(src, t) || g.bw_scoped(src, t))
 }
 
 /// The names pattern `p` binds; false where it has alternatives that
 /// bind or a form this does not follow.
-fn bound_locals(p: Pat, mut out: List[u32]) -> bool {
+pub fn bound_locals(p: Pat, mut out: List[u32]) -> bool {
     match p {
         .Bind(u, sub) => {
             out.push(u)

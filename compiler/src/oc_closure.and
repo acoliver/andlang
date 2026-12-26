@@ -34,7 +34,7 @@ import self.og_graph.{Tree}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, Closure, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access}
+import self.oc_build.{Cx, Closure, deliver, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access}
 import self.oc_match.{shared_access}
 import self.oc_flow.{label}
 import self.oc_view.{is_name}
@@ -150,7 +150,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     if cx.closures[k].params.len() != args.len() {
         return Err("oc: a closure call with a different number of arguments".to_string())
     }
-    const result = temp(mut cx, shape(g, src, b.exprs.get(e).ty)?)
+    const result = temp_of(mut cx, shape(g, src, b.exprs.get(e).ty)?, b.exprs.get(e).ty)
     const values = arguments(g, src, b, mut cx, args)?
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
@@ -241,7 +241,7 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
             return Err("oc: a closure argument after a lent one that does something (not yet)".to_string())
         }
         ref x = b.exprs.get(e)
-        const t = temp(mut cx, shape(g, src, x.ty)?)
+        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
         match place_in(b, e) {
             Some(q) => {
                 if is_indexed(b, q) {
