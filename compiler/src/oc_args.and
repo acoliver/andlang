@@ -23,6 +23,7 @@ import self.oc_site.{site_of}
 import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
 import self.oc_static.{static_read}
 import self.oc_statval.{literal_choice}
+import self.oc_stmt.{completed}
 import self.oc_taken.{open_view}
 import self.oc_view.{lend, names, untrimmed}
 import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
@@ -754,6 +755,14 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     if lent_copy(g, src, b, cx, e, mut ps)? is Some(p) {
         return Ok(p)
     }
+    // Borrow a field of a computed owner in place. Moving it to another
+    // slot would split one destruction into the field and the remainder.
+    ref part = b.exprs.get(y)
+    if part.kind is .Field(_, _) && g.needs_drop(part.ty) && owned_call_field(b, y) {
+        const (a, ty) = view_part(g, src, b, mut cx, y)?
+        ps.push((Passing.ByBorrow, shape(g, src, ty)?))
+        return Ok(Pend.Ready(Arg.Lend(a)))
+    }
     const t = evaluated(g, src, b, mut cx, y)?
     const s = shape(g, src, b.exprs.get(y).ty)?
     ps.push((Passing.ByBorrow, s))
@@ -903,6 +912,25 @@ fn returned_text(g: Globals, b: Body, e: Id[Expr]) -> bool {
     false
 }
 
+pub fn owned_call_field(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Field(base, _) => owned_call_field(b, base),
+        .Call(_, _) => !(x.ty is .Ref(_)),
+        _ => false,
+    }
+}
+
+/// A block passes on its tail value. The block's own temporaries end
+/// before the caller receives it.
+fn producer(b: Body, e: Id[Expr]) -> Site {
+    ref x = b.exprs.get(e)
+    if x.kind is .Block(k) && b.blocks.get(k).tail is Some(t) {
+        return producer(b, t)
+    }
+    site_of(b, e)
+}
+
 /// `e` evaluated now into a fresh temporary: a copy-type place of
 /// integer leaves copied leaf by leaf, anything else delivered.
 pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
@@ -912,7 +940,7 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
     const s = shape(g, src, x.ty)?
     const t = temp_of(mut cx, clone_ty(s), x.ty)
-    cx.sites.made.push((cx.i, t, site_of(b, e)))
+    cx.sites.made.push((cx.i, t, producer(b, e)))
     // A part of an element has no leaves of its own to copy from
     // (oc_elem): it is read as a value below.
     const direct = match place_in(b, e) {
@@ -946,7 +974,7 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             return Ok(t)
         }
     }
-    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    completed(g, src, b, mut cx, e, t)?
     Ok(t)
 }
 

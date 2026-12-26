@@ -471,7 +471,7 @@ fn grant_names(ops: [Op]) -> Result[List[usize], String] {
 fn node_count(op: Op, vias: [usize]) -> usize {
     match op {
         .Use(n) if vias.contains(n) => 1,
-        .Label(_) | .Use(_) | .At(_) | .Tests(_) | .EndLocal(_) => 0,
+        .Label(_) | .Use(_) | .At(_) | .Tests(_) | .EndExpr(_, _) => 0,
         .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
@@ -480,7 +480,7 @@ fn node_count(op: Op, vias: [usize]) -> usize {
 fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
-        .Label(_) | .At(_) | .Tests(_) | .EndLocal(_) => {},
+        .Label(_) | .At(_) | .Tests(_) | .EndExpr(_, _) => {},
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
             .Lent(h, m, a) => {
@@ -645,7 +645,7 @@ pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
     const idx = m.index
     var out = "fn {idx} {name}\n".to_string()
     for op in m.ops {
-        if op is .At(_) || op is .Tests(_) || op is .EndLocal(_) {
+        if op is .At(_) || op is .Tests(_) || op is .EndExpr(_, _) {
             continue
         }
         const line = op_text(op)
@@ -704,7 +704,7 @@ fn op_text(op: Op) -> String {
             "branch {t} L{yes} L{no}".to_string()
         },
         .Label(l) => "L{l}:".to_string(),
-        .At(_) | .Tests(_) | .EndLocal(_) => String.new(),
+        .At(_) | .Tests(_) | .EndExpr(_, _) => String.new(),
         .Assign(d, rv) => {
             const to = dest_text(d)
             const what = rv_text(rv)

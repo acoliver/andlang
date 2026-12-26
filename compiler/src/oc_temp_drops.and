@@ -1,15 +1,15 @@
 // For `andlang oc-drops`: the temporaries the graph and the core destroy
-// where a jump leaves, each named by where it is made.
+// at jumps and normal expression exits, named by where each is made.
 
 import self.ast.{Span}
 import self.body.{Body}
-import self.core.{CoreFn, CoreProgram}
+import self.core.{CoreFn}
 import self.diag.{line_col}
 import self.globals.{Globals}
 import self.ir.{Block}
 import self.oc_check.{Candidate}
-import self.oc_core_drops.{Temp, core_temp_exit, has_gone, input_value, jumps_out, overwrites, unnamed}
-import self.oc_drops.{Locals, end_local_at, exit_at, exit_name, holds, leaving, shown}
+import self.oc_core_drops.{input_value}
+import self.oc_drops.{Locals, end_expr_at, exit_at, exit_name, holds, leaving, shown}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
 import self.oc_tested.{Tested, is_tested, ruled_out, tagged_rows}
@@ -162,11 +162,37 @@ fn ends_before(l: Locals, exit: usize, s: Span) -> bool {
     false
 }
 
-fn temp_line(c: Candidate, l: Locals, exit: usize, span: Span) -> String {
+pub struct TempSites {
+    pub sites: List[String]
+    pub orders: List[String]
+}
+
+pub fn no_temps() -> TempSites { TempSites { sites: List.new(), orders: List.new() } }
+
+/// Each normal closure close is a single retirement edge in the graph and
+/// a sequence of Drops in one core block. Deduplicate complete sequences,
+/// never the occurrences within one sequence.
+fn record(c: Candidate, l: Locals, exit: usize, span: Span, mut out: TempSites, mut order: String) {
     const text = c.src.texts[l.file as usize].as_str()
     const (a, b) = line_col(text, span.start)
     const (x, y) = line_col(text, span.end)
-    "{exit_name(c, l, exit)}\t{a}:{b}-{x}:{y}"
+    const at = "{a}:{b}-{x}:{y}"
+    const end = exit_name(c, l, exit)
+    say(mut out.sites, "{end}\t{at}")
+    if exit > l.jumps.len() && l.statement_drops[exit - l.jumps.len() - 1] is Some((_, .ClosureCall)) {
+        if order.is_empty() {
+            order.push_str("{end}\t".as_str())
+        } else {
+            order.push_str(" then ")
+        }
+        order.push_str(at.as_str())
+    }
+}
+
+fn finish_order(mut out: TempSites, take order: String) {
+    if !order.is_empty() {
+        say(mut out.orders, take order)
+    }
 }
 
 fn say(mut said: List[String], take line: String) {
@@ -231,9 +257,11 @@ fn made_origin(c: Candidate, i: usize, slot: usize, file: u32) -> Span? {
 
 /// A call borrows one argument even when several branches fill its slot.
 /// Use the argument's own site before looking at individual stores.
-fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, statement_exit: bool, mut said: List[String]) {
-    if statement_exit && made_origin(c, i, slot, l.file) is Some(s) {
-        say(mut said, temp_line(c, l, exit, s))
+fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, statement_exit: bool, mut out: TempSites, mut order: String) {
+    if made_origin(c, i, slot, l.file) is Some(s) {
+        if statement_exit || !ends_before(l, exit, s) {
+            record(c, l, exit, s, mut out, mut order)
+        }
         return
     }
     ref code = c.lowered.program.code
@@ -242,37 +270,30 @@ fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: T
         if node_slot(code[w.pc]) is Some(to) && to == slot {
             if site_at(c.sites[..], w.pc) is Some(s) && s.file == l.file && typed_at(c, i, s.span, ty) {
                 if statement_exit || !ends_before(l, exit, s.span) {
-                    say(mut said, temp_line(c, l, exit, s.span))
+                    record(c, l, exit, s.span, mut out, mut order)
                 }
                 shown = true
             }
         }
     }
-    for (f, to, s) in c.made {
-        if !shown && f == i && to == slot && s.file == l.file {
-            if statement_exit || !ends_before(l, exit, s.span) {
-                say(mut said, temp_line(c, l, exit, s.span))
-            }
-            shown = true
-        }
-    }
     if !shown {
-        say(mut said, "UNKNOWN\t{exit_name(c, l, exit)}")
+        say(mut out.sites, "UNKNOWN\t{exit_name(c, l, exit)}")
     }
 }
 
-pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals) -> Result[List[String], String] {
+pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals) -> Result[TempSites, String] {
     ref code = c.lowered.program.code
-    var said = List[String].new()
+    var out = no_temps()
     for x in tagged_rows(c, i, d, rows)? {
         ref r = rows[x.row]
         const how = leaving(code[r.pc])
-        const local = end_local_at(c, l, r.pc)
-        if how is .Stay && local is None {
+        if how is .Stay {
             continue
         }
+        const local = end_expr_at(c, l, r.pc)
+        const first = match local { Some((_, n)) => n, None => 0 }
         const exit = match local {
-            Some(u) => l.jumps.len() + 1 + u as usize,
+            Some((u, _)) => l.jumps.len() + 1 + u as usize,
             None => match site_at(c.sites[..], r.pc) {
                 Some(s) => exit_at(l, s.file, s.span, how),
                 None => 0,
@@ -288,13 +309,15 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
                 None => return Err("a move of no part of a slot".to_string()),
             }
         }
+        var order = String.new()
         for level in r.levels {
             for j in level.1 {
-                if j is .RetireLocal(slot) && slot >= l.tys.len() && holds(facts[slot]) {
+                if j is .RetireLocal(slot) && slot >= l.tys.len() && slot >= first && holds(facts[slot]) {
                     const ty = match temp_ty(c, i, slot) {
                         Some(ty) => ty,
                         None => {
-                            // A flag, a count or a loop's unit owns nothing.
+                            // Flags, counts, loop units and snapshots of
+                            // borrowed closure arguments own nothing.
                             ref sh = d.locals[slot - d.params.len()]
                             if sh is .Int(_) || sh is .Unit(_) {
                                 continue
@@ -305,15 +328,16 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
                     if !owes(c.g, facts, slot, [][..], ty, x.tests) {
                         continue
                     }
-                    graph_temp(c, i, rows, l, slot, ty, exit, local is Some(_), mut said)
+                    graph_temp(c, i, rows, l, slot, ty, exit, local is Some(_), mut out, mut order)
                 }
             }
-            if local is Some(_) || how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
                 break
             }
         }
+        finish_order(mut out, take order)
     }
-    Ok(said)
+    Ok(out)
 }
 
 /// The span of the operation that computed value `v`, through the slots
@@ -351,33 +375,26 @@ fn put_in(f: CoreFn, slot: u32) -> u32? {
     None
 }
 
-pub fn core_temps(c: Candidate, p: CoreProgram, i: usize, l: Locals, gone: List[List[(u32, usize)]]) -> List[String] {
-    var said = List[String].new()
-    var nth: usize = 0
-    for f in p.fns {
-        if f.source as usize != i || f.predicate is Some(_) {
-            continue
-        }
-        const home = p.anchors[f.anchor as usize].file
-        nth += 1
-        for blk in f.blocks {
-            for j in 0..blk.ops.len() {
-                if blk.ops[j] is .Drop(slot, path, _) && path.is_empty() && unnamed(l, slot) && !overwrites(blk, j, slot) {
-                    const (exit, local) = core_temp_exit(l, home, blk.sites[j])
-                    if exit == 0 || (!local && !jumps_out(f, blk, l, home, exit)) || !has_gone(gone[nth - 1], slot, exit) {
-                        continue
-                    }
-                    const at = if (slot as usize) < l.tys.len() { Some(l.decls[slot as usize]) } else { match put_in(f, slot) {
-                        Some(v) => made_at(f, v),
-                        None => None,
-                    } }
-                    match at {
-                        Some(s) => say(mut said, temp_line(c, l, exit, s)),
-                        None => say(mut said, "UNKNOWN\t{exit_name(c, l, exit)}"),
-                    }
-                }
+/// Only live whole-slot drops recorded by run_drop, in execution order.
+/// Do not concatenate observations from different paths or lifted bodies.
+pub fn core_temps(c: Candidate, f: CoreFn, l: Locals, visits: List[List[(u32, usize)]], mut out: TempSites) {
+    for visit in visits {
+        var order = String.new()
+        var last: usize = 0
+        for (slot, exit) in visit {
+            if exit != last {
+                finish_order(mut out, std.mem.replace(mut order, String.new()))
+                last = exit
+            }
+            const at = if (slot as usize) < l.tys.len() { Some(l.decls[slot as usize]) } else { match put_in(f, slot) {
+                Some(v) => made_at(f, v),
+                None => None,
+            } }
+            match at {
+                Some(s) => record(c, l, exit, s, mut out, mut order),
+                None => say(mut out.sites, "UNKNOWN\t{exit_name(c, l, exit)}"),
             }
         }
+        finish_order(mut out, take order)
     }
-    said
 }

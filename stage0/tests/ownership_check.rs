@@ -517,3 +517,407 @@ fn main() {}
     assert!(text.starts_with("TEMPS\t2 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
 }
+
+#[test]
+fn a_call_statement_destroys_its_unused_result_and_borrowed_operand() {
+    let source = r#"fn keep(take xs: String) -> String { xs }
+fn observe(xs: String) { println("{xs}") }
+fn statement(take xs: String, take ys: String) {
+    keep(take xs)
+    observe(take ys);
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "unused-call-result", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn calls_assigned_to_the_same_place_have_distinct_normal_exits() {
+    let source = r#"fn size(xs: String) -> usize { xs.len() }
+fn assigned(take xs: String, take ys: String) -> usize {
+    var n: usize = 0
+    n = size(take xs)
+    n += size(take ys)
+    return n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "repeated-assignment", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+/// The first operand needs destruction on both exits: at `?` on error,
+/// or at the end of the assignment on success.
+#[test]
+fn an_assignment_cleans_up_on_both_exits() {
+    let source = r#"fn length(s: String) -> usize { s.len() }
+fn maybe(c: bool) -> Result[usize, String] {
+    if c { Ok(3) } else { Err("no".to_string()) }
+}
+fn combine(a: usize, b: usize) -> Result[usize, String] { Ok(a + b) }
+fn probe() -> Result[usize, String] {
+    var n: Result[usize, String] = Ok(0)
+    n = combine(length("first".to_string()), maybe(false)?)
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "assignment-before-question", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+/// Borrowing a field leaves its owner whole. A block passes its tail
+/// value on to the caller, even when the next operand can jump.
+#[test]
+fn a_borrowed_call_argument_keeps_its_producer() {
+    let source = r#"struct Pair { left: String, right: String }
+fn pair() -> Pair { Pair { left: "a".to_string(), right: "b".to_string() } }
+fn both(a: String, b: usize) -> usize { a.len() + b }
+fn probe(take x: String, y: usize?) -> usize? {
+    var n = both(pair().left, 0)
+    n = both({ take x }, y?)
+    Some(n)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "argument-producers", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t3 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn an_assignment_ends_its_operand_before_the_return_even_with_a_view() {
+    let source = r#"fn view(x: String, y: String, c: bool) -> str { if c { x.as_str() } else { y.as_str() } }
+fn both(a: str, b: String) -> usize { a.len() + b.len() }
+fn probe(take xs: String, take ys: String, take zs: String, c: bool) -> usize {
+    var n: usize = 0
+    const v = view(xs, zs, c)
+    n = both(v, take ys)
+    return n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "assignment-with-view", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t1 same\t0 graph-only\t0 core-only\nDROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn named_unit_call_tails_match_explicit_and_implicit_unit() {
+    let source = r#"fn observe(x: String) {}
+fn explicit(take x: String) { observe(take x); }
+fn implicit(take x: String) { observe(take x) }
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "named-unit-tails", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn named_call_block_tail_runs_defer_cleanup() {
+    let source = r#"fn size(x: String) -> usize { x.len() }
+fn deferred(take x: String) -> usize {
+    defer { println("done") }
+    size(take x)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "deferred-call-tail", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t1 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_live_view_loan_survives_the_named_call_tail() {
+    let source = r#"fn view(x: String, y: String, c: bool) -> str { if c { x.as_str() } else { y.as_str() } }
+fn both(a: str, b: String) -> usize { a.len() + b.len() }
+fn probe(take xs: String, take ys: String, take zs: String, c: bool) -> usize {
+    const v = view(xs, zs, c)
+    both(v, take ys)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "live-view-call-tail", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t1 same\t0 graph-only\t0 core-only\nDROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_nested_tail_can_release_a_view_before_the_call() {
+    let source = r#"fn view(x: String, y: String, c: bool) -> str { if c { x.as_str() } else { y.as_str() } }
+fn both(a: usize, b: String) -> usize { a + b.len() }
+fn probe(take xs: String, take ys: String, take zs: String, c: bool) -> usize {
+    const n = {
+        const v = view(xs, zs, c)
+        both(v.len(), take ys)
+    }
+    n
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "nested-view-tail", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS	1 same	0 graph-only	0 core-only
+DROPS	2 same	0 graph-only	0 core-only	0 skipped
+"
+    );
+}
+
+#[test]
+fn nested_named_call_tail_is_distinct_from_the_outer_call() {
+    let source = r#"fn size(x: String) -> usize { x.len() }
+fn both(x: String, y: usize) -> usize? { Some(x.len() + y) }
+fn probe(take x: String, take y: String) -> usize? {
+    both(take x, { size(take y) })
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "nested-call-tail", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn named_call_tail_cleans_prior_arguments_on_question_mark_jump() {
+    let source = r#"fn both(x: String, y: usize) -> usize? { Some(x.len() + y) }
+fn probe(take x: String, y: usize?) -> usize? {
+    both(take x, y?)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "call-tail-question", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn an_owned_named_call_tail_escapes_its_block() {
+    let source = r#"fn make() -> String { "owned".to_string() }
+fn keep(take x: String) -> String { x }
+fn probe() -> String {
+    keep({ make() })
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "owned-call-tail", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_closure_call_destroys_its_borrowed_computed_string_temporary() {
+    let source = r#"fn probe(c: bool) -> usize {
+    const size = (s: String) => s.len()
+    size(if c { "first".to_string() } else { "second".to_string() })
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "closure-computed-borrow", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t1 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_closure_call_borrows_a_place_that_survives_for_reuse() {
+    let source = r#"fn probe(take value: String) -> usize {
+    const size = (s: String) => s.len()
+    const first = size(value)
+    first + value.len()
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "closure-place-borrow", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_later_question_mark_can_jump_before_the_closure_runs() {
+    let source = r#"fn probe(take s: String, y: usize?) -> usize? {
+    const size = (x: String, n: usize) => x.len() + n
+    const a = size(take s, y?)
+    Some(a)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "closure-take-question", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_conditional_closure_operand_has_one_producer_on_each_exit() {
+    let source = r#"fn make() -> String { "hi".to_string() }
+fn probe(c: bool, y: usize?) -> usize? {
+    const f = (x: String, n: usize) => x.len() + n
+    const a = f(if c { make() } else { make() }, y?)
+    Some(a)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "closure-choice-question", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_closure_operand_survives_until_the_enclosing_named_call_ends() {
+    let source = r#"fn add(a: usize, b: usize) -> usize { a + b }
+fn probe(take s: String, y: usize?) -> usize? {
+    const size = (x: String) => x.len()
+    const a = add(size(take s), y?)
+    Some(a)
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "closure-in-named-call", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_closure_statement_drops_the_projected_owner_and_unused_result() {
+    let source = r#"struct Pair { v: String, w: String }
+fn pair() -> Pair { Pair { v: make(), w: make() } }
+fn make() -> String { "hi".to_string() }
+fn main() {
+    const f = (s: String) => make()
+    f(pair().v);
+}
+"#;
+    let (code, text) = decide("oc-drops", "closure-projection-result", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t2 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_discarded_closure_result_retires_before_both_borrowed_arguments() {
+    let source = r#"fn left() -> String { "left".to_string() }
+fn right() -> String { "right".to_string() }
+fn main() {
+    const f = (a: String, b: String) => "result".to_string()
+    f(left(), right());
+}
+"#;
+    let (code, text) = decide("oc-drops", "closure-result-order", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t3 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn a_borrowed_call_result_retires_before_its_own_operands() {
+    let source = r#"fn make() -> String { "part".to_string() }
+fn named(a: String, b: String) -> String { make() }
+fn main() {
+    const produce = (a: String, b: String) => make()
+    const size = (v: String) => v.len()
+    size(produce(make(), make()));
+    size(named(make(), make()));
+}
+"#;
+    let (code, text) = decide("oc-drops", "closure-nested-order", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t6 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn two_incoming_ownership_states_observe_the_same_closure_cleanup() {
+    let source = r#"struct Pair { v: String, w: String }
+fn pair() -> Pair { Pair { v: make(), w: make() } }
+fn make() -> String { "hi".to_string() }
+fn probe(take s: String, flag: bool) {
+    const f = (a: String, b: String) => make()
+    if flag { const z = take s; }
+    f(pair().v, make());
+}
+fn main() { probe(make(), true); }
+"#;
+    let (code, text) = decide("oc-drops", "closure-order-visits", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t3 same\t0 graph-only\t0 core-only\nDROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+#[test]
+fn two_borrowed_operands_retire_separately_on_success_and_question_mark() {
+    let source = r#"fn make() -> String { "hi".to_string() }
+fn probe(y: usize?) -> usize? {
+    const f = (a: String, b: String, n: usize) => a.len() + b.len() + n
+    const x = f(make(), make(), y?)
+    Some(x)
+}
+fn main() { const a = probe(None); }
+"#;
+    let (code, text) = decide("oc-drops", "closure-order-jump", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t4 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}

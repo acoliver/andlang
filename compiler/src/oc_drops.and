@@ -8,8 +8,8 @@
 // or `continue` that leaves the scope, or else the scope's end. A local
 // that holds nothing has nothing to destroy and is not a state, whether
 // or not a side visits it. Temporaries are matched by their exit and origin
-// (oc_temp_drops.and). Direct named-call initializers have normal exits;
-// closure-call ownership remains outside this comparison. Unknown origins
+// (oc_temp_drops.and). Named and closure calls have separate normal
+// exits at the end of a statement or block. Unknown origins
 // are reported as gaps, not matches. The C backend's drop flags are not read.
 // This compares; it decides nothing and emits nothing.
 
@@ -21,12 +21,13 @@ import self.diag.{line_col}
 import self.driver.{Options}
 import self.emit_walk.{preorder}
 import self.globals.{Globals}
-import self.ir.{Stmt, ExprKind}
+import self.ir.{Expr}
 import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
-import self.oc_temp_drops.{core_temps, graph_temps, tail_end}
+import self.oc_stmt.{call_site}
+import self.oc_temp_drops.{core_temps, graph_temps, no_temps, tail_end}
 import self.og_evidence.{evidence_each}
 import self.og_facts.{clear_facts, clone_fact, clone_facts, clone_ty, get}
 import self.og_graph.{Descriptor, Node, Row, Sink, Tree}
@@ -50,9 +51,11 @@ pub struct Locals {
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
-    /// Initializers with a direct named call, eligible for normal exits.
-    pub statement_drops: List[bool]
+    /// Call statements and block tails, indexed by checked expression id.
+    pub statement_drops: List[(Span, DropKind)?]
 }
+
+pub copy enum DropKind { Initializer, Assignment, Statement, BlockTail, ClosureCall }
 
 /// What a local holds where its scope is left by jump `exit - 1`, or at
 /// the scope's end if `exit` is 0.
@@ -73,6 +76,7 @@ struct Totals {
     temps_graph: usize
     temps_core: usize
     temp_gaps: usize
+    order_diffs: usize
 }
 
 /// Runs `andlang oc-drops FILE`. Each difference is a line `DROP`, which
@@ -99,7 +103,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0 }
+    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
@@ -108,7 +112,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
     }
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
-    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps == 0 { 0 } else { 1 }
+    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs == 0 { 0 } else { 1 }
 }
 
 /// Runs move checking on every body, whose marks the core is lowered
@@ -138,20 +142,23 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
     graph_states(c, rows, d, l, mut graph)?
     var core = no_states(l)
     var found = false
-    var gone = List[List[(u32, usize)]].new()
+    var dropped = no_temps()
     for f in p.fns {
         if f.source as usize == i && f.predicate is None {
             found = true
-            var mine = List[(u32, usize)].new()
+            var mine = List[List[(u32, usize)]].new()
             core_states(c.g, p, f, l, mut core, mut mine)?
-            gone.push(take mine)
+            core_temps(c, f, l, mine, mut dropped)
         }
     }
     if !found {
         return Err("no function in the core".to_string())
     }
     const made = graph_temps(c, i, d, rows, l)?
-    count_temps(c.names[k].as_str(), made, core_temps(c, p, i, l, gone), mut t)
+    const name = c.names[k].as_str()
+    count_temps(name, made.sites, dropped.sites, mut t)
+    compare_orders(name, "graph-only", made.orders, dropped.orders, mut t)
+    compare_orders(name, "core-only", dropped.orders, made.orders, mut t)
     for u in 0..l.tys.len() {
         if !l.owned[u] {
             continue
@@ -182,7 +189,16 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
     Ok(())
 }
 
-/// Counts the temporaries both sides destroy at a jump, and reports the
+fn compare_orders(name: str, side: str, orders: List[String], other: List[String], mut t: Totals) {
+    for order in orders {
+        if !lists(other, order.as_str()) {
+            t.order_diffs += 1
+            println("ORDER\t{side}\t{name}\t{order}")
+        }
+    }
+}
+
+/// Counts the temporaries both sides destroy at an exit, and reports the
 /// ones only one of them does.
 fn count_temps(name: str, graph: List[String], core: List[String], mut t: Totals) {
     for s in graph {
@@ -275,44 +291,51 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
     l
 }
 
-/// Direct named-call initializers are the supported normal-statement exits.
-/// Closure calls have different ownership and remain out of scope.
-fn statement_drops(b: Body) -> List[bool] {
-    var out = List[bool].new()
-    for _ in 0..b.locals.len() {
-        out.push(false)
+/// A nested call's arguments live until the enclosing expression ends.
+/// Only the root of a statement or a block tail identifies that exit.
+fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
+    var out = List[(Span, DropKind)?].new()
+    for _ in 0..b.exprs.len() {
+        out.push(None)
     }
     for (_, blk) in b.blocks {
         for st in blk.stmts {
-            if st is .Let(id, Some(e)) && named_call(b.exprs.get(e).kind) {
-                out[id as usize] = true
+            match st {
+                .Let(u, Some(e)) => { out[e.index()] = call_drop(b, e, b.locals[u as usize].decl, DropKind.Initializer) },
+                .Assign(_, e) | .CompoundAssign(_, _, e, _) => { out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.Assignment) },
+                .Expr(e) => { out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.Statement) },
+                _ => {},
             }
+        }
+        if blk.tail is Some(e) {
+            out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.BlockTail)
         }
     }
     out
 }
 
-fn named_call(kind: ExprKind) -> bool {
-    match kind {
-        .Call(_, _) | .GenericCall(_, _, _) => true,
-        _ => false,
+fn call_drop(b: Body, e: Id[Expr], at: Span, kind: DropKind) -> (Span, DropKind)? {
+    match call_site(b, e) {
+        Some(.Named) => Some((at, kind)),
+        Some(.Closure) => Some((b.exprs.get(e).span, DropKind.ClosureCall)),
+        None => None,
     }
 }
 
-pub fn statement_drop_local(l: Locals, u: u32) -> bool {
-    (u as usize) < l.statement_drops.len() && l.statement_drops[u as usize]
+pub fn statement_drop_expr(l: Locals, e: u32) -> bool {
+    (e as usize) < l.statement_drops.len() && l.statement_drops[e as usize] is Some(_)
 }
 
-/// Exact-PC lookup for normal local exits, kept in emitted order.
-pub fn end_local_at(c: Candidate, l: Locals, pc: usize) -> u32? {
+/// Exact-PC lookup for normal expression exits, kept in emitted order.
+pub fn end_expr_at(c: Candidate, l: Locals, pc: usize) -> (u32, usize)? {
     var lo: usize = 0
-    var hi = c.end_locals.len()
+    var hi = c.end_exprs.len()
     while lo < hi {
         const mid = lo + (hi - lo) / 2
-        if c.end_locals[mid].0 < pc { lo = mid + 1 } else { hi = mid }
+        if c.end_exprs[mid].0 < pc { lo = mid + 1 } else { hi = mid }
     }
-    if lo < c.end_locals.len() && c.end_locals[lo].0 == pc && statement_drop_local(l, c.end_locals[lo].1) {
-        return Some(c.end_locals[lo].1)
+    if lo < c.end_exprs.len() && c.end_exprs[lo].0 == pc && statement_drop_expr(l, c.end_exprs[lo].1) {
+        return Some((c.end_exprs[lo].1, c.end_exprs[lo].2))
     }
     None
 }
@@ -349,12 +372,18 @@ pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
         return "the end of its scope".to_string()
     }
     if exit > l.jumps.len() {
-        const u = exit - l.jumps.len() - 1
-        if u < l.decls.len() {
-            const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.decls[u].start)
-            return "initializer at {line}:{col}".to_string()
+        const e = exit - l.jumps.len() - 1
+        if e < l.statement_drops.len() && l.statement_drops[e] is Some((span, kind)) {
+            const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), span.start)
+            return match kind {
+                .Initializer => "initializer at {line}:{col}".to_string(),
+                .Assignment => "assignment at {line}:{col}".to_string(),
+                .Statement => "statement at {line}:{col}".to_string(),
+                .BlockTail => "block tail at {line}:{col}".to_string(),
+                .ClosureCall => "closure call at {line}:{col}".to_string(),
+            }
         }
-        return "unknown local initializer".to_string()
+        return "unknown statement".to_string()
     }
     const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.jumps[exit - 1].start)
     "the jump at {line}:{col}"

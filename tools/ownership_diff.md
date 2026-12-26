@@ -72,17 +72,39 @@ are compared too. `DROPS` summarizes the local states and skips.
 `TEMPS` counts distinct temporary creation sites by function and exit.
 For example, if `?` returns early in `two(take s, num(c)?)`, the first
 argument still needs destruction even though `s` holds nothing. The
-comparison covers jumps and the normal end of a local initializer whose
-outer expression calls a named function. In `const n = size(take xs)`,
+comparison covers jumps and the normal end of a named call used as a
+statement, a local initializer, a block tail or the right side of a plain
+or compound assignment. It identifies each exit by expression, so two
+assignments to the same place have separate exits. In `n = size(take xs)`,
 a borrowing parameter leaves the temporary for the caller to destroy.
-A taking parameter transfers ownership to `size`.
+A taking parameter transfers ownership to `size`. A call used as a
+statement can also leave an unused result that needs destruction.
 
-Each difference is a `TEMP` line. A `TEMP gap` means the comparison
-could not identify the producer. Exit 1 means a difference or gap, 3 that
-the program was not accepted, and 0 that the compared sites agree.
-Other normal exits, including closure calls and block tails, remain
-outside this comparison. The counts do not establish destruction order,
-multiplicity or agreement with the C backend's drop flags.
+A closure call in the same positions has its own `closure call at` exit.
+For a borrowed `String` parameter, `f(s)` reads `s` and leaves it with
+the caller. In `f(take s, y?)`, the caller owns a temporary instead.
+The comparison checks where the caller destroys it both when `?` returns
+early and when the call finishes. A nested call shares the enclosing
+statement's cleanup unless a block ends its operands first.
+
+Each site difference is a `TEMP` line. A `TEMP gap` means the comparison
+could not identify the producer. At normal closure exits, `ORDER` reports
+a sequence of temporary destructions found on only one side. For example,
+if `f(left(), right());` leaves three owned strings, the unused result
+must go first, then `right()`, then `left()`. Repeated observations of the
+same sequence count once. Repeated sites within it stay distinct. An order
+difference fails the check even if the `TEMPS` site counts agree.
+
+A final `observe(take x)` without a semicolon can be a block tail.
+Its operands end before the block runs its defers. A result passed out
+of the block does not count as a temporary destroyed there.
+
+The order check compares distinct nonempty sequences at each normal
+closure exit. It does not count loop iterations or compare the order of
+jumps, named-call exits or source-local cleanup. Other normal exits and
+the C backend's drop flags remain outside the comparison. `oc-drops`
+returns 1 for a difference or gap, 3 if the program was not accepted,
+and 0 if the compared sites and sequences agree.
 
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.

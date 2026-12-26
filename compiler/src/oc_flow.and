@@ -29,6 +29,7 @@ import self.oc_named.{name_open}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
+import self.oc_stmt.{begin_stmt, end_stmt, block_view, call_site}
 import self.oc_leaf.{leafy, field_of_view, viewing}
 import self.oc_site.{enter, enter_stmt, leave}
 import self.oc_args.{through_call}
@@ -280,44 +281,83 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
         end_views(b, mut cx, blk, k + 1)
     }
     leave(mut cx, site)
+    finish_block(g, src, b, mut cx, blk, mark, take dest)
+}
+
+/// A block view can end during the call. In that case its operands share
+/// the block's region and retire on the exit after the view closes.
+fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mark: usize, take dest: Dest) -> Result[(), String] {
+    ref bl = b.blocks.get(blk)
+    const site = cx.sites.now
     if bl.tail is Some(t) {
         const _ = enter(b, mut cx, t)
     }
-    if cx.defers.len() == mark {
-        match bl.tail {
-            Some(t) => {
-                cx.at.push((blk, bl.stmts.len() + 1, Some(t)))
-                const r = tail_to(g, src, b, mut cx, t, take dest)
-                const _ = cx.at.pop()
-                r?
-            },
-            None => unit_to(mut cx, take dest)?,
-        }
-    } else {
+    var shared: (u32, usize)? = None
+    if cx.defers.len() != mark {
         deferred_tail(g, src, b, mut cx, bl.tail, take dest, mark)?
+    } else if bl.tail is Some(t) {
+        if !(dest is .Return) && block_view(cx) && call_site(b, t) is Some(_) {
+            shared = Some((t.index() as! u32, cx.first_temp + cx.temps.len()))
+        }
+        cx.at.push((blk, bl.stmts.len() + 1, Some(t)))
+        const r = tail_to(g, src, b, mut cx, t, take dest)
+        const _ = cx.at.pop()
+        r?
+    } else {
+        unit_to(mut cx, take dest)?
     }
     leave(mut cx, site)
     close_views(mut cx)
+    if shared is Some((e, first)) {
+        synth(mut cx, Op.EndExpr(e, first))
+    }
     Ok(())
 }
 
 /// Tail value `t` of a block, put at `dest`. A name for a scoped call
 /// result ends before the function's value is given, as at a `return`.
 fn tail_to(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest: Dest) -> Result[(), String] {
-    if dest is .Return && name_open(cx) && !(b.exprs.get(t).ty is .Never) {
-        return bound_ret(g, src, b, mut cx, Some(t))
+    ref x = b.exprs.get(t)
+    if dest is .Return && !(x.ty is .Never) {
+        // The return already retires every region. Identify only the slots
+        // made while computing this tail, without nesting a region under a
+        // view that an argument must release before the call.
+        const first = cx.first_temp + cx.temps.len()
+        if name_open(cx) {
+            bound_ret(g, src, b, mut cx, Some(t))?
+        } else {
+            deliver(g, src, b, mut cx, t, Dest.Return)?
+        }
+        if call_site(b, t) is Some(_) {
+            const last = cx.ops.len() - 1
+            if cx.ops[last] is .Assign(.Return, _) || cx.ops[last] is .ReturnView(_, _) {
+                cx.ops.insert(last, Op.EndExpr(t.index() as! u32, first))
+            }
+        }
+        return Ok(())
     }
     match still_dest(cx, dest) {
         Some(slot) => still_into(g, src, b, mut cx, t, slot),
-        None => deliver(g, src, b, mut cx, t, take dest),
+        None => tail_eval(g, src, b, mut cx, t, take dest),
     }
+}
+
+/// A call's operands end before the block gives its value to its enclosing
+/// expression or runs its defers. The result goes to a slot outside it.
+fn tail_eval(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest: Dest) -> Result[(), String] {
+    if call_site(b, t) is None || b.exprs.get(t).ty is .Never || dest is .Name(_) || block_view(cx) {
+        return deliver(g, src, b, mut cx, t, take dest)
+    }
+    const end = begin_stmt(mut cx)
+    deliver(g, src, b, mut cx, t, take dest)?
+    end_stmt(mut cx, end, t.index() as! u32)
 }
 
 /// The value of a block with defers: computed into a temporary, then the
 /// defers run, then the destination takes it.
 fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
     if dest is .Name(u) && tail is Some(t) {
-        deliver(g, src, b, mut cx, t, take dest)?
+        tail_eval(g, src, b, mut cx, t, take dest)?
         reached(cx)?
         run(g, src, b, mut cx, mark)?
         cx.defers.truncate(mark)
@@ -336,12 +376,12 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?,
     match tail {
         Some(t) => {
             if dest is .Discard {
-                deliver(g, src, b, mut cx, t, Dest.Discard)?
+                tail_eval(g, src, b, mut cx, t, Dest.Discard)?
                 reached(cx)?
                 run(g, src, b, mut cx, mark)?
             } else {
                 const v = temp_of(mut cx, shape(g, src, b.exprs.get(t).ty)?, b.exprs.get(t).ty)
-                deliver(g, src, b, mut cx, t, Dest.Init(owner(v)))?
+                tail_eval(g, src, b, mut cx, t, Dest.Init(owner(v)))?
                 reached(cx)?
                 run(g, src, b, mut cx, mark)?
                 if cx.live {

@@ -153,8 +153,9 @@ pub enum Op {
     /// The branch built next tests whether a value is of this variant. It
     /// emits nothing.
     Tests(u32),
-    /// The following operation is the normal close of local initializer `u`.
-    EndLocal(u32),
+    /// The next operation ends this expression. At a return the second
+    /// field separates its temporaries from those of enclosing scopes.
+    EndExpr(u32, usize),
 }
 
 /// One function: its source index, its operations, and the shapes of the
