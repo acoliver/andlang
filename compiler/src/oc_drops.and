@@ -8,8 +8,8 @@
 // or `continue` that leaves the scope, or else the scope's end. A local
 // that holds nothing has nothing to destroy and is not a state, whether
 // or not a side visits it. Temporaries are matched by their exit and origin
-// (oc_temp_drops.and). Direct named-call statements have normal exits;
-// closure-call ownership remains outside this comparison. Unknown origins
+// (oc_temp_drops.and). Named and closure calls have separate normal
+// exits at the end of a statement or block. Unknown origins
 // are reported as gaps, not matches. The C backend's drop flags are not read.
 // This compares; it decides nothing and emits nothing.
 
@@ -21,11 +21,12 @@ import self.diag.{line_col}
 import self.driver.{Options}
 import self.emit_walk.{preorder}
 import self.globals.{Globals}
-import self.ir.{Stmt, ExprKind}
+import self.ir.{Expr}
 import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
+import self.oc_stmt.{call_site}
 import self.oc_temp_drops.{core_temps, graph_temps, tail_end}
 import self.og_evidence.{evidence_each}
 import self.og_facts.{clear_facts, clone_fact, clone_facts, clone_ty, get}
@@ -50,11 +51,11 @@ pub struct Locals {
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
-    /// Direct-call statements and block tails, indexed by checked expression id.
+    /// Call statements and block tails, indexed by checked expression id.
     pub statement_drops: List[(Span, DropKind)?]
 }
 
-pub copy enum DropKind { Initializer, Assignment, Statement, BlockTail }
+pub copy enum DropKind { Initializer, Assignment, Statement, BlockTail, ClosureCall }
 
 /// What a local holds where its scope is left by jump `exit - 1`, or at
 /// the scope's end if `exit` is 0.
@@ -277,7 +278,8 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
     l
 }
 
-/// Finds named calls at statement and block-tail exits after the flow-added temp.
+/// A nested call's arguments live until the enclosing expression ends.
+/// Only the root of a statement or a block tail identifies that exit.
 fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
     var out = List[(Span, DropKind)?].new()
     for _ in 0..b.exprs.len() {
@@ -286,42 +288,24 @@ fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
     for (_, blk) in b.blocks {
         for st in blk.stmts {
             match st {
-                .Let(u, Some(e)) => {
-                    if statement_call(b, b.exprs.get(e).kind) {
-                        out[e.index()] = Some((b.locals[u as usize].decl, DropKind.Initializer))
-                    }
-                },
-                .Assign(_, e) | .CompoundAssign(_, _, e, _) => {
-                    if statement_call(b, b.exprs.get(e).kind) {
-                        out[e.index()] = Some((b.exprs.get(e).span, DropKind.Assignment))
-                    }
-                },
-                .Expr(e) => {
-                    if statement_call(b, b.exprs.get(e).kind) {
-                        out[e.index()] = Some((b.exprs.get(e).span, DropKind.Statement))
-                    }
-                },
+                .Let(u, Some(e)) => { out[e.index()] = call_drop(b, e, b.locals[u as usize].decl, DropKind.Initializer) },
+                .Assign(_, e) | .CompoundAssign(_, _, e, _) => { out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.Assignment) },
+                .Expr(e) => { out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.Statement) },
                 _ => {},
             }
         }
-        if blk.tail is Some(e) && statement_call(b, b.exprs.get(e).kind) {
-            out[e.index()] = Some((b.exprs.get(e).span, DropKind.BlockTail))
+        if blk.tail is Some(e) {
+            out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.BlockTail)
         }
     }
     out
 }
 
-fn statement_call(b: Body, kind: ExprKind) -> bool {
-    match kind {
-        .Temp(inner) => named_call(b.exprs.get(inner).kind),
-        kind => named_call(kind),
-    }
-}
-
-fn named_call(kind: ExprKind) -> bool {
-    match kind {
-        .Call(_, _) | .GenericCall(_, _, _) => true,
-        _ => false,
+fn call_drop(b: Body, e: Id[Expr], at: Span, kind: DropKind) -> (Span, DropKind)? {
+    match call_site(b, e) {
+        Some(.Named) => Some((at, kind)),
+        Some(.Closure) => Some((b.exprs.get(e).span, DropKind.ClosureCall)),
+        None => None,
     }
 }
 
@@ -383,6 +367,7 @@ pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
                 .Assignment => "assignment at {line}:{col}".to_string(),
                 .Statement => "statement at {line}:{col}".to_string(),
                 .BlockTail => "block tail at {line}:{col}".to_string(),
+                .ClosureCall => "closure call at {line}:{col}".to_string(),
             }
         }
         return "unknown statement".to_string()

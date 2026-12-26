@@ -911,7 +911,7 @@ fn returned_text(g: Globals, b: Body, e: Id[Expr]) -> bool {
     false
 }
 
-fn owned_call_field(b: Body, e: Id[Expr]) -> bool {
+pub fn owned_call_field(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Field(base, _) => owned_call_field(b, base),

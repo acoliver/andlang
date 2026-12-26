@@ -29,7 +29,7 @@ import self.oc_named.{name_open}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
-import self.oc_stmt.{begin_stmt, end_stmt, block_view}
+import self.oc_stmt.{begin_stmt, end_stmt, block_view, call_site}
 import self.oc_leaf.{leafy, field_of_view, viewing}
 import self.oc_site.{enter, enter_stmt, leave}
 import self.oc_args.{through_call}
@@ -296,7 +296,7 @@ fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], m
     if cx.defers.len() != mark {
         deferred_tail(g, src, b, mut cx, bl.tail, take dest, mark)?
     } else if bl.tail is Some(t) {
-        if !(dest is .Return) && block_view(cx) && direct_call(b, t) {
+        if !(dest is .Return) && block_view(cx) && call_site(b, t) is Some(_) {
             shared = Some((t.index() as! u32, cx.first_temp + cx.temps.len()))
         }
         cx.at.push((blk, bl.stmts.len() + 1, Some(t)))
@@ -328,7 +328,7 @@ fn tail_to(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest
         } else {
             deliver(g, src, b, mut cx, t, Dest.Return)?
         }
-        if direct_call(b, t) {
+        if call_site(b, t) is Some(_) {
             const last = cx.ops.len() - 1
             if cx.ops[last] is .Assign(.Return, _) || cx.ops[last] is .ReturnView(_, _) {
                 cx.ops.insert(last, Op.EndExpr(t.index() as! u32, first))
@@ -342,19 +342,10 @@ fn tail_to(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest
     }
 }
 
-fn direct_call(b: Body, t: Id[Expr]) -> bool {
-    ref x = b.exprs.get(t)
-    match x.kind {
-        .Call(_, _) | .GenericCall(_, _, _) => true,
-        .Temp(e) => direct_call(b, e),
-        _ => false,
-    }
-}
-
 /// A call's operands end before the block gives its value to its enclosing
 /// expression or runs its defers. The result goes to a slot outside it.
 fn tail_eval(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest: Dest) -> Result[(), String] {
-    if !direct_call(b, t) || b.exprs.get(t).ty is .Never || dest is .Name(_) || block_view(cx) {
+    if call_site(b, t) is None || b.exprs.get(t).ty is .Never || dest is .Name(_) || block_view(cx) {
         return deliver(g, src, b, mut cx, t, take dest)
     }
     const end = begin_stmt(mut cx)

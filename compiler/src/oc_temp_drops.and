@@ -232,8 +232,10 @@ fn made_origin(c: Candidate, i: usize, slot: usize, file: u32) -> Span? {
 /// A call borrows one argument even when several branches fill its slot.
 /// Use the argument's own site before looking at individual stores.
 fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, statement_exit: bool, mut said: List[String]) {
-    if statement_exit && made_origin(c, i, slot, l.file) is Some(s) {
-        say(mut said, temp_line(c, l, exit, s))
+    if made_origin(c, i, slot, l.file) is Some(s) {
+        if statement_exit || !ends_before(l, exit, s) {
+            say(mut said, temp_line(c, l, exit, s))
+        }
         return
     }
     ref code = c.lowered.program.code
@@ -246,14 +248,6 @@ fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: T
                 }
                 shown = true
             }
-        }
-    }
-    for (f, to, s) in c.made {
-        if !shown && f == i && to == slot && s.file == l.file {
-            if statement_exit || !ends_before(l, exit, s.span) {
-                say(mut said, temp_line(c, l, exit, s.span))
-            }
-            shown = true
         }
     }
     if !shown {
@@ -295,7 +289,8 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
                     const ty = match temp_ty(c, i, slot) {
                         Some(ty) => ty,
                         None => {
-                            // A flag, a count or a loop's unit owns nothing.
+                            // Flags, counts, loop units and snapshots of
+                            // borrowed closure arguments own nothing.
                             ref sh = d.locals[slot - d.params.len()]
                             if sh is .Int(_) || sh is .Unit(_) {
                                 continue

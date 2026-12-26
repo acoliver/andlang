@@ -8,10 +8,10 @@
 //
 // A call is built inline, where it is made: a closure cannot escape, and
 // its body reaches only its captures, its parameters and its own locals,
-// which are locals of the enclosing body. The call's region declares the
-// parameters and evaluates the arguments into them, each a copy of the
-// leaf a borrowed parameter reads, while the writers still hold, so an
-// argument overlapping a `mut` capture is a conflict. The writers are
+// which are locals of the enclosing body. Arguments are evaluated while
+// the writers still hold, so an argument overlapping a `mut` capture is
+// a conflict. Each borrowed parameter reads a leaf without taking the
+// caller's ownership of a computed argument. The writers are
 // then released for the body, which reaches the captures directly, and
 // taken again after it. The body's value goes to a temporary that the
 // destination takes after the writers are back.
@@ -30,16 +30,17 @@ import self.ir.{Expr, CallArg, Place, Root}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
-import self.og_graph.{Tree}
+import self.og_graph.{Access}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, Closure, deliver, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access}
+import self.oc_build.{Cx, Closure, deliver, temp, temp_of, owner, view_part, open_scope, close_scope, add, synth, place_access}
 import self.oc_match.{shared_access}
 import self.oc_flow.{label}
 import self.oc_view.{is_name}
 import self.oc_index.{is_indexed}
-import self.oc_args.{pure, literal_arg, static_text}
+import self.oc_args.{pure, literal_arg, static_text, evaluated, owned_call_field}
+import self.oc_site.{site_of}
 
 /// `const c = closure`: a name for each capture.
 pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]) -> Result[(), String] {
@@ -159,7 +160,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
         const p = cx.closures[k].params[i] as usize
         cx.depths[p] = cx.scopes.len()
         add(mut cx, Op.Declare(p))?
-        add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Move(owner(values[i])))))?
+        add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Copy(clone_access(values[i])))))?
     }
     var caps = List[(u32, bool, usize)].new()
     for cap in cx.closures[k].caps {
@@ -200,6 +201,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
         add(mut cx, Op.WatchMut(w.0, owner(w.1 as usize)))?
     }
     if dest is .Discard {
+        cx.sites.made.push((cx.i, result, site_of(b, e)))
         return Ok(())
     }
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(result)))))
@@ -225,12 +227,11 @@ fn closure_of(b: Body, cx: Cx, callee: Id[Expr]) -> Result[usize, String] {
     }
 }
 
-/// Evaluates each argument into a temporary of its own: a place is
-/// copied (the leaf a borrowed parameter reads), and any other value
-/// computed. The source lends a non-copy place until the call, which a
-/// copy does not show, so every later argument must only read.
-fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[usize], String] {
-    var out = List[usize].new()
+/// Read places now, before evaluating later arguments. The snapshot of
+/// a leaf is not an owned String. A non-copy place is lent until the call,
+/// so later arguments must only read. Computed owners stay in the caller.
+fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[Access], String] {
+    var out = List[Access].new()
     var lent = false
     for a in args {
         const e = match a {
@@ -241,7 +242,6 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
             return Err("oc: a closure argument after a lent one that does something (not yet)".to_string())
         }
         ref x = b.exprs.get(e)
-        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
         match place_in(b, e) {
             Some(q) => {
                 if is_indexed(b, q) {
@@ -249,11 +249,16 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
                 }
                 lent = lent || !g.ir_is_copy(src, x.ty)
                 const (acc, _) = shared_access(g, src, b, mut cx, q)?
+                const t = temp(mut cx, shape(g, src, x.ty)?)
                 add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
+                out.push(owner(t))
             },
-            None => deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?,
+            None if x.kind is .Field(_, _) && g.needs_drop(x.ty) && owned_call_field(b, e) => {
+                const (a, _) = view_part(g, src, b, mut cx, e)?
+                out.push(take a)
+            },
+            None => out.push(owner(evaluated(g, src, b, mut cx, e)?)),
         }
-        out.push(t)
     }
     Ok(out)
 }
