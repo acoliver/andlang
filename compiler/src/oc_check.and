@@ -82,7 +82,7 @@ pub struct Candidate {
     pub temps: List[(usize, usize, Ty)]
     pub made: List[(usize, usize, Site)]
     pub tags: List[(usize, u32)]
-    pub end_locals: List[(usize, u32)]
+    pub end_exprs: List[(usize, u32)]
 }
 
 /// The candidate for the program `o` names, or the exit status after
@@ -110,7 +110,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
             for i in order {
                 names.push(g.clause_owner(src, i))
             }
-            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: std.mem.replace(mut sites.placed, List.new()), temps: std.mem.replace(mut sites.temps, List.new()), made: std.mem.replace(mut sites.made, List.new()), tags: std.mem.replace(mut sites.tags, List.new()), end_locals: std.mem.replace(mut sites.end_locals, List.new()) }))
+            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: std.mem.replace(mut sites.placed, List.new()), temps: std.mem.replace(mut sites.temps, List.new()), made: std.mem.replace(mut sites.made, List.new()), tags: std.mem.replace(mut sites.tags, List.new()), end_exprs: std.mem.replace(mut sites.end_exprs, List.new()) }))
         },
         Err(why) => {
             println("GATE3\trefused\t{why}")

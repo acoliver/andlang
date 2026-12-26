@@ -8,7 +8,7 @@
 // or `continue` that leaves the scope, or else the scope's end. A local
 // that holds nothing has nothing to destroy and is not a state, whether
 // or not a side visits it. Temporaries are matched by their exit and origin
-// (oc_temp_drops.and). Direct named-call initializers have normal exits;
+// (oc_temp_drops.and). Direct named-call statements have normal exits;
 // closure-call ownership remains outside this comparison. Unknown origins
 // are reported as gaps, not matches. The C backend's drop flags are not read.
 // This compares; it decides nothing and emits nothing.
@@ -50,9 +50,11 @@ pub struct Locals {
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
-    /// Initializers with a direct named call, eligible for normal exits.
-    pub statement_drops: List[bool]
+    /// Direct-call statements, indexed by checked expression id.
+    pub statement_drops: List[(Span, DropKind)?]
 }
+
+pub copy enum DropKind { Initializer, Assignment, Statement }
 
 /// What a local holds where its scope is left by jump `exit - 1`, or at
 /// the scope's end if `exit` is 0.
@@ -275,21 +277,42 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
     l
 }
 
-/// Direct named-call initializers are the supported normal-statement exits.
-/// Closure calls have different ownership and remain out of scope.
-fn statement_drops(b: Body) -> List[bool] {
-    var out = List[bool].new()
-    for _ in 0..b.locals.len() {
-        out.push(false)
+/// Finds direct named-call statement expressions after the flow-added temp.
+fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
+    var out = List[(Span, DropKind)?].new()
+    for _ in 0..b.exprs.len() {
+        out.push(None)
     }
     for (_, blk) in b.blocks {
         for st in blk.stmts {
-            if st is .Let(id, Some(e)) && named_call(b.exprs.get(e).kind) {
-                out[id as usize] = true
+            match st {
+                .Let(u, Some(e)) => {
+                    if statement_call(b, b.exprs.get(e).kind) {
+                        out[e.index()] = Some((b.locals[u as usize].decl, DropKind.Initializer))
+                    }
+                },
+                .Assign(_, e) | .CompoundAssign(_, _, e, _) => {
+                    if statement_call(b, b.exprs.get(e).kind) {
+                        out[e.index()] = Some((b.exprs.get(e).span, DropKind.Assignment))
+                    }
+                },
+                .Expr(e) => {
+                    if statement_call(b, b.exprs.get(e).kind) {
+                        out[e.index()] = Some((b.exprs.get(e).span, DropKind.Statement))
+                    }
+                },
+                _ => {},
             }
         }
     }
     out
+}
+
+fn statement_call(b: Body, kind: ExprKind) -> bool {
+    match kind {
+        .Temp(inner) => named_call(b.exprs.get(inner).kind),
+        kind => named_call(kind),
+    }
 }
 
 fn named_call(kind: ExprKind) -> bool {
@@ -299,20 +322,20 @@ fn named_call(kind: ExprKind) -> bool {
     }
 }
 
-pub fn statement_drop_local(l: Locals, u: u32) -> bool {
-    (u as usize) < l.statement_drops.len() && l.statement_drops[u as usize]
+pub fn statement_drop_expr(l: Locals, e: u32) -> bool {
+    (e as usize) < l.statement_drops.len() && l.statement_drops[e as usize] is Some(_)
 }
 
-/// Exact-PC lookup for normal local exits, kept in emitted order.
-pub fn end_local_at(c: Candidate, l: Locals, pc: usize) -> u32? {
+/// Exact-PC lookup for normal expression exits, kept in emitted order.
+pub fn end_expr_at(c: Candidate, l: Locals, pc: usize) -> u32? {
     var lo: usize = 0
-    var hi = c.end_locals.len()
+    var hi = c.end_exprs.len()
     while lo < hi {
         const mid = lo + (hi - lo) / 2
-        if c.end_locals[mid].0 < pc { lo = mid + 1 } else { hi = mid }
+        if c.end_exprs[mid].0 < pc { lo = mid + 1 } else { hi = mid }
     }
-    if lo < c.end_locals.len() && c.end_locals[lo].0 == pc && statement_drop_local(l, c.end_locals[lo].1) {
-        return Some(c.end_locals[lo].1)
+    if lo < c.end_exprs.len() && c.end_exprs[lo].0 == pc && statement_drop_expr(l, c.end_exprs[lo].1) {
+        return Some(c.end_exprs[lo].1)
     }
     None
 }
@@ -349,12 +372,16 @@ pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
         return "the end of its scope".to_string()
     }
     if exit > l.jumps.len() {
-        const u = exit - l.jumps.len() - 1
-        if u < l.decls.len() {
-            const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.decls[u].start)
-            return "initializer at {line}:{col}".to_string()
+        const e = exit - l.jumps.len() - 1
+        if e < l.statement_drops.len() && l.statement_drops[e] is Some((span, kind)) {
+            const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), span.start)
+            return match kind {
+                .Initializer => "initializer at {line}:{col}".to_string(),
+                .Assignment => "assignment at {line}:{col}".to_string(),
+                .Statement => "statement at {line}:{col}".to_string(),
+            }
         }
-        return "unknown local initializer".to_string()
+        return "unknown statement".to_string()
     }
     const (line, col) = line_col(c.src.texts[l.file as usize].as_str(), l.jumps[exit - 1].start)
     "the jump at {line}:{col}"

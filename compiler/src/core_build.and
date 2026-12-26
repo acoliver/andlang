@@ -11,14 +11,14 @@ import self.core.{CoreBlock, CoreOp, CoreTerm, Site, Rule, Input}
 pub copy struct SiteOrigin {
     pub anchor: u32?
     pub synthetic: bool
-    pub end_local: u32?
+    pub end_expr: u32?
 }
 
-pub fn local_origin() -> SiteOrigin { SiteOrigin { anchor: None, synthetic: false, end_local: None } }
+pub fn local_origin() -> SiteOrigin { SiteOrigin { anchor: None, synthetic: false, end_expr: None } }
 
 impl SiteOrigin {
     pub fn site(self, file: u32, span: Span, rule: Rule) -> Site {
-        Site { file, span, rule, anchor: self.anchor, synthetic: self.synthetic, end_local: self.end_local }
+        Site { file, span, rule, anchor: self.anchor, synthetic: self.synthetic, end_expr: self.end_expr }
     }
 }
 

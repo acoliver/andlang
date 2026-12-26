@@ -5,7 +5,7 @@ import self.core.{CoreBlock, CoreFn, CoreProgram, Input, Site, Step}
 import self.globals.{Globals}
 import self.ir_types.{decode_variant_field, variant_field}
 import self.oc_check.{BUDGET}
-import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same, statement_drop_local}
+import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same, statement_drop_expr}
 import self.og_facts.{clone_facts, fact_shape, get, mark, put}
 import self.og_graph.{Field, Place as GPlace, Tree}
 import self.og_types.{project}
@@ -162,10 +162,10 @@ pub fn core_exit(l: Locals, home: u32, s: Site) -> usize {
     if s.file == home { exit_at(l, l.file, s.span, Leaving.Stay) } else { 0 }
 }
 
-/// Classifies a core temporary drop at a jump or normal local exit.
+/// Classifies a core temporary drop at a jump or normal statement exit.
 pub fn core_temp_exit(l: Locals, home: u32, s: Site) -> (usize, bool) {
-    if s.end_local is Some(u) && statement_drop_local(l, u) {
-        return (l.jumps.len() + 1 + u as usize, true)
+    if s.end_expr is Some(e) && statement_drop_expr(l, e) {
+        return (l.jumps.len() + 1 + e as usize, true)
     }
     (core_exit(l, home, s), false)
 }

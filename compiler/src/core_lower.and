@@ -387,10 +387,13 @@ impl Lower {
             if self.stmt(g, src, b, s)? is .Never {
                 return Ok(Out.Never)
             }
-            const end_local = match s { .Let(u, Some(_)) => Some(u), _ => None }
-            self.fb.origin.end_local = end_local
+            const end_expr = match s {
+                .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) | .Expr(e) => Some(e.index() as! u32),
+                _ => None,
+            }
+            self.fb.origin.end_expr = end_expr
             const done = self.close(g, src, b, td, Span { start: 0, end: 0 })?
-            self.fb.origin.end_local = None
+            self.fb.origin.end_expr = None
             if !done { return Ok(Out.Never) }
         }
         match blk.tail {
