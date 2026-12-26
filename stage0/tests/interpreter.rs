@@ -184,7 +184,7 @@ fn interpreter_matches_compiled_run_fixtures() {
     }
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     assert_eq!(slow, TOO_SLOW, "run fixtures the interpreter did not finish (run again alone: {rerun:?})");
-    assert_eq!(same + pending.len() + slow.len(), 586, "applicable run fixtures");
+    assert_eq!(same + pending.len() + slow.len(), 587, "applicable run fixtures");
     models::compare_refusals(&results, &cache);
 }
 
