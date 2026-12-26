@@ -407,6 +407,7 @@ impl Lower {
         const saved = self.enter_expr(b, e)
         const td = self.push_temps()
         const out = self.expr_here(g, src, b, e)?
+        self.fb.origin.end_expr = Some(e.index() as! u32)
         const done = !(out is .Never) && self.close(g, src, b, td, b.exprs.get(e).span)?
         self.fb.origin = saved
         Ok(if done { out } else { Out.Never })

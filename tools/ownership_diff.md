@@ -73,18 +73,21 @@ are compared too. `DROPS` summarizes the local states and skips.
 For example, if `?` returns early in `two(take s, num(c)?)`, the first
 argument still needs destruction even though `s` holds nothing. The
 comparison covers jumps and the normal end of a named call used as a
-statement, a local initializer or the right side of a plain or compound
-assignment. It identifies each exit by expression, so two assignments to the same
-place have separate exits. In `n = size(take xs)`, a borrowing parameter
-leaves the temporary for the caller to destroy. A taking parameter
-transfers ownership to `size`. A call used as a statement can also leave
-an unused result that needs destruction.
+statement, a local initializer, a block tail or the right side of a plain
+or compound assignment. It identifies each exit by expression, so two
+assignments to the same place have separate exits. In `n = size(take xs)`,
+a borrowing parameter leaves the temporary for the caller to destroy.
+A taking parameter transfers ownership to `size`. A call used as a
+statement can also leave an unused result that needs destruction.
 
 Each difference is a `TEMP` line. A `TEMP gap` means the comparison
 could not identify the producer. Exit 1 means a difference or gap, 3 that
 the program was not accepted, and 0 that the compared sites agree.
-Other normal exits, including closure calls and block tails, remain
-outside this comparison. The counts do not establish destruction order,
+A final `observe(take x)` without a semicolon can be a block tail.
+Its operands end before the block runs its defers. A result passed out
+of the block does not count as a temporary destroyed there. Other normal
+exits, including closure calls, remain outside this comparison.
+The counts do not establish destruction order,
 multiplicity or agreement with the C backend's drop flags.
 
 Exit 0 means the observed source decisions meet those expectations.

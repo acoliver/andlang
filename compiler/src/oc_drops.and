@@ -50,11 +50,11 @@ pub struct Locals {
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
-    /// Direct-call statements, indexed by checked expression id.
+    /// Direct-call statements and block tails, indexed by checked expression id.
     pub statement_drops: List[(Span, DropKind)?]
 }
 
-pub copy enum DropKind { Initializer, Assignment, Statement }
+pub copy enum DropKind { Initializer, Assignment, Statement, BlockTail }
 
 /// What a local holds where its scope is left by jump `exit - 1`, or at
 /// the scope's end if `exit` is 0.
@@ -277,7 +277,7 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
     l
 }
 
-/// Finds direct named-call statement expressions after the flow-added temp.
+/// Finds named calls at statement and block-tail exits after the flow-added temp.
 fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
     var out = List[(Span, DropKind)?].new()
     for _ in 0..b.exprs.len() {
@@ -304,6 +304,9 @@ fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
                 _ => {},
             }
         }
+        if blk.tail is Some(e) && statement_call(b, b.exprs.get(e).kind) {
+            out[e.index()] = Some((b.exprs.get(e).span, DropKind.BlockTail))
+        }
     }
     out
 }
@@ -327,7 +330,7 @@ pub fn statement_drop_expr(l: Locals, e: u32) -> bool {
 }
 
 /// Exact-PC lookup for normal expression exits, kept in emitted order.
-pub fn end_expr_at(c: Candidate, l: Locals, pc: usize) -> u32? {
+pub fn end_expr_at(c: Candidate, l: Locals, pc: usize) -> (u32, usize)? {
     var lo: usize = 0
     var hi = c.end_exprs.len()
     while lo < hi {
@@ -335,7 +338,7 @@ pub fn end_expr_at(c: Candidate, l: Locals, pc: usize) -> u32? {
         if c.end_exprs[mid].0 < pc { lo = mid + 1 } else { hi = mid }
     }
     if lo < c.end_exprs.len() && c.end_exprs[lo].0 == pc && statement_drop_expr(l, c.end_exprs[lo].1) {
-        return Some(c.end_exprs[lo].1)
+        return Some((c.end_exprs[lo].1, c.end_exprs[lo].2))
     }
     None
 }
@@ -379,6 +382,7 @@ pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
                 .Initializer => "initializer at {line}:{col}".to_string(),
                 .Assignment => "assignment at {line}:{col}".to_string(),
                 .Statement => "statement at {line}:{col}".to_string(),
+                .BlockTail => "block tail at {line}:{col}".to_string(),
             }
         }
         return "unknown statement".to_string()

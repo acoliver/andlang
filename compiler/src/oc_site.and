@@ -25,8 +25,8 @@ pub struct Sites {
     pub made: List[(usize, usize, Site)]
     /// The variant each branch on an enum's tag tests for, by PC.
     pub tags: List[(usize, u32)]
-    /// Normal statement exits for checked expressions, by PC.
-    pub end_exprs: List[(usize, u32)]
+    /// Normal exits: PC, checked expression and first eligible temporary.
+    pub end_exprs: List[(usize, u32, usize)]
 }
 
 pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new() } }
@@ -90,7 +90,7 @@ pub fn place(mut sites: Sites, op: Op, pc: usize) {
     match op {
         .At(s) => sites.placed.push((pc, Some(s))),
         .Tests(v) => sites.tags.push((pc, v)),
-        .EndExpr(u) => sites.end_exprs.push((pc, u)),
+        .EndExpr(u, first) => sites.end_exprs.push((pc, u, first)),
         _ => {},
     }
 }
