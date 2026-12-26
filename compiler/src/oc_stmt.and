@@ -7,6 +7,20 @@ import self.oc_build.{Cx, synth, open_scope, close_scope}
 import self.oc_flow.{label}
 import self.oc_mir.{Op, Region}
 
+pub copy enum CallSite { Named, Closure }
+
+/// The graph sees the elaborated call and the core sees it after flow
+/// may have wrapped it in a temporary. Keep the outer id for the exit.
+pub fn call_site(b: Body, e: Id[Expr]) -> CallSite? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(_, _) | .GenericCall(_, _, _) => Some(CallSite.Named),
+        .CallValue(_, _) => Some(CallSite.Closure),
+        .Temp(inner) => call_site(b, inner),
+        _ => None,
+    }
+}
+
 /// Whether statement `e` opens regions for its parts itself. A view that
 /// ends before its arms is one of the block it is in (oc_view.release_dead).
 pub fn branches(b: Body, e: Id[Expr]) -> bool {
