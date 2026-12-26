@@ -67,15 +67,22 @@ function, local and exit: a `return`, `break` or `continue`, or the end of
 the scope. Each difference is a `DROP` line. A `SKIP` line names a
 function or local that was not compared, such as a function that calls a
 foreign function the core has no model of. Functions `main` does not reach
-are compared too. Exit 0 means no compared state differs, 1 that one
-does, and 3 that the program was not accepted. Temporaries and the C
-backend's drop flags are not compared.
+are compared too. `DROPS` summarizes the local states and skips.
 
-A jump inside a local's own initializer leaves the local holding nothing.
-The values evaluated before the jump are temporaries in the graph and
-operands in the core, so this comparison does not show whether they are
-destroyed. The core leaks them without the fix for
-[#245](https://github.com/acoliver/andlang/issues/245).
+`TEMPS` counts distinct temporary creation sites by function and exit.
+For example, if `?` returns early in `two(take s, num(c)?)`, the first
+argument still needs destruction even though `s` holds nothing. The
+comparison covers jumps and the normal end of a local initializer whose
+outer expression calls a named function. In `const n = size(take xs)`,
+a borrowing parameter leaves the temporary for the caller to destroy.
+A taking parameter transfers ownership to `size`.
+
+Each difference is a `TEMP` line. A `TEMP gap` means the comparison
+could not identify the producer. Exit 1 means a difference or gap, 3 that
+the program was not accepted, and 0 that the compared sites agree.
+Other normal exits, including closure calls and block tails, remain
+outside this comparison. The counts do not establish destruction order,
+multiplicity or agreement with the C backend's drop flags.
 
 Exit 0 means the observed source decisions meet those expectations.
 Exit 1 means review is needed, including provisional graph rejections.
