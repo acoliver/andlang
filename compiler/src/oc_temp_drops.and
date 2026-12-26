@@ -1,5 +1,5 @@
 // For `andlang oc-drops`: the temporaries the graph and the core destroy
-// where a jump leaves, each named by where it is made.
+// at jumps and normal statement exits, named by where each is made.
 
 import self.ast.{Span}
 import self.body.{Body}
@@ -9,7 +9,7 @@ import self.globals.{Globals}
 import self.ir.{Block}
 import self.oc_check.{Candidate}
 import self.oc_core_drops.{Temp, core_temp_exit, has_gone, input_value, jumps_out, overwrites, unnamed}
-import self.oc_drops.{Locals, end_local_at, exit_at, exit_name, holds, leaving, shown}
+import self.oc_drops.{Locals, end_expr_at, exit_at, exit_name, holds, leaving, shown}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
 import self.oc_tested.{Tested, is_tested, ruled_out, tagged_rows}
@@ -267,7 +267,7 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
     for x in tagged_rows(c, i, d, rows)? {
         ref r = rows[x.row]
         const how = leaving(code[r.pc])
-        const local = end_local_at(c, l, r.pc)
+        const local = end_expr_at(c, l, r.pc)
         if how is .Stay && local is None {
             continue
         }

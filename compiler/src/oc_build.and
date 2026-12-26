@@ -28,7 +28,7 @@ import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
-import self.oc_site.{Sites, enter, leave, mark}
+import self.oc_site.{Sites, enter, leave, mark, site_of}
 import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
@@ -40,7 +40,7 @@ import self.og_lower.{same_descriptor}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, Region, Binding, held, Released}
 import self.oc_flow.{is_control, control, contents, label}
 import self.oc_var.{plan, bind_arm}
-import self.oc_view.{Origin, is_name, bind, granted, returned, reads_view}
+import self.oc_view.{Origin, is_name, bind, granted, returned}
 import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
@@ -304,7 +304,18 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
 }
 
 fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
-    if destructures(b, e) { destructure(g, src, b, mut cx, e) } else { effect(g, src, b, mut cx, e) }
+    if destructures(b, e) {
+        return destructure(g, src, b, mut cx, e)
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, _) if g.sigs[f as usize].ret == x.ty && g.needs_drop(x.ty) => {
+            const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
+            cx.sites.made.push((cx.i, t, site_of(b, e)))
+            deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))
+        },
+        _ => effect(g, src, b, mut cx, e),
+    }
 }
 
 /// Local `u`, declared with value `init` where it has one.
@@ -358,7 +369,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
             }
             const end = begin_stmt(mut cx)
             init_local(g, src, b, mut cx, u as usize, e)?
-            end_stmt(mut cx, end, Some(u))
+            end_stmt(mut cx, end, e.index() as! u32)
         },
         None => Ok(()),
     }
@@ -368,15 +379,14 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
     match st {
         .Let(u, init) => let_stmt(g, src, b, mut cx, u, init),
         .Assign(p, e) => {
-            // A name bound again outlives the statement, and a view read
-            // here may have to end before a call (oc_view.reads_view).
+            // A name bound again outlives the statement.
             const named = p.root is .Local(u) && p.path.is_empty() && is_name(b, u)
-            if named || reads_view(b, cx, e) {
+            if named {
                 return assign(g, src, b, mut cx, p, e)
             }
             const end = begin_stmt(mut cx)
             assign(g, src, b, mut cx, p, e)?
-            end_stmt(mut cx, end, None)
+            end_stmt(mut cx, end, e.index() as! u32)
         },
         .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else if destructures(b, e) {
             // Its bindings outlive it, and are declared where it is.
@@ -386,11 +396,15 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
         } else {
             const end = begin_stmt(mut cx)
             expr_stmt(g, src, b, mut cx, e)?
-            end_stmt(mut cx, end, None)
+            end_stmt(mut cx, end, e.index() as! u32)
         },
         .LetRef(u, p) => bind_ref(g, src, b, mut cx, u, p),
         .Defer(_) => Err("oc: a `defer` outside a block".to_string()),
-        .CompoundAssign(p, _, e, _) => compound(g, src, b, mut cx, p, e),
+        .CompoundAssign(p, _, e, _) => {
+            const end = begin_stmt(mut cx)
+            compound(g, src, b, mut cx, p, e)?
+            end_stmt(mut cx, end, e.index() as! u32)
+        },
     }
 }
 

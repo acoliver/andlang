@@ -72,10 +72,13 @@ are compared too. `DROPS` summarizes the local states and skips.
 `TEMPS` counts distinct temporary creation sites by function and exit.
 For example, if `?` returns early in `two(take s, num(c)?)`, the first
 argument still needs destruction even though `s` holds nothing. The
-comparison covers jumps and the normal end of a local initializer whose
-outer expression calls a named function. In `const n = size(take xs)`,
-a borrowing parameter leaves the temporary for the caller to destroy.
-A taking parameter transfers ownership to `size`.
+comparison covers jumps and the normal end of a named call used as a
+statement, a local initializer or the right side of a plain or compound
+assignment. It identifies each exit by expression, so two assignments to the same
+place have separate exits. In `n = size(take xs)`, a borrowing parameter
+leaves the temporary for the caller to destroy. A taking parameter
+transfers ownership to `size`. A call used as a statement can also leave
+an unused result that needs destruction.
 
 Each difference is a `TEMP` line. A `TEMP gap` means the comparison
 could not identify the producer. Exit 1 means a difference or gap, 3 that
