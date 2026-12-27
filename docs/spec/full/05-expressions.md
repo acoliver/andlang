@@ -184,7 +184,8 @@ while queue.pop() is Some(job) {
 ```
 
 - Bindings are available in the rest of an `&&` chain, in the `then` block of
-  `if`, and in the body of `while`.
+  `if`, in the body of `while`, and in the body of a `match` arm whose guard
+  makes the test.
 - Bindings are not available after `||` or in `else` (E0310).
 
 ## 5.13 `match` [expr.match] [core]
@@ -199,7 +200,8 @@ const name = match code {
 }
 ```
 
-- Arms are tried in order. Each arm may have a guard (`if cond`).
+- Arms are tried in order. Each arm may have a guard (`if cond`). The arm's
+  body runs only where the guard is true, and is checked from that state.
 - Matching must be **exhaustive** (E0801). Unreachable arms are a warning
   (W0801).
 - All arm bodies must have the same type.
