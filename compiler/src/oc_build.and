@@ -36,7 +36,7 @@ import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_region.{Follows, declare, open_scope}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
-import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt, completed}
+import self.oc_stmt.{branches, block_view, begin_last, end_last, completed}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
 import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
@@ -91,7 +91,7 @@ pub struct Cx {
     pub open: List[usize]
     /// For each loan, the scope depth it was opened at, and whether a jump
     /// to a loop ends it by itself (oc_unwind.opened).
-    pub levels: List[(usize, bool)]
+    pub levels: List[(usize, bool, GPlace?)]
     pub labels: usize
     pub loops: List[Loop]
     /// For each region being built, innermost last: where its operations
@@ -165,6 +165,8 @@ pub struct Cx {
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
     /// every part read through one is that leaf.
     pub leafy: List[usize]
+    /// Loans that lend a place `mut` to a name (`mut ref`, `for v in mut`).
+    pub writers: List[usize]
     /// The scoped bindings open here, innermost last (oc_bind).
     pub binds: List[Binding]
     /// Each `const` naming the value of a scoped call, and the binding
@@ -418,9 +420,9 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
             if branches(b, e) && block_view(cx) {
                 return init_local(g, src, b, mut cx, u as usize, e)
             }
-            const end = begin_stmt(mut cx)
+            const end = begin_last(b, mut cx, e)
             init_local(g, src, b, mut cx, u as usize, e)?
-            end_stmt(mut cx, end, e.index() as! u32)
+            end_last(g, mut cx, end, e)
         },
         None => Ok(()),
     }
@@ -438,9 +440,9 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
             if named {
                 return assign(g, src, b, mut cx, p, e)
             }
-            const end = begin_stmt(mut cx)
+            const end = begin_last(b, mut cx, e)
             assign(g, src, b, mut cx, p, e)?
-            end_stmt(mut cx, end, e.index() as! u32)
+            end_last(g, mut cx, end, e)
         },
         .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else if destructures(b, e) {
             // Its bindings outlive it, and are declared where it is.
@@ -448,16 +450,16 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
         } else if branches(b, e) && block_view(cx) {
             effect(g, src, b, mut cx, e)
         } else {
-            const end = begin_stmt(mut cx)
+            const end = begin_last(b, mut cx, e)
             expr_stmt(g, src, b, mut cx, e)?
-            end_stmt(mut cx, end, e.index() as! u32)
+            end_last(g, mut cx, end, e)
         },
         .LetRef(u, p) => bind_ref(g, src, b, mut cx, u, p),
         .Defer(_) => Err("oc: a `defer` outside a block".to_string()),
         .CompoundAssign(p, _, e, _) => {
-            const end = begin_stmt(mut cx)
+            const end = begin_last(b, mut cx, e)
             compound(g, src, b, mut cx, p, e)?
-            end_stmt(mut cx, end, e.index() as! u32)
+            end_last(g, mut cx, end, e)
         },
     }
 }

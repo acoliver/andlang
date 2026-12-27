@@ -344,7 +344,7 @@ fn shared_ref_reads() {
         r#"const v = { const y = "a".to_string(); ref r = y; r.as_str() }"#,
         IllegalUnbuilt,
     );
-    shared_ref_case("varref", r#"mut ref a = p.a; a.clear()"#, LegalPending);
+    shared_ref_case("varref", r#"mut ref a = p.a; a.clear()"#, Legal);
 }
 
 /// A shared ref aliases its place, including copy values and reborrows.

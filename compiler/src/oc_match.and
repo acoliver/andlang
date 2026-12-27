@@ -42,7 +42,7 @@ import self.oc_format.{literal_arms, pure_guards, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
-import self.oc_leaf.{leafy}
+import self.oc_leaf.{leafy, writable}
 import self.oc_slice.{slice_access}
 import self.oc_static.{static_access}
 import self.oc_index.{is_indexed, indexed}
@@ -603,10 +603,10 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, co
             // A name views a parameter's part only where it was lent
             // shared (oc_view.of_place).
             const shared = if a is .Via(n, _) { shared_grant(g, b, cx, n) } else { false }
-            // A `ref` local of a part of a parameter passed `mut` is a name
-            // on that part (`held_ref_as`), not a lent one: its own parts
-            // are named too (WatchAt), so they are protected while used.
-            if !shared && a is .Via(n, _) && held_of(n) is None && cx.aliases[root as usize] is Some(_) {
+            // An alias reached through an exclusive grant (a parameter
+            // passed `mut`, a `mut ref`) is not lent: a write through the
+            // grant could change it, so its parts are named (WatchAt).
+            if !shared && a is .Via(n, _) && writable(cx, n) && cx.aliases[root as usize] is Some(_) {
                 return Ok((a, if whole { Source.WatchedLeaf } else { Source.Watched }, t))
             }
             // A `mut ref` local's grant is exclusive: a binding through it

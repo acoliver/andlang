@@ -7,6 +7,9 @@ import self.globals.{Globals, Sources}
 import self.oc_build.{Cx, deliver, owner, synth}
 import self.oc_region.{open_scope, close_scope}
 import self.oc_flow.{label}
+import self.oc_view.{mentioned, uses_name}
+import self.oc_defer.{deferred}
+import self.oc_release.{operand_start, operand_slots, end_args}
 import self.oc_mir.{Dest, Op, Region}
 
 pub copy enum CallSite { Named, Closure }
@@ -76,4 +79,44 @@ pub fn end_stmt(mut cx: Cx, end: (usize, usize), end_expr: u32) -> Result[(), St
     synth(mut cx, Op.Fall(end.0))
     synth(mut cx, Op.Label(end.0))
     Ok(())
+}
+
+/// How a statement's temporaries end: with a region of its own, or, where
+/// it uses a view of its block last, retired in the block they are
+/// declared in, since the view's loan may end before the statement does
+/// (oc_release.operand_done) and a region around it could not be left
+/// first.
+pub enum StmtEnd { Region((usize, usize)), Retired((usize, usize), usize) }
+
+/// Begins the statement being built, whose expression is `e`.
+pub fn begin_last(b: Body, mut cx: Cx, e: Id[Expr]) -> StmtEnd {
+    if last_use(b, cx, e) {
+        return StmtEnd.Retired(operand_start(cx), cx.open.len())
+    }
+    StmtEnd.Region(begin_stmt(mut cx))
+}
+
+pub fn end_last(g: Globals, mut cx: Cx, end: StmtEnd, e: Id[Expr]) -> Result[(), String] {
+    match end {
+        .Region(r) => end_stmt(mut cx, r, e.index() as! u32),
+        .Retired(start, open) => {
+            if cx.open.len() > open {
+                return Err("oc: a statement that leaves a loan open (not yet)".to_string())
+            }
+            const slots = operand_slots(g, cx, start, None)
+            end_args(mut cx, e, slots[..])
+            Ok(())
+        },
+    }
+}
+
+/// Whether `e` uses the innermost view of this block, and nothing after
+/// the statement being built does.
+fn last_use(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    if cx.at.is_empty() || !block_view(cx) {
+        return false
+    }
+    const (blk, next, _) = cx.at[cx.at.len() - 1]
+    const (_, u) = cx.views[cx.views.len() - 1]
+    uses_name(b, e, u) && !mentioned(b, blk, next, u) && !deferred(b, cx, u)
 }

@@ -21,6 +21,7 @@ import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
 import self.oc_args.{Pend, hold, lent, evaluated, pure}
 import self.oc_texts.{text_element, read_text}
+import self.oc_release.{operand_done}
 import self.oc_view.{names, touch}
 import self.oc_scoped.{part_names}
 
@@ -32,7 +33,10 @@ pub fn format_parts(g: Globals, src: Sources, b: Body, mut cx: Cx, parts: List[F
     for p in parts {
         match p {
             .Text(_) => {},
-            .Value(e) | .Debug(e) | .Spec(e, _) => value_part(g, src, b, mut cx, e, mut touched)?,
+            .Value(e) | .Debug(e) | .Spec(e, _) => {
+                value_part(g, src, b, mut cx, e, mut touched)?
+                operand_done(g, src, b, mut cx, e, true)
+            },
             .User(e, f, _) => user_part(g, src, b, mut cx, e, f)?,
         }
     }

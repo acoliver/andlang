@@ -14,6 +14,8 @@
 import self.ir.{Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Mode, Place as GPlace}
+import self.og_facts.{clone_place}
 import self.oc_mir.{Op, Dest, Region, Binding}
 import self.oc_build.{Cx, add, synth}
 import self.oc_flow.{label}
@@ -37,18 +39,24 @@ pub fn leaving(cx: Cx) -> Edge {
 }
 
 /// Notes the scope depth a loan is opened at, and whether a jump to a loop
-/// ends it by itself (oc_live.edges). Loans are numbered in order, but one
+/// ends it by itself (oc_live.edges), and the owned place it lends `mut`,
+/// if it does (oc_store.lend_around). Loans are numbered in order, but one
 /// may be opened after a later one.
 pub fn opened(mut cx: Cx, op: Op) {
+    var lent: GPlace? = None
+    match op {
+        .Hold(_, .Exclusive, .Owner(p), _) | .Open(.Lent(_, .Exclusive, .Owner(p))) => { lent = Some(clone_place(p)) },
+        _ => {},
+    }
     const (h, unwinds) = match op {
         .Hold(h, _, _, _) | .Assign(.Bind(h, _), _) => (h, false),
         .Assign(.View(h), _) | .Open(.Lent(h, _, _)) => (h, true),
         _ => return,
     }
     while cx.levels.len() <= h {
-        cx.levels.push((0, false))
+        cx.levels.push((0, false, None))
     }
-    cx.levels[h] = (cx.scopes.len(), unwinds)
+    cx.levels[h] = (cx.scopes.len(), unwinds, take lent)
 }
 
 /// Ends the innermost loan on this path.
@@ -214,7 +222,7 @@ fn to_loop(mut cx: Cx, mut e: Edge, depth: usize, outside: usize) -> Result[(), 
     const within = cx.loops[depth - 1].outside
     down_to(mut cx, mut e, outside)?
     for j in 0..cx.open.len() {
-        const (level, unwinds) = cx.levels[cx.open[j]]
+        const (level, unwinds) = (cx.levels[cx.open[j]].0, cx.levels[cx.open[j]].1)
         if level > within && !unwinds {
             return loans_to(mut cx, mut e, j)
         }

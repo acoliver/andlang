@@ -26,6 +26,7 @@ import self.oc_static.{static_read, text_slot}
 import self.oc_statval.{literal_choice}
 import self.oc_stmt.{completed}
 import self.oc_taken.{open_view}
+import self.oc_release.{operand_done}
 import self.oc_view.{lend, names, untrimmed}
 import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
 import self.og_graph.{Access, Field, Mode, Passing, Tree}
@@ -77,7 +78,11 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
     const deferred = method && !(consumer is .InPlace) && fixed_receiver(args[..])
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
-    for a in args {
+    for i in 0..args.len() {
+        ref a = args[i]
+        if i > 0 {
+            argument_done(g, src, b, mut cx, args[i - 1])
+        }
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
@@ -115,6 +120,15 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
     }
     const out = finish_args(mut cx, mut pend)?
     Ok((out, ps))
+}
+
+/// Argument `a` has been evaluated, and the next one is about to be.
+fn argument_done(g: Globals, src: Sources, b: Body, mut cx: Cx, a: CallArg) {
+    match a {
+        .Take(e) => operand_done(g, src, b, mut cx, e, true),
+        .Borrow(e) => operand_done(g, src, b, mut cx, e, false),
+        _ => {},
+    }
 }
 
 fn finish_args(mut cx: Cx, mut pend: List[Pend]) -> Result[List[Arg], String] {

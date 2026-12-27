@@ -410,6 +410,7 @@ fn mut_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32
     cx.holds += 1
     add(mut cx, Op.Open(Region.Lent(h, Mode.Exclusive, list)))?
     cx.open.push(h)
+    cx.writers.push(h)
     cx.leafy.push(h)
     iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), leaf_shape(g, src, ty)?, Binding.Alias(false), List[usize].new()[..], body)?
     end_lent(mut cx, h)

@@ -33,6 +33,15 @@ pub fn held_leaf(cx: Cx, h: usize) -> bool {
     false
 }
 
+/// Whether grant `n`, not a parameter lent shared, lets the function
+/// write: a parameter's own, or a loan that lends a name `mut`.
+pub fn writable(cx: Cx, n: usize) -> bool {
+    match held_of(n) {
+        None => true,
+        Some(h) => cx.writers.contains(h),
+    }
+}
+
 /// Whether `a` reaches through a view declared as a collapsed leaf.
 pub fn leafy(cx: Cx, a: Access) -> bool {
     if a is .Via(n, _) {

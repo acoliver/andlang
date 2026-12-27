@@ -7,7 +7,8 @@ import self.og_graph.{Tree, Passing, Descriptor, Returns}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
-import self.oc_view.{is_name, bind}
+import self.oc_view.{is_name, bind, uses_name}
+import self.oc_release.{operand_done}
 import self.oc_index.{is_indexed, indexed, element_assign, into_place}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_scoped.{slot_root, assign_slot}
@@ -30,7 +31,10 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
         return Err("oc: a `mut` slice parameter set to another view (not yet)".to_string())
     }
     const (a, ty) = place_access(g, src, b, cx, p)?
-    if p.path.is_empty() || !(a is .Owner(_)) {
+    // A loan the value used last ends before the store, which may be to
+    // the place it lent.
+    const loaned = !cx.views.is_empty() && uses_name(b, e, cx.views[cx.views.len() - 1].1)
+    if !loaned && (p.path.is_empty() || !(a is .Owner(_))) {
         return into_place(g, src, b, mut cx, e, take a)
     }
     // A part of an owned local is stored only while the local holds a
@@ -40,8 +44,11 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
     // been moved out and be put back, as the source allows.
     const t = temp_of(mut cx, shape(g, src, ty)?, ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
-    const parts = stepwise(g, src, b, cx, p)
-    whole_ready(mut cx, a, parts)?
+    operand_done(g, src, b, mut cx, e, true)
+    if !p.path.is_empty() {
+        const parts = stepwise(g, src, b, cx, p)
+        whole_ready(mut cx, a, parts)?
+    }
     add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(t)))))
 }
 
@@ -51,6 +58,7 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
 pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
     const rhs = temp(mut cx, Tree.Int(()))
     deliver(g, src, b, mut cx, e, Dest.Init(owner(rhs)))?
+    operand_done(g, src, b, mut cx, e, true)
     // An element's indices run after the right side ([expr.order]); the
     // copy of the old value then finds the list holding one.
     const (a, ty) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }

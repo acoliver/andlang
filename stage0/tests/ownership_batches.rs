@@ -33,6 +33,8 @@ mod jumps;
 mod loops;
 #[path = "ownership_batches/loopvals.rs"]
 mod loopvals;
+#[path = "ownership_batches/mutrefs.rs"]
+mod mutrefs;
 #[path = "ownership_batches/mutviews.rs"]
 mod mutviews;
 #[path = "ownership_batches/params.rs"]
