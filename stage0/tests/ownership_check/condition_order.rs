@@ -96,10 +96,11 @@ fn a_diverging_guard_operand_ends_its_path() {
 }
 fn main() { const v = probe(true) }
 "#;
-    // A guard that cannot fail leaves the next arm unreached (not yet).
+    // The arm after a guard that cannot fail is still checked, from the
+    // state before the guard.
     for (i, (guard, want)) in [
         ("flag && { return None }", 0),
-        ("flag || { return None }", 3),
+        ("flag || { return None }", 0),
         ("flag && (flag || { return None })", 0),
     ]
     .iter()

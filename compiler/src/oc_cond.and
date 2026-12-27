@@ -33,14 +33,65 @@ import self.oc_bind.{owned_copies, scoped_scrutinee, scoped_branch, binds_in, ar
 import self.oc_guard.{bound_locals, viewless}
 import self.oc_view.{reads_view}
 
-/// Whether condition `e` has an `is` test that binds or moves, through
-/// `&&` and `||`: built as jumps here.
+/// Whether condition `e` has, through `&&` and `||`, an `is` test that
+/// binds or moves, or a right operand that assigns: built as jumps here.
 pub fn chained(b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Is(_, pat, moves) => moves || binds(pat),
-        .Binary(op, l, r) => (op is .And || op is .Or) && (chained(b, l) || chained(b, r)),
+        .Binary(op, l, r) => (op is .And || op is .Or) && (chained(b, l) || chained(b, r) || assigns(b, r)),
         _ => false,
+    }
+}
+
+/// Whether evaluating `e` may assign a local or a part of one. On the
+/// right of `&&` or `||` the assignment counts only where that operand is
+/// known to have run ([stmt.bind]), which a value would not tell.
+fn assigns(b: Body, e: Id[Expr]) -> bool {
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(b.exprs.get(e).kind, mut kids, mut blocks)
+    for k in kids {
+        if assigns(b, k) {
+            return true
+        }
+    }
+    for blk in blocks {
+        if block_assigns(b, blk) {
+            return true
+        }
+    }
+    false
+}
+
+fn block_assigns(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        var kids = List[Id[Expr]].new()
+        match st {
+            .Assign(p, v) => {
+                if p.root is .Local(_) { return true }
+                place_kids(p, mut kids)
+                kids.push(v)
+            },
+            .CompoundAssign(p, _, v, _) => {
+                place_kids(p, mut kids)
+                kids.push(v)
+            },
+            .Let(_, init) => if init is Some(v) { kids.push(v) },
+            .Expr(v) => kids.push(v),
+            .LetRef(_, p) => place_kids(p, mut kids),
+            .Defer(d) => if block_assigns(b, d) { return true },
+        }
+        for k in kids {
+            if assigns(b, k) {
+                return true
+            }
+        }
+    }
+    match bl.tail {
+        Some(t) => assigns(b, t),
+        None => false,
     }
 }
 
