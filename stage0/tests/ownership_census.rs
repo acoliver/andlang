@@ -267,7 +267,7 @@ const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a:
 /// `f` and `main` counted as closed over a refused `mk` (#246).
 #[test]
 fn a_fixed_local_still_depends_on_its_call() {
-    let src = "copy scoped struct V { data: str, n: usize }\nfn mk(p: str) -> V {\n    var s = String.new()\n    for c in \"abc\".chars() { s.push(c) }\n    V { data: p, n: s.len() }\n}\nfn f() -> usize { const v = mk(\"hi\"); v.n }\nfn main() { println(\"{f()}\") }\n";
+    let src = "copy scoped struct V { data: str, n: usize }\nfn mk(p: str) -> V {\n    const n: usize = match p.len() {\n        k @ 1..=3 => k,\n        _ => 0,\n    }\n    V { data: p, n }\n}\nfn f() -> usize { const v = mk(\"hi\"); v.n }\nfn main() { println(\"{f()}\") }\n";
     assert_eq!(fate("fixed_dep_mk", src, "mk").0, "refused");
     for name in ["f", "main"] {
         let (verdict, detail) = fate(&format!("fixed_dep_{name}"), src, name);

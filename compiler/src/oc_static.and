@@ -12,7 +12,8 @@ import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp, owner, deliver, temp_at}
 import self.oc_args.{plain_place}
 import self.oc_elem.{collapsed}
-import self.oc_index.{is_indexed, indexed}
+import self.oc_index.{is_indexed, indexed, index}
+import self.oc_slice.{bounds}
 import self.oc_match.{shared_access}
 import self.oc_view.{Origin, names, is_name}
 import self.core_place.{place_in}
@@ -67,7 +68,7 @@ fn only_text(b: Body, cx: Cx, e: Id[Expr]) -> bool {
 }
 
 /// Whether `e` reads a `ref(static) str` field of a struct.
-fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
+pub fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     if !(x.ty is .Str) {
         return false
@@ -78,6 +79,36 @@ fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+/// Whether `e` reads or slices storage of a static, by fields, indices and
+/// slices. A static is immutable and outlives every call ([items.static]),
+/// so what `e` views is never changed.
+pub fn in_static(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Static(_) => true,
+        .Field(y, _) | .Index(y, _) | .Slice(y, _, _, _) => in_static(b, y),
+        _ => false,
+    }
+}
+
+/// Runs the indices and bounds of `e` (`in_static`) in order; nothing else
+/// of it is evaluated. Stops where the path ends.
+pub fn static_steps(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Field(y, _) => static_steps(g, src, b, mut cx, y),
+        .Index(y, i) => {
+            static_steps(g, src, b, mut cx, y)?
+            if cx.live { index(g, src, b, mut cx, i) } else { Ok(()) }
+        },
+        .Slice(y, lo, hi, _) => {
+            static_steps(g, src, b, mut cx, y)?
+            if cx.live { bounds(g, src, b, mut cx, lo, hi) } else { Ok(()) }
+        },
+        _ => Ok(()),
     }
 }
 

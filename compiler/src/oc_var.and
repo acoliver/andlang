@@ -30,6 +30,7 @@ import self.oc_view.{Origin, is_name, fixed, touch, check_depth, note, bind, gra
 import self.oc_leaf.{tuple_lets}
 import self.oc_static.{text_slot}
 import self.oc_scoped.{plan_slots}
+import self.oc_flow.{break_values}
 
 /// One `str` local's assignments, flow-insensitively: the places they
 /// view directly and the names they copy. `declared` is whether a `let`
@@ -153,6 +154,11 @@ fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: Li
         .Match(_, arms, _) => {
             for a in arms {
                 leaves(g, src, b, cx, a.body, mut places, mut params, mut deps, mut err)
+            }
+        },
+        .Loop(id, _) => {
+            for y in break_values(b, id) {
+                leaves(g, src, b, cx, y, mut places, mut params, mut deps, mut err)
             }
         },
         _ => fail(mut err, "oc: a `var` view from this kind of expression (not yet)"),

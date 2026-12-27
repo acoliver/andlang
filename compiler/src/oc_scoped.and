@@ -43,8 +43,8 @@ import self.oc_leaf.{tuple_lets}
 import self.oc_slice.{viewable, bounds}
 import self.oc_view.{is_name, touch, check_depth, shared_grant, untrimmed}
 import self.oc_store.{read_whole}
-import self.oc_static.{text_slot}
-import self.oc_flow.{is_control, control}
+import self.oc_static.{text_slot, static_field, static_read, in_static, static_steps}
+import self.oc_flow.{is_control, control, break_values}
 import self.oc_fixed.{fixed_param}
 import self.oc_touch.{Site}
 import self.oc_match.{shared_access}
@@ -125,7 +125,7 @@ fn static_part(g: Globals, b: Body, cx: Cx, e: Id[Expr]) -> Result[bool, String]
 /// another such field.
 fn static_only(g: Globals, b: Body, cx: Cx, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
-    if x.kind is .Str(_) || static_part(g, b, cx, e)? {
+    if x.kind is .Str(_) || static_field(g, b, e) || in_static(b, e) || static_part(g, b, cx, e)? {
         return Ok(())
     }
     Err("oc: a `ref(static)` part of a scoped value set to other than text (not yet)".to_string())
@@ -168,17 +168,12 @@ fn named_places(g: Globals, src: Sources, b: Body, cx: Cx, w: u32, mut seen: Lis
 /// Adds the places value `e` may view.
 fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen: List[u32], mut out: List[Access]) -> Result[(), String] {
     ref x = b.exprs.get(untrimmed(b, e))
-    if !views(g, src, x.ty) {
+    if !views(g, src, x.ty) || in_static(b, untrimmed(b, e)) {
         return Ok(())
     }
     match x.kind {
         .Str(_) => Ok(()),
-        .Tuple(es) | .Array(es) => {
-            for y in es {
-                value_places(g, src, b, cx, y, mut seen, mut out)?
-            }
-            Ok(())
-        },
+        .Tuple(es) | .Array(es) => all_places(g, src, b, cx, es[..], mut seen, mut out),
         .Struct(_, fields) | .Variant(_, _, fields) => {
             for fe in fields {
                 value_places(g, src, b, cx, fe.1, mut seen, mut out)?
@@ -196,6 +191,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
         .Local(_) | .Field(_, _) | .Index(_, _) => match slot_read(b, cx, e) {
             Some(_) if static_part(g, b, cx, e)? => Ok(()),
             Some(w) => named_places(g, src, b, cx, w, mut seen, mut out),
+            None if static_field(g, b, e) => Ok(()),
             None => Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
         },
         .Slice(base, _, _, _) if text_or_slice(b.exprs.get(base).ty) => value_places(g, src, b, cx, base, mut seen, mut out),
@@ -221,8 +217,17 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             }
             Ok(())
         },
+        .Loop(id, _) => all_places(g, src, b, cx, break_values(b, id)[..], mut seen, mut out),
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Adds the places each of the values `es` may view.
+fn all_places(g: Globals, src: Sources, b: Body, cx: Cx, es: [Id[Expr]], mut seen: List[u32], mut out: List[Access]) -> Result[(), String] {
+    for y in es {
+        value_places(g, src, b, cx, y, mut seen, mut out)?
+    }
+    Ok(())
 }
 
 /// Adds the places the value of block `blk` may view; a block without one
@@ -381,6 +386,9 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
     if is_control(x.kind) {
         return branch(g, src, b, mut cx, u, v, mut parts)
     }
+    if in_static(b, v) {
+        return static_steps(g, src, b, mut cx, v)
+    }
     match x.kind {
         .Str(_) => Ok(()),
         .Tuple(es) | .Array(es) => {
@@ -441,6 +449,7 @@ fn build_fields(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, d: u32,
 fn build_read(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
     const w = match slot_read(b, cx, v) {
         Some(w) => w as usize,
+        None if static_read(g, src, b, mut cx, v)? => return Ok(()),
         None => return Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
     }
     const p = place_in(b, v).unwrap()

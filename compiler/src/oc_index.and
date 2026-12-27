@@ -274,6 +274,10 @@ pub fn element_assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e
     const v = temp_of(mut cx, clone_ty(s), b.exprs.get(e).ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
     const (a, _) = indexed(g, src, b, mut cx, p, false)?
+    // An index that never finishes ends the path before the store.
+    if !cx.live {
+        return Ok(())
+    }
     read_whole(mut cx, clone_access(a))?
     store_leaf(mut cx, take a, v, take s)
 }

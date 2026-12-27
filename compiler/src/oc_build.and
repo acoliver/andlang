@@ -222,8 +222,9 @@ pub struct Loop {
     pub step: usize?
     /// The scope depth just outside its iteration.
     pub outside: usize
-    /// An owned break value lives outside the iteration being left.
-    pub output: (usize, Ty)?
+    /// Where each `break` puts its value, of this type: a slot or a name
+    /// outside the iteration being left.
+    pub output: (Dest, Ty)?
     pub exit: usize
     pub head: usize
 }

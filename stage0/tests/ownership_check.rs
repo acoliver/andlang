@@ -31,8 +31,7 @@ fn runner() -> &'static Path {
 /// `incomplete` admits nothing: the candidate refused, or the type checker
 /// rejected the program before there was a graph (`receiver.bad`). The two
 /// `new-graph-rejection`s are illegal programs `check` accepts.
-const REVIEW: [(&str, &str); 10] = [
-    ("break_value.bad", "incomplete"),
+const REVIEW: [(&str, &str); 9] = [
     ("challenges/assigned_field.bad", "incomplete"),
     ("challenges/assigned_field.good", "incomplete"),
     ("challenges/assigned_projection.bad", "incomplete"),
@@ -98,7 +97,7 @@ fn a_rejection_is_reported_at_the_conflict() {
         assert!(site.starts_with(&format!("{file}:{line}:")), "{name}, line {line}: {text}");
         tried += 1;
     }
-    assert_eq!(tried, 24);
+    assert_eq!(tried, 25);
 }
 
 /// Every single-row change, a table missing or added, callback evidence, a

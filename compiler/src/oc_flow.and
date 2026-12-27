@@ -680,17 +680,22 @@ fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], 
 
 /// Do not write the destination while evaluating the break expression.
 /// The graph's unit Leave slot is separate from the value carried out.
+/// A name is bound by each `break`, as by each arm of a `match`: it views
+/// its place from there on, so through the defers the jump runs.
 fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[Block], ty: Ty, take dest: Dest) -> Result[(), String] {
     if ty is .Never || ty is .Unit {
         looped(g, src, b, mut cx, id, None, None, body)?
         return unit_to(mut cx, take dest)
     }
+    if dest is .Name(_) {
+        return looped(g, src, b, mut cx, id, None, Some((take dest, ty)), body)
+    }
     // The result's slot has no place for the loans of a value that borrows.
-    if scoped_kind(g, src, ty) || dest is .Name(_) || dest is .View(_) {
+    if scoped_kind(g, src, ty) || dest is .View(_) {
         return Err("oc: a loop result that borrows (not yet)".to_string())
     }
     const t = temp_of(mut cx, shape(g, src, ty)?, ty)
-    looped(g, src, b, mut cx, id, None, Some((t, ty)), body)?
+    looped(g, src, b, mut cx, id, None, Some((Dest.Init(owner(t)), ty)), body)?
     if cx.live {
         add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
     }
@@ -700,7 +705,11 @@ fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[B
 fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr]?) -> Result[(), String] {
     const (depth, outside) = target(cx, id)?
     const exit = cx.loops[depth - 1].exit
-    if cx.loops[depth - 1].output is Some((t, ty)) {
+    const output = match cx.loops[depth - 1].output {
+        Some((d, ty)) => Some((clone_dest(d), ty)),
+        None => None,
+    }
+    if output is Some((d, ty)) {
         const e = match v {
             Some(e) => e,
             None => return Err("oc: a missing loop result".to_string()),
@@ -708,15 +717,32 @@ fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr
         if !(b.exprs.get(e).ty == ty) {
             return Err("oc: a break operand of another type (not yet)".to_string())
         }
-        deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+        deliver(g, src, b, mut cx, e, clone_dest(d))?
     } else if v is Some(e) {
         // A unit value, which nothing stores.
         deliver(g, src, b, mut cx, e, Dest.Discard)?
     }
+    const past = cx.defers.len() > 0 && cx.defers[cx.defers.len() - 1].1 >= depth
     const out = leave_loop(g, src, b, mut cx, depth, outside)?
+    if past && output is Some((.Name(u), _)) {
+        // The view leaves the loop after the defers, so none may end it.
+        if u < b.locals.len() { touch(b, mut cx, u as! u32)? } else { touch_site(mut cx, u)? }
+    }
     add(mut cx, Op.Break(exit))?
     resume(mut cx, take out)
     Ok(())
+}
+
+/// The operands of the `break`s that leave loop `id`, whose number no other
+/// loop of the body has.
+pub fn break_values(b: Body, id: u32) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    for (_, x) in b.exprs {
+        if x.kind is .Break(to, Some(v)) && to == id {
+            out.push(v)
+        }
+    }
+    out
 }
 
 /// How many loops are open up to loop `id`, the target of a jump, and
@@ -737,7 +763,7 @@ fn target(cx: Cx, id: u32) -> Result[(usize, usize), String] {
 }
 
 /// The body region, entered while `c` holds (`while`) or always (`loop`).
-fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, output: (usize, Ty)?, body: Id[Block]) -> Result[(), String] {
+fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, take output: (Dest, Ty)?, body: Id[Block]) -> Result[(), String] {
     const slot = temp(mut cx, Tree.Unit(()))
     const exit = label(mut cx)
     const head = label(mut cx)
