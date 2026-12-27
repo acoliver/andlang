@@ -66,6 +66,14 @@ fn core_op_name(op: CoreOp) -> str {
     }
 }
 
+fn core_term_name(term: CoreTerm) -> str {
+    match term {
+        .Ret(..) => "Ret", .Goto(..) => "Goto", .Branch(..) => "Branch",
+        .Abort(..) => "Abort", .Exit(..) => "Exit", .ContractFail(..) => "ContractFail",
+        .Unreachable => "Unreachable", .Refuse(..) => "Refuse",
+    }
+}
+
 fn abort_if(context: *mut u8, module: *mut u8, builder: *mut u8, condition: *mut u8) {
     const block = unsafe { LLVMGetInsertBlock(builder) }
     const parent = unsafe { LLVMGetBasicBlockParent(block) }
@@ -158,7 +166,7 @@ fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u
                 unsafe { LLVMBuildCall2(builder, exit_ty, exit_fn, args.as_mut_ptr(), 1, c"".as_ptr()) }
                 unsafe { LLVMBuildRetVoid(builder) }
             },
-            _ => { eprintln("llvm-pilot: unsupported Core terminator"); return false },
+            other => { eprintln("llvm-pilot: unsupported Core terminator {core_term_name(other)}"); return false },
         }
     }
     true
