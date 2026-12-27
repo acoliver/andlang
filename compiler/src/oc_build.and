@@ -29,7 +29,7 @@ import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
-import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt}
+import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt, completed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_cond.{path_blind}
 import self.oc_still.{still_call}
@@ -312,7 +312,7 @@ fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
         .Call(f, _) if g.sigs[f as usize].ret == x.ty && g.needs_drop(x.ty) => {
             const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
             cx.sites.made.push((cx.i, t, site_of(b, e)))
-            deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))
+            completed(g, src, b, mut cx, e, t)
         },
         _ => effect(g, src, b, mut cx, e),
     }

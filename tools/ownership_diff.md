@@ -88,21 +88,35 @@ early and when the call finishes. A nested call shares the enclosing
 statement's cleanup unless a block ends its operands first.
 
 Each site difference is a `TEMP` line. A `TEMP gap` means the comparison
-could not identify the producer. At normal closure exits, `ORDER` reports
-a sequence of temporary destructions found on only one side. For example,
-if `f(left(), right());` leaves three owned strings, the unused result
-must go first, then `right()`, then `left()`. Repeated observations of the
-same sequence count once. Repeated sites within it stay distinct. An order
-difference fails the check even if the `TEMPS` site counts agree.
+could not identify the producer. `ORDER` reports a sequence of temporary
+destructions found on only one side. If `f(left(), right());` leaves
+three owned strings, the unused result must go first, then `right()`,
+then `left()`. This applies whether `f` is a named function or a closure.
+Repeated observations of the same sequence count once. Repeated sites
+within it stay distinct. An order difference fails the check even if the
+`TEMPS` site counts agree.
 
 A final `observe(take x)` without a semicolon can be a block tail.
 Its operands end before the block runs its defers. A result passed out
 of the block does not count as a temporary destroyed there.
 
-The order check compares distinct nonempty sequences at each normal
-closure exit. It does not count loop iterations or compare the order of
-jumps, named-call exits or source-local cleanup. Other normal exits and
-the C backend's drop flags remain outside the comparison. `oc-drops`
+The order check compares distinct nonempty sequences at each jump and
+each normal call exit described above. A jump can leave several scopes
+and end a loan in the graph. In the core, a `defer` can branch between
+two drops. The comparison follows each path to the jump before comparing
+its sequence. If a condition ends in `?`, a successful test destroys its
+temporaries without adding them to a later iteration's early return.
+
+In `test(make()) && ready(make())?`, the left call's temporary stays
+live while the right side runs. An early return destroys the right
+call's argument first, then the left's. If the right side completes,
+its temporaries end there. The left call's temporaries live until the
+surrounding expression ends. A block around the left call ends its
+arguments earlier.
+
+The check does not count loop iterations or compare the order of
+source-local cleanup. Other normal exits and the C backend's drop flags
+remain outside the comparison. `oc-drops`
 returns 1 for a difference or gap, 3 if the program was not accepted,
 and 0 if the compared sites and sequences agree.
 

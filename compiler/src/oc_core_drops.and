@@ -18,6 +18,9 @@ struct State {
     facts: List[Tree[bool]]
     known: List[bool?]
     temps: List[Temp]
+    /// A defer can branch between two drops on the same jump. Keep the
+    /// prefix on this path until the matching terminator is reached.
+    pending: List[(u32, usize)]
 }
 
 /// A temporary's slot that holds a value, and the parts moved out of it.
@@ -144,7 +147,11 @@ fn learn(vs: Values, mut s: State, v: u32, holds: bool) -> bool {
 }
 
 fn clone_state(s: State) -> State {
-    State { block: s.block, facts: clone_facts(s.facts), known: clone_known(s.known), temps: clone_temps(s.temps) }
+    var pending = List[(u32, usize)].new()
+    for item in s.pending {
+        pending.push(item)
+    }
+    State { block: s.block, facts: clone_facts(s.facts), known: clone_known(s.known), temps: clone_temps(s.temps), pending }
 }
 
 fn clone_temp(x: Temp) -> Temp {
@@ -162,38 +169,35 @@ pub fn core_exit(l: Locals, home: u32, s: Site) -> usize {
     if s.file == home { exit_at(l, l.file, s.span, Leaving.Stay) } else { 0 }
 }
 
-/// Classifies a core temporary drop at a jump or normal statement exit.
-pub fn core_temp_exit(l: Locals, home: u32, s: Site) -> (usize, bool) {
-    if s.end_expr is Some(e) && statement_drop_expr(l, e) {
-        return (l.jumps.len() + 1 + e as usize, true)
+/// A normal close cannot start a pending jump, even when its span is
+/// that of a `?` and its expression is not a call we compare.
+fn core_temp_exit(l: Locals, home: u32, s: Site) -> (usize, bool) {
+    if s.end_expr is Some(e) {
+        const exit = if statement_drop_expr(l, e) { l.jumps.len() + 1 + e as usize } else { 0 }
+        return (exit, true)
     }
     (core_exit(l, home, s), false)
 }
 
-/// Whether block `blk` ends in the jump `exit`, itself or through blocks
-/// that only go on to the next. A block whose tail is a `?` destroys its
-/// temporaries at the span of the `?` too, where it does not return.
-pub fn jumps_out(f: CoreFn, blk: CoreBlock, l: Locals, home: u32, exit: usize) -> bool {
-    const end = blk.sites[blk.ops.len()]
-    if end.rule is .Jump {
-        return core_exit(l, home, end) == exit
+/// Publish only the drops of the jump actually taken. A nested jump
+/// inside a deferred block has its own exit and leaves the outer prefix.
+fn finish_jump(l: Locals, home: u32, end: Site, mut s: State, mut visits: List[List[(u32, usize)]]) {
+    if !(end.rule is .Jump) || s.pending.is_empty() {
+        return
     }
-    var term = match blk.term {
-        .Goto(b) => b as usize,
-        _ => return false,
-    }
-    for _ in 0..f.blocks.len() {
-        ref next = f.blocks[term]
-        const site = next.sites[next.ops.len()]
-        if site.rule is .Jump {
-            return core_exit(l, home, site) == exit
-        }
-        term = match next.term {
-            .Goto(b) => b as usize,
-            _ => return false,
+    const exit = core_exit(l, home, end)
+    var gone = List[(u32, usize)].new()
+    var k: usize = 0
+    while k < s.pending.len() {
+        if s.pending[k].1 == exit {
+            gone.push(s.pending.remove(k))
+        } else {
+            k += 1
         }
     }
-    false
+    if !gone.is_empty() {
+        visits.push(take gone)
+    }
 }
 
 /// What each local holds where `f` destroys it, over every path of `f`.
@@ -209,16 +213,17 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
         if states.len() > BUDGET {
             return Err("more than {BUDGET} states in the core")
         }
-        var s = State { block: states[at].block, facts: clone_facts(states[at].facts), known: clone_known(states[at].known), temps: clone_temps(states[at].temps) }
+        var s = clone_state(states[at])
         at += 1
         ref blk = f.blocks[s.block]
         // Preserve the order within one visit. A later path through this
         // block observes another cleanup, not more drops in this one.
         var gone = List[(u32, usize)].new()
-        const bools = run_block(g, p, f, blk, l, home, kept[..], vs, mut s, mut out, mut gone)?
+        const bools = run_block(g, p, blk, l, home, kept[..], vs, mut s, mut out, mut gone)?
         if !gone.is_empty() {
             visits.push(take gone)
         }
+        finish_jump(l, home, blk.sites[blk.ops.len()], mut s, mut visits)
         match blk.term {
             .Goto(b) => go(mut states, s, b as usize, read[b as usize][..]),
             .Branch(v, yes, no) => {
@@ -266,14 +271,15 @@ fn entry_state(f: CoreFn, l: Locals) -> State {
     for _ in 0..f.slots {
         known.push(None)
     }
-    State { block: f.entry as usize, facts, known, temps: List.new() }
+    State { block: f.entry as usize, facts, known, temps: List.new(), pending: List.new() }
 }
 
 /// Continues at block `b` from `s`, unless that was already seen. Only the
 /// values of the slots `read` from there on are kept: any other would tell
 /// apart paths that go on alike.
 fn go(mut states: List[State], s: State, b: usize, read: [bool]) {
-    var next = State { block: b, facts: clone_facts(s.facts), known: clone_known(s.known), temps: clone_temps(s.temps) }
+    var next = clone_state(s)
+    next.block = b
     for k in 0..read.len() {
         if !read[k] {
             next.known[k] = None
@@ -344,6 +350,14 @@ fn clone_known(xs: List[bool?]) -> List[bool?] {
 }
 
 fn same_state(a: State, b: State) -> bool {
+    if a.pending.len() != b.pending.len() {
+        return false
+    }
+    for k in 0..a.pending.len() {
+        if a.pending[k].0 != b.pending[k].0 || a.pending[k].1 != b.pending[k].1 {
+            return false
+        }
+    }
     for u in 0..a.facts.len() {
         if !same(a.facts[u], b.facts[u]) {
             return false
@@ -581,11 +595,15 @@ fn owed(p: CoreProgram, glue: u32, moved: List[List[u32]], at: List[u32]) -> boo
 pub fn unnamed(l: Locals, slot: u32) -> bool { slot as usize >= l.tys.len() || l.iters[..].contains(slot) }
 
 /// Operation `j` of `blk`, which destroys part `path` of `slot`.
-fn run_drop(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
+fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
     if path.is_empty() && kept[slot as usize] {
         const (exit, local) = core_temp_exit(l, home, blk.sites[j])
-        if exit != 0 && (local || jumps_out(f, blk, l, home, exit)) && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) {
-            gone.push((slot, exit))
+        if exit != 0 && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) {
+            if local {
+                gone.push((slot, exit))
+            } else {
+                s.pending.push((slot, exit))
+            }
         }
         change_temp(kept, mut s, slot, [][..], false)?
     }
@@ -602,7 +620,7 @@ fn run_drop(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, j: usize, l: 
 
 /// Runs the operations of `blk` on `s`. The `bool` values it defines that
 /// are known.
-fn run_block(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[List[(u32, bool)], String] {
+fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[List[(u32, bool)], String] {
     const n = l.tys.len()
     var units = List[u32].new()
     var bools = List[(u32, bool)].new()
@@ -645,7 +663,7 @@ fn run_block(g: Globals, p: CoreProgram, f: CoreFn, blk: CoreBlock, l: Locals, h
                 change_temp(kept, mut s, slot, path[..], held)?
                 change(g, l, mut s, slot, path[..], held)?
             },
-            .Drop(slot, path, glue) => run_drop(g, p, f, blk, j, l, home, kept, vs, slot, path[..], glue, mut s, mut out, mut gone)?,
+            .Drop(slot, path, glue) => run_drop(g, p, blk, j, l, home, kept, vs, slot, path[..], glue, mut s, mut out, mut gone)?,
             _ => {},
         }
     }

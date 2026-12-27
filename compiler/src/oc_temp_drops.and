@@ -12,7 +12,7 @@ import self.oc_core_drops.{input_value}
 import self.oc_drops.{Locals, end_expr_at, exit_at, exit_name, holds, leaving, shown}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at}
-import self.oc_tested.{Tested, is_tested, ruled_out, tagged_rows}
+import self.oc_tested.{Tagged, Tested, is_tested, ruled_out, tagged_rows}
 import self.og_facts.{clear_facts, clone_facts, get}
 import self.og_graph.{Descriptor, Field, Node, Place as GPlace, Row, Sink, Tree}
 import self.og_types.{field_path, index_path, variant_path}
@@ -169,9 +169,8 @@ pub struct TempSites {
 
 pub fn no_temps() -> TempSites { TempSites { sites: List.new(), orders: List.new() } }
 
-/// Each normal closure close is a single retirement edge in the graph and
-/// a sequence of Drops in one core block. Deduplicate complete sequences,
-/// never the occurrences within one sequence.
+/// Count distinct sites, but keep every retirement in the sequence for
+/// this jump or normal call exit. Only complete sequences deduplicate.
 fn record(c: Candidate, l: Locals, exit: usize, span: Span, mut out: TempSites, mut order: String) {
     const text = c.src.texts[l.file as usize].as_str()
     const (a, b) = line_col(text, span.start)
@@ -179,14 +178,12 @@ fn record(c: Candidate, l: Locals, exit: usize, span: Span, mut out: TempSites, 
     const at = "{a}:{b}-{x}:{y}"
     const end = exit_name(c, l, exit)
     say(mut out.sites, "{end}\t{at}")
-    if exit > l.jumps.len() && l.statement_drops[exit - l.jumps.len() - 1] is Some((_, .ClosureCall)) {
-        if order.is_empty() {
-            order.push_str("{end}\t".as_str())
-        } else {
-            order.push_str(" then ")
-        }
-        order.push_str(at.as_str())
+    if order.is_empty() {
+        order.push_str("{end}\t".as_str())
+    } else {
+        order.push_str(" then ")
     }
+    order.push_str(at.as_str())
 }
 
 fn finish_order(mut out: TempSites, take order: String) {
@@ -222,27 +219,28 @@ pub fn node_slot(n: Node) -> usize? {
     }
 }
 
-/// Whether the fall at `pc` is a step of the jump `exit`: falls alone lead
-/// from it to the node that makes the jump. The path on which a `?` does
-/// not return also ends its region at the span of the `?`.
-fn falls_out(c: Candidate, l: Locals, pc: usize, exit: usize) -> bool {
-    ref code = c.lowered.program.code
-    var at = pc
-    for _ in 0..code.len() {
-        if code[at] is .FallTo(to) {
-            at = to
-            continue
-        }
-        const how = leaving(code[at])
-        if !(how is .All || how is .Loop) {
-            return false
-        }
-        return match site_at(c.sites[..], at) {
-            Some(s) => exit_at(l, s.file, s.span, how) == exit,
-            None => false,
-        }
+/// Only the falls and loan ends on the jump itself belong to its
+/// retirement sequence. A successful `?` can fall at the same span.
+pub fn continues_jump(c: Candidate, l: Locals, pc: usize, to: usize) -> bool {
+    if !(leaving(c.lowered.program.code[pc]) is .One) {
+        return false
     }
-    false
+    const exit = graph_exit(c, l, pc)
+    exit != 0 && exit <= l.jumps.len() && graph_exit(c, l, to) == exit
+}
+
+fn graph_exit(c: Candidate, l: Locals, pc: usize) -> usize {
+    const how = leaving(c.lowered.program.code[pc])
+    if how is .Stay {
+        return 0
+    }
+    if end_expr_at(c, l, pc) is Some((u, _)) {
+        return l.jumps.len() + 1 + u as usize
+    }
+    match site_at(c.sites[..], pc) {
+        Some(s) => exit_at(l, s.file, s.span, how),
+        None => 0,
+    }
 }
 
 fn made_origin(c: Candidate, i: usize, slot: usize, file: u32) -> Span? {
@@ -255,89 +253,107 @@ fn made_origin(c: Candidate, i: usize, slot: usize, file: u32) -> Span? {
     found
 }
 
-/// A call borrows one argument even when several branches fill its slot.
-/// Use the argument's own site before looking at individual stores.
-fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, statement_exit: bool, mut out: TempSites, mut order: String) {
-    if made_origin(c, i, slot, l.file) is Some(s) {
-        if statement_exit || !ends_before(l, exit, s) {
-            record(c, l, exit, s, mut out, mut order)
-        }
-        return
+/// One retirement has one producer. Different incoming states can visit
+/// the same store. If distinct stores disagree, the origin is unknown.
+fn graph_origin(c: Candidate, i: usize, rows: [Row], file: u32, slot: usize, ty: Ty) -> Span? {
+    if made_origin(c, i, slot, file) is Some(s) {
+        return Some(s)
     }
     ref code = c.lowered.program.code
-    var shown = false
+    var found: Span? = None
     for w in rows {
         if node_slot(code[w.pc]) is Some(to) && to == slot {
-            if site_at(c.sites[..], w.pc) is Some(s) && s.file == l.file && typed_at(c, i, s.span, ty) {
-                if statement_exit || !ends_before(l, exit, s.span) {
-                    record(c, l, exit, s.span, mut out, mut order)
+            if site_at(c.sites[..], w.pc) is Some(s) && s.file == file && typed_at(c, i, s.span, ty) {
+                if found is Some(p) && (p.start != s.span.start || p.end != s.span.end) {
+                    return None
                 }
-                shown = true
+                found = Some(s.span)
             }
         }
     }
-    if !shown {
+    found
+}
+
+fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: Ty, exit: usize, statement_exit: bool, mut out: TempSites, mut order: String) {
+    if graph_origin(c, i, rows, l.file, slot, ty) is Some(s) {
+        if statement_exit || !ends_before(l, exit, s) {
+            record(c, l, exit, s, mut out, mut order)
+        }
+    } else {
         say(mut out.sites, "UNKNOWN\t{exit_name(c, l, exit)}")
     }
 }
 
 pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals) -> Result[TempSites, String] {
-    ref code = c.lowered.program.code
+    const path = tagged_rows(c, i, d, rows, l)?
     var out = no_temps()
-    for x in tagged_rows(c, i, d, rows)? {
-        ref r = rows[x.row]
-        const how = leaving(code[r.pc])
-        if how is .Stay {
+    for start in 0..path.len() {
+        if !path[start].start {
             continue
         }
-        const local = end_expr_at(c, l, r.pc)
-        const first = match local { Some((_, n)) => n, None => 0 }
-        const exit = match local {
-            Some((u, _)) => l.jumps.len() + 1 + u as usize,
-            None => match site_at(c.sites[..], r.pc) {
-                Some(s) => exit_at(l, s.file, s.span, how),
-                None => 0,
-            },
-        }
-        if exit == 0 || (local is None && how is .One && !falls_out(c, l, r.pc, exit)) {
+        const exit = graph_exit(c, l, rows[path[start].row].pc)
+        if exit == 0 {
             continue
         }
-        var facts = clone_facts(r.facts)
-        for q in node_moves(code[r.pc]) {
-            facts = match clear_facts(facts, q) {
-                Some(next) => next,
-                None => return Err("a move of no part of a slot".to_string()),
-            }
+        // A jump must actually reach its return, break or continue. Walk
+        // only validated successors, never adjacent entries in the table.
+        var end = start
+        while path[end].next is Some(next) {
+            end = next
+        }
+        if exit <= l.jumps.len() && leaving(c.lowered.program.code[rows[path[end].row].pc]) is .One {
+            continue
         }
         var order = String.new()
-        for level in r.levels {
-            for j in level.1 {
-                if j is .RetireLocal(slot) && slot >= l.tys.len() && slot >= first && holds(facts[slot]) {
-                    const ty = match temp_ty(c, i, slot) {
-                        Some(ty) => ty,
-                        None => {
-                            // Flags, counts, loop units and snapshots of
-                            // borrowed closure arguments own nothing.
-                            ref sh = d.locals[slot - d.params.len()]
-                            if sh is .Int(_) || sh is .Unit(_) {
-                                continue
-                            }
-                            return Err("a temporary whose source type is not recorded".to_string())
-                        },
-                    }
-                    if !owes(c.g, facts, slot, [][..], ty, x.tests) {
-                        continue
-                    }
-                    graph_temp(c, i, rows, l, slot, ty, exit, local is Some(_), mut out, mut order)
-                }
-            }
-            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
-                break
-            }
+        var at = start
+        loop {
+            retire(c, i, d, rows, l, path[at], exit, mut out, mut order)?
+            const Some(next) = path[at].next else { break }
+            at = next
         }
         finish_order(mut out, take order)
     }
     Ok(out)
+}
+
+fn retire(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals, x: Tagged, exit: usize, mut out: TempSites, mut order: String) -> Result[(), String] {
+    ref code = c.lowered.program.code
+    ref r = rows[x.row]
+    const how = leaving(code[r.pc])
+    const first = match end_expr_at(c, l, r.pc) { Some((_, n)) => n, None => 0 }
+    var facts = clone_facts(r.facts)
+    for q in node_moves(code[r.pc]) {
+        facts = match clear_facts(facts, q) {
+            Some(next) => next,
+            None => return Err("a move of no part of a slot".to_string()),
+        }
+    }
+    for level in r.levels {
+        for j in level.1 {
+            if j is .RetireLocal(slot) && slot >= l.tys.len() && slot >= first && holds(facts[slot]) {
+                const ty = match temp_ty(c, i, slot) {
+                    Some(ty) => ty,
+                    None => {
+                        // Flags, counts, loop units and snapshots of
+                        // borrowed closure arguments own nothing.
+                        ref sh = d.locals[slot - d.params.len()]
+                        if sh is .Int(_) || sh is .Unit(_) {
+                            continue
+                        }
+                        return Err("a temporary whose source type is not recorded".to_string())
+                    },
+                }
+                if !owes(c.g, facts, slot, [][..], ty, x.tests) {
+                    continue
+                }
+                graph_temp(c, i, rows, l, slot, ty, exit, exit > l.jumps.len(), mut out, mut order)
+            }
+        }
+        if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+            break
+        }
+    }
+    Ok(())
 }
 
 /// The span of the operation that computed value `v`, through the slots
