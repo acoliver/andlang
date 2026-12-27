@@ -177,7 +177,7 @@ fn viewed_place(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr], mut plac
         .Local(r) => r,
         _ => return Err("oc: a `var` view of a static (not yet)".to_string()),
     }
-    if is_indexed(b, p) || b.locals[r as usize].pattern {
+    if is_indexed(g, b, p) || b.locals[r as usize].pattern {
         return Err("oc: a `var` view of an element or binding (not yet)".to_string())
     }
     const (a, t) = place_access(g, src, b, cx, p)?

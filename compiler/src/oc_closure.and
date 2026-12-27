@@ -245,7 +245,7 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
         ref x = b.exprs.get(e)
         match place_in(b, e) {
             Some(q) => {
-                if is_indexed(b, q) {
+                if is_indexed(g, b, q) {
                     return Err("oc: an indexed closure argument (not yet)".to_string())
                 }
                 lent = lent || !g.ir_is_copy(src, x.ty)
@@ -271,7 +271,7 @@ fn reads_only(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
         return true
     }
     match place_in(b, e) {
-        Some(q) => !is_indexed(b, q),
+        Some(q) => !is_indexed(g, b, q),
         None => false,
     }
 }

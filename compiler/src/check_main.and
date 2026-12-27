@@ -458,6 +458,8 @@ pub fn og_command(o: Options) -> i32 {
         Ok(m) => m,
         Err(status) => return status,
     }
+    // Only the MIR lowering tracks what is inside a box (og_box).
+    g.open_boxes = o.command == "oc" || o.command == "oc-mir" || o.command == "oc-census"
     // `oc-census` reports what the MIR pilot makes of each function.
     if o.command == "oc-census" {
         return match oc_census(g, src, bodies, o.function, o.blockers, o.shard) {

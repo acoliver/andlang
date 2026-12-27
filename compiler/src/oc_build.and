@@ -46,6 +46,7 @@ import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
 import self.oc_whole.{moved_whole}
+import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
@@ -470,11 +471,8 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
     // A shared `ref` parameter's grant already names its referent.
     // Only that leading dereference is part of the grant, not an index.
     const start = ref_lead(g, cx.i, b, p)
-    for k in start..p.path.len() {
-        ref pr = p.path[k]
-        if pr is .Index(_, _) || pr is .Deref {
-            return Err("oc: an indexed or dereferenced place (not yet)".to_string())
-        }
+    if opaque_step(g, b, p, start) < p.path.len() {
+        return Err("oc: an indexed or dereferenced place (not yet)".to_string())
     }
     stored_access(g, cx.i, b, p, cx.trusted[..])
 }
@@ -918,7 +916,7 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
             None => return if call_element(g, src, b, mut cx, e)? is Some(rv) { Ok(rv) } else { read_through(g, src, b, mut cx, e) },
         },
     }
-    if is_indexed(b, p) {
+    if is_indexed(g, b, p) {
         return element_read(g, src, b, mut cx, p)
     }
     // Only a stored binding can be moved; a copy can read an alias.

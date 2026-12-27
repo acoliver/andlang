@@ -25,6 +25,7 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
 import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
+import self.og_box.{open_box}
 import self.og_scoped.{str_scoped, views_kept}
 import self.og_views_ok.{selectable, origin_indices, valid_originb}
 
@@ -69,7 +70,10 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             Ok(nest(take parts))
         },
         .Enum(e) => enum_shape(g, src, t, e, mut seen),
-        .Boxed(x) => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
+        .Boxed(x) => match open_box(g, t) {
+            Some(c) => Ok(Tree.Record(Box.new(shape_in(g, src, c, mut seen)?), Box.new(Tree.Int(())))),
+            None => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
+        },
         // A fixed array is an opaque leaf like a list.
         .Array(a) => {
             if g.is_scoped_in(src, t) {
@@ -574,9 +578,8 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [b
     stored_access(g, i, b, p, trusted)
 }
 
-/// Both lowerings resolve a place the same way once they have ruled
-/// out a binding that aliases another place instead of owning a slot.
-pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
+/// The local `p` is a part of, if its value has storage the graph tracks.
+fn stored_root(g: Globals, b: Body, p: Place) -> Result[u32, String] {
     const id = match p.root {
         .Local(l) => l,
         .Static(_) => return Err("a static".to_string()),
@@ -587,6 +590,13 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
     if held(g, b.locals[id as usize].ty) {
         return Err("a list of views used other than by adding views and reading them".to_string())
     }
+    Ok(id)
+}
+
+/// Both lowerings resolve a place the same way once they have ruled
+/// out a binding that aliases another place instead of owning a slot.
+pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
+    const id = stored_root(g, b, p)?
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()
     // After an index the list leaf stands for its elements: the type
@@ -603,6 +613,13 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
     }
     for k in start..p.path.len() {
         ref pr = p.path[k]
+        if pr is .Deref && !collapsed {
+            if open_box(g, ty) is Some(c) {
+                path.push(Field.Fst)
+                ty = c
+                continue
+            }
+        }
         match pr {
             .Field(f) => {
                 if !collapsed && g.list_elem(ty) is Some(_) {

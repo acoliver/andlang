@@ -67,8 +67,8 @@ fn user_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], f: u32)
     // and so is a view a library iterator returned (oc_leaf).
     const (a, leaf) = match place_in(b, e) {
         Some(p) => {
-            const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-            const leaf = is_indexed(b, p) || collapsed(cx, p) || leafy(cx, a)
+            const (a, _) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+            const leaf = is_indexed(g, b, p) || collapsed(cx, p) || leafy(cx, a)
             (a, leaf)
         },
         None => (owner(evaluated(g, src, b, mut cx, e)?), false),

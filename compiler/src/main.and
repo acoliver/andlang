@@ -183,6 +183,7 @@ import self.interp_main.{interp_command, interp_test_command}
 import self.facts.{facts_command}
 import self.og_graph
 import self.og_types
+import self.og_box
 import self.og_lower
 import self.og_rocq
 import self.og_facts

@@ -113,9 +113,18 @@ it to the existing graph and `validate10`.
   conditional origin is a different watch on each path. A view is lent by
   its origin, which needs the name's one definition to fix every place it
   may view, so only names that cannot be reassigned are lent.
+- **A box's fields are separate.** A box owns its contents alone, so the
+  candidate gives a box of a struct or tuple, or a box of such a box, the
+  shape of its contents and one more leaf for the box itself (`og_box`).
+  Two fields of it are then as separate as without the box, and a use of
+  the whole box still conflicts with a loan of any part. A move of a part
+  out of a box is refused. A box of any other type is one leaf, and so is
+  a box of a type that contains itself, whose shape would not end: a legal
+  use of two fields of a recursive box is still rejected. The older
+  lowering keeps every box one leaf.
 - **An element is its list.** The graph keeps a list, an array or a box
-  as one leaf. An element, a part of one and a `for` or pattern binding of
-  one are the whole list. Lent to a function, the list is lent to a
+  that is one leaf the same way. An element, a part of one and a `for`
+  or pattern binding of one are the whole list. Lent to a function, the list is lent to a
   stand-in with the function's signature and the leaf at that parameter;
   the function itself is checked with its own parameters. Once an element
   has been found, its list may not change while the element is still to
@@ -260,7 +269,7 @@ These choices fix the shape of the candidate.
 
   *Status (2026-12-19): settled by the first option, with no new proof
   obligation.* The pilot (`oc_index`) never puts an index value in the
-  graph. A list, array or box is one leaf, so an element is a loan of the
+  graph. A list or array is one leaf, so an element is a loan of the
   whole list, which the validator checks. Each index expression is
   evaluated into a temporary where the source evaluates it, with its
   reads and effects. The bounds failure is not a path of its own: it
@@ -318,9 +327,9 @@ These choices fix the shape of the candidate.
   the part, which is rejected (`oc_whole`). A rejection by `oc-check`
   ends with the code of the rule it breaks (`oc_rule`), which is named
   after the verdict and changes none. `String` is an opaque
-  integer leaf, and so are floats and characters. A `List` or `Box` is
-  one too: indexing, or reaching into the box, collapses to the whole
-  value, so a borrow of an element protects the list and writing an
+  integer leaf, and so are floats and characters. A `List` is one too,
+  and so is a `Box` the candidate does not open (above): indexing, or
+  reaching into the box, collapses to the whole value, so a borrow of an element protects the list and writing an
   element writes the list, whichever element it is. A copy or test of an
   element (or of a part of one) reads that leaf: the stand-in it is lent
   to takes the leaf, not the element's shape (`og_frozen.collapses`).

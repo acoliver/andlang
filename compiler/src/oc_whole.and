@@ -93,6 +93,7 @@ fn destroyed_around(g: Globals, ty: Ty, path: [Field]) -> Result[usize?, String]
             return Ok(Some(k))
         }
         match at {
+            .Boxed(_) => return Err("oc: a move out of a box".to_string()),
             .Struct(s) => {
                 // Without a destructor: the fields are all its parts.
                 const i = part_at(path, g.structs[s as usize].fields.len(), mut k)?

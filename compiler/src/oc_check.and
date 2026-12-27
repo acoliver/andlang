@@ -101,6 +101,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     var bodies = List[Body?].new()
     var fns = String.new()
     const main = elaborated(mut g, src, mut bodies, mut fns)?
+    g.open_boxes = true
     if warned_unported(g, src) {
         return Err(3)
     }

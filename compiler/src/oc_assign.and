@@ -14,7 +14,7 @@ import self.oc_build.{Cx, add, place_access, deliver, owner, temp, temp_of, stan
 
 /// `p = e`.
 pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
-    if is_indexed(b, p) {
+    if is_indexed(g, b, p) {
         return element_assign(g, src, b, mut cx, p, e)
     }
     // A `var` view takes the new view: its name is bound again.
@@ -45,11 +45,11 @@ pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[E
     deliver(g, src, b, mut cx, e, Dest.Init(owner(rhs)))?
     // An element's indices run after the right side ([expr.order]); the
     // copy of the old value then finds the list holding one.
-    const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    const (a, ty) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
     if !(ty is .Int(_)) {
         return Err("oc: a compound assignment to other than an integer (not yet)".to_string())
     }
-    if !p.path.is_empty() && !is_indexed(b, p) {
+    if !p.path.is_empty() && !is_indexed(g, b, p) {
         const parts = stepwise(g, src, b, cx, p)
         whole_ready(mut cx, a, parts)?
     }
