@@ -25,6 +25,8 @@ fn pins(rows: &[Row]) {
 mod calls;
 #[path = "ownership_batches/enums.rs"]
 mod enums;
+#[path = "ownership_batches/jumps.rs"]
+mod jumps;
 #[path = "ownership_batches/loops.rs"]
 mod loops;
 #[path = "ownership_batches/loopvals.rs"]

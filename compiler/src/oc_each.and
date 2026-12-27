@@ -372,6 +372,7 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     const head = label(mut cx)
     synth(mut cx, Op.Label(head))
     synth(mut cx, Op.Open(Region.Loop(lslot, exit)))
+    const outside = cx.scopes.len()
     open_scope(mut cx)
     // The head reads the source even on the exhaustion path.
     if iterator is Some(n) {
@@ -384,7 +385,7 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     synth(mut cx, Op.Branch(owner(more), run, leave))
     synth(mut cx, Op.Label(run))
     items(g, src, b, mut cx, u, idx, binding, next, take sh0, list)?
-    cx.loops.push(Loop { id: Some(id), step: None, output: None, exit, head })
+    cx.loops.push(Loop { id: Some(id), step: None, outside, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?
@@ -552,13 +553,14 @@ pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, it
     const lslot = temp(mut cx, Tree.Unit(()))
     synth(mut cx, Op.Label(head))
     synth(mut cx, Op.Open(Region.Loop(lslot, exit)))
+    const outside = cx.scopes.len()
     open_scope(mut cx)
     const more = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(more)), read(next, owner(holder))))?
     synth(mut cx, Op.Branch(owner(more), run, leave))
     synth(mut cx, Op.Label(run))
     element(mut cx, u, take_item, owner(holder))?
-    cx.loops.push(Loop { id: Some(id), step: None, output: None, exit, head })
+    cx.loops.push(Loop { id: Some(id), step: None, outside, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
     const _ = cx.loops.pop()
     r?

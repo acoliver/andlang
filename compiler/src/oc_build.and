@@ -206,12 +206,14 @@ pub struct Closure {
 
 /// A loop being built: its source id (None: a `while` condition, which
 /// the source evaluates outside the loop but the graph inside its
-/// region, so no jump from it can be built), the counter a `for` over a
-/// range steps before each new iteration, and the label after the loop.
+/// region, so a jump from it leaves that region too), the counter a
+/// `for` over a range steps before each new iteration, and the label
+/// after the loop.
 pub struct Loop {
     pub id: u32?
-    /// Range counter and scope depth just outside its iteration.
-    pub step: (usize, usize)?
+    pub step: usize?
+    /// The scope depth just outside its iteration.
+    pub outside: usize
     /// An owned break value lives outside the iteration being left.
     pub output: (usize, Ty)?
     pub exit: usize
