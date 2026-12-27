@@ -6,9 +6,54 @@ import andlang.globals.{new_globals}
 import andlang.body.{Body}
 import andlang.core_lower.{lower_program}
 import andlang.core_check.{validate}
-import andlang.core.{CoreOp, CoreTerm, CoreProgram}
+import andlang.core.{CoreOp, CoreTerm, CoreProgram, Input, Prim, Lit}
 
-fn op_name(op: CoreOp) -> str {
+@link("LLVM")
+extern "C" {
+    fn LLVMContextCreate() -> *mut u8
+    fn LLVMModuleCreateWithNameInContext(name: *u8, context: *mut u8) -> *mut u8
+    fn LLVMCreateBuilderInContext(context: *mut u8) -> *mut u8
+    fn LLVMInt32TypeInContext(context: *mut u8) -> *mut u8
+    fn LLVMInt64TypeInContext(context: *mut u8) -> *mut u8
+    fn LLVMVoidTypeInContext(context: *mut u8) -> *mut u8
+    fn LLVMFunctionType(result: *mut u8, params: *mut *mut u8, count: u32, variadic: bool) -> *mut u8
+    fn LLVMAddFunction(module: *mut u8, name: *u8, ty: *mut u8) -> *mut u8
+    fn LLVMGetNamedFunction(module: *mut u8, name: *u8) -> *mut u8
+    fn LLVMAppendBasicBlockInContext(context: *mut u8, function: *mut u8, name: *u8) -> *mut u8
+    fn LLVMPositionBuilderAtEnd(builder: *mut u8, block: *mut u8)
+    fn LLVMBuildAlloca(builder: *mut u8, ty: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildStore(builder: *mut u8, value: *mut u8, ptr: *mut u8) -> *mut u8
+    fn LLVMBuildLoad2(builder: *mut u8, ty: *mut u8, ptr: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildAdd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildICmp(builder: *mut u8, predicate: u32, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildCondBr(builder: *mut u8, condition: *mut u8, yes: *mut u8, no: *mut u8) -> *mut u8
+    fn LLVMBuildTrunc(builder: *mut u8, value: *mut u8, ty: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildSExt(builder: *mut u8, value: *mut u8, ty: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildZExt(builder: *mut u8, value: *mut u8, ty: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildCall2(builder: *mut u8, ty: *mut u8, function: *mut u8, args: *mut *mut u8, count: u32, name: *u8) -> *mut u8
+    fn LLVMBuildRetVoid(builder: *mut u8) -> *mut u8
+    fn LLVMBuildUnreachable(builder: *mut u8) -> *mut u8
+    fn LLVMGetInsertBlock(builder: *mut u8) -> *mut u8
+    fn LLVMGetBasicBlockParent(block: *mut u8) -> *mut u8
+    fn LLVMConstInt(ty: *mut u8, value: u64, sign_extend: bool) -> *mut u8
+    fn LLVMSetTarget(module: *mut u8, triple: *u8)
+    fn LLVMSetDataLayout(module: *mut u8, layout: *u8)
+    fn LLVMVerifyModule(module: *mut u8, action: u32, message: *mut *u8) -> i32
+    fn LLVMInitializeAArch64TargetInfo()
+    fn LLVMInitializeAArch64Target()
+    fn LLVMInitializeAArch64TargetMC()
+    fn LLVMInitializeAArch64AsmPrinter()
+    fn LLVMGetDefaultTargetTriple() -> *u8
+    fn LLVMGetTargetFromTriple(triple: *u8, target: *mut *mut u8, message: *mut *u8) -> i32
+    fn LLVMCreateTargetMachine(target: *mut u8, triple: *u8, cpu: *u8, features: *u8, level: u32, reloc: u32, model: u32) -> *mut u8
+    fn LLVMCreateTargetDataLayout(machine: *mut u8) -> *mut u8
+    fn LLVMCopyStringRepOfTargetData(data: *mut u8) -> *u8
+    fn LLVMTargetMachineEmitToFile(machine: *mut u8, module: *mut u8, filename: *u8, kind: u32, message: *mut *u8) -> i32
+}
+
+fn core_op_name(op: CoreOp) -> str {
     match op {
         .Const(..) => "Const", .Load(..) => "Load", .Move(..) => "Move",
         .Store(..) => "Store", .Get(..) => "Get", .Set(..) => "Set",
@@ -17,33 +62,134 @@ fn op_name(op: CoreOp) -> str {
     }
 }
 
-fn term_name(term: CoreTerm) -> str {
-    match term {
-        .Ret(..) => "Ret", .Goto(..) => "Goto", .Branch(..) => "Branch",
-        .Abort(..) => "Abort", .Exit(..) => "Exit", .ContractFail(..) => "ContractFail",
-        .Unreachable => "Unreachable", .Refuse(..) => "Refuse",
-    }
+fn abort_if(context: *mut u8, module: *mut u8, builder: *mut u8, condition: *mut u8) {
+    const block = unsafe { LLVMGetInsertBlock(builder) }
+    const parent = unsafe { LLVMGetBasicBlockParent(block) }
+    const trap = unsafe { LLVMAppendBasicBlockInContext(context, parent, c"overflow".as_ptr()) }
+    const cont = unsafe { LLVMAppendBasicBlockInContext(context, parent, c"continue".as_ptr()) }
+    unsafe { LLVMBuildCondBr(builder, condition, trap, cont) }
+    unsafe { LLVMPositionBuilderAtEnd(builder, trap) }
+    const void_ty = unsafe { LLVMVoidTypeInContext(context) }
+    const no_params: [*mut u8; 0] = []
+    const abort_ty = unsafe { LLVMFunctionType(void_ty, no_params.as_ptr() as *mut *mut u8, 0, false) }
+    var abort_fn = unsafe { LLVMGetNamedFunction(module, c"abort".as_ptr()) }
+    if abort_fn.is_null() { abort_fn = unsafe { LLVMAddFunction(module, c"abort".as_ptr(), abort_ty) } }
+    unsafe { LLVMBuildCall2(builder, abort_ty, abort_fn, no_params.as_ptr() as *mut *mut u8, 0, c"".as_ptr()) }
+    unsafe { LLVMBuildUnreachable(builder) }
+    unsafe { LLVMPositionBuilderAtEnd(builder, cont) }
 }
 
-fn print_core(p: CoreProgram) {
-    for (i, f) in p.fns.enumerate() {
-        println("fn {i} {f.name}")
-        for (b, block) in f.blocks.enumerate() {
-            println("  block {b}")
-            for op in block.ops {
-                println("    {op_name(op)}")
+fn checked_add(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8) -> *mut u8 {
+    const sum = unsafe { LLVMBuildAdd(builder, left, right, c"sum".as_ptr()) }
+    const lxor = unsafe { LLVMBuildXor(builder, left, sum, c"left.overflow".as_ptr()) }
+    const rxor = unsafe { LLVMBuildXor(builder, right, sum, c"right.overflow".as_ptr()) }
+    const both = unsafe { LLVMBuildAnd(builder, lxor, rxor, c"overflow.bits".as_ptr()) }
+    const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
+    const overflow = unsafe { LLVMBuildICmp(builder, 40, both, zero, c"overflow".as_ptr()) }
+    abort_if(context, module, builder, overflow)
+    sum
+}
+
+fn checked_narrow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, value: *mut u8) -> *mut u8 {
+    const narrow = unsafe { LLVMBuildTrunc(builder, value, i32_ty, c"narrow".as_ptr()) }
+    const extended = unsafe { LLVMBuildSExt(builder, narrow, i64_ty, c"roundtrip".as_ptr()) }
+    const outside = unsafe { LLVMBuildICmp(builder, 33, value, extended, c"outside.i32".as_ptr()) }
+    abort_if(context, module, builder, outside)
+    unsafe { LLVMBuildZExt(builder, narrow, i64_ty, c"widen".as_ptr()) }
+}
+
+fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8) -> bool {
+    const void_ty = unsafe { LLVMVoidTypeInContext(context) }
+    const no_params: [*mut u8; 0] = []
+    const main_ty = unsafe { LLVMFunctionType(void_ty, no_params.as_ptr() as *mut *mut u8, 0, false) }
+    const main_fn = unsafe { LLVMAddFunction(module, c"main".as_ptr(), main_ty) }
+    const entry = unsafe { LLVMAppendBasicBlockInContext(context, main_fn, c"entry".as_ptr()) }
+    unsafe { LLVMPositionBuilderAtEnd(builder, entry) }
+    ref f = p.fns[p.entry as usize]
+    var slots = [std.ptr.null[u8](); 256]
+    for k in 0..f.slots { slots[k as usize] = unsafe { LLVMBuildAlloca(builder, i64_ty, c"slot".as_ptr()) } }
+    var values = [std.ptr.null[u8](); 256]
+    var value_count = 0
+    for block in f.blocks {
+        for op in block.ops {
+            match op {
+                .Const(_, l) => match p.lits[l as usize] {
+                    .Int(w, _) => { values[value_count] = unsafe { LLVMConstInt(i64_ty, if w.neg { 0 - w.mag } else { w.mag }, true) }; value_count += 1 },
+                    _ => return refuse("Const", "only integer literals are lowered"),
+                },
+                .Load(_, s) => { values[value_count] = unsafe { LLVMBuildLoad2(builder, i64_ty, slots[s as usize], c"load".as_ptr()) }; value_count += 1 },
+                .Store(s, .Copy(v)) => { unsafe { LLVMBuildStore(builder, values[v as usize], slots[s as usize]) }; },
+                .Compute(out, .Arith(.Add, _), inputs) if out is Some(_) && inputs.len() == 2 => {
+                    match (inputs[0], inputs[1]) {
+                        (.Copy(a), .Copy(b)) => { values[value_count] = checked_add(context, module, builder, i64_ty, values[a as usize], values[b as usize]); value_count += 1 },
+                        _ => return refuse("Compute", "Loan input"),
+                    }
+                },
+                .Compute(out, .Convert(true, _), inputs) if out is Some(_) && inputs.len() == 1 => {
+                    match inputs[0] {
+                        .Copy(v) => {
+                            values[value_count] = checked_narrow(context, module, builder, i64_ty, i32_ty, values[v as usize])
+                            value_count += 1
+                        },
+                        _ => return refuse("Compute", "Loan input"),
+                    }
+                },
+                other => { eprintln("llvm-pilot: unsupported Core operation {core_op_name(other)}"); return false },
             }
-            println("    term {term_name(block.term)}")
+        }
+        match block.term {
+            .Exit(v) => {
+                const params = [i32_ty]
+                const exit_ty = unsafe { LLVMFunctionType(void_ty, params.as_ptr() as *mut *mut u8, 1, false) }
+                const exit_fn = unsafe { LLVMAddFunction(module, c"exit".as_ptr(), exit_ty) }
+                const arg = unsafe { LLVMBuildTrunc(builder, values[v as usize], i32_ty, c"status".as_ptr()) }
+                var args = [arg]
+                unsafe { LLVMBuildCall2(builder, exit_ty, exit_fn, args.as_mut_ptr(), 1, c"".as_ptr()) }
+                unsafe { LLVMBuildRetVoid(builder) }
+            },
+            _ => { eprintln("llvm-pilot: unsupported Core terminator"); return false },
         }
     }
+    true
+}
+
+fn refuse(form: str, detail: str) -> bool {
+    eprintln("llvm-pilot: unsupported Core form {form}: {detail}")
+    false
+}
+
+fn emit_native(p: CoreProgram) -> bool {
+    unsafe {
+        LLVMInitializeAArch64TargetInfo()
+        LLVMInitializeAArch64Target()
+        LLVMInitializeAArch64TargetMC()
+        LLVMInitializeAArch64AsmPrinter()
+    }
+    const context = unsafe { LLVMContextCreate() }
+    const module = unsafe { LLVMModuleCreateWithNameInContext(c"andlang.core".as_ptr(), context) }
+    const builder = unsafe { LLVMCreateBuilderInContext(context) }
+    const i64_ty = unsafe { LLVMInt64TypeInContext(context) }
+    const i32_ty = unsafe { LLVMInt32TypeInContext(context) }
+    if !lower_main(p, context, module, builder, i64_ty, i32_ty) { return false }
+    const triple = unsafe { LLVMGetDefaultTargetTriple() }
+    unsafe { LLVMSetTarget(module, triple) }
+    var target: *mut u8 = std.ptr.null[u8]()
+    var message: *u8 = std.ptr.null[u8]()
+    if unsafe { LLVMGetTargetFromTriple(triple, std.ptr.addr_of_mut(mut target), std.ptr.addr_of_mut(mut message)) } != 0 { return false }
+    const machine = unsafe { LLVMCreateTargetMachine(target, triple, c"generic".as_ptr(), c"".as_ptr(), 2, 0, 0) }
+    const data = unsafe { LLVMCreateTargetDataLayout(machine) }
+    const layout = unsafe { LLVMCopyStringRepOfTargetData(data) }
+    unsafe { LLVMSetDataLayout(module, layout) }
+    var verify: *u8 = std.ptr.null[u8]()
+    if unsafe { LLVMVerifyModule(module, 2, std.ptr.addr_of_mut(mut verify)) } != 0 { return false }
+    var emit_error: *u8 = std.ptr.null[u8]()
+    if unsafe { LLVMTargetMachineEmitToFile(machine, module, c".andlang-tmp/exit42.o".as_ptr(), 1, std.ptr.addr_of_mut(mut emit_error)) } != 0 { return false }
+    true
 }
 
 fn main() {
     const args = env.args()
-    if args.len() != 2 {
-        eprintln("usage: llvm-pilot FILE.and")
-        std.process.exit(2)
-    }
+    if args.len() != 2 { eprintln("usage: llvm-pilot FILE.and"); std.process.exit(2) }
     var cli = List[String].new()
     cli.push("core".to_string())
     cli.push(args[1].clone())
@@ -51,21 +197,15 @@ fn main() {
         Ok(o) => o,
         Err(e) => { eprintln("llvm-pilot: {e}"); std.process.exit(2) },
     }
-    const src = match program_sources(options) {
-        Ok(s) => s,
-        Err(status) => std.process.exit(status),
-    }
+    const src = match program_sources(options) { Ok(s) => s, Err(status) => std.process.exit(status) }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const entry = match owned(mut g, src, mut bodies) {
-        Ok(i) => i,
-        Err(status) => std.process.exit(status),
-    }
+    const entry = match owned(mut g, src, mut bodies) { Ok(i) => i, Err(status) => std.process.exit(status) }
     const p = lower_program(g, src, bodies[..], entry, false, None)
     const problems = validate(p)
     if !problems.is_empty() {
         for problem in problems { eprintln("llvm-pilot: invalid Core: {problem}") }
         std.process.exit(3)
     }
-    print_core(p)
+    if !emit_native(p) { std.process.exit(4) }
 }
