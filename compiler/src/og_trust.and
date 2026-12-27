@@ -3,10 +3,11 @@
 // program; this decides that from the checked bodies. A library function
 // is trusted when it is declared in the library, every function its body
 // calls is trusted (the largest such set, so library recursion is
-// fine), no value it may destroy has a destructor of the program, and its
-// body dispatches nothing on a type of the program: no operator,
-// formatting or indexing of a value that is not built in. Calls in an instance are resolved, so a trait method of
-// the program it reaches is a call of a function of the program.
+// fine), no value it may destroy holds a borrow and has a destructor of
+// the program, and its body dispatches nothing on a type of the program:
+// no operator, formatting or indexing of a value that is not built in.
+// Calls in an instance are resolved, so a trait method of the program it
+// reaches is a call of a function of the program.
 //
 // The ownership MIR (oc_elem.library_view, oc_leaf.forwarded) also
 // assumes that a trusted function returning a view returns part of the
@@ -28,7 +29,7 @@ pub fn trusted_fns(g: Globals, src: Sources, bodies: List[Body?]) -> List[bool] 
         var cs = List[u32].new()
         // A foreign function is trusted only as a host binding, even if
         // declared in the library.
-        ok.push(if foreign(g, src, i) { host_binding(g, src, i) } else { direct(g, bodies, i, mut cs) })
+        ok.push(if foreign(g, src, i) { host_binding(g, src, i) } else { direct(g, src, bodies, i, mut cs) })
         calls.push(take cs)
     }
     var changed = true
@@ -174,9 +175,9 @@ pub fn outside(g: Globals, src: Sources, i: usize) -> String {
     "oc: a call of a function outside the graph".to_string()
 }
 
-/// Function `i` alone: library, its type arguments free of destructors
-/// of the program, its body dispatching nothing; `calls` gets its callees.
-fn direct(g: Globals, bodies: List[Body?], i: usize, mut calls: List[u32]) -> bool {
+/// Function `i` alone: library, its type arguments `drop_free`, its body
+/// dispatching nothing; `calls` gets its callees.
+fn direct(g: Globals, src: Sources, bodies: List[Body?], i: usize, mut calls: List[u32]) -> bool {
     ref info = g.fns[i]
     if !g.is_std(info.decl.file) {
         return false
@@ -186,7 +187,7 @@ fn direct(g: Globals, bodies: List[Body?], i: usize, mut calls: List[u32]) -> bo
             Some((_, args)) => {
                 for t in args {
                     var seen = List[Ty].new()
-                    if !drop_free(g, t, mut seen, mut calls) {
+                    if !drop_free(g, src, t, mut seen, mut calls) {
                         return false
                     }
                 }
@@ -247,10 +248,23 @@ fn library_value(g: Globals, t: Ty) -> bool {
     }
 }
 
-/// Destroying a value of type `t` runs no destructor of the program; the
-/// library destructors it runs are added to `calls`, so they must be
-/// trusted too.
-fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> bool {
+/// `drop_free` for the destructor `drop_fn` of type `t` itself.
+fn own_drop_free(g: Globals, src: Sources, t: Ty, drop_fn: u32?, mut calls: List[u32]) -> bool {
+    if drop_fn is Some(d) {
+        if !g.is_std(g.fns[d as usize].decl.file) {
+            return !g.is_scoped_in(src, t)
+        }
+        calls.push(d)
+    }
+    true
+}
+
+/// Destroying a value of type `t` runs no code of the program but
+/// destructors of values that hold no borrow. Such a destructor reaches
+/// only its own value, so where it runs does not matter to the graph,
+/// which checks its body as any function's (oc_whole). The library
+/// destructors it runs are added to `calls`, so they must be trusted too.
+fn drop_free(g: Globals, src: Sources, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> bool {
     for x in seen {
         if x == t {
             return true
@@ -260,19 +274,16 @@ fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> boo
     match t {
         .Struct(s) => {
             ref info = g.structs[s as usize]
-            if info.drop_fn is Some(d) {
-                if !g.is_std(g.fns[d as usize].decl.file) {
-                    return false
-                }
-                calls.push(d)
+            if !own_drop_free(g, src, t, info.drop_fn, mut calls) {
+                return false
             }
             if g.list_elem(t) is Some(e) {
-                if !drop_free(g, e, mut seen, mut calls) {
+                if !drop_free(g, src, e, mut seen, mut calls) {
                     return false
                 }
             }
             for f in info.fields {
-                if !drop_free(g, f.ty, mut seen, mut calls) {
+                if !drop_free(g, src, f.ty, mut seen, mut calls) {
                     return false
                 }
             }
@@ -280,15 +291,12 @@ fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> boo
         },
         .Enum(e) => {
             ref info = g.enums[e as usize]
-            if info.drop_fn is Some(d) {
-                if !g.is_std(g.fns[d as usize].decl.file) {
-                    return false
-                }
-                calls.push(d)
+            if !own_drop_free(g, src, t, info.drop_fn, mut calls) {
+                return false
             }
             for v in info.variants {
                 for f in v.fields {
-                    if !drop_free(g, f.ty, mut seen, mut calls) {
+                    if !drop_free(g, src, f.ty, mut seen, mut calls) {
                         return false
                     }
                 }
@@ -297,14 +305,14 @@ fn drop_free(g: Globals, t: Ty, mut seen: List[Ty], mut calls: List[u32]) -> boo
         },
         .Tuple(id) => {
             for e in g.tables.tuples[id as usize] {
-                if !drop_free(g, e, mut seen, mut calls) {
+                if !drop_free(g, src, e, mut seen, mut calls) {
                     return false
                 }
             }
             true
         },
-        .Boxed(x) => drop_free(g, g.tables.boxes[x as usize], mut seen, mut calls),
-        .Array(a) => drop_free(g, g.tables.arrays[a as usize].0, mut seen, mut calls),
+        .Boxed(x) => drop_free(g, src, g.tables.boxes[x as usize], mut seen, mut calls),
+        .Array(a) => drop_free(g, src, g.tables.arrays[a as usize].0, mut seen, mut calls),
         .Param(_) | .Fn(_) => false,
         _ => true,
     }

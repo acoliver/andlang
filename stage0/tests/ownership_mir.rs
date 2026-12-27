@@ -943,6 +943,9 @@ fn unbuilt_forms_are_refused() {
 #[path = "ownership_mir/defers.rs"]
 mod defers;
 
+#[path = "ownership_mir/destructors.rs"]
+mod destructors;
+
 #[path = "ownership_mir/generics.rs"]
 mod generics;
 

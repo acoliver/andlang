@@ -94,7 +94,7 @@ fn a_rejection_is_reported_at_the_conflict() {
         let line = 1 + source.lines().position(|l| l.contains("// conflict")).unwrap();
         let out = run(compiler(), &["oc-check", &file]);
         let text = String::from_utf8_lossy(&out.stdout);
-        let site = text.trim_end().rsplit('\t').next().unwrap();
+        let site = text.trim_end().rsplit('\t').nth(1).unwrap();
         assert!(site.starts_with(&format!("{file}:{line}:")), "{name}, line {line}: {text}");
         tried += 1;
     }
@@ -847,3 +847,6 @@ mod condition_order;
 
 #[path = "ownership_check/closure_order.rs"]
 mod closure_order;
+
+#[path = "ownership_check/rule_codes.rs"]
+mod rule_codes;

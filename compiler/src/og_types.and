@@ -12,9 +12,10 @@
 // element is an access to the whole list (indexing collapses the path;
 // only literal indices are lowered) and a borrow of an element protects
 // the whole list. Its elements must have a shape themselves.
-// A struct or enum with a destructor of its own is refused,
-// since the graph runs no destructors; so is any other type, so no form
-// is shaped approximately.
+// A struct with a destructor of its own has one more leaf after its
+// fields, so that no field, not even an only one, is the whole value,
+// which may only be moved whole (oc_whole). Any other type is refused, so
+// no form is shaped approximately.
 import self.og_let.{moved_binding}
 import self.types.{Ty}
 import self.ast.{ParamMode}
@@ -55,9 +56,6 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             if g.list_elem(t) is Some(e) {
                 return owning(g, src, t, e, mut seen)
             }
-            if g.structs[s as usize].drop_fn is Some(_) {
-                return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
-            }
             fields_shape(g, src, s, 0, mut seen)
         },
         .Tuple(id) => {
@@ -90,9 +88,6 @@ fn enum_shape(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> Re
     // borrow (borrow.bw_scoped).
     if g.is_scoped_in(src, t) || g.bw_scoped(src, t) {
         return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
-    }
-    if g.enums[e as usize].drop_fn is Some(_) {
-        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
     }
     var payloads = List[Tree[()]].new()
     for v in g.enums[e as usize].variants {
@@ -251,27 +246,27 @@ fn part_shape(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tre
 /// The shape of the fields of struct `s` from field `from` on.
 fn fields_shape(g: Globals, src: Sources, s: u32, from: usize, mut seen: List[Ty]) -> Result[Tree[()], String] {
     const n = g.structs[s as usize].fields.len()
-    if n == 0 {
-        return Ok(Tree.Unit(()))
+    if from == n {
+        return Ok(if destroyed(g, s) { Tree.Int(()) } else { Tree.Unit(()) })
     }
     var here = part_shape(g, src, g.structs[s as usize].fields[from].ty, mut seen)?
-    if from + 1 == n {
+    if from + 1 == n && !destroyed(g, s) {
         return Ok(here)
     }
     var rest = fields_shape(g, src, s, from + 1, mut seen)?
     Ok(Tree.Record(Box.new(take here), Box.new(take rest)))
 }
 
+/// Whether struct `s` has a destructor of its own, and so a leaf after
+/// its fields.
+pub fn destroyed(g: Globals, s: u32) -> bool { g.structs[s as usize].drop_fn is Some(_) }
+
 /// Appends the path of field `i` of struct `s` to `path`: `i` steps
-/// right, then left unless it is the last field.
+/// right, then left unless it is the last part. Field `n` of `n` is the
+/// leaf of a struct with a destructor.
 pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
-    const n = g.structs[s as usize].fields.len()
-    for _ in 0..i {
-        path.push(Field.Snd)
-    }
-    if (i as usize) + 1 < n {
-        path.push(Field.Fst)
-    }
+    const n = g.structs[s as usize].fields.len() + if destroyed(g, s) { 1 } else { 0 }
+    index_path(i as usize, n, mut path)
 }
 
 /// A parameter's passing and shape. A `str` parameter borrows the text
@@ -853,4 +848,62 @@ pub fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, 
         .Never => Ok(Returns.Owned(Tree.Unit(()))),
         _ => Ok(Returns.Owned(shape(g, src, t)?)),
     }
+}
+
+/// Refuses a body with a value that has a destructor, or a part with
+/// one, for the older lowering (og_lower), which does not keep such a
+/// value whole.
+pub fn no_destructors(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+    var seen = List[Ty].new()
+    for l in b.locals {
+        without_destructor(g, src, l.ty, mut seen)?
+    }
+    for (_, x) in b.exprs {
+        without_destructor(g, src, x.ty, mut seen)?
+    }
+    Ok(())
+}
+
+fn without_destructor(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[(), String] {
+    for x in seen {
+        if x == t {
+            return Ok(())
+        }
+    }
+    seen.push(t)
+    var parts = List[Ty].new()
+    match t {
+        .Struct(s) => match g.list_elem(t) {
+            Some(e) => parts.push(e),
+            None => {
+                for f in g.structs[s as usize].fields {
+                    parts.push(f.ty)
+                }
+            },
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    parts.push(f.ty)
+                }
+            }
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                parts.push(e)
+            }
+        },
+        .Boxed(x) => parts.push(g.tables.boxes[x as usize]),
+        .Array(a) => parts.push(g.tables.arrays[a as usize].0),
+        .Slice(s) => parts.push(g.tables.slices[s as usize]),
+        .Ref(r) => parts.push(g.tables.refs[r as usize].0),
+        _ => {},
+    }
+    if g.list_elem(t) is None && g.has_drop_impl(t) {
+        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+    }
+    for p in parts {
+        without_destructor(g, src, p, mut seen)?
+    }
+    Ok(())
 }

@@ -1,0 +1,267 @@
+// Which rule a rejected node breaks, as the code `check` would report
+// (docs/spec/full/07-ownership.md). The verdict is already made when this
+// is asked: it reads the row the validator rejected and only names the
+// reason, so a wrong or missing code changes no decision.
+//
+// A node fails for what is not there or for what is lent. If it would
+// hold with every place ready, a place was moved (E0505), or a part of it
+// was (E0506), or it is itself a part of a value with a destructor
+// (E0532), or it was never set (E0510). Otherwise the first of its
+// accesses that a loan forbids gives the code. A pattern on an enum whose
+// payload was moved is given E0505 where `check` says E0506: the graph has
+// the payload's place, not that only a pattern reaches it.
+import self.og_atoms.{nclear}
+import self.og_check.{Give, nl, node8}
+import self.og_facts.{clone_access, clone_place, fact_shape, get, mark, path_overlap, ready_treeb}
+import self.og_graph.{Access, Argument, Atom, Descriptor, Expression, Job, Mode, Node, Place, Program, Row, Sink, Tree}
+import self.og_rows.{clone_row}
+import self.og_scope.{sauth}
+import self.oc_mir.{Site}
+import self.oc_site.{site_at}
+
+/// The code for the node at `pc` that the frame `d` was rejected at, from
+/// its table `rows`, or None if no rule of the source explains it.
+pub fn rule(p: Program, d: Descriptor, give: Give, rows: [Row], pc: usize, sites: [(usize, Site?)]) -> String? {
+    for r in rows {
+        if r.pc == pc && !holds(p, d, give, r) {
+            if holds(p, d, give, with_ready(r, None)) {
+                if part_of_destroyed(p, pc, sites) {
+                    return Some("E0532".to_string())
+                }
+                const code = if !moved(p, d, give, rows, r) { "E0510" } else if partly(p, r) { "E0506" } else { "E0505" }
+                return Some(code.to_string())
+            }
+            return lent(p, d, r)
+        }
+    }
+    None
+}
+
+fn holds(p: Program, d: Descriptor, give: Give, r: Row) -> bool {
+    var needs = List[Row].new()
+    node8(p, d, give, r, mut needs)
+}
+
+/// `r` with every slot ready but `kept`, which stays as it is.
+fn with_ready(r: Row, kept: usize?) -> Row {
+    var out = clone_row(r)
+    for i in 0..r.facts.len() {
+        if kept is Some(k) && k == i {
+            continue
+        }
+        out.facts[i] = mark(true, fact_shape(r.facts[i]))
+    }
+    out
+}
+
+/// Whether a slot the node at `r` finds empty was moved from on a path to it.
+fn moved(p: Program, d: Descriptor, give: Give, rows: [Row], r: Row) -> bool {
+    for i in 0..r.facts.len() {
+        if !holds(p, d, give, with_ready(r, Some(i))) && moved_before(p, d, give, rows, r.pc, i) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether a path from a move out of `slot` reaches the node at `pc`
+/// without declaring the slot again.
+fn moved_before(p: Program, d: Descriptor, give: Give, rows: [Row], pc: usize, slot: usize) -> bool {
+    var seen = List[bool].new()
+    for _ in 0..p.code.len() {
+        seen.push(false)
+    }
+    var work = List[usize].new()
+    for r in rows {
+        for q in moves(p, p.code[r.pc]) {
+            if q.slot == slot {
+                follow(p, d, give, rows, r.pc, mut seen, mut work)
+                break
+            }
+        }
+    }
+    while work.pop() is Some(at) {
+        if at == pc {
+            return true
+        }
+        if !(p.code[at] is .Declare(s, _) && s == slot) {
+            follow(p, d, give, rows, at, mut seen, mut work)
+        }
+    }
+    false
+}
+
+/// Adds the nodes that follow the one at `pc`, were every place ready, to
+/// `work`, unless `seen`.
+fn follow(p: Program, d: Descriptor, give: Give, rows: [Row], pc: usize, mut seen: List[bool], mut work: List[usize]) {
+    for r in rows {
+        if r.pc != pc {
+            continue
+        }
+        var needs = List[Row].new()
+        node8(p, d, give, with_ready(r, None), mut needs)
+        for n in needs {
+            if n.pc < seen.len() && !seen[n.pc] {
+                seen[n.pc] = true
+                work.push(n.pc)
+            }
+        }
+    }
+}
+
+/// Whether the node at `r` uses a place of which only a part is gone.
+fn partly(p: Program, r: Row) -> bool {
+    for x in uses(p, p.code[r.pc]) {
+        if x.1 is .Owner(q) && !(x.0 is .Assign) && get(r.facts, q) is Some(t) && !ready_treeb(t) && some_ready(t) {
+            return true
+        }
+    }
+    false
+}
+
+fn some_ready(t: Tree[bool]) -> bool {
+    match t {
+        .Int(b) | .Unit(b) => b,
+        .Record(l, r) => some_ready(l.get()) || some_ready(r.get()),
+    }
+}
+
+/// Whether the node before, of the same source, moved the whole value the
+/// node at `pc` moves a part of (oc_whole).
+fn part_of_destroyed(p: Program, pc: usize, sites: [(usize, Site?)]) -> bool {
+    if pc == 0 || !(p.code[pc - 1] is .Eval(.Atom(.Move(_)), .Ignore(_))) || !same_site(site_at(sites, pc - 1), site_at(sites, pc)) {
+        return false
+    }
+    for whole in moves(p, p.code[pc - 1]) {
+        for part in moves(p, p.code[pc]) {
+            if whole.slot == part.slot && whole.path.len() <= part.path.len() && path_overlap(whole.path[..], part.path[..]) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn same_site(a: Site?, b: Site?) -> bool {
+    a is Some(x) && b is Some(y) && x.file == y.file && x.span.start == y.span.start && x.span.end == y.span.end
+}
+
+/// What a node does to a place.
+copy enum Use {
+    Read,
+    Lend,
+    LendMut,
+    Move,
+    Assign,
+}
+
+fn code(u: Use) -> str {
+    match u {
+        .Read | .Lend => "E0602",
+        .LendMut => "E0601",
+        .Move | .Assign => "E0603",
+    }
+}
+
+/// The places `op` moves.
+fn moves(p: Program, op: Node) -> List[Place] {
+    var out = List[Place].new()
+    if op is .Eval(e, _) {
+        var all = List[(Use, Access)].new()
+        expression(p, e, mut all)
+        for x in all {
+            if x.0 is .Move && x.1 is .Owner(q) {
+                out.push(clone_place(q))
+            }
+        }
+    }
+    out
+}
+
+/// What a node does to each place, in order.
+fn uses(p: Program, op: Node) -> List[(Use, Access)] {
+    var all = List[(Use, Access)].new()
+    match op {
+        .Eval(e, k) => {
+            expression(p, e, mut all)
+            if k is .Store(a, _) {
+                all.push((Use.Assign, clone_access(a)))
+            }
+        },
+        .Borrow(m, a, _) => all.push((if m is .Exclusive { Use.LendMut } else { Use.Lend }, clone_access(a))),
+        .Perform(j, _) => job(j, mut all),
+        _ => {},
+    }
+    all
+}
+
+/// The code for a node a loan forbids.
+fn lent(p: Program, d: Descriptor, r: Row) -> String? {
+    ref op = p.code[r.pc]
+    const names = nl(r.names)
+    for x in uses(p, op) {
+        const m = if x.0 is .Read || x.0 is .Lend { Mode.Shared } else { Mode.Exclusive }
+        const free = match sauth(d, r.levels[..], m, x.1) {
+            Some((s, _)) => nclear(m, s, names[..]),
+            None => false,
+        }
+        if !free {
+            return Some(code(x.0).to_string())
+        }
+    }
+    match op {
+        // Each argument is free alone: they are in each other's way.
+        .Eval(.Call(_, _), _) => Some("E0601".to_string()),
+        .ReturnView(_, _) => Some("E0613".to_string()),
+        .FallTo(_) | .Continue | .Eval(_, .Give) | .Eval(_, .Leave) => Some("E0614".to_string()),
+        _ => None,
+    }
+}
+
+/// What `e` does to each place, in order.
+fn expression(p: Program, e: Expression, mut out: List[(Use, Access)]) {
+    match e {
+        .Atom(a) => atom(a, mut out),
+        .Call(f, args) => {
+            for i in 0..args.len() {
+                match args[i] {
+                    .Lend(a) => out.push((lend(p, f, i), clone_access(a))),
+                    .TakeMove(q) => out.push((Use.Move, Access.Owner(clone_place(q)))),
+                    .TakeLiteral(_) => {},
+                    .TakeExpr(x) => expression(p, x, mut out),
+                }
+            }
+        },
+    }
+}
+
+fn atom(a: Atom, mut out: List[(Use, Access)]) {
+    match a {
+        .Lit(_) => {},
+        .CopyInt(x) => out.push((Use.Read, clone_access(x))),
+        .Move(q) => out.push((Use.Move, Access.Owner(clone_place(q)))),
+    }
+}
+
+/// How function `f` borrows its argument `i`.
+fn lend(p: Program, f: usize, i: usize) -> Use {
+    if f < p.functions.len() && i < p.functions[f].0.params.len() && p.functions[f].0.params[i].0 is .ByMut {
+        return Use.LendMut
+    }
+    Use.Lend
+}
+
+/// What a job on names does to the place it names.
+fn job(j: Job, mut out: List[(Use, Access)]) {
+    match j {
+        .WatchMut(_, q, _) => out.push((Use.LendMut, Access.Owner(clone_place(q)))),
+        .Watch(_, q, _) => out.push((Use.Lend, Access.Owner(clone_place(q)))),
+        .WatchAt(_, a, _) => out.push((Use.Lend, clone_access(a))),
+        .Inspect(a) => atom(a, mut out),
+        .Assign(a, x) => {
+            atom(x, mut out)
+            out.push((Use.Assign, clone_access(a)))
+        },
+        _ => {},
+    }
+}

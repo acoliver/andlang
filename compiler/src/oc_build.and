@@ -45,6 +45,7 @@ import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
+import self.oc_whole.{moved_whole}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
@@ -329,6 +330,7 @@ fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, Stri
         synth(mut cx, Op.Label(after))
     }
     seal(mut cx)
+    moved_whole(g, b, mut cx)?
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
     // Its callers end their paths at its calls (`never`).
     if g.sigs[cx.i].ret is .Never && returns(ops[..]) {

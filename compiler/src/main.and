@@ -250,6 +250,8 @@ import self.oc_elem
 import self.oc_still
 import self.oc_emit
 import self.oc_string
+import self.oc_whole
+import self.oc_rule
 import self.oc_fixed
 import self.oc_fixlocal
 import self.oc_lent

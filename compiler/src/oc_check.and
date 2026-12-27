@@ -20,9 +20,10 @@ import self.driver.{Options}
 import self.globals.{Globals, Sources, new_globals}
 import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
 import self.oc_mir.{Site}
+import self.oc_rule.{rule}
 import self.oc_site.{site_at, no_sites}
 import self.oc_string.{add_string_instances}
-import self.og_evidence.{Built, evidence_each, validate11}
+import self.og_evidence.{Built, evidence_each, give_of, validate11}
 import self.og_facts.{clone_ty, fact_shape, mark, ready_treeb}
 import self.og_graph.{Evidence, Program, Request, Row, no_callbacks}
 import self.og_lower.{Lowered}
@@ -166,10 +167,25 @@ fn shown_site(c: Candidate, pc: usize) -> String {
     "{c.src.paths[file]}:{line}:{col}"
 }
 
+/// The code of the rule the node at `pc` of frame `i` breaks (oc_rule).
+fn rule_code(c: Candidate, ev: Evidence, i: usize, pc: usize) -> String {
+    ref p = c.lowered.program
+    if i >= p.functions.len() {
+        return "no rule".to_string()
+    }
+    ref d = p.functions[i].0
+    match rule(p, d, give_of(d), ev.functions[i][..], pc, c.sites[..]) {
+        Some(code) => code,
+        None => "no rule".to_string(),
+    }
+}
+
 /// Runs `andlang oc-check FILE`. The last line of output is the verdict,
 /// `GATE3`, the decision and its reason; an accepted program's premises
-/// come before it. Status 0 accepts, 1 rejects, 3 leaves it undecided. A
-/// program the checker rejects first has status 1 and no verdict.
+/// come before it. A rejection ends with where it is in the source and the
+/// code of the rule it breaks. Status 0 accepts, 1 rejects, 3 leaves it
+/// undecided. A program the checker rejects first has status 1 and no
+/// verdict.
 pub fn oc_check_command(o: Options) -> i32 {
     const made = match candidate(o) {
         Ok(c) => c,
@@ -187,7 +203,7 @@ pub fn oc_check_command(o: Options) -> i32 {
             0
         },
         .Reject(i, pc) => {
-            println("GATE3\treject\tPC {pc} in {frame(c, i)}\t{shown_site(c, pc)}")
+            println("GATE3\treject\tPC {pc} in {frame(c, i)}\t{shown_site(c, pc)}\t{rule_code(c, ev, i, pc)}")
             1
         },
         .Budget(i) => {

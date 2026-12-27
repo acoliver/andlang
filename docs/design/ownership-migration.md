@@ -306,11 +306,18 @@ These choices fix the shape of the candidate.
   signatures, and the library is checked separately. A stand-in must run
   no code of the program, which the graph leaves out (`og_trust`): every
   function a library body calls is trusted in turn, no value it may
-  destroy has a destructor of the program, and it applies no operator,
-  formatting or indexing to a value that is not built in. An instance's
-  calls are resolved, so a trait method of the program that it reaches
-  is such a call. For the same reason a program that implements a trait,
-  or `Drop`, for a library type is refused. `String` is an opaque
+  destroy holds a borrow and has a destructor of the program, and it
+  applies no operator, formatting or indexing to a value that is not
+  built in. An instance's calls are resolved, so a trait method of the
+  program that it reaches is such a call. For the same reason a program that implements a trait,
+  or `Drop`, for a library type is refused. A destructor's body is checked
+  as any function's. The graph has no node for the call: a destructor
+  reaches only its own value, and a scoped type with one is refused. A
+  value with a destructor is moved whole or not at all (E0532), so the
+  candidate writes a move of a part as a move of the whole and then of
+  the part, which is rejected (`oc_whole`). A rejection by `oc-check`
+  ends with the code of the rule it breaks (`oc_rule`), which is named
+  after the verdict and changes none. `String` is an opaque
   integer leaf, and so are floats and characters. A `List` or `Box` is
   one too: indexing, or reaching into the box, collapses to the whole
   value, so a borrow of an element protects the list and writing an
