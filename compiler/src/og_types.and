@@ -510,8 +510,8 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     shape(g, src, l.ty)
 }
 
-/// Whether local `k` is a `var` or `const` tuple, array or copy struct with
-/// `str` or slice parts, every other part a copy that holds no view: a slot
+/// Whether local `k` is a `var` or `const` tuple, array or copy struct, or a
+/// `var` copy enum, with `str` or slice parts, every other part a copy that holds no view: a slot
 /// whose shadow names keep what it views (oc_scoped). An array of text
 /// (oc_texts), a fixed `const` array and a struct whose views are all `str`
 /// (oc_fixlocal) have rules of their own.
@@ -524,6 +524,8 @@ pub fn scoped_slot(g: Globals, src: Sources, b: Body, k: usize) -> bool {
         .Tuple(_) => true,
         .Array(_) => !text_array(g, l.ty) && !fixed_const(g, src, b, k),
         .Struct(_) => l.hidden || !str_scoped(g, src, ParamMode.Borrow, l.ty),
+        // A `const` one names the value of a call or is fixed.
+        .Enum(_) => l.kind is .Var,
         _ => false,
     }
     kind && view_parts(g, src, l.ty)
@@ -543,6 +545,17 @@ pub fn slot_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
         },
         .Struct(s) if scoped_kind(g, src, t) => for f in g.structs[s as usize].fields {
             parts.push(slot_shape(g, src, f.ty)?)
+        },
+        // Its tag and payloads, laid out as any enum's (enum_shape).
+        .Enum(e) if scoped_kind(g, src, t) => {
+            for v in g.enums[e as usize].variants {
+                var fs = List[Tree[()]].new()
+                for f in v.fields {
+                    fs.push(slot_shape(g, src, f.ty)?)
+                }
+                parts.push(nest(take fs))
+            }
+            return Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take parts))))
         },
         _ => return shape(g, src, t),
     }
@@ -587,6 +600,19 @@ fn view_parts(g: Globals, src: Sources, t: Ty) -> bool {
             for e in g.tables.tuples[id as usize] {
                 if !view_parts(g, src, e) {
                     return false
+                }
+            }
+            true
+        },
+        .Enum(e) => {
+            if !g.ir_is_copy(src, t) || g.enums[e as usize].drop_fn is Some(_) {
+                return false
+            }
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if !view_parts(g, src, f.ty) {
+                        return false
+                    }
                 }
             }
             true

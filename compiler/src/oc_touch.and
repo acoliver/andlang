@@ -28,6 +28,9 @@ pub struct Slots {
     pub binding: usize?
     /// The branching parts built so far (oc_scoped.branch).
     pub sites: List[Site]
+    /// The payload names bound so far, each with the part of a slot's copy
+    /// it stands for (oc_payload).
+    pub payloads: List[(usize, Access)]
 }
 
 /// A part of a scoped value computed by a branch, block or jump: the name it
@@ -40,7 +43,7 @@ pub struct Site {
 }
 
 pub fn no_slots() -> Slots {
-    Slots { of: List.new(), holds: List.new(), binding: None, sites: List.new() }
+    Slots { of: List.new(), holds: List.new(), binding: None, sites: List.new(), payloads: List.new() }
 }
 
 /// The scoped slots an operation uses, before it and again after it.
@@ -163,7 +166,7 @@ pub fn use_after(mut cx: Cx, u: Uses) {
     touch_slots(mut cx, u.after[..])
 }
 
-fn touch_slots(mut cx: Cx, slots: [usize]) {
+pub fn touch_slots(mut cx: Cx, slots: [usize]) {
     for s in slots {
         for k in 0..cx.shadows[s].len() {
             const n = cx.shadows[s][k].0

@@ -15,6 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
+import self.oc_payload.{slot_scrutinee}
 import self.oc_fixlocal.{FixedLocal, fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
 import self.body.{Body}
@@ -802,7 +803,7 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     if moves || binds(pat) {
         return Err("oc: an `is` test that binds or moves, outside an `if` (not yet)".to_string())
     }
-    if named_hold(b, cx, s) is Some(_) {
+    if named_hold(b, cx, s) is Some(_) || slot_scrutinee(g, src, b, cx, s) {
         return scoped_is(g, src, b, mut cx, s, pat)
     }
     // A part of a view a call returns is tested on a copy (copied_test).

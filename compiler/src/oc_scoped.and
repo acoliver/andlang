@@ -47,6 +47,7 @@ import self.oc_flow.{is_control, control}
 import self.oc_fixed.{fixed_param}
 import self.oc_touch.{Site}
 import self.oc_match.{shared_access}
+import self.oc_payload.{payload_slot}
 
 /// A view a part of the value being built makes: the place, the fresh name
 /// that watches it, and whether it does on every path (`sure`). A name
@@ -177,7 +178,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             }
             Ok(())
         },
-        .Struct(_, fields) => {
+        .Struct(_, fields) | .Variant(_, _, fields) => {
             for fe in fields {
                 value_places(g, src, b, cx, fe.1, mut seen, mut out)?
             }
@@ -389,18 +390,8 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
             }
             Ok(())
         },
-        .Struct(s, fields) => {
-            for fe in fields {
-                if g.structs[s as usize].fields[fe.0 as usize].static_ref {
-                    static_only(g, b, cx, fe.1)?
-                }
-                build(g, src, b, mut cx, u, fe.1, mut parts)?
-                if !cx.live {
-                    return Ok(())
-                }
-            }
-            Ok(())
-        },
+        .Struct(s, fields) => build_fields(g, src, b, mut cx, u, s, None, fields[..], mut parts),
+        .Variant(en, v, fields) => build_fields(g, src, b, mut cx, u, en, Some(v), fields[..], mut parts),
         .Repeat(y, n) => {
             const before = parts.len()
             build(g, src, b, mut cx, u, y, mut parts)?
@@ -423,6 +414,25 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
         },
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Builds the fields of a literal of struct `d`, or of variant `variant` of
+/// enum `d`, in order.
+fn build_fields(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, d: u32, variant: u32?, fields: [(u32, Id[Expr])], mut parts: List[Part]) -> Result[(), String] {
+    for fe in fields {
+        const fixed = match variant {
+            Some(v) => g.enums[d as usize].variants[v as usize].fields[fe.0 as usize].static_ref,
+            None => g.structs[d as usize].fields[fe.0 as usize].static_ref,
+        }
+        if fixed {
+            static_only(g, b, cx, fe.1)?
+        }
+        build(g, src, b, mut cx, u, fe.1, mut parts)?
+        if !cx.live {
+            return Ok(())
+        }
+    }
+    Ok(())
 }
 
 /// Reads the scoped value of a part of a slot: `v` names a place in it.
@@ -480,6 +490,9 @@ fn name_part(b: Body, mut cx: Cx, w: u32, mut parts: List[Part]) -> Result[(), S
     touch(b, mut cx, w)?
     if cx.dynamic[k] {
         return copy_names(mut cx, k, mut parts)
+    }
+    if payload_slot(cx, w) is Some(s) {
+        return copy_names(mut cx, s, mut parts)
     }
     var places = List[Access].new()
     for o in cx.origins[k] {

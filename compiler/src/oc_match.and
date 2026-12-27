@@ -50,6 +50,7 @@ import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
 import self.oc_mutref.{mut_ref}
 import self.oc_store.{read_whole}
+import self.oc_payload.{slot_scrutinee, slot_copy, slot_guards, is_payload, bind_payload}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {
@@ -101,6 +102,7 @@ enum Body2 {
 
 /// `match s { arms }`, its value delivered to `dest`.
 pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], arms: List[Arm], moves: bool, take dest: Dest) -> Result[(), String] {
+    slot_guards(g, src, b, cx, s, arms[..])?
     const reread = text_scrutinee(g, src, b, mut cx, s, moves, arms[..])?
     const (base, how, loan) = if reread is Some((t, _)) {
         (owner(t), Source.Owned, None)
@@ -502,6 +504,9 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
     if named_hold(b, cx, s) is Some(h) {
         return named_scrutinee(cx, h)
     }
+    if slot_scrutinee(g, src, b, cx, s) {
+        return Ok((owner(slot_copy(g, src, b, mut cx, s)?), Source.Owned, None))
+    }
     // A local name's slot holds no text: what it views is read only
     // through its watches (oc_format.text_part, via match_text).
     if names(b, s) is Some(u) && !(b.locals[u as usize].kind is .Param(_)) {
@@ -828,6 +833,9 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     // an earlier arm's guard (`scrutinee`).
     if tested(how) is Some(n) {
         add(mut cx, Op.Use(n))?
+    }
+    if is_payload(b, cx, u, part) {
+        return bind_payload(b, mut cx, u, part, how)
     }
     if how is .Granted(h) {
         return granted_part(g, src, b, mut cx, u, h)
