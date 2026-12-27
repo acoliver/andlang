@@ -31,7 +31,7 @@ fn runner() -> &'static Path {
 /// `incomplete` admits nothing: the candidate refused, or the type checker
 /// rejected the program before there was a graph (`receiver.bad`). The two
 /// `new-graph-rejection`s are illegal programs `check` accepts.
-const REVIEW: [(&str, &str); 12] = [
+const REVIEW: [(&str, &str); 11] = [
     ("break_value.bad", "incomplete"),
     ("break_value.good", "incomplete"),
     ("challenges/assigned_field.bad", "incomplete"),
@@ -42,9 +42,14 @@ const REVIEW: [(&str, &str); 12] = [
     ("challenges/assigned_sibling.good", "incomplete"),
     ("challenges/implicit_trailing_take.bad", "new-graph-rejection"),
     ("challenges/ref_trailing_take.bad", "new-graph-rejection"),
-    ("join.good", "legal-rejected"),
     ("receiver.bad", "incomplete"),
 ];
+
+/// A legal program the candidate may accept or reject, but must decide.
+/// It is rejected while a `var` view keeps the union of its assignments
+/// (`var_view_narrowing_is_stricter` in ownership_mir.rs). Its illegal
+/// neighbor, `join.bad`, must always be rejected.
+const UNSETTLED: &str = "join.good";
 
 fn compared(mode: &str) -> Vec<(String, String)> {
     let exe = compiler().to_str().unwrap();
@@ -65,8 +70,12 @@ fn compared(mode: &str) -> Vec<(String, String)> {
 fn the_candidate_decides_the_ownership_pairs() {
     let rows = compared("oc-check");
     assert_eq!(rows.len(), 58);
+    let unsettled: Vec<_> = rows.iter().filter(|(name, _)| name == UNSETTLED).collect();
+    assert_eq!(unsettled.len(), 1);
+    assert!(["legal", "legal-rejected"].contains(&unsettled[0].1.as_str()), "{unsettled:?}");
     let review: Vec<_> = rows
         .iter()
+        .filter(|(name, _)| name != UNSETTLED)
         .filter(|(name, delta)| delta != if name.ends_with(".good") { "legal" } else { "graph-only" })
         .map(|(name, delta)| (name.as_str(), delta.as_str()))
         .collect();
@@ -104,13 +113,18 @@ fn a_rejection_is_reported_at_the_conflict() {
 }
 
 /// Every single-row change, a table missing or added, callback evidence, a
-/// missing report and every budget too small, on each accepted legal case.
+/// missing report and every budget too small, on each accepted legal case:
+/// 24, and `UNSETTLED` when it is accepted.
 #[test]
 fn damaged_evidence_and_small_budgets_are_blocked() {
     let mut tried = 0;
+    let mut expected = 24;
     for (name, delta) in compared("oc-check") {
         if delta != "legal" {
             continue;
+        }
+        if name == UNSETTLED {
+            expected += 1;
         }
         let out = run(compiler(), &["oc-controls", &format!("formal/cases/ownership/{name}.and")]);
         let text = String::from_utf8_lossy(&out.stdout);
@@ -120,7 +134,7 @@ fn damaged_evidence_and_small_budgets_are_blocked() {
         assert!(controls.iter().all(|l| !l.contains("\t0 of ")), "{name}: {text}");
         tried += 1;
     }
-    assert_eq!(tried, 24);
+    assert_eq!(tried, expected);
 }
 
 fn check(name: &str, source: &str) -> (Option<i32>, String) {
