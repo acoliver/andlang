@@ -737,7 +737,10 @@ These choices fix the shape of the candidate.
   e`), which the IR keeps as a moving `is` statement whose tuple or
   struct pattern cannot fail (`og_let`): the value is a place or a fresh
   temporary; each binding is a local of its own, its part moved into it
-  or, for a copy value, copied. A discarded `is` test that does not move
+  or, for a copy value, copied. In the ownership MIR a place the function
+  owns is taken apart where it is (`oc_cond.split_scrutinee`), as is that
+  of a `const ... else`: the parts the pattern does not bind stay usable
+  and lent as they were. A discarded `is` test that does not move
   reads the whole value and is refused.
 - A `match` that moves its bindings out of its scrutinee: one the IR
   marks moving (the `match` that `?` becomes), or one of a temporary,

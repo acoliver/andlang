@@ -949,6 +949,9 @@ mod destructors;
 #[path = "ownership_mir/boxes.rs"]
 mod boxes;
 
+#[path = "ownership_mir/patterns.rs"]
+mod patterns;
+
 #[path = "ownership_mir/generics.rs"]
 mod generics;
 
