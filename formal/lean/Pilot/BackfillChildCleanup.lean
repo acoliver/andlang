@@ -71,6 +71,18 @@ theorem parentReturn (a b : Int) : Effects.pre intResult (decode (child_cleanup 
   obtain ⟨_, rfl⟩ := Modules.intForm z hz
   exact ⟨Nat.le_succ 1, rfl, rfl⟩
 
+private theorem drainHooks (a b : Int) : Effects.pre intResult (decode (child_cleanup a b false)) 90
+    (after_hook [.hook 7, .hook 8]) (full ++ [.int false]) := by
+  refine nextPre (j := ⟨child_frame [.hook 7, .hook 8], stack0, .unwind (.fall 4) []⟩) rfl ?_
+  refine nextPre (j := hook_at 7 [.hook 8]) rfl ?_
+  refine emitPre (j := after_hook [.hook 8]) 7 rfl ?_
+  refine nextPre (j := ⟨child_frame [.hook 8], stack0, .unwind (.fall 4) []⟩) rfl ?_
+  refine nextPre (j := hook_at 8 []) rfl ?_
+  refine emitPre (j := after_hook []) 8 rfl ?_
+  refine nextPre (j := ⟨child_frame [], stack0, .unwind (.fall 4) []⟩) rfl ?_
+  refine nextPre (j := ⟨receiver_frame, stack0, .atPc 4⟩) rfl ?_
+  exact parentReturn a b
+
 theorem child_cleanup_certified (a b : Int) : certified (child_cleanup a b false) intResult 0 full := by
   apply finiteEntry _ _ _ _ 100
   refine ⟨viewInputs, viewInputs, trivial, All₂.cons (.int (by intro h; cases h)) .nil,
@@ -87,17 +99,16 @@ theorem child_cleanup_certified (a b : Int) : certified (child_cleanup a b false
   subst v
   refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [1,0], rfl⟩,
     .via (p := x) (via := [1,0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
-  change Effects.pre intResult (decode (child_cleanup a b false)) 90
-    (after_hook [.hook 7, .hook 8]) (full ++ [.int false])
-  refine nextPre (j := ⟨child_frame [.hook 7, .hook 8], stack0, .unwind (.fall 4) []⟩) rfl ?_
-  refine nextPre (j := hook_at 7 [.hook 8]) rfl ?_
-  refine emitPre (j := after_hook [.hook 8]) 7 rfl ?_
-  refine nextPre (j := ⟨child_frame [.hook 8], stack0, .unwind (.fall 4) []⟩) rfl ?_
-  refine nextPre (j := hook_at 8 []) rfl ?_
-  refine emitPre (j := after_hook []) 8 rfl ?_
-  refine nextPre (j := ⟨child_frame [], stack0, .unwind (.fall 4) []⟩) rfl ?_
-  refine nextPre (j := ⟨receiver_frame, stack0, .atPc 4⟩) rfl ?_
-  exact parentReturn a b
+  exact drainHooks a b
+
+private theorem toHook (z a b : Int) (fails : Nat → Bool) :
+    livePrefix 12 (child_cleanup a b false) fails (CallGraph.start 0) [occupied (.int z)] [] =
+      some (hook_at 7 [.hook 8], inside a, []) := by
+  let queued : Control := ⟨child_frame [put_int via a, .hook 7, .hook 8], stack0, .atPc 3⟩
+  have entry : livePrefix 6 (child_cleanup a b false) fails (CallGraph.start 0) [occupied (.int z)] [] =
+      some (queued, inside z, []) := rfl
+  rw [continuePrefix 6 entry]
+  rfl
 
 theorem observe_hook (g : Program) (fails : Nat → Bool) (fuel h : Nat) (todo : List Job)
     (M : Store) (log : Effects.Trace) :
@@ -114,8 +125,8 @@ theorem child_cleanup_outcomes (z a b : Int) (fails : Nat → Bool) :
       some (if fails 7 then .aborted (.hookPanic 7) (inside a) [.user 7]
         else if fails 8 then .aborted (.hookPanic 8) (inside a) both_hooks
         else .done (.int b) [occupied (.int b)] both_hooks) := by
-  change Effects.observe fails (decode (child_cleanup a b false)) 68 (hook_at 7 [.hook 8]) (inside a) [] = _
-  rw [observe_hook]
+  unfold run
+  rw [observePrefix 68 (toHook z a b fails), observe_hook]
   cases fails 7
   · change Effects.observe fails (decode (child_cleanup a b false)) 65 (hook_at 8 []) (inside a) [.user 7] = _
     rw [observe_hook]
@@ -152,7 +163,7 @@ theorem release_boundary (z a b : Int) (fails : Nat → Bool) :
   intro g M waiting resumed
   have step (n : Nat) : livePrefix (13+n) g fails (CallGraph.start 0) M [] =
       if fails 7 then none else livePrefix n g fails (after_hook [.hook 8]) (inside a) [.user 7] := by
-    rw [show 13+n = 12+(1+n) by omega, ChildLoop.prefix_append 12 (1+n) g fails (CallGraph.start 0) M [] (hook_at 7 [.hook 8]) (inside a) [] rfl]
+    rw [show 13+n = 12+(1+n) by omega, continuePrefix (1+n) (toHook z a b fails)]
     rw [Nat.add_comm 1, livePrefix, show decode g (hook_at 7 [.hook 8]) = .emit (.user 7) (after_hook [.hook 8]) from rfl]
     simp only [Effects.execute]
     cases fails 7 <;> rfl

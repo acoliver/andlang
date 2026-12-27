@@ -33,6 +33,47 @@ def loop_header (s : Saved) (tail : List Saved) : Control :=
 def loop_cut (s : Saved) (tail : List Saved) : Pred := fun k F =>
   k = loop_header s tail ∧ F = full ++ Core2.entryFacts loop_receiver
 
+private theorem loopArms (child_write parent_write : Int) (f : Activation) (dst : Sink)
+    (tail : List Saved) (z : Int) :
+    let s : Saved := ⟨f, loop_receiver, loop_grants, dst⟩
+    Loops.leg (child_loop true child_write parent_write) loop_domain impossible
+      (ResultAt full s tail) (loop_cut s tail) 62
+      ⟨(loop_header s tail).here, s :: tail, .atPc (if z == 0 then 2 else 3)⟩ (full ++ [.int false]) := by
+  intro s
+  split
+  · repeat refine Or.inr ?_
+    refine ⟨full, [.int false], intTy, [.int false], rfl, rfl,
+      ⟨rfl, .copy (p := x) (via := [0]) rfl rfl⟩, ?_⟩
+    intro r hr _
+    obtain ⟨i, rfl⟩ := intForm r hr
+    repeat refine Or.inr ?_
+    exact ⟨Nat.le_succ 1, ResultAt.byValue intTy (.int i) rfl rfl⟩
+  · repeat refine Or.inr ?_
+    refine ⟨⟨.int true, rfl, rfl⟩, ?_⟩
+    repeat refine Or.inr ?_
+    refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
+    intro u _ hu
+    change u = .int child_write at hu
+    subst u
+    repeat refine Or.inr ?_
+    refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [1,0], rfl⟩,
+      .via (p := x) (via := [1,0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
+    let f := (loop_header s tail).here
+    let iter := openRegion f (.iter 1 2) f.current
+    let child := openRegion iter .block (Core2.extend f.current (Core1.lendGrant .Exclusive x [0]))
+    change Loops.leg (child_loop true child_write parent_write) loop_domain impossible
+      (ResultAt full s tail) (loop_cut s tail) 57
+      ⟨child, s :: tail, .jobs [] [] (.atPc 6)⟩ (full ++ [.int false])
+    repeat refine Or.inr ?_
+    refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
+    intro w _ hw
+    change w = .int parent_write at hw
+    subst w
+    repeat refine Or.inr ?_
+    refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [0], rfl⟩,
+      .via (p := x) (via := [0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))))
+
 theorem child_loop_body (child_write parent_write : Int) :
     functionOk (child_loop true child_write parent_write) loop_domain loop_receiver 1 := by
   rintro P c grants ⟨f, sig, saved, dst⟩ tail ⟨_, _, rfl, rfl, rfl⟩ _ hs hg _
@@ -46,45 +87,9 @@ theorem child_loop_body (child_write parent_write : Int) :
     repeat refine Or.inr ?_
     refine ⟨full, [.int false], intTy, [.int false], rfl, rfl,
       ⟨rfl, .copy (p := x) (via := [0]) rfl rfl⟩, ?_⟩
-    intro v hv unused
+    intro v hv _
     obtain ⟨z, rfl⟩ := intForm v hv
-    refine Or.inr ?_
-    change Loops.leg (child_loop true child_write parent_write) loop_domain impossible
-      (ResultAt full s tail) (loop_cut s tail) 62
-      ⟨(loop_header s tail).here, s :: tail, .atPc (if z == 0 then 2 else 3)⟩ (full ++ [.int false])
-    split
-    · repeat refine Or.inr ?_
-      refine ⟨full, [.int false], intTy, [.int false], rfl, rfl,
-        ⟨rfl, .copy (p := x) (via := [0]) rfl rfl⟩, ?_⟩
-      intro r hr _
-      obtain ⟨i, rfl⟩ := intForm r hr
-      repeat refine Or.inr ?_
-      exact ⟨Nat.le_succ 1, ResultAt.byValue intTy (.int i) rfl rfl⟩
-    · repeat refine Or.inr ?_
-      refine ⟨⟨.int true, rfl, rfl⟩, ?_⟩
-      repeat refine Or.inr ?_
-      refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
-      intro u _ hu
-      change u = .int child_write at hu
-      subst u
-      repeat refine Or.inr ?_
-      refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [1,0], rfl⟩,
-        .via (p := x) (via := [1,0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
-      let f := (loop_header s tail).here
-      let iter := openRegion f (.iter 1 2) f.current
-      let child := openRegion iter .block (Core2.extend f.current (Core1.lendGrant .Exclusive x [0]))
-      change Loops.leg (child_loop true child_write parent_write) loop_domain impossible
-        (ResultAt full s tail) (loop_cut s tail) 57
-        ⟨child, s :: tail, .jobs [] [] (.atPc 6)⟩ (full ++ [.int false])
-      repeat refine Or.inr ?_
-      refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
-      intro w _ hw
-      change w = .int parent_write at hw
-      subst w
-      repeat refine Or.inr ?_
-      refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [0], rfl⟩,
-        .via (p := x) (via := [0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
-      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, rfl⟩))))
+    exact Or.inr (loopArms child_write parent_write f dst tail z)
   · exact ⟨0, rfl, rfl⟩
 
 theorem loop_slots : Matches (loop_receiver.parameters.map Core1.paramFact) [emptyCells intTy] :=
@@ -115,11 +120,6 @@ theorem zero_exit (release : Bool) (a b : Int) (fails : Nat → Bool) :
     run (child_loop release a b) fails [occupied (.int 0)] =
       some (.done (.int 0) [occupied (.int 0)] []) := rfl
 
-theorem zero_parent_exit (a z : Int) (fails : Nat → Bool) :
-    run (child_loop true a 0) fails [occupied (.int z)] =
-      some (.done (.int 0) [occupied (.int 0)] []) := by
-  cases z <;> rename_i n <;> cases n <;> rfl
-
 theorem loop_certificate_iff (release : Bool) (a b : Int) :
     (∃ post, certified (child_loop release a b) post 0 full) ↔ release = true := by
   constructor
@@ -141,6 +141,16 @@ theorem one_back_edge (a b z : Int) (fails : Nat → Bool) : z ≠ 0 →
   cases z <;> rename_i n <;> cases n <;> intro h
   · exact False.elim (h rfl)
   all_goals rfl
+
+theorem zero_parent_exit (a z : Int) (fails : Nat → Bool) :
+    run (child_loop true a 0) fails [occupied (.int z)] =
+      some (.done (.int 0) [occupied (.int 0)] []) := by
+  unfold run
+  rw [observePrefix 76 (enter_header a 0 z fails)]
+  by_cases hz : z = 0
+  · subst z; rfl
+  rw [observePrefix 59 (one_back_edge a 0 z fails hz)]
+  rfl
 
 theorem prefix_append (n m : Nat) (g : Program) (fails : Nat → Bool) (k : Control) (M : Store)
     (l : Effects.Trace) (j : Control) (N : Store) (t : Effects.Trace) :

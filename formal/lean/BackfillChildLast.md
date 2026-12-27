@@ -70,6 +70,8 @@ Lean-only declarations check contracts or split the certificate proofs.
 `Core0.ChildLast.Contracts.pending_cleanup_type`
 `Core0.ChildLast.Contracts.certificate_iff_type`
 `Core0.ChildLast.Contracts.audited_eq`
+`Core0.ChildBranch.continuePrefix`
+`Core0.ChildBranch.observePrefix`
 `Core0.ChildBranch.Contracts.receiver_eq`
 `Core0.ChildBranch.Contracts.lexical_eq`
 `Core0.ChildBranch.Contracts.edge_eq`
