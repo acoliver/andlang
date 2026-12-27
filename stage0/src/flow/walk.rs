@@ -1,6 +1,7 @@
 //! The analysis of blocks, statements and expressions, with loops run to a fixpoint.
 
 use super::*;
+use crate::ir::UnOp;
 
 impl Analyzer<'_> {
     pub(super) fn block(&mut self, b: &mut Block, s: &mut State, consume_tail: bool) {
@@ -406,7 +407,8 @@ impl Analyzer<'_> {
                     self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
                     if let Some(g) = &mut arm.guard {
                         let outer = self.guard.replace(g.loc.span);
-                        self.expr(g, &mut st, false);
+                        // The body runs only when the guard is true.
+                        st = self.cond_states(g, &st).0;
                         self.guard = outer;
                     }
                     // An arm's value is the match's value.
@@ -557,6 +559,19 @@ impl Analyzer<'_> {
                 let (lt, lf) = self.cond_states(l, s);
                 let (rt, rf) = self.cond_states(r, &lf);
                 (join(&lt, &rt), rf)
+            }
+            ExprKind::Unary(UnOp::Not, x) => {
+                let (t, f) = self.cond_states(x, s);
+                (f, t)
+            }
+            // A pattern that does not match moves and binds nothing
+            // ([own.move]).
+            ExprKind::Is(x, pat, moves) => {
+                let mut st = s.clone();
+                let src = self.scrutinee(x, *moves, &mut st);
+                let unmatched = st.clone();
+                self.bind(pat, src.as_ref(), *moves, &mut st);
+                (st, unmatched)
             }
             _ => {
                 let mut st = s.clone();

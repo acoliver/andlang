@@ -53,7 +53,9 @@ impl Globals {
                     if arm.guard is Some(g) {
                         const outer = self.flow.guard
                         self.flow.guard = Some(self.body.exprs.get(g).span)
-                        self.flow_expr(src, g, mut st, false)
+                        // The body runs only when the guard is true.
+                        const (passed, _) = self.cond_states(src, g, st)
+                        st = passed
                         self.flow.guard = outer
                     }
                     // An arm's value is the match's value.
@@ -194,11 +196,22 @@ impl Globals {
     /// the left side of `||` is false ([expr.is]).
     pub fn cond_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
         var and_or: (bool, Id[Expr], Id[Expr])? = None
+        var negated: Id[Expr]? = None
+        var is_test = false
         ref x = self.body.exprs.get(c)
         match x.kind {
             .Binary(.And, l, r) => { and_or = Some((true, l, r)) },
             .Binary(.Or, l, r) => { and_or = Some((false, l, r)) },
+            .Unary(.Not, inner) => { negated = Some(inner) },
+            .Is(_, _, _) => { is_test = true },
             _ => {},
+        }
+        if negated is Some(inner) {
+            const (t, f) = self.cond_states(src, inner, s)
+            return (f, t)
+        }
+        if is_test {
+            return self.is_states(src, c, s)
         }
         match and_or {
             Some((true, l, r)) => {
@@ -217,6 +230,22 @@ impl Globals {
                 (clone_state(st), st)
             },
         }
+    }
+
+    /// The states of an `is` test. A pattern that does not match moves and
+    /// binds nothing ([own.move]).
+    fn is_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
+        var k = ExprKind.Unit
+        self.swap_kind(c, mut k)
+        var st = clone_state(s)
+        var unmatched = dead()
+        if k is .Is(x, pat, moves) {
+            const from = self.scrutinee(src, x, moves, mut st)
+            unmatched = clone_state(st)
+            self.flow_bind(src, pat, from, moves, mut st)
+        }
+        self.swap_kind(c, mut k)
+        (st, unmatched)
     }
 
     /// Evaluates the value a pattern matches. Returns its place if it is
