@@ -42,3 +42,42 @@ fn a_rejection_names_the_rule() {
         assert!(codes(&reported, line).contains(&fields[4].to_string()), "{name}: {text}{reported}");
     }
 }
+
+/// A place passed as `mut` is also used by an argument that reads it
+/// through a `ref`, even one of a copy type ([own.param]). `check` accepts
+/// these calls until admission switches, as does the fixture
+/// tests/compile_fail/own/bound_ref_overlap.and. A copy made before the
+/// call is a separate value.
+#[test]
+fn a_ref_of_a_mut_argument_is_a_use_of_it() {
+    for (name, body, accepted) in [
+        (
+            "ref_beside_mut_bad",
+            "    var n = 1\n    ref r = n\n    add(mut n, r)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "ref_sum_beside_mut_bad",
+            "    var n = 1\n    ref r = n\n    add(mut n, r + 1)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "copy_beside_mut_good",
+            "    var n = 1\n    ref r = n\n    const c = r\n    add(mut n, c)\n    println(\"{n}\")",
+            true,
+        ),
+        (
+            "ref_of_other_good",
+            "    var n = 1\n    var m = 2\n    ref r = m\n    add(mut n, r)\n    println(\"{n}\")",
+            true,
+        ),
+    ] {
+        let source = format!("fn add(mut dst: i64, src: i64) {{ dst += src }}\nfn main() {{\n{body}\n}}\n");
+        let (status, text) = check(name, &source);
+        assert_eq!(status, Some(if accepted { 0 } else { 1 }), "{name}: {text}");
+        if !accepted {
+            let last = text.trim_end().lines().last().unwrap();
+            assert!(last.contains(".and:5:") && last.ends_with("\tE0601"), "{name}: {text}");
+        }
+    }
+}
