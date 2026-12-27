@@ -733,6 +733,16 @@ These choices fix the shape of the candidate.
   test or such a chain used as a `bool` value is lowered as `if c
   { true } else { false }`, each outcome a region of its own storing the
   literal to the destination.
+  In the ownership MIR (`oc_cond.chain_condition`) the value a chain or a
+  guard tests, and the parts of it no pattern binds, last until the
+  condition is decided, or until the right operand of `&&` or `||` that
+  tests it is, and are destroyed before the code that leads to runs
+  ([own.drop]). The bindings are declared outside that region and set
+  where their test succeeds. This needs every binding to be a copy or a
+  part moved out of a fresh value. A chain in which some operand's
+  binding borrows a place still ends each tested value with its own
+  operand, which can be earlier than the core destroys it; `oc-drops`
+  reports the difference.
 - A destructuring statement (`const (a, b) = e`, `const S { x, y } =
   e`), which the IR keeps as a moving `is` statement whose tuple or
   struct pattern cannot fail (`og_let`): the value is a place or a fresh

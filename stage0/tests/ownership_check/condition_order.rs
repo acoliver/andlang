@@ -112,3 +112,34 @@ fn main() { const v = probe(true) }
         }
     }
 }
+
+/// A tested value whose rest is not bound is destroyed with the
+/// condition's temporaries, wherever the chain stands.
+#[test]
+fn a_chain_keeps_the_rest_of_a_tested_value_until_it_is_decided() {
+    let source = r#"struct N { id: i64 }
+impl Drop for N { fn drop(mut self) { println("drop {self.id}") } }
+fn n(k: i64) -> N { N { id: k } }
+fn two(k: i64) -> (N, N) { (n(k), n(k + 1)) }
+fn say(k: i64) -> bool { println("say {k}"); true }
+fn probe(flag: bool) -> i64 {
+    BODY
+    0
+}
+fn main() { const n = probe(true) }
+"#;
+    // Each way out of the body that owes a binding is a drop of its own.
+    for (name, body, temps, locals) in [
+        ("literal", "if (n(1), n(2)) is (x, _) { return x.id }", 1, 1),
+        ("call", "if two(1) is (x, _) && say(x.id) { return x.id }", 1, 2),
+        ("copy", "if (n(1), 5) is (_, k) && say(k) { return k }", 1, 0),
+        ("left", "if two(1) is (x, _) && two(3) is (y, _) && say(y.id) { return x.id }", 2, 4),
+        ("right", "if two(1) is (x, _) && (two(3) is (y, _) && say(y.id)) { return x.id }", 2, 4),
+        ("or", "if (two(1) is (x, _) && say(x.id)) || say(7) { return 1 }", 1, 2),
+        ("guard", "const v = match 4 { k if two(k) is (x, _) && say(x.id) => k, _ => 0 }", 1, 1),
+        ("jump", "if two(1) is (x, _) && (flag || { return 2 }) { say(x.id); }", 2, 2),
+        ("left-jump", "if two(1) is (x, _) && (flag || { return 2 }) { return x.id }", 2, 2),
+    ] {
+        check(&format!("rest-{name}"), &source.replace("BODY", body), temps, locals);
+    }
+}

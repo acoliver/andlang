@@ -229,10 +229,12 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
             .Branch(v, yes, no) => {
                 const test = if literal(blk, v) { None } else { known_value(bools[..], v) }
                 var held = clone_state(s)
+                settle(l, blk, mut held, v, true)
                 if !(test is Some(false)) && learn(vs, mut held, v, true) {
                     go(mut states, held, yes as usize, read[yes as usize][..])
                 }
                 var failed = clone_state(s)
+                settle(l, blk, mut failed, v, false)
                 if !(test is Some(true)) && learn(vs, mut failed, v, false) {
                     go(mut states, failed, no as usize, read[no as usize][..])
                 }
@@ -242,6 +244,20 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
         }
     }
     Ok(())
+}
+
+/// Notes in `s` that the slots `blk` leaves `v` in hold `b`, the way its
+/// branch on `v` went: `flag || other` stores `flag` and then tests it.
+fn settle(l: Locals, blk: CoreBlock, mut s: State, v: u32, b: bool) {
+    var left = List[u32].new()
+    for k in 0..blk.ops.len() {
+        if blk.ops[blk.ops.len() - 1 - k] is .Store(slot, x) {
+            if slot as usize >= l.tys.len() && !left[..].contains(slot) && input_value(x) == v {
+                s.known[slot as usize] = Some(b)
+            }
+            left.push(slot)
+        }
+    }
 }
 
 /// Whether `v` is a constant of `blk`. A branch on one is a condition the

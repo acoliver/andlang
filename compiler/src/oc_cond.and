@@ -26,7 +26,7 @@ import self.oc_build.{Cx, deliver, owner, temp, unit_to, open_scope, close_scope
 import self.oc_index.{is_indexed}
 import self.oc_flow.{label, contents, region, condition, left_operand, clone_dest}
 import self.oc_match.{Source, copy_scrutinee, binds, select, Selection}
-import self.oc_pat.{test, commit, plain_copies}
+import self.oc_pat.{test, commit}
 import self.oc_unwritten.{unwritten_before}
 import self.oc_bind.{owned_copies, scoped_scrutinee, scoped_branch, binds_in, arm_test, arm_commit}
 import self.oc_guard.{bound_locals, viewless}
@@ -155,6 +155,15 @@ fn own_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: b
         synth(mut cx, Op.Fall(n))
         synth(mut cx, Op.Label(hit))
     }
+    commit_out(g, src, b, mut cx, base, how, p, open)?
+    close_scope(mut cx)
+    if end is Some(e) { synth(mut cx, Op.EndExpr(e.index() as! u32, 0)) }
+    synth(mut cx, Op.Fall(yes))
+    Ok(())
+}
+
+/// Binds the parts of `p` in the locals declared outside this region.
+fn commit_out(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat, open: usize) -> Result[(), String] {
     cx.hoisted = true
     const made = arm_commit(g, src, b, mut cx, base, how, p)
     cx.hoisted = false
@@ -162,30 +171,40 @@ fn own_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: b
     if cx.open.len() != open {
         return Err("oc: a condition that leaves a loan open (not yet)".to_string())
     }
-    close_scope(mut cx)
-    if end is Some(e) { synth(mut cx, Op.EndExpr(e.index() as! u32, 0)) }
-    synth(mut cx, Op.Fall(yes))
     Ok(())
 }
 
-/// Copies of fresh values can live outside the condition's temporary
-/// region. Moving and borrowing patterns need their own binding paths.
-fn copy_chain(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut us: List[u32]) -> bool {
+/// `s is p` as an operand of a chain, in the chain's region: the value
+/// lasts until the operands after it are tested ([own.drop]).
+fn operand_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize) -> Result[(), String] {
+    const open = cx.open.len()
+    const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, p)?
+    const hit = label(mut cx)
+    arm_test(g, src, b, clone_access(base), how, p, hit, no, mut cx)?
+    synth(mut cx, Op.Label(hit))
+    commit_out(g, src, b, mut cx, base, how, p, open)?
+    goto(mut cx, yes)
+}
+
+/// Whether what `e` binds, added to `us`, can live outside the region of
+/// the condition's temporaries: copies, and parts moved out of a fresh
+/// value. A binding that borrows a place needs its own path.
+fn hoistable(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut us: List[u32]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Binary(op, l, r) if op is .And || op is .Or => copy_chain(g, src, b, cx, l, mut us) && copy_chain(g, src, b, cx, r, mut us),
+        .Binary(op, l, r) if op is .And || op is .Or => hoistable(g, src, b, cx, l, mut us) && hoistable(g, src, b, cx, r, mut us),
         .Is(s, p, false) if binds_in(b, p) && scoped_scrutinee(g, src, b, cx, s) => !(p is .Or(_)) && !reads_view(b, cx, s) && owned_copies(g, src, b, p, mut us),
-        .Is(s, p, false) if binds(p) => plain_copies(g, src, b, p) && fresh(g, src, b, cx, s, p) && bound_locals(p, mut us),
+        .Is(s, p, _) if binds(p) => fresh(g, src, b, cx, s, p) && bound_locals(p, mut us),
         _ => !chained(b, e) && !scoped_chained(g, src, b, cx, e),
     }
 }
 
-/// The copies are available in the body but initialized only on a hit.
+/// The bindings are available in the body but initialized only on a hit.
 /// The condition's temporaries end before either outcome enters its arm.
 pub fn chain_condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
     ref x = b.exprs.get(c)
     var us = List[u32].new()
-    if (x.kind is .Binary(.And, _, _) || scoped_chained(g, src, b, cx, c)) && copy_chain(g, src, b, cx, c, mut us) {
+    if ((x.kind is .Binary(_, _, _) && chained(b, c)) || scoped_chained(g, src, b, cx, c)) && hoistable(g, src, b, cx, c, mut us) {
         declare_parts(mut cx, us[..])?
         return chain_region(g, src, b, mut cx, c, yes, no)
     }
@@ -212,6 +231,10 @@ fn chain_region(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes:
 /// whereas `(a && b) && c` has already closed `b`'s region.
 fn chain_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    // It has no outcome: neither label is reached from it.
+    if x.ty is .Never {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
     match x.kind {
         .Binary(op, l, r) if op is .And || op is .Or => {
             const mid = label(mut cx)
@@ -224,7 +247,7 @@ fn chain_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: u
             chain_region(g, src, b, mut cx, r, yes, no)
         },
         .Is(s, p, false) if binds_in(b, p) && scoped_scrutinee(g, src, b, cx, s) => scoped_branch(g, src, b, mut cx, s, p, yes, no, None),
-        .Is(s, p, false) if binds(p) => own_test(g, src, b, mut cx, s, false, p, yes, Some(no), Some(e)),
+        .Is(s, p, moves) if binds(p) => operand_test(g, src, b, mut cx, s, moves, p, yes, no),
         _ => {
             const t = left_operand(g, src, b, mut cx, e)?
             synth(mut cx, Op.Branch(owner(t), yes, no))

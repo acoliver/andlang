@@ -23,7 +23,7 @@ import self.og_facts.{clone_access}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, owner, add}
-import self.oc_cond.{keeps, branch_on}
+import self.oc_cond.{keeps, chain_condition}
 import self.oc_match.{binds}
 import self.oc_view.{shared_grant}
 
@@ -31,7 +31,7 @@ import self.oc_view.{shared_grant}
 /// ([own.move]): a later arm may use anything else after it fails.
 pub fn guard_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], arm: bool, yes: usize, no: usize) -> Result[(), String] {
     if !arm {
-        return branch_on(g, src, b, mut cx, e, yes, no)
+        return chain_condition(g, src, b, mut cx, e, yes, no)
     }
     const at = b.exprs.get(e).span
     var outside = List[bool].new()
@@ -39,7 +39,7 @@ pub fn guard_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], ar
         outside.push(l.decl.start < at.start || l.decl.end > at.end)
     }
     const outer = std.mem.replace(mut cx.guarded, take outside)
-    branch_on(g, src, b, mut cx, e, yes, no)?
+    chain_condition(g, src, b, mut cx, e, yes, no)?
     cx.guarded = outer
     Ok(())
 }

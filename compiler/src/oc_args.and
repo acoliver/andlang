@@ -914,7 +914,7 @@ pub fn owned_call_field(b: Body, e: Id[Expr]) -> bool {
 
 /// A block passes on its tail value. The block's own temporaries end
 /// before the caller receives it.
-fn producer(b: Body, e: Id[Expr]) -> Site {
+pub fn producer(b: Body, e: Id[Expr]) -> Site {
     ref x = b.exprs.get(e)
     if x.kind is .Block(k) && b.blocks.get(k).tail is Some(t) {
         return producer(b, t)
