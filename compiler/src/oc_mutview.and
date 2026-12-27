@@ -1,0 +1,93 @@
+//! Slice parameters passed `mut`, and the views lent to them.
+//!
+//! Such a parameter is an exclusive grant of the leaf its elements are
+//! in: they may be read, written and lent on. The view itself may not be
+//! replaced: the source checkers let one be set to a slice of a `static`,
+//! whose elements could then be written.
+
+import self.ir.{Expr, Place, CallArg}
+import self.types.{Ty}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Mode, Passing, Access}
+import self.og_facts.{clone_access}
+import self.oc_index.{is_indexed, indexed}
+import self.oc_slice.{bounds, literal}
+import self.oc_build.{Cx, place_access, release_to}
+import self.oc_args.{Consumer, Pend, hold}
+
+/// Whether local `u` is a slice parameter passed `mut`.
+pub fn mut_slice(b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.ty is .Slice(_) && l.kind is .Param(.Mut)
+}
+
+/// Whether `p` is all of a slice parameter passed `mut`.
+pub fn whole_view(b: Body, p: Place) -> bool {
+    match p.root {
+        .Local(u) => p.path.is_empty() && mut_slice(b, u),
+        _ => false,
+    }
+}
+
+/// The built-ins that change a sequence's elements in place.
+pub fn in_place(name: str) -> bool {
+    name == "SliceSwap" || name == "SliceFill" || name == "SliceReverse"
+}
+
+/// Argument `a` where it lends a sequence's elements `mut` as a slice:
+/// `mut p[lo..hi]`, or a `mut` slice parameter passed on. Only a function
+/// of the graph, whose own body is checked not to replace its view, or a
+/// built-in that works in place may take one.
+pub fn mut_view(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    const whole = match a {
+        .Mut(p, _) => whole_view(b, p),
+        .MutView(_, _, _) => false,
+        _ => return Ok(None),
+    }
+    if a is .Mut(_, _) && !whole {
+        return Ok(None)
+    }
+    const checked = match consumer {
+        .Function(f, _) => cx.index[f as usize] is Some(_),
+        .InPlace => true,
+        _ => false,
+    }
+    if !checked {
+        return Err("oc: a mutable view lent to other than a function of the graph (not yet)".to_string())
+    }
+    const acc = match a {
+        .Mut(p, _) => {
+            const (whole_leaf, _) = place_access(g, src, b, cx, p)?
+            whole_leaf
+        },
+        .MutView(view, p, _) => ranged(g, src, b, mut cx, view, p)?,
+        _ => return Ok(None),
+    }
+    ps.push((Passing.ByMut, Tree.Int(())))
+    Ok(Some(Pend.Lend(acc, Mode.Exclusive)))
+}
+
+/// The leaf `view`, a range of place `p`, is of. `p` is located first and
+/// the bounds run after it, so it is held shared while they do: they may
+/// read it and may not move, free or change it.
+fn ranged(g: Globals, src: Sources, b: Body, mut cx: Cx, view: Id[Expr], p: Place) -> Result[Access, String] {
+    ref x = b.exprs.get(view)
+    const (lo, hi) = match x.kind {
+        .Slice(_, lo, hi, _) => (lo, hi),
+        _ => return Err("oc: a mutable view of other than a range (not yet)".to_string()),
+    }
+    const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    // A slice inside another value is a shared view, whatever holds it.
+    if !(ty is .Array(_) || g.list_elem(ty) is Some(_) || whole_view(b, p)) {
+        return Err("oc: a mutable view of this kind of place (not yet)".to_string())
+    }
+    if literal(b, lo) && literal(b, hi) {
+        return Ok(a)
+    }
+    const before = cx.open.len()
+    const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
+    bounds(g, src, b, mut cx, lo, hi)?
+    release_to(mut cx, before)?
+    Ok(a)
+}

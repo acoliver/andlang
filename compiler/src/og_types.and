@@ -279,8 +279,16 @@ pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
 pub fn param_shape(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
     // A slice parameter borrows the list or array it is of, a leaf.
     if t is .Str || t is .Slice(_) {
+        // One passed `mut` may write the elements, which must then own
+        // or copy what they hold (oc_mutview).
+        if t is .Slice(s) && m is .Mut {
+            if g.is_scoped_in(src, g.tables.slices[s as usize]) {
+                return Err("a `mut` slice parameter of views".to_string())
+            }
+            return Ok((Passing.ByMut, Tree.Int(())))
+        }
         if !(m is .Borrow) {
-            return Err("a `mut` or `take` `str` or slice parameter".to_string())
+            return Err("a `mut` or `take` `str` or `take` slice parameter".to_string())
         }
         return Ok((Passing.ByBorrow, Tree.Int(())))
     }
@@ -664,6 +672,10 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
     var params = List[(Passing, Tree[()])].new()
     for k in 0..sig.params.len() {
         ref p = sig.params[k]
+        // Only the MIR checks that the view itself is not replaced.
+        if !mir && p.ty is .Slice(_) && p.mode is .Mut {
+            return Err("a `mut` slice parameter".to_string())
+        }
         if str_scoped(g, src, p.mode, p.ty) && p.ty is .Struct(_) {
             views_kept(g, b, k as! u32, p.ty)?
         }

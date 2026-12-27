@@ -85,8 +85,9 @@ pub fn stmt_uses(b: Body, st: Stmt, mut set: List[u32]) {
         .Let(_, init) => if init is Some(x) { expr_uses(b, x, mut set) },
         .Assign(p, x) | .CompoundAssign(p, _, x, _) => {
             // Assigning a whole `str` binds it (stmt_binds); a part of a
-            // place, such as an element of a list of views, uses it.
-            if !p.path.is_empty() {
+            // place, such as an element of a list of views, uses it, and
+            // so does a store through a `ref` local, which keeps its loan.
+            if !p.path.is_empty() || through_ref(b, p) {
                 place_use(b, p, mut set)
             }
             expr_uses(b, x, mut set)
@@ -104,6 +105,10 @@ fn arg_places(b: Body, args: List[CallArg], mut set: List[u32]) {
             _ => {},
         }
     }
+}
+
+fn through_ref(b: Body, p: Place) -> bool {
+    if p.root is .Local(u) { b.locals[u as usize].kind is .Ref(_) } else { false }
 }
 
 fn place_use(b: Body, p: Place, mut set: List[u32]) {

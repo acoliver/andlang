@@ -16,6 +16,7 @@
 // what is reachable, while the source checks all of it.
 
 import self.oc_builtins.{known_builtin}
+import self.oc_mutview.{in_place}
 import self.oc_payload.{slot_scrutinee}
 import self.oc_fixlocal.{FixedLocal, fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
@@ -954,11 +955,11 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
     if !(name == "" || known_builtin(name)) {
         return Err("oc: a built-in ({name}) (not yet)".to_string())
     }
-    operation(g, src, b, mut cx, Consumer.Builtin, args, ty)
+    operation(g, src, b, mut cx, if in_place(name) { Consumer.InPlace } else { Consumer.Builtin }, args, ty)
 }
 
 fn operation(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, args: List[CallArg], ty: Ty) -> Result[Rv, String] {
-    const (out, ps) = arguments(g, src, b, mut cx, args, false, consumer)?
+    const (out, ps) = arguments(g, src, b, mut cx, args, consumer is .InPlace, consumer)?
     const r = shape(g, src, ty)?
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() })
     Ok(Rv.Call(Callee.Stand(k), out))

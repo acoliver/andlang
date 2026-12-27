@@ -27,6 +27,8 @@ mod calls;
 mod enums;
 #[path = "ownership_batches/loops.rs"]
 mod loops;
+#[path = "ownership_batches/mutviews.rs"]
+mod mutviews;
 #[path = "ownership_batches/params.rs"]
 mod params;
 #[path = "ownership_batches/patterns.rs"]

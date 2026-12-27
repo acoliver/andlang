@@ -73,7 +73,7 @@ pub fn is_slice(b: Body, e: Id[Expr]) -> bool {
 }
 
 /// Whether a bound computes nothing: absent, or an integer literal.
-fn literal(b: Body, bound: Id[Expr]?) -> bool {
+pub fn literal(b: Body, bound: Id[Expr]?) -> bool {
     match bound {
         Some(x) => {
             ref y = b.exprs.get(x)

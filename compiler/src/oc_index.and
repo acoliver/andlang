@@ -17,6 +17,7 @@ import self.og_facts.{clone_ty, clone_access}
 import self.oc_texts.{text_place, store_text}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
 import self.oc_build.{Cx, deliver, temp, temp_of, owner, stand, place_access, add, release_to}
+import self.oc_mutview.{whole_view}
 import self.oc_args.{hold, evaluated}
 import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
@@ -75,21 +76,18 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
     for j in 0..k {
         pre.path.push(step_of(p.path[j]))
     }
-    // A slice is a shared view: nothing is written or lent `mut` through
-    // one here (a `mut` slice parameter has no descriptor yet).
-    if !shared && k == 0 {
-        if pre.root is .Local(u) {
-            if b.locals[u as usize].ty is .Slice(_) || b.locals[u as usize].ty is .Str {
-                return Err("oc: a write through a slice (not yet)".to_string())
-            }
-        }
-    }
+    const lent_mut = whole_view(b, pre)
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
     inner_indices(g, src, b, mut cx, p, k, a)?
     for j in k..p.path.len() {
         ref pr = p.path[j]
         match pr {
             .Index(_, _) => {
+                // A slice is a shared view, whatever holds it, unless it
+                // is a parameter passed `mut` (oc_mutview).
+                if !shared && (ty is .Slice(_) || ty is .Str) && !(lent_mut && j == k) {
+                    return Err("oc: a write through a slice (not yet)".to_string())
+                }
                 ty = element(g, ty)?
             },
             .Field(f) => {

@@ -12,6 +12,7 @@ import self.oc_index.{is_indexed, indexed, element_assign, into_place}
 import self.oc_store.{whole_ready, stepwise}
 import self.oc_scoped.{slot_root, assign_slot}
 import self.oc_build.{Cx, add, place_access, deliver, owner, temp, temp_of, stand}
+import self.oc_mutview.{whole_view}
 
 /// `p = e`.
 pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
@@ -24,6 +25,9 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
     // A `var` view takes the new view: its name is bound again.
     if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
         return bind(g, src, b, mut cx, u as usize, e)
+    }
+    if whole_view(b, p) {
+        return Err("oc: a `mut` slice parameter set to another view (not yet)".to_string())
     }
     const (a, ty) = place_access(g, src, b, cx, p)?
     if p.path.is_empty() || !(a is .Owner(_)) {

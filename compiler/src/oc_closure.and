@@ -35,6 +35,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_build.{Cx, Closure, deliver, temp, temp_of, owner, view_part, open_scope, close_scope, add, synth, place_access}
+import self.oc_mutview.{mut_slice}
 import self.oc_match.{shared_access}
 import self.oc_flow.{label}
 import self.oc_view.{is_name}
@@ -71,7 +72,7 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
     for k in 0..caps.len() {
         const (u, exclusive, _) = caps[k]
         ref l = b.locals[u as usize]
-        if is_name(b, u) || l.pattern || l.ty is .Fn(_) || l.ty is .Ref(_) || cx.aliases[u as usize] is Some(_) {
+        if is_name(b, u) || mut_slice(b, u) || l.pattern || l.ty is .Fn(_) || l.ty is .Ref(_) || cx.aliases[u as usize] is Some(_) {
             return Err("oc: a closure capturing a view, a binding or a closure (not yet)".to_string())
         }
         const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(u), path: List.new() })?

@@ -11,6 +11,7 @@ import self.globals.{Globals, SigParam, Sources, fn_decl}
 import self.ir.{CallArg, Expr, Place}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
+import self.oc_mutview.{mut_view}
 import self.oc_elem.{collapsed}
 import self.oc_fixed.{fixed_arg, fixed_lent, held_texts, held_variant}
 import self.oc_fixlocal.{fixed_element, fixed_input}
@@ -54,6 +55,8 @@ pub enum Consumer {
     Function(u32, Ty),
     Builtin,
     TextRead,
+    /// A built-in that changes its receiver's elements (oc_mutview).
+    InPlace,
 }
 
 /// A function needs a grant for each argument, unlike a built-in whose
@@ -69,12 +72,19 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
             return Err("oc: a copy place a call reads by address while another argument may change it (not yet)".to_string())
         }
     }
-    const deferred = method && fixed_receiver(args[..])
+    // An in-place built-in locates its receiver before its other
+    // arguments run, so the receiver is reserved while they do.
+    const deferred = method && !(consumer is .InPlace) && fixed_receiver(args[..])
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for a in args {
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
+        }
+        const viewed_mut = mut_view(g, src, b, mut cx, consumer, a, mut ps)?
+        if viewed_mut is Some(_) {
+            pend.push(viewed_mut.unwrap())
+            continue
         }
         if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
             const field = text_field(g, src, b, cx, e)?
