@@ -360,7 +360,7 @@ fn all_init(b: Body, names: [bool]) -> bool {
 
 /// Whether local `u` is declared with an initial value (`Let(u, Some(_))`),
 /// so it is definitely assigned before any use.
-fn has_init(b: Body, u: u32) -> bool {
+pub fn has_init(b: Body, u: u32) -> bool {
     for (_, bl) in b.blocks {
         for st in bl.stmts {
             if st is .Let(v, Some(_)) && v == u {

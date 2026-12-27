@@ -1,12 +1,10 @@
 // spec: expr.loop, expr.if, stmt.expr
 // since: v0.03
-// until: v0.1
-// expect-error: E0401 at 14:9
-// expect-error: E0401 at 16:14
+// expect-error: E0401 at 15:35
 // no-other-diagnostics
-// Until v0.2 a loop body or the block of an `if` without `else` cannot
-// end with a value. Since v0.2 the value is discarded ([stmt.expr]; see
-// tests/run/stmt/discarded_tail.and).
+// A loop or one-armed if discards its complete tail. The two arms
+// inside the discarded expression must still agree on a type.
+
 fn main() {
     var n = 0
     while n < 3 {
@@ -14,4 +12,5 @@ fn main() {
         n
     }
     if n > 0 { n }
+    if n > 0 { if true { n } else { false } }
 }

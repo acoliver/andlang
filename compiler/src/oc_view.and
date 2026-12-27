@@ -37,7 +37,7 @@ import self.oc_flow.{is_control, control}
 import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, viewable, bounds}
+import self.oc_slice.{slice_inert, viewable, bounds, late_array}
 import self.oc_bind.{grant_shape}
 import self.oc_release.{views_through}
 
@@ -127,7 +127,7 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
                 _ => Err("oc: a view from a built-in ({name}) (not yet)".to_string()),
             }
         },
-        // `p[lo..hi]` views all of `p`, read before its bounds run.
+        // `p[lo..hi]` views all of `p`, regardless of the selected range.
         .Slice(base, lo, hi, _) => {
             if slice_inert(b, e) && names(b, base) is None {
                 return watch(g, src, b, mut cx, u, base)
@@ -505,9 +505,8 @@ pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
 
 /// A name for `base[lo..hi]` with computed bounds. A name base is a
 /// name too: its own watch protects what it views while the bounds run.
-/// A place base is held shared while they run, then watched, keeping the
-/// source's order (the base is read first). Indices in the base itself
-/// must be literal: they would run inside the hold.
+/// An inline array needs only the final watch. Other place bases must
+/// also stay borrowed while the bounds run.
 fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
     ref y = b.exprs.get(base)
     if names(b, base) is Some(_) {
@@ -521,16 +520,16 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
         return frozen_slice(g, src, b, mut cx, u, base, lo, hi)
     }
     const target = viewed(b, base)
-    const p = match place_in(b, target) {
-        Some(p) => p,
-        None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
+    if place_in(b, target) is None {
+        return Err("oc: a name for a slice of a computed value (not yet)".to_string())
     }
-
     const o = of_place(g, src, b, mut cx, target)?
     outlives(cx, u, o)?
     if o is .Place(a) {
         const before = cx.open.len()
-        hold(mut cx, Mode.Shared, clone_access(a), false)?
+        if !late_array(g, src, b, cx, base) {
+            const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
+        }
         bounds(g, src, b, mut cx, lo, hi)?
         release_to(mut cx, before)?
         add(mut cx, Op.Watch(u, clone_access(a)))?

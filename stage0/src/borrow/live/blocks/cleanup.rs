@@ -37,7 +37,10 @@ impl Analyzer<'_> {
     ) {
         let base = self.enclosing_defers.len();
         self.enclosing_defers.extend(defers(stmts).cloned().map(std::rc::Rc::new));
+        let depth = self.operand_places.len();
+        self.snapshot_inputs(stmts, tail);
         self.scan_live_result(tail, live);
+        self.operand_places.truncate(depth);
         self.enclosing_defers.truncate(base);
     }
 

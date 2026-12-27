@@ -4,7 +4,10 @@ mod blocks;
 mod calls;
 mod diagnostic;
 mod loops;
+mod reaching;
 mod slices;
+
+pub(super) use reaching::ReachingRef;
 
 use super::*;
 use crate::ir::{BinOp, LoopId};
@@ -29,6 +32,7 @@ enum LiveUse {
     StringSlice { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
     IndexedSlice { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
     ArraySubview { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
+    Field(LocalId, u32),
 }
 
 type LiveSet = BTreeSet<LiveUse>;
@@ -63,7 +67,7 @@ impl Analyzer<'_> {
         match stmt {
             Stmt::Expr(e) => self.scan_live_result(e, live),
             Stmt::Let(id, init) => {
-                live.remove(&LiveUse::Local(*id));
+                LiveUse::kill(live, *id);
                 if let Some(e) = init {
                     self.scan_live_result(e, live);
                 }
@@ -102,6 +106,11 @@ impl Analyzer<'_> {
 
     fn scan_live_store(&mut self, place: &Place, span: Span, live: &mut LiveSet) {
         self.check_live_store(place, span, live);
+        if let Some(slot) = self.descriptor_slot(place) {
+            if slot.part.is_some() || self.mutable_descriptor(slot.id) {
+                self.take_slot(live, &slot);
+            }
+        }
         // A store through a borrow still needs the referent.
         live.extend(self.reborrow_local(place).map(LiveUse::Local));
     }
@@ -117,20 +126,24 @@ impl Analyzer<'_> {
         }
     }
 
+    pub(super) fn check_live_closure(&mut self, body: &Expr) {
+        self.scan_live_result(body, &mut LiveSet::new());
+    }
+
     fn scan_live_result(&mut self, e: &Expr, live: &mut LiveSet) {
         self.check_live_place_read(e, live);
         match &e.kind {
+            ExprKind::Closure { captures, .. } => self.scan_captures(captures, e.loc.span, live),
             ExprKind::Return(value) => {
                 self.scan_live_jump(blocks::CleanupJump::Return, value.as_deref(), live)
             }
             ExprKind::Exit(code) => self.scan_live_exit(code, live),
             ExprKind::Block(block) => self.scan_live_block(block, live),
+            ExprKind::Temp(inner) => self.scan_live_result(inner, live),
             ExprKind::If(cond, then, otherwise) => {
                 self.scan_live_if(cond, then, otherwise.as_ref(), live);
             }
-            ExprKind::Match { scrutinee, arms, .. } => {
-                self.scan_live_match(scrutinee, arms, live);
-            }
+            ExprKind::Match { scrutinee, arms, .. } => self.scan_live_match(scrutinee, arms, live),
             ExprKind::Is(value, pat, _) => {
                 kill_pattern_bindings(pat, live);
                 self.scan_live_result(value, live);
@@ -141,6 +154,7 @@ impl Analyzer<'_> {
                 let mut right_live = live.clone();
                 self.scan_live_result(right, &mut right_live);
                 if !self.reported {
+                    kill_skipped_bindings(right, live);
                     live.extend(right_live);
                     self.scan_live_result(left, live);
                 }
@@ -158,15 +172,13 @@ impl Analyzer<'_> {
                     self.scan_live_result(left, live);
                 }
             }
-            ExprKind::Call(id, args) | ExprKind::GenericCall(id, _, args)
-                if scalar_call_result(self.p.fns[*id].ret)
-                    && args.iter().all(|arg| self.ordered_arg(arg)) =>
+            ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args)
+                if e.ty != Ty::Never && args.iter().all(|arg| self.ordered_arg(arg)) =>
             {
                 self.scan_ordered_call(e, args, live);
             }
             ExprKind::CallValue(callee, args)
-                if matches!(callee.ty, Ty::Fn(id) if scalar_call_result(self.p.fn_types[id as usize].ret))
-                    && args.iter().all(|arg| self.ordered_arg(arg)) =>
+                if e.ty != Ty::Never && args.iter().all(|arg| self.ordered_arg(arg)) =>
             {
                 self.scan_ordered_call(e, args, live);
                 // The callee expression is evaluated before the arguments.
@@ -236,23 +248,7 @@ impl Analyzer<'_> {
             ExprKind::Index(base, index) if matches!(base.ty, Ty::Slice(_)) => {
                 self.scan_view_index(e, base, index, live);
             }
-            ExprKind::Index(base, index) => {
-                let place = place_of(e);
-                if let Some(place) = place.as_ref().filter(|p| {
-                    self.storage_root(p, false).is_some()
-                        || (scalar(e.ty) && self.ordered_scalar_projection(p))
-                }) {
-                    self.scan_place_use(place, live);
-                } else if place.is_none() && self.plain_array_read(base, e.ty) {
-                    // The array temporary does not carry borrows into the index.
-                    self.scan_live_result(index, live);
-                    if !self.reported {
-                        self.scan_live_result(base, live);
-                    }
-                } else {
-                    self.scan_linear_result(e, live);
-                }
-            }
+            ExprKind::Index(base, index) => self.scan_array_index(e, base, index, live),
             ExprKind::Slice { base, .. } if matches!(base.ty, Ty::Str | Ty::Slice(_)) => {
                 self.scan_local_subview(e, base, live);
             }
@@ -301,6 +297,29 @@ impl Analyzer<'_> {
             _ if self.scan_branching_call_arguments(e, live).is_some() => {}
             _ if self.scan_fallthrough_aggregate(e, live).is_some() => {}
             _ => self.scan_linear_result(e, live),
+        }
+    }
+
+    fn scan_array_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
+        let place = place_of(e);
+        if let Some(place) = place.as_ref().filter(|p| {
+            self.storage_root(p, false).is_some() || (scalar(e.ty) && self.ordered_scalar_projection(p))
+        }) {
+            if let Root::Local(id) = place.root {
+                if self.scoped(e.ty) && self.scoped(self.f.locals[id].ty) {
+                    live.insert(LiveUse::Local(id));
+                    live.extend(self.alias_storage[id].map(LiveUse::Local));
+                }
+            }
+            self.scan_place_use(place, live);
+        } else if place.is_none() && self.plain_array_read(base, e.ty) {
+            // The array temporary does not carry borrows into the index.
+            self.scan_live_result(index, live);
+            if !self.reported {
+                self.scan_live_result(base, live);
+            }
+        } else {
+            self.scan_linear_result(e, live);
         }
     }
 
@@ -390,9 +409,7 @@ impl Analyzer<'_> {
         live: &mut LiveSet,
     ) {
         let values: Vec<_> = values
-            .map(|value| {
-                (value, self.direct_member_view(value, formatting), self.referenced_view_backing(value))
-            })
+            .map(|value| (value, self.direct_member_view(value, formatting), self.member_backing(value)))
             .collect();
         let start = self.capture_slots;
         self.capture_slots += values.len();
@@ -428,7 +445,19 @@ impl Analyzer<'_> {
             }
             Some(LiveUse::Local(id))
         }));
+        let held: Vec<_> = values
+            .iter()
+            .map(|(v, direct, referenced)| {
+                if direct.is_some() || referenced.is_some() {
+                    return Vec::new();
+                }
+                self.hold_result(v, |slot, owner| captured(slot - start, owner, v, None), live)
+            })
+            .collect();
         for (i, (value, direct, referenced)) in values.into_iter().enumerate() {
+            for usage in &held[i] {
+                live.remove(usage);
+            }
             if let Some((owner, _)) = referenced {
                 // The broader reference is only needed to form this view.
                 live.remove(&captured(i, owner, value, None));
@@ -460,6 +489,7 @@ impl Analyzer<'_> {
 
     fn ordered_member(&self, value: &Expr, formatting: bool) -> bool {
         self.ordered_value(value)
+            || self.computed_view(value)
             || self.direct_member_view(value, formatting).is_some()
             || (!formatting
                 && !self.scoped(value.ty)
@@ -510,29 +540,8 @@ impl Analyzer<'_> {
         if let Some(source) = source {
             self.scan_slice_chain(usage, place, value, source, live);
         } else {
-            let slice = matches!(value.kind, ExprKind::Slice { .. }).then_some(value);
-            self.scan_direct_borrow(usage, place, slice, live);
+            self.scan_direct_borrow(usage, place, value, live);
         }
-    }
-
-    fn scan_direct_borrow(
-        &mut self,
-        usage: LiveUse,
-        place: &Place,
-        slice: Option<&Expr>,
-        live: &mut LiveSet,
-    ) {
-        // String slicing saves the buffer before evaluating bounds, while
-        // fixed-array slicing obtains its pointer after evaluating them.
-        let captures_before_bounds = slice.is_some() && self.p.place_ty(self.f, place) == Ty::String;
-        if !captures_before_bounds {
-            live.remove(&usage);
-        }
-        if let Some(view) = slice {
-            self.scan_slice_bounds(view, live);
-        }
-        live.remove(&usage);
-        self.scan_live_indices(place, live);
     }
 
     fn direct_argument_borrow<'b>(
@@ -540,8 +549,11 @@ impl Analyzer<'_> {
         arg: &'b CallArg,
     ) -> Option<(LocalId, Cow<'b, Place>, &'b Expr, Option<&'b Expr>)> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        // Borrowed arrays capture an address after the place indices run.
-        if matches!(arg, CallArg::Borrow(_)) && matches!(value.ty, Ty::Array(_)) {
+        // Arrays are passed by address. Borrowing a non-copy owner also
+        // keeps its place alive until invocation, even if passed by value.
+        if matches!(arg, CallArg::Borrow(_))
+            && (matches!(value.ty, Ty::Array(_)) || (!self.p.is_copy(value.ty) && !self.scoped(value.ty)))
+        {
             let place = place_of(value)?;
             let root = self.storage_root(&place, true)?;
             return Some((self.whole_owner(&Place::local(root))?, Cow::Owned(place), value, None));
@@ -578,6 +590,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_inline_view(&mut self, view: &Expr, place: &Place, live: &mut LiveSet) {
+        self.read_array_elements(view, place, live);
         self.scan_slice_bounds(view, live);
         // Walk only the place indices, not the duplicate base expression.
         self.scan_live_indices(place, live);
@@ -588,10 +601,71 @@ impl Analyzer<'_> {
         self.scan_ordered_values(hi.iter().chain(lo.iter()).map(Box::as_ref), live);
     }
 
+    fn computed_view(&self, e: &Expr) -> bool {
+        self.scoped(e.ty)
+            && matches!(
+                e.kind,
+                ExprKind::Closure { .. }
+                    | ExprKind::Call(..)
+                    | ExprKind::GenericCall(..)
+                    | ExprKind::CallValue(..)
+                    | ExprKind::Intrinsic(..)
+                    | ExprKind::Block(_)
+                    | ExprKind::If(..)
+                    | ExprKind::Match { .. }
+                    | ExprKind::Struct(..)
+                    | ExprKind::Variant(..)
+                    | ExprKind::Tuple(_)
+                    | ExprKind::Array(_)
+                    | ExprKind::Repeat(..)
+                    | ExprKind::Field(..)
+                    | ExprKind::Index(..)
+                    | ExprKind::Loop(..)
+                    | ExprKind::Slice { .. }
+                    | ExprKind::Local(_)
+                    | ExprKind::Move(_)
+                    | ExprKind::Take(_)
+                    | ExprKind::Temp(_)
+                    | ExprKind::Deref(_)
+            )
+    }
+
+    // A computed value can carry several loans, even from disjoint
+    // fields of the same owner. Give each place its own capture slot.
+    fn hold_result(
+        &mut self,
+        value: &Expr,
+        make: impl Fn(usize, LocalId) -> LiveUse,
+        live: &mut LiveSet,
+    ) -> Vec<LiveUse> {
+        let mut places = Vec::new();
+        if self.computed_view(value) {
+            self.collect_initializer_places(value, &mut places);
+        }
+        let mut held = Vec::new();
+        for place in places {
+            let Some(owner) = self.owned_storage_root(&place) else { continue };
+            let slot = self.capture_slots;
+            self.capture_slots += 1;
+            self.owned_capture_places.insert(slot, place);
+            let usage = make(slot, owner);
+            live.insert(usage);
+            held.push(usage);
+        }
+        held
+    }
+
     fn ordered_arg(&self, arg: &CallArg) -> bool {
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => {
                 scalar(value.ty)
+                    || self.computed_view(value)
+                    || matches!(value.ty, Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(_))
+                        && self.p.is_copy(value.ty)
+                        && !self.scoped(value.ty)
+                    || matches!(arg, CallArg::Take(_))
+                    || matches!(value.kind, ExprKind::FnRef(_))
+                    || self.owned_call_input(value)
                     || self.retained_view_arg(arg).is_some()
                     || self.direct_argument_borrow(arg).is_some()
             }
@@ -633,6 +707,11 @@ impl Analyzer<'_> {
         match arg {
             CallArg::Mut(place, _) => self.reborrow_local(place).or_else(|| {
                 let (Root::Local(id), []) = (place.root, place.path.as_slice()) else { return None };
+                // A mutable receiver reads the descriptor too. In particular,
+                // next(mut it) keeps the iterator's backing live on the back edge.
+                if self.mutable_descriptor(id) {
+                    return Some(id);
+                }
                 let ty = self.f.locals[id].ty;
                 if !matches!(ty, Ty::Slice(_)) {
                     return None;
@@ -653,7 +732,7 @@ impl Analyzer<'_> {
     }
 
     fn ordered_value(&self, value: &Expr) -> bool {
-        scalar(value.ty) || self.retained_view_local(value).is_some()
+        scalar(value.ty) || self.owned_call_input(value) || self.retained_view_local(value).is_some()
     }
 
     fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
@@ -738,32 +817,28 @@ impl Analyzer<'_> {
             self.check_live_expr(e, live);
             live.extend(reads);
         } else {
-            live.clear();
+            // Only an actual jump can replace the continuation. Scan
+            // branching children in reverse evaluation order.
+            let mut children = Vec::new();
+            e.for_each_child(&mut |child| children.push(child));
+            for child in children.into_iter().rev() {
+                self.scan_live_result(child, live);
+            }
         }
     }
 
     fn collect_view_reads(&self, e: &Expr, reads: &mut LiveSet) -> bool {
-        if e.ty == Ty::Never
-            || matches!(
-                e.kind,
-                ExprKind::Block(_)
-                    | ExprKind::If(..)
-                    | ExprKind::Match { .. }
-                    | ExprKind::Is(..)
-                    | ExprKind::Loop(..)
-                    | ExprKind::While(..)
-                    | ExprKind::For { .. }
-                    | ExprKind::ForEach { .. }
-                    | ExprKind::Return(_)
-                    | ExprKind::Break(..)
-                    | ExprKind::Continue(_)
-                    | ExprKind::Exit(_)
-                    | ExprKind::Panic(_)
-                    | ExprKind::Closure { .. }
-                    | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
-            )
-        {
+        if !linear_kind(e) {
             return false;
+        }
+        if let Some((alias, backing)) = self.alias_read(e) {
+            reads.insert(LiveUse::Local(alias));
+            reads.extend(self.slot_uses(&backing, None));
+            return true;
+        }
+        if let Some(field) = self.projected_copy(e) {
+            reads.extend(self.slot_uses(&field, None));
+            return true;
         }
         reads.extend(self.stable_view_base(e).map(LiveUse::Local));
         // Move checking rewrites reads of consumed non-Copy bindings.
@@ -777,7 +852,10 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some(id) = read {
-            if self.tracks_alias(id) || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty)) {
+            if self.tracks_alias(id)
+                || self.mutable_descriptor(id)
+                || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty))
+            {
                 reads.insert(LiveUse::Local(id));
             }
         }
@@ -792,13 +870,9 @@ impl Analyzer<'_> {
     fn borrower_name(&self, use_: LiveUse, owner: LocalId) -> Option<Cow<'_, str>> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
-            LiveUse::Local(id) => self.alias_storage[id]
-                .or(self.alias_box_owner[id])
-                .map_or_else(
-                    || self.borrows_owner(self.alias_borrow_source[id].unwrap_or(id), owner),
-                    |root| root == owner,
-                )
-                .then(|| local_name(id)),
+            LiveUse::Local(id) | LiveUse::Field(id, _) => {
+                self.use_borrows_owner(use_, id, owner).then(|| local_name(id))
+            }
             LiveUse::Argument { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier argument"))
             }
@@ -852,12 +926,25 @@ fn call_args(e: &Expr) -> Option<&[CallArg]> {
     }
 }
 
+// A skipped operand never creates its pattern bindings. Outer loans
+// still reach the continuation on that edge.
+fn kill_skipped_bindings(e: &Expr, live: &mut LiveSet) {
+    match &e.kind {
+        ExprKind::Is(_, pat, _) => kill_pattern_bindings(pat, live),
+        ExprKind::Binary(BinOp::And | BinOp::Or, a, b) => {
+            kill_skipped_bindings(a, live);
+            kill_skipped_bindings(b, live);
+        }
+        _ => {}
+    }
+}
+
 // Pattern bindings do not exist while evaluating the tested value.
 fn kill_pattern_bindings(pat: &crate::ir::Pat, live: &mut LiveSet) {
     let mut binds = Vec::new();
     crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
     for (id, _) in binds {
-        live.remove(&LiveUse::Local(id));
+        LiveUse::kill(live, id);
     }
 }
 
@@ -874,4 +961,26 @@ fn scalar(ty: Ty) -> bool {
 
 fn scalar_call_result(ty: Ty) -> bool {
     ty == Ty::Unit || scalar(ty)
+}
+
+fn linear_kind(e: &Expr) -> bool {
+    !(e.ty == Ty::Never
+        || matches!(
+            e.kind,
+            ExprKind::Block(_)
+                | ExprKind::If(..)
+                | ExprKind::Match { .. }
+                | ExprKind::Is(..)
+                | ExprKind::Loop(..)
+                | ExprKind::While(..)
+                | ExprKind::For { .. }
+                | ExprKind::ForEach { .. }
+                | ExprKind::Return(_)
+                | ExprKind::Break(..)
+                | ExprKind::Continue(_)
+                | ExprKind::Exit(_)
+                | ExprKind::Panic(_)
+                | ExprKind::Closure { .. }
+                | ExprKind::Binary(BinOp::And | BinOp::Or, ..)
+        ))
 }

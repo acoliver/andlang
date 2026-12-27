@@ -679,7 +679,9 @@ impl Analyzer<'_> {
     ) {
         let (owner, place) = match part {
             ResultPart::Captured { owner, place, .. } => (*owner, place.as_ref()),
-            ResultPart::ReferencedView { owner, place, .. } => (*owner, place),
+            ResultPart::ReferencedView { owner, place, .. } | ResultPart::Held(owner, place, _) => {
+                (*owner, place)
+            }
             _ => return,
         };
         if self.owned_storage_root(place) == Some(owner) {
@@ -757,11 +759,37 @@ impl Analyzer<'_> {
         Some(())
     }
 
+    // Registration doesn't evaluate the deferred body. A field read after
+    // just registrations sees the same stores as at the block's entry.
+    fn snapshot_cleanup_results(&mut self, body: &Block) {
+        for (k, stmt) in body.stmts.iter().enumerate() {
+            let input = match stmt {
+                Stmt::Let(_, Some(e)) | Stmt::Assign(_, e) | Stmt::Expr(e) => e,
+                _ => continue,
+            };
+            let ExprKind::Block(block) = &input.kind else { continue };
+            let Some(tail) = block.tail.as_deref() else { continue };
+            if block.stmts.is_empty()
+                || !block.stmts.iter().all(|s| matches!(s, Stmt::Defer(_)))
+                || self.projected_copy(tail).is_none()
+                || self.operand_places.iter().any(|(node, _)| std::ptr::eq(*node, tail))
+            {
+                continue;
+            }
+            let depth = self.operand_places.len();
+            self.snapshot_inputs(&body.stmts[..k], tail);
+            // Keep only the selection, not snapshots of the base aggregate.
+            let selected = self.operand_places.get(depth).is_some_and(|(node, _)| std::ptr::eq(*node, tail));
+            self.operand_places.truncate(depth + usize::from(selected));
+        }
+    }
+
     pub(in crate::borrow::live::blocks) fn scan_statement_exits(
         &mut self,
         body: &Block,
         live: &mut LiveSet,
     ) -> Option<()> {
+        self.snapshot_cleanup_results(body);
         let (stmts, terminal) = self.statement_end(body);
         let exiting_input_tail = matches!(&terminal,
             StatementEnd::Result { operand: Some(operand), .. } if is_exiting_aggregate(operand) || is_exiting_call(operand)
@@ -884,7 +912,7 @@ impl Analyzer<'_> {
             Op::Cleanup(block, successor) => self.scan_cleanup_block(block, successor, live),
             Op::Bind(pat) => kill_pattern_bindings(pat, live),
             Op::Initialize(id) => {
-                live.remove(&LiveUse::Local(id));
+                LiveUse::kill(live, id);
             }
             Op::Assign(place, span, uses) => {
                 live.extend(uses);
@@ -918,7 +946,7 @@ impl ResultPart<'_> {
             Self::ReferencedView { owner, value, .. } => {
                 Some(LiveUse::CleanupResult { slot, owner: *owner, creation: value.loc.span })
             }
-            Self::BoxAddress(owner, creation) => {
+            Self::BoxAddress(owner, creation) | Self::Held(owner, _, creation) => {
                 Some(LiveUse::CleanupResult { slot, owner: *owner, creation: *creation })
             }
             Self::Stable(id, _) | Self::RefAddress(id) => Some(LiveUse::Local(*id)),

@@ -4,8 +4,57 @@ use super::*;
 use crate::diag::{BorrowConflict, BorrowOperation};
 
 impl Analyzer<'_> {
+    // If control flow obscures the last store, keep all possible backing
+    // paths, just as the origin pass keeps all possible owners.
+    pub(in crate::borrow) fn record_ref_store(&mut self, id: LocalId, value: &Expr) {
+        if !self.mutable_descriptor(id) {
+            return;
+        }
+        let mut places = Vec::new();
+        self.collect_initializer_places(value, &mut places);
+        self.merge_backing(id, &places);
+    }
+
+    pub(super) fn merge_backing(&mut self, id: LocalId, places: &[Place]) {
+        for place in places {
+            if !self.binding_places[id].contains(place) {
+                self.binding_places[id].push(place.clone());
+                self.changed = true;
+            }
+        }
+    }
+
     pub(in crate::borrow) fn record_binding_capture(&mut self, id: LocalId, value: &Expr) {
-        if !self.report || self.f.locals[id].kind != LocalKind::Const {
+        self.record_ref_store(id, value);
+        if !self.report {
+            return;
+        }
+        if let ExprKind::Closure { captures, .. } = &value.kind {
+            for &(root, exclusive) in captures {
+                if exclusive {
+                    self.exclusive_captures.insert((id, root));
+                }
+            }
+        } else {
+            let source = match &value.kind {
+                ExprKind::Local(source) => Some(*source),
+                ExprKind::Move(place) | ExprKind::Take(place) => match place.root {
+                    Root::Local(source) => Some(source),
+                    Root::Static(_) => None,
+                },
+                _ => None,
+            };
+            if let Some(source) = source {
+                let roots: Vec<_> = self
+                    .exclusive_captures
+                    .iter()
+                    .filter(|(binding, _)| *binding == source)
+                    .copied()
+                    .collect();
+                self.exclusive_captures.extend(roots.into_iter().map(|(_, root)| (id, root)));
+            }
+        }
+        if self.f.locals[id].kind != LocalKind::Const {
             return;
         }
         self.binding_captures[id] = self.initializer_capture(value);
@@ -18,9 +67,77 @@ impl Analyzer<'_> {
         };
     }
 
+    // If only indirect storage can supply the reference, protect each
+    // possible container, not a guessed element or unrelated sibling.
+    fn argument_storage(&self, ty: Ty, result: Ty, place: Place, places: &mut Vec<Place>) {
+        let mut held = Vec::new();
+        let record = match ty {
+            Ty::Struct(s) if matches!(result, Ty::Ref(_)) => &self.p.structs[s as usize],
+            _ => return places.push(place),
+        };
+        if record.seq || has_storage(self.p, ty, false, &mut held) || returns_ref_to(self.p, result, &held) {
+            return places.push(place);
+        }
+        for (index, field) in record.fields.iter().enumerate() {
+            if can_lend(self.p, field.ty, result) {
+                let mut child = place.clone();
+                child.path.push(Proj::Field(index as u32));
+                places.push(child);
+            }
+        }
+    }
+
+    fn argument_places(&self, value: &Expr, places: &mut Vec<Place>) {
+        for arg in self.result_args(value) {
+            if let CallArg::Mut(p, _) | CallArg::MutView(_, p, _) = arg {
+                // An extracted descriptor can still borrow the former contents.
+                if let Root::Local(id) = p.root {
+                    self.collect_descriptor_places(id, places);
+                }
+                if let Some(place) = self.owned_alias_place(p) {
+                    places.push(place);
+                }
+                continue;
+            }
+            if let CallArg::Take(v) = arg {
+                self.collect_initializer_places(v, places);
+                continue;
+            }
+            let CallArg::Borrow(v) = arg else { continue };
+            // A str or slice forwards its backing. A ref parameter may
+            // project a different place, so its address is not a descriptor.
+            if self.scoped(v.ty) && !matches!(v.ty, Ty::Ref(_) | Ty::Fn(_)) {
+                self.collect_initializer_places(v, places);
+            }
+            // Intrinsics supply their backing through direct_value_borrow.
+            if matches!(value.kind, ExprKind::Intrinsic(..)) || !can_lend(self.p, v.ty, value.ty) {
+                continue;
+            }
+            // A materialized dereference can lend its referent even when
+            // the reference was never stored in a local.
+            let Some(p) = place_of(v) else {
+                self.collect_referenced_backing(v, places);
+                continue;
+            };
+            if let Some(place) = self.owned_alias_place(&p) {
+                self.argument_storage(v.ty, value.ty, place, places);
+            } else if let Some(id) = self.storage_root(&p, true).filter(|&id| self.shared_slot(id)) {
+                self.collect_descriptor_places(id, places);
+            }
+        }
+    }
+
     // Each recorded place is a possible backing store. An unresolved arm
     // contributes no exact place, but does not erase the other arms' loans.
-    fn collect_initializer_places(&self, value: &Expr, places: &mut Vec<Place>) {
+    pub(in crate::borrow) fn collect_initializer_places(&self, value: &Expr, places: &mut Vec<Place>) {
+        if !self.scoped(value.ty) {
+            return;
+        }
+        if let Some((_, snapshot)) = self.operand_places.iter().find(|(node, _)| std::ptr::eq(*node, value)) {
+            places.extend_from_slice(snapshot);
+            return;
+        }
+        self.argument_places(value, places);
         let shared_descriptor = matches!(value.ty, Ty::Ref(id)
             if matches!(self.p.refs[id as usize], (Ty::Str | Ty::Slice(_), false)));
         if shared_descriptor {
@@ -31,11 +148,15 @@ impl Analyzer<'_> {
                 }
                 return;
             }
-        } else if !matches!(value.ty, Ty::Str | Ty::Slice(_))
-            && !matches!(value.ty, Ty::Ref(id)
-                if !self.scoped(self.p.refs[id as usize].0))
-        {
-            return;
+        }
+        // A pending slice retains both inline storage and every element loan.
+        if let ExprKind::Slice { base, .. } = &value.kind {
+            if matches!(base.ty, Ty::Array(_)) && self.scoped(base.ty) {
+                if let Some(place) = place_of(base).and_then(|p| self.owned_alias_place(&p)) {
+                    places.push(place);
+                }
+                self.collect_initializer_places(base, places);
+            }
         }
         if let Some((owner, place, ..)) = self.direct_value_borrow(value) {
             if self.owned_storage_root(&place) == Some(owner) && !places.contains(&place) {
@@ -43,7 +164,27 @@ impl Analyzer<'_> {
             }
             return;
         }
+        self.result_places(value, places);
+    }
+
+    // Walk only the operands that can contribute to the value, just
+    // as in value(). A projection may forward a temporary's loans.
+    fn result_places(&self, value: &Expr, places: &mut Vec<Place>) {
         match &value.kind {
+            ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
+                for (_, part) in fields {
+                    self.collect_initializer_places(part, places);
+                }
+            }
+            ExprKind::Tuple(parts) | ExprKind::Array(parts) => {
+                for part in parts {
+                    self.collect_initializer_places(part, places);
+                }
+            }
+            ExprKind::Repeat(x, n) if *n != 0 => self.collect_initializer_places(x, places),
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Temp(x) => {
+                self.collect_initializer_places(x, places);
+            }
             ExprKind::Block(block) => {
                 if let Some(tail) = &block.tail {
                     self.collect_initializer_places(tail, places);
@@ -61,11 +202,32 @@ impl Analyzer<'_> {
             ExprKind::Deref(reference) if matches!(reference.ty, Ty::Ref(_)) => {
                 self.collect_initializer_places(reference, places);
             }
+            ExprKind::Closure { captures, .. } => {
+                for &(id, _) in captures {
+                    self.collect_descriptor_places(id, places);
+                    let root = Place::local(id);
+                    if self.owned_storage_root(&root) == Some(id) && !places.contains(&root) {
+                        places.push(root);
+                    }
+                    if let Some(p) = &self.alias_places[id] {
+                        places.push(p.clone());
+                    }
+                }
+            }
+            ExprKind::CallValue(c, _) => self.collect_initializer_places(c, places),
             ExprKind::Local(id) => self.collect_descriptor_places(*id, places),
+            ExprKind::Move(p) | ExprKind::Take(p) => {
+                if let Root::Local(id) = p.root {
+                    self.collect_descriptor_places(id, places);
+                }
+            }
             ExprKind::If(_, then, Some(otherwise)) => {
                 for tail in [then.tail.as_deref(), otherwise.tail.as_deref()].into_iter().flatten() {
                     self.collect_initializer_places(tail, places);
                 }
+            }
+            ExprKind::Loop(id, b) => {
+                b.for_each_break_value(*id, &mut |v| self.collect_initializer_places(v, places))
             }
             ExprKind::Match { arms, .. } => {
                 for arm in arms {
@@ -77,15 +239,25 @@ impl Analyzer<'_> {
     }
 
     fn collect_referenced_backing(&self, base: &Expr, places: &mut Vec<Place>) {
+        // Flow materializes an unnamed dereference without changing its backing.
+        if let ExprKind::Temp(inner) = &base.kind {
+            return self.collect_referenced_backing(inner, places);
+        }
         if let Some(place) = place_of(base).and_then(|place| self.direct_ref_target(&place)) {
             if !places.contains(&place) {
                 places.push(place);
             }
+        } else if let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
+            self.collect_referenced_backing(inner, places);
+        } else if let ExprKind::Deref(reference) = &base.kind {
+            // A call result may have several backing places and no direct target.
+            self.collect_initializer_places(reference, places);
         }
     }
 
-    fn collect_descriptor_places(&self, id: LocalId, places: &mut Vec<Place>) {
-        if self.f.locals[id].kind != LocalKind::Const || self.alias[id] {
+    pub(super) fn collect_descriptor_places(&self, id: LocalId, places: &mut Vec<Place>) {
+        let id = self.alias_storage[id].or_else(|| self.iter_text.get(&id).copied()).unwrap_or(id);
+        if (self.f.locals[id].kind != LocalKind::Const && !self.mutable_descriptor(id)) || self.alias[id] {
             return;
         }
         for place in &self.binding_places[id] {
@@ -183,13 +355,16 @@ impl Analyzer<'_> {
             let overlaps = match use_ {
                 // A resolved destination uses its own mutable reference loan.
                 LiveUse::Local(id) if destination_alias == Some(id) => false,
-                LiveUse::Local(id) => {
+                LiveUse::Local(id) | LiveUse::Field(id, _) => {
                     // The write is authorized by the destination and its parents, not its children.
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
-                    match self.alias_places[id].as_ref() {
-                        Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
-                        _ => self.binding_places[id].iter().any(|place| place.overlaps(&target)),
-                    }
+                    !chain.any(|parent| parent == id)
+                        && (self.alias_places[id].as_ref().is_some_and(|p| p.overlaps(&target))
+                            || self
+                                .reaching_ref(use_)
+                                .map_or(&self.binding_places[id], |r| &r.places)
+                                .iter()
+                                .any(|place| place.overlaps(&target)))
                 }
                 LiveUse::Argument { slot, owner: captured, .. }
                 | LiveUse::CleanupResult { slot, owner: captured, .. }
@@ -230,7 +405,7 @@ impl Analyzer<'_> {
             capture.filter(|(captured, _)| *captured == owner_id).map(|(_, span)| span)
         };
         let local = match use_ {
-            LiveUse::Local(id) => Some(&self.f.locals[id]),
+            LiveUse::Local(id) | LiveUse::Field(id, _) => Some(&self.f.locals[id]),
             _ => None,
         };
         let msg = match operation {
@@ -257,7 +432,7 @@ impl Analyzer<'_> {
                 | LiveUse::StringSlice { creation, .. }
                 | LiveUse::IndexedSlice { creation, .. }
                 | LiveUse::ArraySubview { creation, .. } => Some(creation),
-                LiveUse::Local(id) => capture_span(self.binding_captures[id]),
+                LiveUse::Local(id) | LiveUse::Field(id, _) => capture_span(self.binding_captures[id]),
                 LiveUse::SplitText { capture, .. } => capture_span(capture),
                 LiveUse::Iterator(_) => {
                     iterator.and_then(|target| target.captures.into_iter().find_map(capture_span))
@@ -272,7 +447,7 @@ impl Analyzer<'_> {
                 | LiveUse::ArraySubview { later_use, .. } => later_use,
                 LiveUse::SplitText { later_use, .. } => later_use,
                 LiveUse::Iterator(_) => iterator.map(|target| target.span),
-                LiveUse::Local(id) => {
+                LiveUse::Local(id) | LiveUse::Field(id, _) => {
                     self.pending_view_uses.iter().rev().find_map(|&(view, span)| (view == id).then_some(span))
                 }
                 LiveUse::CleanupResult { .. } => None,
@@ -344,26 +519,22 @@ impl Analyzer<'_> {
         if matches!(self.f.locals[root].kind, LocalKind::Ref(_)) || self.owned_storage_root(p).is_none() {
             return;
         }
-        let exclusive = live.iter().find_map(|&use_| match use_ {
-            LiveUse::Local(id)
-                if id != root
-                    && self.f.locals[id].kind == LocalKind::Ref(true)
-                    && self.alias_places[id].as_ref().is_some_and(|place| place.overlaps(p)) =>
+        for &u in live {
+            let LiveUse::Local(id) = u else { continue };
+            let name = &self.f.locals[id].name;
+            let (view, help) = if self.exclusive_captures.contains(&(id, root)) {
+                (format!("closure `{name}`"), "finish using the closure before borrowing its capture")
+            } else if id != root
+                && self.f.locals[id].kind == LocalKind::Ref(true)
+                && self.alias_places[id].as_ref().is_some_and(|place| place.overlaps(p))
             {
-                Some(id)
-            }
-            _ => None,
-        });
-        let Some(id) = exclusive else { return };
-        let Some(owner) = self.owned_storage_root(p) else { return };
-        let view = format!("`{}`", self.f.locals[id].name);
-        self.report_live_conflict(
-            (owner, LiveUse::Local(id), view),
-            BorrowOperation::Read,
-            "E0602",
-            span,
-            "use the `mut ref` binding for the last time before using its place",
-        );
+                (format!("`{name}`"), "use the `mut ref` binding for the last time before using its place")
+            } else {
+                continue;
+            };
+            self.report_live_conflict((root, u, view), BorrowOperation::Read, "E0602", span, help);
+            return;
+        }
     }
 
     pub(super) fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {
@@ -382,16 +553,39 @@ impl Analyzer<'_> {
         let Some(args) = call_args(e) else { return };
         for arg in args {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
-            if let Some(conflict) = self.live_borrow_of(p, live) {
-                self.report_live_conflict(
-                    conflict,
-                    BorrowOperation::MutableArgument,
-                    "E0601",
-                    loc.span,
-                    "use the view for the last time before the mutable call",
-                );
+            self.check_live_exclusive(p, loc.span, live);
+            if self.reported {
                 return;
             }
+        }
+    }
+
+    // Creation borrows the captures. It does not execute the body.
+    pub(super) fn scan_captures(&mut self, captures: &[(LocalId, bool)], span: Span, live: &mut LiveSet) {
+        for &(id, _) in captures {
+            if self.scoped(self.f.locals[id].ty) || self.tracks_alias(id) {
+                live.insert(LiveUse::Local(id));
+            }
+        }
+        for &(id, exclusive) in captures {
+            let p = Place::local(id);
+            if exclusive {
+                self.check_live_exclusive(&p, span, live);
+            } else {
+                self.check_live_read(&p, span, live);
+            }
+        }
+    }
+
+    fn check_live_exclusive(&mut self, p: &Place, span: Span, live: &LiveSet) {
+        if let Some(conflict) = self.live_borrow_of(p, live) {
+            self.report_live_conflict(
+                conflict,
+                BorrowOperation::MutableArgument,
+                "E0601",
+                span,
+                "use the view for the last time before the exclusive borrow",
+            );
         }
     }
 }

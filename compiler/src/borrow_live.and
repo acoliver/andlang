@@ -13,9 +13,9 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Expr, Block, Stmt}
+import self.ir.{Place, Expr, Block, Stmt, local_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy}
+import self.borrow_types.{LiveUse, live_add, live_remove, kill_local, live_extend, live_copy}
 import self.borrow_shape.{Shape, LoopHead, scalar, copy_iter_src}
 import self.borrow_ir.{copy_proj}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupPath}
@@ -87,7 +87,7 @@ impl Globals {
         match s {
             .Expr(e) => self.scan_live_result(src, e, mut live),
             .Let(id, init) => {
-                const _ = live_remove(mut live, LiveUse.Local(id))
+                kill_local(mut live, id)
                 if init is Some(e) {
                     self.scan_live_result(src, e, mut live)
                 }
@@ -135,10 +135,8 @@ impl Globals {
 
     pub fn scan_live_store(mut self, src: Sources, p: Place, span: Span, mut live: List[LiveUse]) {
         self.check_live_store(src, p, span, live[..])
-        // A replacement ends the old value's live range. A write to
-        // just one element cannot retire all loans of the container.
-        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_kind(id) is .Var {
-            const _ = live_remove(mut live, LiveUse.Local(id))
+        if self.descriptor_slot(src, p) is Some(slot) && (slot.part is Some(_) || self.mutable_descriptor(src, slot.id)) {
+            const _ = self.take_slot(mut live, slot)
         }
         // A store through a borrow still needs the referent.
         self.add_local(mut live, self.reborrow_local(src, p))
@@ -157,26 +155,41 @@ impl Globals {
         }
     }
 
-    pub fn scan_live_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
-        // Creating a closure does not execute its body or break the
-        // surrounding control flow. Captured views are read at creation.
-        ref closure = self.body.exprs.get(e)
-        if closure.kind is .Closure(_, _, caps, _, _) {
-            for c in caps {
-                if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
-                    live_add(mut live, LiveUse.Local(c.0))
-                }
+    // A skipped operand never creates its pattern bindings.
+    fn kill_skipped_bindings(self, e: Id[Expr], mut live: List[LiveUse]) {
+        match self.live_shape(e) {
+            .Is(_, binds) => kill_binds(binds[..], mut live),
+            .Logic(a, b) => {
+                self.kill_skipped_bindings(a, mut live)
+                self.kill_skipped_bindings(b, mut live)
+            },
+            _ => {},
+        }
+    }
+
+    // Creation borrows the captures. It does not execute the body.
+    fn scan_captures(mut self, src: Sources, caps: [(u32, bool)], span: Span, mut live: List[LiveUse]) {
+        for c in caps {
+            if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
+                live_add(mut live, LiveUse.Local(c.0))
             }
-            return
         }
-        // A temporary keeps the result alive, not the argument loans used
-        // to produce it. Scan the call at its own evaluation point.
-        if self.wrapped_owned_call(src, e) is Some(call) {
-            return self.scan_live_result(src, call, mut live)
+        for c in caps {
+            if c.1 {
+                self.check_live_exclusive(src, local_place(c.0), span, live[..])
+            } else {
+                self.check_live_read(src, local_place(c.0), span, live[..])
+            }
         }
+    }
+
+    pub fn scan_live_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
         self.check_live_place_read(src, e, live[..])
         const ty = self.ety(e)
         match self.live_shape(e) {
+            .Closure(caps) => self.scan_captures(src, caps[..], self.espan(e), mut live),
+            // Materializing a temporary preserves its initializer's operand order.
+            .Temp(inner) => self.scan_live_result(src, inner, mut live),
             .Return(v) => self.scan_live_jump(src, Jump.Return, v, mut live),
             .Exit(code) => {
                 live.clear()
@@ -195,6 +208,7 @@ impl Globals {
                 var right = live_copy(live[..])
                 self.scan_live_result(src, r, mut right)
                 if !self.bw.reported {
+                    self.kill_skipped_bindings(r, mut live)
                     live_extend(mut live, right[..])
                     self.scan_live_result(src, l, mut live)
                 }
@@ -211,15 +225,15 @@ impl Globals {
         }
     }
 
-    /// Calls with results that hold no borrow, loops and jumps; the rest
+    /// Argument loans last until the call, regardless of its result. The rest
     /// of `scan_live_result`.
     fn scan_live_control(mut self, src: Sources, e: Id[Expr], take shape: Shape, mut live: List[LiveUse]) {
         const span = self.espan(e)
         match shape {
-            .Call(_, args) if self.non_borrowing_call_result(src, e) && self.all_ordered(src, args[..]) => {
+            .Call(_, args) if self.ety(e) != Ty.Never && self.all_ordered(src, args[..]) => {
                 self.scan_ordered_call(src, e, args[..], mut live)
             },
-            .CallValue(c, args) if self.non_borrowing_call_result(src, e) && self.all_ordered(src, args[..]) => {
+            .CallValue(c, args) if self.ety(e) != Ty.Never && self.all_ordered(src, args[..]) => {
                 self.scan_ordered_call(src, e, args[..], mut live)
                 // The callee is evaluated before the arguments.
                 if !self.bw.reported {
@@ -303,15 +317,20 @@ impl Globals {
     }
 
     /// An expression scanned as a whole: the views it reads stay live,
-    /// after its own reads are checked; anything that may jump or branch
-    /// ends every borrow (stage0's `scan_linear_result`).
+    /// after its own reads are checked. Only an actual jump replaces the
+    /// continuation (stage0's `scan_linear_result`).
     pub fn scan_linear_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
         var reads = List[LiveUse].new()
         if self.collect_view_reads(src, e, mut reads) {
             self.check_live_expr(src, e, live[..])
             live_extend(mut live, reads[..])
         } else {
-            live.clear()
+            const kids = self.expr_kids(e)
+            var i = kids.len()
+            while i > 0 {
+                i -= 1
+                self.scan_live_result(src, kids[i], mut live)
+            }
         }
     }
 }
@@ -319,6 +338,6 @@ impl Globals {
 /// Pattern bindings do not exist while the tested value is evaluated.
 pub fn kill_binds(binds: [u32], mut live: List[LiveUse]) {
     for id in binds {
-        const _ = live_remove(mut live, LiveUse.Local(id))
+        kill_local(mut live, id)
     }
 }

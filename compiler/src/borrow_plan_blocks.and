@@ -5,7 +5,7 @@
 // blocks.
 
 import self.types.{Ty}
-import self.ir.{Expr, Block, Stmt}
+import self.ir.{Expr, Block, Stmt, Place}
 import self.globals.{Globals, Sources}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, SequencePrefix, MixedPlan, MixedArm, MixedBranch, JumpArm, JumpSequence, JumpConditional, StatementEnd, StatementExit, ExitKind, ConditionalStatement, ConditionalExit, CleanupPath, with_scope, copy_scopes}
 
@@ -102,8 +102,36 @@ impl Globals {
         Some(JumpResult.Conditional(exit, cond, List.new(), Box.new(take then_arm), Box.new(take else_arm)))
     }
 
+    // A defer registers work but does not run it before the tail is read.
+    // Snapshot that read before scan_statements takes the enclosing statements.
+    fn snapshot_cleanup_results(mut self, src: Sources, body: Id[Block]) {
+        var snapshots = List[(Id[Expr], List[Place])].new()
+        ref block = self.body.blocks.get(body)
+        for (k, stmt) in block.stmts.enumerate() {
+            const input = match stmt {
+                .Let(_, Some(e)) | .Assign(_, e) | .Expr(e) => e,
+                _ => continue,
+            }
+            if self.nested_block(input) is Some(b) && self.block_tail(b) is Some(t) {
+                self.snapshot_cleanup_field(src, block.stmts[..k], b, t, mut snapshots)
+            }
+        }
+        for snapshot in take snapshots { self.bw.operand_places.push(take snapshot) }
+    }
+
+    fn snapshot_cleanup_field(self, src: Sources, before: [Stmt], b: Id[Block], tail: Id[Expr], mut out: List[(Id[Expr], List[Place])]) {
+        if self.projected_copy(src, tail) is Some(_) {
+            for snapshot in self.bw.operand_places { if snapshot.0 == tail { return } }
+            ref block = self.body.blocks.get(b)
+            if block.stmts.is_empty() { return }
+            for st in block.stmts { if !(st is .Defer(_)) { return } }
+            self.snapshot_inputs(src, before, tail, mut out)
+        }
+    }
+
     /// How a block's statements end (stage0's `statement_end`).
     pub fn statement_end(mut self, src: Sources, body: Id[Block]) -> (Scope, StatementEnd) {
+        self.snapshot_cleanup_results(src, body)
         const tail = self.block_tail(body)
         if self.block_end(body) is Some(be) {
             const (prefix, end) = be

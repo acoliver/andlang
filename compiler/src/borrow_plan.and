@@ -144,6 +144,7 @@ pub enum Part {
     Plain(Id[Expr]),
     Invoke(Id[Expr]),
     BoxAddress(u32, Span),
+    Held(u32, Place, Span),
     RefAddress(u32),
     Cleanup(Scope),
     /// A block's statements and the tail that runs after them.

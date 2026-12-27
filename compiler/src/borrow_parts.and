@@ -45,6 +45,19 @@ impl Globals {
         if self.view_part(src, v, mut parts) {
             return true
         }
+        ref result = self.body.exprs.get(v)
+        if self.is_call(v) || self.projected_copy(src, v) is Some(_) || (result.kind is .Local(id) && self.mutable_descriptor(src, id)) {
+            // Evaluate once. Only the backing places survive cleanup and target indices.
+            var places = List[Place].new()
+            self.collect_initializer_places(src, v, mut places)
+            parts.push(Part.Plain(v))
+            for p in take places {
+                if self.owned_storage_root(src, p) is Some(owner) {
+                    parts.push(Part.Held(owner, take p, self.espan(v)))
+                }
+            }
+            return true
+        }
         self.collect_member_parts(src, v, mut parts, active, scopes)
     }
 

@@ -6,7 +6,7 @@
 import self.ast.{Span}
 import self.ir.{Place, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse}
+import self.borrow_types.{LiveUse, live_cmp}
 import self.borrow_ir.{place_indices}
 import self.diag.{BorrowNote, borrow_extra}
 
@@ -32,7 +32,7 @@ impl Globals {
     pub fn live_borrow_of(self, src: Sources, p: Place, live: [LiveUse]) -> Conflict? {
         if self.whole_owner(src, p) is Some(owner) {
             for u in live {
-                if self.borrower_name(u, owner) is Some(name) {
+                if self.borrower_name(src, u, owner) is Some(name) {
                     return Some(Conflict { owner, use_: u, view: name })
                 }
             }
@@ -52,7 +52,7 @@ impl Globals {
                 Some(o) => o,
                 None => continue,
             }
-            if overlaps && self.borrower_name(u, owner) is Some(name) {
+            if overlaps && self.borrower_name(src, u, owner) is Some(name) {
                 return Some(Conflict { owner, use_: u, view: name })
             }
         }
@@ -65,7 +65,7 @@ impl Globals {
         match u {
             // A resolved destination uses its own mutable reference loan.
             .Local(id) if dest == Some(id) => Some(false),
-            .Local(id) => {
+            .Local(id) | .Field(id, _) => {
                 // The write is authorized by the destination and its
                 // parents, not its children.
                 var chain = dest
@@ -76,11 +76,12 @@ impl Globals {
                     }
                     chain = self.bw.alias_parents[c as usize]
                 }
-                if !in_chain && self.bw.alias_places[id as usize] is Some(ap) {
-                    return Some(self.place_overlaps(ap, target))
+                if in_chain { return Some(false) }
+                if self.bw.alias_places[id as usize] is Some(ap) && self.place_overlaps(ap, target) {
+                    return Some(true)
                 }
                 for view in self.bw.reaching {
-                    if view.local == id {
+                    if live_cmp(view.demand, u) == 0 {
                         return Some(self.any_overlaps(view.places[..], target))
                     }
                 }
@@ -134,7 +135,7 @@ impl Globals {
         var creation: Span? = None
         var later_use: Span? = None
         match c.use_ {
-            .Local(id) => {
+            .Local(id) | .Field(id, _) => {
                 binding = Some(id)
                 creation = capture_of(self.bw.binding_captures[id as usize], c.owner)
                 for u in self.bw.pending_view_uses {
@@ -290,9 +291,14 @@ impl Globals {
                 .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
                 _ => continue,
             }
-            if self.live_borrow_of(src, p, live) is Some(c) {
-                return self.report_live_conflict(c, "E0601", span, "mut")
-            }
+            self.check_live_exclusive(src, p, span, live)
+            if self.bw.reported { return }
+        }
+    }
+
+    pub fn check_live_exclusive(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {
+        if self.live_borrow_of(src, p, live) is Some(c) {
+            self.report_live_conflict(c, "E0601", span, "mut")
         }
     }
 }

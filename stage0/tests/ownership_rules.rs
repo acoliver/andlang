@@ -150,16 +150,17 @@ fn batch_four_rules() {
 }
 
 /// An `is` test on the right of `&&` or `||` may bind from an element of
-/// a shared parameter, whose grant protects it on both paths; a part of
-/// a parameter passed `mut` is still refused there. An `is` test of a
-/// copy part of the view a call returns reads a copy, and the view ends.
+/// a shared parameter, whose grant protects it on both paths. [own.excl]
+/// rejects a write that overlaps a live loan; IllegalUnbuilt remains a
+/// separate graph refusal, not a source rejection. An `is` test of a copy
+/// part of the view a call returns reads a copy, and the view ends.
 /// `check` is the self-hosted checker.
 #[test]
 fn batch_five_rules() {
     for (name, source, expected) in [
         ("b5_i_list", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", Legal),
         ("b5_i_mut", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, mut vs: List[V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", Legal),
-        ("b5_i_mut_write", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(mut vs: List[V], k: usize) -> usize { if wipe(mut vs) && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", IllegalUnbuilt),
+        ("b5_i_mut_write", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(mut vs: List[V], k: usize) -> usize { if wipe(mut vs) && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", LegalPending),
         ("b5_i_nested", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vss: List[List[V]], k: usize) -> usize { if c && vss[k][0] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", Legal),
         ("b5_i_or", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: [V], k: usize) -> usize { if c || vs[k] is .N(_) { 1 } else { 0 } }\nfn main() {}\n", Legal),
         ("b5_i_shared", "enum V { Str(String), N(i64) }\nfn see(s: String) -> usize { s.len() }\nfn wipe(mut vs: List[V]) -> bool { vs.clear(); true }\nfn f(c: bool, vs: [V], k: usize) -> usize { if c && vs[k] is .Str(s) { see(s) } else { 0 } }\nfn main() {}\n", Legal),
@@ -250,7 +251,7 @@ fn batch_seven_rules() {
         ("b7_t_nested", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: str, b: str) -> usize { const (x, y) = ((a, b), a); see(y) }\nfn main() {}\n", LegalPending),
         ("b7_t_order", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (n, x) = (wipe(mut s), s.as_str()); see(x) + n }\nfn main() {}\n", Legal),
         ("b7_t_owned_view", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, take a: String) -> usize { const (x, y) = (a, s.as_str()); const n = see(y); wipe(mut s); eat(take x) + n }\nfn main() {}\n", Legal),
-        ("b7_t_shadow", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, t: str) -> usize { const (x, y) = (t, s.as_str()); const n = see(y); wipe(mut s); see(x) + n }\nfn main() {}\n", IllegalUnbuilt),
+        ("b7_t_shadow", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, t: str) -> usize { const (x, y) = (t, s.as_str()); const n = see(y); wipe(mut s); see(x) + n }\nfn main() {}\n", LegalPending),
         ("b7_t_two_mixed", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String, t: str) -> usize { const (x, y) = (t, s.as_str()); see(x) + see(y) }\nfn main() {}\n", LegalPending),
         ("b7_t_two_params", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(a: str, b: str) -> usize { const (x, y) = (a, b); see(x) + see(y) }\nfn main() {}\n", Legal),
         ("b7_t_view_ok", "fn see(s: str) -> usize { s.len() }\nfn eat(take s: String) -> usize { s.len() }\nfn wipe(mut s: String) -> usize { s.clear(); 0 }\nfn f(mut s: String) -> usize { const (x, n) = (s.as_str(), 1); const m = see(x); wipe(mut s); m + n }\nfn main() {}\n", Legal),
@@ -624,13 +625,13 @@ fn batch_eighteen_rules() {
         ("b18_t_loop_elem_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(ts: List[T], c: bool) -> usize { var n = 0; for t in ts { if c && t.kind is .A(s) { n += s.len() } }; n }\nfn main() {}\n", Legal),
         ("b18_t_mut_self_other_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nimpl T { fn f(mut self, ok: bool) -> usize { var k = 0; if ok && self.kind is .A(s) { k = s.len() }; self.n = k; k } }\nfn main() {}\n", Legal),
         ("b18_r_scoped_call_right", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(xs: List[String], c: bool) -> usize { if c && xs.last() is Some(s) { return s.len() }; 0 }\nfn main() {}\n", Legal),
-        ("b18_r_loop_write_before", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var x = take k0; var n = 0; var i = 0; while i < 3 { x = K.B; if c && x is .A(s) { n += s.len() }; i += 1 }; n }\nfn main() {}\n", IllegalUnbuilt),
-        ("b18_r_left_writes_scrutinee", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn bump(mut t: K) -> bool { t = K.B; true }\nfn f(take k0: K) -> usize { var t = take k0; if bump(mut t) && t is .A(s) { return s.len() }; 0 }\nfn main() {}\n", IllegalUnbuilt),
+        ("b18_r_loop_write_before", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var x = take k0; var n = 0; var i = 0; while i < 3 { x = K.B; if c && x is .A(s) { n += s.len() }; i += 1 }; n }\nfn main() {}\n", LegalPending),
+        ("b18_r_left_writes_scrutinee", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn bump(mut t: K) -> bool { t = K.B; true }\nfn f(take k0: K) -> usize { var t = take k0; if bump(mut t) && t is .A(s) { return s.len() }; 0 }\nfn main() {}\n", LegalPending),
         ("b18_t_later_write", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take k0: K, c: bool) -> usize { var t = take k0; var n = 0; if c && t is .A(s) { n = s.len() }; t = K.B; n }\nfn main() {}\n", Legal),
         ("b18_t_push_aliased_list", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(take ys: List[T], i: usize, ok: bool) -> usize { var ts = take ys; var n = 0; ref t = ts[i]; if ok && t.kind is .A(s) { n = s.len() }; ts.push(T { kind: K.B, n: 0 }); n }\nfn main() {}\n", Legal),
         ("b18_t_mut_self_same_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nimpl T { fn f(mut self, ok: bool) -> usize { var k = 0; if ok && self.kind is .A(s) { k = s.len() }; self.kind = K.B; k } }\nfn main() {}\n", Legal),
-        ("b18_r_pattern_root", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool) -> usize {\n    var o: T? = Some(T { kind: K.A(\"x\".to_string()), n: 0 })\n    var n = 0\n    var k = 0\n    while k < 2 {\n        match o {\n            Some(t) => { if c && t.kind is .A(s) { n += s.len() } },\n            None => {},\n        }\n        o = None\n        k += 1\n    }\n    n\n}\nfn main() {}\n", IllegalUnbuilt),
-        ("b18_r_index_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool, i: usize, j: usize, mut ts: List[T]) -> usize {\n    var n = 0\n    var k = 0\n    while k < 2 {\n        ts[j].n = 1\n        if c && ts[i].kind is .A(s) { n += s.len() }\n        k += 1\n    }\n    n\n}\nfn main() {}\n", IllegalUnbuilt),
+        ("b18_r_pattern_root", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool) -> usize {\n    var o: T? = Some(T { kind: K.A(\"x\".to_string()), n: 0 })\n    var n = 0\n    var k = 0\n    while k < 2 {\n        match o {\n            Some(t) => { if c && t.kind is .A(s) { n += s.len() } },\n            None => {},\n        }\n        o = None\n        k += 1\n    }\n    n\n}\nfn main() {}\n", LegalPending),
+        ("b18_r_index_field", "enum K { A(String), B }\nstruct T { kind: K, n: usize }\nfn f(c: bool, i: usize, j: usize, mut ts: List[T]) -> usize {\n    var n = 0\n    var k = 0\n    while k < 2 {\n        ts[j].n = 1\n        if c && ts[i].kind is .A(s) { n += s.len() }\n        k += 1\n    }\n    n\n}\nfn main() {}\n", LegalPending),
     ] {
         pin(name, source, expected);
     }

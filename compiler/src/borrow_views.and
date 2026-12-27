@@ -24,9 +24,10 @@ impl Globals {
             var o = List[Origin].new()
             for j in 0..args.len() {
                 if j != k {
-                    const _ = o_union(mut o, self.bw_arg(src, args[j])[..])
+                    const _ = o_union(mut o, self.bw_arg(src, args[j], Ty.Str)[..])
                 }
             }
+            self.widen_mut_target(p)
             self.bw_check_static_field(p, o[..], span)
         }
     }
@@ -63,17 +64,12 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
-    pub fn mutable_descriptor(self, id: u32) -> bool {
+    pub fn mutable_descriptor(self, src: Sources, id: u32) -> bool {
         const t = self.bw_local_ty(id)
-        self.bw_local_kind(id) is .Var && (t is .Str || t is .Slice(_) || t is .Ref(_))
+        self.bw_local_kind(id) is .Var && self.bw_scoped(src, t)
     }
 
     pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
-        for entry in self.bw.reaching {
-            if entry.local == view {
-                return o_has(entry.origins[..], o_local(owner)) || o_has(entry.origins[..], o_param(owner))
-            }
-        }
         const o = self.bw.origins[view as usize][..]
         o_has(o, o_local(owner)) || o_has(o, o_param(owner))
     }
@@ -106,6 +102,11 @@ impl Globals {
 
     pub fn owned_storage_root(self, src: Sources, p: Place) -> u32? {
         const root = self.storage_root(src, p, true)?
+        // Scoped aggregates own their fields but may forward unrelated views.
+        const ty = self.bw_local_ty(root)
+        if !self.bw.alias[root as usize] && (ty is .Struct(_) || ty is .Tuple(_) || ty is .Enum(_) || ty is .Array(_)) {
+            return Some(root)
+        }
         self.whole_owner(src, local_place(root))
     }
 

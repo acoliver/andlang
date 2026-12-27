@@ -4,17 +4,22 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, LocalKind, IterSrc, Pat, CallArg, copy_place}
+import self.ir_types.{variant_field}
+import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, Stmt, LocalKind, IterSrc, Pat, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{Origin, o_static, o_param, o_union}
+import self.borrow_types.{LiveUse, Origin, o_static, o_param, o_union}
 import self.borrow_ir.{iter_src_exprs}
 
 impl Globals {
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     pub fn bw_expr(mut self, src: Sources, e: Id[Expr], depth: u32) {
+        self.bw_expr_at(src, e, depth, List[Stmt].new()[..])
+    }
+
+    pub fn bw_expr_at(mut self, src: Sources, e: Id[Expr], depth: u32, before: [Stmt]) {
         var k = self.take_kind(e)
-        const descend = self.bw_expr_kind(src, e, k, depth)
+        const descend = self.bw_expr_kind(src, e, k, depth, before)
         self.put_kind(e, take k)
         if descend {
             for c in self.expr_kids(e) {
@@ -33,16 +38,14 @@ impl Globals {
 
     /// The rules on an expression by its kind `k` (held aside); true if
     /// its children are still to be walked.
-    pub fn bw_expr_kind(mut self, src: Sources, e: Id[Expr], k: ExprKind, depth: u32) -> bool {
+    pub fn bw_expr_kind(mut self, src: Sources, e: Id[Expr], k: ExprKind, depth: u32, before: [Stmt]) -> bool {
         match k {
             .Return(Some(v)) => {
                 self.bw_return(src, v, depth)
                 return false
             },
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
-                self.check_bound_view_args(src, args[..])
-                self.check_static_mut_args(src, args[..])
-                if k is .CallValue(c, _) { self.check_capture_args(src, c, args[..]) }
+                self.bw_call_effects(src, k, args[..], self.body.exprs.get(e).span)
             },
             .Closure(params, body, _, first, _) => {
                 self.bw_closure(src, self.body.exprs.get(e).ty, params[..], body, first as usize, depth)
@@ -57,7 +60,7 @@ impl Globals {
             // The matched value first, as in `bw_match`.
             .Is(x, pat, moves) => {
                 self.bw_expr(src, x, depth)
-                self.bw_bind_pat(src, x, pat, moves, depth)
+                self.bw_bind_pat(src, x, pat, moves, depth, before)
                 return false
             },
             .Match(scrutinee, arms, moves) => {
@@ -106,7 +109,7 @@ impl Globals {
     fn bw_match(mut self, src: Sources, scrutinee: Id[Expr], arms: [Arm], moves: bool, depth: u32) {
         self.bw_expr(src, scrutinee, depth)
         for a in arms {
-            self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
+            self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1, List[Stmt].new()[..])
             if a.guard is Some(g) {
                 self.bw_expr(src, g, depth)
             }
@@ -173,6 +176,9 @@ impl Globals {
         self.bw_expr(src, body, depth + 1)
         if self.bw.report {
             self.bw_check_closure_return(src, body, first, ret)
+            // A closure has its own exits and no caller continuation.
+            var live = List[LiveUse].new()
+            self.scan_live_result(src, body, mut live)
         }
         const _ = self.bw.closures.pop()
     }
@@ -191,8 +197,17 @@ impl Globals {
         }
         var o = List[Origin].new()
         match it {
-            .Elems(p, _, _) => {
+            .Elems(p, exclusive, _) => {
                 self.bw.alias[elem as usize] = true
+                if p.root is .Local(id) {
+                    if exclusive {
+                        // An element store reaches the collection without replacing it.
+                        const root = self.bw.alias_storage[id as usize].unwrap_or(id)
+                        self.bw.alias_storage[elem as usize] = Some(root)
+                    } else if p.path.is_empty() && self.bw_local_ty(elem) == Ty.Str && self.bw_local_ty(id) is .Array(_) && !self.bw.alias[id as usize] {
+                        self.bw.iter_text[elem as usize] = Some(id)
+                    }
+                }
                 const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
                 const _ = o_union(mut o, self.bw_read_place(src, p)[..])
             },
@@ -203,8 +218,47 @@ impl Globals {
         self.bw_block(src, body, depth + 1)
     }
 
+    fn bw_call_effects(mut self, src: Sources, k: ExprKind, args: [CallArg], span: Span) {
+        self.check_bound_view_args(src, args)
+        self.check_static_mut_args(src, args)
+        self.call_stores(src, k, args, span)
+        if k is .CallValue(c, _) { self.check_capture_args(src, c, args) }
+    }
+
+    // Library collections retain transferred elements (including map keys),
+    // not borrowed inputs such as indices, lookup keys or comparators.
+    fn call_stores(mut self, src: Sources, k: ExprKind, args: [CallArg], span: Span) {
+        if args.len() < 2 { return }
+        const replace = k is .Intrinsic(name, _) && (name == "MemReplace" || name == "SliceFill")
+        const library = match k {
+            .Call(t, _) | .GenericCall(t, _, _) => self.is_std(self.fns[t as usize].decl.file),
+            _ => false,
+        }
+        match args[0] {
+            .Mut(p, _) | .MutView(_, p, _) => {
+                const ty = self.place_ty(p)
+                if k is .Intrinsic(op, _) && op == "MemSwap" && self.bw_scoped(src, ty) {
+                    match args[1] {
+                        .Mut(q, _) | .MutView(_, q, _) => self.swap_descriptors(src, p, q, span),
+                        _ => {},
+                    }
+                    return
+                }
+                if !replace && (!library || !(ty is .Struct(_)) || !self.bw_scoped(src, ty)) { return }
+                for arg in args[1..] {
+                    match arg {
+                        .Take(v) => self.store_descriptor(src, p, v, span),
+                        .Borrow(v) if replace => self.store_descriptor(src, p, v, span),
+                        _ => {},
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
-    pub fn bw_assign_local(mut self, id: u32, o: [Origin], span: Span) {
+    pub fn bw_assign_local(mut self, id: u32, target: Place, o: [Origin], span: Span) {
         if self.bw_local_kind(id) is .Param(.Mut) {
             for x in o {
                 if x != o_static() {
@@ -218,13 +272,13 @@ impl Globals {
         self.bw_stored(o, id, span)
         // Through a `mut ref` the named place holds it, not the binding.
         if !self.bw.alias[id as usize] {
-            self.bw_add(id, o)
+            self.add_at(id, o, self.store_field(id, target))
         }
     }
 
     /// Pattern bindings take the origins of the matched value; bindings
     /// that borrow parts of a place stand for that place.
-    pub fn bw_bind_pat(mut self, src: Sources, x: Id[Expr], pat: Pat, moves: bool, depth: u32) {
+    pub fn bw_bind_pat(mut self, src: Sources, x: Id[Expr], pat: Pat, moves: bool, depth: u32, before: [Stmt]) {
         var binds = List[(u32, List[u32], bool)].new()
         var path = List[u32].new()
         self.pat_binds_ref(pat, mut path, false, mut binds)
@@ -256,9 +310,39 @@ impl Globals {
                 }
             }
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
-                self.bw_add(id, o[..])
+                const part = self.pattern_source(x, b.1[..])
+                if part == x {
+                    self.bw_add(id, o[..])
+                } else {
+                    const origins = self.component_origins(src, before, x, part)
+                    self.bw_add(id, origins[..])
+                }
+                // The payload can borrow other storage in addition to its slot.
+                // Keep these places separate from the unique reborrow target.
+                if self.bw.report && self.bw_scoped(src, self.bw_local_ty(id)) {
+                    var places = List[Place].new()
+                    self.collect_initializer_places(src, part, mut places)
+                    for loan in take places { self.bw.binding_places[id as usize].push(take loan) }
+                }
             }
         }
+    }
+
+    // Descend only through known constructors. Stop at an opaque value.
+    fn pattern_source(self, x: Id[Expr], path: [u32]) -> Id[Expr] {
+        var part = x
+        for field in path {
+            ref e = self.body.exprs.get(part)
+            var next: Id[Expr]? = None
+            match e.kind {
+                .Tuple(parts) => if (field as usize) < parts.len() { next = Some(parts[field as usize]) },
+                .Struct(_, fields) => for f in fields { if f.0 == field { next = Some(f.1) } },
+                .Variant(_, v, fields) => for f in fields { if variant_field(v, f.0) == field { next = Some(f.1) } },
+                _ => {},
+            }
+            if next is Some(n) { part = n } else { break }
+        }
+        part
     }
 
     /// The names `pat` binds directly to a `ref(static) str` field of a

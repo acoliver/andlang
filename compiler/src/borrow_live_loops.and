@@ -14,6 +14,9 @@ import self.borrow_ir.{arg_exprs}
 
 impl Globals {
     pub fn scan_live_intrinsic(mut self, src: Sources, e: Id[Expr], name: str, args: [CallArg], mut live: List[LiveUse]) {
+        if self.as_str_base(e) is Some(base) {
+            return self.scan_live_result(src, base, mut live)
+        }
         const in_place = name == "SliceSwap" || name == "SliceFill" || name == "SliceReverse"
         if in_place && self.all_ordered(src, args) {
             return self.scan_ordered_call(src, e, args, mut live)
@@ -49,7 +52,9 @@ impl Globals {
         // Distinct slots keep repeated borrows of one owner independent.
         const start = self.bw.capture_slots
         self.bw.capture_slots += args.len()
+        var held = List[List[LiveUse]].new()
         for i in 0..args.len() {
+            var loans = List[LiveUse].new()
             if refs[i] is Some(r) {
                 self.cap_insert(start + i, copy_place(r.1))
                 live_add(mut live, LiveUse.Argument(start + i, r.0, self.espan(arg_value(args[i])), later_use))
@@ -58,11 +63,15 @@ impl Globals {
                     self.cap_insert(start + i, copy_place(d.place))
                 }
                 live_add(mut live, LiveUse.Argument(start + i, d.owner, self.espan(d.source.unwrap_or(d.value)), later_use))
+            } else if args[i] is .Borrow(_) || args[i] is .Take(_) {
+                self.hold_result(src, arg_value(args[i]), None, later_use, mut loans, mut live)
             }
+            held.push(take loans)
         }
         var i = args.len()
         while i > 0 {
             i -= 1
+            for u in held[i] { const _ = live_remove(mut live, u) }
             self.scan_ordered_arg(src, start + i, args[i], refs[i], later_use, mut live)
         }
         self.cap_split_off(start)

@@ -472,8 +472,9 @@ CompCert backend nor the command below is a release requirement.
 - **Compatibility:** programs stage0 rejected with E0401 are accepted. A
   block statement ending in a value that needs dropping now drops it
   before the block's `defer`s rather than after them (a `defer` body
-  already dropped its value first). Stage0 keeps the v0.09 rule;
-  `tests/compile_fail/loop/body_not_unit.and` is marked `until: v0.1`.
+  already dropped its value first). Stage0 discards the final value of
+  a loop body, an `if` without `else`, or a function with an omitted
+  return type or an explicit `-> ()`, including functions with contracts.
 
 ## D025. Rust interop: selectable providers and API-driven generation (#17)
 

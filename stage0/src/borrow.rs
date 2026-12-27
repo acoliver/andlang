@@ -47,6 +47,9 @@ pub fn check(p: &Program) -> Diagnostics {
             p,
             f,
             origins: vec![Origins::new(); f.locals.len()],
+            field_only: BTreeMap::new(),
+            returned_fields: BTreeMap::new(),
+            iter_text: BTreeMap::new(),
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
             alias_places: vec![None; f.locals.len()],
@@ -60,6 +63,10 @@ pub fn check(p: &Program) -> Diagnostics {
             reported: false,
             closures: Vec::new(),
             live_loops: Vec::new(),
+            reaching: Vec::new(),
+            member_counts: vec![0; f.locals.len()],
+            operand_places: Vec::new(),
+            exclusive_captures: BTreeSet::new(),
             enclosing_defers: Vec::new(),
             loop_input_defer_base: 0,
             prepared_split: Vec::new(),
@@ -97,6 +104,9 @@ struct Analyzer<'a> {
     p: &'a Program,
     f: &'a Function,
     origins: Vec<Origins>,
+    returned_fields: BTreeMap<LocalId, (LocalId, u32)>,
+    field_only: BTreeMap<(LocalId, Origin), u32>,
+    iter_text: BTreeMap<LocalId, LocalId>,
     /// Locals that stand for a borrowed place (`ref` bindings, loop
     /// variables over elements, borrowing pattern bindings): borrowing them
     /// borrows what they name.
@@ -121,6 +131,12 @@ struct Analyzer<'a> {
     /// declared in each and its result type.
     closures: Vec<(usize, Ty)>,
     live_loops: Vec<live::LoopTargets>,
+    reaching: Vec<live::ReachingRef>,
+    /// Only ordinary let slots have independently replaceable members.
+    member_counts: Vec<u32>,
+    // Identity only, never dereferenced. Entries live only during the statement scan.
+    operand_places: Vec<(*const Expr, Vec<Place>)>,
+    exclusive_captures: BTreeSet<(LocalId, LocalId)>,
     enclosing_defers: Vec<std::rc::Rc<Block>>,
     loop_input_defer_base: usize,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
@@ -140,11 +156,7 @@ impl Analyzer<'_> {
     }
 
     fn add(&mut self, id: LocalId, o: &Origins) {
-        let before = self.origins[id].len();
-        self.origins[id].extend(o.iter().copied());
-        if self.origins[id].len() != before {
-            self.changed = true;
-        }
+        self.add_at(id, o, None);
     }
 
     fn error(&mut self, code: &'static str, span: Span, msg: String, help: &str) {
@@ -191,19 +203,23 @@ impl Analyzer<'_> {
     }
 
     /// What borrowing the value of `e` borrows from.
-    fn borrow_of(&self, e: &Expr) -> Origins {
-        if self.scoped(e.ty) {
+    fn borrow_of(&self, e: &Expr, result: Ty) -> Origins {
+        // A scoped aggregate can lend its own storage as well as the
+        // descriptors it contains. place_origins includes both.
+        if self.scoped(e.ty)
+            && !(matches!(e.ty, Ty::Struct(_) | Ty::Tuple(_) | Ty::Enum(_) | Ty::Array(_))
+                && can_lend(self.p, e.ty, result))
+        {
             return self.value(e);
         }
-        // Nothing can be borrowed out of a number or a plain record.
-        if !can_lend(self.p, e.ty) {
+        if !can_lend(self.p, e.ty, result) {
             return Origins::new();
         }
         if let Some(p) = place_of(e) {
             return self.place_origins(&p);
         }
         match &e.kind {
-            ExprKind::Temp(x) => self.borrow_of(x),
+            ExprKind::Temp(x) => self.borrow_of(x, result),
             _ => [Origin::Temp].into_iter().collect(),
         }
     }
@@ -226,12 +242,15 @@ impl Analyzer<'_> {
                 if captures.is_empty() {
                     o.insert(Origin::Static);
                 }
-                o.extend(captures.iter().map(|&(c, _)| Origin::Local(c)));
+                for &(capture, _) in captures {
+                    o.insert(Origin::Local(capture));
+                    o.extend(&self.origins[capture]);
+                }
             }
-            ExprKind::CallValue(c, args) => {
+            ExprKind::CallValue(c, _) => {
                 o.extend(self.value(c));
-                for a in args {
-                    o.extend(self.arg(a));
+                for a in self.result_args(e) {
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Move(p) | ExprKind::Take(p) => return self.read_place(p),
@@ -244,20 +263,10 @@ impl Analyzer<'_> {
                     return self.value(x);
                 }
             }
-            ExprKind::Slice { base, .. } => return self.borrow_of(base),
-            ExprKind::Intrinsic(_, args) => {
-                for a in args {
-                    o.extend(self.arg(a));
-                }
-            }
-            ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
-                let callee = &self.p.fns[*target];
-                let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
-                for (k, a) in args.iter().enumerate() {
-                    if (has_self || callee.borrows_first) && k > 0 {
-                        break;
-                    }
-                    o.extend(self.arg(a));
+            ExprKind::Slice { base, .. } => return self.borrow_of(base, e.ty),
+            ExprKind::Intrinsic(_, _) | ExprKind::Call(..) | ExprKind::GenericCall(..) => {
+                for a in self.result_args(e) {
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Struct(_, fs) | ExprKind::Variant(_, _, fs) => {
@@ -290,9 +299,27 @@ impl Analyzer<'_> {
         o
     }
 
-    fn arg(&self, a: &CallArg) -> Origins {
+    // Origins and exact places must agree on which arguments the result
+    // can borrow, even when several arguments project from the same owner.
+    fn result_args<'b>(&self, e: &'b Expr) -> &'b [CallArg] {
+        match &e.kind {
+            ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
+                let callee = &self.p.fns[*target];
+                let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
+                if has_self || callee.borrows_first {
+                    &args[..1]
+                } else {
+                    args
+                }
+            }
+            ExprKind::Intrinsic(_, args) | ExprKind::CallValue(_, args) => args,
+            _ => &[],
+        }
+    }
+
+    fn arg(&self, a: &CallArg, result: Ty) -> Origins {
         match a {
-            CallArg::Borrow(v) => self.borrow_of(v),
+            CallArg::Borrow(v) => self.borrow_of(v, result),
             CallArg::Take(v) => self.value(v),
             CallArg::Mut(p, _) => self.place_origins(p),
             CallArg::MutView(_, p, _) => self.place_origins(p),
@@ -317,7 +344,7 @@ impl Analyzer<'_> {
                     t = self.p.proj_ty(t, pr);
                 }
                 if self.scoped(self.f.locals[id].ty) {
-                    o.extend(self.origins[id].iter().copied());
+                    o.extend(self.read_origins(id, p));
                 } else {
                     // A scoped part of a non-scoped value: only through a
                     // reference or element of a borrowed container.
@@ -342,21 +369,23 @@ impl Analyzer<'_> {
     // ------------------------------------------------------------- walk
 
     fn block(&mut self, b: &Block, depth: u32) {
-        for s in &b.stmts {
-            self.stmt(s, depth);
+        for (i, s) in b.stmts.iter().enumerate() {
+            self.stmt(s, depth, &b.stmts[..i]);
         }
         if let Some(t) = &b.tail {
             self.expr(t, depth);
         }
     }
 
-    fn stmt(&mut self, s: &Stmt, depth: u32) {
+    fn stmt(&mut self, s: &Stmt, depth: u32, before: &[Stmt]) {
         match s {
             Stmt::Let(id, init) => {
                 self.depth[*id] = depth;
+                self.record_members(*id);
                 if let Some(e) = init {
                     self.expr(e, depth);
                     if self.scoped(e.ty) {
+                        self.record_returned_field(*id, e);
                         self.record_binding_capture(*id, e);
                         let o = self.value(e);
                         self.stored(&o, *id, e.loc.span);
@@ -391,14 +420,11 @@ impl Analyzer<'_> {
             Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
                 self.expr(e, depth);
                 p.for_each_index(&mut |i| self.expr(i, depth));
-                if !self.scoped(e.ty) {
-                    return;
-                }
-                let o = self.value(e);
-                self.check_static_field(p, &o, e.loc.span);
-                if let Root::Local(id) = p.root {
-                    self.assign_local(id, &o, e.loc.span);
-                }
+                self.store_descriptor(p, e, e.loc.span);
+            }
+            Stmt::Expr(Expr { kind: ExprKind::Is(x, pat, moves), .. }) => {
+                self.expr(x, depth);
+                self.bind_pat(x, pat, *moves, depth, before);
             }
             Stmt::Expr(e) => self.expr(e, depth),
             Stmt::Defer(b) => self.block(b, depth + 1),
@@ -614,9 +640,10 @@ impl Analyzer<'_> {
             let mut o = Origins::new();
             for (j, b) in args.iter().enumerate() {
                 if j != k {
-                    o.extend(self.arg(b));
+                    o.extend(self.arg(b, Ty::Str));
                 }
             }
+            self.widen_mut_target(p);
             self.check_static_field(p, &o, loc.span);
         }
     }
@@ -654,6 +681,13 @@ impl Analyzer<'_> {
 
     fn owned_storage_root(&self, place: &Place) -> Option<LocalId> {
         let root = self.storage_root(place, true)?;
+        // A scoped aggregate owns its fields, but its descriptor origins
+        // need a place overlap check even when the whole record changes.
+        if !self.alias[root]
+            && matches!(self.f.locals[root].ty, Ty::Struct(_) | Ty::Tuple(_) | Ty::Enum(_) | Ty::Array(_))
+        {
+            return Some(root);
+        }
         self.whole_owner(&Place::local(root))
     }
 
@@ -676,9 +710,8 @@ impl Analyzer<'_> {
         self.owned_storage_root(place)
     }
 
-    // Fields and fixed-array elements stay inside the root storage.
-    // A box owns the storage behind its dereference; other pointers and
-    // views can reach unrelated storage.
+    // Lists own their elements, just as boxes own the storage behind
+    // their dereference. Other pointers and views may reach unrelated storage.
     fn storage_root(&self, p: &Place, follow_owner: bool) -> Option<LocalId> {
         let Root::Local(id) = p.root else { return None };
         let mut ty = self.f.locals[id].ty;
@@ -686,6 +719,7 @@ impl Analyzer<'_> {
             match projection {
                 Proj::Field(_) => {}
                 Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
+                Proj::Index(..) if matches!(ty, Ty::Struct(s) if self.p.structs[s as usize].seq) => {}
                 Proj::Deref if follow_owner && matches!(ty, Ty::Boxed(_)) => {}
                 // The root reference has tracked origins; a reference
                 // reached through a field may have different origins.
@@ -744,9 +778,10 @@ impl Analyzer<'_> {
             | ExprKind::Intrinsic(_, args) => {
                 self.check_bound_view_args(args);
                 self.check_static_mut_args(args);
+                self.call_stores(e, args);
             }
             ExprKind::Closure { params, body, locals, .. } => {
-                return self.closure_borrows(e.ty, params, body, locals.0, depth)
+                return self.closure_borrows(e.ty, params, body, locals.0, depth);
             }
             ExprKind::Struct(sid, fs) => {
                 for (i, x) in fs {
@@ -763,12 +798,12 @@ impl Analyzer<'_> {
             // origins only grow, so one read too early would stay wrong.
             ExprKind::Is(x, pat, moves) => {
                 self.expr(x, depth);
-                return self.bind_pat(x, pat, *moves, depth);
+                return self.bind_pat(x, pat, *moves, depth, &[]);
             }
             ExprKind::Match { scrutinee, arms, moves } => {
                 self.expr(scrutinee, depth);
                 for a in arms {
-                    self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
+                    self.bind_pat(scrutinee, &a.pat, *moves, depth + 1, &[]);
                     if let Some(g) = &a.guard {
                         self.expr(g, depth);
                     }
@@ -777,7 +812,7 @@ impl Analyzer<'_> {
                 return;
             }
             ExprKind::ForEach { var, index, src, body, .. } => {
-                return self.for_each_borrows(*var, *index, src, body, depth)
+                return self.for_each_borrows(*var, *index, src, body, depth);
             }
             ExprKind::If(c, t, el) => {
                 self.expr(c, depth);
@@ -834,6 +869,8 @@ impl Analyzer<'_> {
         self.expr(body, depth + 1);
         if self.report {
             self.check_closure_return(body, first_local, ret);
+            // A closure has its own exits and no caller continuation.
+            self.check_live_closure(body);
         }
         self.closures.pop();
     }
@@ -854,8 +891,8 @@ impl Analyzer<'_> {
         }
         src.for_each_expr(&mut |x| self.expr(x, depth));
         let o = match src {
-            IterSrc::Elems(p, ..) => {
-                self.alias[var] = true;
+            IterSrc::Elems(p, exclusive, _) => {
+                self.bind_element(var, p, *exclusive);
                 let mut o = self.place_origins(p);
                 o.extend(self.read_place(p));
                 o
@@ -868,7 +905,7 @@ impl Analyzer<'_> {
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
-    fn assign_local(&mut self, id: LocalId, o: &Origins, span: Span) {
+    fn assign_local(&mut self, id: LocalId, target: &Place, o: &Origins, span: Span) {
         if self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut) {
             if o.iter().any(|x| !matches!(x, Origin::Static)) {
                 let name = self.f.locals[id].name.clone();
@@ -884,32 +921,53 @@ impl Analyzer<'_> {
         self.stored(o, id, span);
         // Through a `mut ref` the named place holds it, not the binding.
         if !self.alias[id] {
-            self.add(id, o);
+            self.add_at(id, o, self.store_field(id, target));
         }
     }
 }
 
-/// Whether a borrow of a value of `t` can produce a scoped value (a view
-/// of a string, array or boxed value inside it).
-fn can_lend(p: &Program, t: Ty) -> bool {
-    fn go(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
-        if seen.contains(&t) {
-            return false;
+/// Even a number or plain record can lend its own address to a returned
+/// shared reference. An unrelated index argument cannot lend a record.
+fn can_lend(p: &Program, t: Ty, result: Ty) -> bool {
+    let mut held = Vec::new();
+    has_storage(p, t, true, &mut held) || returns_ref_to(p, result, &held)
+}
+
+fn returns_ref_to(p: &Program, result: Ty, held: &[Ty]) -> bool {
+    match result {
+        Ty::Ref(id) => {
+            let (target, exclusive) = p.refs[id as usize];
+            !exclusive && (held.contains(&target) || held.iter().any(|t| matches!(t, Ty::Param(_))))
         }
-        seen.push(t);
-        match t {
-            // Storage behind a raw pointer (a `List`'s buffer) can be lent
-            // as well as storage inside the value.
-            Ty::String | Ty::Array(_) | Ty::Boxed(_) | Ty::Ptr(_) => true,
-            Ty::Struct(s) => p.structs[s as usize].fields.iter().any(|f| go(p, f.ty, seen)),
-            Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| go(p, e, seen)),
-            Ty::Enum(e) => {
-                p.enums[e as usize].variants.iter().any(|v| v.fields.iter().any(|f| go(p, f.ty, seen)))
-            }
-            _ => false,
-        }
+        Ty::Tuple(i) => p.tuples[i as usize].iter().any(|&t| returns_ref_to(p, t, held)),
+        Ty::Array(i) => returns_ref_to(p, p.arrays[i as usize].0, held),
+        Ty::Struct(i) => p.structs[i as usize].fields.iter().any(|f| returns_ref_to(p, f.ty, held)),
+        Ty::Enum(i) => p.enums[i as usize]
+            .variants
+            .iter()
+            .any(|v| v.fields.iter().any(|f| returns_ref_to(p, f.ty, held))),
+        _ => false,
     }
-    go(p, t, &mut Vec::new())
+}
+
+fn has_storage(p: &Program, t: Ty, indirect: bool, seen: &mut Vec<Ty>) -> bool {
+    if seen.contains(&t) {
+        return false;
+    }
+    seen.push(t);
+    match t {
+        // Storage behind a raw pointer (a `List`'s buffer) can be lent
+        // as well as storage inside the value.
+        Ty::String | Ty::Array(_) | Ty::Boxed(_) => true,
+        Ty::Ptr(_) => indirect,
+        Ty::Struct(s) => p.structs[s as usize].fields.iter().any(|f| has_storage(p, f.ty, indirect, seen)),
+        Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| has_storage(p, e, indirect, seen)),
+        Ty::Enum(e) => p.enums[e as usize]
+            .variants
+            .iter()
+            .any(|v| v.fields.iter().any(|f| has_storage(p, f.ty, indirect, seen))),
+        _ => false,
+    }
 }
 
 /// Whether `t` is or contains an exclusive borrow.

@@ -6,7 +6,7 @@
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, Origin, o_local, o_param, o_has, live_add}
+import self.borrow_types.{LiveUse, Origin, o_local, o_param, o_has, live_add, live_cmp}
 import self.borrow_shape.{scalar, copy_iter_src}
 import self.borrow_capture.{DirectView}
 import self.borrow_views.{root_eq, or_else}
@@ -51,7 +51,9 @@ impl Globals {
     }
 
     fn owned_call_input(self, src: Sources, v: Id[Expr]) -> bool {
-        (self.is_call(v) && self.non_borrowing_call_result(src, v)) || self.wrapped_owned_call(src, v) is Some(_)
+        ref x = self.body.exprs.get(v)
+        // Materialization owns the result regardless of how it was built.
+        ((x.kind is .Temp(_) || self.is_call(v)) && self.non_borrowing_call_result(src, v)) || self.wrapped_owned_call(src, v) is Some(_)
     }
 
     pub fn all_ordered(self, src: Sources, args: [CallArg]) -> bool {
@@ -63,9 +65,27 @@ impl Globals {
         true
     }
 
+    pub fn computed_view(self, src: Sources, v: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(v)
+        if !self.bw_scoped(src, x.ty) { return false }
+        match x.kind {
+            .Closure(..) | .Call(..) | .GenericCall(..) | .CallValue(..) | .Intrinsic(..) | .Block(_) | .If(..) | .Match(..)
+                | .Struct(..) | .Variant(..) | .Tuple(_) | .Array(_) | .Repeat(..) | .Field(..) | .Index(..)
+                | .Loop(..) | .Slice(..) | .Local(_) | .Move(_) | .Take(_) | .Temp(_) | .Deref(_) => true,
+            _ => false,
+        }
+    }
+
+    fn copy_call_input(self, src: Sources, v: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(v)
+        const aggregate = x.ty is .Struct(_) || x.ty is .Enum(_) || x.ty is .Tuple(_)
+        (aggregate && self.ir_is_copy(src, x.ty) && !self.bw_scoped(src, x.ty)) || x.kind is .Closure(..) || x.kind is .FnRef(_)
+    }
+
     pub fn ordered_arg(self, src: Sources, a: CallArg) -> bool {
         match a {
-            .Borrow(v) | .Take(v) => scalar(self.ety(v)) || self.owned_call_input(src, v) || self.retained_view_arg(src, a) is Some(_) || self.direct_argument_borrow(src, a) is Some(_),
+            .Take(_) => true,
+            .Borrow(v) => scalar(self.ety(v)) || self.computed_view(src, v) || self.copy_call_input(src, v) || self.owned_call_input(src, v) || self.retained_view_arg(src, a) is Some(_) || self.direct_argument_borrow(src, a) is Some(_),
             .Mut(p, _) => self.ordered_stable_place(src, p) || self.mutable_arg_use(src, a) is Some(_),
             .MutView(view, p, _) => self.slice_base(view) is Some(_) && self.ordered_stable_place(src, p) && self.place_ty(p) is .Array(_),
         }
@@ -106,6 +126,10 @@ impl Globals {
                     .Local(id) if p.path.is_empty() => id,
                     _ => return None,
                 }
+                // next(mut it) reads the descriptor on every loop back edge.
+                if self.mutable_descriptor(src, id) {
+                    return Some(id)
+                }
                 const t = self.bw_local_ty(id)
                 if t is .Slice(_) { self.stable_view_local(id, t) } else { None }
             },
@@ -135,7 +159,7 @@ impl Globals {
     }
 
     pub fn ordered_member(self, src: Sources, v: Id[Expr], formatting: bool) -> bool {
-        if self.ordered_value(src, v) || self.direct_member_view(src, v, formatting) is Some(_) {
+        if self.ordered_value(src, v) || self.computed_view(src, v) || self.direct_member_view(src, v, formatting) is Some(_) {
             return true
         }
         if formatting || self.bw_scoped(src, self.ety(v)) {
@@ -186,11 +210,19 @@ impl Globals {
         if !self.linear_kind(e) {
             return false
         }
+        if self.alias_read(src, e) is Some((alias, backing)) {
+            live_add(mut reads, LiveUse.Local(alias))
+            self.add_slot_uses(backing, None, mut reads)
+            return true
+        }
+        if self.projected_copy(src, e) is Some(field) {
+            self.add_slot_uses(field, None, mut reads)
+            return true
+        }
         self.add_local(mut reads, self.stable_view_base(src, e))
         if self.read_local(src, e) is Some(id) {
             const k = self.bw_local_kind(id)
-            const list = k is .Var && self.list_elem(self.ety(e)) is Some(_)
-            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.mutable_descriptor(id) {
+            if self.tracks_alias(id) || (k is .Const && self.bw_scoped(src, self.ety(e))) || self.mutable_descriptor(src, id) {
                 live_add(mut reads, LiveUse.Local(id))
             }
         }
@@ -236,16 +268,34 @@ impl Globals {
         }
     }
 
+    fn use_borrows_owner(self, src: Sources, u: LiveUse, id: u32, owner: u32) -> bool {
+        if or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) is Some(root) {
+            // Explicit reborrows have a separate descriptor demand. A pattern
+            // binding carries both the selected slot and its payload loans.
+            return root == owner || (self.bw_local_kind(id) is .Const && self.borrows_owner(id, owner))
+        }
+        for entry in self.bw.reaching {
+            if live_cmp(entry.demand, u) == 0 {
+                return o_has(entry.origins[..], o_local(owner)) || o_has(entry.origins[..], o_param(owner))
+            }
+        }
+        if u is .Field(_, leaf) {
+            for item in self.bw.field_only {
+                if item.0 == id && (item.1 == o_local(owner) || item.1 == o_param(owner)) {
+                    const (start, end) = self.field_leaves(src, self.bw_local_ty(id), item.2)
+                    if leaf < start || leaf >= end { return false }
+                }
+            }
+        }
+        self.borrows_owner(self.bw.alias_borrow_source[id as usize].unwrap_or(id), owner)
+    }
+
     /// How a diagnostic names the live borrow `u` of `owner`, if it
     /// borrows `owner`.
-    pub fn borrower_name(self, u: LiveUse, owner: u32) -> String? {
+    pub fn borrower_name(self, src: Sources, u: LiveUse, owner: u32) -> String? {
         match u {
-            .Local(id) => {
-                const ok = match or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) {
-                    Some(root) => root == owner,
-                    None => self.borrows_owner(self.bw.alias_borrow_source[id as usize].unwrap_or(id), owner),
-                }
-                if ok { Some("`{self.body.locals[id as usize].name}`") } else { None }
+            .Local(id) | .Field(id, _) => {
+                if self.use_borrows_owner(src, u, id, owner) { Some("`{self.body.locals[id as usize].name}`") } else { None }
             },
             .Argument(_, c, _, _) => named(c == owner, "an earlier argument"),
             .CleanupResult(_, c, _) => named(c == owner, "the outgoing result"),
