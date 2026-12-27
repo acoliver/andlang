@@ -170,8 +170,10 @@ fn moves(p: Program, op: Node) -> List[Place] {
         var all = List[(Use, Access)].new()
         expression(p, e, mut all)
         for x in all {
-            if x.0 is .Move && x.1 is .Owner(q) {
-                out.push(clone_place(q))
+            if x.0 is .Move {
+                if x.1 is .Owner(q) {
+                    out.push(clone_place(q))
+                }
             }
         }
     }
