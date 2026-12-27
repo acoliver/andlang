@@ -237,6 +237,7 @@ import self.oc_index
 import self.oc_closure
 import self.oc_defer
 import self.oc_var
+import self.oc_narrow
 import self.oc_cond
 import self.oc_guard
 import self.oc_unwritten

@@ -782,10 +782,11 @@ fn view_part_moves_are_refused() {
     }
 }
 
-/// `var` views (oc_var): the source's origins are flow-insensitive, so a
-/// `var` view keeps every place it may ever view from any assignment to
-/// its last use, as the MIR's shadow names do. Each program is decided as
-/// `check` decides it.
+/// `var` views (oc_var): the source's origins are flow-insensitive, so
+/// except on a straight line (`var_view_narrowing_pairs`) a `var` view
+/// keeps every place it may ever view from any assignment to its last use,
+/// as the MIR's shadow names do. Each program is decided as `check`
+/// decides it.
 #[test]
 fn var_view_pairs() {
     for (name, source) in [
@@ -806,22 +807,33 @@ fn var_view_pairs() {
     }
 }
 
-/// Where the source narrows a `var` view to its nearest assignment on a
-/// straight line in one block, the MIR keeps the union and rejects: these
-/// are accepted by `check`, rejected here, never the other way.
-/// `vs_join_good` may also be accepted here, but must be decided. Its
-/// illegal neighbor, `vs_join_bad`, is pinned in `var_view_pairs`.
+/// On a straight line in one block a `var` view is only of what its nearest
+/// assignment views (oc_narrow); where the line ends it may again be of any
+/// place assigned to it. In `vs_nr_widen_keeps_bad` that point is between
+/// the change and the use, and the view must still be live at the change.
+/// Each program is decided as `check` decides it.
 #[test]
-fn var_view_narrowing_is_stricter() {
+fn var_view_narrowing_pairs() {
     for (name, source) in [
         ("vs_join_good", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
         ("vs_loop_good", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n"),
         ("vs_two_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n"),
+        ("vs_nr_field_good", "struct P { a: String, b: String }\nfn main() {\n    var p = P { a: \"a\".to_string(), b: \"b\".to_string() }\n    var v = p.b.as_str()\n    println(v)\n    v = p.a.as_str()\n    p.b.clear()\n    println(v)\n}\n"),
+        ("vs_nr_field_bad", "struct P { a: String, b: String }\nfn main() {\n    var p = P { a: \"a\".to_string(), b: \"b\".to_string() }\n    var v = p.b.as_str()\n    println(v)\n    v = p.a.as_str()\n    p.a.clear()\n    println(v)\n}\n"),
+        ("vs_nr_move_then_if_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    eat(take s)\n    if c { println(v) }\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n        println(v)\n    }\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_after_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_if_between_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    if c { println(\"x\") }\n    s.clear()\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_change_in_if_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    if c { s.clear() }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_copy_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    const w = v\n    s.clear()\n    println(w)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_defer_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    defer { println(\"d\") }\n    s.clear()\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_widen_keeps_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var t = \"t\".to_string()\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = s.as_str()\n    s.clear()\n    if c { t.clear() }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_widen_keeps_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var t = \"t\".to_string()\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = s.as_str()\n    println(v)\n    if c { t.clear() }\n    println(v)\n    s.clear()\n}\nfn main() { f(true) }\n"),
     ] {
         let out = oc(name, source);
-        let accepted = verdict(&out) == "true";
-        assert!(!accepted || name == "vs_join_good", "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(check(name).status.success(), "{name}: check rejects it");
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
     }
 }
 

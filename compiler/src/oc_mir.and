@@ -123,6 +123,9 @@ pub enum Op {
     /// Name `n` views place `a`, shared: the place may not be written,
     /// moved or lent exclusively while the name lives.
     Watch(usize, Access),
+    /// `Watch`, where name `n` may be read later, else nothing: a `var`
+    /// view may again be of place `a` (oc_narrow). oc_live settles which.
+    Widen(usize, Access),
     /// Name `n` views what name `m` views.
     Alias(usize, usize),
     /// The view named `n` is used: what it views is read now.

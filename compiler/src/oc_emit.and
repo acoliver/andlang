@@ -100,7 +100,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
     Cx {
         i: 0, index, trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(), hoisted: false, unended: List.new(), rebuilt: false, unrun: 0, sites: no_sites(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), unions: List.new(), narrowed: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(), hoisted: false, unended: List.new(), rebuilt: false, unrun: 0, sites: no_sites(),
     }
 }
 
@@ -486,6 +486,7 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut 
     const next = code.len() + 1
     match op {
         .Label(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) => {},
+        .Widen(_, _) => return Err("oc: a view left to widen".to_string()),
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
             .Lent(h, m, a) => {
@@ -698,6 +699,10 @@ fn op_text(op: Op) -> String {
             "watch mut n{n} {t}".to_string()
         },
         .EndMut(n) => "end mut n{n}".to_string(),
+        .Widen(n, a) => {
+            const t = access_text(a)
+            "widen n{n} {t}".to_string()
+        },
         .Use(n) => "use n{n}".to_string(),
         .Stop => "stop".to_string(),
         .ReturnView(n, fs) => {

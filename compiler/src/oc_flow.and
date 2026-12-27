@@ -26,6 +26,7 @@ import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
 import self.oc_bind.{single_ref_bind, owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_named.{name_open}
+import self.oc_narrow.{before, after, close, quiet}
 import self.oc_defer.{ended, registered, run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
@@ -245,9 +246,11 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
 pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], start: usize, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     const mark = cx.defers.len()
+    const wide = cx.narrowed.len()
     const site = cx.sites.now
     for k in start..bl.stmts.len() {
         enter_stmt(b, mut cx, bl.stmts[k])
+        before(b, mut cx, bl.stmts[k])
         if bl.stmts[k] is .Defer(d) {
             if !cx.open.is_empty() {
                 return Err("oc: a defer registered under a held loan (not yet)".to_string())
@@ -262,6 +265,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
         } else {
             if cx.views.is_empty() && cx.defers.len() == mark {
                 if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((c, t, els)) {
+                    close(mut cx, wide)
                     if scoped_let_else(g, src, b, mut cx, c, t, els, blk, k + 1, clone_dest(dest))? {
                         leave(mut cx, site)
                         close_views(mut cx)
@@ -280,20 +284,25 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
             const r = stmt(g, src, b, mut cx, bl.stmts[k])
             const _ = cx.at.pop()
             r?
+            after(b, mut cx, bl.stmts[k])
         }
         end_views(b, mut cx, blk, k + 1)
     }
     leave(mut cx, site)
-    finish_block(g, src, b, mut cx, blk, mark, take dest)
+    finish_block(g, src, b, mut cx, blk, mark, wide, take dest)
 }
 
 /// A block view can end during the call. In that case its operands share
 /// the block's region and retire on the exit after the view closes.
-fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mark: usize, take dest: Dest) -> Result[(), String] {
+fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mark: usize, wide: usize, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     const site = cx.sites.now
     if bl.tail is Some(t) {
         const _ = enter(b, mut cx, t)
+    }
+    // The tail is not on a straight line, and defers run after it.
+    if !(cx.defers.len() == mark && bl.tail is Some(t) && quiet(b, t)) {
+        close(mut cx, wide)
     }
     var shared: (u32, usize)? = None
     if cx.defers.len() != mark {
@@ -306,6 +315,7 @@ fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], m
         const r = tail_to(g, src, b, mut cx, t, take dest)
         const _ = cx.at.pop()
         r?
+        close(mut cx, wide)
     } else {
         unit_to(mut cx, take dest)?
     }

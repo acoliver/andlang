@@ -2,13 +2,13 @@
 // flow-insensitive: a `var` view may borrow everything ever assigned to
 // it, the union over the function, and a name bound from one may borrow
 // all of that too (borrow.and); only on a straight line in one block does
-// it narrow to the nearest assignment. The MIR takes the union, which
-// is never looser: such a name is `dynamic`, and has a shadow name for
-// each place in its union, plus one for text (the slot `Cx.lit`, which
-// nothing changes). Every binding of it watches all of them, and every
-// use touches all of them, so from any assignment to its last use the
-// name keeps every place it may view, as the source does. Where the
-// source narrows, the MIR is stricter.
+// it narrow to the nearest assignment. In the MIR such a name is
+// `dynamic`, and has a shadow name for each place in its union, plus one
+// for text (the slot `Cx.lit`, which nothing changes). A binding of it
+// watches the places its value may view, and `Cx.lit` for each of the
+// others; every use touches all the shadows. Where the straight line from
+// a binding ends, the shadows watch the whole union again (oc_narrow), so
+// the name keeps every place the source says it may view.
 //
 // The union is computed before the body is built, so it holds for every
 // use, including uses the loops and branches reach before a later
@@ -189,12 +189,9 @@ fn viewed_place(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr], mut plac
 }
 
 fn add_place(mut out: List[Access], a: Access) {
-    for x in out {
-        if access_eqb(x, a) {
-            return
-        }
+    if !has_place(out[..], a) {
+        out.push(clone_access(a))
     }
-    out.push(clone_access(a))
 }
 
 /// Which names are dynamic: `var` views and names copied from one.
@@ -288,29 +285,66 @@ fn shadows(b: Body, mut cx: Cx, u: usize, info: [Assigned]) -> Result[(), String
     }
     cx.dynamic[u] = true
     cx.shadows[u] = out
+    // Each name `u` may copy is in its union, so has one of its own.
+    for w in 0..seen.len() {
+        if seen[w] && cx.unions[w].is_empty() {
+            const (own, _, _) = union_of(b, w, info)?
+            cx.unions[w] = own
+        }
+    }
     Ok(())
 }
 
 /// Dynamic name `u` bound to `e`, one of the values an assignment may
 /// give it (oc_flow delivers each arm's): what `e` reads is read now,
-/// then every shadow name watches its place again.
-pub fn bind_leaf(b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+/// then each shadow name watches its place if `e` may view it, and the
+/// literal slot if not. A copy of a name may view all of that name's
+/// union, however narrow the name is, as in the source.
+pub fn bind_leaf(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    var views = List[Access].new()
     match x.kind {
         .Str(_) => {},
-        .Local(w) => touch(b, mut cx, w)?,
-        // The place is among the shadows' (`plan`), whose watches read it.
-        .Intrinsic(_, _) => {},
+        .Local(w) => {
+            touch(b, mut cx, w)?
+            for a in cx.unions[w as usize] {
+                views.push(clone_access(a))
+            }
+        },
+        // The watch of the place reads it.
+        .Intrinsic(name, args) if name == "StringAsStr" && args.len() == 1 => match args[0] {
+            .Borrow(y) => viewed_place(g, src, b, cx, y, mut views)?,
+            _ => return Err("oc: a `var` view from a built-in (not yet)".to_string()),
+        },
         _ => return Err("oc: a `var` view from this kind of expression (not yet)".to_string()),
     }
+    const t = text_slot(mut cx)
+    var found = 0
     var k = 0
     while k < cx.shadows[u].len() {
         const (n, a) = (cx.shadows[u][k].0, clone_access(cx.shadows[u][k].1))
-        check_depth(cx, u, a)?
-        add(mut cx, Op.Watch(n, a))?
+        if has_place(views[..], a) {
+            found += 1
+            check_depth(cx, u, a)?
+            add(mut cx, Op.Watch(n, a))?
+        } else {
+            add(mut cx, Op.Watch(n, owner(t)))?
+        }
         k += 1
     }
+    if found != views.len() {
+        return Err("oc: a `var` view of a place its union does not have".to_string())
+    }
     Ok(())
+}
+
+fn has_place(places: [Access], a: Access) -> bool {
+    for x in places {
+        if access_eqb(x, a) {
+            return true
+        }
+    }
+    false
 }
 
 /// Name `u` bound to `e`, its value on one of several paths. Another path

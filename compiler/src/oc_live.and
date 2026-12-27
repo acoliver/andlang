@@ -6,6 +6,7 @@
 // no path bound is harmless (the graph forgets it again), and a name kept
 // longer than it is live only rejects more.
 
+import self.og_facts.{clone_access}
 import self.oc_mir.{Op, Dest, Region}
 
 /// One operation's part in the analysis: its successors, the names it
@@ -57,7 +58,12 @@ pub fn end_names(take ops: List[Op], count: usize) -> List[Op] {
             if op is .EndMut(n) {
                 before[n] = false
             }
-            out.push(take op)
+            match op {
+                .Widen(n, a) => if after[n] {
+                    out.push(Op.Watch(n, clone_access(a)))
+                },
+                _ => out.push(take op),
+            }
             ends(mut out, before[..], after[..], writer[..])
         }
         i += 1
@@ -241,6 +247,8 @@ fn analyse(ops: List[Op]) -> List[Step] {
                 def = Some(n)
                 succs.push(i + 1)
             },
+            // The name keeps what it views, so it is live before if after.
+            .Widen(_, _) => succs.push(i + 1),
             .Alias(n, m) => {
                 def = Some(n)
                 uses.push(m)

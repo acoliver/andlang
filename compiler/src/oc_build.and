@@ -147,6 +147,12 @@ pub struct Cx {
     /// For each dynamic name, its shadow names and the place each
     /// watches (oc_var).
     pub shadows: List[List[(usize, Access)]]
+    /// For each name a dynamic name may copy, and each dynamic name, the
+    /// places it may view (oc_var).
+    pub unions: List[List[Access]]
+    /// The dynamic names watching only what their last assignment views,
+    /// and whether each is due to be widened (oc_narrow).
+    pub narrowed: List[(u32, bool)]
     /// The `var` text arrays declared so far (oc_texts).
     pub arrays: List[TextVar]
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):

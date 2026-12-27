@@ -28,6 +28,7 @@ import self.oc_mir.{Op, Region}
 import self.oc_build.{Cx, open_scope, close_scope, synth}
 import self.oc_cond.{either}
 import self.oc_flow.{contents, label}
+import self.oc_narrow.{close}
 import self.oc_mir.{Dest}
 
 /// Runs the defers registered since `from`, latest first, where the
@@ -56,11 +57,16 @@ pub fn registered(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -
     const outer = cx.unrun
     cx.unrun = outer + 1
     synth(mut cx, Op.Unrun(outer + 1))
+    // The block may change what a `var` view was narrowed from, on this
+    // path alone.
+    const narrowed = cx.narrowed.clone()
+    close(mut cx, 0)
     const guarded = cx.guarded.clone()
     cleanup(g, src, b, mut cx, d, take guarded)?
     if !cx.live {
         return Err("oc: a `defer` that does not finish (not yet)".to_string())
     }
+    cx.narrowed = narrowed
     synth(mut cx, Op.Stop)
     cx.unrun = outer
     synth(mut cx, Op.Label(on))
