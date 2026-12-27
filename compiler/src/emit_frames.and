@@ -20,6 +20,7 @@ pub fn clone_temp(t: TempDrop) -> TempDrop {
 fn clone_except(e: Except) -> Except {
     match e {
         .None => Except.None,
+        .Operand => Except.Operand,
         .Static(rules) => Except.Static(clone_rules(rules[..])),
         .Dynamic(sel, arms) => {
             var out = List[List[(List[u32], String?)]].new()
@@ -102,6 +103,44 @@ impl Globals {
             }
         }
         panic("no temporaries frame")
+    }
+
+    /// Where the operands held from now on start, for `em_release`.
+    pub fn em_operands(self) -> usize {
+        var k = self.em.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.em.frames[k].kind is .Temps {
+                return self.em.frames[k].temps.len()
+            }
+        }
+        0
+    }
+
+    /// Holds an evaluated operand of type `ty` that a call, aggregate or
+    /// assignment is to own, so that a jump out of a later operand
+    /// destroys it ([own.drop]).
+    pub fn em_hold(mut self, val: str, ty: Ty) {
+        self.em_register_temp(TempDrop { val: val.to_string(), ty, except: Except.Operand })
+    }
+
+    /// The operands held since `start` have their owner. Temporaries made
+    /// among them stay until the statement ends.
+    pub fn em_release(mut self, start: usize) {
+        var k = self.em.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.em.frames[k].kind is .Temps {
+                var i = self.em.frames[k].temps.len()
+                while i > start {
+                    i -= 1
+                    if self.em.frames[k].temps[i].except is .Operand {
+                        const _ = self.em.frames[k].temps.remove(i)
+                    }
+                }
+                return
+            }
+        }
     }
 
     /// The cleanup of the frames from `from` up, innermost first.
@@ -327,7 +366,7 @@ impl Globals {
 
     pub fn em_drop_temp(mut self, src: Sources, t: TempDrop) {
         match t.except {
-            .None => self.em_drop_value(src, t.val.as_str(), t.ty),
+            .None | .Operand => self.em_drop_value(src, t.val.as_str(), t.ty),
             .Static(rules) => {
                 var root = List[u32].new()
                 self.em_drop_at(src, t.val.as_str(), t.ty, mut root, rules[..])
