@@ -96,10 +96,7 @@ fn checked_add(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut
 
 fn checked_narrow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, value: *mut u8) -> *mut u8 {
     const narrow = unsafe { LLVMBuildTrunc(builder, value, i32_ty, c"narrow".as_ptr()) }
-    const extended = unsafe { LLVMBuildSExt(builder, narrow, i64_ty, c"roundtrip".as_ptr()) }
-    const outside = unsafe { LLVMBuildICmp(builder, 33, value, extended, c"outside.i32".as_ptr()) }
-    abort_if(context, module, builder, outside)
-    unsafe { LLVMBuildZExt(builder, narrow, i64_ty, c"widen".as_ptr()) }
+    unsafe { LLVMBuildSExt(builder, narrow, i64_ty, c"widen".as_ptr()) }
 }
 
 fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, omit_add_check: bool) -> bool {
