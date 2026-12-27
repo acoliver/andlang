@@ -1,0 +1,66 @@
+// Assignments (`p = e` and `p op= e`) in the ownership MIR (oc_build).
+
+import self.ir.{Expr, Place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Passing, Descriptor, Returns}
+import self.og_types.{shape}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
+import self.oc_view.{is_name, bind}
+import self.oc_index.{is_indexed, indexed, element_assign, into_place}
+import self.oc_store.{whole_ready, stepwise}
+import self.oc_build.{Cx, add, place_access, deliver, owner, temp, temp_of, stand}
+
+/// `p = e`.
+pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if is_indexed(b, p) {
+        return element_assign(g, src, b, mut cx, p, e)
+    }
+    // A `var` view takes the new view: its name is bound again.
+    if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
+        return bind(g, src, b, mut cx, u as usize, e)
+    }
+    const (a, ty) = place_access(g, src, b, cx, p)?
+    if p.path.is_empty() || !(a is .Owner(_)) {
+        return into_place(g, src, b, mut cx, e, take a)
+    }
+    // A part of an owned local is stored only while the local holds a
+    // value ([expr.order]: the value first, then the place). The graph
+    // stores a part whatever its parent holds, so the rest of the local
+    // is lent for a moment between the two: the part itself may have
+    // been moved out and be put back, as the source allows.
+    const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    const parts = stepwise(g, src, b, cx, p)
+    whole_ready(mut cx, a, parts)?
+    add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(t)))))
+}
+
+/// `p op= e` on an integer: `e` runs, then the place is read, then the
+/// result is stored, as the source checks it ([stmt.assign]): a right
+/// side that moves `p` leaves nothing to read.
+pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    const rhs = temp(mut cx, Tree.Int(()))
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(rhs)))?
+    // An element's indices run after the right side ([expr.order]); the
+    // copy of the old value then finds the list holding one.
+    const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    if !(ty is .Int(_)) {
+        return Err("oc: a compound assignment to other than an integer (not yet)".to_string())
+    }
+    if !p.path.is_empty() && !is_indexed(b, p) {
+        const parts = stepwise(g, src, b, cx, p)
+        whole_ready(mut cx, a, parts)?
+    }
+    const old = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(old)), Rv.Use(Value.Copy(clone_access(a)))))?
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByTake, Tree.Int(())))
+    ps.push((Passing.ByTake, Tree.Int(())))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Give(Value.Move(owner(old))))
+    args.push(Arg.Give(Value.Move(owner(rhs))))
+    add(mut cx, Op.Assign(Dest.To(a), Rv.Call(Callee.Stand(k), args)))
+}
