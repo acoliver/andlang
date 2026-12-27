@@ -530,15 +530,7 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut 
         },
         .Assign(d, rv) => {
             const e = expression(rv, base, open[..])?
-            const sink = match d {
-                .Discard => Sink.Ignore(next),
-                .To(a) | .Init(a) => Sink.Store(shifted(a, open[..])?, next),
-                .Return if hand && !open.is_empty() => return Err("oc: a scoped value handed while a loan is held".to_string()),
-                .Return => if hand { Sink.Hand } else { Sink.Give },
-                .Name(_) => return Err("oc: a view stored".to_string()),
-                .View(_) => Sink.BindView(next),
-                .Bind(_, slot) => Sink.BindScoped(Box.new(Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next))),
-            }
+            const sink = sink_of(d, hand, open[..], next)?
             code.push(Node.Eval(e, sink))
             // A returned view or a scoped binding opens a region with its
             // grant (CallGraph return_step, GraphHandoff), as a hold does.
@@ -549,6 +541,20 @@ fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut 
         },
     }
     Ok(())
+}
+
+/// Where the value of an assignment to `d` goes, then to `next`.
+fn sink_of(d: Dest, hand: bool, open: [usize], next: usize) -> Result[Sink, String] {
+    const sink = match d {
+        .Discard => Sink.Ignore(next),
+        .To(a) | .Init(a) => Sink.Store(shifted(a, open)?, next),
+        .Return if hand && !open.is_empty() => return Err("oc: a scoped value handed while a loan is held".to_string()),
+        .Return => if hand { Sink.Hand } else { Sink.Give },
+        .Name(_) => return Err("oc: a view stored".to_string()),
+        .View(_) => Sink.BindView(next),
+        .Bind(_, slot) => Sink.BindScoped(Box.new(Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next))),
+    }
+    Ok(sink)
 }
 
 /// An operation on view names, or the return of a view. A name watched

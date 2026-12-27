@@ -209,26 +209,30 @@ pub fn quiet(b: Body, e: Id[Expr]) -> bool {
             }
             true
         },
-        .Print(_, parts) | .Format(parts) => {
-            for part in parts {
-                match part {
-                    .Text(_) => {},
-                    .Value(y) | .Debug(y) | .User(y, _, _) | .Spec(y, _) => if !lent(b, y) { return false },
-                }
-            }
-            true
-        },
-        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
-            for a in args {
-                match a {
-                    .Borrow(y) => if !lent(b, y) { return false },
-                    _ => return false,
-                }
-            }
-            true
-        },
+        .Print(_, parts) | .Format(parts) => quiet_parts(b, parts[..]),
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => quiet_args(b, args[..]),
         _ => false,
     }
+}
+
+fn quiet_parts(b: Body, parts: [FmtPart]) -> bool {
+    for part in parts {
+        match part {
+            .Text(_) => {},
+            .Value(y) | .Debug(y) | .User(y, _, _) | .Spec(y, _) => if !lent(b, y) { return false },
+        }
+    }
+    true
+}
+
+fn quiet_args(b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        match a {
+            .Borrow(y) => if !lent(b, y) { return false },
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Whether lending `e` shared is quiet.

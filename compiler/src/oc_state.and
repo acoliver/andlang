@@ -62,6 +62,12 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.released = List.new()
     cx.sites.now = None
     cx.sites.marked = None
+    reset_locals(b, mut cx)
+    Ok(())
+}
+
+/// An empty entry for each local of `b` in the tables `reset` cleared.
+fn reset_locals(b: Body, mut cx: Cx) {
     for _ in 0..b.locals.len() {
         cx.stills.push(false)
         cx.derefs.push(false)
@@ -71,7 +77,6 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
         cx.shadows.push(List.new())
         cx.unions.push(List.new())
     }
-    Ok(())
 }
 
 /// Closes the innermost scope. At depth `base` a literal first needed
