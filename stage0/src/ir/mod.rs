@@ -708,6 +708,8 @@ pub struct Function {
     pub loops: usize,
     /// Only the first argument can contribute to a returned borrow.
     pub borrows_first: bool,
+    /// Resolved clear method of the language collection.
+    pub clears_list: bool,
     /// The C symbol of a function exported with `@export` ([ffi.extern]).
     pub export: Option<String>,
     /// Has `requires` clauses: a failed one reports the call site, so calls

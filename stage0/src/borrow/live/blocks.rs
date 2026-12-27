@@ -5,6 +5,7 @@ mod results;
 
 use super::*;
 use cleanup::{first_entry_input, first_reference_index};
+pub(super) use results::input_completes;
 use results::parts_have_exits;
 
 #[derive(Clone, Copy)]
@@ -124,6 +125,7 @@ enum ResultPart<'b> {
     Plain(&'b Expr),
     Invoke(&'b Expr),
     BoxAddress(LocalId, Span),
+    Held(LocalId, Place, Span),
     RefAddress(LocalId),
     Cleanup(&'b [Stmt]),
     Prefix(&'b [Stmt], &'b Expr),
@@ -716,7 +718,6 @@ impl Analyzer<'_> {
         self.owned_capture_places.split_off(&slot);
         self.capture_slots = slot;
     }
-
     fn scan_result_part(&mut self, part: ResultPart<'_>, slot: usize, live: &mut LiveSet) {
         let usage = part.cleanup_use(slot);
         match part {
@@ -734,8 +735,8 @@ impl Analyzer<'_> {
                 self.scan_live_result(value, live);
             }
             ResultPart::Plain(value) | ResultPart::Stable(_, value) => self.scan_live_result(value, live),
-            ResultPart::BoxAddress(..) => {
-                live.remove(&usage.expect("box address has a loan"));
+            ResultPart::BoxAddress(..) | ResultPart::Held(..) => {
+                live.remove(&usage.expect("held result has a loan"));
             }
             ResultPart::RefAddress(id) => {
                 live.insert(LiveUse::Local(id));
@@ -766,7 +767,7 @@ impl Analyzer<'_> {
         }
         let defer_base = self.enclosing_defers.len();
         self.enclosing_defers.extend(defers(stmts).cloned().map(std::rc::Rc::new));
-        for stmt in stmts.iter().rev() {
+        for (k, stmt) in stmts.iter().enumerate().rev() {
             if self.reported {
                 break;
             }
@@ -801,7 +802,7 @@ impl Analyzer<'_> {
                 // Discard this block's continuation evidence, not the prefix just collected.
                 self.pending_view_uses.truncate(use_depth);
             }
-            self.scan_live_stmt(stmt, live);
+            self.scan_reaching_stmt(&stmts[..k], stmt, live);
             self.record_prefix_uses(&mut uses);
         }
         self.enclosing_defers.truncate(defer_base);
@@ -850,7 +851,7 @@ impl Analyzer<'_> {
 
     fn record_statement_uses(&mut self, reads: LiveSet, span: Span) {
         self.pending_view_uses.extend(reads.into_iter().filter_map(|usage| match usage {
-            LiveUse::Local(id) => Some((id, span)),
+            LiveUse::Local(id) | LiveUse::Field(id, _) => Some((id, span)),
             _ => None,
         }));
     }

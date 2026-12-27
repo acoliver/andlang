@@ -6,7 +6,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, ExprKind, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_types.{Slot, LiveUse, live_add, live_remove}
 import self.borrow_shape.{Shape, scalar}
 import self.borrow_capture.{DirectView}
 import self.borrow_ir.{place_indices}
@@ -73,6 +73,10 @@ impl Globals {
         }
         var place = self.place_of(e)
         if place is Some(p) && (self.storage_root(src, p, false) is Some(_) || (scalar(self.ety(e)) && self.ordered_scalar_projection(src, p))) {
+            if p.root is .Local(id) && self.scoped_expr(src, e) && self.bw_scoped(src, self.bw_local_ty(id)) {
+                live_add(mut live, LiveUse.Local(id))
+                self.add_local(mut live, self.bw.alias_storage[id as usize])
+            }
             var q = place.take_out().unwrap()
             return self.scan_place_use(src, q, mut live)
         }
@@ -170,6 +174,16 @@ impl Globals {
         if x.kind is .Field(b, _) { Some(b) } else { None }
     }
 
+    // Assembly retains the buffer, not the broader alias used to reach it.
+    fn member_backing(self, src: Sources, view: Id[Expr]) -> (u32, Place)? {
+        if self.as_str_base(view) is Some(base) && self.place_of(base) is Some(p) && self.inline_alias_root(src, p) is Some(_) {
+            const target = self.owned_alias_place(src, p)?
+            const owner = self.owned_storage_root(src, target)?
+            return Some((owner, target))
+        }
+        self.referenced_view_backing(src, view)
+    }
+
     /// Rendering or assembling the values still needs the views they
     /// capture after they are evaluated (stage0's `scan_retained_values`;
     /// `values` are in scan order, last first).
@@ -178,7 +192,7 @@ impl Globals {
         var refs = List[(u32, Place)?].new()
         for v in values {
             directs.push(self.direct_member_view(src, v, formatting))
-            refs.push(self.referenced_view_backing(src, v))
+            refs.push(self.member_backing(src, v))
         }
         const start = self.bw.capture_slots
         self.bw.capture_slots += values.len()
@@ -189,11 +203,18 @@ impl Globals {
                 later_use = None
             }
         }
+        var held = List[List[LiveUse]].new()
         for i in 0..values.len() {
+            var loans = List[LiveUse].new()
+            if directs[i] is None && refs[i] is None {
+                self.hold_result(src, values[i], Some(formatting), later_use, mut loans, mut live)
+            }
+            held.push(take loans)
             self.retain_value(src, start + i, values[i], directs[i], refs[i], formatting, later_use, mut live)
         }
         for i in 0..values.len() {
             const v = values[i]
+            for u in held[i] { const _ = live_remove(mut live, u) }
             if refs[i] is Some(r) {
                 // The broader reference is only needed to form this view.
                 const _ = live_remove(mut live, member_use(formatting, start + i, r.0, self.espan(v), later_use))
@@ -210,6 +231,27 @@ impl Globals {
         self.cap_split_off(start)
         self.bw.capture_slots = start
         self.bw.pending_view_uses.truncate(use_depth)
+    }
+
+    // One slot per backing place. The reverse scan releases these holds
+    // immediately before scanning the operand that created them.
+    pub fn hold_result(mut self, src: Sources, v: Id[Expr], member: bool?, later: Span?, mut held: List[LiveUse], mut live: List[LiveUse]) {
+        if !self.computed_view(src, v) { return }
+        var places = List[Place].new()
+        self.collect_initializer_places(src, v, mut places)
+        for p in places {
+            if self.owned_storage_root(src, p) is Some(owner) {
+                const slot = self.bw.capture_slots
+                self.bw.capture_slots += 1
+                self.cap_insert(slot, copy_place(p))
+                const usage = match member {
+                    Some(fmt) => member_use(fmt, slot, owner, self.espan(v), later),
+                    None => LiveUse.Argument(slot, owner, self.espan(v), later),
+                }
+                live_add(mut live, usage)
+                held.push(usage)
+            }
+        }
     }
 
     fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, later_use: Span?, mut live: List[LiveUse]) {
@@ -294,6 +336,11 @@ impl Globals {
     }
 
     pub fn scan_inline_view(mut self, src: Sources, view: Id[Expr], p: Place, mut live: List[LiveUse]) {
+        // Slicing reads the element descriptors as well as the array address.
+        if self.slice_base(view) is Some(base) && self.ety(base) is .Array(_) && self.scoped_expr(src, base) && p.root is .Local(id) {
+            const slot = self.descriptor_slot(src, p).unwrap_or(Slot { id, part: None })
+            self.add_slot_uses(slot, None, mut live)
+        }
         self.scan_slice_bounds(src, view, mut live)
         // Walk only the place indices, not the duplicate base expression.
         self.scan_live_indices(src, p, mut live)

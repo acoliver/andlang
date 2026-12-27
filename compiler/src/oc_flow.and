@@ -401,8 +401,20 @@ fn if_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Blo
     Ok(())
 }
 
-/// `if c { t } else { els }`: a condition with binding `is` tests is
-/// built as jumps (oc_cond, oc_match), any other as a value.
+/// A conditionally evaluated block may initialize a local for just one
+/// arm. Keep those edges separate without multiplying paths for chains
+/// of comparisons that cannot initialize locals.
+fn conditional_block(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(.And, l, r) | .Binary(.Or, l, r) => {
+            ref right = b.exprs.get(r)
+            right.kind is .Block(_) || conditional_block(b, l) || conditional_block(b, r)
+        },
+        _ => false,
+    }
+}
+
 fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
     if view_chain(g, src, b, cx, c, t, els) is Some((h, v)) {
         return if_view_chain(g, src, b, mut cx, c, h, v, t, els, take dest)
@@ -422,7 +434,8 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
             return Ok(())
         }
     }
-    if chained(b, c) || scoped_chained(g, src, b, cx, c) {
+    // An open view may need release_dead between the test and its arms.
+    if (cx.views.is_empty() && conditional_block(b, c)) || chained(b, c) || scoped_chained(g, src, b, cx, c) {
         return if_chain(g, src, b, mut cx, c, t, els, take dest)
     }
     if_expr(g, src, b, mut cx, c, t, els, take dest)

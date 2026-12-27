@@ -21,8 +21,33 @@ pub struct DirectView {
 }
 
 impl Globals {
+    pub fn shared_slot(self, id: u32) -> bool {
+        const k = self.bw_local_kind(id)
+        (k is .Var || k is .Const) && self.bw_local_ty(id) is .Ref(r) && !self.tables.refs[r as usize].1
+    }
+
+    // Past a control-flow join retain the union of possible paths.
+    pub fn record_ref_store(mut self, src: Sources, id: u32, value: Id[Expr]) {
+        if !self.mutable_descriptor(src, id) {
+            return
+        }
+        var places = List[Place].new()
+        self.collect_initializer_places(src, value, mut places)
+        self.merge_backing(id, places[..])
+    }
+
+    pub fn merge_backing(mut self, id: u32, places: [Place]) {
+        for p in places {
+            if !self.places_contain(self.bw.binding_places[id as usize][..], p) {
+                self.bw.binding_places[id as usize].push(copy_place(p))
+                self.bw.changed = true
+            }
+        }
+    }
+
     pub fn record_binding_capture(mut self, src: Sources, id: u32, value: Id[Expr]) {
-        if !self.bw.report || !(self.bw_local_kind(id) is .Const) {
+        self.record_ref_store(src, id, value)
+        if !self.bw.report {
             return
         }
         ref closure = self.body.exprs.get(value)
@@ -32,6 +57,25 @@ impl Globals {
                     self.bw.exclusive_captures.push((id, c.0))
                 }
             }
+        } else {
+            const source = match closure.kind {
+                .Local(source) => Some(source),
+                .Move(p) | .Take(p) => match p.root {
+                    .Local(source) => Some(source),
+                    .Static(_) => None,
+                },
+                _ => None,
+            }
+            if source is Some(source_id) {
+                var roots = List[u32].new()
+                for capture in self.bw.exclusive_captures {
+                    if capture.0 == source_id { roots.push(capture.1) }
+                }
+                for root in roots { self.bw.exclusive_captures.push((id, root)) }
+            }
+        }
+        if !(self.bw_local_kind(id) is .Const) {
+            return
         }
         self.bw.binding_captures[id as usize] = self.initializer_capture(src, value)
         var places = List[Place].new()
@@ -44,10 +88,83 @@ impl Globals {
         }
     }
 
+    // If only indirect storage can supply the reference, protect each
+    // possible container, not a guessed element or unrelated sibling.
+    fn argument_storage(self, ty: Ty, result: Ty, take place: Place, mut places: List[Place]) {
+        var held = List[Ty].new()
+        if result is .Ref(_) && ty is .Struct(s) && self.list_elem(ty) is None && !self.can_lend_in(ty, false, mut held) && !self.returns_ref_to(result, held[..]) {
+            for (i, f) in self.structs[s as usize].fields.enumerate() {
+                if self.lends_to(f.ty, result) {
+                    var child = copy_place(place)
+                    child.path.push(Proj.Field(i as! u32))
+                    places.push(take child)
+                }
+            }
+            return
+        }
+        places.push(take place)
+    }
+
+    fn argument_places(self, src: Sources, x: Expr, args: [CallArg], mut places: List[Place]) {
+        const first_only = self.result_borrows_first(x.kind)
+        for (k, arg) in args.enumerate() {
+            if first_only && k > 0 {
+                break
+            }
+            match arg {
+                .Mut(p, _) | .MutView(_, p, _) => {
+                    if p.root is .Local(id) { self.collect_descriptor_places(src, id, mut places) }
+                    if self.owned_alias_place(src, p) is Some(place) {
+                        places.push(take place)
+                    }
+                },
+                _ => {},
+            }
+            if arg is .Take(v) {
+                self.collect_initializer_places(src, v, mut places)
+            }
+            if arg is .Borrow(v) {
+                const ty = self.ety(v)
+                // A str or slice forwards its backing. A ref parameter may
+                // project a different place, so its address is not a descriptor.
+                if self.bw_scoped(src, ty) && !(ty is .Ref(_) || ty is .Fn(_)) {
+                    self.collect_initializer_places(src, v, mut places)
+                }
+                // Intrinsics supply their backing through direct_value_borrow.
+                if x.kind is .Intrinsic(_, _) || !self.lends_to(ty, x.ty) {
+                    continue
+                }
+                if self.place_of(v) is Some(p) {
+                    if self.owned_alias_place(src, p) is Some(place) {
+                        self.argument_storage(ty, x.ty, take place, mut places)
+                    } else if self.storage_root(src, p, true) is Some(id) && self.shared_slot(id) {
+                        self.collect_descriptor_places(src, id, mut places)
+                    }
+                } else {
+                    // A materialized dereference still lends its referent.
+                    self.collect_referenced_backing(src, v, mut places)
+                }
+            }
+        }
+    }
+
     // Each recorded place is a possible backing store. An unresolved arm
     // contributes no exact place, but does not erase the other arms' loans.
     pub fn collect_initializer_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
         ref x = self.body.exprs.get(value)
+        if !self.bw_scoped(src, x.ty) {
+            return
+        }
+        for snapshot in self.bw.operand_places {
+            if snapshot.0 == value {
+                for p in snapshot.1 { places.push(copy_place(p)) }
+                return
+            }
+        }
+        match x.kind {
+            .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) | .Intrinsic(_, args) => self.argument_places(src, x, args[..], mut places),
+            _ => {},
+        }
         const shared_descriptor = match x.ty {
             .Ref(r) => !self.tables.refs[r as usize].1 && (self.tables.refs[r as usize].0 is .Str || self.tables.refs[r as usize].0 is .Slice(_)),
             _ => false,
@@ -56,12 +173,17 @@ impl Globals {
             // A shared reference to a const descriptor retains its backing places.
             if x.kind is .AddrOf(p, false) {
                 if p.root is .Local(id) && p.path.is_empty() {
-                    self.collect_descriptor_places(id, mut places)
+                    self.collect_descriptor_places(src, id, mut places)
                 }
                 return
             }
-        } else if !(x.ty is .Str || x.ty is .Slice(_)) && !(x.ty is .Ref(r) && !self.bw_scoped(src, self.tables.refs[r as usize].0)) {
-            return
+        }
+        // A pending slice retains both inline storage and every element loan.
+        if x.kind is .Slice(base, _, _, _) && self.ety(base) is .Array(_) && self.scoped_expr(src, base) {
+            if self.place_of(base) is Some(p) && self.owned_alias_place(src, p) is Some(q) {
+                places.push(take q)
+            }
+            self.collect_initializer_places(src, base, mut places)
         }
         if self.direct_value_borrow(src, value) is Some(d) {
             if self.owned_storage_root(src, d.place) == Some(d.owner) && !self.places_contain(places[..], d.place) {
@@ -69,7 +191,25 @@ impl Globals {
             }
             return
         }
+        self.result_places(src, value, mut places)
+    }
+
+    // Walk only operands that can contribute to the value, as in bw_value.
+    fn result_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
+        ref x = self.body.exprs.get(value)
         match x.kind {
+            .Struct(_, fields) | .Variant(_, _, fields) => {
+                for f in fields {
+                    self.collect_initializer_places(src, f.1, mut places)
+                }
+            },
+            .Tuple(parts) | .Array(parts) => {
+                for part in parts {
+                    self.collect_initializer_places(src, part, mut places)
+                }
+            },
+            .Repeat(y, n) if n != 0 => self.collect_initializer_places(src, y, mut places),
+            .Field(y, _) | .Index(y, _) | .Temp(y) => self.collect_initializer_places(src, y, mut places),
             .Block(b) => if self.body.blocks.get(b).tail is Some(t) { self.collect_initializer_places(src, t, mut places) },
             .Slice(base, _, _, _) => {
                 const bt = self.body.exprs.get(base).ty
@@ -81,13 +221,26 @@ impl Globals {
             },
             .Intrinsic(_, _) => if self.as_str_base(value) is Some(base) { self.collect_referenced_backing(src, base, mut places) },
             .Deref(r) if self.body.exprs.get(r).ty is .Ref(_) => self.collect_initializer_places(src, r, mut places),
-            .Local(id) => self.collect_descriptor_places(id, mut places),
+            .Closure(_, _, caps, _, _) => for c in caps {
+                self.collect_descriptor_places(src, c.0, mut places)
+                const root = local_place(c.0)
+                if self.owned_storage_root(src, root) == Some(c.0) && !self.places_contain(places[..], root) { places.push(take root) }
+                if self.bw.alias_places[c.0 as usize] is Some(p) { places.push(copy_place(p)) }
+            },
+            .CallValue(c, _) => self.collect_initializer_places(src, c, mut places),
+            .Local(id) => self.collect_descriptor_places(src, id, mut places),
+            .Move(p) | .Take(p) => if p.root is .Local(id) { self.collect_descriptor_places(src, id, mut places) },
             .If(_, t, Some(el)) => {
                 for b in [t, el] {
                     if self.body.blocks.get(b).tail is Some(tail) {
                         self.collect_initializer_places(src, tail, mut places)
                     }
                 }
+            },
+            .Loop(id, b) => {
+                var values = List[Id[Expr]].new()
+                self.bw_break_values(id, b, mut values)
+                for v in values { self.collect_initializer_places(src, v, mut places) }
             },
             .Match(_, arms, _) => {
                 for a in arms {
@@ -99,13 +252,28 @@ impl Globals {
     }
 
     pub fn collect_referenced_backing(self, src: Sources, base: Id[Expr], mut places: List[Place]) {
-        if self.place_of(base) is Some(p) && self.direct_ref_target(src, p) is Some(t) && !self.places_contain(places[..], t) {
-            places.push(take t)
+        // Flow materializes an unnamed dereference without changing its backing.
+        ref x = self.body.exprs.get(base)
+        if x.kind is .Temp(inner) {
+            return self.collect_referenced_backing(src, inner, mut places)
+        }
+        if self.place_of(base) is Some(p) && self.direct_ref_target(src, p) is Some(t) {
+            if !self.places_contain(places[..], t) {
+                places.push(take t)
+            }
+        } else if x.kind is .Field(y, _) {
+            self.collect_referenced_backing(src, y, mut places)
+        } else if x.kind is .Index(y, _) {
+            self.collect_referenced_backing(src, y, mut places)
+        } else if x.kind is .Deref(r) {
+            // A call result may have several backing places and no direct target.
+            self.collect_initializer_places(src, r, mut places)
         }
     }
 
-    pub fn collect_descriptor_places(self, id: u32, mut places: List[Place]) {
-        if !(self.bw_local_kind(id) is .Const) || self.bw.alias[id as usize] {
+    pub fn collect_descriptor_places(self, src: Sources, source: u32, mut places: List[Place]) {
+        const id = self.bw.alias_storage[source as usize].unwrap_or(self.bw.iter_text[source as usize].unwrap_or(source))
+        if (!(self.bw_local_kind(id) is .Const) && !self.mutable_descriptor(src, id)) || self.bw.alias[id as usize] {
             return
         }
         for p in self.bw.binding_places[id as usize] {

@@ -256,6 +256,13 @@ impl Analyzer<'_> {
                 for b in [lo, hi].into_iter().flatten() {
                     self.expr(b, s, false);
                 }
+                // The array pointer is formed after the bounds. Check that the
+                // base is still present without evaluating its indices again.
+                if matches!(base.ty, Ty::Array(_)) {
+                    if let Some(p) = place_of(base) {
+                        self.use_place(&p, base.loc.span, false, false, s);
+                    }
+                }
             }
             ExprKind::Struct(_, fields) => {
                 for (_, f) in fields {

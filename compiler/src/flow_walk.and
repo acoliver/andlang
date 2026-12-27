@@ -342,6 +342,12 @@ impl Globals {
                         self.flow_expr(src, x, mut s, false)
                     }
                 }
+                // The array pointer is formed after the bounds. Check that the
+                // base is still present without evaluating its indices again.
+                if self.body.exprs.get(base).ty is .Array(_) && self.place_of(base) is Some(p) {
+                    const at = self.body.exprs.get(base).span
+                    const _ = self.flow_use(src, p, at, false, false, mut s)
+                }
             },
             .Struct(_, fields) | .Variant(_, _, fields) => {
                 for (_, f) in fields {

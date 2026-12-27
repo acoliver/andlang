@@ -305,7 +305,7 @@ macro_rules! traversals {
     ([$($m:tt)?] $child:ident, $control:ident, $index:ident, $each:ident, $iter:ident) => {
         impl Expr {
             /// Calls `f` on each direct sub-expression, in evaluation order.
-            pub fn $child(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $child<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 use ExprKind as K;
                 match & $($m)? self.kind {
                     K::Int(_)
@@ -366,15 +366,15 @@ macro_rules! traversals {
                         parts.$iter().for_each(|p| p.$each(f))
                     }
                     K::Is(x, _, _) => f(x),
-                    _ => self.$control(f),
+                    kind => Self::$control(kind, f),
                 }
             }
 
             /// The children of the control-flow forms: conditions, blocks,
             /// loop bounds and sources, and match arms with their guards.
-            fn $control(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            fn $control<'ir>(kind: &'ir $($m)? ExprKind, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 use ExprKind as K;
-                match & $($m)? self.kind {
+                match kind {
                     K::If(c, t, e) => {
                         f(c);
                         t.$each(f);
@@ -412,7 +412,7 @@ macro_rules! traversals {
 
         impl Place {
             /// The index expressions of the place's projections.
-            pub fn $index(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $index<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 for p in & $($m)? self.path {
                     if let Proj::Index(i, _) = p {
                         f(i);
@@ -422,7 +422,7 @@ macro_rules! traversals {
         }
 
         impl CallArg {
-            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $each<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 match self {
                     CallArg::Borrow(v) | CallArg::Take(v) | CallArg::MutView(v, _, _) => f(v),
                     CallArg::Mut(p, _) => p.$index(f),
@@ -431,7 +431,7 @@ macro_rules! traversals {
         }
 
         impl FmtPart {
-            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $each<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 match self {
                     FmtPart::Text(_) => {}
                     FmtPart::Value(v) | FmtPart::Debug(v) | FmtPart::Spec(v, _) | FmtPart::User(v, _, _) => f(v),
@@ -440,7 +440,7 @@ macro_rules! traversals {
         }
 
         impl IterSrc {
-            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $each<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 match self {
                     IterSrc::Elems(p, ..) => p.$index(f),
                     IterSrc::Chars(x) | IterSrc::Bytes(x) | IterSrc::CharIndices(x) | IterSrc::Lines(x) => f(x),
@@ -453,7 +453,7 @@ macro_rules! traversals {
         }
 
         impl Stmt {
-            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $each<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 match self {
                     Stmt::Let(_, Some(e)) | Stmt::Expr(e) => f(e),
                     Stmt::Let(_, None) => {}
@@ -469,7 +469,7 @@ macro_rules! traversals {
 
         impl Block {
             /// The statements' expressions, then the tail.
-            pub fn $each(& $($m)? self, f: &mut dyn FnMut(& $($m)? Expr)) {
+            pub fn $each<'ir>(&'ir $($m)? self, f: &mut dyn FnMut(&'ir $($m)? Expr)) {
                 for s in & $($m)? self.stmts {
                     s.$each(f);
                 }

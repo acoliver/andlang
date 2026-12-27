@@ -119,7 +119,7 @@ impl FnChecker<'_, '_> {
         if ensures.is_empty() && !inv.exits() {
             let b = self.block_hint(body, Some(ret));
             self.unchecked_depth = 0;
-            self.check_body_type(&b, body.span, &f.name.name);
+            let b = self.finish_fn_body(b, body, f);
             let loc = self.loc(body.span);
             let ty = b.ty;
             return ir::Block {
@@ -133,7 +133,7 @@ impl FnChecker<'_, '_> {
         self.n_loops += 1;
         let saved_exit = self.ret_loop.replace(exit);
         let b = self.block_hint(body, Some(ret));
-        self.check_body_type(&b, body.span, &f.name.name);
+        let b = self.finish_fn_body(b, body, f);
         self.ret_loop = saved_exit;
         self.unsafe_depth = 0;
         self.unchecked_depth = 0;

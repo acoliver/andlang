@@ -8,7 +8,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat, copy_place, local_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_temp, o_has, o_union, is_param, is_local, o_id}
 import self.borrow_ir.{place_indices, iter_src_exprs}
@@ -16,8 +16,8 @@ import self.borrow_ir.{place_indices, iter_src_exprs}
 impl Globals {
     pub fn bw_block(mut self, src: Sources, b: Id[Block], depth: u32) {
         var stmts = self.take_stmts(b)
-        for s in stmts {
-            self.bw_stmt(src, s, depth)
+        for (i, s) in stmts.enumerate() {
+            self.bw_stmt(src, s, depth, stmts[..i])
         }
         self.put_stmts(b, take stmts)
         if self.body.blocks.get(b).tail is Some(t) {
@@ -33,13 +33,15 @@ impl Globals {
         }
     }
 
-    pub fn bw_stmt(mut self, src: Sources, s: Stmt, depth: u32) {
+    pub fn bw_stmt(mut self, src: Sources, s: Stmt, depth: u32, before: [Stmt]) {
         match s {
             .Let(id, init) => {
                 self.bw.depth[id as usize] = depth
+                self.record_members(src, id)
                 if init is Some(e) {
                     self.bw_expr(src, e, depth)
                     if self.bw_scoped(src, self.body.exprs.get(e).ty) {
+                        self.bw.returned_fields[id as usize] = self.returned_field(id, e)
                         self.record_binding_capture(src, id, e)
                         const o = self.bw_value(src, e)
                         self.bw_stored(o[..], id, self.body.exprs.get(e).span)
@@ -55,19 +57,102 @@ impl Globals {
             .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
                 self.bw_expr(src, e, depth)
                 self.bw_indices(src, p, depth)
-                if !self.bw_scoped(src, self.body.exprs.get(e).ty) {
-                    return
-                }
-                const o = self.bw_value(src, e)
-                const span = self.body.exprs.get(e).span
-                self.bw_check_static_field(p, o[..], span)
-                if p.root is .Local(id) {
-                    self.bw_assign_local(id, o[..], span)
-                }
+                self.store_descriptor(src, p, e, self.body.exprs.get(e).span)
             },
-            .Expr(e) => self.bw_expr(src, e, depth),
+            .Expr(e) => self.bw_expr_at(src, e, depth, before),
             .Defer(b) => self.bw_block(src, b, depth + 1),
         }
+    }
+
+    pub fn store_descriptor(mut self, src: Sources, p: Place, e: Id[Expr], span: Span) {
+        if !self.bw_scoped(src, self.body.exprs.get(e).ty) {
+            return
+        }
+        // Copying text transfers its buffer, not the address of the loop slot.
+        const o = self.stored_origins(src, e)
+        var places = List[Place].new()
+        self.collect_initializer_places(src, e, mut places)
+        self.transfer_loans(src, p, o[..], places[..], span)
+    }
+
+    // A sole inline input identifies a containing member, not an exact
+    // pointee. Other possible origins still participate in every write.
+    fn returned_field(self, id: u32, e: Id[Expr]) -> (u32, u32)? {
+        const r = match self.ety(e) { .Ref(r) => r, _ => return None }
+        if !(self.bw_local_kind(id) is .Const) || !self.tables.refs[r as usize].1 { return None }
+        ref x = self.body.exprs.get(e)
+        const args = self.call_args_of(e)?
+        if args.len() == 1 || self.result_borrows_first(x.kind) {
+            if args[0] is .Mut(p, _) && p.root is .Local(root) && !self.bw.alias[root as usize] && self.place_ty(p) == self.tables.refs[r as usize].0 {
+                for pr in p.path { if !(pr is .Field(_)) { return None } }
+                return Some((root, self.store_field(root, p)?))
+            }
+        }
+        None
+    }
+
+    // A returned mutable reference can select any mutable source. Its
+    // origins include the actual roots even when there is no unique place.
+    fn store_targets(self, src: Sources, p: Place) -> List[Place] {
+        var targets = List[Place].new()
+        if p.root is .Local(id) && !p.path.is_empty() && p.path[0] is .Deref && self.bw_local_ty(id) is .Ref(r) && self.tables.refs[r as usize].1 {
+            for o in self.bw.origins[id as usize] {
+                if is_local(o) || is_param(o) {
+                    var target = local_place(o_id(o))
+                    if self.bw.returned_fields[id as usize] is Some((root, field)) && root == o_id(o) {
+                        target.path.push(Proj.Field(field))
+                    }
+                    targets.push(take target)
+                }
+            }
+        } else {
+            targets.push(match self.owned_alias_place(src, p) { Some(q) => q, None => copy_place(p) })
+        }
+        targets
+    }
+
+    fn descriptor_loans(self, src: Sources, p: Place) -> (List[Origin], List[Place]) {
+        var origins = self.bw_read_place(src, p)
+        var places = List[Place].new()
+        for target in self.store_targets(src, p) {
+            if target.root is .Local(root) {
+                const id = self.bw.alias_storage[root as usize].unwrap_or(root)
+                const _ = o_union(mut origins, self.read_origins(id, target)[..])
+                self.collect_descriptor_places(src, id, mut places)
+            }
+        }
+        (take origins, take places)
+    }
+
+    fn transfer_loans(mut self, src: Sources, p: Place, o: [Origin], places: [Place], span: Span) {
+        self.bw_check_static_field(p, o, span)
+        const targets = self.store_targets(src, p)
+        for target in targets {
+            if target.root is .Local(root) {
+                const id = self.bw.alias_storage[root as usize].unwrap_or(root)
+                self.bw_check_static_field(target, o, span)
+                self.merge_backing(id, places)
+                self.bw_assign_local(id, target, o, span)
+            }
+        }
+    }
+
+    pub fn swap_descriptors(mut self, src: Sources, p: Place, q: Place, span: Span) {
+        // Read both sides before either write, on every pass.
+        const left = self.descriptor_loans(src, p)
+        const right = self.descriptor_loans(src, q)
+        self.transfer_loans(src, p, right.0[..], right.1[..], span)
+        self.transfer_loans(src, q, left.0[..], left.1[..], span)
+    }
+
+    fn stored_origins(self, src: Sources, e: Id[Expr]) -> List[Origin] {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Local(i) && self.bw.iter_text[i as usize] is Some(id) {
+            var o = List[Origin].new()
+            const _ = o_union(mut o, self.bw.origins[id as usize][..])
+            return o
+        }
+        self.bw_value(src, e)
     }
 
     /// `ref id = p`: the binding stands for the place.

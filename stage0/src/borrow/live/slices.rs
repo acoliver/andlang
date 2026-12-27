@@ -3,6 +3,19 @@
 use super::*;
 
 impl Analyzer<'_> {
+    // Forming a slice reads the stored descriptors as well as the array address.
+    // Add their demand before walking backwards through the bounds, without
+    // evaluating the base's indices a second time.
+    pub(super) fn read_array_elements(&self, view: &Expr, p: &Place, live: &mut LiveSet) {
+        let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
+        if matches!(base.ty, Ty::Array(_)) && self.scoped(base.ty) {
+            if let Root::Local(id) = p.root {
+                let slot = self.descriptor_slot(p).unwrap_or(reaching::Slot { id, part: None });
+                live.extend(self.slot_uses(&slot, None));
+            }
+        }
+    }
+
     pub(super) fn scan_view_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
         if self.scan_referenced_view(e, base, Some(index), live).is_some() {
             return;
@@ -67,6 +80,20 @@ impl Analyzer<'_> {
         Some(())
     }
 
+    // After evaluation, the assembled value needs the buffer, not the
+    // broader alias used to reach it. Keep the actual field projection.
+    pub(super) fn member_backing(&self, view: &Expr) -> Option<(LocalId, Place)> {
+        if let ExprKind::Intrinsic(crate::ir::Intrinsic::StringAsStr, args) = &view.kind {
+            let [CallArg::Borrow(base)] = args.as_slice() else { return None };
+            let place = place_of(base)?;
+            if self.inline_alias_root(&place).is_some() {
+                let target = self.owned_alias_place(&place)?;
+                return Some((self.owned_storage_root(&target)?, target));
+            }
+        }
+        self.referenced_view_backing(view)
+    }
+
     pub(super) fn referenced_view_backing(&self, mut view: &Expr) -> Option<(LocalId, Place)> {
         while let ExprKind::Slice { base, .. } = &view.kind {
             if !matches!(base.ty, Ty::Slice(_) | Ty::Str) {
@@ -120,8 +147,7 @@ impl Analyzer<'_> {
             let ExprKind::Slice { base, .. } = &view.kind else { unreachable!() };
             view = base;
         }
-        let slice = matches!(source.kind, ExprKind::Slice { .. }).then_some(source);
-        self.scan_direct_borrow(usage, place, slice, live);
+        self.scan_direct_borrow(usage, place, source, live);
     }
 
     pub(super) fn direct_slice_chain<'b>(
@@ -201,7 +227,7 @@ impl Analyzer<'_> {
         };
         let slot = self.reserve_slice_capture(owner, &place);
         live.insert(usage);
-        self.scan_direct_borrow(usage, &place, Some(view), live);
+        self.scan_direct_borrow(usage, &place, view, live);
         self.release_slice_capture(slot);
     }
 

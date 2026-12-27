@@ -5,13 +5,10 @@
 // `xs[lo..hi]` lends its whole base, and an element of a slice is read
 // through what the slice views (oc_index, oc_each).
 //
-// The base is borrowed before its bounds are computed ([expr.order]:
-// operands run left to right), and stays borrowed while the view is used.
-// So a bound that is not a literal runs while the base is held shared: it
-// may read the base (`xs[1..xs.len()]`) and may not write or move it. The
-// source checkers allow both. A bound that writes the base is harmless
-// as the compilers order it today, and one that moves the base leaves a
-// view of freed storage (#217); the MIR rejects each.
+// A bound can invalidate storage selected by the base (#217), so keep
+// it borrowed while the bounds run. A fixed array local has inline
+// storage and the slice takes its pointer after both bounds. See
+// late_array for when the base needs no earlier read.
 
 import self.ir.{Expr, ExprKind}
 import self.body.{Body}
@@ -25,6 +22,7 @@ import self.oc_mir.{Arg, Dest, held}
 import self.oc_build.{Cx, deliver, owner, temp, view_part}
 import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, text_slot, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
+import self.oc_var.{has_init}
 import self.oc_index.{is_indexed, literal_indices, indexed}
 import self.oc_match.{shared_access}
 
@@ -96,9 +94,25 @@ pub fn slice_inert(b: Body, e: Id[Expr]) -> bool {
     }
 }
 
-/// Slice `e` lent to a call: its base is lent, pending as a lent place
-/// is where the bounds are literals, else held shared from now while
-/// each bound is computed, until the call ends.
+/// A direct local has no base projections to evaluate. The bounds must
+/// not be able to hide an earlier use before initialization or after a
+/// move. Even a copy array can be moved by an explicit `take`.
+pub fn late_array(g: Globals, src: Sources, b: Body, cx: Cx, base: Id[Expr]) -> bool {
+    ref x = b.exprs.get(base)
+    if x.ty is .Array(_) && x.kind is .Local(u) && cx.aliases[u as usize] is None && g.ir_is_copy(src, x.ty) && !scoped_kind(g, src, x.ty) && has_init(b, u) {
+        for (_, e) in b.exprs {
+            match e.kind {
+                .Take(p) | .Move(p) => if p.root is .Local(v) && v == u { return false },
+                _ => {},
+            }
+        }
+        return true
+    }
+    false
+}
+
+/// Computed bounds require a hold at the pointer read, before any
+/// later operand can change the storage lent to the call.
 pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     const (base, lo, hi) = match parts(b, e) {
         Some(p) => p,
@@ -108,6 +122,10 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
     if literal(b, lo) && literal(b, hi) {
         return Ok(take pend)
     }
+    const late = late_array(g, src, b, cx, base)
+    if late {
+        bounds(g, src, b, mut cx, lo, hi)?
+    }
     var held = match take pend {
         .Lend(a, _) => {
             const h = hold_operand(mut cx, mut earlier, take a)?
@@ -115,12 +133,14 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
         },
         other => other,
     }
-    bounds(g, src, b, mut cx, lo, hi)?
+    if !late {
+        bounds(g, src, b, mut cx, lo, hi)?
+    }
     Ok(take held)
 }
 
-/// The caller already protects the base. Bounds have effects even when
-/// the graph needs only the leaf, not the selected range.
+/// Bounds have effects even when the graph needs only the leaf,
+/// not the selected range.
 pub fn bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
     bound(g, src, b, mut cx, lo)?
     bound(g, src, b, mut cx, hi)

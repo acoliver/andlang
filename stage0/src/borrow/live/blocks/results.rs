@@ -159,7 +159,7 @@ pub(super) fn parts_have_exits(parts: &[ResultPart<'_>]) -> bool {
     })
 }
 
-fn input_completes(input: &Expr) -> bool {
+pub(in crate::borrow::live) fn input_completes(input: &Expr) -> bool {
     input.ty != Ty::Never && cleanup_jump(input).is_none()
 }
 
@@ -224,6 +224,19 @@ impl Analyzer<'_> {
             parts.push(ResultPart::Stable(id, value));
         } else if let Some((owner, place, value, source)) = self.direct_value_borrow(value) {
             parts.push(ResultPart::Captured { owner, place, value, source });
+        } else if self.projected_copy(value).is_some()
+            || matches!(value.kind, ExprKind::Local(id) if self.mutable_descriptor(id))
+            || matches!(value.kind, ExprKind::Call(..) | ExprKind::GenericCall(..) | ExprKind::CallValue(..))
+        {
+            // Evaluate once, then keep every possible result place across cleanup or target indices.
+            let mut places = Vec::new();
+            self.collect_initializer_places(value, &mut places);
+            parts.push(ResultPart::Plain(value));
+            for place in places {
+                if let Some(owner) = self.owned_storage_root(&place) {
+                    parts.push(ResultPart::Held(owner, place, value.loc.span));
+                }
+            }
         } else {
             // Constructors evaluate their members in written order.
             match &value.kind {
@@ -555,7 +568,7 @@ impl Analyzer<'_> {
                             arm,
                             guard_plan: None,
                             transfer: AssignmentMatchTransfer::Exit(Box::new(jump)),
-                        })
+                        });
                     }
                     MatchArmTransfer::Body { result, guard_plan } => (result, guard_plan),
                 };

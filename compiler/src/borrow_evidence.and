@@ -11,7 +11,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Expr, Block, Stmt, CallArg}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add}
+import self.borrow_types.{LiveUse, live_add, live_binding}
 import self.borrow_plan.{Scope, Part, JumpResult, ForwardedResult, SequencePrefix, JumpArm, parts_have_exits}
 import self.borrow_ir.{place_indices}
 import self.borrow_shape.{scalar, scalar_call_result, part_values}
@@ -469,7 +469,7 @@ impl Globals {
         loop {
             const Some(u) = uses.pop() else { break }
             for r in u.reads {
-                if r is .Local(id) {
+                if live_binding(r) is Some(id) {
                     self.bw.pending_view_uses.push((id, u.span))
                 }
             }

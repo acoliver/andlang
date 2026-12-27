@@ -5,11 +5,24 @@
 // `crosses_registered_defer`, `scan_crossed_loop_defers`; cfg.rs
 // `register_result_place`, `cleanup_use`).
 
-import self.ir.{Place, Expr, Block, Stmt, copy_place}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, ExprKind, Block, Stmt, Arm, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{ReachingView, LiveUse, live_add, live_remove}
+import self.borrow_types.{Origin, ReachingView, LiveUse, Slot, new_view, live_cmp, live_add, live_remove, live_has, live_binding, kill_local, live_copy, live_extend, o_union}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, JumpArm, CleanupPath, parts_have_exits}
 import self.borrow_evidence.{InputUse}
+
+fn demands(live: [LiveUse], id: u32) -> List[LiveUse] {
+    var selected = List[LiveUse].new()
+    if live_has(live, LiveUse.Local(id)) {
+        selected.push(LiveUse.Local(id))
+    } else {
+        for u in live {
+            if live_binding(u) == Some(id) { selected.push(u) }
+        }
+    }
+    selected
+}
 
 impl Globals {
     /// A jump whose result's parts fall through: the result is live
@@ -83,7 +96,7 @@ impl Globals {
 
     pub fn register_result_place(mut self, src: Sources, part: Part, slot: usize) {
         match part {
-            .Captured(owner, p, _, _) | .ReferencedView(owner, p, _) => {
+            .Captured(owner, p, _, _) | .ReferencedView(owner, p, _) | .Held(owner, p, _) => {
                 if self.owned_storage_root(src, p) == Some(owner) {
                     self.cap_insert(slot, copy_place(p))
                 }
@@ -97,7 +110,7 @@ impl Globals {
         match part {
             .Captured(owner, _, value, source) => Some(LiveUse.CleanupResult(slot, owner, self.espan(source.unwrap_or(value)))),
             .ReferencedView(owner, _, value) => Some(LiveUse.CleanupResult(slot, owner, self.espan(value))),
-            .BoxAddress(owner, creation) => Some(LiveUse.CleanupResult(slot, owner, creation)),
+            .BoxAddress(owner, creation) | .Held(owner, _, creation) => Some(LiveUse.CleanupResult(slot, owner, creation)),
             .Stable(id, _) | .RefAddress(id) => Some(LiveUse.Local(id)),
             _ => None,
         }
@@ -113,7 +126,7 @@ impl Globals {
                 self.scan_live_result(src, value, mut live)
             },
             .Plain(value) | .Stable(_, value) => self.scan_live_result(src, value, mut live),
-            .BoxAddress(_, _) => {
+            .BoxAddress(_, _) | .Held(..) => {
                 const _ = live_remove(mut live, usage.unwrap())
             },
             .RefAddress(id) => live_add(mut live, LiveUse.Local(id)),
@@ -164,7 +177,15 @@ impl Globals {
                 self.bw.pending_view_uses.truncate(use_depth)
             }
             self.reaching_views(src, stmts[..k], stmts[k], live[..], reaching_depth)
+            const depth = self.bw.operand_places.len()
+            var snapshots = List[(Id[Expr], List[Place])].new()
+            match stmts[k] {
+                .Expr(e) | .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) => self.snapshot_inputs(src, stmts[..k], e, mut snapshots),
+                _ => {},
+            }
+            for snapshot in take snapshots { self.bw.operand_places.push(take snapshot) }
             self.scan_live_stmt(src, stmts[k], mut live)
+            self.bw.operand_places.truncate(depth)
             self.record_prefix_uses(mut uses)
         }
         self.bw.reaching.truncate(reaching_depth)
@@ -173,9 +194,147 @@ impl Globals {
         self.bw.pending_view_uses.truncate(use_depth)
     }
 
-    /// A whole assignment replaces the descriptor, including its
-    /// origins. Use the nearest definition on a straight-line path.
-    /// At an unknown write or a control-flow join keep the union instead.
+    fn view_slot(self, src: Sources, id: u32) -> bool {
+        const ty = self.bw_local_ty(id)
+        self.mutable_descriptor(src, id) || (self.bw_local_kind(id) is .Const && self.bw_scoped(src, ty) && !(ty is .Fn(_)))
+    }
+
+    pub fn record_members(mut self, src: Sources, id: u32) {
+        const ty = self.bw_local_ty(id)
+        if self.bw.report && self.view_slot(src, id) && self.splits(src, ty) {
+            self.bw.member_counts[id as usize] = self.leaves(src, ty)
+        }
+    }
+
+    // Only inline scoped aggregates have parts with separate loans.
+    fn splits(self, src: Sources, t: Ty) -> bool {
+        (t is .Struct(_) || t is .Tuple(_)) && self.bw_scoped(src, t)
+    }
+
+    fn leaves(self, src: Sources, t: Ty) -> u32 {
+        if !self.splits(src, t) { return 1 }
+        const n = match t {
+            .Struct(s) => self.structs[s as usize].fields.len(),
+            .Tuple(i) => self.tables.tuples[i as usize].len(),
+            _ => 0,
+        }
+        self.leaves_before(src, t, n as! u32)
+    }
+
+    fn leaves_before(self, src: Sources, t: Ty, field: u32) -> u32 {
+        var n: u32 = 0
+        for i in 0..field { n += self.leaves(src, self.proj_ty(t, Proj.Field(i))) }
+        n
+    }
+
+    /// The first leaf of a field, and the leaf after its last.
+    pub fn field_leaves(self, src: Sources, t: Ty, field: u32) -> (u32, u32) {
+        const start = self.leaves_before(src, t, field)
+        (start, start + self.leaves(src, self.proj_ty(t, Proj.Field(field))))
+    }
+
+    /// Adds the uses that read one leaf of a slot, or all of it.
+    pub fn add_slot_uses(self, slot: Slot, leaf: u32?, mut out: List[LiveUse]) {
+        const id = slot.id
+        if slot.part is Some(part) {
+            if leaf is Some(i) {
+                live_add(mut out, LiveUse.Field(id, part.0 + i))
+            } else {
+                for i in 0..part.1 { live_add(mut out, LiveUse.Field(id, part.0 + i)) }
+            }
+        } else if leaf is Some(i) && i < self.bw.member_counts[id as usize] {
+            live_add(mut out, LiveUse.Field(id, i))
+        } else {
+            live_add(mut out, LiveUse.Local(id))
+        }
+    }
+
+    /// A store satisfies the demands on its slot, returned relative to it.
+    /// A whole demand includes every sibling; split it only for a part.
+    pub fn take_slot(self, mut live: List[LiveUse], slot: Slot) -> List[u32?] {
+        const id = slot.id
+        var taken = List[u32?].new()
+        if slot.part is Some(part) {
+            if live_remove(mut live, LiveUse.Local(id)) {
+                for i in 0..self.bw.member_counts[id as usize] { live_add(mut live, LiveUse.Field(id, i)) }
+            }
+            for i in 0..part.1 {
+                if live_remove(mut live, LiveUse.Field(id, part.0 + i)) { taken.push(Some(i)) }
+            }
+        } else {
+            const selected = demands(live[..], id)
+            for u in selected {
+                const leaf: u32? = match u { .Field(_, i) => Some(i), _ => None }
+                taken.push(leaf)
+            }
+            kill_local(mut live, id)
+        }
+        taken
+    }
+
+    pub fn projected_copy(self, src: Sources, e: Id[Expr]) -> Slot? {
+        ref x = self.body.exprs.get(e)
+        if !(x.kind is .Field(_, _)) || !self.bw_scoped(src, x.ty) { return None }
+        const p = self.place_of(e)?
+        const id = match p.root { .Local(r) => r, _ => return None }
+        self.inline_slot(src, id, p.path[..0], p.path[..])
+    }
+
+    fn inline_slot(self, src: Sources, id: u32, prefix: [Proj], path: [Proj]) -> Slot? {
+        if prefix.is_empty() && path.is_empty() {
+            return if self.view_slot(src, id) { Some(Slot { id, part: None }) } else { None }
+        }
+        if self.bw.member_counts[id as usize] == 0 { return None }
+        const (base, first) = self.member_start(src, self.bw_local_ty(id), prefix)?
+        const (t, rest) = self.member_start(src, base, path)?
+        Some(Slot { id, part: Some((first + rest, self.leaves(src, t))) })
+    }
+
+    // The type a path of inline fields selects, and its first leaf.
+    fn member_start(self, src: Sources, whole: Ty, path: [Proj]) -> (Ty, u32)? {
+        var t = whole
+        var start: u32 = 0
+        for part in path {
+            const i = match part { .Field(n) => n, _ => return None }
+            if !self.splits(src, t) { return None }
+            start += self.leaves_before(src, t, i)
+            t = self.proj_ty(t, part)
+        }
+        Some((t, start))
+    }
+
+    // Only an exact inline destination proves a slot or member replacement.
+    pub fn descriptor_slot(self, src: Sources, p: Place) -> Slot? {
+        const root = match p.root { .Local(r) => r, _ => return None }
+        if !self.bw.alias[root as usize] {
+            return self.inline_slot(src, root, p.path[..0], p.path[..])
+        }
+        if self.bw.alias_places[root as usize] is Some(base) {
+            const id = match base.root { .Local(r) => r, _ => return None }
+            return self.inline_slot(src, id, base.path[..], p.path[..])
+        }
+        const id = self.bw.alias_storage[root as usize]?
+        const ty = self.bw_local_ty(id)
+        if !(ty is .Str || ty is .Slice(_)) { return None }
+        self.inline_slot(src, id, p.path[..0], p.path[..])
+    }
+
+    pub fn alias_read(self, src: Sources, e: Id[Expr]) -> (u32, Slot)? {
+        if !self.scoped_expr(src, e) { return None }
+        const p = self.place_of(e)?
+        if p.root is .Local(id) && self.bw_local_kind(id) is .Ref(_) {
+            return Some((id, self.descriptor_slot(src, p)?))
+        }
+        None
+    }
+
+    fn copy_slot(self, src: Sources, e: Id[Expr]) -> Slot? {
+        if self.projected_copy(src, e) is Some(slot) { return Some(slot) }
+        if self.alias_read(src, e) is Some((_, slot)) { return Some(slot) }
+        Some(Slot { id: self.copied_ref(src, e)?, part: None })
+    }
+
+    /// Narrow only when every incoming path has a known definition.
     fn reaching_views(mut self, src: Sources, before: [Stmt], current: Stmt, live: [LiveUse], base: usize) {
         var i = self.bw.reaching.len()
         while i > base {
@@ -184,34 +343,284 @@ impl Globals {
                 const _ = self.bw.reaching.remove(i)
             }
         }
-        for u in live {
-            if u is .Local(id) && self.mutable_descriptor(id) && !self.has_reaching_view(id) && self.preserves_view(current, id) {
-                var k = before.len()
-                while k > 0 {
-                    k -= 1
-                    const def = match before[k] {
-                        .Let(i, e) if i == id => e,
-                        .Assign(p, v) if p.root is .Local(i) && i == id && p.path.is_empty() => Some(v),
-                        _ => None,
-                    }
-                    if def is Some(e) {
-                        const origins = self.bw_value(src, e)
-                        var places = List[Place].new()
-                        self.collect_initializer_places(src, e, mut places)
-                        self.bw.reaching.push(ReachingView { local: id, start: k, origins, places })
-                        break
-                    }
-                    if !self.preserves_view(before[k], id) {
-                        break
-                    }
+        // A read inside this statement can need another member than the continuation.
+        var queries = live_copy(live)
+        match current {
+            .Expr(e) | .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) => {
+                const _ = self.collect_view_reads(src, e, mut queries)
+            },
+            _ => {},
+        }
+        for u in queries {
+            if live_binding(u) is Some(id) && self.view_slot(src, id) && !self.has_reaching_view(u) && self.preserves_view(current, id) {
+                var needed = List[LiveUse].new()
+                needed.push(u)
+                var view = new_view(u, before.len())
+                if self.reaching_stores(src, before, mut needed, mut view, true) && needed.is_empty() {
+                    self.bw.reaching.push(take view)
                 }
             }
         }
     }
 
-    fn has_reaching_view(self, id: u32) -> bool {
+    // Resolve reads at the operand, before a later operand can replace
+    // the descriptor. An unstable prefix requires the full union.
+    pub fn snapshot_inputs(self, src: Sources, before: [Stmt], e: Id[Expr], mut out: List[(Id[Expr], List[Place])]) {
+        if before.len() == 0 || !self.linear_kind(e) { return }
+        if self.scoped_expr(src, e) && self.copy_slot(src, e) is Some(slot) {
+            var view = new_view(LiveUse.Local(slot.id), before.len())
+            if self.trace_slot(src, before, slot, mut view) {
+                out.push((e, std.mem.replace(mut view.places, List.new())))
+            }
+        }
+        for child in self.expr_kids(e) {
+            self.snapshot_inputs(src, before, child, mut out)
+            if !self.copy_inputs_stable(child) { break }
+        }
+    }
+
+    // Whether every path has a known definition of the slot; its loans go to `view`.
+    fn trace_slot(self, src: Sources, before: [Stmt], slot: Slot, mut view: ReachingView) -> bool {
+        var needed = List[LiveUse].new()
+        self.add_slot_uses(slot, None, mut needed)
+        !needed.is_empty() && self.reaching_stores(src, before, mut needed, mut view, false) && needed.is_empty()
+    }
+
+    fn clears_list(self, t: u32) -> bool {
+        const id = match self.lang_struct("list") { Some(i) => i, None => return false }
+        const template = match self.fns[t as usize].inst { Some(x) => x.0, None => t }
+        self.method_named(Ty.Struct(id), "clear") == Some(template)
+    }
+
+    // Only a complete standalone effect can discharge a demand. Independent
+    // copies retain their own demands until we reach their creation point.
+    fn transfer_slots(self, src: Sources, kind: ExprKind, mut needed: List[LiveUse]) -> bool {
+        match kind {
+            .Call(t, args) | .GenericCall(t, _, args) => {
+                if args.len() == 1 && args[0] is .Mut(p, _) && self.clears_list(t) && self.descriptor_slot(src, p) is Some(slot) {
+                    const _ = self.take_slot(mut needed, slot)
+                    return true
+                }
+            },
+            .Intrinsic(name, args) if name == "MemSwap" => {
+                if args[0] is .Mut(p, _) && args[1] is .Mut(q, _) && self.descriptor_slot(src, p) is Some(a) && self.descriptor_slot(src, q) is Some(b) {
+                    // Take both demands before restoring either source.
+                    const left = self.take_slot(mut needed, a)
+                    const right = self.take_slot(mut needed, b)
+                    for leaf in left { self.add_slot_uses(b, leaf, mut needed) }
+                    for leaf in right { self.add_slot_uses(a, leaf, mut needed) }
+                    return true
+                }
+            },
+            _ => {},
+        }
+        false
+    }
+
+    // Only a standalone binding with stable inputs can trace a copied
+    // text component to the beginning of the statement.
+    pub fn component_origins(self, src: Sources, before: [Stmt], x: Id[Expr], part: Id[Expr]) -> List[Origin] {
+        if !before.is_empty() && self.ety(part) is .Str && self.copy_inputs_stable(x) && self.copy_slot(src, part) is Some(slot) {
+            var view = new_view(LiveUse.Local(slot.id), before.len())
+            if self.trace_slot(src, before, slot, mut view) {
+                return std.mem.replace(mut view.origins, List.new())
+            }
+        }
+        self.bw_value(src, part)
+    }
+
+    // A store satisfies a demand only on its own path. For a copy,
+    // follow its source at the copy site, before any later replacement.
+    fn reaching_stores(self, src: Sources, before: [Stmt], mut needed: List[LiveUse], mut view: ReachingView, outer: bool) -> bool {
+        var k = before.len()
+        while k > 0 && !needed.is_empty() {
+            k -= 1
+            ref st = before[k]
+            if st is .Expr(e) {
+                ref x = self.body.exprs.get(e)
+                if self.transfer_slots(src, x.kind, mut needed) {
+                    if outer && view.start == before.len() { view.start = k }
+                    continue
+                }
+                if x.kind is .If(..) || x.kind is .Match(..) {
+                    // Do not reuse the joined value inside an arm.
+                    if outer && view.start == before.len() { view.start = k }
+                    const ok = match x.kind {
+                        .If(test, yes, no) => self.reaching_if(src, test, yes, no, mut needed, mut view),
+                        .Match(test, arms, _) => self.match_reaching(src, test, arms, mut needed, mut view),
+                        _ => false,
+                    }
+                    if !ok { return false }
+                    continue
+                }
+            }
+            const store: (Slot, Id[Expr])? = match st {
+                .Let(id, Some(v)) => Some((Slot { id, part: None }, v)),
+                .Assign(p, v) => match self.descriptor_slot(src, p) {
+                    Some(slot) => Some((slot, v)),
+                    None => None,
+                },
+                _ => None,
+            }
+            if store is Some((slot, v)) {
+                const taken = self.take_slot(mut needed, slot)
+                for u in needed {
+                    if live_binding(u) is Some(id) && !self.preserves_view_expr(v, id) { return false }
+                }
+                if outer && !taken.is_empty() && view.start == before.len() { view.start = k }
+                for leaf in taken { self.reaching_value(src, v, leaf, mut needed, mut view) }
+                continue
+            }
+            for u in needed {
+                if live_binding(u) is Some(id) && !self.preserves_view(st, id) { return false }
+            }
+        }
+        true
+    }
+
+    // Transfer copies at construction, not when the resulting view is used.
+    fn reaching_value(self, src: Sources, e: Id[Expr], leaf0: u32?, mut needed: List[LiveUse], mut view: ReachingView) {
+        ref x = self.body.exprs.get(e)
+        if !self.bw_scoped(src, x.ty) { return }
+        // A value without separate parts is its own only leaf.
+        const leaf = if self.splits(src, x.ty) { leaf0 } else { None }
+        if self.copy_slot(src, e) is Some(slot) {
+            self.add_slot_uses(slot, leaf, mut needed)
+            return
+        }
+        match x.kind {
+            .Struct(_, fields) | .Variant(_, _, fields) if self.copy_inputs_stable(e) => {
+                for f in fields {
+                    self.reaching_member(src, x.ty, f.0, f.1, leaf, mut needed, mut view)
+                }
+            },
+            .Tuple(parts) | .Array(parts) if self.copy_inputs_stable(e) => {
+                for i in 0..parts.len() {
+                    self.reaching_member(src, x.ty, i as! u32, parts[i], leaf, mut needed, mut view)
+                }
+            },
+            .If(test, yes, Some(no)) if self.body.blocks.get(yes).stmts.is_empty() && self.body.blocks.get(no).stmts.is_empty() && self.copy_inputs_stable(test) => {
+                for b in [yes, no] {
+                    if self.body.blocks.get(b).tail is Some(t) { self.reaching_value(src, t, leaf, mut needed, mut view) }
+                }
+            },
+            _ => {
+                const _ = o_union(mut view.origins, self.bw_value(src, e)[..])
+                self.collect_initializer_places(src, e, mut view.places)
+            },
+        }
+    }
+
+    fn reaching_member(self, src: Sources, whole: Ty, field: u32, part: Id[Expr], leaf: u32?, mut needed: List[LiveUse], mut view: ReachingView) {
+        if leaf is Some(i) {
+            const (start, end) = self.field_leaves(src, whole, field)
+            if start <= i && i < end { self.reaching_value(src, part, Some(i - start), mut needed, mut view) }
+        } else {
+            self.reaching_value(src, part, None, mut needed, mut view)
+        }
+    }
+
+    fn match_reaching(self, src: Sources, scrutinee: Id[Expr], arms: List[Arm], mut needed: List[LiveUse], mut view: ReachingView) -> bool {
+        for arm in arms {
+            if arm.guard is Some(_) { return false }
+        }
+        var joined = List[LiveUse].new()
+        for arm in arms {
+            ref body = self.body.exprs.get(arm.body)
+            if body.kind is .Block(b) {
+                var branch = live_copy(needed[..])
+                if !self.reaching_arm(src, b, mut branch, mut view) { return false }
+                live_extend(mut joined, branch[..])
+            } else { return false }
+        }
+        for u in joined {
+            if live_binding(u) is Some(id) && !self.preserves_view_expr(scrutinee, id) { return false }
+        }
+        needed.clear()
+        live_extend(mut needed, joined[..])
+        true
+    }
+
+    // An earlier operand can replace a later operand's source. Only trace
+    // copies to the start of an expression when all its inputs are stable.
+    fn copy_inputs_stable(self, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        if !self.linear_kind(e) || x.kind is .CallValue(_, _) { return false }
+        if self.call_args_of(e) is Some(args) {
+            for a in args {
+                if a is .Mut(_, _) || a is .MutView(_, _, _) { return false }
+            }
+        }
+        for child in self.expr_kids(e) {
+            if !self.copy_inputs_stable(child) { return false }
+        }
+        true
+    }
+
+    fn reaching_if(self, src: Sources, test: Id[Expr], yes: Id[Block], no: Id[Block]?, mut needed: List[LiveUse], mut view: ReachingView) -> bool {
+        // Each arm satisfies its own demands. What remains on either
+        // path is still needed before the branch.
+        var other = live_copy(needed[..])
+        if !self.reaching_arm(src, yes, mut needed, mut view) {
+            return false
+        }
+        if no is Some(b) && !self.reaching_arm(src, b, mut other, mut view) {
+            return false
+        }
+        live_extend(mut needed, other[..])
+        for u in needed {
+            if live_binding(u) is Some(id) && !self.preserves_view_expr(test, id) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn reaching_arm(self, src: Sources, b: Id[Block], mut needed: List[LiveUse], mut view: ReachingView) -> bool {
+        ref arm = self.body.blocks.get(b)
+        // A deferred write executes after the tail, not at registration.
+        for st in arm.stmts {
+            if st is .Defer(_) {
+                return false
+            }
+        }
+        if arm.tail is Some(t) {
+            for u in needed {
+                if live_binding(u) is Some(id) && !self.preserves_view_expr(t, id) {
+                    return false
+                }
+            }
+        }
+        self.reaching_stores(src, arm.stmts[..], mut needed, mut view, false)
+    }
+
+    fn copied_ref(self, src: Sources, e: Id[Expr]) -> u32? {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Local(id) if self.view_slot(src, id) => Some(id),
+            .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
+                .Local(id) if self.view_slot(src, id) => Some(id),
+                _ => None,
+            },
+            .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
+                if (args.len() == 1 || self.result_borrows_first(x.kind)) && args[0] is .Borrow(v) {
+                    ref a = self.body.exprs.get(v)
+                    if a.kind is .Deref(inner) {
+                        ref base = self.body.exprs.get(inner)
+                        if base.kind is .Local(id) && self.shared_slot(id) {
+                            return Some(id)
+                        }
+                    }
+                }
+                None
+            },
+            _ => None,
+        }
+    }
+
+    fn has_reaching_view(self, u: LiveUse) -> bool {
         for view in self.bw.reaching {
-            if view.local == id {
+            if live_cmp(view.demand, u) == 0 {
                 return true
             }
         }
@@ -222,13 +631,23 @@ impl Globals {
         match s {
             .Let(_, Some(e)) | .Expr(e) => self.preserves_view_expr(e, id),
             .Let(_, None) | .Defer(_) => true,
-            .Assign(p, e) => p.path.is_empty() && !self.view_root(p, id) && self.preserves_view_expr(e, id),
-            _ => false,
+            .LetRef(_, p) => {
+                for part in p.path { if !(part is .Field(_)) { return false } }
+                true
+            },
+            .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+                for part in p.path {
+                    if !(part is .Field(_)) {
+                        return false
+                    }
+                }
+                !self.view_root(p, id) && self.preserves_view_expr(e, id)
+            },
         }
     }
 
     fn view_root(self, p: Place, id: u32) -> bool {
-        p.root is .Local(i) && (i == id || self.bw.alias_storage[i as usize] == Some(id))
+        p.root is .Local(i) && (i == id || self.bw.alias_storage[i as usize] == Some(id) || (!p.path.is_empty() && p.path[0] is .Deref))
     }
 
     fn preserves_view_expr(self, e: Id[Expr], id: u32) -> bool {
@@ -238,8 +657,9 @@ impl Globals {
         }
         if self.call_args_of(e) is Some(args) {
             for arg in args {
-                if arg is .Mut(p, _) && self.view_root(p, id) {
-                    return false
+                match arg {
+                    .Mut(p, _) | .MutView(_, p, _) => if self.view_root(p, id) { return false },
+                    _ => {},
                 }
             }
         }
@@ -256,7 +676,12 @@ impl Globals {
         for d in self.scope_defers(self.whole(b)) {
             self.bw.enclosing_defers.push(d)
         }
+        const depth = self.bw.operand_places.len()
+        var snapshots = List[(Id[Expr], List[Place])].new()
+        self.snapshot_inputs(src, self.body.blocks.get(b).stmts[..], tail, mut snapshots)
+        for snapshot in take snapshots { self.bw.operand_places.push(take snapshot) }
         self.scan_live_result(src, tail, mut live)
+        self.bw.operand_places.truncate(depth)
         self.bw.enclosing_defers.truncate(base)
     }
 

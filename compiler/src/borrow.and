@@ -54,8 +54,50 @@ impl Globals {
 
     /// Adds origins `o` to local `id`.
     pub fn bw_add(mut self, id: u32, o: [Origin]) {
-        if o_union(mut self.bw.origins[id as usize], o) {
-            self.bw.changed = true
+        self.add_at(id, o, None)
+    }
+
+    // A whole store or a second field widens a field-only origin permanently.
+    // This can change readers even if the root's origin set did not grow.
+    pub fn add_at(mut self, id: u32, origins: [Origin], field: u32?) {
+        for o in origins {
+            if o_add(mut self.bw.origins[id as usize], o) {
+                self.bw.changed = true
+                if field is Some(i) { self.bw.field_only.push((id, o, i)) }
+            } else {
+                for k in 0..self.bw.field_only.len() {
+                    const entry = self.bw.field_only[k]
+                    if entry.0 == id && entry.1 == o && Some(entry.2) != field {
+                        const _ = self.bw.field_only.remove(k)
+                        self.bw.changed = true
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn store_field(self, id: u32, p: Place) -> u32? {
+        const ty = self.bw_local_ty(id)
+        if p.root is .Local(root) && root == id && (ty is .Tuple(_) || ty is .Struct(_)) && !p.path.is_empty() && p.path[0] is .Field(i) {
+            return Some(i)
+        }
+        None
+    }
+
+    // An opaque mutable call could redistribute the fields of its argument.
+    pub fn widen_mut_target(mut self, p: Place) {
+        if p.root is .Local(root) {
+            const id = self.bw.alias_storage[root as usize].unwrap_or(root)
+            if self.store_field(id, p) is Some(_) { return }
+            var k = self.bw.field_only.len()
+            while k > 0 {
+                k -= 1
+                if self.bw.field_only[k].0 == id {
+                    const _ = self.bw.field_only.remove(k)
+                    self.bw.changed = true
+                }
+            }
         }
     }
 
@@ -144,20 +186,21 @@ impl Globals {
     }
 
     /// What borrowing the value of `e` borrows from.
-    pub fn bw_borrow_of(self, src: Sources, e: Id[Expr]) -> List[Origin] {
+    pub fn bw_borrow_of(self, src: Sources, e: Id[Expr], result: Ty) -> List[Origin] {
         ref x = self.body.exprs.get(e)
-        if self.bw_scoped(src, x.ty) {
+        // A scoped aggregate can lend its own storage as well as the
+        // descriptors it contains. bw_place_origins includes both.
+        if self.bw_scoped(src, x.ty) && !((x.ty is .Struct(_) || x.ty is .Tuple(_) || x.ty is .Enum(_) || x.ty is .Array(_)) && self.lends_to(x.ty, result)) {
             return self.bw_value(src, e)
         }
-        // Nothing can be borrowed out of a number or a plain record.
-        if !self.can_lend(x.ty) {
+        if !self.lends_to(x.ty, result) {
             return List.new()
         }
         if self.place_of(e) is Some(p) {
             return self.bw_place_origins(src, p)
         }
         match x.kind {
-            .Temp(y) => self.bw_borrow_of(src, y),
+            .Temp(y) => self.bw_borrow_of(src, y, result),
             _ => {
                 var o = List[Origin].new()
                 o.push(o_temp())
@@ -186,7 +229,7 @@ impl Globals {
             t = self.proj_ty(t, pr)
         }
         if self.bw_scoped(src, self.bw_local_ty(id)) {
-            const _ = o_union(mut o, self.bw.origins[id as usize][..])
+            return self.read_origins(id, p)
         } else {
             // A scoped part of a non-scoped value: only through a
             // reference or element of a borrowed container.
@@ -195,9 +238,40 @@ impl Globals {
         o
     }
 
-    pub fn bw_arg(self, src: Sources, a: CallArg) -> List[Origin] {
+    pub fn read_origins(self, id: u32, p: Place) -> List[Origin] {
+        var o = List[Origin].new()
+        const _ = o_union(mut o, self.bw.origins[id as usize][..])
+        if self.store_field(id, p) is Some(i) {
+            for entry in self.bw.field_only {
+                if entry.0 == id && entry.2 != i {
+                    for k in 0..o.len() {
+                        if o[k] == entry.1 {
+                            const _ = o.remove(k)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        o
+    }
+
+    // A method result can only borrow its receiver, even when another
+    // argument is a different field of the same owner.
+    pub fn result_borrows_first(self, kind: ExprKind) -> bool {
+        match kind {
+            .Call(t, _) | .GenericCall(t, _, _) => {
+                const callee = t as usize
+                ref sig = self.sigs[callee]
+                self.borrows_first(callee) || (!sig.params.is_empty() && sig.params[0].name.as_str() == "self")
+            },
+            _ => false,
+        }
+    }
+
+    pub fn bw_arg(self, src: Sources, a: CallArg, result: Ty) -> List[Origin] {
         match a {
-            .Borrow(v) => self.bw_borrow_of(src, v),
+            .Borrow(v) => self.bw_borrow_of(src, v, result),
             .Take(v) => self.bw_value(src, v),
             .Mut(p, _) | .MutView(_, p, _) => self.bw_place_origins(src, p),
         }
@@ -229,12 +303,13 @@ impl Globals {
                 }
                 for c in caps {
                     const _ = o_add(mut o, o_local(c.0))
+                    const _ = o_union(mut o, self.bw.origins[c.0 as usize][..])
                 }
             },
             .CallValue(c, args) => {
                 const _ = o_union(mut o, self.bw_value(src, c)[..])
                 for a in args {
-                    const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }
             },
             .Move(p) | .Take(p) => return self.bw_read_place(src, p),
@@ -246,7 +321,7 @@ impl Globals {
                 }
                 o.push(o_static())
             },
-            .Slice(base, _, _, _) => return self.bw_borrow_of(src, base),
+            .Slice(base, _, _, _) => return self.bw_borrow_of(src, base, x.ty),
             _ => self.bw_value_parts(src, e, mut o),
         }
         o
@@ -259,18 +334,16 @@ impl Globals {
         match x.kind {
             .Intrinsic(_, args) => {
                 for a in args {
-                    const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }
             },
-            .Call(t, args) | .GenericCall(t, _, args) => {
-                const callee = t as usize
-                const has_self = !self.sigs[callee].params.is_empty() && self.sigs[callee].params[0].name.as_str() == "self"
-                const first_only = has_self || self.borrows_first(callee)
+            .Call(_, args) | .GenericCall(_, _, args) => {
+                const first_only = self.result_borrows_first(x.kind)
                 for (k, a) in args.enumerate() {
                     if first_only && k > 0 {
                         break
                     }
-                    const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }
             },
             .Struct(_, fs) | .Variant(_, _, fs) => {
@@ -312,10 +385,10 @@ impl Globals {
     /// view of a string, array or boxed value inside it).
     pub fn can_lend(self, t: Ty) -> bool {
         var seen = List[Ty].new()
-        self.can_lend_in(t, mut seen)
+        self.can_lend_in(t, true, mut seen)
     }
 
-    pub fn can_lend_in(self, t: Ty, mut seen: List[Ty]) -> bool {
+    pub fn can_lend_in(self, t: Ty, indirect: bool, mut seen: List[Ty]) -> bool {
         if seen.contains(t) {
             return false
         }
@@ -323,10 +396,11 @@ impl Globals {
         match t {
             // Storage behind a raw pointer (a `List`'s buffer) can be lent
             // as well as storage inside the value.
-            .String | .Array(_) | .Boxed(_) | .Ptr(_) => true,
+            .String | .Array(_) | .Boxed(_) => true,
+            .Ptr(_) => indirect,
             .Struct(s) => {
                 for f in self.structs[s as usize].fields {
-                    if self.can_lend_in(f.ty, mut seen) {
+                    if self.can_lend_in(f.ty, indirect, mut seen) {
                         return true
                     }
                 }
@@ -334,7 +408,7 @@ impl Globals {
             },
             .Tuple(id) => {
                 for x in self.tables.tuples[id as usize] {
-                    if self.can_lend_in(x, mut seen) {
+                    if self.can_lend_in(x, indirect, mut seen) {
                         return true
                     }
                 }
@@ -343,7 +417,7 @@ impl Globals {
             .Enum(e) => {
                 for v in self.enums[e as usize].variants {
                     for f in v.fields {
-                        if self.can_lend_in(f.ty, mut seen) {
+                        if self.can_lend_in(f.ty, indirect, mut seen) {
                             return true
                         }
                     }
@@ -352,6 +426,54 @@ impl Globals {
             },
             _ => false,
         }
+    }
+
+    pub fn lends_to(self, t: Ty, result: Ty) -> bool {
+        var held = List[Ty].new()
+        self.can_lend_in(t, true, mut held) || self.returns_ref_to(result, held[..])
+    }
+
+    /// The inline types visited by can_lend_in include the argument itself.
+    /// An unrelated index argument cannot lend a record ([own.ref.return]).
+    pub fn returns_ref_to(self, result: Ty, held: [Ty]) -> bool {
+        match result {
+            .Ref(id) => {
+                const (target, exclusive) = self.tables.refs[id as usize]
+                if !exclusive {
+                    for t in held {
+                        if t == target || t is .Param(_) {
+                            return true
+                        }
+                    }
+                }
+            },
+            .Tuple(i) => {
+                for t in self.tables.tuples[i as usize] {
+                    if self.returns_ref_to(t, held) {
+                        return true
+                    }
+                }
+            },
+            .Array(i) => return self.returns_ref_to(self.tables.arrays[i as usize].0, held),
+            .Struct(i) => {
+                for f in self.structs[i as usize].fields {
+                    if self.returns_ref_to(f.ty, held) {
+                        return true
+                    }
+                }
+            },
+            .Enum(i) => {
+                for v in self.enums[i as usize].variants {
+                    for f in v.fields {
+                        if self.returns_ref_to(f.ty, held) {
+                            return true
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+        false
     }
 
     /// Whether `t` is or contains an exclusive borrow.

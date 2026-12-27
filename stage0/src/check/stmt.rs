@@ -47,6 +47,45 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         ir::Block { stmts, tail, ty }
     }
 
+    /// Only a syntactically unit-returning function discards its tail
+    /// ([stmt.expr]). A generic return instantiated as unit still unifies.
+    pub(super) fn finish_fn_body(
+        &mut self,
+        mut body: ir::Block,
+        source: &ast::Block,
+        f: &ast::FnDecl,
+    ) -> ir::Block {
+        if matches!(f.ret, None | Some(ast::TypeExpr::Unit(_))) {
+            let hint = f.ret.is_none()
+                && matches!(source.stmts.last(), Some(ast::Stmt::Expr { expr, semi: false }) if Self::is_plain_value(expr));
+            self.discard_tail(&mut body, hint);
+        }
+        self.check_body_type(&body, source.span, &f.name.name);
+        body
+    }
+
+    /// Discard the complete expression after checking its branches. Like an
+    /// explicit semicolon, this drops the value before the block's defers.
+    pub(super) fn discard_tail(&mut self, body: &mut ir::Block, hint: bool) {
+        if matches!(self.resolve(body.ty), Ty::Unit | Ty::Never | Ty::Error) || self.unify(body.ty, Ty::Unit)
+        {
+            return;
+        }
+        if let Some(tail) = body.tail.take() {
+            self.warn_discarded_result(tail.ty, tail.loc.span);
+            if hint {
+                let ty = self.show(tail.ty);
+                self.push(Diagnostic::warning(
+                    "W0501",
+                    tail.loc.span,
+                    format!("this `{ty}` is discarded; to return it, declare `-> {ty}`"),
+                ));
+            }
+            body.stmts.push(ir::Stmt::Expr(*tail));
+            body.ty = Ty::Unit;
+        }
+    }
+
     /// The body's value is the function's return value ([items.fn]).
     pub(super) fn check_body_type(&mut self, body: &ir::Block, span: Span, name: &str) {
         let (bt, rt) = (self.resolve(body.ty), self.resolve(self.ret));
@@ -88,18 +127,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             // The value of an expression statement is discarded.
             ast::Stmt::Expr { expr, .. } => {
                 let e = self.expr(expr);
-                if matches!(self.generic_of(e.ty), Some((_, ir::Generic::Result, _))) {
-                    self.push(
-                        Diagnostic::warning(
-                            "W1001",
-                            expr.span,
-                            "this `Result` is ignored; its error is lost",
-                        )
-                        .with_help(
-                            "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`",
-                        ),
-                    );
-                }
+                self.warn_discarded_result(e.ty, expr.span);
                 out.push(ir::Stmt::Expr(e));
             }
             ast::Stmt::Bind { mutable, pat, ty, init, else_, span } => {
@@ -567,5 +595,39 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         };
         self.push(Diagnostic::error(code, span, msg).with_help(help));
         false
+    }
+
+    fn warn_discarded_result(&mut self, ty: Ty, span: Span) {
+        if matches!(self.generic_of(ty), Some((_, ir::Generic::Result, _))) {
+            self.push(
+                Diagnostic::warning("W1001", span, "this `Result` is ignored; its error is lost")
+                    .with_help("handle it with `match` or `?`, or discard it explicitly: `const _ = ...`"),
+            );
+        }
+    }
+
+    fn is_plain_value(expr: &ast::Expr) -> bool {
+        match &expr.kind {
+            ast::ExprKind::Paren(inner) => Self::is_plain_value(inner),
+            ast::ExprKind::Int { .. }
+            | ast::ExprKind::Float { .. }
+            | ast::ExprKind::Bool(_)
+            | ast::ExprKind::Str(_)
+            | ast::ExprKind::CStr(_)
+            | ast::ExprKind::Char(_)
+            | ast::ExprKind::Name(_)
+            | ast::ExprKind::Field { .. }
+            | ast::ExprKind::TupleField { .. }
+            | ast::ExprKind::Index { .. }
+            | ast::ExprKind::Unary { .. }
+            | ast::ExprKind::Binary { .. }
+            | ast::ExprKind::Cast { .. }
+            | ast::ExprKind::Tuple(_)
+            | ast::ExprKind::Array(_)
+            | ast::ExprKind::Repeat { .. }
+            | ast::ExprKind::StructLit { .. }
+            | ast::ExprKind::InferredVariant(_) => true,
+            _ => false,
+        }
     }
 }

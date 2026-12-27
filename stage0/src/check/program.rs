@@ -526,6 +526,7 @@ impl<'a> Globals<'a> {
         let generics = generics.clone();
         let tys = inst.as_ref().map(|(_, t)| t.clone());
         let template = inst.as_ref().map_or(i, |(f, _)| *f);
+        let clears_list = self.clears_list(template);
         let borrows_first = matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect));
         // A trait method without a default body has nothing to check.
         if self.fns[i].trait_.is_some() && f.body.is_none() {
@@ -567,6 +568,7 @@ impl<'a> Globals<'a> {
             receiver_moves: std::mem::take(&mut c.receiver_moves),
             loops: 0,
             borrows_first,
+            clears_list,
             export: f.export.as_ref().map(|e| e.name.clone()),
             preconditions: f
                 .contracts
@@ -617,6 +619,7 @@ impl<'a> Globals<'a> {
             body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
             receiver_moves: Vec::new(),
             loops: 0,
+            clears_list: self.clears_list(template),
             borrows_first: matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect)),
             export: f.export.as_ref().map(|e| e.name.clone()),
             preconditions: f
@@ -626,6 +629,10 @@ impl<'a> Globals<'a> {
                 .any(|c| c.kind != ast::ContractKind::Ensures),
             inline: f.inline,
         }
+    }
+
+    fn clears_list(&self, template: usize) -> bool {
+        self.list_tpl.and_then(|id| self.structs[id as usize].methods.get("clear")) == Some(&template)
     }
 
     /// The IR name of function `i`: `Type.method`, with the instance
@@ -815,8 +822,7 @@ impl FnChecker<'_, '_> {
                 self.unsafe_depth = u32::from(f.unsafe_);
                 self.unchecked_depth = u32::from(f.unchecked);
                 let body = self.block_hint(b, Some(ret));
-                self.check_body_type(&body, b.span, &f.name.name);
-                body
+                self.finish_fn_body(body, b, f)
             }
             None if !f.contracts.is_empty() => {
                 let msg = "contracts on functions without a body (trait methods, foreign functions) are not yet supported by stage0";
@@ -849,6 +855,7 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
         receiver_moves: Vec::new(),
         loops: 0,
         borrows_first: false,
+        clears_list: false,
         export: None,
         preconditions: false,
         inline: None,

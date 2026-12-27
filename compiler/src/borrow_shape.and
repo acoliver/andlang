@@ -11,6 +11,8 @@ import self.globals.{Globals}
 
 /// The form of an expression, with what the scan needs of its parts.
 pub enum Shape {
+    Closure(List[(u32, bool)]),
+    Temp(Id[Expr]),
     Return(Id[Expr]?),
     Exit(Id[Expr]),
     Block(Id[Block]),
@@ -59,6 +61,12 @@ impl Globals {
     pub fn live_shape(self, e: Id[Expr]) -> Shape {
         ref x = self.body.exprs.get(e)
         match x.kind {
+            .Closure(_, _, caps, _, _) => {
+                var out = List[(u32, bool)].new()
+                for c in caps { out.push(c) }
+                Shape.Closure(take out)
+            },
+            .Temp(inner) => Shape.Temp(inner),
             .Return(v) => Shape.Return(v),
             .Exit(c) => Shape.Exit(c),
             .Block(b) => Shape.Block(b),
