@@ -1,0 +1,16 @@
+@link("LLVM")
+extern "C" {
+    fn LLVMGetVersion(major: *mut u32, minor: *mut u32, patch: *mut u32)
+}
+
+fn main() {
+    var major: u32 = 0
+    var minor: u32 = 0
+    var patch: u32 = 0
+    unsafe { LLVMGetVersion(std.ptr.addr_of_mut(mut major), std.ptr.addr_of_mut(mut minor), std.ptr.addr_of_mut(mut patch)) }
+    if major != 21 || minor != 1 || patch != 8 {
+        eprintln("llvm-pilot: expected LLVM 21.1.8, found {major}.{minor}.{patch}")
+        std.process.exit(1)
+    }
+    println("LLVM {major}.{minor}.{patch}")
+}
