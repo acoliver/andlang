@@ -77,7 +77,7 @@ fn ranged(g: Globals, src: Sources, b: Body, mut cx: Cx, view: Id[Expr], p: Plac
         .Slice(_, lo, hi, _) => (lo, hi),
         _ => return Err("oc: a mutable view of other than a range (not yet)".to_string()),
     }
-    const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    const (a, ty) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
     // A slice inside another value is a shared view, whatever holds it.
     if !(ty is .Array(_) || g.list_elem(ty) is Some(_) || whole_view(b, p)) {
         return Err("oc: a mutable view of this kind of place (not yet)".to_string())

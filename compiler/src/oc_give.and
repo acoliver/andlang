@@ -36,7 +36,7 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
 /// `&p` returned. A pattern alias or an element is the part (leaf) it
 /// stands for.
 fn give_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
-    const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const (a, _) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     match a {
         .Via(n, fs) => {
             if held_of(n) is Some(_) {
@@ -167,7 +167,7 @@ fn returned_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) ->
     if !exclusive || b.exprs.get(y).ty is .Str {
         return of_place(g, src, b, mut cx, y)
     }
-    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     if !(a is .Via(_, _)) || !viewable(g, src, a, t)? {
         return Err("oc: a view returned of this part of a parameter passed `mut` (not yet)".to_string())
     }

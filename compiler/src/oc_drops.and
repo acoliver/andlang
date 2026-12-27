@@ -24,6 +24,7 @@ import self.globals.{Globals}
 import self.ir.{Expr}
 import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
+import self.oc_local_drops.{Before, Retired, core_retired, goes_first, homes_of, pairs}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at, unrun_at}
 import self.oc_stmt.{call_site}
@@ -77,6 +78,9 @@ struct Totals {
     temps_core: usize
     temp_gaps: usize
     order_diffs: usize
+    locals: usize
+    locals_graph: usize
+    locals_core: usize
 }
 
 /// Runs `andlang oc-drops FILE`. Each difference is a line `DROP`, which
@@ -103,7 +107,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0 }
+    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
@@ -111,8 +115,9 @@ pub fn oc_drops_command(o: Options) -> i32 {
         }
     }
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
+    println("LOCALS\t{t.locals} same\t{t.locals_graph} graph-only\t{t.locals_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
-    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs == 0 { 0 } else { 1 }
+    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
 }
 
 /// Runs move checking on every body, whose marks the core is lowered
@@ -143,22 +148,36 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
     var core = no_states(l)
     var found = false
     var dropped = no_temps()
+    var core_left = List[Retired].new()
     for f in p.fns {
         if f.source as usize == i && f.predicate is None {
             found = true
             var mine = List[List[(u32, usize)]].new()
             core_states(c.g, p, f, l, mut core, mut mine)?
             core_temps(c, f, l, mine, mut dropped)
+            core_retired(l, d.params.len(), mine, mut core_left)
         }
     }
     if !found {
         return Err("no function in the core".to_string())
     }
-    const made = graph_temps(c, i, d, rows, l)?
+    var graph_left = List[Retired].new()
+    const made = graph_temps(c, i, d, rows, l, mut graph_left)?
     const name = c.names[k].as_str()
     count_temps(name, made.sites, dropped.sites, mut t)
     compare_orders(name, "graph-only", made.orders, dropped.orders, mut t)
     compare_orders(name, "core-only", dropped.orders, made.orders, mut t)
+    if c.bodies[i] is Some(b) {
+        const homes = homes_of(b)
+        compare_locals(c, k, l, pairs(l, homes, graph_left), pairs(l, homes, core_left), mut t)
+    }
+    compare_states(c, k, l, graph, core, mut t)
+    Ok(())
+}
+
+/// Compares what each owned local still holds at each exit.
+fn compare_states(c: Candidate, k: usize, l: Locals, graph: List[List[Held]], core: List[List[Held]], mut t: Totals) {
+    const i = c.order[k]
     for u in 0..l.tys.len() {
         if !l.owned[u] {
             continue
@@ -186,7 +205,26 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
             }
         }
     }
-    Ok(())
+}
+
+/// Counts the pairs of locals both sides destroy in one order, and
+/// reports the ones only one of them does.
+fn compare_locals(c: Candidate, k: usize, l: Locals, graph: List[Before], core: List[Before], mut t: Totals) {
+    const i = c.order[k]
+    for p in graph {
+        if goes_first(core, p) {
+            t.locals += 1
+        } else {
+            t.locals_graph += 1
+            println("LOCAL\tgraph-only\t{c.names[k]}\t{local_name(c, i, p.first as usize)} before {local_name(c, i, p.second as usize)}\t{exit_name(c, l, p.exit)}")
+        }
+    }
+    for p in core {
+        if !goes_first(graph, p) {
+            t.locals_core += 1
+            println("LOCAL\tcore-only\t{c.names[k]}\t{local_name(c, i, p.first as usize)} before {local_name(c, i, p.second as usize)}\t{exit_name(c, l, p.exit)}")
+        }
+    }
 }
 
 fn compare_orders(name: str, side: str, orders: List[String], other: List[String], mut t: Totals) {

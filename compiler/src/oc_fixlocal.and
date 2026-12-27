@@ -23,7 +23,8 @@ import self.ir.{Expr, Place, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing, Access}
-import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape, fixed_const}
+import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape}
+import self.og_slots.{fixed_const}
 import self.og_scoped.{str_scoped, views_kept}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
@@ -238,7 +239,7 @@ fn lent_local(b: Body, arg: CallArg) -> (usize, bool)? {
     }
 }
 
-/// Fixed `const` option `u` (og_types.fixed_const) set to the value of
+/// Fixed `const` option `u` (og_slots.fixed_const) set to the value of
 /// `e`, built where it runs: a choice through its own branches, so each
 /// arm reads and moves only what its path does. Every view put in the slot
 /// must be fixed (`fixed_into`), so the slot holds no loan. No name is
@@ -295,7 +296,7 @@ pub fn fixed_element(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> 
             .Owner(q) if a.1 && q.path.is_empty() && q.slot < b.locals.len() => q.slot,
             _ => return None,
         },
-        None if is_indexed(b, p) => u,
+        None if is_indexed(g, b, p) => u,
         None => return None,
     }
     if b.locals[slot].ty is .Array(_) && fixed_const(g, src, b, slot) { Some(p) } else { None }

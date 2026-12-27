@@ -1,9 +1,9 @@
 //! Temporary destruction sequences on jumps. Check both summaries: a
 //! skipped function can otherwise return success with no comparisons.
-use super::decide;
+use super::drops;
 
 fn check(name: &str, source: &str, temps: usize, locals: usize) {
-    let (code, text) = decide("oc-drops", name, source);
+    let (code, text) = drops(name, source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,

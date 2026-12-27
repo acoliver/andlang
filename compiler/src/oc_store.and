@@ -44,7 +44,7 @@ pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
 pub fn stepwise(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> bool {
     var last = 0
     for k in 0..p.path.len() {
-        if !(p.path[k] is .Field(_)) {
+        if p.path[k] is .Index(_, _) {
             return false
         }
         var q = copy_place(p)

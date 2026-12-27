@@ -26,15 +26,18 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
-import self.og_types.{shape, project, scoped_kind, copy_parts}
+import self.og_types.{shape, scoped_kind, copy_parts}
+import self.og_box.{step_into}
 import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part}
 import self.oc_statval.{value_temp, static_value}
 import self.oc_named.{split_result, named_hold, named_scrutinee}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access, copied, declare}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, add, synth, place_access, copied}
+import self.oc_region.{open_scope, close_scope, declare}
+import self.oc_args.{producer}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
-import self.oc_cond.{pattern_binds, either, chained, keeps, let_else, commit_else, fresh, own_region}
+import self.oc_cond.{pattern_binds, either, chained, keeps, let_else, commit_else, split_scrutinee, fresh, own_region}
 import self.oc_format.{literal_arms, pure_guards, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
@@ -297,7 +300,7 @@ pub fn destructure(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
                 synth(mut cx, Op.Label(after))
                 return Ok(())
             }
-            const (base, how) = copy_scrutinee(g, src, b, mut cx, s, real_move, pat)?
+            const (base, how) = split_scrutinee(g, src, b, mut cx, s, moves, pat)?
             arm_commit(g, src, b, mut cx, base, how, pat)
         },
         _ => match let_else(b, e) {
@@ -547,12 +550,14 @@ pub fn select(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves:
         }
     }
     const t = if fixed { fixed_temp(g, src, b, mut cx, s)? } else { value_temp(g, src, b, mut cx, s)? }
+    // An aggregate is stored part by part, so no store names it whole.
+    cx.sites.made.push((cx.i, t, producer(b, s)))
     Ok((owner(t), Source.Owned, None))
 }
 
 /// Place `p` of a `mut` parameter, matched through the parameter's grant.
 fn granted_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, mode: Selection) -> Result[(Access, Source, usize?), String] {
-    const whole = is_indexed(b, p)
+    const whole = is_indexed(g, b, p)
     const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
     if !(a is .Via(_, _)) {
         return Err("oc: a match without the parameter's grant".to_string())
@@ -577,18 +582,18 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, co
     const root = match p.root {
         .Local(u) => u,
         .Static(_) => {
-            const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+            const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
             return Ok((a, Source.WatchedLeaf, t))
         },
     }
     // A binding of an element reached through a slice local would
     // borrow from that local too (oc_view.of_place): refused, unless
     // every binding is a copy (`copies`), which borrows nothing.
-    if !copies && is_indexed(b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
+    if !copies && is_indexed(g, b, p) && b.locals[root as usize].ty is .Slice(_) && !(b.locals[root as usize].kind is .Param(_)) {
         return Err("oc: a match of an element of a slice local (not yet)".to_string())
     }
-    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-    const whole = is_indexed(b, p) || collapsed(cx, p) || leafy(cx, a)
+    const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const whole = is_indexed(g, b, p) || collapsed(cx, p) || leafy(cx, a)
     if grant_hold(cx, a) is Some(h) {
         return Ok((a, Source.Granted(h), t))
     }
@@ -811,7 +816,7 @@ fn held_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> 
 }
 
 fn held_ref_as(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, expected: Ty) -> Result[(), String] {
-    const whole = is_indexed(b, p)
+    const whole = is_indexed(g, b, p)
     const (a, ty) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
     if !(a is .Via(_, _)) || expected != ty || g.is_scoped_in(src, ty) {
         return Err("oc: a `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
@@ -932,23 +937,19 @@ pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) ->
     // Every part of an element is the list it is in.
     if whole {
         for k in first..p.path.len() {
-            if p.path[k] is .Field(f) {
-                var ignored = List[Field].new()
-                ty = project(g, ty, f, mut ignored)?
-            } else {
-                return Err("oc: an indexed or dereferenced part of a pattern binding (not yet)".to_string())
+            var ignored = List[Field].new()
+            ty = match step_into(g, ty, p.path[k], mut ignored)? {
+                Some(t) => t,
+                None => return Err("oc: an indexed or dereferenced part of a pattern binding (not yet)".to_string()),
             }
         }
         return Ok((base, ty))
     }
     var path = List[Field].new()
     for k in first..p.path.len() {
-        ref pr = p.path[k]
-        match pr {
-            .Field(f) => {
-                ty = project(g, ty, f, mut path)?
-            },
-            _ => return Err("oc: an indexed or dereferenced part of a pattern binding (not yet)".to_string()),
+        ty = match step_into(g, ty, p.path[k], mut path)? {
+            Some(t) => t,
+            None => return Err("oc: an indexed or dereferenced part of a pattern binding (not yet)".to_string()),
         }
     }
     Ok((extend(base, path), ty))
@@ -969,6 +970,10 @@ fn lead(g: Globals, b: Body, cx: Cx, u: u32, base: Access, p: Place) -> Result[(
     }
     if ty is .Ref(r) {
         return Ok((g.tables.refs[r as usize].0, 1))
+    }
+    // The dereference is then of the box, not of the `ref`.
+    if ty is .Boxed(_) {
+        return Err("oc: a part of a box a `ref` local views (not yet)".to_string())
     }
     Ok((ty, 1))
 }

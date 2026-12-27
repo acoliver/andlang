@@ -22,7 +22,8 @@ import self.ir.{Expr, Pat}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Descriptor, Field}
-import self.og_types.{signature, shape, scoped_shape, scoped_kind, index_path, named_kind}
+import self.og_types.{signature, shape, scoped_shape, scoped_kind, index_path}
+import self.og_slots.{named_kind}
 import self.og_views_ok.{origin_indices}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Rv, Op, Dest, Value, Released, held_of}

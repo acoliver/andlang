@@ -1,5 +1,5 @@
 //! Temporary destruction at normal named-call exits.
-use super::decide;
+use super::drops;
 
 fn check(name: &str, body: &str, temps: usize, locals: usize) {
     let source = r#"fn make() -> String { "hi".to_string() }
@@ -10,7 +10,7 @@ fn probe(y: usize?) -> usize? {
 }
 fn main() { const n = probe(None); }
 "#;
-    let (code, text) = decide("oc-drops", name, &source.replace("BODY", body));
+    let (code, text) = drops(name, &source.replace("BODY", body));
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,

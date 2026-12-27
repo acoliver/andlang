@@ -32,7 +32,8 @@ import self.oc_dead.{block_reads, stops}
 import self.oc_defer.{ended, registered}
 import self.oc_unwind.{leaving, leave_loop, run_out, run_end, past_binds, aside, resume}
 import self.oc_hand.{handing}
-import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
+import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, add, synth, release_to, view_part}
+import self.oc_region.{open_scope, close_scope, declare}
 import self.oc_stmt.{begin_stmt, end_stmt, block_view, call_site}
 import self.oc_leaf.{leafy, field_of_view, viewing}
 import self.oc_site.{enter, enter_stmt, leave}

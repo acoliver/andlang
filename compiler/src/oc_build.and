@@ -27,12 +27,14 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, stored_access, ref_lead, project, text_array, scoped_kind, fixed_const, named_kind}
+import self.og_types.{shape, stored_access, ref_lead, project, text_array, scoped_kind}
+import self.og_slots.{fixed_const, named_kind}
 import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
+import self.oc_region.{Follows, declare, open_scope}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
 import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt, completed}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
@@ -50,6 +52,8 @@ import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
+import self.oc_whole.{moved_whole}
+import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
@@ -91,9 +95,9 @@ pub struct Cx {
     pub labels: usize
     pub loops: List[Loop]
     /// For each region being built, innermost last: where its operations
-    /// start, whether its start is reachable, and the temporaries made in
-    /// it.
-    pub scopes: List[(usize, bool, List[usize])]
+    /// start, whether its start is reachable, the slots to declare there,
+    /// and which of them follow a local instead (oc_region).
+    pub scopes: List[(usize, bool, List[usize], Follows)]
     /// Scopes (from, to) a path that only returns has left already, so
     /// ending a further view does not leave them again (oc_release.depart).
     pub departed: List[(usize, usize)]
@@ -340,6 +344,7 @@ fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, Stri
         synth(mut cx, Op.Label(after))
     }
     seal(mut cx)
+    moved_whole(g, b, mut cx)?
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
     // Its callers end their paths at its calls (`never`).
     if g.sigs[cx.i].ret is .Never && returns(ops[..]) {
@@ -479,11 +484,8 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
     // A shared `ref` parameter's grant already names its referent.
     // Only that leading dereference is part of the grant, not an index.
     const start = ref_lead(g, cx.i, b, p)
-    for k in start..p.path.len() {
-        ref pr = p.path[k]
-        if pr is .Index(_, _) || pr is .Deref {
-            return Err("oc: an indexed or dereferenced place (not yet)".to_string())
-        }
+    if opaque_step(g, b, p, start) < p.path.len() {
+        return Err("oc: an indexed or dereferenced place (not yet)".to_string())
     }
     stored_access(g, cx.i, b, p, cx.trusted[..])
 }
@@ -685,37 +687,6 @@ pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {
     cx.depths.push(n)
     cx.scopes[n - 1].2.push(slot)
     slot
-}
-
-/// Local `u` declared here. Under a returned view's loan, itself a
-/// region the loan's end leaves, it is declared where its own region
-/// begins, so the two regions nest.
-pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
-    if cx.views.is_empty() {
-        return add(mut cx, Op.Declare(u))
-    }
-    const n = cx.scopes.len()
-    cx.scopes[n - 1].2.push(u)
-    Ok(())
-}
-
-/// A region's operations begin here.
-pub fn open_scope(mut cx: Cx) {
-    cx.scopes.push((cx.ops.len(), cx.live, List.new()))
-}
-
-/// The innermost region is complete: its temporaries are declared at its
-/// start.
-pub fn close_scope(mut cx: Cx) {
-    const (at, live, slots) = cx.scopes.pop().unwrap()
-    if !live {
-        return
-    }
-    var k = at
-    for s in slots {
-        cx.ops.insert(k, Op.Declare(s))
-        k += 1
-    }
 }
 
 /// What `e` computes. Calls leave their holds open for `finish`.
@@ -927,7 +898,7 @@ fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv
             None => return if call_element(g, src, b, mut cx, e)? is Some(rv) { Ok(rv) } else { read_through(g, src, b, mut cx, e) },
         },
     }
-    if is_indexed(b, p) {
+    if is_indexed(g, b, p) {
         return element_read(g, src, b, mut cx, p)
     }
     // Only a stored binding can be moved; a copy can read an alias.

@@ -92,7 +92,7 @@ pub fn forwarded(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         Some(p) => p,
         None => return Ok(None),
     }
-    const pre = if is_indexed(b, p) { indexed_prefix(b, p) } else { p }
+    const pre = if is_indexed(g, b, p) { indexed_prefix(g, b, p) } else { p }
     const (n, fs) = match shared_access(g, src, b, mut cx, pre)? {
         (.Via(n, fs), _) => if held_of(n) is None { (n, clone_path(fs)) } else { return Ok(None) },
         _ => return Ok(None),

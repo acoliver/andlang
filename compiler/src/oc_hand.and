@@ -29,7 +29,8 @@ import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field}
-import self.og_types.{signature, scoped_kind, scoped_shape, fixed_const}
+import self.og_types.{signature, scoped_kind, scoped_shape}
+import self.og_slots.{fixed_const}
 import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}

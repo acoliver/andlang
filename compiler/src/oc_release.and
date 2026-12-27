@@ -14,7 +14,8 @@ import self.oc_flow.{label, contents, clone_dest}
 import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, end_loan_in_arm, reopen, Ended}
 import self.body.{Body}
 import self.oc_mir.{Arg, held_of}
-import self.oc_build.{Cx, unit_to, open_scope, close_scope, synth, add, place_access}
+import self.oc_build.{Cx, unit_to, synth, add, place_access}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_view.{release_one_view, mentioned, viewed_through, arm_view, end_views}
 import self.oc_cond.{branch_on, chained}
 import self.oc_match.{Source, binds}
@@ -175,7 +176,7 @@ fn collect_alias_binds(g: Globals, src: Sources, b: Body, p: Pat, mut out: u32?,
 /// release it once `u`'s last use finishes (letting a following `mut self`
 /// call lend `self` exclusively).
 pub fn if_mut_param_alias(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
-    const whole = is_indexed(b, p)
+    const whole = is_indexed(g, b, p)
     const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
     if !(a is .Via(_, _)) {
         return Err("oc: a match without the parameter's grant".to_string())
@@ -242,7 +243,7 @@ fn view_binds(g: Globals, src: Sources, b: Body, c: Id[Expr], u: u32, mut out: u
         .Binary(.And, l, r) => view_binds(g, src, b, l, u, mut out, mut count) && view_binds(g, src, b, r, u, mut out, mut count),
         .Is(s, pat, moves) if moves || binds(pat) => {
             const rooted = match place_in(b, s) {
-                Some(p) => p.root is .Local(r) && r == u && !is_indexed(b, p),
+                Some(p) => p.root is .Local(r) && r == u && !is_indexed(g, b, p),
                 None => false,
             }
             !moves && rooted && collect_alias_binds(g, src, b, pat, mut out, mut count)

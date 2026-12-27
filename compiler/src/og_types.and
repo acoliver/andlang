@@ -12,9 +12,10 @@
 // element is an access to the whole list (indexing collapses the path;
 // only literal indices are lowered) and a borrow of an element protects
 // the whole list. Its elements must have a shape themselves.
-// A struct or enum with a destructor of its own is refused,
-// since the graph runs no destructors; so is any other type, so no form
-// is shaped approximately.
+// A struct with a destructor of its own has one more leaf after its
+// fields, so that no field, not even an only one, is the whole value,
+// which may only be moved whole (oc_whole). Any other type is refused, so
+// no form is shaped approximately.
 import self.og_let.{moved_binding}
 import self.types.{Ty}
 import self.ast.{ParamMode}
@@ -24,7 +25,9 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
 import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
+import self.og_box.{open_box}
 import self.og_scoped.{str_scoped, views_kept}
+import self.og_slots.{scoped_slot, slot_shape, named_kind, fixed_const, mir_binding}
 import self.og_views_ok.{selectable, origin_indices, valid_originb}
 
 /// The shape of a value of type `t`.
@@ -55,9 +58,6 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             if g.list_elem(t) is Some(e) {
                 return owning(g, src, t, e, mut seen)
             }
-            if g.structs[s as usize].drop_fn is Some(_) {
-                return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
-            }
             fields_shape(g, src, s, 0, mut seen)
         },
         .Tuple(id) => {
@@ -71,7 +71,10 @@ fn shape_in(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tree[
             Ok(nest(take parts))
         },
         .Enum(e) => enum_shape(g, src, t, e, mut seen),
-        .Boxed(x) => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
+        .Boxed(x) => match open_box(g, t) {
+            Some(c) => Ok(Tree.Record(Box.new(shape_in(g, src, c, mut seen)?), Box.new(Tree.Int(())))),
+            None => owning(g, src, t, g.tables.boxes[x as usize], mut seen),
+        },
         // A fixed array is an opaque leaf like a list.
         .Array(a) => {
             if g.is_scoped_in(src, t) {
@@ -90,9 +93,6 @@ fn enum_shape(g: Globals, src: Sources, t: Ty, e: u32, mut seen: List[Ty]) -> Re
     // borrow (borrow.bw_scoped).
     if g.is_scoped_in(src, t) || g.bw_scoped(src, t) {
         return Err("a value of `{g.ty_name(src, t)}`, which is scoped".to_string())
-    }
-    if g.enums[e as usize].drop_fn is Some(_) {
-        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
     }
     var payloads = List[Tree[()]].new()
     for v in g.enums[e as usize].variants {
@@ -251,27 +251,27 @@ fn part_shape(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[Tre
 /// The shape of the fields of struct `s` from field `from` on.
 fn fields_shape(g: Globals, src: Sources, s: u32, from: usize, mut seen: List[Ty]) -> Result[Tree[()], String] {
     const n = g.structs[s as usize].fields.len()
-    if n == 0 {
-        return Ok(Tree.Unit(()))
+    if from == n {
+        return Ok(if destroyed(g, s) { Tree.Int(()) } else { Tree.Unit(()) })
     }
     var here = part_shape(g, src, g.structs[s as usize].fields[from].ty, mut seen)?
-    if from + 1 == n {
+    if from + 1 == n && !destroyed(g, s) {
         return Ok(here)
     }
     var rest = fields_shape(g, src, s, from + 1, mut seen)?
     Ok(Tree.Record(Box.new(take here), Box.new(take rest)))
 }
 
+/// Whether struct `s` has a destructor of its own, and so a leaf after
+/// its fields.
+pub fn destroyed(g: Globals, s: u32) -> bool { g.structs[s as usize].drop_fn is Some(_) }
+
 /// Appends the path of field `i` of struct `s` to `path`: `i` steps
-/// right, then left unless it is the last field.
+/// right, then left unless it is the last part. Field `n` of `n` is the
+/// leaf of a struct with a destructor.
 pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
-    const n = g.structs[s as usize].fields.len()
-    for _ in 0..i {
-        path.push(Field.Snd)
-    }
-    if (i as usize) + 1 < n {
-        path.push(Field.Fst)
-    }
+    const n = g.structs[s as usize].fields.len() + if destroyed(g, s) { 1 } else { 0 }
+    index_path(i as usize, n, mut path)
 }
 
 /// A parameter's passing and shape. A `str` parameter borrows the text
@@ -518,155 +518,6 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     shape(g, src, l.ty)
 }
 
-/// Whether local `k` is a `var` or `const` tuple, array or copy struct, or a
-/// `var` copy enum, with `str` or slice parts, every other part a copy that holds no view: a slot
-/// whose shadow names keep what it views (oc_scoped). An array of text
-/// (oc_texts), a fixed `const` array and a struct whose views are all `str`
-/// (oc_fixlocal) have rules of their own.
-pub fn scoped_slot(g: Globals, src: Sources, b: Body, k: usize) -> bool {
-    ref l = b.locals[k]
-    if mir_binding(b, k) || !(l.kind is .Var || l.kind is .Const) || !scoped_kind(g, src, l.ty) {
-        return false
-    }
-    const kind = match l.ty {
-        .Tuple(_) => true,
-        .Array(_) => !text_array(g, l.ty) && !fixed_const(g, src, b, k),
-        .Struct(_) => l.hidden || !str_scoped(g, src, ParamMode.Borrow, l.ty),
-        // A `const` one names the value of a call or is fixed.
-        .Enum(_) => l.kind is .Var,
-        _ => false,
-    }
-    kind && view_parts(g, src, l.ty)
-}
-
-/// The shape of a scoped slot, or of a part of one, of type `t`: each view
-/// is an integer leaf, as is an array holding views, whose elements the
-/// graph does not tell apart. A part that never finishes holds nothing.
-pub fn slot_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
-    var parts = List[Tree[()]].new()
-    match t {
-        .Never => return Ok(Tree.Unit(())),
-        .Str | .Slice(_) => return Ok(Tree.Int(())),
-        .Array(_) if scoped_kind(g, src, t) => return Ok(Tree.Int(())),
-        .Tuple(id) => for e in g.tables.tuples[id as usize] {
-            parts.push(slot_shape(g, src, e)?)
-        },
-        .Struct(s) if scoped_kind(g, src, t) => for f in g.structs[s as usize].fields {
-            parts.push(slot_shape(g, src, f.ty)?)
-        },
-        // Its tag and payloads, laid out as any enum's (enum_shape).
-        .Enum(e) if scoped_kind(g, src, t) => {
-            for v in g.enums[e as usize].variants {
-                var fs = List[Tree[()]].new()
-                for f in v.fields {
-                    fs.push(slot_shape(g, src, f.ty)?)
-                }
-                parts.push(nest(take fs))
-            }
-            return Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take parts))))
-        },
-        _ => return shape(g, src, t),
-    }
-    Ok(nest(take parts))
-}
-
-/// Whether an unnamed value of type `t` is built in a scoped slot of its own
-/// (oc_scoped.temp_slot). Text arrays and structs whose views are all `str`
-/// have lowerings of their own.
-pub fn scoped_temp(g: Globals, src: Sources, t: Ty) -> bool {
-    const kind = match t {
-        .Tuple(_) => true,
-        .Array(_) => !text_array(g, t),
-        .Struct(_) => !str_scoped(g, src, ParamMode.Borrow, t),
-        _ => false,
-    }
-    kind && scoped_kind(g, src, t) && view_parts(g, src, t)
-}
-
-fn view_parts(g: Globals, src: Sources, t: Ty) -> bool {
-    if t is .Str || t is .Slice(_) || t is .Never {
-        return true
-    }
-    if !scoped_kind(g, src, t) {
-        return g.ir_is_copy(src, t)
-    }
-    match t {
-        .Array(a) => view_parts(g, src, g.tables.arrays[a as usize].0),
-        // A struct that is not a copy is moved, which a slot does not track.
-        .Struct(s) => {
-            if !g.ir_is_copy(src, t) || g.structs[s as usize].drop_fn is Some(_) {
-                return false
-            }
-            for f in g.structs[s as usize].fields {
-                if !view_parts(g, src, f.ty) {
-                    return false
-                }
-            }
-            true
-        },
-        .Tuple(id) => {
-            for e in g.tables.tuples[id as usize] {
-                if !view_parts(g, src, e) {
-                    return false
-                }
-            }
-            true
-        },
-        .Enum(e) => {
-            if !g.ir_is_copy(src, t) || g.enums[e as usize].drop_fn is Some(_) {
-                return false
-            }
-            for v in g.enums[e as usize].variants {
-                for f in v.fields {
-                    if !view_parts(g, src, f.ty) {
-                        return false
-                    }
-                }
-            }
-            true
-        },
-        _ => false,
-    }
-}
-
-/// Whether local `k` is a `const` of an enum type holding views whose
-/// other parts are copies: a name for the value of a scoped call
-/// (oc_named.name_scoped), with no slot of its own, where it is not a
-/// fixed `const`.
-pub fn named_kind(g: Globals, src: Sources, b: Body, k: usize) -> bool {
-    ref l = b.locals[k]
-    !l.hidden && !l.pattern && l.kind is .Const && l.ty is .Enum(_) && scoped_kind(g, src, l.ty) && copy_parts(g, src, l.ty)
-}
-
-/// Whether local `k` is a `const` of an enum type holding views, such as
-/// `str?`, or of an array of such values or of tuples holding views, every
-/// other part of which is a copy.
-pub fn fixed_const(g: Globals, src: Sources, b: Body, k: usize) -> bool {
-    ref l = b.locals[k]
-    const t = match l.ty {
-        .Enum(_) => l.ty,
-        .Array(a) => g.tables.arrays[a as usize].0,
-        _ => return false,
-    }
-    !l.hidden && !l.pattern && l.kind is .Const && fixed_scoped(g, src, ParamMode.Borrow, t) && copy_parts(g, src, t)
-}
-
-/// Whether local `k` has no slot of its own in the ownership MIR: a
-/// pattern binding, a `ref`, or the iterator of a protocol loop
-/// (oc_proto), which is never built.
-fn mir_binding(b: Body, k: usize) -> bool {
-    ref l = b.locals[k]
-    if l.pattern || l.kind is .Ref(_) {
-        return true
-    }
-    for f in b.protocol_fors {
-        if f.iter as usize == k {
-            return true
-        }
-    }
-    false
-}
-
 pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Result[Descriptor, String] {
     ref sig = g.sigs[i]
     var params = List[(Passing, Tree[()])].new()
@@ -705,9 +556,8 @@ pub fn access(g: Globals, src: Sources, i: usize, b: Body, p: Place, trusted: [b
     stored_access(g, i, b, p, trusted)
 }
 
-/// Both lowerings resolve a place the same way once they have ruled
-/// out a binding that aliases another place instead of owning a slot.
-pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
+/// The local `p` is a part of, if its value has storage the graph tracks.
+fn stored_root(g: Globals, b: Body, p: Place) -> Result[u32, String] {
     const id = match p.root {
         .Local(l) => l,
         .Static(_) => return Err("a static".to_string()),
@@ -718,6 +568,13 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
     if held(g, b.locals[id as usize].ty) {
         return Err("a list of views used other than by adding views and reading them".to_string())
     }
+    Ok(id)
+}
+
+/// Both lowerings resolve a place the same way once they have ruled
+/// out a binding that aliases another place instead of owning a slot.
+pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -> Result[(Access, Ty), String] {
+    const id = stored_root(g, b, p)?
     var ty = b.locals[id as usize].ty
     var path = List[Field].new()
     // After an index the list leaf stands for its elements: the type
@@ -734,6 +591,13 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
     }
     for k in start..p.path.len() {
         ref pr = p.path[k]
+        if pr is .Deref && !collapsed {
+            if open_box(g, ty) is Some(c) {
+                path.push(Field.Fst)
+                ty = c
+                continue
+            }
+        }
         match pr {
             .Field(f) => {
                 if !collapsed && g.list_elem(ty) is Some(_) {
@@ -979,4 +843,62 @@ pub fn result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, 
         .Never => Ok(Returns.Owned(Tree.Unit(()))),
         _ => Ok(Returns.Owned(shape(g, src, t)?)),
     }
+}
+
+/// Refuses a body with a value that has a destructor, or a part with
+/// one, for the older lowering (og_lower), which does not keep such a
+/// value whole.
+pub fn no_destructors(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+    var seen = List[Ty].new()
+    for l in b.locals {
+        without_destructor(g, src, l.ty, mut seen)?
+    }
+    for (_, x) in b.exprs {
+        without_destructor(g, src, x.ty, mut seen)?
+    }
+    Ok(())
+}
+
+fn without_destructor(g: Globals, src: Sources, t: Ty, mut seen: List[Ty]) -> Result[(), String] {
+    for x in seen {
+        if x == t {
+            return Ok(())
+        }
+    }
+    seen.push(t)
+    var parts = List[Ty].new()
+    match t {
+        .Struct(s) => match g.list_elem(t) {
+            Some(e) => parts.push(e),
+            None => {
+                for f in g.structs[s as usize].fields {
+                    parts.push(f.ty)
+                }
+            },
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    parts.push(f.ty)
+                }
+            }
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                parts.push(e)
+            }
+        },
+        .Boxed(x) => parts.push(g.tables.boxes[x as usize]),
+        .Array(a) => parts.push(g.tables.arrays[a as usize].0),
+        .Slice(s) => parts.push(g.tables.slices[s as usize]),
+        .Ref(r) => parts.push(g.tables.refs[r as usize].0),
+        _ => {},
+    }
+    if g.list_elem(t) is None && g.has_drop_impl(t) {
+        return Err("a value of `{g.ty_name(src, t)}`, which has a destructor".to_string())
+    }
+    for p in parts {
+        without_destructor(g, src, p, mut seen)?
+    }
+    Ok(())
 }

@@ -172,7 +172,7 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
         Some(p) => p,
         None => return computed(g, src, b, mut cx, y, mut ps),
     }
-    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     if !viewable(g, src, a, t)? {
         return Err("oc: a slice of this kind of value (not yet)".to_string())
     }

@@ -26,7 +26,7 @@ import self.core_place.{place_in}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Op}
 import self.oc_build.{Cx, synth}
-import self.oc_index.{is_indexed}
+import self.oc_index.{inside_owner}
 import self.oc_leaf.{tuple_lets}
 
 /// Statement `st` is built next: names whose straight line it ends are
@@ -149,7 +149,7 @@ fn quiet_stmt(b: Body, st: Stmt) -> bool {
     match st {
         .Let(_, Some(e)) | .Expr(e) => quiet(b, e),
         .Let(_, None) => true,
-        .LetRef(u, p) => b.locals[u as usize].kind is .Ref(false) && !is_indexed(b, p),
+        .LetRef(u, p) => b.locals[u as usize].kind is .Ref(false) && !inside_owner(b, p),
         .Defer(d) => quiet_block(b, d),
         .Assign(p, e) | .CompoundAssign(p, _, e, _) => p.path.is_empty() && scalar(b.exprs.get(e).ty) && quiet(b, e),
     }
@@ -176,7 +176,7 @@ pub fn quiet(b: Body, e: Id[Expr]) -> bool {
     }
     if place_in(b, e) is Some(p) {
         // Reading any other type as a value may move it.
-        return (scalar(x.ty) || x.ty is .Str) && !is_indexed(b, p)
+        return (scalar(x.ty) || x.ty is .Str) && !inside_owner(b, p)
     }
     match x.kind {
         .Int(_) | .Float(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit => true,
@@ -238,7 +238,7 @@ fn quiet_args(b: Body, args: [CallArg]) -> bool {
 /// Whether lending `e` shared is quiet.
 fn lent(b: Body, e: Id[Expr]) -> bool {
     match place_in(b, e) {
-        Some(p) => !is_indexed(b, p),
+        Some(p) => !inside_owner(b, p),
         None => quiet(b, e),
     }
 }

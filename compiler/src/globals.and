@@ -389,6 +389,9 @@ pub struct Globals {
     pub bw: BorrowCtx
     /// The C emitter's state.
     pub em: Emit
+    /// Whether the ownership graph tracks a box's contents by field
+    /// (og_box); only the MIR lowering (oc_emit) does.
+    pub open_boxes: bool
 }
 
 pub fn new_globals(src: Sources) -> Globals {
@@ -434,6 +437,7 @@ pub fn new_globals(src: Sources) -> Globals {
         body: new_body(0, Ty.Unit, None),
         flow: new_flow_ctx(), bw: new_borrow_ctx(0),
         em: new_emit(),
+        open_boxes: false,
     }
 }
 

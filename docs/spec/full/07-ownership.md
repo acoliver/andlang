@@ -139,7 +139,9 @@ scrutinee (`match take msg { ... }`) or a `for` iterable
   a `mut` parameter, or a field or element of one (E0503).
 - Within one call, a place passed as `mut` cannot be used by any other
   argument of the same call, as `mut` or otherwise (E0601): `f(mut x, x)`
-  and `swap(mut x, mut x)` are errors.
+  and `swap(mut x, mut x)` are errors. Using the place through a `ref`
+  counts, for copy types too: after `ref r = x`, `f(mut x, r)` is an error.
+  A copy type can be copied first: `const c = r`, then `f(mut x, c)`.
 - The parameter mode is part of the function's type and interface.
 - `self`, `mut self` and `take self` follow the same rules.
 - A callee cannot store a borrowed parameter anywhere that outlives the call

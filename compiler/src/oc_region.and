@@ -1,0 +1,71 @@
+// Regions of the ownership MIR being built (oc_build.Cx.scopes), and
+// where in one each local and temporary is declared. Leaving a region
+// destroys its slots in reverse order of their declarations ([own.drop]).
+
+import self.oc_build.{Cx, add}
+import self.oc_mir.{Op}
+
+/// The local a region declared last in place, and the locals to declare
+/// after such a one: (local, the one before it).
+pub struct Follows {
+    pub last: usize?
+    pub after: List[(usize, usize)]
+}
+
+/// Local `u` declared here. Under a returned view's loan, itself a
+/// region the loan's end leaves, it is declared before the loan, so the
+/// two regions nest: after the last local its region declared in place,
+/// which is then destroyed after it, or where the region begins.
+pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
+    const n = cx.scopes.len()
+    if cx.views.is_empty() {
+        cx.scopes[n - 1].3.last = Some(u)
+        return add(mut cx, Op.Declare(u))
+    }
+    if cx.scopes[n - 1].3.last is Some(last) {
+        cx.scopes[n - 1].3.after.push((u, last))
+    }
+    cx.scopes[n - 1].2.push(u)
+    Ok(())
+}
+
+/// A region's operations begin here.
+pub fn open_scope(mut cx: Cx) {
+    cx.scopes.push((cx.ops.len(), cx.live, List.new(), Follows { last: None, after: List.new() }))
+}
+
+/// The innermost region is complete: its slots are declared at its start,
+/// or after the local they follow.
+pub fn close_scope(mut cx: Cx) {
+    const (at, live, slots, follows) = cx.scopes.pop().unwrap()
+    if !live {
+        return
+    }
+    var k = at
+    for s in slots {
+        if !(followed(follows, s) is Some(_)) {
+            cx.ops.insert(k, Op.Declare(s))
+            k += 1
+        }
+    }
+    // Last first, so that those after one local keep their order.
+    for j in 0..slots.len() {
+        const s = slots[slots.len() - 1 - j]
+        if followed(follows, s) is Some(last) {
+            var i = at
+            while !(cx.ops[i] is .Declare(d) && d == last) {
+                i += 1
+            }
+            cx.ops.insert(i + 1, Op.Declare(s))
+        }
+    }
+}
+
+fn followed(follows: Follows, slot: usize) -> usize? {
+    for (s, last) in follows.after {
+        if s == slot {
+            return Some(last)
+        }
+    }
+    None
+}

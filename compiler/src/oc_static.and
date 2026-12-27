@@ -22,7 +22,7 @@ import self.core_place.{place_in}
 /// it is, so a moved or unset owner is still caught and the indices run.
 pub fn static_read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
     if b.exprs.get(e).ty is .Str && place_in(b, e) is Some(p) && p.root is .Static(_) {
-        const _ = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+        const _ = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
         return Ok(true)
     }
     if !static_field(g, b, e) || !plain_place(g, src, b, e, true) {

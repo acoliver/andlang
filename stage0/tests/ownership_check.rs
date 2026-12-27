@@ -94,7 +94,7 @@ fn a_rejection_is_reported_at_the_conflict() {
         let line = 1 + source.lines().position(|l| l.contains("// conflict")).unwrap();
         let out = run(compiler(), &["oc-check", &file]);
         let text = String::from_utf8_lossy(&out.stdout);
-        let site = text.trim_end().rsplit('\t').next().unwrap();
+        let site = text.trim_end().rsplit('\t').nth(1).unwrap();
         assert!(site.starts_with(&format!("{file}:{line}:")), "{name}, line {line}: {text}");
         tried += 1;
     }
@@ -123,6 +123,17 @@ fn damaged_evidence_and_small_budgets_are_blocked() {
 
 fn check(name: &str, source: &str) -> (Option<i32>, String) {
     decide("oc-check", name, source)
+}
+
+/// `oc-drops` on a program whose locals both sides destroy in one order,
+/// without the `LOCALS` line that says so (local_order.rs counts them).
+fn drops(name: &str, source: &str) -> (Option<i32>, String) {
+    let (code, text) = decide("oc-drops", name, source);
+    let (locals, rest): (Vec<&str>, Vec<&str>) =
+        text.split_inclusive('\n').partition(|line| line.starts_with("LOCALS\t"));
+    assert_eq!(locals.len(), 1, "{text}");
+    assert!(locals[0].ends_with(" same\t0 graph-only\t0 core-only\n"), "{text}");
+    (code, rest.concat())
 }
 
 fn decide(command: &str, name: &str, source: &str) -> (Option<i32>, String) {
@@ -311,7 +322,7 @@ fn main() {
 /// in `part`, `looped` and `held`, three in `early`.
 #[test]
 fn the_graph_and_the_core_destroy_the_same_values() {
-    let (code, text) = decide("oc-drops", "drops", DROPS);
+    let (code, text) = drops("drops", DROPS);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -341,7 +352,7 @@ fn an_unreached_function_is_compared() {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "unreached", source);
+    let (code, text) = drops("unreached", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -385,7 +396,7 @@ fn main() {
     stopped()
 }
 "#;
-    let (code, text) = decide("oc-drops", "unended-defers", source);
+    let (code, text) = drops("unended-defers", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -439,7 +450,7 @@ fn main() {
 /// (`a_jump_destroys_the_same_temporaries`).
 #[test]
 fn an_early_exit_destroys_the_same_locals() {
-    let (code, text) = decide("oc-drops", "early", EARLY_EXITS);
+    let (code, text) = drops("early", EARLY_EXITS);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -492,7 +503,7 @@ fn main() {
 /// The other two have ended or moved out by then.
 #[test]
 fn a_jump_destroys_the_same_temporaries() {
-    let (code, text) = decide("oc-drops", "temporaries", JUMP_TEMPORARIES);
+    let (code, text) = drops("temporaries", JUMP_TEMPORARIES);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t3 same\t0 graph-only\t0 core-only\n"), "{text}");
 }
@@ -506,7 +517,7 @@ fn probe(take xs: String) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "statement-drop", source);
+    let (code, text) = drops("statement-drop", source);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
@@ -521,7 +532,7 @@ fn probe(c: bool) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "conditional-call-initializer", source);
+    let (code, text) = drops("conditional-call-initializer", source);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
@@ -539,7 +550,7 @@ fn probe(take xs: String, take ys: String) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "consecutive-and-borrowed", source);
+    let (code, text) = drops("consecutive-and-borrowed", source);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t4 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
@@ -559,7 +570,7 @@ fn consuming(take xs: String) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "borrow-and-consume", source);
+    let (code, text) = drops("borrow-and-consume", source);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t0 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(text.ends_with("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
@@ -574,7 +585,7 @@ fn probe() -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "inner-call-initializer", inner);
+    let (code, text) = drops("inner-call-initializer", inner);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t2 same\t0 graph-only\t0 core-only\n"), "{text}");
 
@@ -586,7 +597,7 @@ fn probe() -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "unrelated-block-tail", tail);
+    let (code, text) = drops("unrelated-block-tail", tail);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
 }
@@ -604,7 +615,7 @@ fn probe() -> Result[usize, String] {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "normal-before-question", source);
+    let (code, text) = drops("normal-before-question", source);
     assert_eq!(code, Some(0), "{text}");
     assert!(text.starts_with("TEMPS\t2 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(text.ends_with("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
@@ -620,7 +631,7 @@ fn statement(take xs: String, take ys: String) {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "unused-call-result", source);
+    let (code, text) = drops("unused-call-result", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -639,7 +650,7 @@ fn assigned(take xs: String, take ys: String) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "repeated-assignment", source);
+    let (code, text) = drops("repeated-assignment", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -663,7 +674,7 @@ fn probe() -> Result[usize, String] {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "assignment-before-question", source);
+    let (code, text) = drops("assignment-before-question", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -685,7 +696,7 @@ fn probe(take x: String, y: usize?) -> usize? {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "argument-producers", source);
+    let (code, text) = drops("argument-producers", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -705,7 +716,7 @@ fn probe(take xs: String, take ys: String, take zs: String, c: bool) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "assignment-with-view", source);
+    let (code, text) = drops("assignment-with-view", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -720,7 +731,7 @@ fn explicit(take x: String) { observe(take x); }
 fn implicit(take x: String) { observe(take x) }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "named-unit-tails", source);
+    let (code, text) = drops("named-unit-tails", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -737,7 +748,7 @@ fn deferred(take x: String) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "deferred-call-tail", source);
+    let (code, text) = drops("deferred-call-tail", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -755,7 +766,7 @@ fn probe(take xs: String, take ys: String, take zs: String, c: bool) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "live-view-call-tail", source);
+    let (code, text) = drops("live-view-call-tail", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -776,7 +787,7 @@ fn probe(take xs: String, take ys: String, take zs: String, c: bool) -> usize {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "nested-view-tail", source);
+    let (code, text) = drops("nested-view-tail", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -795,7 +806,7 @@ fn probe(take x: String, take y: String) -> usize? {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "nested-call-tail", source);
+    let (code, text) = drops("nested-call-tail", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -811,7 +822,7 @@ fn probe(take x: String, y: usize?) -> usize? {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "call-tail-question", source);
+    let (code, text) = drops("call-tail-question", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -828,7 +839,7 @@ fn probe() -> String {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "owned-call-tail", source);
+    let (code, text) = drops("owned-call-tail", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -847,3 +858,9 @@ mod condition_order;
 
 #[path = "ownership_check/closure_order.rs"]
 mod closure_order;
+
+#[path = "ownership_check/rule_codes.rs"]
+mod rule_codes;
+
+#[path = "ownership_check/local_order.rs"]
+mod local_order;

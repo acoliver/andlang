@@ -1,5 +1,5 @@
 //! Temporary destruction at closure calls.
-use super::decide;
+use super::drops;
 
 #[test]
 fn a_closure_call_destroys_its_borrowed_computed_string_temporary() {
@@ -9,7 +9,7 @@ fn a_closure_call_destroys_its_borrowed_computed_string_temporary() {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "closure-computed-borrow", source);
+    let (code, text) = drops("closure-computed-borrow", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -26,7 +26,7 @@ fn a_closure_call_borrows_a_place_that_survives_for_reuse() {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "closure-place-borrow", source);
+    let (code, text) = drops("closure-place-borrow", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -43,7 +43,7 @@ fn a_later_question_mark_can_jump_before_the_closure_runs() {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "closure-take-question", source);
+    let (code, text) = drops("closure-take-question", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -61,7 +61,7 @@ fn probe(c: bool, y: usize?) -> usize? {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "closure-choice-question", source);
+    let (code, text) = drops("closure-choice-question", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -79,7 +79,7 @@ fn probe(take s: String, y: usize?) -> usize? {
 }
 fn main() {}
 "#;
-    let (code, text) = decide("oc-drops", "closure-in-named-call", source);
+    let (code, text) = drops("closure-in-named-call", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -97,7 +97,7 @@ fn main() {
     f(pair().v);
 }
 "#;
-    let (code, text) = decide("oc-drops", "closure-projection-result", source);
+    let (code, text) = drops("closure-projection-result", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -114,7 +114,7 @@ fn main() {
     f(left(), right());
 }
 "#;
-    let (code, text) = decide("oc-drops", "closure-result-order", source);
+    let (code, text) = drops("closure-result-order", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -133,7 +133,7 @@ fn main() {
     size(named(make(), make()));
 }
 "#;
-    let (code, text) = decide("oc-drops", "closure-nested-order", source);
+    let (code, text) = drops("closure-nested-order", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -153,7 +153,7 @@ fn probe(take s: String, flag: bool) {
 }
 fn main() { probe(make(), true); }
 "#;
-    let (code, text) = decide("oc-drops", "closure-order-visits", source);
+    let (code, text) = drops("closure-order-visits", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
@@ -171,7 +171,7 @@ fn probe(y: usize?) -> usize? {
 }
 fn main() { const a = probe(None); }
 "#;
-    let (code, text) = decide("oc-drops", "closure-order-jump", source);
+    let (code, text) = drops("closure-order-jump", source);
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,

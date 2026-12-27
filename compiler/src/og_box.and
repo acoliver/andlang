@@ -1,0 +1,119 @@
+// Boxes whose contents the ownership MIR (oc_build) tracks by field. A box
+// owns its contents alone, so two fields of a boxed struct or tuple are
+// separate storage, as they are without the box. Such an open box has the
+// shape of its contents and one more leaf for the box itself, so that no
+// field, not even an only one, is the whole box.
+//
+// A box of an open box is open too. Any other box stays one opaque leaf:
+// one of a type that contains itself, whose shape would not end, and one
+// of a type without fields. The older lowering (og_lower) keeps every box a leaf (`Globals.open_boxes`).
+//
+// Nothing is moved out of a box: oc_whole refuses a move of a part of one.
+
+import self.types.{Ty}
+import self.ir.{Place, Proj, Root}
+import self.body.{Body}
+import self.globals.{Globals}
+import self.og_graph.{Field}
+import self.og_types.{project}
+
+/// The type an open box of type `t` owns; `None` for any other type.
+pub fn open_box(g: Globals, t: Ty) -> Ty? {
+    if !g.open_boxes {
+        return None
+    }
+    const c = match t {
+        .Boxed(x) => g.tables.boxes[x as usize],
+        _ => return None,
+    }
+    const fielded = match c {
+        .Struct(s) => g.list_elem(c) is None && !g.structs[s as usize].fields.is_empty(),
+        .Tuple(_) => true,
+        .Boxed(_) => open_box(g, c) is Some(_),
+        _ => false,
+    }
+    var seen = List[Ty].new()
+    if fielded && !reaches(g, c, c, mut seen) { Some(c) } else { None }
+}
+
+/// Whether a value of type `t` may own one of type `target` inside it.
+fn reaches(g: Globals, t: Ty, target: Ty, mut seen: List[Ty]) -> bool {
+    for x in seen {
+        if x == t {
+            return false
+        }
+    }
+    seen.push(t)
+    for p in owned_parts(g, t) {
+        if p == target || reaches(g, p, target, mut seen) {
+            return true
+        }
+    }
+    false
+}
+
+/// The types of the values a value of type `t` owns directly.
+fn owned_parts(g: Globals, t: Ty) -> List[Ty] {
+    var parts = List[Ty].new()
+    match t {
+        .Struct(s) => match g.list_elem(t) {
+            Some(e) => parts.push(e),
+            None => {
+                for f in g.structs[s as usize].fields {
+                    parts.push(f.ty)
+                }
+            },
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    parts.push(f.ty)
+                }
+            }
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                parts.push(e)
+            }
+        },
+        .Boxed(x) => parts.push(g.tables.boxes[x as usize]),
+        .Array(a) => parts.push(g.tables.arrays[a as usize].0),
+        _ => {},
+    }
+    parts
+}
+
+/// The first projection of `p`, from `from` on, that selects an element of
+/// a list or array or dereferences anything but an open box; the number of
+/// projections if none does.
+pub fn opaque_step(g: Globals, b: Body, p: Place, from: usize) -> usize {
+    // A static is of no type here, so nothing in one is an open box.
+    var ty = match p.root {
+        .Local(u) => b.locals[u as usize].ty,
+        .Static(_) => Ty.Error,
+    }
+    for k in 0..p.path.len() {
+        ref pr = p.path[k]
+        if k >= from && (pr is .Index(_, _) || (pr is .Deref && open_box(g, ty) is None)) {
+            return k
+        }
+        ty = g.proj_ty(ty, pr)
+    }
+    p.path.len()
+}
+
+/// The type and path step of projection `pr` of type `ty`: a field, or the
+/// contents of an open box; `None` for any other projection.
+pub fn step_into(g: Globals, ty: Ty, pr: Proj, mut path: List[Field]) -> Result[Ty?, String] {
+    match pr {
+        .Field(f) => Ok(Some(project(g, ty, f, mut path)?)),
+        .Deref => {
+            const c = open_box(g, ty)
+            if c is Some(_) {
+                path.push(Field.Fst)
+            }
+            Ok(c)
+        },
+        .Index(_, _) => Ok(None),
+    }
+}

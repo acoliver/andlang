@@ -4,7 +4,8 @@
 import self.ir.{Expr}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.oc_build.{Cx, deliver, owner, synth, open_scope, close_scope}
+import self.oc_build.{Cx, deliver, owner, synth}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_flow.{label}
 import self.oc_mir.{Dest, Op, Region}
 

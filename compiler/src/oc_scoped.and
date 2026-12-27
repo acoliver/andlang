@@ -1,6 +1,6 @@
 // Scoped tuple, array and copy struct locals in the ownership MIR
 // (oc_build): a `var` or `const` one with `str` or slice parts
-// (og_types.scoped_slot) is a slot of
+// (og_slots.scoped_slot) is a slot of
 // integer leaves, and what its parts view is kept by shadow names, as for a
 // `var` view (oc_var): one for each place it may ever view, plus one for
 // text. A scoped value is one borrow of all its parts view ([own.origin]),
@@ -31,7 +31,8 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_ty}
-import self.og_types.{scoped_slot, scoped_temp, scoped_kind, slot_shape, signature}
+import self.og_types.{scoped_kind, signature}
+import self.og_slots.{scoped_slot, scoped_temp, slot_shape}
 import self.og_values.{default_value}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg}
@@ -263,11 +264,11 @@ fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Ac
     }
     const r = match p.root {
         .Local(r) => r,
-        .Static(_) if !is_indexed(b, p) => return Ok(None),
+        .Static(_) if !is_indexed(g, b, p) => return Ok(None),
         _ => return Err("oc: a scoped tuple of a view of an element of a static (not yet)".to_string()),
     }
     ref l = b.locals[r as usize]
-    if is_indexed(b, p) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || cx.aliases[r as usize] is Some(_) || is_slot(cx, r) {
+    if is_indexed(g, b, p) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || cx.aliases[r as usize] is Some(_) || is_slot(cx, r) {
         return Err("oc: a scoped tuple of a view of an element, a binding or a reference (not yet)".to_string())
     }
     const (a, t) = place_access(g, src, b, cx, p)?
@@ -443,7 +444,7 @@ fn build_read(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr], mut pa
         None => return Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
     }
     const p = place_in(b, v).unwrap()
-    if is_indexed(b, p) {
+    if is_indexed(g, b, p) {
         const _ = indexed(g, src, b, mut cx, p, true)?
         if !cx.live {
             return Ok(())
@@ -690,7 +691,7 @@ pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: P
     if !cx.live {
         return Ok(())
     }
-    const inner = is_indexed(b, p)
+    const inner = is_indexed(g, b, p)
     const (a, t) = if inner { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
     if !cx.live {
         return Ok(())
@@ -741,7 +742,7 @@ pub fn part_access(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
         return Ok(None)
     }
     const p = place_in(b, e).unwrap()
-    const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+    const (a, _) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
     Ok(Some(a))
 }
 

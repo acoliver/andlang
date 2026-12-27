@@ -1,11 +1,11 @@
 // Indexed places in the ownership MIR (oc_build). The graph keeps a list,
-// array or box as one leaf, so an element, and any part of one, is the
-// whole list: reading it reads the list, lending it lends the list, and
-// writing it writes the list. Which element an index selects does not
-// matter to the graph, but evaluating it does: the source evaluates each
-// index where it occurs, before the element is reached ([expr.order]),
-// so the MIR evaluates it there too, into a temporary, and its reads and
-// effects are checked like any other.
+// an array, or a box that is not open (og_box) as one leaf, so an
+// element, and any part of one, is the whole list: reading it reads the
+// list, lending it lends the list, and writing it writes the list. Which
+// element an index selects does not matter to the graph, but evaluating
+// it does: the source evaluates each index where it occurs, before the
+// element is reached ([expr.order]), so the MIR evaluates it there too,
+// into a temporary, and its reads and effects are checked like any other.
 
 import self.ir.{Place, Proj, Root, Expr}
 import self.body.{Body}
@@ -13,6 +13,7 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Mode}
 import self.og_types.{shape, project}
+import self.og_box.{opaque_step}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_texts.{text_place, store_text}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
@@ -23,47 +24,43 @@ import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
 import self.oc_store.{read_whole}
 
-/// Whether reaching `p` goes through an element of a list, array or box
-/// (a dereference that starts a `ref` local's place does not).
-pub fn is_indexed(b: Body, p: Place) -> bool {
-    const lead = through_ref(b, p)
-    for k in 0..p.path.len() {
-        if p.path[k] is .Index(_, _) || (p.path[k] is .Deref && !(lead && k == 0)) {
+/// Whether reaching `p` goes through an element of a list or array or the
+/// contents of a box the graph keeps as one leaf (og_box; a dereference
+/// that starts a `ref` local's place is neither).
+pub fn is_indexed(g: Globals, b: Body, p: Place) -> bool { opaque_step(g, b, p, lead_steps(b, p)) < p.path.len() }
+
+/// Whether reaching `p` goes through an element or any box, open or not.
+pub fn inside_owner(b: Body, p: Place) -> bool {
+    for k in lead_steps(b, p)..p.path.len() {
+        if !(p.path[k] is .Field(_)) {
             return true
         }
     }
     false
 }
 
-fn through_ref(b: Body, p: Place) -> bool {
-    if p.root is .Local(u) { b.locals[u as usize].ty is .Ref(_) } else { false }
+/// 1 where `p` starts by dereferencing a `ref` local, else 0.
+fn lead_steps(b: Body, p: Place) -> usize {
+    const through = if p.root is .Local(u) { b.locals[u as usize].ty is .Ref(_) } else { false }
+    if through && !p.path.is_empty() && p.path[0] is .Deref { 1 } else { 0 }
+}
+
+/// The prefix of indexed place `p` before its first element step (without
+/// evaluating any index expression).
+pub fn indexed_prefix(g: Globals, b: Body, p: Place) -> Place {
+    var pre = Place { root: root_of(p.root), path: List.new() }
+    for j in 0..opaque_step(g, b, p, lead_steps(b, p)) {
+        pre.path.push(step_of(p.path[j]))
+    }
+    pre
 }
 
 /// The access of indexed place `p`, which is the list (array, box) its
 /// first element step is of, and the type of `p`. Evaluates each index,
 /// left to right. `shared`: `p` is only read, so a pattern binding's part
 /// may be the list.
-/// The field-only prefix of indexed place `p` before its first element
-/// step (without evaluating any index expression).
-pub fn indexed_prefix(b: Body, p: Place) -> Place {
-    const lead = through_ref(b, p)
-    var k = 0
-    while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
-        k += 1
-    }
-    var pre = Place { root: root_of(p.root), path: List.new() }
-    for j in 0..k {
-        pre.path.push(step_of(p.path[j]))
-    }
-    pre
-}
-
 pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Ty), String] {
-    const lead = through_ref(b, p)
-    var k = 0
-    while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
-        k += 1
-    }
+    const k = opaque_step(g, b, p, lead_steps(b, p))
     // The first index runs before anything is selected; the element,
     // and with it the list or the pattern binding it is reached through,
     // is used after it.
@@ -72,10 +69,7 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
             index(g, src, b, mut cx, x)?
         }
     }
-    var pre = Place { root: root_of(p.root), path: List.new() }
-    for j in 0..k {
-        pre.path.push(step_of(p.path[j]))
-    }
+    const pre = indexed_prefix(g, b, p)
     const lent_mut = whole_view(b, pre)
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
     inner_indices(g, src, b, mut cx, p, k, a)?

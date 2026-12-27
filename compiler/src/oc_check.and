@@ -1,11 +1,11 @@
 // `andlang oc-check FILE`: the Gate 3 candidate's decision on a whole
 // program, for comparison with `check` (docs/design/ownership-migration.md).
 // The checked bodies go through the ownership MIR to the graph
-// (`oc_program`), its evidence is built (`evidence_each`), and only
-// `validate11` on the finished tables, the call of `main` included,
-// accepts. Everything else blocks: a refusal, a table that is missing,
-// damaged or over its budget, or a rejected node. No path here asks the
-// source checkers, and no production command asks this one. As for
+// (`oc_program`), its evidence is built a function at a time, and only
+// `validate11`'s check of every table, the call of `main` included,
+// accepts (`decide_each`). Everything else blocks: a refusal, a table that
+// is missing, damaged or over its budget, or a rejected node. No path here
+// asks the source checkers, and no production command asks this one. As for
 // `check`, `--test` decides a program's tests, and FILE may be a library
 // package.
 //
@@ -20,9 +20,10 @@ import self.driver.{Options}
 import self.globals.{Globals, Sources, new_globals}
 import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
 import self.oc_mir.{Site}
+import self.oc_rule.{rule}
 import self.oc_site.{site_at, no_sites}
 import self.oc_string.{add_string_instances}
-import self.og_evidence.{Built, evidence_each, validate11}
+import self.og_evidence.{Built, evidence_each, frame_holds, frame_table, give_of, validate11}
 import self.og_facts.{clone_ty, fact_shape, mark, ready_treeb}
 import self.og_graph.{Evidence, Program, Request, Row, no_callbacks}
 import self.og_lower.{Lowered}
@@ -65,6 +66,35 @@ fn decide(p: Program, req: Request, ev: Evidence, built: [(String, Built)]) -> D
     Decision.Accept
 }
 
+/// What `decide` gives on the whole evidence of `p`, with the rejected
+/// table if there is one. `validate11` holds where each table does on its
+/// own, so a table is dropped once it is checked: those of a large program
+/// do not fit in memory together.
+fn decide_each(p: Program, req: Request, budget: usize) -> (Decision, List[Row]) {
+    var over: usize? = None
+    var holds = true
+    for i in 0..p.functions.len() + 1 {
+        var (rows, built) = frame_table(p, req, i, budget)
+        match built {
+            .Rejected(pc) => return (Decision.Reject(i, pc), rows),
+            .Budget => {
+                if over is None {
+                    over = Some(i)
+                }
+            },
+            .Done => {
+                holds = holds && frame_holds(p, req, i, rows[..])
+            },
+        }
+    }
+    const answer = match over {
+        Some(i) => Decision.Budget(i),
+        None if holds => Decision.Accept,
+        None => Decision.Damaged("validate11 does not accept the tables".to_string()),
+    }
+    (answer, List.new())
+}
+
 /// Whether these tables admit `p`.
 pub fn accepted(p: Program, req: Request, ev: Evidence, built: [(String, Built)]) -> bool {
     decide(p, req, ev, built) is .Accept
@@ -101,6 +131,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     var bodies = List[Body?].new()
     var fns = String.new()
     const main = elaborated(mut g, src, mut bodies, mut fns)?
+    g.open_boxes = true
     if warned_unported(g, src) {
         return Err(3)
     }
@@ -167,10 +198,26 @@ fn shown_site(c: Candidate, pc: usize) -> String {
     "{c.src.paths[file]}:{line}:{col}"
 }
 
+/// The code of the rule the node at `pc` of frame `i`, whose table is
+/// `rows`, breaks (oc_rule).
+fn rule_code(c: Candidate, rows: [Row], i: usize, pc: usize) -> String {
+    ref p = c.lowered.program
+    if i >= p.functions.len() {
+        return "no rule".to_string()
+    }
+    ref d = p.functions[i].0
+    match rule(p, d, give_of(d), rows, pc, c.sites[..]) {
+        Some(code) => code,
+        None => "no rule".to_string(),
+    }
+}
+
 /// Runs `andlang oc-check FILE`. The last line of output is the verdict,
 /// `GATE3`, the decision and its reason; an accepted program's premises
-/// come before it. Status 0 accepts, 1 rejects, 3 leaves it undecided. A
-/// program the checker rejects first has status 1 and no verdict.
+/// come before it. A rejection ends with where it is in the source and the
+/// code of the rule it breaks. Status 0 accepts, 1 rejects, 3 leaves it
+/// undecided. A program the checker rejects first has status 1 and no
+/// verdict.
 pub fn oc_check_command(o: Options) -> i32 {
     const made = match candidate(o) {
         Ok(c) => c,
@@ -179,8 +226,8 @@ pub fn oc_check_command(o: Options) -> i32 {
     ref c = made.get()
     ref p = c.lowered.program
     const req = request(c)
-    const (ev, built) = evidence_each(p, req, BUDGET)
-    match decide(p, req, ev, built[..]) {
+    const (answer, rows) = decide_each(p, req, BUDGET)
+    match answer {
         .Accept => {
             premise_lines(c)
             const entry = if c.src.no_main { "" } else { " and the call of main" }
@@ -188,7 +235,7 @@ pub fn oc_check_command(o: Options) -> i32 {
             0
         },
         .Reject(i, pc) => {
-            println("GATE3\treject\tPC {pc} in {frame(c, i)}\t{shown_site(c, pc)}")
+            println("GATE3\treject\tPC {pc} in {frame(c, i)}\t{shown_site(c, pc)}\t{rule_code(c, rows[..], i, pc)}")
             1
         },
         .Budget(i) => {
@@ -333,7 +380,8 @@ fn budget_controls(p: Program, req: Request, ev: Evidence, mut t: Tally) {
     var blocked: usize = 0
     for budget in 0..longest {
         const (rows, built) = evidence_each(p, req, budget)
-        if decide(p, req, rows, built[..]) is .Budget(_) {
+        const (each, _) = decide_each(p, req, budget)
+        if decide(p, req, rows, built[..]) is .Budget(i) && each is .Budget(k) && i == k {
             blocked += 1
         }
     }
@@ -352,7 +400,8 @@ pub fn oc_controls_command(o: Options) -> i32 {
     const req = request(c)
     const (ev, built) = evidence_each(p, req, BUDGET)
     const copied = damaged(ev, ev.functions.len() + 1, 0, Change.Drop)
-    if !(decide(p, req, copied, built[..]) is .Accept) {
+    const (each, _) = decide_each(p, req, BUDGET)
+    if !(decide(p, req, copied, built[..]) is .Accept && each is .Accept) {
         eprintln("oc-controls needs a program that oc-check accepts")
         return 3
     }

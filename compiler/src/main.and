@@ -183,6 +183,8 @@ import self.interp_main.{interp_command, interp_test_command}
 import self.facts.{facts_command}
 import self.og_graph
 import self.og_types
+import self.og_slots
+import self.og_box
 import self.og_lower
 import self.og_rocq
 import self.og_facts
@@ -251,6 +253,8 @@ import self.oc_elem
 import self.oc_still
 import self.oc_emit
 import self.oc_string
+import self.oc_whole
+import self.oc_rule
 import self.oc_fixed
 import self.oc_fixlocal
 import self.oc_lent

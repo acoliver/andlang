@@ -1,0 +1,194 @@
+// For `andlang oc-drops`: the order in which the graph and the core
+// destroy the source locals of a function where a scope is left. Each
+// side gives sequences of locals that hold a value, one for each path
+// that leaves. They are compared as pairs, which of two locals goes
+// first, so that a sequence one side splits still compares.
+//
+// At a jump every two locals it destroys are compared. At a scope's end
+// only two of one scope are, as the core may end several scopes in one
+// block. The graph retires no `take` parameter, so it gives none an order.
+
+import self.body.{Body}
+import self.ir.{Pat}
+import self.oc_check.{Candidate}
+import self.oc_core_drops.{unnamed}
+import self.oc_drops.{Locals, holds, leaving}
+import self.oc_moves.{node_moves}
+import self.og_facts.{clear_facts, clone_facts}
+import self.og_graph.{Row}
+
+/// Locals destroyed one after another on one path, by the jump
+/// `exit - 1`, or at the end of scopes if `exit` is 0.
+pub struct Retired {
+    pub exit: usize
+    pub locals: List[u32]
+}
+
+/// `first` is destroyed before `second` at `exit`.
+pub struct Before {
+    pub exit: usize
+    pub first: u32
+    pub second: u32
+}
+
+/// For each local, a number for the scope that declares it: a block, or
+/// a pattern outside a statement. 0 if neither does.
+pub fn homes_of(b: Body) -> List[usize] {
+    var out = List[usize].new()
+    for _ in 0..b.locals.len() {
+        out.push(0)
+    }
+    var next: usize = 1
+    for (_, x) in b.exprs {
+        match x.kind {
+            .Is(_, pat, _) => bind_home(b, pat, next, mut out),
+            .Match(_, arms, _) => {
+                for a in arms {
+                    next += 1
+                    bind_home(b, a.pat, next, mut out)
+                }
+            },
+            _ => {},
+        }
+        next += 1
+    }
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            match st {
+                .Let(u, _) | .LetRef(u, _) => { out[u as usize] = next },
+                .Expr(e) => {
+                    ref x = b.exprs.get(e)
+                    if x.kind is .Is(_, pat, _) {
+                        bind_home(b, pat, next, mut out)
+                    }
+                },
+                _ => {},
+            }
+        }
+        next += 1
+    }
+    out
+}
+
+fn bind_home(b: Body, p: Pat, home: usize, mut out: List[usize]) {
+    match p {
+        .Bind(u, inner) => {
+            out[u as usize] = home
+            if inner is Some(q) {
+                bind_home(b, b.pats.get(q), home, mut out)
+            }
+        },
+        .Tuple(ps) | .Or(ps) => {
+            for q in ps {
+                bind_home(b, q, home, mut out)
+            }
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                bind_home(b, f.1, home, mut out)
+            }
+        },
+        .Deref(q) => bind_home(b, b.pats.get(q), home, mut out),
+        _ => {},
+    }
+}
+
+fn ordered(l: Locals, u: usize) -> bool { u < l.tys.len() && l.owned[u] && !unnamed(l, u as! u32) }
+
+/// Adds the locals that row `r` of the graph retires, in order. A slot a
+/// guard's placeholder declares again (oc_guard) is empty the second time.
+pub fn retired_locals(c: Candidate, l: Locals, r: Row, mut out: List[u32]) -> Result[(), String] {
+    const how = leaving(c.lowered.program.code[r.pc])
+    if how is .Stay {
+        return Ok(())
+    }
+    var facts = clone_facts(r.facts)
+    for q in node_moves(c.lowered.program.code[r.pc]) {
+        facts = match clear_facts(facts, q) {
+            Some(next) => next,
+            None => return Err("a move of no part of a slot".to_string()),
+        }
+    }
+    const from = out.len()
+    for level in r.levels {
+        for j in level.1 {
+            if j is .RetireLocal(slot) && ordered(l, slot) && holds(facts[slot]) && !has(out[from..], slot) {
+                out.push(slot as! u32)
+            }
+        }
+        if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+            break
+        }
+    }
+    Ok(())
+}
+
+/// The locals among the slots `visits` of the core destroy, split where
+/// the exit changes.
+pub fn core_retired(l: Locals, params: usize, visits: List[List[(u32, usize)]], mut out: List[Retired]) {
+    for visit in visits {
+        var now = Retired { exit: 0, locals: List.new() }
+        for (slot, exit) in visit {
+            if !ordered(l, slot as usize) || (slot as usize) < params {
+                continue
+            }
+            if exit != now.exit {
+                out.push(std.mem.replace(mut now, Retired { exit, locals: List.new() }))
+            }
+            now.locals.push(slot)
+        }
+        out.push(take now)
+    }
+}
+
+/// Which local goes first, for every two of a sequence that compare.
+pub fn pairs(l: Locals, homes: List[usize], seqs: List[Retired]) -> List[Before] {
+    var out = List[Before].new()
+    for s in seqs {
+        for i in 0..s.locals.len() {
+            for j in i + 1..s.locals.len() {
+                const (first, second) = (s.locals[i], s.locals[j])
+                const inside = within(l, s.exit, first) || within(l, s.exit, second)
+                const exit = if inside { 0 } else { s.exit }
+                const one = homes[first as usize] == homes[second as usize] && homes[first as usize] != 0
+                if exit == 0 && !one {
+                    continue
+                }
+                const p = Before { exit, first, second }
+                if !goes_first(out, p) {
+                    out.push(take p)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether local `u` is declared inside jump `exit - 1`, whose operand's
+/// own scope then ends first (oc_drops.note).
+fn within(l: Locals, exit: usize, u: u32) -> bool {
+    if exit == 0 {
+        return false
+    }
+    const j = l.jumps[exit - 1]
+    const d = l.decls[u as usize]
+    j.start <= d.start && d.end <= j.end
+}
+
+pub fn goes_first(ps: List[Before], p: Before) -> bool {
+    for x in ps {
+        if x.exit == p.exit && x.first == p.first && x.second == p.second {
+            return true
+        }
+    }
+    false
+}
+
+fn has(us: [u32], slot: usize) -> bool {
+    for u in us {
+        if u as usize == slot {
+            return true
+        }
+    }
+    false
+}

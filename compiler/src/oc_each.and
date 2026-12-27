@@ -25,7 +25,8 @@ import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Mode, Origins}
 import self.og_types.{shape, text_array}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of, Site}
-import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, open_scope, close_scope, add, synth}
+import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, add, synth}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_flow.{label, contents, full_expression}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
@@ -274,7 +275,7 @@ fn text_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Re
     ref base = b.exprs.get(y)
     if x.ty is .Str && base.ty is .String {
         if place_in(b, y) is Some(p) {
-            const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+            const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
             if t is .String {
                 match a {
                     .Owner(_) => return Ok(a),
@@ -330,7 +331,7 @@ pub fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32
     // and the item is a name on the list (`WatchAt`), used at each head,
     // so the list may not change while the loop may run again.
     if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) {
-        const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+        const (a, ty) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
         if !(a is .Via(_, _)) {
             return Err("oc: iteration without the parameter's grant".to_string())
         }
@@ -346,7 +347,7 @@ pub fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32
 /// of that loan: an element is the whole list leaf, so each write through
 /// `v` writes the loan, which the next head reads.
 fn mut_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
-    if !(b.locals[v as usize].kind is .Ref(true)) || is_indexed(b, p) {
+    if !(b.locals[v as usize].kind is .Ref(true)) || is_indexed(g, b, p) {
         return Err("oc: a `for` over `mut` elements of this kind (not yet)".to_string())
     }
     const owned = p.root is .Local(r) && (b.locals[r as usize].kind is .Param(.Mut) || !(b.locals[r as usize].kind is .Param(_) || b.locals[r as usize].kind is .Ref(_)))
@@ -508,7 +509,7 @@ pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, item: 
     }
     // A part of a parameter passed `mut` is lent through its grant, as an
     // owned source is: nothing may write it until the loop ends.
-    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !is_indexed(b, p) {
+    if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !is_indexed(g, b, p) {
         const (a, whole) = place_access(g, src, b, cx, p)?
         const parts = shape(g, src, whole)?
         return lent_items(g, src, b, mut cx, id, idx, v, take a, take parts, binding, body)
@@ -519,7 +520,7 @@ pub fn referenced(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, item: 
     if watched(how) && list is .Via(_, _) {
         return Err("oc: a protocol loop over a part of a parameter passed `mut` (not yet)".to_string())
     }
-    const sh = if is_indexed(b, p) || collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
+    const sh = if is_indexed(g, b, p) || collapsed(cx, p) || leafy(cx, list) { Tree.Int(()) } else { shape(g, src, ty)? }
     if !(list is .Owner(_)) {
         return iterate(g, src, b, mut cx, id, idx, v, take list, take sh, binding, body)
     }
@@ -585,7 +586,7 @@ pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, it
 /// shape: from place `p`, or from computed `e`.
 fn held_source(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place?, e: Id[Expr]) -> Result[(usize, Tree[()]), String] {
     if p is Some(q) {
-        if is_indexed(b, q) {
+        if is_indexed(g, b, q) {
             return Err("oc: a consuming `for` over an indexed place (not yet)".to_string())
         }
         const (acc, ty) = place_access(g, src, b, cx, q)?

@@ -113,9 +113,18 @@ it to the existing graph and `validate10`.
   conditional origin is a different watch on each path. A view is lent by
   its origin, which needs the name's one definition to fix every place it
   may view, so only names that cannot be reassigned are lent.
+- **A box's fields are separate.** A box owns its contents alone, so the
+  candidate gives a box of a struct or tuple, or a box of such a box, the
+  shape of its contents and one more leaf for the box itself (`og_box`).
+  Two fields of it are then as separate as without the box, and a use of
+  the whole box still conflicts with a loan of any part. A move of a part
+  out of a box is refused. A box of any other type is one leaf, and so is
+  a box of a type that contains itself, whose shape would not end: a legal
+  use of two fields of a recursive box is still rejected. The older
+  lowering keeps every box one leaf.
 - **An element is its list.** The graph keeps a list, an array or a box
-  as one leaf. An element, a part of one and a `for` or pattern binding of
-  one are the whole list. Lent to a function, the list is lent to a
+  that is one leaf the same way. An element, a part of one and a `for`
+  or pattern binding of one are the whole list. Lent to a function, the list is lent to a
   stand-in with the function's signature and the leaf at that parameter;
   the function itself is checked with its own parameters. Once an element
   has been found, its list may not change while the element is still to
@@ -260,7 +269,7 @@ These choices fix the shape of the candidate.
 
   *Status (2026-12-19): settled by the first option, with no new proof
   obligation.* The pilot (`oc_index`) never puts an index value in the
-  graph. A list, array or box is one leaf, so an element is a loan of the
+  graph. A list or array is one leaf, so an element is a loan of the
   whole list, which the validator checks. Each index expression is
   evaluated into a temporary where the source evaluates it, with its
   reads and effects. The bounds failure is not a path of its own: it
@@ -306,14 +315,21 @@ These choices fix the shape of the candidate.
   signatures, and the library is checked separately. A stand-in must run
   no code of the program, which the graph leaves out (`og_trust`): every
   function a library body calls is trusted in turn, no value it may
-  destroy has a destructor of the program, and it applies no operator,
-  formatting or indexing to a value that is not built in. An instance's
-  calls are resolved, so a trait method of the program that it reaches
-  is such a call. For the same reason a program that implements a trait,
-  or `Drop`, for a library type is refused. `String` is an opaque
-  integer leaf, and so are floats and characters. A `List` or `Box` is
-  one too: indexing, or reaching into the box, collapses to the whole
-  value, so a borrow of an element protects the list and writing an
+  destroy holds a borrow and has a destructor of the program, and it
+  applies no operator, formatting or indexing to a value that is not
+  built in. An instance's calls are resolved, so a trait method of the
+  program that it reaches is such a call. For the same reason a program that implements a trait,
+  or `Drop`, for a library type is refused. A destructor's body is checked
+  as any function's. The graph has no node for the call: a destructor
+  reaches only its own value, and a scoped type with one is refused. A
+  value with a destructor is moved whole or not at all (E0532), so the
+  candidate writes a move of a part as a move of the whole and then of
+  the part, which is rejected (`oc_whole`). A rejection by `oc-check`
+  ends with the code of the rule it breaks (`oc_rule`), which is named
+  after the verdict and changes none. `String` is an opaque
+  integer leaf, and so are floats and characters. A `List` is one too,
+  and so is a `Box` the candidate does not open (above): indexing, or
+  reaching into the box, collapses to the whole value, so a borrow of an element protects the list and writing an
   element writes the list, whichever element it is. A copy or test of an
   element (or of a part of one) reads that leaf: the stand-in it is lent
   to takes the leaf, not the element's shape (`og_frozen.collapses`).
@@ -717,11 +733,24 @@ These choices fix the shape of the candidate.
   test or such a chain used as a `bool` value is lowered as `if c
   { true } else { false }`, each outcome a region of its own storing the
   literal to the destination.
+  In the ownership MIR (`oc_cond.chain_condition`) the value a chain or a
+  guard tests, and the parts of it no pattern binds, last until the
+  condition is decided, or until the right operand of `&&` or `||` that
+  tests it is, and are destroyed before the code that leads to runs
+  ([own.drop]). The bindings are declared outside that region and set
+  where their test succeeds. This needs every binding to be a copy or a
+  part moved out of a fresh value. A chain in which some operand's
+  binding borrows a place still ends each tested value with its own
+  operand, which can be earlier than the core destroys it; `oc-drops`
+  reports the difference.
 - A destructuring statement (`const (a, b) = e`, `const S { x, y } =
   e`), which the IR keeps as a moving `is` statement whose tuple or
   struct pattern cannot fail (`og_let`): the value is a place or a fresh
   temporary; each binding is a local of its own, its part moved into it
-  or, for a copy value, copied. A discarded `is` test that does not move
+  or, for a copy value, copied. In the ownership MIR a place the function
+  owns is taken apart where it is (`oc_cond.split_scrutinee`), as is that
+  of a `const ... else`: the parts the pattern does not bind stay usable
+  and lent as they were. A discarded `is` test that does not move
   reads the whole value and is refused.
 - A `match` that moves its bindings out of its scrutinee: one the IR
   marks moving (the `match` that `?` becomes), or one of a temporary,
