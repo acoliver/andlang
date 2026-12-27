@@ -17,7 +17,7 @@ import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns}
-import self.og_types.{shape}
+import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, if_is_guarded, scoped_let_else, binds}
@@ -707,8 +707,9 @@ fn loop_value(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, body: Id[B
         looped(g, src, b, mut cx, id, None, None, body)?
         return unit_to(mut cx, take dest)
     }
-    if !(ty is .Int(_) || ty is .Bool || ty is .Char || ty is .String) || dest is .Name(_) || dest is .View(_) {
-        return Err("oc: a loop result other than an owned scalar (not yet)".to_string())
+    // The result's slot has no place for the loans of a value that borrows.
+    if scoped_kind(g, src, ty) || dest is .Name(_) || dest is .View(_) {
+        return Err("oc: a loop result that borrows (not yet)".to_string())
     }
     const t = temp_of(mut cx, shape(g, src, ty)?, ty)
     looped(g, src, b, mut cx, id, None, Some((t, ty)), body)?
